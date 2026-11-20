@@ -1,0 +1,419 @@
+// Core API (core.v1) method contracts and Aux SDK interfaces.
+// Specification references:
+// - docs/spec/05-design.md section 2.2 (Core API core.v1 methods)
+// - docs/spec/05-design.md section 3.1 & 3.2 (Ledger events and kinds)
+// - docs/spec/05-design.md section 6.1 (Aux TypeScript interfaces in @trellis/aux-sdk)
+
+import type { CoreClient } from "./client.ts";
+
+export type Sensitivity = "public" | "internal" | "secret";
+
+export type EventKind =
+  | "user_msg"
+  | "assistant_msg"
+  | "tool_call"
+  | "tool_result"
+  | "steer"
+  | "follow_up"
+  | "model_change"
+  | "usage"
+  | "compaction"
+  | "capsule_created"
+  | "memory_write"
+  | "skill_write"
+  | "policy_decision"
+  | "escalation"
+  | "grant_used"
+  | "approval_requested"
+  | "approval_decided"
+  | "approval_expired"
+  | "join"
+  | "revoke"
+  | "scope_change"
+  | "policy_published"
+  | "policy_applied"
+  | "change_proposed"
+  | "change_decided"
+  | "release_stage"
+  | "rollback"
+  | "task_assigned"
+  | "task_claimed"
+  | "task_progress"
+  | "task_result"
+  | "task_blocked"
+  | "cron_job"
+  | "cron_run"
+  | "hook_rule"
+  | "rule_fired"
+  | "pane_action"
+  | "pane_opened"
+  | "pane_closed"
+  | "pane_reel"
+  | "blob_expired"
+  | "lease_change"
+  | "degraded"
+  | "recovered"
+  | "stop_set"
+  | "stop_cleared"
+  | "guard_notice"
+  | "tombstone"
+  | "config_change"
+  | (string & {});
+
+// --- Section 2.2: core.hello ---
+
+export interface HelloParams {
+  client_version?: string;
+  clientVersion?: string;
+  api?: string[];
+  signal?: AbortSignal;
+}
+
+export interface HelloResult {
+  core_version: string;
+  api_versions: string[];
+  node_id: string;
+  role: string;
+  principal: string;
+}
+
+// --- Section 2.2: health.ping ---
+
+export interface HealthPingParams {
+  loop_seq: number;
+  status: string;
+  signal?: AbortSignal;
+}
+
+export interface HealthPingResult {
+  ok: boolean;
+}
+
+// --- Section 2.2: ledger.append ---
+
+export interface LedgerAppendEventInput {
+  kind: EventKind;
+  session_id?: string | null;
+  turn_id?: string | null;
+  agent_id?: string | null;
+  payload?: unknown;
+  blob_ref?: string | null;
+  payload_hash?: string;
+  sensitivity: Sensitivity;
+}
+
+export interface LedgerAppendParams {
+  events: ReadonlyArray<LedgerAppendEventInput>;
+  signal?: AbortSignal;
+}
+
+export interface LedgerAppendReceipt {
+  event_id: string;
+  seq: number;
+  hash: string;
+  ts?: string;
+  prev_hash?: string;
+}
+
+// --- Section 2.2: ledger.read ---
+
+export interface LedgerReadFilter {
+  kinds?: ReadonlyArray<string>;
+  session_id?: string;
+  agent_id?: string;
+}
+
+export interface LedgerReadParams {
+  from_seq?: number;
+  limit?: number;
+  filter?: LedgerReadFilter;
+  signal?: AbortSignal;
+}
+
+export interface LedgerEvent {
+  seq: number;
+  event_id: string;
+  node_id: string;
+  ts: string;
+  agent_id?: string | null;
+  session_id?: string | null;
+  turn_id?: string | null;
+  kind: EventKind;
+  principal: string;
+  sensitivity: Sensitivity;
+  key_id?: string | null;
+  payload?: unknown;
+  payload_ct?: unknown;
+  blob_ref?: string | null;
+  payload_hash: string;
+  prev_hash: string;
+  hash: string;
+  imported?: number;
+}
+
+export interface LedgerReadResult {
+  events: LedgerEvent[];
+}
+
+// --- Section 2.2: ledger.head ---
+
+export interface LedgerHeadParams {
+  signal?: AbortSignal;
+}
+
+export interface LedgerHeadResult {
+  seq: number;
+  hash: string;
+}
+
+// --- Section 2.2: ledger.verify ---
+
+export interface LedgerVerifyParams {
+  from_seq?: number;
+  signal?: AbortSignal;
+}
+
+export interface LedgerVerifyResult {
+  ok: boolean;
+  first_bad_seq?: number;
+}
+
+// --- Section 2.2: policy.decide ---
+
+export interface PolicyResource {
+  type?: string;
+  id?: string;
+  path?: string;
+  host?: string;
+  attrs?: Record<string, string>;
+}
+
+export interface PolicyContext {
+  risk?: number;
+  workspace_root?: string;
+  [key: string]: unknown;
+}
+
+export interface PolicyDecideParams {
+  principal: string | { type?: string; kind?: string; id?: string };
+  action: string;
+  resource: PolicyResource;
+  context?: PolicyContext;
+  signal?: AbortSignal;
+}
+
+export type PolicyDecisionEffect = "permit" | "forbid" | "ask";
+
+export interface PolicyDecideResult {
+  decision: PolicyDecisionEffect;
+  policy_ids: string[];
+  bundle_version: string;
+  reasons?: string[];
+  errors?: string[];
+}
+
+// --- Section 2.2: policy.status ---
+
+export interface PolicyStatusParams {
+  signal?: AbortSignal;
+}
+
+export type PolicySource = "fleet" | "none";
+
+export interface PolicyStatusResult {
+  bundle_version: string;
+  bundle_hash: string;
+  source: PolicySource;
+  overrides: unknown;
+}
+
+// --- Section 6.1: Aux TypeScript interfaces (@trellis/aux-sdk/v1) ---
+
+export type JsonSchema = Record<string, unknown>;
+export type Scope = "node" | "project" | "fleet";
+
+export interface TrellisEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface ToolSpec<A = unknown, R = unknown> {
+  name: string;
+  description: string;
+  params: JsonSchema;
+  toolset: string;
+  exposure: "direct" | "deferred" | "hidden";
+  executionMode?: "parallel" | "sequential";
+  replay: "safe" | "unsafe";
+  resultCapTokens?: number;
+  timeoutMs?: number;
+  annotations?: { readOnly?: boolean; destructive?: boolean };
+  available(ctx: ToolCtx): Promise<boolean>;
+  run(args: A, ctx: ToolCtx, signal: AbortSignal): Promise<R>;
+}
+
+export interface ToolCtx {
+  agentId: string;
+  sessionId: string;
+  turnId: string;
+  toolCallId: string;
+  workspace: string;
+  core: CoreClient;
+  emit(e: TrellisEvent): void;
+}
+
+export interface MemoryInput {
+  scope: Scope;
+  project?: string;
+  sensitivity: Sensitivity;
+  text: string;
+  confidence?: number;
+  importance?: number;
+  validFrom?: string;
+  validTo?: string;
+  supersedes?: string;
+  sourceEventIds: string[];
+}
+
+export interface MemoryItemRef {
+  itemId: string;
+}
+
+export interface MemoryItem extends MemoryInput {
+  itemId: string;
+  agentId?: string;
+  fleetVersion?: number;
+}
+
+export interface RecallQuery {
+  text: string;
+  scopes: Scope[];
+  k: number;
+  since?: string;
+  until?: string;
+}
+
+export interface RecallHit {
+  itemId: string;
+  text: string;
+  score: number;
+  scope: Scope;
+  sourceEventIds: string[];
+}
+
+export interface EventRange {
+  fromSeq: number;
+  toSeq: number;
+}
+
+export interface ExportFilter {
+  scopes?: Scope[];
+  since?: string;
+  until?: string;
+}
+
+export interface MemCtx {
+  agentId: string;
+  sessionId?: string;
+  core: CoreClient;
+}
+
+export interface MemoryProvider {
+  id: string;
+  retain(items: MemoryInput[], ctx: MemCtx): Promise<MemoryItemRef[]>;
+  recall(q: RecallQuery, ctx: MemCtx): Promise<RecallHit[]>;
+  reflect?(window: EventRange, ctx: MemCtx): Promise<MemoryInput[]>;
+  forget(ref: MemoryItemRef, reason: string, ctx: MemCtx): Promise<void>;
+  export(filter: ExportFilter, ctx: MemCtx): AsyncIterable<MemoryItem>;
+}
+
+export interface GenerationInfo {
+  generation: number;
+  modelId: string;
+  dim: number;
+  quantizer: string;
+  state: "building" | "complete";
+  licence: string;
+}
+
+export interface VectorIndex {
+  generation(): Promise<GenerationInfo>;
+  upsert(rows: { id: string; vector: Int8Array | Float32Array }[]): Promise<void>;
+  search(
+    vector: Float32Array,
+    k: number,
+    filter?: { ids?: string[] },
+  ): Promise<{ id: string; score: number }[]>;
+  delete(ids: string[]): Promise<void>;
+}
+
+export interface SessionRef {
+  sessionId: string;
+  agentId: string;
+}
+
+export interface TurnInput {
+  turnId: string;
+  messages: unknown[];
+}
+
+export interface LlmRequestView {
+  prefix: unknown[];
+  suffix: unknown[];
+}
+
+export type CompactionTrigger = "threshold" | "manual" | "background";
+
+export interface CompactionResult {
+  capsuleId: string;
+  covers: [string, string];
+  tokensBefore: number;
+  tokensAfter: number;
+  coverageOk: boolean;
+}
+
+export interface CapsuleRef {
+  capsuleId: string;
+  level: "segment" | "session" | "day" | "week";
+}
+
+export interface ContextCompiler {
+  build(session: SessionRef, turn: TurnInput): Promise<LlmRequestView>;
+  maybeCompact(session: SessionRef, trigger: CompactionTrigger): Promise<CompactionResult | null>;
+  handover(agentId: string, level: "day" | "week"): Promise<CapsuleRef>;
+}
+
+export interface HookEvent {
+  schemaVersion: number;
+  event: string;
+  payload: unknown;
+}
+
+export type Observer = (e: HookEvent) => void | Promise<void>;
+
+export interface Interceptor {
+  event: "pre_tool_use" | "pre_compact" | "pre_promote";
+  deadlineMs: number;
+  failMode: "open" | "closed";
+  handle(
+    e: HookEvent,
+  ): Promise<{ action: "allow" | "deny" | "modify"; patch?: unknown; reason?: string }>;
+}
+
+export interface Caps {
+  turns?: number;
+  toolCalls?: number;
+  inputTokens?: number;
+  wallS?: number;
+}
+
+export interface SpawnSpec {
+  goal: string;
+  context?: string;
+  toolsets: string[];
+  role: "leaf" | "orchestrator";
+  maxDepth?: number;
+  budget?: Caps;
+  outputSchema?: JsonSchema;
+  target?: { minion: string };
+}

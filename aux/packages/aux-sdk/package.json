@@ -4,9 +4,11 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./v1": "./src/index.ts"
   },
   "scripts": {
+    "gen:errors": "node scripts/gen-errors.ts",
     "test": "node --test src/index.test.ts"
   }
 }
