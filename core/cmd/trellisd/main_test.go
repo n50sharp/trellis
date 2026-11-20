@@ -201,6 +201,11 @@ func TestCtlAgentRefusesNonAdmin(t *testing.T) {
 			{"ctl", "agent", "list"},
 			{"ctl", "agent", "create", "coder"},
 			{"ctl", "agent", "remove", "coder"},
+			{"ctl", "status"},
+			{"ctl", "rollback"},
+			{"ctl", "quarantine", "b"},
+			{"ctl", "stop"},
+			{"ctl", "flight-recorder"},
 		} {
 			var stdout, stderr bytes.Buffer
 			code := run(args, &stdout, &stderr)
@@ -224,6 +229,11 @@ func TestCtlAgentRefusesNonAdmin(t *testing.T) {
 			{"ctl", "agent", "list"},
 			{"ctl", "agent", "create", "coder"},
 			{"ctl", "agent", "remove", "coder"},
+			{"ctl", "status"},
+			{"ctl", "rollback"},
+			{"ctl", "quarantine", "b"},
+			{"ctl", "stop"},
+			{"ctl", "flight-recorder"},
 		} {
 			var stdout, stderr bytes.Buffer
 			code := run(args, &stdout, &stderr)

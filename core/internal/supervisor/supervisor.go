@@ -173,6 +173,7 @@ func WithClock(c Clock) LauncherOption {
 
 // Launcher starts, tracks, verifies, signals, and watches child processes.
 type Launcher struct {
+	Gate       func() error
 	ledger     *ledger.Writer
 	cgroupRoot string
 	clock      Clock
@@ -242,6 +243,11 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 	}
 	if err := validateSpec(spec); err != nil {
 		return nil, err
+	}
+	if l.Gate != nil {
+		if err := l.Gate(); err != nil {
+			return nil, err
+		}
 	}
 
 	id := l.nextID()

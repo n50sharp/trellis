@@ -29,10 +29,13 @@ import (
 	"sync"
 	"time"
 
+	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
+	"trellis.dev/core/internal/stop"
+	"trellis.dev/core/internal/telemetry"
 	"trellis.dev/core/internal/version"
 )
 
@@ -190,6 +193,10 @@ func IsMethodAllowed(method, principal string) bool {
 type Server struct {
 	Ledger    *ledger.Writer
 	Policy    *policy.Engine
+	Stop      *stop.Store
+	Recorder  *telemetry.Recorder
+	Blobs     *blob.Store
+	OnStop    func(stop.Status)
 	Principal func(Peer) (string, error)
 
 	// Optional metadata returned by core.hello and policy.status.
@@ -805,7 +812,7 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "policy.status":
 		return s.handlePolicyStatus()
 	default:
-		return nil, rpcCodeMethodNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("method %q is not implemented in this slice", method))
+		return s.dispatchOps(ctx, principal, method, params)
 	}
 }
 

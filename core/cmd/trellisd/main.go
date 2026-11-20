@@ -15,12 +15,17 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
+	"trellis.dev/core/internal/stop"
+	"trellis.dev/core/internal/supervisor"
+	"trellis.dev/core/internal/telemetry"
 	"trellis.dev/core/internal/version"
 )
 
@@ -34,12 +39,15 @@ Commands:
   doctor        check sandbox and network fence availability (prints JSON)
   sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)`
 
-	ctlUsageText = `usage: trellisd ctl agent <subcommand> [flags] [args]
+	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
 Subcommands:
-  create <name>    create agent user, home, and workspace
-  list             list provisioned agent accounts
-  remove <name>    remove agent user and workspace (archives home unless --archive=false)`
+  agent <create|list|remove>   manage agent user, home, and workspace
+  status                       print node release, stop, ledger head, and agent status JSON
+  rollback                     roll back active probation aux slot to LKG
+  quarantine <slot>            quarantine aux slot (a|b)
+  stop                         set or clear local emergency stop file
+  flight-recorder              dump flight recorder JSONL via core API`
 )
 
 var currentIsAdmin = isAdmin
@@ -87,11 +95,27 @@ func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root or Administrator privileges\n", errs.EForbidden)
 		return 1
 	}
-	if len(args) == 0 || args[0] != "agent" {
+	if len(args) == 0 {
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
 	}
-	return runCtlAgent(ctx, args[1:], stdout, stderr)
+	switch args[0] {
+	case "agent":
+		return runCtlAgent(ctx, args[1:], stdout, stderr)
+	case "status":
+		return runCtlStatus(ctx, args[1:], stdout, stderr)
+	case "rollback":
+		return runCtlRollback(ctx, args[1:], stdout, stderr)
+	case "quarantine":
+		return runCtlQuarantine(ctx, args[1:], stdout, stderr)
+	case "stop":
+		return runCtlStop(ctx, args[1:], stdout, stderr)
+	case "flight-recorder":
+		return runCtlFlightRecorder(ctx, args[1:], stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
 }
 
 func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -353,6 +377,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		socketPath string
 		pipeName   string
 		policyDir  string
+		stateDir   string
+		blobsDir   string
 		nodeID     string
 		role       string
 	)
@@ -360,6 +386,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.StringVar(&socketPath, "socket", "", "Unix domain socket path (Linux)")
 	fs.StringVar(&pipeName, "pipe", "", "named pipe name or path (Windows)")
 	fs.StringVar(&policyDir, "policy", "", "directory containing schema.cedarschema and default.cedar")
+	fs.StringVar(&stateDir, "state-dir", "", "core state directory (default: directory containing --ledger)")
+	fs.StringVar(&blobsDir, "blobs-dir", "", "blob store directory (default: <state-dir>/blobs)")
 	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
 	fs.StringVar(&role, "role", "minion", "node role (minion|overlord)")
 
@@ -427,14 +455,62 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	defer ln.Close()
 
+	if strings.TrimSpace(stateDir) == "" {
+		stateDir = filepath.Dir(filepath.Clean(ledgerPath))
+	}
+	if strings.TrimSpace(blobsDir) == "" {
+		blobsDir = filepath.Join(stateDir, "blobs")
+	}
+	blobs, err := blob.New(blobsDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: open blob store: %v\n", err)
+		return 1
+	}
+	stopStore, err := stop.NewStore(stop.Config{StateDir: stateDir, Ledger: w})
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: init stop store: %v\n", err)
+		return 1
+	}
+	rec := telemetry.NewRecorder(telemetry.Config{})
+	rec.Record("core", fmt.Sprintf("trellisd serve starting node_id=%s role=%s", nodeID, role))
+
+	launcher := supervisor.NewLauncher(supervisor.WithLedger(w))
+	launcher.Gate = stopStore.Guard
+	onStopChange := func(st stop.Status) {
+		rec.Record("core", fmt.Sprintf("stop state changed local=%v kill_inflight=%v by=%s", st.Local, st.KillInflight, st.By))
+		if st.Local && st.KillInflight {
+			for _, l := range launcher.List() {
+				if l.State == supervisor.StateRunning {
+					_ = launcher.Signal(l.ID, supervisor.SignalKill)
+				}
+			}
+		}
+	}
+	// Baseline read here, not in the goroutine, so no stop written after this line
+	// can be missed; a stop already in force at start is applied at once.
+	initialStop, initialErr := stopStore.Status()
+	if initialErr == nil && (initialStop.Local || initialStop.Fleet) {
+		onStopChange(initialStop)
+	}
+	go func() { _ = stopStore.WatchFrom(ctx, 200*time.Millisecond, initialStop, initialErr, onStopChange) }()
+
 	srv := &api.Server{
 		Ledger:      w,
 		Policy:      eng,
+		Stop:        stopStore,
+		Recorder:    rec,
+		Blobs:       blobs,
+		OnStop:      onStopChange,
 		NodeID:      nodeID,
 		Role:        role,
 		CoreVersion: version.Version,
 		BundleHash:  bundleHash,
 		Principal:   servePrincipal(os.Getuid()),
+		Logf: func(format string, args ...any) {
+			msg := fmt.Sprintf(format, args...)
+			rec.Record("core", msg)
+			fmt.Fprintln(stderr, msg)
+		},
 	}
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
