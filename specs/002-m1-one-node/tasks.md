@@ -3,7 +3,7 @@
 Wave 0 (spikes, real hosts, result note in `docs/spikes/`)
 - [x] S1 Spike W1 / N S7: Windows WFP per-user outbound block, Job Object caps, pipe DACL agent SID only, with Defender on
 - [x] S2 Spike W2: `trellis-boot` replaces a running `trellisd.exe` at a fixed path and restores LKG, Defender on
-- [ ] S3 Spike L1: core binary size and RSS vs architecture 3.5 targets (Linux and Windows); own module `spikes/l1-footprint/`, runs with wave 2
+- [x] S3 Spike L1: core binary size and RSS vs architecture 3.5 targets (Linux and Windows); own module `spikes/l1-footprint/`, runs with wave 2
 
 Wave 1
 - [x] T011 `core/internal/supervisor`: Launcher interface, launch records, Linux fork/exec as uid/gid with fixed env and cgroup caps, heartbeat watch, restart with backoff (K1, design 6.3)
