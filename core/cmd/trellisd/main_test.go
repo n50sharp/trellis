@@ -187,3 +187,185 @@ func TestServeRejectsBothEndpoints(t *testing.T) {
 		t.Fatalf("code = %d, want 2 (stderr=%q)", code, stderr.String())
 	}
 }
+
+func TestCtlAgentRefusesNonRoot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("euid check test runs on linux")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("already running as root")
+	}
+
+	cases := [][]string{
+		{"ctl", "agent", "list"},
+		{"ctl", "agent", "create", "coder"},
+		{"ctl", "agent", "remove", "coder"},
+	}
+	for _, args := range cases {
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr)
+		if code == 0 {
+			t.Fatalf("run(%v) code = 0 as non-root, want non-zero", args)
+		}
+		if !strings.Contains(stderr.String(), "euid 0") && !strings.Contains(stderr.String(), "root") {
+			t.Errorf("run(%v) stderr = %q, want root/euid 0 refusal", args, stderr.String())
+		}
+	}
+}
+
+func TestCtlAgentUsageAndValidation(t *testing.T) {
+	origEuid := currentEuid
+	currentEuid = func() int { return 0 }
+	t.Cleanup(func() { currentEuid = origEuid })
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"ctl no args", []string{"ctl"}, 2},
+		{"ctl unknown", []string{"ctl", "nope"}, 2},
+		{"ctl agent no args", []string{"ctl", "agent"}, 2},
+		{"ctl agent unknown", []string{"ctl", "agent", "nope"}, 2},
+		{"ctl agent create no name", []string{"ctl", "agent", "create"}, 2},
+		{"ctl agent create extra arg", []string{"ctl", "agent", "create", "a", "b"}, 2},
+		{"ctl agent remove no name", []string{"ctl", "agent", "remove"}, 2},
+		{"ctl agent create bad name", []string{"ctl", "agent", "create", "--ledger", "", "BAD_NAME"}, 1},
+		{"ctl agent remove bad name", []string{"ctl", "agent", "remove", "--ledger", "", "BAD_NAME"}, 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(tc.args, &stdout, &stderr)
+			if code != tc.want {
+				t.Fatalf("run(%v) code = %d, want %d (stdout=%q, stderr=%q)", tc.args, code, tc.want, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestEnsureLedgerDirPreservesTraversableParent(t *testing.T) {
+	tmp := t.TempDir()
+	ledgerPath := filepath.Join(tmp, "trellis", "core", "ledger.db")
+
+	if err := ensureLedgerDir(ledgerPath); err != nil {
+		t.Fatalf("ensureLedgerDir: %v", err)
+	}
+
+	parentInfo, err := os.Stat(filepath.Join(tmp, "trellis"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parentInfo.Mode().Perm(); got != 0o755 {
+		t.Errorf("trellis parent dir mode = %04o, want 0755", got)
+	}
+
+	coreInfo, err := os.Stat(filepath.Join(tmp, "trellis", "core"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := coreInfo.Mode().Perm(); got != 0o700 {
+		t.Errorf("core dir mode = %04o, want 0700", got)
+	}
+}
+
+func TestCtlAgentRefusesWhileServeHoldsLedgerAndMatchesNodeID(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("unix socket test runs on linux")
+	}
+
+	origEuid := currentEuid
+	currentEuid = func() int { return 0 }
+	t.Cleanup(func() { currentEuid = origEuid })
+
+	// Use /tmp-backed temp dir to stay well under Linux sun_path (107 bytes).
+	dir, err := os.MkdirTemp("/tmp", "trellis-ctl-lock-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	ledgerPath := filepath.Join(dir, "trellis", "core", "ledger.db")
+	sockPath := filepath.Join(dir, "core.sock")
+	policyDir := filepath.Join("..", "..", "..", "policy")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var serveOut, serveErr bytes.Buffer
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- runContext(ctx, []string{
+			"serve",
+			"--ledger", ledgerPath,
+			"--socket", sockPath,
+			"--policy", policyDir,
+			"--node-id", "n-serve-01",
+		}, &serveOut, &serveErr)
+	}()
+
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for {
+		if _, err := os.Stat(sockPath); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("socket %s did not appear (stderr=%q)", sockPath, serveErr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// While serve is running, ctl agent create/remove must refuse before touching OS users.
+	for _, sub := range []string{"create", "remove"} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"ctl", "agent", sub, "--ledger", ledgerPath, "coder"}, &stdout, &stderr)
+		if code == 0 {
+			t.Fatalf("ctl agent %s succeeded while serve held ledger", sub)
+		}
+		if !strings.Contains(stderr.String(), "E_CONFLICT") && !strings.Contains(stderr.String(), "held") {
+			t.Errorf("ctl agent %s stderr = %q, want lock conflict message", sub, stderr.String())
+		}
+	}
+
+	// Append one event via serve so ledger.db records node_id = "n-serve-01".
+	conn, err := net.Dial("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := `{"jsonrpc":"2.0","id":1,"method":"ledger.append","params":{"events":[{"kind":"config_change","sensitivity":"public","payload":{"file":"a","key":"k","old_hash":"h1","new_hash":"h2","by":"aux"}}]}}` + "\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(conn).ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+
+	// Stop serve so the lock is released.
+	cancel()
+	select {
+	case code := <-codeCh:
+		if code != 0 {
+			t.Fatalf("serve exited %d (stderr=%q)", code, serveErr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+
+	// Now openCtlLedger without explicit --node-id should adopt "n-serve-01".
+	w, lock, err := openCtlLedger(ledgerPath, "n-local", false)
+	if err != nil {
+		t.Fatalf("openCtlLedger(implicit): %v", err)
+	}
+	_ = w.Close()
+	_ = lock.Close()
+
+	// Explicit conflicting --node-id must be refused.
+	if w, lock, err := openCtlLedger(ledgerPath, "n-other", true); err == nil {
+		_ = w.Close()
+		_ = lock.Close()
+		t.Fatal("openCtlLedger with explicit conflicting node_id succeeded, want error")
+	}
+}

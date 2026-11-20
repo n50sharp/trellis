@@ -11,21 +11,37 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 
+	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/version"
 )
 
-const usageText = `usage: trellisd <command>
+const (
+	defaultCtlLedgerPath = "/var/lib/trellis/core/ledger.db"
+	usageText            = `usage: trellisd <command>
 
 Commands:
   version    print version and exit
-  serve      run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)`
+  serve      run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)
+  ctl        admin control commands (requires euid 0): ctl agent create|list|remove <name>`
+
+	ctlUsageText = `usage: trellisd ctl agent <subcommand> [flags] [args]
+
+Subcommands:
+  create <name>    create agent user, home, and workspace
+  list             list provisioned agent accounts
+  remove <name>    remove agent user and workspace (archives home unless --archive=false)`
+)
+
+var currentEuid = os.Geteuid
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -53,10 +69,268 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 0
 	case "serve":
 		return runServe(ctx, args[1:], stdout, stderr)
+	case "ctl":
+		return runCtl(ctx, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, usageText)
 		return 2
 	}
+}
+
+func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if currentEuid() != 0 {
+		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root (euid 0)\n", errs.EForbidden)
+		return 1
+	}
+	if len(args) == 0 || args[0] != "agent" {
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
+	return runCtlAgent(ctx, args[1:], stdout, stderr)
+}
+
+func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
+	sub := args[0]
+	subArgs := args[1:]
+
+	fs := flag.NewFlagSet("ctl agent "+sub, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	defCfg := accounts.DefaultConfig()
+	var (
+		ledgerPath    string
+		nodeID        string
+		homesDir      string
+		workspacesDir string
+		archiveDir    string
+		archive       bool
+		noArchive     bool
+	)
+	fs.StringVar(&ledgerPath, "ledger", defaultCtlLedgerPath, "path to SQLite ledger.db (empty to skip)")
+	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
+	fs.StringVar(&homesDir, "homes-dir", defCfg.HomesDir, "parent directory for agent homes")
+	fs.StringVar(&workspacesDir, "workspaces-dir", defCfg.WorkspacesDir, "parent directory for agent workspaces")
+	fs.StringVar(&archiveDir, "archive-dir", defCfg.ArchiveDir, "directory for archived agent homes")
+	if sub == "remove" {
+		fs.BoolVar(&archive, "archive", true, "archive agent home before deletion")
+		fs.BoolVar(&noArchive, "no-archive", false, "do not archive agent home")
+	}
+
+	if err := fs.Parse(subArgs); err != nil {
+		return 2
+	}
+
+	nodeIDExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "node-id" {
+			nodeIDExplicit = true
+		}
+	})
+
+	switch sub {
+	case "create":
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, ctlUsageText)
+			return 2
+		}
+		name := fs.Arg(0)
+		if err := accounts.ValidateName(name); err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		w, lock, err := openCtlLedger(ledgerPath, nodeID, nodeIDExplicit)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		if lock != nil {
+			defer lock.Close()
+		}
+		if w != nil {
+			defer w.Close()
+		}
+		mgr, err := accounts.NewManager(accounts.Config{
+			HomesDir:      homesDir,
+			WorkspacesDir: workspacesDir,
+			ArchiveDir:    archiveDir,
+			Ledger:        w,
+			Principal:     "admin",
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		ag, err := mgr.Create(ctx, name)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "created agent %s (user=%s uid=%d home=%s workspace=%s)\n",
+			ag.Name, ag.OSUser, ag.UID, ag.Home, ag.Workspace)
+		return 0
+
+	case "list":
+		if fs.NArg() != 0 {
+			fmt.Fprintln(stderr, ctlUsageText)
+			return 2
+		}
+		mgr, err := accounts.NewManager(accounts.Config{
+			HomesDir:      homesDir,
+			WorkspacesDir: workspacesDir,
+			ArchiveDir:    archiveDir,
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent list: %v\n", err)
+			return 1
+		}
+		agents, err := mgr.List(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent list: %v\n", err)
+			return 1
+		}
+		for _, ag := range agents {
+			fmt.Fprintf(stdout, "%s\t%s\t%d\t%s\t%s\n", ag.Name, ag.OSUser, ag.UID, ag.Home, ag.Workspace)
+		}
+		return 0
+
+	case "remove":
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, ctlUsageText)
+			return 2
+		}
+		name := fs.Arg(0)
+		if err := accounts.ValidateName(name); err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		if noArchive {
+			archive = false
+		}
+		w, lock, err := openCtlLedger(ledgerPath, nodeID, nodeIDExplicit)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		if lock != nil {
+			defer lock.Close()
+		}
+		if w != nil {
+			defer w.Close()
+		}
+		mgr, err := accounts.NewManager(accounts.Config{
+			HomesDir:      homesDir,
+			WorkspacesDir: workspacesDir,
+			ArchiveDir:    archiveDir,
+			Ledger:        w,
+			Principal:     "admin",
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		archivePath, err := mgr.Remove(ctx, name, archive)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		if archivePath != "" {
+			fmt.Fprintf(stdout, "removed agent %s (archive=%s)\n", name, archivePath)
+		} else {
+			fmt.Fprintf(stdout, "removed agent %s\n", name)
+		}
+		return 0
+
+	default:
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
+}
+
+// ensureLedgerDir creates any missing parent directories above ledgerDir with mode 0755
+// (so e.g. /var/lib/trellis stays traversable for /var/lib/trellis/agents/<name>)
+// and creates ledgerDir itself with mode 0700 (core-only state).
+func ensureLedgerDir(ledgerPath string) error {
+	ledgerDir := filepath.Dir(filepath.Clean(ledgerPath))
+	if ledgerDir == "" || ledgerDir == "." {
+		return nil
+	}
+	var missing []string
+	cur := ledgerDir
+	for {
+		if _, err := os.Stat(cur); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat ledger dir %q: %w", cur, err)
+		}
+		missing = append(missing, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		p := missing[i]
+		mode := os.FileMode(0o755)
+		if p == ledgerDir {
+			mode = 0o700
+		}
+		if err := os.Mkdir(p, mode); err != nil && !os.IsExist(err) {
+			return fmt.Errorf("mkdir %q: %w", p, err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			return fmt.Errorf("chmod %04o %q: %w", mode, p, err)
+		}
+		if os.Geteuid() == 0 {
+			if err := os.Chown(p, 0, 0); err != nil {
+				return fmt.Errorf("chown 0:0 %q: %w", p, err)
+			}
+		}
+	}
+	return nil
+}
+
+func openCtlLedger(ledgerPath, nodeID string, nodeIDExplicit bool) (*ledger.Writer, io.Closer, error) {
+	p := strings.TrimSpace(ledgerPath)
+	if p == "" {
+		return nil, nil, nil
+	}
+	if err := ensureLedgerDir(p); err != nil {
+		return nil, nil, err
+	}
+	lock, err := acquireLedgerLock(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := ledger.Open(p, nodeID)
+	if err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("open ledger: %w", err)
+	}
+	evs, err := w.Read(1, 1)
+	if err != nil {
+		_ = w.Close()
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("read ledger head node_id: %w", err)
+	}
+	if len(evs) > 0 && evs[0].NodeID != "" && evs[0].NodeID != nodeID {
+		existingNodeID := evs[0].NodeID
+		_ = w.Close()
+		if nodeIDExplicit {
+			_ = lock.Close()
+			return nil, nil, errs.New(errs.EConflict, fmt.Sprintf("ledger %q uses node_id %q, cannot append with --node-id %q", p, existingNodeID, nodeID))
+		}
+		w, err = ledger.Open(p, existingNodeID)
+		if err != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("reopen ledger with node_id %q: %w", existingNodeID, err)
+		}
+	}
+	return w, lock, nil
 }
 
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -116,6 +390,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	h.Write([]byte{0})
 	h.Write(bundle.Policies)
 	bundleHash := "sha256:" + hex.EncodeToString(h.Sum(nil))
+
+	if err := ensureLedgerDir(ledgerPath); err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: create ledger dir: %v\n", err)
+		return 1
+	}
+	lock, err := acquireLedgerLock(ledgerPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: lock ledger: %v\n", err)
+		return 1
+	}
+	defer lock.Close()
 
 	w, err := ledger.Open(ledgerPath, nodeID)
 	if err != nil {
