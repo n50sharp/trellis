@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Full CI gate for Trellis Harness (docs/spec/05-design.md section 9, .specify/memory/constitution.md).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT}"
+
+unformatted="$(gofmt -l core)"
+if [[ -n "${unformatted}" ]]; then
+  echo "gofmt -l produced non-empty output:" >&2
+  echo "${unformatted}" >&2
+  exit 1
+fi
+
+(
+  cd "${ROOT}/core"
+  go vet ./...
+  go test ./...
+  GOOS=windows GOARCH=amd64 go vet ./...
+)
+
+VERSION="$(git describe --always --dirty)"
+COMMIT="$(git rev-parse --short HEAD)"
+LDFLAGS="-X trellis.dev/core/internal/version.Version=${VERSION} -X trellis.dev/core/internal/version.Commit=${COMMIT}"
+
+targets=(
+  "linux/amd64"
+  "linux/arm64"
+  "windows/amd64"
+)
+
+for target in "${targets[@]}"; do
+  os="${target%/*}"
+  arch="${target#*/}"
+  out_dir="${ROOT}/bin/${os}-${arch}"
+  mkdir -p "${out_dir}"
+  (
+    cd "${ROOT}/core"
+    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+  )
+done
+
+ver_out="$("${ROOT}/bin/linux-amd64/trellisd" version)"
+want_out="trellisd ${VERSION} (${COMMIT}) linux/amd64"
+if [[ "${ver_out}" != "${want_out}" ]]; then
+  echo "unexpected trellisd version output: got '${ver_out}', want '${want_out}'" >&2
+  exit 1
+fi
+echo "${ver_out}"
+
+boot_out="$("${ROOT}/bin/linux-amd64/trellis-boot" version)"
+want_boot="trellis-boot ${VERSION} (${COMMIT}) linux/amd64"
+if [[ "${boot_out}" != "${want_boot}" ]]; then
+  echo "unexpected trellis-boot version output: got '${boot_out}', want '${want_boot}'" >&2
+  exit 1
+fi
+echo "${boot_out}"
+
+(
+  cd "${ROOT}/aux"
+  pnpm install --frozen-lockfile
+  pnpm -r test
+)
+
+echo "CI OK"
