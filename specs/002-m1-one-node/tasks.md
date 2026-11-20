@@ -28,4 +28,3 @@ From T012 review cycle 3 (passed with 4 low findings, merged 2f8709f). Add to th
 - `accounts.go:192` Create: if the ledger append fails after the OS user is made, roll back (remove user, home, workspace) so a retry does not hit E_CONFLICT.
 - `accounts_linux.go:174` removeOS: delete home/workspace before `userdel`, or record `agent.removed` even when cleanup partly fails, so the ledger never misses a removal.
 - `accounts_linux.go:276` ensureParentDirRoot0755: only chmod/chown a dir it created; never retouch an existing system dir passed via `--homes-dir` and similar flags.
-- From cycle 2, still open: privileged test must use a temp root, not `/var/lib/trellis`; denial test must accept only EACCES/EPERM/EROFS/ENOENT; `ctl agent` must not open `ledger.db` while `trellisd serve` runs (route through the core API).
