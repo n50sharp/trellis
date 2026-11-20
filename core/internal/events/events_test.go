@@ -143,6 +143,17 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindGuardNotice,
 		KindTombstone,
 		KindConfigChange,
+		KindProcLaunched,
+		KindProcExited,
+		KindProcRestarted,
+		KindProcCrashloop,
+		KindAgentCreated,
+		KindAgentRemoved,
+		KindReleaseStaged,
+		KindReleaseActivated,
+		KindReleaseRolledBack,
+		KindReleaseQuarantined,
+		KindReleasePromotedLkg,
 	}
 
 	goKinds := AllKinds()

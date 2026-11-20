@@ -157,7 +157,18 @@
         "stop_cleared",
         "guard_notice",
         "tombstone",
-        "config_change"
+        "config_change",
+        "proc.launched",
+        "proc.exited",
+        "proc.restarted",
+        "proc.crashloop",
+        "agent.created",
+        "agent.removed",
+        "release.staged",
+        "release.activated",
+        "release.rolled_back",
+        "release.quarantined",
+        "release.promoted_lkg"
       ]
     },
     "Point": {
@@ -250,7 +261,18 @@
     "stop_cleared",
     "guard_notice",
     "tombstone",
-    "config_change"
+    "config_change",
+    "proc.launched",
+    "proc.exited",
+    "proc.restarted",
+    "proc.crashloop",
+    "agent.created",
+    "agent.removed",
+    "release.staged",
+    "release.activated",
+    "release.rolled_back",
+    "release.quarantined",
+    "release.promoted_lkg"
   ],
   "kinds": {
     "user_msg": {
@@ -1885,6 +1907,412 @@
         },
         "by": {
           "type": "string"
+        }
+      }
+    },
+    "proc.launched": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E05-S01",
+        "E02-S07"
+      ],
+      "required": [
+        "launch_id",
+        "principal",
+        "kind",
+        "os_user",
+        "pid",
+        "exe",
+        "caps"
+      ],
+      "properties": {
+        "launch_id": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "aux",
+            "agent",
+            "plugin"
+          ]
+        },
+        "os_user": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exe": {
+          "type": "string"
+        },
+        "caps": {
+          "type": "object"
+        }
+      }
+    },
+    "proc.exited": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E05-S01",
+        "E02-S07",
+        "E27-S01"
+      ],
+      "required": [
+        "launch_id",
+        "principal",
+        "pid",
+        "exit_code"
+      ],
+      "properties": {
+        "launch_id": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "signal": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "proc.restarted": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E02-S07",
+        "E15-S04"
+      ],
+      "required": [
+        "launch_id",
+        "prev_launch_id",
+        "principal",
+        "attempt",
+        "backoff_ms",
+        "reason"
+      ],
+      "properties": {
+        "launch_id": {
+          "type": "string"
+        },
+        "prev_launch_id": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "backoff_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "proc.crashloop": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E15-S04"
+      ],
+      "required": [
+        "launch_id",
+        "principal",
+        "crashes",
+        "window_s",
+        "reason"
+      ],
+      "properties": {
+        "launch_id": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "crashes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "window_s": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "agent.created": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E05-S01",
+        "E05-S02"
+      ],
+      "required": [
+        "agent",
+        "os_user",
+        "home",
+        "workspace"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "os_user": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "home": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "agent.removed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E05-S01",
+        "E05-S08"
+      ],
+      "required": [
+        "agent",
+        "os_user",
+        "archived"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "os_user": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "archive_path": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "release.staged": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E15-S04"
+      ],
+      "required": [
+        "slot",
+        "version",
+        "bundle_hash"
+      ],
+      "properties": {
+        "slot": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "bundle_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "previous_version": {
+          "type": "string"
+        }
+      }
+    },
+    "release.activated": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E15-S04"
+      ],
+      "required": [
+        "slot",
+        "version",
+        "bundle_hash",
+        "probation_until"
+      ],
+      "properties": {
+        "slot": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "bundle_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "previous_slot": {
+          "type": "string"
+        },
+        "probation_until": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "release.rolled_back": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E15-S04"
+      ],
+      "required": [
+        "from_slot",
+        "to_slot",
+        "reason"
+      ],
+      "properties": {
+        "from_slot": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "to_slot": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "from_version": {
+          "type": "string"
+        },
+        "to_version": {
+          "type": "string"
+        },
+        "bundle_hash": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "manual": {
+          "type": "boolean"
+        }
+      }
+    },
+    "release.quarantined": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E15-S04"
+      ],
+      "required": [
+        "slot",
+        "reason"
+      ],
+      "properties": {
+        "slot": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "bundle_hash": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "release.promoted_lkg": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E15-S04"
+      ],
+      "required": [
+        "slot",
+        "version",
+        "bundle_hash"
+      ],
+      "properties": {
+        "slot": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "bundle_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
         }
       }
     }
