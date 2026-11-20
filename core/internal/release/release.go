@@ -509,11 +509,15 @@ func (m *Manager) Rollback() error {
 	if m.state.LKG == "" || m.state.Current == "" || m.state.Current == m.state.LKG {
 		return errs.New(errs.EConflict, "release: no last-known-good slot to roll back to")
 	}
+	if m.slotRefLocked(m.state.LKG).Status == SlotQuarantined {
+		return errs.New(errs.EConflict, fmt.Sprintf("release: cannot roll back to quarantined last-known-good slot %q", m.state.LKG))
+	}
 	return m.rollbackFromProbationLocked("manual rollback", true)
 }
 
 // Quarantine marks slot ("a" or "b") quarantined. If slot is currently running in
-// probation with a distinct LKG, Quarantine rolls back to LKG first.
+// probation with a valid non-quarantined LKG fallback, Quarantine rolls back to LKG first.
+// The active or fallback LKG slot cannot be quarantined.
 func (m *Manager) Quarantine(slot string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -526,10 +530,13 @@ func (m *Manager) Quarantine(slot string) error {
 	}
 
 	if slot == m.state.Current {
-		if m.state.LKG != "" && m.state.LKG != slot {
+		if m.state.LKG != "" && m.state.LKG != slot && m.slotRefLocked(m.state.LKG).Status != SlotQuarantined {
 			return m.rollbackFromProbationLocked("quarantined active probation slot", true)
 		}
 		return errs.New(errs.EConflict, fmt.Sprintf("release: cannot quarantine active LKG slot %q without fallback", slot))
+	}
+	if slot == m.state.LKG {
+		return errs.New(errs.EConflict, fmt.Sprintf("release: cannot quarantine last-known-good slot %q", slot))
 	}
 
 	target := m.slotRefLocked(slot)
@@ -554,9 +561,21 @@ func (m *Manager) rollbackFromProbationLocked(reason string, manual bool) error 
 	failedState := *m.slotRefLocked(failedSlot)
 	lkgSlot := m.state.LKG
 
+	if lkgSlot != "" && m.slotRefLocked(lkgSlot).Status == SlotQuarantined {
+		if manual {
+			return errs.New(errs.EConflict, fmt.Sprintf("release: cannot roll back to quarantined last-known-good slot %q", lkgSlot))
+		}
+		// Never reactivate a quarantined slot on failure; clear LKG and quarantine without fallback.
+		lkgSlot = ""
+		m.state.LKG = ""
+	}
+
 	if lkgSlot == "" || lkgSlot == failedSlot {
 		_ = os.Remove(m.currentPath)
 		m.state.Current = ""
+		if m.state.LKG == failedSlot {
+			m.state.LKG = ""
+		}
 		m.state.ProbationUntil = nil
 		m.slotRefLocked(failedSlot).Status = SlotQuarantined
 		if err := m.saveStateLocked(); err != nil {
@@ -680,7 +699,11 @@ func (m *Manager) loadOrInitStateLocked() error {
 		// Reconcile if crash happened between atomic pointer flip and state.json write.
 		prevCurrent := st.Current
 		st.Current = ptr
-		if ptr == st.LKG && prevCurrent != "" {
+		lkgRef := &st.Slots.A
+		if st.LKG == SlotB {
+			lkgRef = &st.Slots.B
+		}
+		if ptr == st.LKG && prevCurrent != "" && lkgRef.Status != SlotQuarantined {
 			st.ProbationUntil = nil
 			if prevCurrent == SlotA {
 				st.Slots.A.Status = SlotQuarantined

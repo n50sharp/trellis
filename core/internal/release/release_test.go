@@ -703,6 +703,139 @@ func TestEdgeCasesProbationLockExpiryAndQuarantineActiveProbation(t *testing.T) 
 	}
 }
 
+func TestQuarantineLKGDuringProbationAndQuarantinedLKGRollbackRefused(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "root")
+	pub, priv := mustKeyPair(t)
+	clock := &fakeClock{now: time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)}
+	w := openTestLedger(t, tmp)
+
+	mgr, err := NewManager(Config{
+		Root:        root,
+		Ledger:      w,
+		PinnedKey:   pub,
+		PinnedKeyID: "realm-key-2026",
+		Now:         clock.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	// Establish v0.1.0 as LKG in slot a.
+	b1, sig1 := buildSignedBundle(t, filepath.Join(tmp, "v1"), "0.1.0", map[string]string{"app.js": "1"}, "realm-key-2026", priv, clock.Now())
+	if err := mgr.Stage(b1, sig1); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Activate(); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(10 * time.Minute)
+	if err := mgr.Healthy(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stage and activate v0.2.0 into slot b (current=b in probation, lkg=a).
+	b2, sig2 := buildSignedBundle(t, filepath.Join(tmp, "v2"), "0.2.0", map[string]string{"app.js": "2"}, "realm-key-2026", priv, clock.Now())
+	if err := mgr.Stage(b2, sig2); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Activate(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Quarantining the LKG slot "a" while "b" is in probation must be rejected.
+	err = mgr.Quarantine(SlotA)
+	if err == nil {
+		t.Fatal("expected Quarantine(a) to fail while a is LKG")
+	}
+	var eErr *errs.Error
+	if !errors.As(err, &eErr) || eErr.Code != errs.EConflict {
+		t.Fatalf("expected EConflict from Quarantine(a), got %v", err)
+	}
+	st := mgr.Status()
+	if st.LKG != SlotA || st.Slots.A.Status != SlotActive || st.Current != SlotB || st.Slots.B.Status != SlotProbation {
+		t.Fatalf("state mutated after rejected Quarantine(a): %+v", st)
+	}
+
+	// Defense-in-depth: if state.json on disk has a quarantined LKG, Rollback() must refuse it
+	// and Failed() must never reactivate the quarantined slot or flip the pointer to it.
+	corruptRoot := filepath.Join(tmp, "corrupt-root")
+	corruptMgr, err := NewManager(Config{
+		Root:        corruptRoot,
+		Ledger:      w,
+		PinnedKey:   pub,
+		PinnedKeyID: "realm-key-2026",
+		Now:         clock.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewManager corruptRoot: %v", err)
+	}
+	if err := corruptMgr.Stage(b1, sig1); err != nil {
+		t.Fatal(err)
+	}
+	if err := corruptMgr.Activate(); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(10 * time.Minute)
+	if err := corruptMgr.Healthy(); err != nil {
+		t.Fatal(err)
+	}
+	if err := corruptMgr.Stage(b2, sig2); err != nil {
+		t.Fatal(err)
+	}
+	if err := corruptMgr.Activate(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an on-disk state where LKG slot "a" is marked quarantined.
+	diskSt, err := ReadStatus(corruptRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskSt.Slots.A.Status = SlotQuarantined
+	raw, err := json.MarshalIndent(diskSt, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(corruptRoot, "aux", "state.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := NewManager(Config{
+		Root:        corruptRoot,
+		Ledger:      w,
+		PinnedKey:   pub,
+		PinnedKeyID: "realm-key-2026",
+		Now:         clock.Now,
+	})
+	if err != nil {
+		t.Fatalf("reload NewManager: %v", err)
+	}
+	if err := reloaded.Rollback(); err == nil {
+		t.Fatal("expected Rollback() to refuse quarantined LKG slot")
+	}
+	if reloaded.Status().Slots.A.Status != SlotQuarantined {
+		t.Fatalf("quarantined LKG slot status changed after refused Rollback: %+v", reloaded.Status())
+	}
+	if cur, err := reloaded.CurrentSlot(); err != nil || cur != SlotB {
+		t.Fatalf("current pointer changed after refused Rollback: cur=%q err=%v", cur, err)
+	}
+
+	if err := reloaded.Failed("crashloop"); err != nil {
+		t.Fatalf("Failed() with quarantined LKG: %v", err)
+	}
+	afterFail := reloaded.Status()
+	if afterFail.Slots.A.Status != SlotQuarantined || afterFail.Slots.B.Status != SlotQuarantined {
+		t.Fatalf("expected both slots quarantined without reactivating a: %+v", afterFail)
+	}
+	if afterFail.Current != "" || afterFail.LKG != "" {
+		t.Fatalf("expected empty Current and LKG after Failed with no valid fallback: %+v", afterFail)
+	}
+	if _, err := os.Stat(filepath.Join(corruptRoot, "aux", "current")); !os.IsNotExist(err) {
+		t.Fatalf("expected current pointer removed when no valid LKG exists, got err=%v", err)
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
 		a, b string
