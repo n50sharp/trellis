@@ -459,7 +459,7 @@ func TestPrivilegedWindowsAgentLifecycleAnd20PathDenial(t *testing.T) {
 	knownGaps := 0
 	for _, p := range res.UnexpectedOK {
 		if strings.EqualFold(p, windowsKnownGapPublic) {
-			// KNOWN GAP (tracked, decision pending): C:\Users\Public grants NT AUTHORITY\SERVICE
+			// KNOWN GAP (accepted by owner 2026-11-20, security note in architecture 3.4): C:\Users\Public grants NT AUTHORITY\SERVICE
 			// create-file/create-folder, and every service-logon token carries SERVICE. Account
 			// ACLs alone cannot close it; it needs low integrity or install-time deny ACEs.
 			t.Logf("KNOWN GAP: agent can write %s (NT AUTHORITY\\SERVICE has AD,WD there)", p)
