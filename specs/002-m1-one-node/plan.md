@@ -12,7 +12,7 @@
 ## Test environments (owner decision D1, D2)
 - **Linux privileged tests** need root (useradd, setuid launch, cgroups, nftables). This host has no passwordless
   sudo and no VM tool. Proposal: the owner installs LXD once (`sudo snap install lxd && sudo lxd init --auto`);
-  the factory then runs privileged suites inside a throwaway Ubuntu 24.04 **VM** (`lxc launch --vm`), destroyed
+  the factory then runs privileged suites inside a throwaway Ubuntu 24.04 LXD **system container** (host has no KVM, so no VM; `scripts/priv-linux.sh`), destroyed
   after each run. Nothing privileged runs on this host.
 - **Windows privileged tests** need Administrator (local users, ACLs, WFP filters, a service). Options: Ryzen
   (`ngom-ryzen5800x`, already on the tailnet) with every test object prefixed `trellis-test-` and removed after
