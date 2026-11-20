@@ -426,6 +426,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		Principal:   servePrincipal(os.Getuid()),
 	}
 
+	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
+	fmt.Fprintln(stdout, "READY")
 	if err := srv.Serve(ctx, ln); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1

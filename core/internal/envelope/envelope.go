@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -848,4 +849,25 @@ func walkJSONContainer(dec *json.Decoder, open json.Delim) error {
 	}
 
 	return fmt.Errorf("unexpected delimiter %v", open)
+}
+
+// ParseOwnerKeys parses owner-keys.json, shared by trellis-boot (core swap) and trellisd
+// (release activation): {"keys": {"<id>": "<base64 ed25519>"}} or the bare id->key map.
+func ParseOwnerKeys(b []byte) (map[string]ed25519.PublicKey, error) {
+	var doc struct{ Keys map[string]ed25519.PublicKey }
+	var keys map[string]ed25519.PublicKey
+	if json.Unmarshal(b, &doc) == nil && doc.Keys != nil {
+		keys = doc.Keys
+	} else if err := json.Unmarshal(b, &keys); err != nil {
+		return nil, fmt.Errorf("parse owner keys JSON: %w", err)
+	}
+	for id, pub := range keys {
+		if strings.TrimSpace(id) == "" || len(pub) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("owner keys: invalid ed25519 public key for %q", id)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("owner keys: no keys provided")
+	}
+	return keys, nil
 }

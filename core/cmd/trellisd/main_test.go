@@ -158,6 +158,9 @@ func TestServeSubcommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("trellisd serve exited with code %d (stderr=%q)", code, stderr.String())
 		}
+		if stdout.String() != "READY\n" {
+			t.Fatalf("stdout = %q, want the trellis-boot readiness line \"READY\\n\"", stdout.String())
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("trellisd serve did not exit within 2s after context cancel")
 	}
