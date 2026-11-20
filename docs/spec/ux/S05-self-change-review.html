@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S05 · Self-change review — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* S05 self-change review page */
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.pcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:16px;align-items:start}
+.pcard{position:relative;display:flex;flex-direction:column}
+.pipe{width:100%;height:auto;display:block;margin:10px 0 2px}
+.pipe .seg{stroke:var(--border-2);stroke-width:2.5;stroke-linecap:round}
+.pipe .seg.done{stroke:var(--teal);stroke-dasharray:6 6;animation:flow 2.6s linear infinite}
+.pipe .seg.cur{stroke:var(--attn);stroke-dasharray:6 6;animation:flow 1.8s linear infinite}
+.pipe .seg.fail{stroke:var(--block)}
+.pipe .seg.back{stroke:var(--attn);stroke-dasharray:3 5;animation:flow 2.2s linear infinite}
+.pipe .nod{stroke:var(--border-2);stroke-width:2;fill:var(--bg-2)}
+.pipe .g.done .nod{fill:rgba(45,212,191,.14);stroke:var(--teal)}
+.pipe .g.cur .nod{fill:var(--grad-btn);stroke:transparent}
+.pipe .g.fail .nod{fill:rgba(239,68,68,.16);stroke:var(--block)}
+.pipe .halo{fill:none;stroke:var(--attn);stroke-width:1.6;transform-box:fill-box;transform-origin:center;animation:nodePulse 1.6s var(--ease-inout) infinite}
+.pipe .mk{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.pipe .g.done .mk{stroke:var(--ok-text)}
+.pipe .g.fail .mk{stroke:var(--block-text)}
+.pipe .g.cur .mk{stroke:#fff}
+.pipe .lbl{fill:var(--muted);font-size:11px;font-weight:600}
+.pipe .g.done .lbl,.pipe .g.cur .lbl{fill:var(--text)}
+.pipe .g.fail .lbl{fill:var(--block-text)}
+.pipe .blbl{fill:var(--attn-text);font-size:11px;font-weight:700}
+@keyframes nodePulse{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(1.22);opacity:.5}}
+.bar{height:8px;border-radius:99px;background:var(--border);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--attn)}
+.ba{margin-top:12px;border:1px solid rgba(113,141,180,.22);border-radius:12px;padding:12px;background:var(--bg-2)}
+.ba-h{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--muted);margin-bottom:10px}
+.ba-h b{color:var(--text)}
+.ba-c{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ba-col .bf-lbl{font-size:10.5px;color:var(--faint);margin-bottom:4px}
+.barbox{height:10px;border-radius:99px;background:var(--border);overflow:hidden;position:relative}
+.barbox i{display:block;position:absolute;left:0;top:0;height:100%}
+.barbox i.bf{background:var(--grad-btn)}
+.barbox i.af{background:linear-gradient(90deg,#0F766E,#15803D)}
+.barbox i.af.bad{background:var(--fill-dgr)}
+.ba-col .v{font-size:13px;font-weight:800;margin-top:5px}
+.ba-delta{font-size:12px;font-weight:800}
+@keyframes growX{from{transform:scaleX(0)}}
+.ringwrap{margin-top:12px;border:1px solid rgba(113,141,180,.22);border-radius:12px;padding:12px;background:var(--bg-2);overflow:hidden}
+.ringmap{width:100%;height:auto;display:block}
+.ringmap .lnk{stroke:var(--border-2);stroke-width:1.2}
+.ringmap .lnk.lit{stroke:rgba(45,212,191,.6);stroke-dasharray:3 4;animation:flow 2.4s linear infinite}
+.ringmap .mn{fill:var(--bg);stroke:var(--border-2);stroke-width:1.6}
+.ringmap .mn.live{fill:rgba(45,212,191,.16);stroke:var(--teal)}
+.ringmap .mn.c{fill:url(#rmG);stroke:transparent}
+.ringmap text{fill:var(--muted);font-size:8px;font-weight:600}
+.ringmap text.hi{fill:var(--ok-text)}
+.ringmap text.c{fill:#C4B5FD}
+.canary{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.canary .m{display:inline-flex;align-items:center;gap:6px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--text-2)}
+.diff{margin-top:10px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--bg)}
+.diff-h{display:flex;gap:8px;align-items:center;padding:8px 13px;background:var(--bg-2);border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:var(--text)}
+.diff-h .fid{color:var(--muted);font-weight:400;font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace}
+.diff-l{display:flex;gap:9px;padding:2px 13px;font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;font-size:12px;line-height:1.6;color:var(--text-2)}
+.diff-l .ln{width:14px;flex-shrink:0;text-align:center;font-weight:800;color:var(--faint)}
+.diff-l .tx{white-space:pre-wrap}
+.diff-l.add{background:rgba(34,197,94,.08)}
+.diff-l.add .ln{color:var(--ok-text)}
+.diff-l.del{background:rgba(239,68,68,.09)}
+.diff-l.del .ln{color:var(--block-text)}
+.diff-l.ctx{color:var(--muted)}
+.actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:center}
+.actions .ckp{width:15px;height:15px;flex-shrink:0}
+.actions .ckp path{fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:26;stroke-dashoffset:26;transition:stroke-dashoffset 300ms var(--ease-out) 100ms}
+.btn.done .ckp path,.btn.okit .ckp path{stroke-dashoffset:0!important}
+.btn.okit{background:linear-gradient(135deg,#0F766E,#15803D);border-color:transparent;color:#fff}
+.btn.dgr.rollback{padding:11px 20px;font-size:14px;box-shadow:0 8px 22px -8px rgba(185,28,28,.6)}
+.btn.done{pointer-events:none}
+.toast-wrap{position:fixed;top:70px;right:22px;z-index:95;display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk act" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Self-change review</h1>
+<div class="sub enter" style="--d:20ms">What agents changed about themselves — with evidence it works, and one-tap rollback.</div>
+
+<div class="pcards">
+<div class="card pcard enter" style="--d:60ms">
+<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+<strong>How daily summaries are written</strong>
+<span class="tag" style="background:#2F2308;color:#FBBF24;border:1px solid #4A3A0F">Proposed</span>
+</div>
+<div class="small muted" style="margin:6px 0">by overlord-01 · planner agent · proposed 1 h ago</div>
+<div style="color:var(--text-2)">Human summary: "summaries now lead with decisions, and quote the tools that produced the numbers. Retry added on file saves."</div>
+<div class="small muted" style="margin-top:8px">Files: <span style="color:var(--text-2)">summaries.py · templates/daily.md</span></div>
+
+<svg class="pipe" viewBox="0 0 640 72" role="img" aria-label="Pipeline: at the proposed stage — verification not started"><line class="seg" x1="40" y1="40" x2="185" y2="40"/><line class="seg" x1="185" y1="40" x2="330" y2="40"/><line class="seg" x1="330" y1="40" x2="475" y2="40"/><line class="seg" x1="475" y1="40" x2="600" y2="40"/>
+<g class="g cur" transform="translate(40,40)"><circle class="halo" cx="0" cy="0" r="18"/><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4 0 2.6 2.6 5-6" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">proposed</text></g>
+<g class="g" transform="translate(185,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">tests</text></g>
+<g class="g" transform="translate(330,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">eval</text></g>
+<g class="g" transform="translate(475,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">canary</text></g>
+<g class="g" transform="translate(600,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">fleet</text></g>
+</svg>
+
+<div class="small muted" style="margin-top:8px">Gate: <span style="color:var(--attn)">verification incomplete — canary not started</span>. Approve stays off until the gate runs (the proposer cannot edit gate results).</div>
+<div class="actions">
+<button class="btn vd" title="Open full diff (mock)">View diff</button>
+<button class="btn pri" disabled title="Disabled — gate has not verified this yet">✓ Approve &amp; publish</button>
+<a class="small why" href="#" style="margin-left:auto;color:var(--link)">why did this happen →</a>
+</div>
+</div>
+
+<div class="card pcard enter" style="--d:100ms">
+<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+<strong>Retry on file saves (3 attempts)</strong>
+<span class="tag" style="background:#2F2308;color:#FBBF24;border:1px solid #4A3A0F">Rolling out — canary</span>
+</div>
+<div class="small muted" style="margin:6px 0">by overlord-01 · main agent · started 30 min ago</div>
+<div class="small" style="color:var(--text-2)">Human summary: "saving a file retries 3× with backoff instead of failing the first write."</div>
+
+<svg class="pipe" viewBox="0 0 640 72" role="img" aria-label="Pipeline: tests and eval passed, canary running, fleet pending"><line class="seg done" x1="40" y1="40" x2="185" y2="40"/><line class="seg done" x1="185" y1="40" x2="330" y2="40"/><line class="seg done" x1="330" y1="40" x2="475" y2="40"/><line class="seg" x1="475" y1="40" x2="600" y2="40"/>
+<g class="g done" transform="translate(40,40)"><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4.5 0 3 3 5.5-6.5" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">proposed</text></g>
+<g class="g done" transform="translate(185,40)"><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4.5 0 3 3 5.5-6.5" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">tests</text></g>
+<g class="g done" transform="translate(330,40)"><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4.5 0 3 3 5.5-6.5" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">eval</text></g>
+<g class="g cur" transform="translate(475,40)"><circle class="halo" cx="0" cy="0" r="18"/><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">canary</text></g>
+<g class="g" transform="translate(600,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">fleet</text></g>
+</svg>
+
+<div class="small muted" style="margin-top:8px">Test / eval gate: <span class="tag" style="background:#0F2A1B;color:#4ADE80;border:1px solid #1B4530">passed</span> · run by <strong>harness-gate</strong> (proposer cannot edit) · 28/28 evals green</div>
+
+<div class="diff" aria-label="Diff view: io.py, old versus new">
+<div class="diff-h">io.py <span class="fid">old ↔ new · build-01/main</span></div>
+<div class="diff-l ctx"><span class="ln"> </span><span class="tx"> def save(path, data):</span></div>
+<div class="diff-l del"><span class="ln">−</span><span class="tx">-    open(path,"w").write(data)</span></div>
+<div class="diff-l add"><span class="ln">+</span><span class="tx">+    for attempt in (1,2,3):</span></div>
+<div class="diff-l add"><span class="ln">+</span><span class="tx">+        try: open(path,"w").write(data); return</span></div>
+<div class="diff-l add"><span class="ln">+</span><span class="tx">+        except OSError: sleep(0.5*attempt)</span></div>
+<div class="diff-l add"><span class="ln">+</span><span class="tx">+    raise OSError("save failed after 3 attempts")</span></div>
+</div>
+
+<div class="ba"><div class="ba-h"><span><b>Save failures / week</b> · before vs after</span><span class="ba-delta ok-text">▼ 100%</span></div>
+<div class="ba-c">
+<div class="ba-col"><span class="bf-lbl">Before</span><div class="barbox"><i class="bf" style="width:87.5%"></i></div><div class="v">7</div></div>
+<div class="ba-col"><span class="bf-lbl">After</span><div class="barbox"><i class="af" style="width:4%"></i></div><div class="v ok-text">0</div></div>
+</div>
+</div>
+
+<div class="row" style="justify-content:space-between;margin-top:12px"><span class="small muted">Canary rollout — 4 of 9 machines</span><span class="small" style="color:var(--attn)">44%</span></div>
+<div class="bar"><i style="width:44%"></i></div>
+
+<div class="ringwrap"><div class="small muted" style="margin-bottom:6px">Canary ring — which machines run the new change</div>
+<svg class="ringmap" viewBox="0 0 240 240" role="img" aria-label="Canary ring map: 4 of 9 machines running the change">
+<defs><linearGradient id="rmG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0F766E"/><stop offset="1" stop-color="#5A4BD1"/></linearGradient></defs>
+<line class="lnk lit" x1="120" y1="120" x2="120" y2="34"/><line class="lnk lit" x1="120" y1="120" x2="180.8" y2="59.2"/><line class="lnk lit" x1="120" y1="120" x2="206" y2="120"/><line class="lnk lit" x1="120" y1="120" x2="180.8" y2="180.8"/>
+<line class="lnk" x1="120" y1="120" x2="120" y2="206"/><line class="lnk" x1="120" y1="120" x2="59.2" y2="180.8"/><line class="lnk" x1="120" y1="120" x2="34" y2="120"/><line class="lnk" x1="120" y1="120" x2="59.2" y2="59.2"/>
+<g><circle class="mn c" cx="120" cy="120" r="20"/><text class="c" x="120" y="124" text-anchor="middle">overlord</text></g>
+<g><circle class="mn live" cx="120" cy="34" r="10"/><text class="hi" x="120" y="20" text-anchor="middle">build-01</text></g>
+<g><circle class="mn live" cx="180.8" cy="59.2" r="10"/><text class="hi" x="180.8" y="77" text-anchor="middle">win-02</text></g>
+<g><circle class="mn live" cx="206" cy="120" r="10"/><text class="hi" x="206" y="143" text-anchor="middle">devbox-03</text></g>
+<g><circle class="mn live" cx="180.8" cy="180.8" r="10"/><text class="hi" x="180.8" y="203" text-anchor="middle">ryzen-win</text></g>
+<g><circle class="mn" cx="120" cy="206" r="10"/><text x="120" y="228" text-anchor="middle">pi-01</text></g>
+<g><circle class="mn" cx="59.2" cy="180.8" r="10"/><text x="59.2" y="203" text-anchor="middle">lab-02</text></g>
+<g><circle class="mn" cx="34" cy="120" r="10"/><text x="34" y="143" text-anchor="middle">nas-01</text></g>
+<g><circle class="mn" cx="59.2" cy="59.2" r="10"/><text x="59.2" y="83" text-anchor="middle">edge-01</text></g>
+</svg>
+<div class="canary">
+<span class="m"><span class="dot ok"></span>build-01</span>
+<span class="m"><span class="dot ok"></span>win-02</span>
+<span class="m"><span class="dot ok"></span>devbox-03</span>
+<span class="m"><span class="dot ok"></span>ryzen-win</span>
+<span class="m"><span class="dot offc"></span>5 machines pending</span>
+</div>
+</div>
+
+<div class="actions">
+<button class="btn pri approveall" title="Gate is green — continue to the full fleet (mock)"><svg class="ckp" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.4 4.4L19 7.5"/></svg><span class="lbl">Approve — roll out to all machines</span></button>
+<button class="btn dgr rollback rb" title="Instant rollback to last good (mock)"><span class="lbl">↩ Roll back</span></button>
+<a class="small vd" href="#" style="margin-left:auto;color:var(--link)">open full diff</a>
+</div>
+</div>
+
+<div class="card pcard enter rolledback" style="--d:140ms">
+<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+<strong>New memory dedupe strategy</strong>
+<span class="tag" style="background:#2E0E0E;color:#F87171;border:1px solid #4A1A1A">Rolled back automatically</span>
+</div>
+<div class="small muted" style="margin:6px 0">by overlord-01 · planner agent · proposed 5 h ago · rolled back 3 h ago</div>
+<div style="color:var(--text-2)">Human summary: "merge near-duplicate memory facts into one with a confidence score."</div>
+
+<svg class="pipe" viewBox="0 0 640 72" role="img" aria-label="Pipeline: failed at eval and auto-rolled back"><line class="seg back" x1="330" y1="16" x2="40" y2="16"/><text class="blbl" x="185" y="8" text-anchor="middle">auto-rollback · 3 h ago</text>
+<line class="seg done" x1="40" y1="40" x2="185" y2="40"/><line class="seg fail" x1="185" y1="40" x2="330" y2="40"/><line class="seg" x1="330" y1="40" x2="475" y2="40"/><line class="seg" x1="475" y1="40" x2="600" y2="40"/>
+<g class="g done" transform="translate(40,40)"><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4.5 0 3 3 5.5-6.5" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">proposed</text></g>
+<g class="g done" transform="translate(185,40)"><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4.5 0 3 3 5.5-6.5" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">tests</text></g>
+<g class="g fail" transform="translate(330,40)"><circle class="nod" cx="0" cy="0" r="13"/><path class="mk" d="m-4-4 8 8m0-8-8 8" fill="none"/><text class="lbl" x="0" y="26" text-anchor="middle">eval</text></g>
+<g class="g" transform="translate(475,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">canary</text></g>
+<g class="g" transform="translate(600,40)"><circle class="nod" cx="0" cy="0" r="13"/><text class="lbl" x="0" y="26" text-anchor="middle">fleet</text></g>
+</svg>
+
+<div class="small" style="margin-top:8px">Test / eval gate: <span class="tag" style="background:#2E0E0E;color:#F87171;border:1px solid #4A1A1A">failed</span> · run by <strong>harness-gate</strong> · recall dropped 18% on the test set</div>
+
+<div class="ba"><div class="ba-h"><span><b>Recall on test set</b> · before vs after</span><span class="ba-delta block-text">▼ 18%</span></div>
+<div class="ba-c">
+<div class="ba-col"><span class="bf-lbl">Before</span><div class="barbox"><i class="bf" style="width:94%"></i></div><div class="v">94%</div></div>
+<div class="ba-col"><span class="bf-lbl">After</span><div class="barbox"><i class="af bad" style="width:76%"></i></div><div class="v block-text">76%</div></div>
+</div>
+</div>
+
+<div class="small muted" style="margin-top:12px">Rollback status: <span style="color:var(--ok)">back to last good (2e44a1) — all 9 machines confirmed</span></div>
+<div class="actions">
+<button class="btn vd" title="Open full diff (mock)">View diff</button>
+<a class="small why" href="#" style="margin-left:auto;color:var(--link)">why did this happen →</a>
+</div>
+</div>
+</div>
+
+<div class="small muted enter" style="--d:180ms;margin-top:20px">Mockup S05 · Thales build grid · no real data. Anything gated red rolls back on its own; a human can always roll back with one tap (G6).</div>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="i-fleet" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="4.8" cy="19" r="2.2"/><circle cx="19.2" cy="19" r="2.2"/><path d="M10.3 6.9C8.7 9.2 6.9 13 6.2 17.7M13.7 6.9c1.6 2.3 3.4 6.1 4.1 10.8M12 7.2v2.4M9.7 12.4h4.6"/></symbol>
+<symbol id="i-minion" viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="11" rx="2.5"/><path d="M9.5 4V2.8m5 1.2V2.8M12 15v3.2M9 18.2h6"/><path d="M9.4 8.6h.01M12 8.6h.01M14.6 8.6h.01"/><path d="M9.6 11.2h4.8"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 6.2A2.5 2.5 0 0 1 6.5 3.7h11A2.5 2.5 0 0 1 20 6.2v6.2a2.5 2.5 0 0 1-2.5 2.5h-7l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 12.4z"/></symbol>
+<symbol id="i-approvals" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2.5"/><path d="M9 4V3.2h6V4"/><path d="m9.5 13.4 2 2 3.6-4.1"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="m9 11.4 2.2 2.2 3.9-4.3"/></symbol>
+<symbol id="i-guardrails" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="M8.4 9.4h7.2M8.4 12.4h7.2"/></symbol>
+<symbol id="i-memory" viewBox="0 0 24 24"><rect x="7" y="4.5" width="10" height="12.5" rx="2"/><path d="M9.8 4.5V3.2m4.4 1.3V3.2M9.8 17v1.8m4.4-1.8v1.8M7 9.6H4.8M7 14.4H4.8m15.2-4.8H17m0 4.8h2.2"/><path d="M9.8 8.4h4.4v3.4H9.8zM9.8 15h4.4"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M4.2 10.6A8.1 8.1 0 0 1 12 3.8a8.2 8.2 0 1 1-8.2 8.2"/><path d="M4.2 10.6V5.8m0 4.8h4.9M12 8.4v4l3.2 1.9"/></symbol>
+<symbol id="i-schedule" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3.1 2"/></symbol>
+<symbol id="i-canvas" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M9.2 5 8.3 2.2m6.5 2.8 1-2.8M4 12.3l-2.3-.4m22.6 1-2.3-.4"/><path d="M12 8.6v4.8M9.6 11h4.8"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.3h17M8.6 9.3v8M14.4 9.3v5.5"/></symbol>
+<symbol id="i-observability" viewBox="0 0 24 24"><path d="M3.5 12.5h3.7l1.8-4.4 3 7.6 2.1-5.2 1.3 2h5.1"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 3.6v2.2m0 12.6v2.2M3.6 12h2.2m12.6 0h2.2M6 6l1.6 1.6m8.8 8.8L18 18m0-12-1.6 1.6M7.6 16.4 6 18"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M9 6.2v11.6L18 12z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11" stroke-width="2.4"/></symbol>
+<symbol id="i-takeover" viewBox="0 0 24 24"><path d="m5.6 3.4 5.2 13.4 1.6-5 4.8 2.3z"/><path d="M14.5 3.6h5.6v5.6"/></symbol>
+<symbol id="i-handback" viewBox="0 0 24 24"><path d="M12 4.5V14m0 0 3.4-3.4M12 14l-3.4-3.4M4.5 19.5h15"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.4 4.4L19 7.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.4 21 19.4H3z"/><path d="M12 10.2v4.2m0 2.6v.2"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8 13.8 10.2M8.2 20.4l-1.9-1.9a4.02 4.02 0 0 1 0-5.6L9 10.2a4.02 4.02 0 0 1 5.6 0l1.3 1.3"/><path d="M15.8 3.6 17.7 5.5a4.02 4.02 0 0 1 0 5.6L15 13.8a4.02 4.02 0 0 1-5.6 0l-1.3-1.3"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="4" height="4"/><path d="M9.6 3.8v2.4M14.4 3.8v2.4M9.6 17.8v2.4M14.4 17.8v2.4M3.8 9.6h2.4M3.8 14.4h2.4M17.8 9.6h2.4M17.8 14.4h2.4"/></symbol>
+<symbol id="i-cost" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M9.3 8.9A2.7 2.7 0 0 1 12 7.7c1.8 0 2.9 1.1 2.9 2.5 0 4.1-5.8 2.6-5.8 6.2 0 1.4 1.1 2.5 2.9 2.5a2.7 2.7 0 0 0 2.8-1.3"/></symbol>
+<symbol id="i-token" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><ellipse cx="12" cy="12" rx="8.3" ry="4" transform="rotate(-24 12 12)"/><circle cx="19.4" cy="8.8" r="1.2"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="6"/><path d="m15.2 15.2 5 5"/></symbol>
+</svg>
+<script>
+(function(){
+function toast(msg,ok){
+var tw=document.querySelector('.toast-wrap');if(!tw){tw=document.createElement('div');tw.className='toast-wrap';document.body.appendChild(tw)}
+var t=document.createElement('div');t.className='toast show';t.setAttribute('role','status');
+t.innerHTML='<span class="dot '+(ok?'ok':'block')+'"></span><span>'+msg+'</span><button class="t-x" aria-label="Dismiss">✕</button>';
+if(ok===false)t.style.borderColor='rgba(239,68,68,.5)';
+t.querySelector('.t-x').addEventListener('click',function(){t.style.opacity='0';setTimeout(function(){t.remove()},240)});
+tw.appendChild(t);
+setTimeout(function(){t.style.opacity='0';setTimeout(function(){t.remove()},240)},3200);
+}
+document.querySelectorAll('.pcard').forEach(function(card){
+var ap=card.querySelector('.approveall'),rb=card.querySelector('.rb'),vd=card.querySelector('.vd'),why=card.querySelector('.why');
+if(ap)ap.addEventListener('click',function(){
+if(ap.classList.contains('done'))return;
+ap.classList.add('done','okit');ap.disabled=true;ap.querySelector('.lbl').textContent='Rolled out — all 9 machines';
+toast('Canary → fleet rollout complete — all 9 machines (mock)',true);
+});
+if(rb)rb.addEventListener('click',function(){
+if(rb.classList.contains('done'))return;
+rb.classList.add('done');rb.disabled=true;var lb=rb.querySelector('.lbl');
+lb.textContent='Rolling back…';
+setTimeout(function(){lb.textContent='↩ Rolled back — all 9 machines';toast('Rolled back to last good (2e44a1) — all 9 machines confirmed (mock)',true)},900);
+});
+if(vd)vd.addEventListener('click',function(e){e.preventDefault();toast('Full diff view (mock)',true)});
+if(why)why.addEventListener('click',function(e){e.preventDefault();toast('Why this happened — trace view (mock)',true)});
+});
+})();
+</script>
+</body>
+</html>

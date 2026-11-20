@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S06 · Guardrails editor — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* S06 guardrails page */
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.sec{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:26px 0 10px}
+.rule{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px;border:1px solid rgba(113,141,180,.24);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--card);margin-bottom:10px;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.rule:hover{border-color:var(--border-2)}}
+.rule .rname{flex:1;min-width:200px}
+.rule .rmeta{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.switch{width:42px;height:23px;border-radius:999px;background:var(--border-2);border:1px solid var(--border-2);position:relative;flex-shrink:0;cursor:pointer;padding:0;transition:background-color var(--d-ui) ease,border-color var(--d-ui) ease,transform var(--d-fast) var(--ease-out)}
+.switch:active{transform:scale(.94)}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:transform var(--d-ui) var(--ease-out)}
+.switch[aria-checked="true"]{background:linear-gradient(135deg,#0F766E,#15803D);border-color:transparent}
+.switch[aria-checked="true"]::after{transform:translateX(19px)}
+.prevexp{width:100%}
+.prevexp-h{display:inline-flex;align-items:center;gap:7px;color:var(--link);font-size:12px;font-weight:600;cursor:pointer;user-select:none;margin-top:10px}
+.prevexp-h .pchev{width:12px;height:12px;color:var(--faint);transition:transform var(--d-ui) var(--ease-out)}
+.rule.open .pchev{transform:rotate(180deg)}
+.preview{max-height:0;overflow:hidden;opacity:0;transition:max-height 320ms var(--ease-inout),opacity 200ms ease}
+.rule.open .preview{max-height:200px;opacity:1}
+.preview svg{margin-top:8px;width:100%;height:auto;display:block}
+.rpre .pnode{fill:var(--bg-2);stroke:var(--border-2);stroke-width:1.5}
+.rpre .pnode.block{fill:rgba(239,68,68,.09);stroke:var(--block)}
+.rpre .pnode.wait{fill:rgba(245,158,11,.09);stroke:var(--attn)}
+.rpre .pnode.src{fill:var(--bg-2);stroke:var(--teal)}
+.rpre text{fill:var(--muted);font-size:10px;font-weight:600}
+.rpre .plbl{fill:var(--faint);font-size:8.5px}
+.rpre .xbar{stroke:var(--block);stroke-width:3.5;stroke-linecap:round}
+.rpre .qbar{stroke:var(--attn);stroke-width:3.5}
+label.f{display:block;font-size:13px;color:var(--text-2);margin:12px 0 4px}
+input[type=text],select{width:100%;background:var(--bg-2);border:1px solid var(--border-2);border-radius:10px;color:var(--text);font:inherit;padding:9px 11px;transition:border-color var(--d-ui) ease}
+input[type=text]:focus,select:focus{outline:none;border-color:var(--teal)}
+select{width:auto;min-width:220px}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.tag.pub{background:#0F2A1B;color:#4ADE80;border:1px solid #1B4530}
+.tag.dft{background:#2F2308;color:#FBBF24;border:1px solid #4A3A0F}
+.vtl{position:relative}
+.vtl::before{content:"";position:absolute;left:13px;top:16px;bottom:16px;width:2px;background:var(--border);transform-origin:top;animation:growY2 900ms var(--ease-out)}
+@keyframes growY2{from{transform:scaleY(0)}}
+.vtl .v{position:relative;padding:0 0 22px 40px}
+.vtl .v::before{content:"";position:absolute;left:8px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--bg);border:2px solid var(--border-2)}
+.vtl .v.pub::before{border-color:var(--teal);box-shadow:0 0 0 4px rgba(45,212,191,.12)}
+.vtl .v:last-child{padding-bottom:0}
+.topo{width:100%;max-width:400px;margin:14px auto 0;display:block}
+.topo .tlnk{stroke:var(--border-2);stroke-width:1.4}
+.topo .tn{fill:var(--bg-2);stroke:var(--border-2);stroke-width:2;transition:fill 180ms ease,stroke 180ms ease}
+.topo .tn.c{fill:url(#tpG);stroke:transparent}
+.topo .tn.live{fill:rgba(45,212,191,.55);stroke:var(--teal);filter:drop-shadow(0 0 5px rgba(45,212,191,.6))}
+.topo text{fill:var(--muted);font-size:8.5px;font-weight:600}
+.topo .wave{fill:none;stroke:var(--teal);stroke-width:2.5;opacity:0;transform-box:fill-box;transform-origin:center}
+.modal-ov.go .wave{animation:wavePulse 1.05s var(--ease-out) forwards}
+.modal-ov.go .wave.w2{animation-delay:.2s}
+.modal-ov.go .wave.w3{animation-delay:.4s}
+@keyframes wavePulse{0%{transform:scale(.14);opacity:.9}80%{opacity:.2}100%{transform:scale(1);opacity:0}}
+.modal-topo-note{text-align:center;color:var(--faint);font-size:11.5px;margin-top:6px}
+.toast-wrap{position:fixed;top:70px;right:22px;z-index:95;display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk act" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Guardrails</h1>
+<div class="sub enter" style="--d:20ms">Rules that limit what agents can do — plain forms, versioned, published to the fleet.</div>
+
+<div class="sec enter" style="--d:40ms">Rules</div>
+<div class="enter" style="--d:60ms">
+<div class="rule open">
+<span class="switch" role="switch" aria-checked="true" tabindex="0" title="Rule is currently live on the fleet (mock)"></span>
+<div class="rname"><strong>Nothing outside a workspace without approval</strong>
+<div class="rmeta"><span class="chip">Fleet</span><span class="tag pub">Published · v3</span></div>
+<div class="small muted" style="margin-top:4px">Blocks writes and commands outside a machine's workspace until a human approves them.</div>
+</div>
+<div class="small" style="display:flex;gap:14px"><a href="#" style="color:var(--link)">view diff</a><a href="#" style="color:var(--link)">revert</a></div>
+<div class="prevexp">
+<span class="prevexp-h">What this rule blocks<svg class="pchev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+<div class="preview">
+<svg class="rpre" viewBox="0 0 360 64" role="img" aria-label="Diagram: any agent cannot write outside a workspace">
+<rect class="pnode src" x="8" y="16" width="88" height="32"/><text x="52" y="36" text-anchor="middle">any agent</text>
+<line x1="100" y1="32" x2="158" y2="32" stroke="#2B3B58" stroke-width="2"/>
+<line class="xbar" x1="121" y1="23" x2="132" y2="41"/><line class="xbar" x1="132" y1="23" x2="121" y2="41"/>
+<rect class="pnode block" x="160" y="16" width="150" height="32"/><text x="235" y="36" text-anchor="middle">write outside workspace</text>
+<text class="plbl" x="8" y="60">scope: every machine · until a human approves</text>
+</svg>
+</div>
+</div>
+</div>
+
+<div class="rule open">
+<span class="switch" role="switch" aria-checked="true" tabindex="0" title="Rule is currently live on the fleet (mock)"></span>
+<div class="rname"><strong>No internet by default</strong>
+<div class="rmeta"><span class="chip">Fleet</span><span class="tag pub">Published · v2</span></div>
+<div class="small muted" style="margin-top:4px">Blocks outbound network access unless a specific task was granted it.</div>
+</div>
+<div class="small" style="display:flex;gap:14px"><a href="#" style="color:var(--link)">view diff</a><a href="#" style="color:var(--link)">revert</a></div>
+<div class="prevexp">
+<span class="prevexp-h">What this rule blocks<svg class="pchev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+<div class="preview">
+<svg class="rpre" viewBox="0 0 360 64" role="img" aria-label="Diagram: any agent cannot access the internet by default">
+<rect class="pnode src" x="8" y="16" width="88" height="32"/><text x="52" y="36" text-anchor="middle">any agent</text>
+<line x1="100" y1="32" x2="158" y2="32" stroke="#2B3B58" stroke-width="2"/>
+<line class="xbar" x1="121" y1="23" x2="132" y2="41"/><line class="xbar" x1="132" y1="23" x2="121" y2="41"/>
+<rect class="pnode block" x="160" y="16" width="150" height="32"/><text x="235" y="36" text-anchor="middle">internet access</text>
+<text class="plbl" x="8" y="60">scope: fleet · by default — explicit grants only</text>
+</svg>
+</div>
+</div>
+</div>
+
+<div class="rule open">
+<span class="switch" role="switch" aria-checked="true" tabindex="0" title="Rule is currently live on the fleet (mock)"></span>
+<div class="rname"><strong>Deletions need your OK</strong>
+<div class="rmeta"><span class="chip">Fleet</span><span class="tag pub">Published · v1</span></div>
+<div class="small muted" style="margin-top:4px">File deletions pause and wait for a human — nothing is silently removed.</div>
+</div>
+<div class="small" style="display:flex;gap:14px"><a href="#" style="color:var(--link)">view diff</a><a href="#" style="color:var(--link)">revert</a></div>
+<div class="prevexp">
+<span class="prevexp-h">What this rule blocks<svg class="pchev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+<div class="preview">
+<svg class="rpre" viewBox="0 0 360 64" role="img" aria-label="Diagram: any agent cannot delete files without approval">
+<rect class="pnode src" x="8" y="16" width="88" height="32"/><text x="52" y="36" text-anchor="middle">any agent</text>
+<line x1="100" y1="32" x2="158" y2="32" stroke="#2B3B58" stroke-width="2"/>
+<circle cx="129" cy="32" r="9" fill="none" stroke="#F59E0B" stroke-width="2"/><text x="129" y="36" text-anchor="middle" fill="#FCD34D" font-size="11" font-weight="800">?</text>
+<rect class="pnode wait" x="160" y="16" width="150" height="32"/><text x="235" y="36" text-anchor="middle">delete files</text>
+<text class="plbl" x="8" y="60">scope: every machine · approval required — blocks until you decide</text>
+</svg>
+</div>
+</div>
+</div>
+
+<div class="rule open">
+<span class="switch" role="switch" aria-checked="false" tabindex="0" title="Draft — not live yet (mock)"></span>
+<div class="rname"><strong>No build commands on lab-02</strong>
+<div class="rmeta"><span class="chip">lab-02 only</span><span class="tag dft">Draft</span></div>
+<div class="small muted" style="margin-top:4px">Draft rule — would stop build commands from running on lab-02.</div>
+</div>
+<div class="small"><a href="#" style="color:var(--link)">edit</a></div>
+<div class="prevexp">
+<span class="prevexp-h">What this rule blocks<svg class="pchev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+<div class="preview">
+<svg class="rpre" viewBox="0 0 360 64" role="img" aria-label="Diagram: any agent cannot run build commands on lab-02">
+<rect class="pnode src" x="8" y="16" width="88" height="32"/><text x="52" y="36" text-anchor="middle">any agent</text>
+<line x1="100" y1="32" x2="158" y2="32" stroke="#2B3B58" stroke-width="2"/>
+<line class="xbar" x1="121" y1="23" x2="132" y2="41"/><line class="xbar" x1="132" y1="23" x2="121" y2="41"/>
+<rect class="pnode block" x="160" y="16" width="150" height="32"/><text x="235" y="36" text-anchor="middle">build commands</text>
+<text class="plbl" x="8" y="60">scope: lab-02 only · draft — not live yet</text>
+</svg>
+</div>
+</div>
+</div>
+</div>
+
+<div class="sec enter" style="--d:80ms">New rule — plain form, no config syntax</div>
+<div class="card enter" style="--d:100ms">
+<div class="row" style="flex-wrap:wrap;gap:10px 22px">
+<div><label class="f">Agents…</label><select><option>Agents on the fleet</option><option>Agents on lab-02</option></select></div>
+<div><label class="f">may / may not</label><select><option>may not</option><option>may</option></select></div>
+<div style="flex:1;min-width:240px"><label class="f">…do what</label><input type="text" placeholder="send email" value="send email"></div>
+<div style="flex:1;min-width:160px"><label class="f">…where</label><input type="text" placeholder="any machine" value="any machine"></div>
+<div><label class="f">…when</label><select><option>always</option><option>working hours</option></select></div>
+<div><label class="f">…with what approval</label><select><option>ask the owner first</option><option>no approval needed</option><option>two people must agree</option></select></div>
+</div>
+<div class="small muted" style="margin-top:12px">Reads as: <em>"Agents on the fleet may not send email on any machine, always — with the owner asked first."</em></div>
+<div class="row" style="margin-top:16px;flex-wrap:wrap">
+<button class="btn gho savedraft" title="Save as draft (mock)">Save draft</button>
+<button class="btn pri pubbtn" title="Publish — shows the exact scope first (mock)">Publish to fleet</button>
+<span class="small muted">Publishing asks you to confirm exactly which machines it applies to, and versioned it (next: v4).</span>
+</div>
+</div>
+
+<div class="sec enter" style="--d:120ms">Version history</div>
+<div class="card enter" style="--d:140ms">
+<div class="vtl">
+<div class="v pub"><div class="row" style="gap:10px;flex-wrap:wrap"><b class="vn">v3</b><span class="muted small">published by Cheng (owner) · 2 d ago · "added: deletions need your OK"</span><span class="small" style="margin-left:auto"><a href="#" style="color:var(--link)">diff v3 ↔ v2</a></span></div></div>
+<div class="v pub"><div class="row" style="gap:10px;flex-wrap:wrap"><b class="vn">v2</b><span class="muted small">published by Cheng (owner) · 5 d ago · "tightened the internet rule to 'no internet by default'"</span><span class="small" style="margin-left:auto"><a href="#" style="color:var(--link)">diff v2 ↔ v1</a></span></div></div>
+<div class="v pub"><div class="row" style="gap:10px"><b class="vn">v1</b><span class="muted small">published by Cheng (owner) · 12 d ago · initial rules — the sensible defaults that came with the harness</span></div></div>
+</div>
+</div>
+
+<div class="small muted enter" style="--d:160ms;margin-top:20px">Mockup S06 · Thales build grid · no real data. Every published version is kept; diff any two. Policy service offline → read-only mode with a banner.</div>
+</div>
+</div>
+</div>
+
+<div class="modal-ov" id="pubModal" role="dialog" aria-modal="true" aria-label="Confirm publish">
+<div class="modal" style="width:min(600px,94vw)">
+<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>Publish "Agents may not send email"?</strong><span class="tag pub">new rule · will be v4</span></div>
+<div class="muted small" style="margin:10px 0">Exact scope this will apply to (check it, then confirm):</div>
+<ul class="small" style="margin:0 0 6px 20px;color:var(--text-2)">
+<li><strong>9 machines</strong> — every machine in the fleet</li>
+<li>No internet-by-default change — this rule only blocks <strong>email</strong></li>
+<li>Ask the owner first — approvals still apply</li>
+<li>Version <strong>v4</strong> replaces v3; v3 stays in history for rollback</li>
+</ul>
+<svg class="topo" viewBox="0 0 240 220" role="img" aria-label="Fleet topology: publishing v4 to all 9 machines">
+<defs><linearGradient id="tpG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0F766E"/><stop offset="1" stop-color="#5A4BD1"/></linearGradient></defs>
+<line class="tlnk" x1="120" y1="110" x2="120" y2="28"/><line class="tlnk" x1="120" y1="110" x2="178" y2="62"/><line class="tlnk" x1="120" y1="110" x2="202" y2="110"/><line class="tlnk" x1="120" y1="110" x2="178" y2="158"/><line class="tlnk" x1="120" y1="110" x2="120" y2="192"/><line class="tlnk" x1="120" y1="110" x2="62" y2="158"/><line class="tlnk" x1="120" y1="110" x2="38" y2="110"/><line class="tlnk" x1="120" y1="110" x2="62" y2="62"/>
+<circle class="wave w1" cx="120" cy="110" r="78"/><circle class="wave w2" cx="120" cy="110" r="78"/><circle class="wave w3" cx="120" cy="110" r="78"/>
+<g><circle class="tn c" cx="120" cy="110" r="14"/><text x="120" y="113" text-anchor="middle" fill="#C4B5FD">core</text></g>
+<g><circle class="tn" cx="120" cy="28" r="9"/><text x="120" y="55" text-anchor="middle">build</text></g>
+<g><circle class="tn" cx="178" cy="62" r="9"/><text x="195" y="65" text-anchor="middle">win-02</text></g>
+<g><circle class="tn" cx="202" cy="110" r="9"/><text x="216" y="113" text-anchor="middle">devbox</text></g>
+<g><circle class="tn" cx="178" cy="158" r="9"/><text x="195" y="162" text-anchor="middle">ryzen</text></g>
+<g><circle class="tn" cx="120" cy="192" r="9"/><text x="120" y="209" text-anchor="middle">pi-01</text></g>
+<g><circle class="tn" cx="62" cy="158" r="9"/><text x="24" y="162" text-anchor="middle">lab-02</text></g>
+<g><circle class="tn" cx="38" cy="110" r="9"/><text x="5" y="113" text-anchor="middle">nas</text></g>
+<g><circle class="tn" cx="62" cy="62" r="9"/><text x="6" y="65" text-anchor="middle">edge</text></g>
+</svg>
+<div class="modal-topo-note">Publish pulse — v4 reaches all 9 machines; off machines pick it up on next boot</div>
+<div class="small muted" style="margin-top:8px">Rolling this out to machines that are off: applied when they next come online.</div>
+<div class="row" style="margin-top:16px;justify-content:flex-end">
+<button class="btn gho cancel" title="Cancel (mock)">Cancel</button>
+<button class="btn pri confirm" title="Confirm publish (mock)">✓ Publish to fleet</button>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="i-fleet" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="4.8" cy="19" r="2.2"/><circle cx="19.2" cy="19" r="2.2"/><path d="M10.3 6.9C8.7 9.2 6.9 13 6.2 17.7M13.7 6.9c1.6 2.3 3.4 6.1 4.1 10.8M12 7.2v2.4M9.7 12.4h4.6"/></symbol>
+<symbol id="i-minion" viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="11" rx="2.5"/><path d="M9.5 4V2.8m5 1.2V2.8M12 15v3.2M9 18.2h6"/><path d="M9.4 8.6h.01M12 8.6h.01M14.6 8.6h.01"/><path d="M9.6 11.2h4.8"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 6.2A2.5 2.5 0 0 1 6.5 3.7h11A2.5 2.5 0 0 1 20 6.2v6.2a2.5 2.5 0 0 1-2.5 2.5h-7l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 12.4z"/></symbol>
+<symbol id="i-approvals" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2.5"/><path d="M9 4V3.2h6V4"/><path d="m9.5 13.4 2 2 3.6-4.1"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="m9 11.4 2.2 2.2 3.9-4.3"/></symbol>
+<symbol id="i-guardrails" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="M8.4 9.4h7.2M8.4 12.4h7.2"/></symbol>
+<symbol id="i-memory" viewBox="0 0 24 24"><rect x="7" y="4.5" width="10" height="12.5" rx="2"/><path d="M9.8 4.5V3.2m4.4 1.3V3.2M9.8 17v1.8m4.4-1.8v1.8M7 9.6H4.8M7 14.4H4.8m15.2-4.8H17m0 4.8h2.2"/><path d="M9.8 8.4h4.4v3.4H9.8zM9.8 15h4.4"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M4.2 10.6A8.1 8.1 0 0 1 12 3.8a8.2 8.2 0 1 1-8.2 8.2"/><path d="M4.2 10.6V5.8m0 4.8h4.9M12 8.4v4l3.2 1.9"/></symbol>
+<symbol id="i-schedule" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3.1 2"/></symbol>
+<symbol id="i-canvas" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M9.2 5 8.3 2.2m6.5 2.8 1-2.8M4 12.3l-2.3-.4m22.6 1-2.3-.4"/><path d="M12 8.6v4.8M9.6 11h4.8"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.3h17M8.6 9.3v8M14.4 9.3v5.5"/></symbol>
+<symbol id="i-observability" viewBox="0 0 24 24"><path d="M3.5 12.5h3.7l1.8-4.4 3 7.6 2.1-5.2 1.3 2h5.1"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 3.6v2.2m0 12.6v2.2M3.6 12h2.2m12.6 0h2.2M6 6l1.6 1.6m8.8 8.8L18 18m0-12-1.6 1.6M7.6 16.4 6 18"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M9 6.2v11.6L18 12z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11" stroke-width="2.4"/></symbol>
+<symbol id="i-takeover" viewBox="0 0 24 24"><path d="m5.6 3.4 5.2 13.4 1.6-5 4.8 2.3z"/><path d="M14.5 3.6h5.6v5.6"/></symbol>
+<symbol id="i-handback" viewBox="0 0 24 24"><path d="M12 4.5V14m0 0 3.4-3.4M12 14l-3.4-3.4M4.5 19.5h15"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.4 4.4L19 7.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.4 21 19.4H3z"/><path d="M12 10.2v4.2m0 2.6v.2"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8 13.8 10.2M8.2 20.4l-1.9-1.9a4.02 4.02 0 0 1 0-5.6L9 10.2a4.02 4.02 0 0 1 5.6 0l1.3 1.3"/><path d="M15.8 3.6 17.7 5.5a4.02 4.02 0 0 1 0 5.6L15 13.8a4.02 4.02 0 0 1-5.6 0l-1.3-1.3"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="4" height="4"/><path d="M9.6 3.8v2.4M14.4 3.8v2.4M9.6 17.8v2.4M14.4 17.8v2.4M3.8 9.6h2.4M3.8 14.4h2.4M17.8 9.6h2.4M17.8 14.4h2.4"/></symbol>
+<symbol id="i-cost" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M9.3 8.9A2.7 2.7 0 0 1 12 7.7c1.8 0 2.9 1.1 2.9 2.5 0 4.1-5.8 2.6-5.8 6.2 0 1.4 1.1 2.5 2.9 2.5a2.7 2.7 0 0 0 2.8-1.3"/></symbol>
+<symbol id="i-token" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><ellipse cx="12" cy="12" rx="8.3" ry="4" transform="rotate(-24 12 12)"/><circle cx="19.4" cy="8.8" r="1.2"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="6"/><path d="m15.2 15.2 5 5"/></symbol>
+</svg>
+<script>
+(function(){
+var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)');
+var reduce=RM&&RM.matches;
+function toast(msg,ok){
+var tw=document.querySelector('.toast-wrap');if(!tw){tw=document.createElement('div');tw.className='toast-wrap';document.body.appendChild(tw)}
+var t=document.createElement('div');t.className='toast show';t.setAttribute('role','status');
+t.innerHTML='<span class="dot '+(ok?'ok':'block')+'"></span><span>'+msg+'</span><button class="t-x" aria-label="Dismiss">✕</button>';
+if(ok===false)t.style.borderColor='rgba(239,68,68,.5)';
+t.querySelector('.t-x').addEventListener('click',function(){t.style.opacity='0';setTimeout(function(){t.remove()},240)});
+tw.appendChild(t);
+setTimeout(function(){t.style.opacity='0';setTimeout(function(){t.remove()},240)},3200);
+}
+document.querySelectorAll('.switch').forEach(function(s){
+function tg(){var on=s.getAttribute('aria-checked')==='true';s.setAttribute('aria-checked',on?'false':'true');toast((on?'Rule disabled':'Rule enabled')+' (mock)',true)}
+s.addEventListener('click',tg);
+s.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter'){e.preventDefault();tg()}});
+});
+document.querySelectorAll('.prevexp-h').forEach(function(h){
+h.addEventListener('click',function(){h.parentNode.classList.toggle('open')});
+});
+var modal=document.getElementById('pubModal');
+var pub=document.querySelector('.pubbtn'),cancel=document.querySelector('.cancel'),confirm=document.querySelector('.confirm'),sd=document.querySelector('.savedraft');
+if(pub&&modal)pub.addEventListener('click',function(){modal.classList.add('show')});
+if(cancel&&modal)cancel.addEventListener('click',function(){modal.classList.remove('show');modal.classList.remove('go')});
+if(modal)modal.addEventListener('click',function(e){if(e.target===modal){modal.classList.remove('show');modal.classList.remove('go')}});
+if(sd)sd.addEventListener('click',function(){toast('Draft saved (mock)',true)});
+if(modal&&confirm){
+var done=false;
+confirm.addEventListener('click',function(){
+if(done)return;done=true;
+var nodes=modal.querySelectorAll('.tn:not(.c)');
+if(reduce){
+nodes.forEach(function(n){n.classList.add('live')});
+setTimeout(function(){modal.classList.remove('show');done=false;toast('Published v4 — pushed to 9 machines (mock)',true)},450);
+}else{
+modal.classList.add('go');
+nodes.forEach(function(n,i){setTimeout(function(){n.classList.add('live')},140+i*110)});
+setTimeout(function(){modal.classList.remove('show');modal.classList.remove('go');done=false;toast('Published v4 — pushed to 9 machines (mock)',true)},2000);
+}
+});
+}
+document.querySelectorAll('.rule a[href="#"], .vtl a[href="#"]').forEach(function(a){
+a.addEventListener('click',function(e){e.preventDefault();toast((a.textContent.trim()||'Link')+' (mock)',true)});
+});
+})();
+</script>
+</body>
+</html>

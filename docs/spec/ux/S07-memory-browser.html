@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S07 · Memory browser — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* screen: memory browser */
+.kg-card{overflow:hidden}
+.kg-wrap{position:relative}
+.kg-leg{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px}
+.kg-leg .li{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.kdot{width:10px;height:10px;border-radius:3px;display:inline-block}
+.kdot.src{background:rgba(139,92,246,.35);border:1px solid var(--violet)}
+.kdot.fact{background:rgba(45,212,191,.2);border:1px solid var(--teal)}
+.kdot.link{background:var(--card-2);border:1px solid var(--border-2)}
+#kgraph{display:block;width:100%;height:auto}
+#kgraph .nbox{fill:var(--card-2);stroke:var(--border-2);stroke-width:1;transition:fill var(--d-ui) ease,stroke var(--d-ui) ease,filter var(--d-ui) ease}
+#kgraph .gnode{filter:drop-shadow(0 4px 10px rgba(2,6,16,.55))}
+#kgraph .gnode text{font-family:system-ui,sans-serif}
+#kgraph .nm{fill:var(--text);font-size:12.5px;font-weight:600}
+#kgraph .sb{fill:var(--faint);font-size:10px}
+#kgraph .nbox.src{stroke:var(--violet)}
+#kgraph .nbox.fact{fill:rgba(45,212,191,.1);stroke:var(--teal)}
+#kgraph .nbox.lnk{fill:var(--card);stroke:var(--border-2)}
+#kgraph .e{fill:none;stroke:var(--border-2);stroke-width:1.4;transition:stroke var(--d-ui) ease,opacity var(--d-ui) ease}
+#kgraph .e.factsrc{stroke:var(--violet);stroke-dasharray:5 6;opacity:.55;animation:flow 8s linear infinite}
+#kgraph .e.ell{stroke:var(--border-2)}
+#kgraph .e.ell.hub{stroke:var(--teal)}
+#kgraph .edge-lab{font-size:9.5px;fill:var(--muted)}
+#kgraph .gnode.hot .nbox{fill:var(--elev);stroke:var(--teal);filter:brightness(1.25)}
+#kgraph .e.lit{stroke:var(--teal);opacity:.95}
+.hubpulse{transform-box:fill-box;transform-origin:center;animation:glowPulse 2.6s ease-in-out infinite}
+.res-fact{display:block;padding:12px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--card);transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.res-fact:hover{transform:translateY(-1px);border-color:var(--border-2)}}
+.res-fact mark{background:rgba(99,179,255,.32);color:var(--text);border-radius:3px;padding:0 1px}
+.prov-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.prov-chips .chip{font-size:11px;padding:2px 9px;gap:5px}
+.prov-chips .chip svg.ic{width:12px;height:12px}
+.search{flex:1;min-width:150px;padding:9px 13px;border-radius:9px;border:1px solid var(--border-2);background:rgba(4,8,16,.5);color:var(--text);font-size:13.5px;min-width:0;transition:border-color var(--d-ui) ease}
+.search:focus{outline:none;border-color:var(--teal)}
+.sel{padding:8px 10px;border-radius:9px;border:1px solid var(--border-2);background:#0E141B;color:var(--text);font-size:13px}
+.linkcol{color:var(--link)}
+code,kbd{background:#0E141B;border:1px solid var(--border-2);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--text-2)}
+.det-prov{margin:0 0 8px;padding:8px 12px;border-left:2px solid var(--teal);background:rgba(18,26,40,.6);border-radius:0 8px 8px 0;font-size:12.5px;color:var(--text-2)}
+.inv-card{border-color:rgba(239,68,68,.35)}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk act" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Memory browser</h1>
+<div class="sub enter" style="--d:20ms">Everything the fleet remembers — where each fact came from, and make it forget.</div>
+
+<div class="card enter" style="--d:40ms;margin-bottom:16px">
+ <div class="row" style="flex-wrap:wrap;gap:10px">
+   <span class="chip" style="border-color:rgba(45,212,191,.35)"><span class="dot ok"></span>Fleet memory</span>
+   <span class="chip">One machine · none selected</span>
+   <input class="search" id="s7q" placeholder="Search memories… ( / )" value="mysql">
+   <select class="sel">
+     <option>Time · any</option><option>Last 24 h</option><option>Last 7 days</option><option>Last 30 days</option>
+   </select>
+   <select class="sel">
+     <option>Any source node</option><option>overlord-01</option><option>build-01</option><option>ryzen-win</option><option>lab-02</option><option>win-02</option><option>devbox-03</option><option>nas-01</option><option>pi-01</option><option>edge-01</option>
+   </select>
+   <select class="sel">
+     <option>Any confidence</option><option>High ≥ 0.9</option><option>Medium 0.7–0.9</option><option>Low &lt; 0.7</option>
+   </select>
+   <a class="small linkcol" href="#" id="s7reset">Reset</a>
+ </div>
+</div>
+
+<div class="card kg-card enter" style="--d:60ms">
+ <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:4px">
+   <strong>Knowledge graph — how the featured fact is connected</strong>
+   <span class="ribbon">4 sources · 2 linked facts</span>
+ </div>
+ <div class="kg-wrap">
+  <svg id="kgraph" viewBox="0 0 640 300" role="img" aria-labelledby="kg-t kg-d">
+   <title id="kg-t">Knowledge graph for: mysql-server 8.0 is not installed on ryzen-win</title>
+   <desc id="kg-d">The highlighted fact connects to four provenance sources and two linked facts.</desc>
+   <defs>
+    <marker id="kg-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2DD4BF"/></marker>
+   </defs>
+   <!-- hub fact (centre) -->
+   <g class="gnode hub" data-name="mysql-server 8.0 is not installed on ryzen-win">
+     <rect class="nbox fact hubpulse" x="212" y="118" width="216" height="58" rx="9"/>
+     <text class="nm" x="320" y="141" text-anchor="middle">mysql-server 8.0 is</text>
+     <text class="nm" x="320" y="158" text-anchor="middle">not installed on ryzen-win</text>
+     <text class="sb" x="320" y="170" text-anchor="middle">fact #2k9f · conf 0.97 · used 6 times today</text>
+   </g>
+   <!-- sources (violet) -->
+   <g class="gnode" data-name="build-01">
+     <rect class="nbox src" x="24" y="52" width="128" height="46" rx="8"/>
+     <text class="nm" x="88" y="71" text-anchor="middle">build-01</text>
+     <text class="sb" x="88" y="86" text-anchor="middle">ssh · package check</text>
+   </g>
+   <g class="gnode" data-name="devbox-03">
+     <rect class="nbox src" x="24" y="210" width="128" height="46" rx="8"/>
+     <text class="nm" x="88" y="229" text-anchor="middle">devbox-03</text>
+     <text class="sb" x="88" y="244" text-anchor="middle">task instruction</text>
+   </g>
+   <g class="gnode" data-name="overlord-01">
+     <rect class="nbox src" x="488" y="52" width="128" height="46" rx="8"/>
+     <text class="nm" x="552" y="71" text-anchor="middle">overlord-01</text>
+     <text class="sb" x="552" y="86" text-anchor="middle">chat correction</text>
+   </g>
+   <g class="gnode" data-name="nas-01">
+     <rect class="nbox src" x="488" y="210" width="128" height="46" rx="8"/>
+     <text class="nm" x="552" y="229" text-anchor="middle">nas-01</text>
+     <text class="sb" x="552" y="244" text-anchor="middle">mount table</text>
+   </g>
+   <!-- linked facts (neutral) -->
+   <g class="gnode" data-name="Test suite targets MySQL 8.0">
+     <rect class="nbox lnk" x="146" y="16" width="176" height="34" rx="8"/>
+     <text class="nm" x="234" y="37" text-anchor="middle" font-size="11.5">Test suite targets MySQL 8.0</text>
+   </g>
+   <g class="gnode" data-name="ryzen-win runs Windows 11">
+     <rect class="nbox lnk" x="254" y="250" width="192" height="34" rx="8"/>
+     <text class="nm" x="350" y="271" text-anchor="middle" font-size="11.5">ryzen-win runs Windows 11</text>
+   </g>
+   <!-- edges -->
+   <path class="e factsrc" data-a="build-01" data-b="mysql-server 8.0 is not installed on ryzen-win" d="M152 70 C 190 70, 205 130, 212 133" marker-end="url(#kg-arr)"/>
+   <path class="e factsrc" data-a="devbox-03" data-b="mysql-server 8.0 is not installed on ryzen-win" d="M152 238 C 195 238, 200 180, 212 176" marker-end="url(#kg-arr)"/>
+   <path class="e factsrc" data-a="overlord-01" data-b="mysql-server 8.0 is not installed on ryzen-win" d="M488 70 C 450 70, 435 130, 428 133" marker-end="url(#kg-arr)"/>
+   <path class="e factsrc" data-a="nas-01" data-b="mysql-server 8.0 is not installed on ryzen-win" d="M488 238 C 445 238, 440 180, 428 176" marker-end="url(#kg-arr)"/>
+   <path class="e ell hub" data-a="Test suite targets MySQL 8.0" data-b="mysql-server 8.0 is not installed on ryzen-win" d="M322 50 L 322 115"/>
+   <path class="e ell hub" data-a="ryzen-win runs Windows 11" data-b="mysql-server 8.0 is not installed on ryzen-win" d="M350 250 L 350 182"/>
+   <!-- edge labels -->
+   <text class="edge-lab" x="172" y="92">10:02</text>
+   <text class="edge-lab" x="172" y="224">09:14</text>
+   <text class="edge-lab" x="452" y="92">11-18</text>
+   <text class="edge-lab" x="452" y="224">11-19</text>
+  </svg>
+ </div>
+ <div class="kg-leg">
+   <span class="li"><span class="kdot src"></span>source of the fact</span>
+   <span class="li"><span class="kdot fact"></span>fact (featured)</span>
+   <span class="li"><span class="kdot link"></span>linked fact</span>
+   <span class="small muted" style="margin-left:auto">hover a node to see its connections · dashes flow from source → fact</span>
+ </div>
+</div>
+
+<div class="grid" style="grid-template-columns:1fr 1fr;align-items:start">
+ <div>
+  <div class="sec enter" style="--d:80ms">Results · <span id="s7count">5</span> facts</div>
+  <a class="res-fact enter" style="--d:90ms" href="#f2k9f" title="Open fact (mock)" data-kw="mysql-server 8.0 is not installed on ryzen-win">
+    <div class="row" style="justify-content:space-between"><span class="dot ok"></span><strong>mysql-server 8.0 is not installed on ryzen-win</strong><span class="tag low">conf 0.97</span></div>
+    <div class="prov-chips"><span class="chip"><svg class="ic"><use href="#i-minion"/></svg>build-01</span><span class="chip">package check over ssh</span><span class="chip">2026-11-20 10:02</span></div>
+  </a>
+  <a class="res-fact enter" style="--d:110ms" href="#f41ab" title="Open fact (mock)" data-kw="weekly handover must be plain english max 300 words">
+    <div class="row" style="justify-content:space-between"><span class="dot ok"></span><strong>The weekly handover must be plain English, max 300 words</strong><span class="tag low">conf 0.92</span></div>
+    <div class="prov-chips"><span class="chip"><svg class="ic"><use href="#i-minion"/></svg>devbox-03</span><span class="chip">instruction in two tasks</span><span class="chip">2026-11-20 09:14</span></div>
+  </a>
+  <a class="res-fact enter" style="--d:130ms" href="#f77cd" title="Open fact (mock)" data-kw="nas-01 mounts /mnt/backups from the office nas">
+    <div class="row" style="justify-content:space-between"><span class="dot ok"></span><strong>nas-01 mounts /mnt/backups from the office NAS</strong><span class="tag low">conf 0.94</span></div>
+    <div class="prov-chips"><span class="chip"><svg class="ic"><use href="#i-minion"/></svg>nas-01</span><span class="chip">from the mount table</span><span class="chip">2026-11-19 22:01</span></div>
+  </a>
+  <a class="res-fact enter" style="--d:150ms" href="#f02bb" title="Open fact (mock)" data-kw="owner prefers plain labels over jargon">
+    <div class="row" style="justify-content:space-between"><span class="dot attn"></span><strong>The owner prefers plain labels over jargon</strong><span class="tag med">conf 0.88</span></div>
+    <div class="prov-chips"><span class="chip"><svg class="ic"><use href="#i-minion"/></svg>overlord-01</span><span class="chip">correction in chat</span><span class="chip">2026-11-18</span></div>
+  </a>
+  <a class="res-fact enter" style="--d:170ms;border-color:rgba(239,68,68,.35)" href="#f9c1d" title="Open fact (mock)" data-kw="build-01 builds use gcc-12 by default">
+    <div class="row" style="justify-content:space-between"><span class="dot block"></span><strong>build-01 builds use gcc-12 by default</strong><span class="tag hi">Invalidated</span></div>
+    <div class="prov-chips"><span class="chip"><svg class="ic"><use href="#i-minion"/></svg>build-01</span><span class="chip">invalidated 2026-11-19 by Cheng</span></div>
+  </a>
+  <div class="small muted" style="margin-top:12px" id="s7empty" hidden>Nothing found — broaden the search.</div>
+  <div class="small muted" style="margin-top:6px">No results? “Nothing found — broaden the search.” Fresh fleet? “Memory is empty — the fleet will fill it as it works.”</div>
+ </div>
+
+ <div>
+  <div class="sec enter" style="--d:80ms">Fact detail</div>
+  <div class="card enter" style="--d:100ms;border-left:3px solid var(--teal)">
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>mysql-server 8.0 is not installed on ryzen-win</strong><span class="tag low">conf 0.97</span></div>
+    <div class="small muted" style="margin:4px 0 10px">fact #2k9f · stored 2026-11-20 10:02 · used 6 times today</div>
+    <div style="color:var(--text-2)">The MySQL 8.0 server package is not installed on machine ryzen-win. Installing it is required before the test suite can run against a real database.</div>
+    <div class="sec" style="margin:14px 0 6px">Provenance — why is this here</div>
+    <div class="det-prov"><strong>Asked by</strong> Cheng, in task <span class="linkcol">#m3f1 · “Set up the test suite on ryzen-win”</span>, 09:58.</div>
+    <div class="det-prov"><strong>Produced by</strong> tool <code>ssh</code> — “check whether mysql-server is installed” on build-01, 10:02.</div>
+    <div class="det-prov"><strong>Comes from</strong> the package-list output (1 line) returned by that command; no other source.</div>
+    <div class="sec" style="margin:14px 0 6px">Linked facts</div>
+    <div class="small" style="margin-bottom:5px">→ <a class="linkcol" href="#f31e0">Test suite targets MySQL 8.0</a> <span class="muted">devbox-03 · conf 0.91</span></div>
+    <div class="small">→ <a class="linkcol" href="#f8552">ryzen-win runs Windows 11</a> <span class="muted">overlord-01 · conf 0.99</span></div>
+    <div class="row" style="margin-top:14px;gap:10px;flex-wrap:wrap">
+      <span class="chip"><span class="dot ok"></span>Active — in use</span>
+      <span style="flex:1"></span>
+      <a class="btn dgr" href="#" title="Confirmation: “this fact will stop being used” (mock)">Invalidate fact</a>
+    </div>
+    <div class="small muted" style="margin-top:10px">Invalidating makes the fleet stop using this fact. It stays in the ledger with your reason — it is not deleted.</div>
+  </div>
+  <div class="card inv-card enter" style="--d:140ms;margin-top:14px">
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>build-01 builds use gcc-12 by default</strong><span class="tag hi">Invalidated</span></div>
+    <div class="small muted" style="margin:4px 0 8px">fact #9c1d · invalidated 2026-11-19 by Cheng</div>
+    <div class="small muted">Reason: replaced after the gcc-13 toolchain upgrade. It is no longer used anywhere and is not offered as evidence.</div>
+  </div>
+ </div>
+</div>
+
+<div class="small muted" style="margin-top:34px">Mockup S07 · Thales build grid · no real data. Keyboard: <kbd>g</kbd> fleet · <kbd>a</kbd> approvals · <kbd>/</kbd> search.</div>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+</svg>
+<script>
+(function(){
+var q=document.getElementById('s7q'), rows=[].slice.call(document.querySelectorAll('.res-fact')), count=document.getElementById('s7count'), empty=document.getElementById('s7empty');
+function textFor(el){return el.getAttribute('data-kw')||'';}
+function mark(t,q){var i=t.toLowerCase().indexOf(q);return i<0?t:t.slice(0,i)+'<mark>'+t.slice(i,i+q.length)+'</mark>'+t.slice(i+q.length);}
+function apply(){
+  var v=q.value.trim().toLowerCase(), n=0;
+  rows.forEach(function(r){
+    var hit=!v||textFor(r).toLowerCase().indexOf(v)>=0;
+    r.hidden=!hit; if(hit)n++;
+    var strong=r.querySelector('strong');
+    if(strong){var base=strong.getAttribute('data-base'); if(!base){base=strong.textContent; strong.setAttribute('data-base',base);} strong.innerHTML=v?mark(base,v):base;}
+  });
+  count.textContent=n; empty.hidden=n!==0;
+}
+q.addEventListener('input',apply);
+document.getElementById('s7reset').addEventListener('click',function(e){e.preventDefault();q.value='';apply();});
+document.addEventListener('keydown',function(e){var t=e.target;if(e.key==='/'&&t.tagName!=='INPUT'&&t.tagName!=='TEXTAREA'&&t.tagName!=='SELECT'){e.preventDefault();q.focus();}});
+// graph hover -> light the connected edges
+var nodes=[].slice.call(document.querySelectorAll('#kgraph .gnode')), edges=[].slice.call(document.querySelectorAll('#kgraph .e'));
+nodes.forEach(function(n){
+  n.addEventListener('mouseenter',function(){
+    var name=n.getAttribute('data-name');
+    edges.forEach(function(e){e.classList.toggle('lit',e.getAttribute('data-a')===name||e.getAttribute('data-b')===name);});
+    n.classList.add('hot');
+  });
+  n.addEventListener('mouseleave',function(){
+    edges.forEach(function(e){e.classList.remove('lit');});
+    n.classList.remove('hot');
+  });
+});
+apply();
+})();
+</script>
+</body>
+</html>

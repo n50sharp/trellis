@@ -1,0 +1,8 @@
+.hermes/
+bin/
+dist/
+node_modules/
+.sf/
+*.db
+*.db-wal
+*.db-shm

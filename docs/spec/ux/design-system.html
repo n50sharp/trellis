@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trellis Harness · Visual + motion design system</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* guide-only styles */
+body{font-size:14.5px}
+.ds-hero{padding:10px 0 6px}
+.ds-hero .badge{display:inline-flex;align-items:center;gap:8px;background:rgba(45,212,191,.1);border:1px solid rgba(45,212,191,.35);color:var(--ok-text);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;margin-bottom:14px}
+.ds-hero h1{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.15}
+.ds-hero h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ds-hero p.lede{color:var(--text-2);max-width:64ch;margin-top:10px;font-size:15px}
+.copy-note{margin-top:18px;background:rgba(139,92,246,.07);border:1px dashed var(--border-2);border-radius:12px;padding:12px 16px;font-size:12.5px;color:var(--muted)}
+.copy-note code{background:var(--elev);border:1px solid var(--border);border-radius:5px;padding:1px 6px;font-size:11.5px;color:var(--text-2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ds-sec{margin-top:44px}
+.ds-sec>h2{font-size:19px;font-weight:700;display:flex;align-items:center;gap:10px}
+.ds-sec>h2 .n{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--faint)}
+.ds-sec>.note{color:var(--muted);font-size:13px;max-width:72ch;margin:6px 0 18px}
+.sw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.sw{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;transition:transform var(--d-ui) var(--ease-out),border-color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.sw:hover{transform:translateY(-2px);border-color:var(--border-2)}}
+.sw .chip-{height:52px;border-bottom:1px solid var(--border)}
+.sw .meta{padding:9px 11px}
+.sw .meta b{font-size:12.5px;display:block}
+.sw .meta span{font-size:11px;color:var(--faint);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.sw .meta em{display:block;font-style:normal;font-size:11px;color:var(--muted);margin-top:2px}
+.grad-bar{height:52px;background:var(--grad);border-bottom:1px solid var(--border)}
+.grad-btn-bar{height:52px;background:var(--grad-btn);border-bottom:1px solid var(--border)}
+.tokens{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.tokens .tk-row{display:flex;justify-content:space-between;font-size:12px;padding:8px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px;color:var(--muted)}
+.tokens .tk-row b{color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600}
+.type-row{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--border)}
+.type-row:last-child{border-bottom:none}
+.type-row .lbl{font-size:12px;color:var(--faint);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.spec-tab{margin-top:14px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.spec-tab table{width:100%;border-collapse:collapse;font-size:12.5px}
+.spec-tab th{text-align:left;padding:9px 13px;color:var(--muted);font-weight:600;background:rgba(255,255,255,.02);border-bottom:1px solid var(--border)}
+.spec-tab td{padding:8px 13px;border-bottom:1px solid var(--border);color:var(--text-2);vertical-align:top}
+.spec-tab tr:last-child td{border-bottom:none}
+.sp-row{display:flex;align-items:center;gap:14px;padding:9px 0}
+.sp-bar{height:14px;border-radius:4px;background:var(--elev);border:1px solid var(--border);flex-shrink:0}
+.sp-tag{font-size:12px;color:var(--muted);width:64px}
+.update{padding:9px 13px;background:rgba(45,212,191,.08);border:1px solid rgba(45,212,191,.35);border-radius:10px;font-size:13px;color:var(--ok-text);margin-top:16px}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · design system v1</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<div class="ds-hero enter">
+<span class="badge">Design system v1 — shared source for screens S01–S14</span>
+<h1>Trellis visual + motion <span class="grad">language</span></h1>
+<p class="lede">Deep ink surfaces, one teal→violet signature, quiet glass cards, tabular numbers — motion only when it means something. Screens copy the shared CSS + shell between the <code>START/END</code> markers, so the fleet reads as one product.</p>
+<div class="copy-note">To restyle a screen: copy the CSS between <code>&lt;!-- TRELLIS-SHARED-CSS:START --&gt;</code> and <code>END</code> into its <code>&lt;style&gt;</code>, and the nav + header between <code>&lt;!-- TRELLIS-SHELL:START --&gt;</code>/<code>END</code>, marking that screen's nav item <code>class="lnk act"</code>. Every mockup: under 60 KB, no external assets, WCAG AA, motion off under reduced motion.</div>
+</div>
+<section class="ds-sec enter" style="--d:60ms" aria-labelledby="sec1">
+<h2><span class="n">1</span><span id="sec1">Palette and surfaces</span></h2>
+<div class="note">Deep navy ink base, three raised surfaces, hairline borders with a cool blue cast. States keep their §6 R5 meanings; chips below show each colour on its surface, with AA ratios.</div>
+<div class="sw-grid">
+<div class="sw"><div class="chip-" style="background:#0A0F18"><span class="small faint" style="padding:16px">page ink bg</span></div><div class="meta"><b>--bg</b><span>#0A0F18</span></div></div>
+<div class="sw"><div class="chip-" style="background:#121A28"></div><div class="meta"><b>--card</b><span>#121A28</span></div></div>
+<div class="sw"><div class="chip-" style="background:#182334"></div><div class="meta"><b>--card-2</b><span>#182334</span></div></div>
+<div class="sw"><div class="chip-" style="background:#1F2C40"></div><div class="meta"><b>--elev</b><span>#1F2C40</span></div></div>
+<div class="sw"><div class="chip-" style="background:#1D2940"></div><div class="meta"><b>--border</b><span>#1D2940</span></div></div>
+<div class="sw"><div class="chip-" style="background:#2B3B58"></div><div class="meta"><b>--border-2</b><span>#2B3B58</span></div></div>
+<div class="sw"><div class="chip-" style="background:#E8EDF4"></div><div class="meta"><b>--text</b><span>#E8EDF4</span></div></div>
+<div class="sw"><div class="chip-" style="background:#9AA7BD"></div><div class="meta"><b>--muted</b><span>#9AA7BD</span></div></div>
+<div class="sw"><div class="chip-" style="background:#8CA0BE"></div><div class="meta"><b>--faint</b><span>#8CA0BE</span></div></div>
+<div class="sw"><div class="chip-" style="background:#63B3FF"></div><div class="meta"><b>--link</b><span>#63B3FF</span></div></div>
+<div class="sw"><div class="grad-bar"></div><div class="meta"><b>--grad</b><span>teal→violet</span></div></div>
+<div class="sw"><div class="grad-btn-bar"></div><div class="meta"><b>--grad-btn</b><span>#0F766E→#5A4BD1</span></div></div>
+</div>
+<div class="tokens">
+<div class="tk-row"><span>States (docs §6 R5 map, unchanged)</span><b>ok #22C55E · attn #F59E0B · block #EF4444 · off #6B7280</b></div>
+<div class="tk-row"><span>State text on dark</span><b>--ok-text #6EE7B7 · --attn-text #FCD34D · --block-text #FCA5A5 · --off-text #8B94A5</b></div>
+</div>
+</section>
+<section class="ds-sec enter" style="--d:120ms" aria-labelledby="sec2">
+<h2><span class="n">2</span><span id="sec2">Type, numbers, spacing</span></h2>
+<div class="note">System font stack, no external fonts. Tabular numerals on globally so costs, tokens and times line up. Spacing is an 8-pt grid.</div>
+<div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:6px 18px">
+<div class="type-row"><span class="lbl">display / 30</span><div><span style="font-size:26px;font-weight:800;letter-spacing:-.02em">Fleet overview</span></div></div>
+<div class="type-row"><span class="lbl">page h1 / 22</span><div><span style="font-size:21px;font-weight:700;letter-spacing:-.01em">Fleet overview</span></div></div>
+<div class="type-row"><span class="lbl">section / 19</span><div><span style="font-size:18px;font-weight:700">Recent automatic joins</span></div></div>
+<div class="type-row"><span class="lbl">body / 14</span><div><span>coordinating the fleet — waiting on you: install MySQL for the test suite</span></div></div>
+<div class="type-row"><span class="lbl">small / 12.5</span><div><span class="small faded">Cost today $1.82 · 63k tokens · 0 alerts</span></div></div>
+<div class="type-row"><span class="lbl">numbers</span><div><span style="font-variant-numeric:tabular-nums">$1,032.50 · 63,041 tokens · 14:32:07</span></div></div>
+</div>
+<div class="sp-row"><span class="sp-tag">8</span><span class="sp-bar" style="width:8px"></span><span class="muted small">chip padding, dot gaps</span></div>
+<div class="sp-row"><span class="sp-tag">16</span><span class="sp-bar" style="width:16px"></span><span class="muted small">card padding, grid gap</span></div>
+<div class="sp-row"><span class="sp-tag">24</span><span class="sp-bar" style="width:24px"></span><span class="muted small">page padding, section tops</span></div>
+<div class="sp-row"><span class="sp-tag">32</span><span class="sp-bar" style="width:32px"></span><span class="muted small">hero spacing, empty states</span></div>
+</section>
+<section class="ds-sec enter" style="--d:180ms" aria-labelledby="sec3">
+<h2><span class="n">3</span><span id="sec3">Icon set</span></h2>
+<div class="note">Inline SVG strokes (24×24, 1.8, round caps) from one sprite. Icons inherit currentColor.</div>
+<div class="ic-grid">
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>fleet</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>minion</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>chat</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>approvals</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>shield</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>guardrails</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>memory</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>history</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>schedule</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>canvas</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>board</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>observability</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>settings</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg>stop</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>play</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg>pause</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-takeover"/></svg>take over</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-handback"/></svg>hand back</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>check</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>x</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg>alert</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg>link</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg>cpu</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-cost"/></svg>cost</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-token"/></svg>token</span>
+<span class="ic-c"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>search</span>
+</div>
+</section>
+<section class="ds-sec enter" style="--d:240ms" aria-labelledby="sec4">
+<h2><span class="n">4</span><span id="sec4">Motion spec</span></h2>
+<div class="note">Motion answers intent. UI feedback 140–220 ms; ambient loops (pulse, flow, glow) are slow and only mark what is live. All motion is transform / opacity / dashoffset. Reduced motion turns everything off (rule below).</div>
+<div class="spec-tab">
+<table>
+<tr><th>Token</th><th>Value</th><th>Where</th></tr>
+<tr><td><code class="ic">--d-fast</code></td><td>140 ms</td><td>button press, pulse ticks</td></tr>
+<tr><td><code class="ic">--d-ui</code></td><td>220 ms</td><td>hover, cards, toast, modal (180 ms out)</td></tr>
+<tr><td><code class="ic">--d-slow</code></td><td>380 ms</td><td>page enter — sections rise 10 px, 60 ms stagger</td></tr>
+<tr><td><code class="ic">--ease-out</code></td><td>cubic-bezier(.23,1,.32,1)</td><td>entering, responding</td></tr>
+<tr><td><code class="ic">--ease-inout</code></td><td>cubic-bezier(.77,0,.175,1)</td><td>moving on screen</td></tr>
+<tr><td><code class="ic">linear</code></td><td>—</td><td>link flow 2.8–3.6 s · shimmer</td></tr>
+<tr><td>Live pulse</td><td colspan="2">dot + glow breathe, 2–2.6 s, live / needs-you only</td></tr>
+<tr><td>Count-up</td><td colspan="2">900 ms rAF ease-out</td></tr>
+<tr><td>Draw-in</td><td colspan="2">charts 900 ms to dashoffset 0; bars scaleY 640 ms, 50 ms stagger</td></tr>
+</table>
+</div>
+<div class="update">Reduced motion: the shared <code>@media (prefers-reduced-motion: reduce)</code> kill switch collapses every animation and transition to 0.01 ms; the script uses the same flag so count-ups land on their final value instantly.</div>
+</section>
+<section class="ds-sec enter" style="--d:300ms" aria-labelledby="sec5">
+<h2><span class="n">5</span><span id="sec5">Components, live</span></h2>
+<div class="note">Hover, press, trigger, watch. Buttons press at .97 scale; dots pulse only for live / needs-you.</div>
+<h3 class="c-h">Buttons</h3>
+<div class="card" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+<button class="btn pri" data-ds-toast="Approved — change applied to build-01">Approve changes</button>
+<button class="btn sec" data-ds-toast="Request denied — reason logged">Deny</button>
+<button class="btn dgr" data-ds-toast="Emergency stop pulled">Emergency stop</button>
+<button class="btn" disabled>Disabled</button>
+<span class="faint small">press: 160 ms scale .97 · hover: 220 ms</span>
+</div>
+<h3 class="c-h" style="margin-top:26px">KPI cards</h3>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr))">
+<div class="card kpi">
+<span class="chip" style="position:absolute;top:14px;right:14px"><span class="dot ok pulse"></span>live</span>
+<span class="kpi-lbl">Cost today</span>
+<div class="kpi-num"><span data-count="18.42" data-prefix="$" data-decimals="2">$0.00</span></div>
+<svg viewBox="0 0 220 46" style="width:100%;height:46px;display:block" aria-hidden="true">
+<defs><linearGradient id="sp1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2DD4BF" stop-opacity=".32"/><stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 36 34 30l32 6 30-11 32 10 30-16 31 12 31-8" fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round"/>
+<path d="M0 36 34 30l32 6 30-11 32 10 30-16 31 12 31-8V46H0z" fill="url(#sp1)"/>
+<circle cx="200" cy="33" r="3" fill="#2DD4BF" class="glow"/>
+</svg>
+<div class="kpi-foot"><span class="ok-text small">▼ 12% vs yesterday</span><span class="faint small">9 machines · 63k tokens</span></div>
+</div>
+</div>
+<h3 class="c-h" style="margin-top:26px">Charts</h3>
+<div class="grid" style="grid-template-columns:repeat(2,1fr)">
+<div class="card">
+<div class="row" style="justify-content:space-between;margin-bottom:10px"><strong>Area — agent tokens / hour</strong><span class="faint small">peak 8.1k · 14:00</span></div>
+<svg viewBox="0 0 300 92" style="width:100%;height:92px;display:block" aria-hidden="true">
+<defs><linearGradient id="gAr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#63B3FF" stop-opacity=".28"/><stop offset="1" stop-color="#63B3FF" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 76 40 68l44 8 40-18 44 12 40-24 44 20 44-10 40 14" fill="none" stroke="#63B3FF" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="100" class="draw"/>
+<path d="M0 76 40 68l44 8 40-18 44 12 40-24 44 20 44-10 40 14V92H0z" fill="url(#gAr)"/>
+</svg>
+<div class="chart-axis"><span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span></div>
+</div>
+<div class="card">
+<div class="row" style="justify-content:space-between;margin-bottom:6px"><strong>Bar — cost by machine</strong><span class="faint small">today, $</span></div>
+<div class="hchart">
+<div class="hrow"><span class="hn">overlord-01</span><span class="hbar-wrap"><i class="hbar" style="--w:100%"></i></span><span class="hv">$12.40</span></div>
+<div class="hrow"><span class="hn">build-01</span><span class="hbar-wrap"><i class="hbar" style="--w:73%"></i></span><span class="hv">$9.05</span></div>
+<div class="hrow"><span class="hn">devbox-03</span><span class="hbar-wrap"><i class="hbar" style="--w:51%"></i></span><span class="hv">$6.31</span></div>
+<div class="hrow"><span class="hn">ryzen-win</span><span class="hbar-wrap"><i class="hbar" style="--w:42%"></i></span><span class="hv">$5.22</span></div>
+
+</div>
+</div>
+<div class="card">
+<div class="row" style="justify-content:space-between;margin-bottom:8px"><strong>Donut — fleet states</strong><span class="faint small">9 machines</span></div>
+<div class="donut-wrap">
+<div style="position:relative;width:104px;height:104px;flex-shrink:0">
+<svg viewBox="0 0 110 110" style="width:104px;height:104px;display:block" aria-hidden="true">
+<g transform="rotate(-90 55 55)">
+<circle cx="55" cy="55" r="40" fill="none" stroke="#22C55E" stroke-width="11" stroke-dasharray="139.7 111.6" class="enter" style="--d:80ms"/>
+<circle cx="55" cy="55" r="40" fill="none" stroke="#F59E0B" stroke-width="11" stroke-dasharray="27.9 223.4" stroke-dashoffset="-139.7" class="enter" style="--d:160ms"/>
+<circle cx="55" cy="55" r="40" fill="none" stroke="#EF4444" stroke-width="11" stroke-dasharray="27.9 223.4" stroke-dashoffset="-167.6" class="enter" style="--d:240ms"/>
+<circle cx="55" cy="55" r="40" fill="none" stroke="#6B7280" stroke-width="11" stroke-dasharray="55.8 195.5" stroke-dashoffset="-195.5" class="enter" style="--d:320ms"/>
+</g>
+</svg>
+<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><b style="font-size:17px">5</b><span class="faint small">of 9 OK</span></div>
+</div>
+<div class="small muted">ok 5 · attention 1 · blocked 1 · off 2</div>
+</div>
+</div>
+<div class="card">
+<div class="row" style="justify-content:space-between;margin-bottom:8px"><strong>Radial gauge — uptime</strong><span class="faint small">fleet wide</span></div>
+<div class="donut-wrap">
+<div style="position:relative;width:104px;height:104px;flex-shrink:0">
+<svg viewBox="0 0 110 110" style="width:104px;height:104px;display:block" aria-hidden="true">
+<g transform="rotate(-90 55 55)">
+<circle cx="55" cy="55" r="40" fill="none" stroke="#1D2940" stroke-width="11"/>
+<circle cx="55" cy="55" r="40" fill="none" stroke="url(#gGauge)" stroke-width="11" stroke-dasharray="224 52.6" stroke-dashoffset="224" class="draw"/>
+</g>
+<defs><linearGradient id="gGauge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2DD4BF"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient></defs>
+</svg>
+<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><b style="font-size:17px">81%</b><span class="faint small">30 d</span></div>
+</div>
+<div class="small muted" style="max-width:150px">target ≥ 99% per machine · drops: lab-02 crash, edge-01 offline</div>
+</div>
+</div>
+</div>
+<h3 class="c-h" style="margin-top:26px">State pills, chips, tags</h3>
+<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+<span class="chip"><span class="dot ok"></span>Running</span>
+<span class="chip"><span class="dot attn pulse"></span>Needs your OK</span>
+<span class="chip"><span class="dot block"></span>Stopped</span>
+<span class="chip"><span class="dot offc"></span>Paused</span>
+<span class="chip"><span class="dot offc"></span>Offline</span>
+<span class="ribbon">joined 6 min ago</span>
+<span class="tag low">low</span><span class="tag med">medium</span><span class="tag hi">high</span>
+<span class="pill"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</span>
+</div>
+<div class="note" style="margin-top:8px">The pulsing dot is the only moving part — it marks “live” or “needs you”. Idle states sit still.</div>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:26px">
+<div class="card">
+<div class="row" style="justify-content:space-between;margin-bottom:10px"><strong>Timeline</strong><span class="faint small">live activity</span></div>
+<div class="tl">
+<div class="tl-it ok"><b>build-01</b> compiled release v0.4.1 <span class="t-time">14:32</span></div>
+<div class="tl-it attn"><b>ryzen-win</b> waiting on you: install MySQL <span class="t-time">14:28</span></div>
+<div class="tl-it block"><b>lab-02</b> agent stopped — crash logged <span class="t-time">14:21</span></div>
+</div>
+</div>
+<div class="card">
+<div class="row" style="justify-content:space-between;margin-bottom:10px"><strong>Step list</strong><span class="faint small">self-change review</span></div>
+<div class="steps">
+<div class="step-it done"><span class="no">✓</span><div><b>Guardrails checked</b><div class="small muted">3/3 policies pass in 0.4 s</div></div></div>
+<div class="step-it cur"><span class="no">2</span><div><b>Waiting on your approval</b><div class="small attn-text">expires in 4 h</div></div></div>
+<div class="step-it"><span class="no">3</span><div><b>Applied to build-01</b><div class="small muted">runs the changed plan</div></div></div>
+<div class="step-it"><span class="no">4</span><div><b>Logged to history</b><div class="small muted">replayable</div></div></div>
+</div>
+</div>
+</div>
+<h3 class="c-h" style="margin-top:26px">Toast and modal</h3>
+<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+<button class="btn pri" data-ds-toast="Approved — change applied to build-01">Approve</button>
+<button class="btn sec" data-ds-toast="Request denied — reason logged">Deny</button>
+<button class="btn" data-open-modal>Open confirm modal</button>
+<span class="faint small">toast: top right, 3.2 s auto-dismiss · modal: scale .96→1, closes on Esc / backdrop / buttons</span>
+</div>
+<h3 class="c-h" style="margin-top:26px">Skeletons and empty state</h3>
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+<div class="card" style="padding:20px">
+<div class="row" style="margin-bottom:14px;gap:10px"><span class="skel" style="width:34px;height:34px;border-radius:50%"></span><span class="skel" style="flex:1;height:12px"></span></div>
+<div class="skel" style="height:13px;width:62%;margin-bottom:8px"></div>
+<div class="skel" style="height:13px;width:84%;margin-bottom:22px"></div>
+<div class="skel" style="height:30px;width:100%;border-radius:9px"></div>
+<div class="faint small" style="margin-top:12px">shimmer 1.5 s linear — content placeholders only appear while loading</div>
+</div>
+<div class="card" style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:26px 20px">
+<svg viewBox="0 0 200 120" style="width:190px;height:114px" class="empty-ill" aria-hidden="true">
+<circle cx="100" cy="60" r="30" fill="none" stroke="#2B3B58" stroke-width="1.5" stroke-dasharray="5 6"/>
+<circle cx="100" cy="60" r="6" fill="#2DD4BF" opacity=".85"/>
+<circle cx="52" cy="60" r="9" fill="none" stroke="#5F7088" stroke-width="1.5" opacity=".7"/>
+<circle cx="148" cy="60" r="9" fill="none" stroke="#5F7088" stroke-width="1.5" opacity=".7"/>
+<circle cx="100" cy="96" r="9" fill="none" stroke="#5F7088" stroke-width="1.5" opacity=".7"/>
+<path d="M61 60h27M139 60h-27M100 69v18" stroke="#5F7088" stroke-width="1.5" opacity=".55"/>
+</svg>
+<strong style="font-size:15px">No apps in the harness</strong>
+<p class="small muted" style="max-width:34ch;margin:6px 0 14px">Nothing is streaming yet. Pick a machine from the board and the canvas will appear here.</p>
+<a class="btn pri" href="S14-canvas-board.html" style="text-decoration:none">Open the Canvas board</a>
+</div>
+</div>
+</section>
+<section class="ds-sec enter" style="--d:360ms" aria-labelledby="sec6">
+<h2><span class="n">6</span><span id="sec6">Diagrams</span></h2>
+<div class="note">The fleet topology is the S01 hero: overlord at the centre, minions around it, links flowing. The flow style shows approvals and self-change pipelines — arrows = handoff, red dashed = denied / rollback.</div>
+<h3 class="c-h">Fleet topology — animated</h3>
+<div class="card" style="padding:14px">
+<svg viewBox="0 0 720 480" style="width:100%;height:auto;display:block" role="img" aria-labelledby="topo-title topo-desc">
+<title id="topo-title">Trellis fleet topology</title>
+<desc id="topo-desc">The overlord node sits at the centre and links to eight minions. Dashed animated links show live traffic; node colours follow the state map: ok green, attention amber, blocked red, off grey.</desc>
+<defs>
+<linearGradient id="gTopo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2DD4BF"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
+<marker id="mf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5F7088"/></marker>
+</defs>
+<circle cx="360" cy="240" r="82" fill="rgba(45,212,191,.035)" stroke="rgba(45,212,191,.16)" stroke-width="1" stroke-dasharray="3 9" class="glow"/>
+<circle cx="360" cy="240" r="96" fill="none" stroke="rgba(45,212,191,.07)" stroke-width="1"/>
+<line x1="360" y1="240" x2="360" y2="124" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:0s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="466" y2="168" stroke="#7a6a52" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:.5s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="442" y2="240" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:1s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="466" y2="312" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:1.5s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="360" y2="356" stroke="#7a3030" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:2s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="254" y2="312" stroke="#4a4f5c" stroke-width="1.2" stroke-dasharray="3 5" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="278" y2="240" stroke="#4a4f5c" stroke-width="1.2" stroke-dasharray="3 5" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="254" y2="168" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:2.5s" marker-end="url(#mf)"/>
+<rect x="304" y="68" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="360" y="88" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">build-01</text>
+<circle cx="466" cy="134" r="30" fill="#F59E0B" class="svgGlow"/><rect x="410" y="112" width="112" height="44" rx="10" fill="#121A28" stroke="#F59E0B" stroke-width="1.5"/><text x="466" y="132" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">ryzen-win</text><text x="466" y="146" text-anchor="middle" fill="#FCD34D" font-size="10.5">Needs your OK · 41k</text>
+<rect x="454" y="218" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="510" y="238" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">win-02</text>
+<rect x="410" y="324" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="466" y="344" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">devbox-03</text>
+<circle cx="360" cy="390" r="30" fill="#EF4444" class="svgGlow"/><rect x="298" y="368" width="124" height="44" rx="10" fill="#121A28" stroke="#EF4444" stroke-width="1.5"/><text x="360" y="388" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">lab-02</text><text x="360" y="402" text-anchor="middle" fill="#FCA5A5" font-size="10.5">Stopped · crashed 14m</text>
+<rect x="198" y="324" width="112" height="44" rx="10" fill="#0D1522" stroke="#2B3B58" stroke-dasharray="4 4"/><text x="254" y="344" text-anchor="middle" fill="#ADB7C7" font-size="12.5" font-weight="600">pi-01</text><text x="254" y="358" text-anchor="middle" fill="#8B94A5" font-size="10.5">Paused by you</text>
+<rect x="154" y="218" width="112" height="44" rx="10" fill="#0D1522" stroke="#2B3B58" stroke-dasharray="4 4"/><text x="210" y="238" text-anchor="middle" fill="#ADB7C7" font-size="12.5" font-weight="600">edge-01</text><text x="210" y="252" text-anchor="middle" fill="#8B94A5" font-size="10.5">Offline · 09:14</text>
+<rect x="198" y="112" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="254" y="132" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">nas-01</text>
+<rect x="272" y="200" width="176" height="64" rx="12" fill="#121A28" stroke="url(#gTopo)" stroke-width="2"/><text x="360" y="225" text-anchor="middle" fill="#E8EDF4" font-size="14" font-weight="800">overlord-01</text><text x="360" y="242" text-anchor="middle" fill="#9AA7BD" font-size="11">coordinating the fleet</text><text x="360" y="256" text-anchor="middle" fill="#8B94A5" font-size="10.5">cost today $1.82 · 63k tok</text>
+</svg>
+<div class="row" style="gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11.5px">
+<span class="row" style="gap:6px"><span class="dot ok"></span>ok</span><span class="row" style="gap:6px"><span class="dot attn"></span>attention</span><span class="row" style="gap:6px"><span class="dot block"></span>blocked</span><span class="row" style="gap:6px"><span class="dot offc"></span>off</span><span class="faint">dash flow = live traffic · glow pulses with state</span>
+</div>
+</div>
+<h3 class="c-h" style="margin-top:26px">Flow style — approvals and self-change pipelines</h3>
+<div class="card" style="padding:14px;overflow-x:auto">
+<svg viewBox="0 0 720 330" style="min-width:720px;width:100%;height:auto;display:block" role="img" aria-labelledby="fl-title fl-desc">
+<title id="fl-title">Approvals and self-change flow style</title>
+<desc id="fl-desc">Top lane: request, guardrail check, human approval, applied, ledger. Bottom lane: propose change, guardrail auto-check, diff to owner, owner decides, change ledger. Red dashed lines show denial and rollback paths.</desc>
+<defs>
+<marker id="mfa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5F7088"/></marker>
+<marker id="mteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2DD4BF"/></marker>
+<marker id="mred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#EF4444"/></marker>
+</defs>
+<text x="16" y="40" fill="#ADB7C7" font-size="11" font-weight="600">APPROVALS</text>
+<rect x="16" y="58" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="77" y="78" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Request</text><text x="77" y="93" text-anchor="middle" fill="#96A7C2" font-size="10.5">from agent</text>
+<rect x="158" y="58" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="219" y="78" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Guardrails</text><text x="219" y="93" text-anchor="middle" fill="#96A7C2" font-size="10.5">policy engine, auto</text>
+<rect x="300" y="58" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="361" y="78" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Human approval</text><text x="361" y="93" text-anchor="middle" fill="#96A7C2" font-size="10.5">≤ 2 taps</text>
+<rect x="442" y="58" width="122" height="46" rx="9" fill="#121A28" stroke="url(#gTopo)" stroke-width="1.5"/><text x="503" y="78" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Applied</text><text x="503" y="93" text-anchor="middle" fill="#96A7C2" font-size="10.5">on the machine</text>
+<rect x="584" y="58" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="645" y="78" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Ledger</text><text x="645" y="93" text-anchor="middle" fill="#96A7C2" font-size="10.5">replayable</text>
+<line x1="138" y1="81" x2="156" y2="81" stroke="#5F7088" stroke-width="1.6" marker-end="url(#mfa)"/>
+<line x1="280" y1="81" x2="298" y2="81" stroke="#5F7088" stroke-width="1.6" marker-end="url(#mfa)"/>
+<line x1="422" y1="81" x2="440" y2="81" stroke="#2DD4BF" stroke-width="2" marker-end="url(#mteal)"/>
+<line x1="564" y1="81" x2="582" y2="81" stroke="#5F7088" stroke-width="1.6" marker-end="url(#mfa)"/>
+<path d="M361 104V136" stroke="#F59E0B" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="300" y="136" width="122" height="32" rx="8" fill="#0D1522" stroke="#F59E0B" stroke-dasharray="4 4"/><text x="361" y="156" text-anchor="middle" fill="#FCD34D" font-size="10.5">Denied → logged, never silent</text>
+<text x="16" y="200" fill="#ADB7C7" font-size="11" font-weight="600">SELF-CHANGE</text>
+<rect x="16" y="222" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="77" y="242" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Propose</text><text x="77" y="257" text-anchor="middle" fill="#96A7C2" font-size="10.5">agent asks to change</text>
+<rect x="158" y="222" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="219" y="242" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Auto check</text><text x="219" y="257" text-anchor="middle" fill="#96A7C2" font-size="10.5">same policy engine</text>
+<rect x="300" y="222" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="361" y="242" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Diff to owner</text><text x="361" y="257" text-anchor="middle" fill="#96A7C2" font-size="10.5">deep diff</text>
+<rect x="442" y="222" width="122" height="46" rx="9" fill="#121A28" stroke="url(#gTopo)" stroke-width="1.5"/><text x="503" y="242" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Owner decides</text><text x="503" y="257" text-anchor="middle" fill="#96A7C2" font-size="10.5">approve or rollback</text>
+<rect x="584" y="222" width="122" height="46" rx="9" fill="#121A28" stroke="#2B3B58"/><text x="645" y="242" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">Change ledger</text><text x="645" y="257" text-anchor="middle" fill="#96A7C2" font-size="10.5">what changed, when</text>
+<line x1="138" y1="245" x2="156" y2="245" stroke="#5F7088" stroke-width="1.6" marker-end="url(#mfa)"/>
+<line x1="280" y1="245" x2="298" y2="245" stroke="#5F7088" stroke-width="1.6" marker-end="url(#mfa)"/>
+<line x1="422" y1="245" x2="440" y2="245" stroke="#2DD4BF" stroke-width="2" marker-end="url(#mteal)"/>
+<line x1="564" y1="245" x2="582" y2="245" stroke="#5F7088" stroke-width="1.6" marker-end="url(#mfa)"/>
+<path d="M503 268V296" stroke="#EF4444" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#mred)"/>
+<rect x="442" y="296" width="122" height="24" rx="8" fill="#0D1522" stroke="#EF4444" stroke-dasharray="4 4"/><text x="503" y="312" text-anchor="middle" fill="#FCA5A5" font-size="10.5">Rollback path → S05</text>
+</svg>
+<div class="row" style="gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11.5px">
+<span class="row" style="gap:6px"><span class="dot ok"></span>stage done</span><span class="row" style="gap:6px"><span class="dot attn"></span>waiting</span><span class="faint">solid arrows = handoff · gradient = committed action · red dashed = denial / rollback</span>
+</div>
+</div>
+</section>
+<section class="ds-sec enter" style="--d:420ms" aria-labelledby="sec7">
+<h2><span class="n">7</span><span id="sec7">Using this system</span></h2>
+<div class="note">The shared block is the contract. S01–S14 keep their content, labels and wording; they swap in the shared CSS + shell and mark their own nav item active. Page-specific layouts live after the END marker.</div>
+<div class="copy-note">Per screen: copy shared CSS + shell verbatim, mark your nav item <code>class="lnk act"</code>; keep all text and counts; state colours from the §6 map only; motion gated to transform/opacity/dashoffset, killed by the reduce-media rule; under 60 KB; keyboard focus visible; no external assets.</div>
+<div class="card" style="margin-top:18px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+<div class="small muted">Motion: enter stagger · hover lift 2 px · live pulse 2 s · count-up / draw-in 900 ms · link flow 2.8–3.6 s · modal &amp; toast 220 ms. Reduced motion: everything off. All transform / opacity / dashoffset.</div>
+<span class="ribbon">design system v1 · 2026-11-20</span>
+</div>
+</section>
+</div>
+</div>
+</div>
+<div class="toast" role="status" aria-live="polite"><span class="t-ic"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span><span class="t-tx"></span><button class="t-x" aria-label="Dismiss toast">✕</button></div>
+<div class="modal-ov" role="dialog" aria-modal="true" aria-labelledby="m-title" tabindex="-1">
+<div class="modal">
+<h3 id="m-title" style="font-size:16px;font-weight:700">Confirm apply</h3>
+<p class="muted small" style="margin:8px 0 18px">t_8f3a — bump the test timeout to 90 s on ryzen-win. This changes a running machine; the owner confirms first.</p>
+<div class="row" style="justify-content:flex-end;gap:10px">
+<button class="btn sec" data-close-modal>Cancel</button>
+<button class="btn pri" data-close-modal data-ds-toast="Applied — change live on ryzen-win">Approve</button>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="i-fleet" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="4.8" cy="19" r="2.2"/><circle cx="19.2" cy="19" r="2.2"/><path d="M10.3 6.9C8.7 9.2 6.9 13 6.2 17.7M13.7 6.9c1.6 2.3 3.4 6.1 4.1 10.8M12 7.2v2.4M9.7 12.4h4.6"/></symbol>
+<symbol id="i-minion" viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="11" rx="2.5"/><path d="M9.5 4V2.8m5 1.2V2.8M12 15v3.2M9 18.2h6"/><path d="M9.4 8.6h.01M12 8.6h.01M14.6 8.6h.01"/><path d="M9.6 11.2h4.8"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 6.2A2.5 2.5 0 0 1 6.5 3.7h11A2.5 2.5 0 0 1 20 6.2v6.2a2.5 2.5 0 0 1-2.5 2.5h-7l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 12.4z"/></symbol>
+<symbol id="i-approvals" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2.5"/><path d="M9 4V3.2h6V4"/><path d="m9.5 13.4 2 2 3.6-4.1"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="m9 11.4 2.2 2.2 3.9-4.3"/></symbol>
+<symbol id="i-guardrails" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="M8.4 9.4h7.2M8.4 12.4h7.2"/></symbol>
+<symbol id="i-memory" viewBox="0 0 24 24"><rect x="7" y="4.5" width="10" height="12.5" rx="2"/><path d="M9.8 4.5V3.2m4.4 1.3V3.2M9.8 17v1.8m4.4-1.8v1.8M7 9.6H4.8M7 14.4H4.8m15.2-4.8H17m0 4.8h2.2"/><path d="M9.8 8.4h4.4v3.4H9.8zM9.8 15h4.4"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M4.2 10.6A8.1 8.1 0 0 1 12 3.8a8.2 8.2 0 1 1-8.2 8.2"/><path d="M4.2 10.6V5.8m0 4.8h4.9M12 8.4v4l3.2 1.9"/></symbol>
+<symbol id="i-schedule" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3.1 2"/></symbol>
+<symbol id="i-canvas" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M9.2 5 8.3 2.2m6.5 2.8 1-2.8M4 12.3l-2.3-.4m22.6 1-2.3-.4"/><path d="M12 8.6v4.8M9.6 11h4.8"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.3h17M8.6 9.3v8M14.4 9.3v5.5"/></symbol>
+<symbol id="i-observability" viewBox="0 0 24 24"><path d="M3.5 12.5h3.7l1.8-4.4 3 7.6 2.1-5.2 1.3 2h5.1"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 3.6v2.2m0 12.6v2.2M3.6 12h2.2m12.6 0h2.2M6 6l1.6 1.6m8.8 8.8L18 18m0-12-1.6 1.6M7.6 16.4 6 18"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M9 6.2v11.6L18 12z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11" stroke-width="2.4"/></symbol>
+<symbol id="i-takeover" viewBox="0 0 24 24"><path d="m5.6 3.4 5.2 13.4 1.6-5 4.8 2.3z"/><path d="M14.5 3.6h5.6v5.6"/></symbol>
+<symbol id="i-handback" viewBox="0 0 24 24"><path d="M12 4.5V14m0 0 3.4-3.4M12 14l-3.4-3.4M4.5 19.5h15"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.4 4.4L19 7.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.4 21 19.4H3z"/><path d="M12 10.2v4.2m0 2.6v.2"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8 13.8 10.2M8.2 20.4l-1.9-1.9a4.02 4.02 0 0 1 0-5.6L9 10.2a4.02 4.02 0 0 1 5.6 0l1.3 1.3"/><path d="M15.8 3.6 17.7 5.5a4.02 4.02 0 0 1 0 5.6L15 13.8a4.02 4.02 0 0 1-5.6 0l-1.3-1.3"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="4" height="4"/><path d="M9.6 3.8v2.4M14.4 3.8v2.4M9.6 17.8v2.4M14.4 17.8v2.4M3.8 9.6h2.4M3.8 14.4h2.4M17.8 9.6h2.4M17.8 14.4h2.4"/></symbol>
+<symbol id="i-cost" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M9.3 8.9A2.7 2.7 0 0 1 12 7.7c1.8 0 2.9 1.1 2.9 2.5 0 4.1-5.8 2.6-5.8 6.2 0 1.4 1.1 2.5 2.9 2.5a2.7 2.7 0 0 0 2.8-1.3"/></symbol>
+<symbol id="i-token" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><ellipse cx="12" cy="12" rx="8.3" ry="4" transform="rotate(-24 12 12)"/><circle cx="19.4" cy="8.8" r="1.2"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="6"/><path d="m15.2 15.2 5 5"/></symbol>
+</svg>
+<style>
+.ic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:9px}
+.ic-c{display:flex;flex-direction:column;align-items:center;gap:6px;background:var(--card);border:1px solid var(--border);border-radius:11px;padding:13px 6px 10px;font-size:11.5px;color:var(--muted);transition:transform var(--d-ui) var(--ease-out),border-color var(--d-ui) ease,color var(--d-ui) ease}
+.ic-c .ic{width:21px;height:21px;color:var(--text-2);transition:color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.ic-c:hover{transform:translateY(-2px);border-color:var(--border-2);color:var(--text)}.ic-c:hover .ic{color:var(--teal)}}
+.c-h{font-size:14.5px;font-weight:700;margin:18px 0 10px}
+code.ic{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--link)}
+.flow{stroke-dasharray:6 7;animation:flow 3s linear infinite;animation-delay:var(--fd,0s)}
+.hchart{display:flex;flex-direction:column;gap:9px;padding-top:4px}
+.hrow{display:flex;align-items:center;gap:10px;font-size:12px}
+.hn{width:96px;color:var(--text-2);flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hbar-wrap{flex:1;height:10px;border-radius:99px;background:rgba(255,255,255,.045);border:1px solid var(--border);overflow:hidden}
+.hbar{display:block;height:100%;width:var(--w);border-radius:99px;background:var(--grad-btn);transform-origin:left;transform:scaleX(0);animation:growX 640ms var(--ease-out) forwards}
+@keyframes growX{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.hrow:nth-child(1) .hbar{animation-delay:40ms}.hrow:nth-child(2) .hbar{animation-delay:90ms}.hrow:nth-child(3) .hbar{animation-delay:140ms}
+.hv{width:56px;text-align:right;color:var(--muted);font-size:12px;flex-shrink:0}
+.chart-axis{display:flex;justify-content:space-between;padding:4px 2px 0;font-size:10.5px;color:var(--faint)}
+</style>
+<script>
+(function(){
+var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)');
+function fmt(n,pre,dec){return pre+n.toFixed(dec).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+document.querySelectorAll('[data-count]').forEach(function(el){
+var tgt=+el.getAttribute('data-count'),pre=el.getAttribute('data-prefix')||'',dec=+(el.getAttribute('data-decimals')||0);
+if(RM&&RM.matches){el.textContent=fmt(tgt,pre,dec);return}
+var t0=null,dur=900;
+function step(ts){
+if(!t0)t0=ts;var p=Math.min((ts-t0)/dur,1),e=1-Math.pow(1-p,3);
+el.textContent=fmt(tgt*e,pre,dec);
+if(p<1)requestAnimationFrame(step);
+}
+requestAnimationFrame(step);
+});
+var toast=document.querySelector('.toast'),toastT=null;
+function dsToast(msg){
+if(!toast)return;
+if(toastT)clearTimeout(toastT);
+toast.querySelector('.t-tx').textContent=msg;
+toast.classList.add('show');
+toastT=setTimeout(function(){toast.classList.remove('show')},3200);
+}
+document.querySelectorAll('[data-ds-toast]').forEach(function(b){
+b.addEventListener('click',function(){dsToast(b.getAttribute('data-ds-toast'))});
+});
+if(toast){toast.querySelector('.t-x').addEventListener('click',function(){toast.classList.remove('show')});setTimeout(function(){dsToast('Demo toast — live, dismisses in 3.2 s.')},900)}
+var modal=document.querySelector('.modal-ov');
+if(modal){
+function openM(){modal.classList.add('show');modal.querySelector('.btn').focus()}
+function closeM(){modal.classList.remove('show');var t=document.querySelector('[data-open-modal]');if(t)t.focus()}
+document.querySelectorAll('[data-open-modal]').forEach(function(b){b.addEventListener('click',openM)});
+modal.querySelectorAll('[data-close-modal]').forEach(function(b){b.addEventListener('click',closeM)});
+modal.addEventListener('click',function(e){if(e.target===modal)closeM()});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal.classList.contains('show'))closeM()});
+}
+})();
+</script>
+</body>
+</html>

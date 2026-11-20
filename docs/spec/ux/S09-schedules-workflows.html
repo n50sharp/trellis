@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S09 · Schedules &amp; workflows — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* screen: schedules */
+.linkcol{color:var(--link)}
+code,kbd{background:#0E141B;border:1px solid var(--border-2);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--text-2)}
+.wkstrip{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:10px}
+.wkcell{border:1px solid var(--border);border-radius:10px;padding:8px 6px;text-align:center;background:var(--card);transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.wkcell:hover{border-color:var(--border-2);transform:translateY(-1px)}}
+.wkcell .d{font-size:11px;color:var(--faint)}
+.wkcell .n{font-size:15px;font-weight:700;margin:2px 0 6px}
+.wkcell.today{border-color:var(--teal);background:rgba(45,212,191,.08)}
+.wkcell.today .n{color:var(--ok-text)}
+.wkdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:rgba(45,212,191,.5);margin:1px 1.5px}
+.wkdot.wk{background:rgba(139,92,246,.6)}
+.wkdot.offc{background:var(--off)}
+.dialwrap{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.dial text{font-family:system-ui,sans-serif}
+.dial .h{fill:var(--faint);font-size:8px}
+.dial .now{stroke:var(--teal)}
+.job-card{position:relative}
+.ringlbl{font-size:11px;color:var(--muted);margin-top:7px}
+.ringnum{font-size:15px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums}
+.ringcard{display:flex;align-items:center;gap:12px}
+.ringcard svg{flex-shrink:0}
+.wflow{display:block;width:100%;height:auto;margin-top:8px}
+.wflow .nbox{fill:var(--card-2);stroke:var(--border-2);stroke-width:1;transition:fill var(--d-ui) ease,stroke var(--d-ui) ease}
+.wflow .nm{fill:var(--text);font-size:10.5px;font-weight:600}
+.wflow .sb{fill:var(--faint);font-size:10px}
+.wflow .arr{stroke:var(--border-2);stroke-width:1.6;fill:none}
+.wflow.active .arr{stroke:var(--teal);stroke-dasharray:4 5;animation:flow 1.6s linear infinite}
+.wflow .nbox.f1{stroke:rgba(245,158,11,.55);fill:rgba(245,158,11,.06)}
+.wflow .arr.f1{stroke:var(--attn)}
+.inv-card .pulse{animation:glowPulse 2.2s ease-in-out infinite}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk act" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Schedules &amp; event workflows</h1>
+<div class="sub enter" style="--d:20ms">Recurring jobs and “when X happens, do Y” rules — last run and next run at a glance.</div>
+
+<div class="row" style="margin-bottom:14px;flex-wrap:wrap">
+ <button class="btn pri" title="Plain form, no syntax (mock)">+ New job</button>
+ <button class="btn" title="Test a trigger now (mock)">Test a trigger</button>
+ <span style="flex:1"></span>
+ <span class="small muted">A failed run marks the job attention with a reason — never silently skipped.</span>
+</div>
+
+<div class="card enter" style="--d:40ms;margin-bottom:16px">
+ <strong>This week — what runs when</strong>
+ <div class="small muted">Today Fri 20 Nov. Dots mark scheduled runs; open cells are next run times.</div>
+ <div class="wkstrip" role="img" aria-label="Week calendar 16 to 22 November">
+  <div class="wkcell"><div class="d">Mon 16</div><div class="n">16</div><span class="wkdot" title="nightly-backup 02:00"></span><span class="wkdot" title="db-health-check every 30 min"></span></div>
+  <div class="wkcell"><div class="d">Tue 17</div><div class="n">17</div><span class="wkdot" title="nightly-backup 02:00"></span><span class="wkdot" title="db-health-check every 30 min"></span></div>
+  <div class="wkcell"><div class="d">Wed 18</div><div class="n">18</div><span class="wkdot" title="nightly-backup 02:00"></span><span class="wkdot" title="db-health-check every 30 min"></span></div>
+  <div class="wkcell"><div class="d">Thu 19</div><div class="n">19</div><span class="wkdot" title="nightly-backup 02:00"></span><span class="wkdot" title="db-health-check every 30 min"></span></div>
+  <div class="wkcell today"><div class="d">Fri 20 · today</div><div class="n">20</div><span class="wkdot" title="nightly-backup 02:00 — ran"></span><span class="wkdot" title="db-health-check every 30 min — last failed 11:30"></span><span class="wkdot offc" title="log-prune 03:30 — paused"></span></div>
+  <div class="wkcell"><div class="d">Sat 21</div><div class="n">21</div><span class="wkdot" title="nightly-backup 02:00"></span><span class="wkdot" title="db-health-check every 30 min"></span></div>
+  <div class="wkcell"><div class="d">Sun 22</div><div class="n">22</div><span class="wkdot" style="background:rgba(139,92,246,.7)" title="weekly-handover 17:00"></span><span class="wkdot" title="nightly-backup 02:00"></span><span class="wkdot" title="db-health-check every 30 min"></span></div>
+ </div>
+ <div class="dialwrap" style="margin-top:14px">
+  <svg class="dial" width="140" height="140" viewBox="0 0 140 140" role="img" aria-label="Next 24 hours dial: 02:00 nightly-backup, 03:30 log-prune, 12:00 db-health-check next run">
+   <circle cx="70" cy="70" r="58" fill="none" stroke="var(--border-2)" stroke-width="1"/>
+   <circle cx="70" cy="70" r="60" fill="rgba(45,212,191,.03)" stroke="var(--border)" stroke-width="1"/>
+   <g id="dialticks"></g>
+   <path id="dialmarkers" fill="none"/>
+   <line id="dnow" class="now" x1="70" y1="70" x2="70" y2="22" stroke-width="2" stroke-linecap="round"/>
+   <circle cx="70" cy="70" r="4" fill="var(--teal)"/>
+   <text x="70" y="128" text-anchor="middle" style="font-size:9px;fill:var(--faint)">next 24 h · now 11:20</text>
+  </svg>
+  <div class="small muted" style="max-width:300px">The dial places next runs around the clock — the teal hand is now. Markers: <span class="ok-text">02:00</span> nightly-backup · <span style="color:#8B5CF6">12:00</span> db-health-check · <span class="off-text">03:30</span> log-prune (paused).</div>
+ </div>
+</div>
+
+<div class="sec enter" style="--d:60ms">Jobs</div>
+<div class="grid" style="grid-template-columns:repeat(2,1fr)">
+ <div class="card job-card enter" style="--d:70ms;border-left:3px solid var(--ok)">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>nightly-backup</strong><span class="chip"><span class="dot ok"></span>Enabled</span></div>
+  <div class="small muted" style="margin:4px 0 8px">Every day at 02:00 · target <strong>nas-01</strong> · backup agent</div>
+  <div class="ringcard">
+   <svg width="52" height="52" viewBox="0 0 52 52" role="img" aria-label="Countdown ring, next run in 14 h 40 m">
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--border)" stroke-width="5"/>
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--ok)" stroke-width="5" stroke-linecap="round" stroke-dasharray="125.7" stroke-dashoffset="48.9" transform="rotate(-90 26 26)" class="draw" style="transition:stroke-dashoffset 700ms var(--ease-out)"/>
+    <text x="26" y="23" text-anchor="middle" style="font-size:13px;font-weight:800;fill:var(--text)">61%</text>
+    <text x="26" y="35" text-anchor="middle" style="font-size:8px;fill:var(--muted)">of cycle left</text>
+   </svg>
+   <div><div class="ringnum">14 h 40 m</div><div class="ringlbl">until next run — tomorrow 02:00</div></div>
+  </div>
+  <div class="small muted" style="margin-top:8px">Last run: today 02:00 · <span class="ok-text">ok</span> · 26 GB in 4 min. Next run: tomorrow 02:00.</div>
+  <div class="row" style="margin-top:12px;flex-wrap:wrap">
+   <button class="btn" title="Run now (mock)">Run now</button><button class="btn" title="Pause — stop new runs, keep the job (mock)">Pause</button><button class="btn gho">Edit</button><button class="btn gho" title="Delete — confirmed first (mock)">Delete</button>
+  </div>
+ </div>
+
+ <div class="card job-card enter" style="--d:90ms;border-left:3px solid var(--ok)">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>weekly-handover</strong><span class="chip"><span class="dot ok"></span>Enabled</span></div>
+  <div class="small muted" style="margin:4px 0 8px">Every Sunday at 17:00 · target <strong>win-02</strong> · main agent</div>
+  <div class="ringcard">
+   <svg width="52" height="52" viewBox="0 0 52 52" role="img" aria-label="Countdown ring, next run in 2 d 5 h">
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--border)" stroke-width="5"/>
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--violet)" stroke-width="5" stroke-linecap="round" stroke-dasharray="125.7" stroke-dashoffset="85.7" transform="rotate(-90 26 26)" class="draw" style="transition:stroke-dashoffset 700ms var(--ease-out)"/>
+    <text x="26" y="23" text-anchor="middle" style="font-size:13px;font-weight:800;fill:var(--text)">32%</text>
+    <text x="26" y="35" text-anchor="middle" style="font-size:8px;fill:var(--muted)">of cycle left</text>
+   </svg>
+   <div><div class="ringnum">2 d 5 h</div><div class="ringlbl">until next run − Sun 17:00</div></div>
+  </div>
+  <div class="small muted" style="margin-top:8px">Last run: Sun 17:00 · <span class="ok-text">ok</span> · 340 words, under the limit. Next run: Sun 17:00.</div>
+  <div class="row" style="margin-top:12px;flex-wrap:wrap">
+   <button class="btn" title="Run now (mock)">Run now</button><button class="btn" title="Pause (mock)">Pause</button><button class="btn gho">Edit</button><button class="btn gho" title="Delete — confirmed first (mock)">Delete</button>
+  </div>
+ </div>
+
+ <div class="card job-card enter" style="--d:110ms;border-left:3px solid var(--attn)">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>db-health-check</strong><span class="chip" style="border-color:#4A3A0F"><span class="dot attn"></span>Attention</span></div>
+  <div class="small muted" style="margin:4px 0 8px">Every 30 min · target <strong>lab-02</strong> · main agent</div>
+  <div class="ringcard">
+   <svg width="52" height="52" viewBox="0 0 52 52" role="img" aria-label="Countdown ring, next run in about 12 minutes">
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--border)" stroke-width="5"/>
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--attn)" stroke-width="5" stroke-linecap="round" stroke-dasharray="125.7" stroke-dashoffset="77.5" transform="rotate(-90 26 26)" class="draw" style="transition:stroke-dashoffset 700ms var(--ease-out)"/>
+    <text x="26" y="23" text-anchor="middle" style="font-size:13px;font-weight:800;fill:var(--text)">38%</text>
+    <text x="26" y="35" text-anchor="middle" style="font-size:8px;fill:var(--muted)">of cycle left</text>
+   </svg>
+   <div><div class="ringnum">~12 min</div><div class="ringlbl">until next run — 12:00</div></div>
+  </div>
+  <div class="small muted" style="margin-top:8px">Last run: 11:30 · <span class="attn-text">failed</span> — “can’t reach lab-02 — offline since 11:02”.</div>
+  <div class="row" style="margin-top:12px;flex-wrap:wrap">
+   <button class="btn" title="Run now — will fail until lab-02 is back (mock)">Run now</button><button class="btn" title="Pause (mock)">Pause</button><button class="btn gho">Edit</button><button class="btn gho" title="Delete — confirmed first (mock)">Delete</button>
+  </div>
+ </div>
+
+ <div class="card job-card enter" style="--d:130ms;border-left:3px solid var(--off)">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>log-prune</strong><span class="chip"><span class="dot offc"></span>Paused</span></div>
+  <div class="small muted" style="margin:4px 0 8px">Daily at 03:30 · target <strong>pi-01</strong> · backup agent</div>
+  <div class="ringcard">
+   <svg width="52" height="52" viewBox="0 0 52 52" role="img" aria-label="Countdown ring, paused">
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--border)" stroke-width="5"/>
+    <circle cx="26" cy="26" r="20" fill="none" stroke="var(--off)" stroke-width="5" stroke-linecap="round" stroke-dasharray="3 10" stroke-dashoffset="0" transform="rotate(-90 26 26)"/>
+    <text x="26" y="23" text-anchor="middle" style="font-size:11px;font-weight:800;fill:var(--off-text)">paused</text>
+    <text x="26" y="35" text-anchor="middle" style="font-size:8px;fill:var(--faint)">no next run</text>
+   </svg>
+   <div><div class="ringnum off-text">—</div><div class="ringlbl">resume to schedule again</div></div>
+  </div>
+  <div class="small muted" style="margin-top:8px">Last run: 3 h ago · ok.</div>
+  <div class="row" style="margin-top:12px;flex-wrap:wrap">
+   <button class="btn" title="Resume (mock)">Resume</button><button class="btn gho">Edit</button><button class="btn gho" title="Delete — confirmed first (mock)">Delete</button>
+  </div>
+ </div>
+</div>
+
+<div class="sec enter" style="--d:150ms">Run detail — nightly-backup · last run today 02:00</div>
+<div class="card enter" style="--d:160ms;border-left:3px solid var(--ok)">
+ <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>Output</strong><span class="chip"><span class="dot ok"></span>ok</span></div>
+ <div class="small muted" style="margin:3px 0 8px">Duration 4 min 07 s · $0.03 · 16 tool calls</div>
+ <div class="small" style="color:var(--text-2);margin:4px 0">Backed up /mnt/backups trellis/ → nas-01:/srv/trellis/backups (26 GB, dedupe 41%).</div>
+ <div class="small" style="color:var(--text-2);margin:4px 0">3 files newer than last backup — all synced. Rotation: 2 retained, 1 removed (30-day rule).</div>
+ <div class="small" style="color:var(--text-2);margin:4px 0">Nothing needs you.</div>
+ <a class="small linkcol" href="S08-history-search.html" style="margin-top:8px;display:inline-block">open in History →</a>
+</div>
+
+<div class="sec enter" style="--d:180ms">Event triggers — when X happens, do Y</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="wf-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs></svg>
+<div class="grid" style="grid-template-columns:repeat(3,1fr)">
+ <div class="card inv-card enter" style="--d:190ms">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>A machine joins</strong><span class="chip"><span class="dot ok"></span>Active</span></div>
+  <svg class="wflow active" viewBox="0 0 300 52" role="img" aria-label="Workflow: machine joins leads to generate identity plus workspace">
+   <rect class="nbox" x="4" y="12" width="86" height="28" rx="8"/><text class="nm" x="47" y="25" text-anchor="middle">machine</text><text class="nm" x="47" y="36" text-anchor="middle" style="font-size:9.5px;fill:var(--muted)">joins</text>
+   <line class="arr" x1="90" y1="26" x2="112" y2="26" marker-end="url(#wf-arr)"/>
+   <rect class="nbox" x="112" y="12" width="88" height="28" rx="8"/><text class="sb" x="156" y="22" text-anchor="middle">condition</text><text class="nm" x="156" y="34" text-anchor="middle" style="font-size:9.5px">join token used</text>
+   <line class="arr" x1="200" y1="26" x2="222" y2="26" marker-end="url(#wf-arr)"/>
+   <rect class="nbox" x="222" y="12" width="74" height="28" rx="8"/><text class="sb" x="259" y="22" text-anchor="middle">action</text><text class="nm" x="259" y="34" text-anchor="middle" style="font-size:9.5px">identity + ws</text>
+  </svg>
+  <div class="small muted" style="margin:6px 0">When → condition “new join token used” → action “generate identity + workspace, start agents”.</div>
+  <div class="small" style="color:var(--text-2)">Last fired: 6 min ago (nas-01). Next expected: none.</div>
+  <button class="btn" style="margin-top:10px" title="Run once now (mock)">Test trigger</button>
+ </div>
+
+ <div class="card inv-card enter" style="--d:210ms">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>An approval is denied</strong><span class="chip"><span class="dot ok"></span>Active</span></div>
+  <svg class="wflow active" viewBox="0 0 300 52" role="img" aria-label="Workflow: approval denied leads to notify owner">
+   <rect class="nbox" x="4" y="12" width="86" height="28" rx="8"/><text class="nm" x="47" y="25" text-anchor="middle">approval</text><text class="nm" x="47" y="36" text-anchor="middle" style="font-size:9.5px;fill:var(--muted)">denied</text>
+   <line class="arr" x1="90" y1="26" x2="112" y2="26" marker-end="url(#wf-arr)"/>
+   <rect class="nbox" x="112" y="12" width="88" height="28" rx="8"/><text class="sb" x="156" y="22" text-anchor="middle">condition</text><text class="nm" x="156" y="34" text-anchor="middle" style="font-size:9.5px">reason recorded</text>
+   <line class="arr" x1="200" y1="26" x2="222" y2="26" marker-end="url(#wf-arr)"/>
+   <rect class="nbox" x="222" y="12" width="74" height="28" rx="8"/><text class="sb" x="259" y="22" text-anchor="middle">action</text><text class="nm" x="259" y="34" text-anchor="middle" style="font-size:9.5px">notify + log</text>
+  </svg>
+  <div class="small muted" style="margin:6px 0">When → condition “deny with reason recorded” → action “notify owner in chat, log to ledger”.</div>
+  <div class="small" style="color:var(--text-2)">Last fired: 2 h ago (lab-02 python 3.9 deny). Next expected: none — event-driven.</div>
+  <button class="btn" style="margin-top:10px" title="Run once now (mock)">Test trigger</button>
+ </div>
+
+ <div class="card inv-card enter" style="--d:230ms;border-color:rgba(245,158,11,.45)">
+  <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>A minion goes offline &gt; 5 min</strong><span class="chip" style="border-color:#4A3A0F"><span class="dot attn"></span>Fired</span></div>
+  <svg class="wflow" viewBox="0 0 300 52" role="img" aria-label="Workflow: minion offline leads to alert and pause jobs, fired">
+   <rect class="nbox f1" x="4" y="12" width="86" height="28" rx="8"/><text class="nm" x="47" y="25" text-anchor="middle">minion</text><text class="nm" x="47" y="36" text-anchor="middle" style="font-size:9.5px;fill:var(--muted)">offline</text>
+   <line class="arr f1" x1="90" y1="26" x2="112" y2="26" marker-end="url(#wf-arr)"/>
+   <rect class="nbox f1" x="112" y="12" width="88" height="28" rx="8"/><text class="sb" x="156" y="22" text-anchor="middle">condition</text><text class="nm" x="156" y="34" text-anchor="middle" style="font-size:9.5px">no heartbeat 5 min</text>
+   <line class="arr f1" x1="200" y1="26" x2="222" y2="26" marker-end="url(#wf-arr)"/>
+   <rect class="nbox f1" x="222" y="12" width="74" height="28" rx="8"/><text class="sb" x="259" y="22" text-anchor="middle">action</text><text class="nm" x="259" y="34" text-anchor="middle" style="font-size:9.5px">alert + pause</text>
+  </svg>
+  <div class="small muted" style="margin:6px 0">When → condition “no heartbeat for 5 min” → action “add alert strip, log history entry, pause its jobs”.</div>
+  <div class="small" style="color:var(--text-2)">Last fired: 18 min ago (edge-01). Next expected: when a machine drops again.</div>
+  <button class="btn" style="margin-top:10px" title="Run once now (mock)">Test trigger</button>
+ </div>
+</div>
+
+<div class="small muted" style="margin-top:26px">No schedules? “No schedules yet — create your first.” No event triggers? “Nothing is wired to events yet.”</div>
+<div class="small muted" style="margin-top:12px">Mockup S09 · Thales build grid · no real data. Keyboard: <kbd>g</kbd> fleet · <kbd>a</kbd> approvals · <kbd>/</kbd> search.</div>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+</svg>
+<script>
+(function(){
+// 24h dial: ticks + markers for scheduled runs; now = 11:20
+var svg=document.querySelector('.dial'), NS='http://www.w3.org/2000/svg',
+    tg=document.getElementById('dialticks'), mg=document.getElementById('dialmarkers'), now=new Date(2026,10,20,11,20);
+for(var h=0;h<24;h++){
+  var a=(h/24)*Math.PI*2-Math.PI/2, x1=70+52*Math.cos(a), y1=70+52*Math.sin(a), x2=70+58*Math.cos(a), y2=70+58*Math.sin(a);
+  var l=document.createElementNS(NS,'line');
+  l.setAttribute('x1',x1);l.setAttribute('y1',y1);l.setAttribute('x2',x2);l.setAttribute('y2',y2);
+  l.setAttribute('stroke',h%3===0?'var(--border-2)':'var(--border)');l.setAttribute('stroke-width',1);
+  tg.appendChild(l);
+  if(h%6===0){var t=document.createElementNS(NS,'text');t.setAttribute('x',70+45*Math.cos(a));t.setAttribute('y',70+45*Math.sin(a)+2.5);t.setAttribute('text-anchor','middle');t.setAttribute('class','h');t.textContent=String(h).padStart(2,'0');tg.appendChild(t);}
+}
+var marks={2:'#22C55E',12:'#8B5CF6',3.5:'#6B7280'};
+for(var mk in marks){
+  var ang=((parseFloat(mk)/24))*Math.PI*2-Math.PI/2, mx=70+50*Math.cos(ang),my=70+50*Math.sin(ang);
+  var c=document.createElementNS(NS,'circle');c.setAttribute('cx',mx);c.setAttribute('cy',my);c.setAttribute('r',4.5);
+  c.setAttribute('fill',marks[mk]);c.setAttribute('stroke','#0A0F18');c.setAttribute('stroke-width',1.5);
+  tgl=mg.parentNode.insertBefore(c,mg.nextSibling);
+}
+var na=(now.getHours()+now.getMinutes()/60)/24*Math.PI*2-Math.PI/2;
+document.getElementById('dnow').setAttribute('x2',70+44*Math.cos(na));
+document.getElementById('dnow').setAttribute('y2',70+44*Math.sin(na));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S10 · App Canvas — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* screen: app canvas (App Canvas — S10) */
+.linkcol{color:var(--link)}
+code,kbd{background:#0E141B;border:1px solid var(--border-2);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--text-2)}
+.s10wrap{position:relative}
+.srcfld{display:inline-flex;align-items:center;background:transparent}
+.srcfld label{display:inline-block;padding:6px 13px;font-size:12.5px;color:var(--muted);border:1px solid var(--border-2);background:var(--card);cursor:pointer;border-radius:9px 0 0 9px;transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+.srcfld label+label{border-radius:0 9px 9px 0;border-left:none}
+#src-desktop:checked~.tools .srcfld label[for=src-browser],
+#src-browser:checked~.tools .srcfld label[for=src-desktop]{background:transparent;color:var(--muted)}
+#src-browser:checked~.tools .srcfld label[for=src-browser]{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text);font-weight:600}
+#src-desktop:checked~.tools .srcfld label[for=src-desktop]{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text);font-weight:600}
+#src-browser:checked~.grid .panel-desktop{display:none}
+#src-desktop:checked~.grid .panel-browser{display:none}
+.livechip{position:absolute;top:8px;right:8px;z-index:8;background:rgba(15,42,27,.85);border:1px solid rgba(45,212,191,.45);color:var(--ok-text);font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 10px;letter-spacing:.04em}
+.fpschip{position:absolute;top:10px;right:76px;z-index:8;background:rgba(17,25,35,.85);border:1px solid var(--border);color:var(--muted);font-size:11px;border-radius:999px;padding:2px 9px}
+.canvpos{position:relative;overflow:hidden;border-radius:14px;border:1px solid var(--border-2);background:#0D1117}
+.appwin{border-radius:12px;overflow:hidden;background:#0D1117}
+.apptitle{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#111923;border-bottom:1px solid var(--border);font-size:12.5px}
+.tick{width:10px;height:10px;border-radius:50%;background:#3B4A5E;display:inline-block}
+.urlbar{margin-left:10px;flex:1;background:#0E141B;border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--muted)}
+.appbody{padding:14px 14px 34px;position:relative}
+.inboxgrid{display:grid;grid-template-columns:236px 1fr;gap:14px}
+.tl2{background:#0E141B;border:1px solid var(--border);border-radius:9px;padding:8px}
+.tlitem{padding:7px 8px;border-radius:7px;font-size:12px}
+.tlitem.on{background:var(--card-2)}
+.tlitem .t{display:block;color:var(--text-2);font-weight:600}
+.tlitem .m{display:block;color:var(--muted);font-size:11px;margin-top:1px}
+.det .thead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.det .thead strong{font-size:14px}
+.thread{margin-top:10px;display:grid;gap:8px}
+.msg{max-width:82%;border-radius:9px;padding:8px 11px;font-size:12.5px}
+.msg.in{background:#0E141B;border:1px solid var(--border);justify-self:start}
+.msg.out{background:rgba(18,34,57,.8);border:1px solid #24406B;justify-self:end;text-align:right}
+.msg .who{font-weight:700;color:var(--text-2)}
+.msg .when{color:var(--muted);font-size:11px}
+.replybox{position:relative;margin-top:12px;background:#0E141B;border:1px solid var(--border-2);border-radius:9px;padding:9px 11px;font-size:12.5px;color:var(--text-2);min-height:34px}
+.replyact{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}
+.btn.sm{padding:6px 12px;font-size:12.5px;border-radius:8px}
+/* overlay layer */
+.ovl{position:absolute;z-index:7;pointer-events:none}
+.cursor{position:absolute;z-index:10;pointer-events:none;will-change:transform}
+.trail{position:absolute;z-index:9;border-radius:50%;background:var(--link);opacity:0;will-change:transform,opacity}
+.trail.t1{width:8px;height:8px}
+.trail.t2{width:5px;height:5px}
+.trail.t3{width:3px;height:3px}
+.cursor .arrow{width:0;height:0;border-left:18px solid #E8EDF4;border-top:11px solid transparent;border-bottom:11px solid transparent;filter:drop-shadow(0 0 4px rgba(99,179,255,.8))}
+.target{position:absolute;z-index:8;border:1.5px dashed var(--link);border-radius:7px;background:rgba(99,179,255,.08);pointer-events:none}
+.lbl{position:absolute;background:#1E3A5F;border:1px solid var(--link);color:#BFDBFE;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:5px;white-space:nowrap;z-index:9;pointer-events:none;box-shadow:var(--shadow-lg)}
+.lbl::after{content:"";position:absolute;left:-5px;top:50%;width:8px;height:8px;background:#1E3A5F;border-left:1px solid var(--link);border-bottom:1px solid var(--link);transform:translateY(-50%) rotate(45deg)}
+.lbl.down::after{left:50%;top:auto;bottom:-5px;transform:translateX(-50%) rotate(45deg)}
+.ripple{position:absolute;z-index:8;width:24px;height:24px;border:2px solid var(--link);border-radius:50%;opacity:.75;animation:ripple 2s var(--ease-out) infinite;pointer-events:none}
+.bubble{position:absolute;z-index:9;background:var(--elev);border:1px solid #3B6BA8;border-radius:9px;padding:5px 10px;font-size:11.5px;line-height:1.4;color:var(--text-2);box-shadow:var(--shadow-lg);pointer-events:none;max-width:250px}
+.bubble .k{color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}
+.bubble::after{content:"";position:absolute;right:-5px;bottom:12px;width:9px;height:9px;background:var(--elev);border-right:1px solid #3B6BA8;border-bottom:1px solid #3B6BA8;transform:rotate(-45deg)}
+.lockbg{position:absolute;z-index:9;display:inline-flex;align-items:center;gap:5px;background:#2F2308;border:1px solid rgba(245,158,11,.5);color:var(--attn-text);font-size:11px;font-weight:700;border-radius:999px;padding:3px 9px;white-space:nowrap;pointer-events:none}
+.lockflight{animation:lockfly 1.4s var(--ease-inout) infinite}
+.leader{position:absolute;z-index:8;height:1px;background:var(--link);opacity:.7;pointer-events:none;transform-origin:left center}
+@keyframes ripple{0%{transform:scale(.35);opacity:.9}75%{transform:scale(3.4);opacity:.4}100%{transform:scale(1.6);opacity:.25}}
+@keyframes lockfly{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes trailfade{0%{opacity:.8}100%{opacity:0}}
+@keyframes curMove{0%{transform:translate(0,0)}38%{transform:translate(-38%,28%)}100%{transform:translate(-12%,6%)}}
+@keyframes tr1{0%{transform:translate(0,0);opacity:.7}38%{transform:translate(-30%,22%);opacity:.5}100%{transform:translate(-3%,2%) ;opacity:0}}
+@keyframes tr2{0%{transform:translate(0,0);opacity:.5}38%{transform:translate(-24%,17%);opacity:.35}100%{transform:translate(0,0)   ;opacity:0}}
+@keyframes tr3{0%{transform:translate(0,0);opacity:.35}38%{transform:translate(-18%,12%);opacity:.2}100%{transform:translate(0,0)   ;opacity:0}}
+.curset{position:absolute;inset:0;pointer-events:none;z-index:10}
+.curset .cursor{animation:curMove 5.4s var(--ease-inout) infinite}
+.curset .trail.t1{animation:tr1 5.4s var(--ease-inout) infinite}
+.curset .trail.t2{animation:tr2 5.4s var(--ease-inout) infinite}
+.curset .trail.t3{animation:tr3 5.4s var(--ease-inout) infinite}
+.panel-desktop{display:block}
+.deskt{margin-top:0;border-radius:12px;overflow:hidden;background:linear-gradient(160deg,#111827,#0B1220);padding:16px;position:relative;min-height:396px;border:1px solid #2A3648}
+.dwin{position:absolute;background:#0E141B;border:1px solid #2A3648;border-radius:9px;overflow:hidden}
+.dwin .ttl{background:#111923;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--text-2);padding:5px 10px;display:flex;gap:6px;align-items:center}
+.dwin .ttl .tick{width:8px;height:8px}
+.dwin .bd{padding:10px;font-size:11.5px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.dtaskbar{position:absolute;left:0;right:0;bottom:0;height:26px;background:#0B0F14;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:11px;color:var(--muted)}
+.step{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border);border-radius:7px}
+.step:last-child{border-bottom:none}
+.step.cur{background:linear-gradient(90deg,rgba(45,212,191,.08),transparent);margin:0 -10px;padding:9px 10px;border-bottom:1px solid rgba(45,212,191,.3)}
+.step .tier{font-size:10.5px;border-radius:5px;padding:1px 6px;font-weight:600;white-space:nowrap;margin-top:2px}
+.tier.page{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tier.acc{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tier.raw{background:var(--card-2);color:var(--text-2);border:1px solid #33415A}
+/* replay scrubber — track, step markers, playhead, LIVE pill */
+.scrub{position:relative;height:34px;background:#0E141B;border:1px solid var(--border-2);border-radius:999px;margin:10px 0 6px}
+.scrub .track{position:absolute;left:22px;right:22px;top:50%;height:3px;background:#2A3648;border-radius:2px;transform:translateY(-50%)}
+.scrub .seen{position:absolute;left:22px;top:50%;width:calc((100% - 44px) * .6);height:3px;background:var(--grad);border-radius:2px;transform:translateY(-50%)}
+.scrub .pos{position:absolute;top:50%;left:calc(22px + (100% - 44px) * .6 - 8px);width:16px;height:16px;border-radius:50%;background:#E8EDF4;border:3px solid var(--link);transform:translateY(-50%);box-shadow:0 0 10px rgba(99,179,255,.75);z-index:2}
+.scrub .mk{position:absolute;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;background:#111923;border:2px solid var(--link);z-index:1}
+.scrub .mk.done{background:var(--ok);border-color:var(--ok)}
+.scrub .mk.wait{background:var(--off);border-color:var(--off)}
+.scrub .mk.cur{width:13px;height:13px;border-color:#E8EDF4;background:var(--link);z-index:3}
+.scrub .stepn{position:absolute;top:-16px;transform:translateX(-50%);font-size:9.5px;color:var(--faint)}
+.playpill{display:inline-flex;align-items:center;gap:6px;background:rgba(15,42,27,.8);border:1px solid rgba(45,212,191,.45);color:var(--ok-text);font-size:11px;font-weight:700;border-radius:999px;padding:2px 10px}
+.playpill .dot{width:7px;height:7px}
+.shimmer{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit;z-index:5}
+.shimmer::before{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.045) 50%,transparent 58%);transform:translateX(-100%);animation:shimmer 3.8s linear infinite}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk act" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Apps in harness</h1>
+<div class="sub enter" style="--d:20ms">App Canvas — watch an app live, with every agent action drawn on top. Take over with one tap.</div>
+
+<div class="s10wrap">
+<input type="radio" name="src" id="src-browser" checked hidden>
+<input type="radio" name="src" id="src-desktop" hidden>
+
+<div class="row tools enter" style="--d:40ms;margin-bottom:16px;flex-wrap:wrap">
+  <span class="chip" style="border-color:rgba(99,179,255,.4)">Support inbox · <strong>build-01</strong></span>
+  <span class="chip">Metrics dashboard</span>
+  <span class="chip">Docs site</span>
+  <span class="chip">Grafana mirror</span>
+  <span class="chip"><a class="linkcol" href="S14-canvas-board.html">Canvas board →</a></span>
+  <span style="flex:1"></span>
+  <span class="small muted">Source</span>
+  <span class="srcfld" role="group" aria-label="Canvas source">
+    <label for="src-browser">Browser</label><label for="src-desktop">Desktop</label>
+  </span>
+</div>
+
+<div class="card enter" style="--d:60ms;border-left:3px solid var(--attn);margin-bottom:16px">
+ <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+   <div class="row" style="gap:10px;flex-wrap:wrap">
+     <span class="chip" style="border-color:rgba(245,158,11,.45)"><span class="dot attn"></span>Agent is driving</span>
+     <span class="muted small">build-01 · step 4 of 6</span>
+   </div>
+   <div class="row" style="gap:8px;flex-wrap:wrap">
+     <button class="btn pri" title="The agent pauses mid-step and you get direct control on this canvas (mock)">Take over</button>
+     <button class="btn" disabled title="Only while you are driving — the agent resumes from where it stopped">Hand back</button>
+     <button class="btn gho" title="Freeze the live stream, keep watching (mock)">Pause</button>
+     <a class="small linkcol" href="#goal" title="Plain-text summary (mock)">what is the agent trying to do?</a>
+   </div>
+ </div>
+ <div class="small muted" style="margin-top:10px">Agent activity: drafted the reply (step 4 of 6) · 8.4k tokens so far · frames 10 fps on the tailnet.</div>
+ <div class="row" style="margin-top:10px;padding:8px 12px;background:rgba(24,18,4,.5);border:1px solid rgba(245,158,11,.4);border-radius:9px;gap:10px">
+   <span class="dot attn"></span><span style="color:var(--attn-text);font-size:13px">Needs your OK — the agent will send the reply next and wait for your approval. Nothing is sent without you.</span>
+ </div>
+</div>
+
+<div class="grid enter" style="--d:80ms;grid-template-columns:1fr 320px;align-items:start">
+ <div>
+  <div class="sec">Live canvas</div>
+  <div class="canvpos">
+   <span class="shimmer" aria-hidden="true"></span>
+   <span class="livechip"><span class="dot ok" style="margin-right:5px"></span>LIVE</span>
+   <span class="fpschip">10 fps · 8.4k tokens</span>
+   <div class="panel-browser">
+     <div class="appwin">
+      <div class="apptitle"><span class="tick"></span><span class="tick"></span><span class="tick"></span><span>Support inbox</span><span class="urlbar">http://127.0.0.1:8888/apps/support-inbox · build-01</span></div>
+      <div class="appbody">
+       <div class="inboxgrid">
+        <div class="tl2">
+         <div class="small muted" style="padding:2px 8px 6px">Tickets (24)</div>
+         <div class="tlitem on"><span class="t">#4821 Cannot open VPN after update</span><span class="m">Windows 11 · escalated 10:14</span></div>
+         <div class="tlitem"><span class="t">#4820 Billing link returns 404</span><span class="m">replied 08:31</span></div>
+         <div class="tlitem"><span class="t">#4819 Staging build is slow</span><span class="m">escalated 09:02</span></div>
+         <div class="tlitem"><span class="t">#4814 Import stalled at 61%</span><span class="m">escalated 07:40</span></div>
+        </div>
+        <div class="det">
+         <div class="thead"><strong>#4821 · Cannot open VPN after update</strong><span class="tag med">open</span><span style="flex:1"></span><span class="small muted">customer: a.reyes@ — tier paid</span></div>
+         <div class="thread">
+          <div class="msg in"><div><span class="who">A. Reyes</span> <span class="when">· 09:58</span></div><div style="margin-top:3px">VPN client updated this morning — now it closes instantly with "access denied". Reinstalled twice.</div></div>
+          <div class="msg out"><div><span class="who">agent · build-01</span> <span class="when">· 10:11</span></div><div style="margin-top:3px">Checking the config version and the auth token in the vault.</div></div>
+         </div>
+         <div class="replybox">Thanks for the details — please try the VPN once more after this; our log shows a stale token. Reference <span style="color:#BFDBFE">• • • • — vault token masked</span></div>
+         <div class="replyact">
+          <button class="btn sm" title="Empty reply (mock)">Reply</button>
+          <button class="btn pri sm" title="Send requires approval — the agent cannot send by itself">Send</button>
+          <span class="small muted" style="margin-left:auto">everything typed here is masked in replay too</span>
+         </div>
+        </div>
+       </div>
+      </div>
+     </div>
+   </div>
+   <div class="panel-desktop">
+     <div class="deskt" role="img" aria-label="Mock computer-use desktop: Xvfb virtual desktop with two windows and the same overlay layer">
+      <div class="dwin" style="left:14px;top:12px;width:52%;height:150px">
+       <div class="ttl"><span class="tick"></span>terminal — build-01 <span style="flex:1"></span>— □ ×</div>
+       <div class="bd">$ trellis migrate --staging<br>&gt; 214 rows OK<br>&gt; indexes rebuilt (3s)<br>$ <span style="color:#22C55E">▊</span></div>
+      </div>
+      <div class="dwin" style="right:14px;top:12px;width:42%;height:150px">
+       <div class="ttl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>staging — Metrics</div>
+       <div class="bd" style="font-family:inherit">CPU 41% · mem 2.1 GB<br><span style="display:inline-block;width:74px;height:26px;background:repeating-linear-gradient(90deg,#22C55E 0 6px,#0E141B 6px 9px);border-radius:3px"></span> ok</div>
+      </div>
+      <div class="dwin" style="left:14px;top:170px;width:60%;height:120px">
+       <div class="ttl"><span class="tick"></span>mysql-workbench — staging copy</div>
+       <div class="bd" style="font-family:inherit">agent: <span style="color:#BFDBFE">clicked "Run migration"</span> then verified the new column</div>
+       <div class="bd" style="font-family:inherit;position:relative"><button style="background:#1B2430;border:1px solid #3B6BA8;color:#BFDBFE;font-size:11px;padding:3px 10px;border-radius:6px">Run migration</button></div>
+      </div>
+      <span class="livechip"><span class="dot ok" style="margin-right:5px"></span>LIVE</span>
+      <span class="fpschip">computer-use · RFB 5 fps</span>
+      <div class="target ovl" style="left:14px;top:170px;width:60%;height:120px"></div>
+      <span class="lbl" style="left:48px;top:148px">mysql-workbench · computer-use</span>
+      <div class="ripple" style="left:118px;top:236px"></div>
+      <div class="curset">
+       <div class="cursor" style="left:112px;top:232px"><div class="arrow"></div></div>
+       <div class="trail t1" style="left:106px;top:236px"></div>
+       <div class="trail t2" style="left:100px;top:240px"></div>
+       <div class="trail t3" style="left:94px;top:244px"></div>
+      </div>
+      <div class="dtaskbar">Xvfb :99 · <strong>build-01</strong> — same overlay &amp; timeline, driven by screenshot/click/type</div>
+     </div>
+   </div>
+   <!-- browser overlay: cursor + trail, Reply label with leader, typed bubble with leader, click ripple, lock on Send -->
+   <div class="curset">
+    <div class="cursor" style="left:39%;top:82.6%"><div class="arrow"></div></div>
+    <div class="trail t1" id="brtr1" style="left:36.5%;top:85.5%"></div>
+    <div class="trail t2" id="brtr2" style="left:34%;top:87.5%"></div>
+    <div class="trail t3" id="brtr3" style="left:31.5%;top:89.6%"></div>
+   </div>
+   <div class="target" style="left:33.6%;top:77.5%;width:60px;height:28px"></div>
+   <span class="lbl down" style="left:33.6%;top:57.7%;padding:1px 8px">Reply button · accessibility</span>
+   <div class="bubble" style="left:59%;top:57.45%;max-width:42%;padding:1px 10px"><span class="k">typed</span> “Thanks for the details…” <span style="color:#BFDBFE">vault token ••••</span></div>
+   <div class="leader" style="left:96%;top:62.3%;width:7.6%;transform:rotate(90deg)"></div>
+   <div class="ripple" style="left:39.7%;top:81.2%"></div>
+   <div class="lockbg lockflight" style="left:41%;top:73.4%">🔒 Needs your OK</div>
+   <div class="small muted" style="padding:8px 12px 10px">Overlay items come from the same action events as the ledger (E16-S04) · secrets masked in frames and here (E19).</div>
+  </div>
+ </div>
+
+ <div>
+  <div class="sec">Step timeline · “Resolve ticket #4821”</div>
+  <div class="card" style="padding:12px 14px">
+    <div class="step"><span class="dot ok" style="margin-top:4px"></span><div style="flex:1"><div style="color:var(--text-2)">1 · Opened ticket #4821 “Cannot open VPN after update”</div><div class="small muted">10:14 · 0.8k tokens</div></div><span class="tier page">page tool</span></div>
+    <div class="step"><span class="dot ok" style="margin-top:4px"></span><div style="flex:1"><div style="color:var(--text-2)">2 · Read the thread; noted the customer environment</div><div class="small muted">10:15 · 1.4k tokens</div></div><span class="tier page">page tool</span></div>
+    <div class="step"><span class="dot ok" style="margin-top:4px"></span><div style="flex:1"><div style="color:var(--text-2)">3 · Focused the reply box; found the customer field</div><div class="small muted">10:16 · 0.6k tokens</div></div><span class="tier acc">accessibility</span></div>
+    <div class="step cur"><span class="dot attn" style="margin-top:4px"></span><div style="flex:1"><div style="color:#fff">4 · Typed the draft reply · vault token masked</div><div class="small muted">running · 10:17</div></div><span class="tier acc">accessibility</span></div>
+    <div class="step"><span class="dot attn" style="margin-top:4px"></span><div style="flex:1"><div style="color:var(--text-2)">5 · Send the reply — <span style="color:var(--attn-text)">needs your OK</span></div><div class="small muted">waiting on approval (E16-S05)</div></div><span class="tier raw">raw</span></div>
+    <div class="step"><span class="dot offc" style="margin-top:4px"></span><div style="flex:1"><div class="muted">6 · Notify the owner; log the send</div><div class="small muted">pending</div></div><span class="tier raw">raw</span></div>
+    <div class="small muted" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">Click a step to jump the replay to it. Every handover and step is logged [E22, E28].</div>
+  </div>
+ </div>
+</div>
+
+<div class="card enter" style="--d:100ms;margin-top:16px">
+ <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+   <div class="row" style="gap:10px"><span class="playpill"><span class="dot ok pulse"></span>LIVE</span><span class="muted small">10:14 → 10:19 · 6 steps · keyframes + frames around each action in the blob store</span></div>
+   <div class="row" style="gap:8px">
+     <button class="btn sm" title="Start over (mock)">⟲ Restart</button>
+     <a class="small linkcol" href="#audit" title="Same events as the ledger (mock)">audit trail</a>
+   </div>
+ </div>
+ <div class="scrub" role="slider" aria-label="Replay scrubber, at step 4 of 6" aria-valuemin="1" aria-valuemax="6" aria-valuenow="4" tabindex="0">
+  <div class="track"></div><div class="seen"></div><div class="pos"></div>
+  <span class="mk done" style="left:calc(22px + (100% - 44px) * 0)"><span class="stepn">1</span></span>
+  <span class="mk done" style="left:calc(22px + (100% - 44px) * .2)"><span class="stepn">2</span></span>
+  <span class="mk done" style="left:calc(22px + (100% - 44px) * .4)"><span class="stepn">3</span></span>
+  <span class="mk cur"  style="left:calc(22px + (100% - 44px) * .6)"><span class="stepn">4</span></span>
+  <span class="mk wait" style="left:calc(22px + (100% - 44px) * .8)"><span class="stepn">5</span></span>
+  <span class="mk wait" style="left:calc(22px + (100% - 44px) * 1)"><span class="stepn">6</span></span>
+ </div>
+ <div class="row" style="justify-content:space-between"><span class="small muted">10:14</span><span class="small muted" style="color:var(--link)">step 4/6 · 10:17</span><span class="small muted">10:19</span></div>
+ <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><span class="playpill"><span class="dot ok"></span>live</span><span class="small muted" style="flex:1">Replay scrubs sampled frames with the overlay redrawn — audit evidence without full video. Secrets stay masked; nothing here can be edited [E22].</span></div>
+</div>
+
+<div class="small muted" style="margin-top:34px">Mockup S10 · Thales build grid · no real data. Keyboard: <kbd>g</kbd> fleet · <kbd>a</kbd> approvals · <kbd>/</kbd> search. Toggle <strong>Desktop</strong> above to see the computer-use fallback (Linux Xvfb + RFB — Windows session is a spike).</div>
+</div>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+</svg>
+<script>
+(function(){
+// leader line under the typed bubble: point at the reply box's left edge — draw only in browser view
+// (decorative; the annotation bubbles are offset with leaders so nothing is covered)
+})();
+</script>
+</body>
+</html>

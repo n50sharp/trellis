@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S01 · Fleet overview — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* S01 page styles */
+.kpi-row{grid-template-columns:repeat(5,1fr)}
+@media(max-width:1280px){.kpi-row{grid-template-columns:repeat(3,1fr)}}
+.mgrid{grid-template-columns:repeat(auto-fit,minmax(296px,1fr))}
+.mcard{display:block;transition:transform var(--d-ui) var(--ease-out),border-color var(--d-ui) ease,box-shadow var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.mcard:hover{transform:translateY(-2px);border-color:var(--border-2)}}
+[id^="c-"]{scroll-margin-top:72px}
+.flow{stroke-dasharray:6 7;animation:flow 3.2s linear infinite;animation-delay:var(--fd,0s)}
+.svgGlow{animation:svgGlow 2.7s ease-in-out infinite}
+.tno{cursor:pointer}
+.tno rect{transition:filter var(--d-ui) ease,stroke var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.tno:hover rect{filter:brightness(1.4)}.tno:hover text.tn{fill:var(--teal)}}
+.tl-c{max-width:640px}
+.tl a{color:var(--link)}
+.mspark{display:block;width:100%;height:26px;margin-top:8px}
+
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk act" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+
+<h1 class="page enter" style="--d:0ms">Fleet overview</h1>
+<div class="sub enter" style="--d:20ms">One glance at every machine: healthy, what it is doing, what it cost today, what needs you.</div>
+
+<div class="row enter" style="--d:40ms;margin-bottom:20px;flex-wrap:wrap">
+<a class="pill" href="S04-approvals-inbox.html" style="border-color:var(--block)"><span class="dot block"></span>3 approvals need your OK — 1 blocked on a human</a>
+<span class="pill" title="Across all 9 machines"><span class="dot ok"></span>Cost today $18.42</span>
+<span style="flex:1"></span>
+<a class="btn pri" href="#add" title="Goes to Settings → Install &amp; join (S12), mock">+ Add a machine</a>
+</div>
+
+<div class="grid kpi-row enter" style="--d:60ms">
+<div class="card kpi">
+<span class="kpi-lbl">Machines</span>
+<div class="kpi-num"><span data-count="9">9</span></div>
+<svg viewBox="0 0 220 46" style="width:100%;height:46px;display:block" aria-hidden="true">
+<defs><linearGradient id="s01sp1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2DD4BF" stop-opacity=".26"/><stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 36 34 30l66 4 34-12 32 6 30-10 34 4 30-8" fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round"/>
+<path d="M0 36 34 30l66 4 34-12 32 6 30-10 34 4 30-8V46H0z" fill="url(#s01sp1)"/>
+<circle cx="200" cy="33" r="3" fill="#2DD4BF" class="glow"/>
+</svg>
+<div class="kpi-foot"><span class="ok-text small">8 online · 1 offline</span><span class="faint small">5 OK · 1 attention · 1 blocked · 2 off</span></div>
+</div>
+<div class="card kpi">
+<span class="kpi-lbl">Running tasks</span>
+<div class="kpi-num"><span data-count="6">6</span></div>
+<svg viewBox="0 0 220 46" style="width:100%;height:46px;display:block" aria-hidden="true">
+<defs><linearGradient id="s01sp2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#63B3FF" stop-opacity=".26"/><stop offset="1" stop-color="#63B3FF" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 26 34 20l66 4 34-8 32 4 30-8 34 4 30-4" fill="none" stroke="#63B3FF" stroke-width="2" stroke-linecap="round"/>
+<path d="M0 26 34 20l66 4 34-8 32 4 30-8 34 4 30-4V46H0z" fill="url(#s01sp2)"/>
+<circle cx="200" cy="31" r="3" fill="#63B3FF" class="glow"/>
+</svg>
+<div class="kpi-foot"><span class="ok-text small">▲ 2 vs yesterday</span><span class="faint small">across 6 machines</span></div>
+</div>
+<div class="card kpi">
+<span class="kpi-lbl">Approvals waiting</span>
+<div class="kpi-num"><span data-count="3" class="attn-text">3</span></div>
+<svg viewBox="0 0 220 46" style="width:100%;height:46px;display:block" aria-hidden="true">
+<path d="M0 24 34 26l66-4 34 2 32 3 30-4 34 2 30-2" fill="none" stroke="#F59E0B" stroke-width="2" stroke-linecap="round"/>
+<circle cx="200" cy="24" r="3" fill="#F59E0B" class="glow"/>
+</svg>
+<div class="kpi-foot"><span class="attn-text small">1 blocked on a human</span><span class="faint small">expires in 4 h</span></div>
+</div>
+<div class="card kpi">
+<span class="kpi-lbl">Cost today</span>
+<div class="kpi-num"><span data-count="18.42" data-prefix="$" data-decimals="2">$18.42</span></div>
+<svg viewBox="0 0 220 46" style="width:100%;height:46px;display:block" aria-hidden="true">
+<defs><linearGradient id="s01sp4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2DD4BF" stop-opacity=".26"/><stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 32 34 26l66 4 34-8 32 4 30-6 34 4 30-2" fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round"/>
+<path d="M0 32 34 26l66 4 34-8 32 4 30-6 34 4 30-2V46H0z" fill="url(#s01sp4)"/>
+<circle cx="200" cy="34" r="3" fill="#2DD4BF" class="glow"/>
+</svg>
+<div class="kpi-foot"><span class="ok-text small">▼ 8% vs yesterday</span><span class="faint small">9 machines</span></div>
+</div>
+<div class="card kpi">
+<span class="kpi-lbl">Tokens today</span>
+<div class="kpi-num"><span data-count="186" data-suffix="k">186k</span></div>
+<svg viewBox="0 0 220 46" style="width:100%;height:46px;display:block" aria-hidden="true">
+<defs><linearGradient id="s01sp5" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8B5CF6" stop-opacity=".26"/><stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 40 34 34l66 2 34-6 32 2 30-10 34 4 30-8" fill="none" stroke="#8B5CF6" stroke-width="2" stroke-linecap="round"/>
+<path d="M0 40 34 34l66 2 34-6 32 2 30-10 34 4 30-8V46H0z" fill="url(#s01sp5)"/>
+<circle cx="200" cy="33" r="3" fill="#8B5CF6" class="glow"/>
+</svg>
+<div class="kpi-foot"><span class="ok-text small">▲ 4% vs yesterday</span><span class="faint small">peak 14:00 · devbox-03</span></div>
+</div>
+</div>
+
+<div class="sec enter" style="--d:120ms">Fleet topology</div>
+<div class="card enter" style="--d:140ms;padding:14px;overflow-x:auto">
+<svg viewBox="0 0 720 480" style="min-width:720px;width:100%;height:auto;display:block" role="img" aria-labelledby="s01-topo-title s01-topo-desc">
+<title id="s01-topo-title">Trellis fleet topology</title>
+<desc id="s01-topo-desc">The overlord node sits at the centre and links to eight minions. Dashed animated links show live traffic; node colours follow the state map: ok green, attention amber, blocked red, off grey. Click a node to jump to its card.</desc>
+<defs>
+<linearGradient id="gTopo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2DD4BF"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
+<marker id="mf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5F7088"/></marker>
+</defs>
+<circle cx="360" cy="240" r="82" fill="rgba(45,212,191,.035)" stroke="rgba(45,212,191,.16)" stroke-width="1" stroke-dasharray="3 9" class="glow"/>
+<circle cx="360" cy="240" r="96" fill="none" stroke="rgba(45,212,191,.07)" stroke-width="1"/>
+<line x1="360" y1="240" x2="360" y2="124" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:0s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="466" y2="168" stroke="#7a6a52" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:.5s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="442" y2="240" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:1s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="466" y2="312" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:1.5s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="360" y2="356" stroke="#7a3030" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:2s" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="254" y2="312" stroke="#4a4f5c" stroke-width="1.2" stroke-dasharray="3 5" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="278" y2="240" stroke="#4a4f5c" stroke-width="1.2" stroke-dasharray="3 5" marker-end="url(#mf)"/>
+<line x1="360" y1="240" x2="254" y2="168" stroke="#3A6B72" stroke-width="1.5" stroke-dasharray="6 7" class="flow" style="--fd:2.5s" marker-end="url(#mf)"/>
+<a href="#c-build-01" class="tno"><rect x="304" y="68" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="360" y="88" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">build-01</text></a>
+<a href="#c-ryzen-win" class="tno"><circle cx="466" cy="134" r="30" fill="#F59E0B" class="svgGlow"/><rect x="410" y="112" width="112" height="44" rx="10" fill="#121A28" stroke="#F59E0B" stroke-width="1.5"/><text x="466" y="132" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">ryzen-win</text><text x="466" y="146" text-anchor="middle" fill="#FCD34D" font-size="10.5">Needs your OK · 41k</text></a>
+<a href="#c-win-02" class="tno"><rect x="454" y="218" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="510" y="238" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">win-02</text></a>
+<a href="#c-devbox-03" class="tno"><rect x="410" y="324" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="466" y="344" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">devbox-03</text></a>
+<a href="#c-lab-02" class="tno"><circle cx="360" cy="390" r="30" fill="#EF4444" class="svgGlow"/><rect x="298" y="368" width="124" height="44" rx="10" fill="#121A28" stroke="#EF4444" stroke-width="1.5"/><text x="360" y="388" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">lab-02</text><text x="360" y="402" text-anchor="middle" fill="#FCA5A5" font-size="10.5">Stopped · crashed 14m</text></a>
+<a href="#c-pi-01" class="tno"><rect x="198" y="324" width="112" height="44" rx="10" fill="#0D1522" stroke="#2B3B58" stroke-dasharray="4 4"/><text x="254" y="344" text-anchor="middle" fill="#ADB7C7" font-size="12.5" font-weight="600">pi-01</text><text x="254" y="358" text-anchor="middle" fill="#8B94A5" font-size="10.5">Paused by you</text></a>
+<a href="#c-edge-01" class="tno"><rect x="154" y="218" width="112" height="44" rx="10" fill="#0D1522" stroke="#2B3B58" stroke-dasharray="4 4"/><text x="210" y="238" text-anchor="middle" fill="#ADB7C7" font-size="12.5" font-weight="600">edge-01</text><text x="210" y="252" text-anchor="middle" fill="#8B94A5" font-size="10.5">Offline · 09:14</text></a>
+<a href="#c-nas-01" class="tno"><rect x="198" y="112" width="112" height="44" rx="10" fill="#121A28" stroke="#2B3B58"/><text x="254" y="132" text-anchor="middle" fill="#E8EDF4" font-size="12.5" font-weight="600">nas-01</text></a>
+<a href="#c-overlord-01" class="tno"><rect x="272" y="200" width="176" height="64" rx="12" fill="#121A28" stroke="url(#gTopo)" stroke-width="2"/><text x="360" y="225" text-anchor="middle" fill="#E8EDF4" font-size="14" font-weight="800">overlord-01</text><text x="360" y="242" text-anchor="middle" fill="#9AA7BD" font-size="11">coordinating the fleet</text><text x="360" y="256" text-anchor="middle" fill="#8B94A5" font-size="10.5">cost today $1.82 · 63k tok</text></a>
+</svg>
+<div class="row" style="gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11.5px">
+<span class="row" style="gap:6px"><span class="dot ok"></span>ok</span><span class="row" style="gap:6px"><span class="dot attn"></span>attention</span><span class="row" style="gap:6px"><span class="dot block"></span>blocked</span><span class="row" style="gap:6px"><span class="dot offc"></span>off</span><span class="faint">dash flow = live traffic · glow pulses with state · click a node = its card</span>
+</div>
+</div>
+
+<div class="sec enter" style="--d:180ms">Machines</div>
+<div class="grid mgrid enter" style="--d:200ms">
+<a class="card mcard" id="c-overlord-01" style="border-left:3px solid var(--ok)" href="#s02-overlord-01" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>overlord-01</strong><span class="chip"><span class="dot ok pulse"></span>Running</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Ubuntu 24.04 · this machine</div>
+<div style="color:var(--text-2)">coordinating the fleet</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 10 14 12 28 8 42 10 56 6 70 8 84 5 96 6" fill="none" stroke="#22C55E" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="6" r="2.2" fill="#22C55E"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $1.82 · 63k tokens</span><span>0 alerts</span></div>
+</a>
+<a class="card mcard" id="c-build-01" style="border-left:3px solid var(--ok)" href="#s02-build-01" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>build-01</strong><span class="chip"><span class="dot ok pulse"></span>Running</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Debian 12</div>
+<div style="color:var(--text-2)">compiling release build v0.4.1</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 20 14 17 28 18 42 12 56 14 70 8 84 10 96 6" fill="none" stroke="#22C55E" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="6" r="2.2" fill="#22C55E"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.42 · 24k tokens</span><span>0 alerts</span></div>
+</a>
+<a class="card mcard" id="c-ryzen-win" style="border-left:3px solid var(--attn)" href="#s02-ryzen-win" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>ryzen-win</strong><span class="chip"><span class="dot attn pulse"></span>Needs your OK</span></div>
+<div class="small muted" style="margin:3px 0 4px">Windows 11</div>
+<div style="color:var(--text-2)">waiting on you: install MySQL for the test suite</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 14 14 16 28 13 42 15 56 12 70 14 84 12 96 13" fill="none" stroke="#F59E0B" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="13" r="2.2" fill="#F59E0B"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $1.20 · 41k tokens</span><span style="color:var(--attn-text)">1 alert</span></div>
+</a>
+<a class="card mcard" id="c-lab-02" style="border-left:3px solid var(--block)" href="#s02-lab-02" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>lab-02</strong><span class="chip"><span class="dot block"></span>Stopped</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Fedora 40</div>
+<div style="color:var(--text-2)">agent crashed 14 min ago</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 12 14 20 28 22 42 21 56 22 70 21 84 22 96 22" fill="none" stroke="#EF4444" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="22" r="2.2" fill="#EF4444"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.60 · 12k tokens</span><span style="color:var(--block-text)">2 alerts</span></div>
+</a>
+<a class="card mcard" id="c-win-02" style="border-left:3px solid var(--ok)" href="#s02-win-02" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>win-02</strong><span class="chip"><span class="dot ok pulse"></span>Running</span></div>
+<div class="small muted" style="margin:3px 0 4px">Windows 11</div>
+<div style="color:var(--text-2)">drafting the weekly handover</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 18 14 14 28 16 42 12 56 13 70 10 84 12 96 8" fill="none" stroke="#22C55E" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="8" r="2.2" fill="#22C55E"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.38 · 9k tokens</span><span>0 alerts</span></div>
+</a>
+<a class="card mcard" id="c-devbox-03" style="border-left:3px solid var(--ok)" href="#s02-devbox-03" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>devbox-03</strong><span class="chip"><span class="dot ok pulse"></span>Running</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Ubuntu 22.04</div>
+<div style="color:var(--text-2)">answering chat in #builds</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 16 14 8 28 14 42 6 56 12 70 5 84 11 96 7" fill="none" stroke="#22C55E" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="7" r="2.2" fill="#22C55E"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.95 · 31k tokens</span><span>0 alerts</span></div>
+</a>
+<a class="card mcard" id="c-nas-01" style="border-left:3px solid var(--ok)" href="#s02-nas-01" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>nas-01 <span class="ribbon">joined 6 min ago</span></strong><span class="chip"><span class="dot ok"></span>Idle</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Debian 12</div>
+<div style="color:var(--text-2)">waiting — nothing to do yet</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 22 14 21 28 22 42 20 56 21 70 19 84 20 96 18" fill="none" stroke="#22C55E" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="18" r="2.2" fill="#22C55E"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.12 · 2k tokens</span><span>0 alerts</span></div>
+</a>
+<a class="card mcard" id="c-pi-01" style="border-left:3px solid var(--off)" href="#s02-pi-01" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>pi-01</strong><span class="chip"><span class="dot offc"></span>Paused</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Raspberry Pi OS</div>
+<div style="color:var(--text-2)">paused by you 3 h ago — no new work</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 22 14 23 28 22 42 23 56 22 70 22 84 23 96 22" fill="none" stroke="#6B7280" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="22" r="2.2" fill="#6B7280"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.05 · 1k tokens</span><span>0 alerts</span></div>
+</a>
+<a class="card mcard" id="c-edge-01" style="border-left:3px solid var(--off)" href="#s02-edge-01" title="Open minion detail (mock)">
+<div class="row" style="justify-content:space-between"><strong>edge-01</strong><span class="chip"><span class="dot offc"></span>Offline</span></div>
+<div class="small muted" style="margin:3px 0 4px">Linux · Alpine</div>
+<div style="color:var(--text-2)">offline since 09:14 — last seen 18 min ago</div>
+<svg viewBox="0 0 96 26" class="mspark" aria-hidden="true"><path d="M0 23 14 23 28 23 42 22 56 23 70 23 84 22 96 23" fill="none" stroke="#6B7280" stroke-width="1.8" stroke-linecap="round"/><circle cx="96" cy="23" r="2.2" fill="#6B7280"/></svg>
+<div class="small muted row" style="margin-top:6px;justify-content:space-between"><span>Cost today $0.00</span><span style="color:var(--attn-text)">1 alert</span></div>
+</a>
+</div>
+
+<div class="sec enter" style="--d:240ms">Recent automatic joins</div>
+<div class="card tl-c enter" style="--d:260ms;padding:14px 18px">
+<div class="tl">
+<div class="tl-it ok"><b>nas-01</b> <span class="ribbon">joined 6 min ago</span> auto-joined from one paste — no clicks, no password <span class="t-time">11:47</span><div class="small"><a href="#c-nas-01">View machine →</a></div></div>
+<div class="tl-it ok"><b>win-02</b> <span class="ribbon">joined 2 h ago</span> auto-joined from one paste <span class="t-time">09:41</span><div class="small"><a href="#c-win-02">View machine →</a></div></div>
+</div>
+</div>
+
+<div class="sec enter" style="--d:300ms">Alerts</div>
+<div class="alertbar enter" style="--d:320ms">
+<a class="row" href="#c-lab-02" title="Open machine (mock)">
+<span class="dot block"></span><strong>lab-02</strong><span>Stopped — agent crashed 14 min ago</span><span class="small muted">2 alerts</span><span style="flex:1"></span><span class="small" style="color:var(--link)">View machine →</span>
+</a>
+<a class="row" href="#c-edge-01" title="Open machine (mock)">
+<span class="dot offc"></span><strong>edge-01</strong><span>Offline — last seen 18 min ago (09:14)</span><span style="flex:1"></span><span class="small" style="color:var(--link)">View machine →</span>
+</a>
+<a class="row" href="S04-approvals-inbox.html" title="Open approvals (mock)">
+<span class="dot block"></span><strong>Approvals</strong><span>1 request blocked on a human for 6 h — expires in 4 h</span><span style="flex:1"></span><span class="small" style="color:var(--link)">Open approvals →</span>
+</a>
+</div>
+
+<div class="small muted" style="margin-top:34px">Mockup S01 · Thales build grid · no real data. Keyboard: <kbd>g</kbd> fleet · <kbd>a</kbd> approvals · <kbd>/</kbd> search.</div>
+
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="i-fleet" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="4.8" cy="19" r="2.2"/><circle cx="19.2" cy="19" r="2.2"/><path d="M10.3 6.9C8.7 9.2 6.9 13 6.2 17.7M13.7 6.9c1.6 2.3 3.4 6.1 4.1 10.8M12 7.2v2.4M9.7 12.4h4.6"/></symbol>
+<symbol id="i-minion" viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="11" rx="2.5"/><path d="M9.5 4V2.8m5 1.2V2.8M12 15v3.2M9 18.2h6"/><path d="M9.4 8.6h.01M12 8.6h.01M14.6 8.6h.01"/><path d="M9.6 11.2h4.8"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 6.2A2.5 2.5 0 0 1 6.5 3.7h11A2.5 2.5 0 0 1 20 6.2v6.2a2.5 2.5 0 0 1-2.5 2.5h-7l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 12.4z"/></symbol>
+<symbol id="i-approvals" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2.5"/><path d="M9 4V3.2h6V4"/><path d="m9.5 13.4 2 2 3.6-4.1"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="m9 11.4 2.2 2.2 3.9-4.3"/></symbol>
+<symbol id="i-guardrails" viewBox="0 0 24 24"><path d="M12 3.2 19 5.7v5.1c0 4.5-2.9 7.7-7 9-4.1-1.3-7-4.5-7-9V5.7z"/><path d="M8.4 9.4h7.2M8.4 12.4h7.2"/></symbol>
+<symbol id="i-memory" viewBox="0 0 24 24"><rect x="7" y="4.5" width="10" height="12.5" rx="2"/><path d="M9.8 4.5V3.2m4.4 1.3V3.2M9.8 17v1.8m4.4-1.8v1.8M7 9.6H4.8M7 14.4H4.8m15.2-4.8H17m0 4.8h2.2"/><path d="M9.8 8.4h4.4v3.4H9.8zM9.8 15h4.4"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M4.2 10.6A8.1 8.1 0 0 1 12 3.8a8.2 8.2 0 1 1-8.2 8.2"/><path d="M4.2 10.6V5.8m0 4.8h4.9M12 8.4v4l3.2 1.9"/></symbol>
+<symbol id="i-schedule" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3.1 2"/></symbol>
+<symbol id="i-canvas" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M9.2 5 8.3 2.2m6.5 2.8 1-2.8M4 12.3l-2.3-.4m22.6 1-2.3-.4"/><path d="M12 8.6v4.8M9.6 11h4.8"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.3h17M8.6 9.3v8M14.4 9.3v5.5"/></symbol>
+<symbol id="i-observability" viewBox="0 0 24 24"><path d="M3.5 12.5h3.7l1.8-4.4 3 7.6 2.1-5.2 1.3 2h5.1"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 3.6v2.2m0 12.6v2.2M3.6 12h2.2m12.6 0h2.2M6 6l1.6 1.6m8.8 8.8L18 18m0-12-1.6 1.6M7.6 16.4 6 18"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M9 6.2v11.6L18 12z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11" stroke-width="2.4"/></symbol>
+<symbol id="i-takeover" viewBox="0 0 24 24"><path d="m5.6 3.4 5.2 13.4 1.6-5 4.8 2.3z"/><path d="M14.5 3.6h5.6v5.6"/></symbol>
+<symbol id="i-handback" viewBox="0 0 24 24"><path d="M12 4.5V14m0 0 3.4-3.4M12 14l-3.4-3.4M4.5 19.5h15"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.4 4.4L19 7.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.4 21 19.4H3z"/><path d="M12 10.2v4.2m0 2.6v.2"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8 13.8 10.2M8.2 20.4l-1.9-1.9a4.02 4.02 0 0 1 0-5.6L9 10.2a4.02 4.02 0 0 1 5.6 0l1.3 1.3"/><path d="M15.8 3.6 17.7 5.5a4.02 4.02 0 0 1 0 5.6L15 13.8a4.02 4.02 0 0 1-5.6 0l-1.3-1.3"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="4" height="4"/><path d="M9.6 3.8v2.4M14.4 3.8v2.4M9.6 17.8v2.4M14.4 17.8v2.4M3.8 9.6h2.4M3.8 14.4h2.4M17.8 9.6h2.4M17.8 14.4h2.4"/></symbol>
+<symbol id="i-cost" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M9.3 8.9A2.7 2.7 0 0 1 12 7.7c1.8 0 2.9 1.1 2.9 2.5 0 4.1-5.8 2.6-5.8 6.2 0 1.4 1.1 2.5 2.9 2.5a2.7 2.7 0 0 0 2.8-1.3"/></symbol>
+<symbol id="i-token" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><ellipse cx="12" cy="12" rx="8.3" ry="4" transform="rotate(-24 12 12)"/><circle cx="19.4" cy="8.8" r="1.2"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="6"/><path d="m15.2 15.2 5 5"/></symbol>
+</svg>
+<script>
+
+(function(){
+var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)');
+function fmt(n,pre,dec,sfx){return pre+n.toFixed(dec).replace(/\B(?=(\d{3})+(?!\d))/g,',')+sfx}
+document.querySelectorAll('[data-count]').forEach(function(el){
+var tgt=+el.getAttribute('data-count'),pre=el.getAttribute('data-prefix')||'',dec=+(el.getAttribute('data-decimals')||0),sfx=el.getAttribute('data-suffix')||'';
+if(RM&&RM.matches){el.textContent=fmt(tgt,pre,dec,sfx);return}
+var t0=null,dur=900;
+function step(ts){
+if(!t0)t0=ts;var p=Math.min((ts-t0)/dur,1),e=1-Math.pow(1-p,3);
+el.textContent=fmt(tgt*e,pre,dec,sfx);
+if(p<1)requestAnimationFrame(step);
+}
+requestAnimationFrame(step);
+});
+})();
+
+</script>
+</body>
+</html>

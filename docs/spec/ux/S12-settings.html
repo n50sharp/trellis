@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S12 · Settings — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* screen: settings */
+.linkcol{color:var(--link)}
+code,kbd{background:#0E141B;border:1px solid var(--border-2);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--text-2)}
+.tp{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;border:1px solid var(--border-2);font-size:13px;color:var(--muted);white-space:nowrap;background:var(--card);transition:border-color var(--d-ui) ease,color var(--d-ui) ease,background-color var(--d-ui) ease,transform var(--d-fast) var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.tp:hover{border-color:var(--teal);color:var(--text)}}
+.tp:active{transform:scale(.97)}
+.tp.act{background:rgba(45,212,191,.13);color:#fff;border-color:rgba(45,212,191,.5);font-weight:600}
+.setrow{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.setrow:last-child{border-bottom:none}
+.setrow .x1{flex:1;min-width:220px}
+.sw{width:40px;height:22px;border-radius:999px;background:var(--card-2);border:1px solid var(--border-2);position:relative;flex-shrink:0;cursor:pointer;padding:0;transition:background-color var(--d-ui) ease,border-color var(--d-ui) ease}
+.sw i{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform var(--d-ui) var(--ease-out)}
+.sw[aria-checked="true"]{background:var(--ok);border-color:var(--ok)}
+.sw[aria-checked="true"] i{transform:translateX(18px)}
+.mgrid{display:grid;grid-template-columns:1.2fr 1fr .9fr;gap:14px}
+.mcard{background:linear-gradient(180deg,rgba(255,255,255,.03),transparent),var(--card);border:1px solid var(--border-2);border-radius:14px;padding:14px;transition:transform var(--d-ui) var(--ease-out),border-color var(--d-ui) ease;position:relative}
+@media(hover:hover) and (pointer:fine){.mcard:hover{transform:translateY(-2px);border-color:var(--teal)}}
+.mlogo{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;margin-bottom:10px}
+.mlogo svg{width:22px;height:22px}
+.l-claude{background:linear-gradient(135deg,rgba(245,158,11,.18),rgba(139,92,246,.14));border:1px solid rgba(245,158,11,.4)}
+.l-deep{background:linear-gradient(135deg,rgba(45,212,191,.16),rgba(99,179,255,.12));border:1px solid rgba(45,212,191,.4)}
+.l-fail{background:linear-gradient(135deg,rgba(107,114,128,.22),rgba(107,114,128,.08));border:1px solid var(--border-2)}
+.mcard b{font-size:14px}
+.mcard .role{font-size:12px;color:var(--muted);margin-top:2px}
+.mcard .st{margin-top:10px;font-size:12px;color:var(--text-2)}
+.budwrap{margin-top:10px}
+.budbar{position:relative;height:14px;border-radius:7px;background:var(--elev);border:1px solid var(--border);overflow:hidden}
+.budfill{position:absolute;inset:0 auto 0 0;width:36.48%;border-radius:7px;background:var(--grad);transition:width var(--d-ui) var(--ease-out)}
+.budmark{position:absolute;top:-4px;bottom:-4px;left:90%;width:2px;background:var(--attn);border-radius:2px}
+.budmark::after{content:"pause";position:absolute;top:-17px;left:50%;transform:translateX(-50%);font-size:9.5px;color:var(--attn-text);font-weight:700;white-space:nowrap}
+.budnum{display:flex;justify-content:space-between;margin-top:8px;font-size:12.5px}
+.budnum b{color:var(--text)}
+input[type=range].bud{width:100%;accent-color:#2DD4BF;margin-top:6px;cursor:pointer}
+.locki{width:16px;height:16px;color:var(--attn-text);flex-shrink:0}
+.dz{border-color:rgba(239,68,68,.4)}
+.codebox{background:#0E141B;border:1px solid var(--border);border-radius:10px;padding:11px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;overflow-x:auto;color:var(--text-2)}
+.toast-wrap{position:fixed;top:70px;right:22px;z-index:95;display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk act" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Settings</h1>
+<div class="sub enter" style="--d:20ms">Everything that configures the fleet — one calm home, no jargon.</div>
+
+<div class="row enter" style="--d:40ms;margin-bottom:20px;flex-wrap:wrap;gap:8px" role="tablist" aria-label="Settings sections">
+ <a class="tp act" href="#sec-profiles">Profiles &amp; personas</a>
+ <a class="tp" href="#sec-models">Models &amp; budgets</a>
+ <a class="tp" href="#sec-vault">Secrets vault</a>
+ <a class="tp" href="#sec-ext">Extensions</a>
+ <a class="tp" href="#sec-users">Users &amp; roles</a>
+ <a class="tp" href="#sec-join">Install &amp; join</a>
+ <a class="tp" href="#sec-upd">Update &amp; backups</a>
+ <a class="tp" href="#sec-dz" style="border-color:rgba(239,68,68,.5);color:#F87171">Danger zone</a>
+</div>
+
+<div class="sec enter" style="--d:60ms" id="sec-profiles">Agent profiles &amp; personas</div>
+<div class="card enter" style="--d:80ms">
+ <div class="setrow"><div class="x1"><strong>overlord-agent · main</strong><div class="small muted">“Coordinates the fleet, writes the handovers, never touches human-only items.” · voice: concise, plain English</div></div><button class="btn gho">Edit</button></div>
+ <div class="setrow"><div class="x1"><strong>writer · subagent</strong><div class="small muted">“Drafts summaries and replies; asks before publishing anything.” · voice: friendly, short</div></div><button class="btn gho">Edit</button></div>
+ <div class="small muted" style="margin-top:8px">Changes publish to the fleet with a versioned record — the fleet never edits its own saved profiles.</div>
+</div>
+
+<div class="sec enter" style="--d:100ms" id="sec-models">Models &amp; budgets</div>
+<div class="mgrid enter" style="--d:120ms">
+ <div class="mcard">
+  <div class="mlogo l-claude" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3c1.8 4.2 4.8 7.2 9 9-4.2 1.8-7.2 4.8-9 9-1.8-4.2-4.8-7.2-9-9 4.2-1.8 7.2-4.8 9-9z" fill="#F59E0B" opacity=".9"/><circle cx="12" cy="12" r="2.2" fill="#0A0F18"/></svg></div>
+  <b>claude-sonnet</b>
+  <div class="role">reasoning model</div>
+  <div class="st row" style="gap:8px"><span class="chip"><span class="dot ok"></span>in use</span><span class="small muted">coding · planning</span></div>
+ </div>
+ <div class="mcard">
+  <div class="mlogo l-deep" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 8.5c2.3 1.9 4.7 1.9 7 0s4.7-1.9 7 0c2.2 1.8 4 1.8 6 0M4 16c2.3 1.9 4.7 1.9 7 0s4.7-1.9 7 0c2.2 1.8 4 1.8 6 0" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round"/><circle cx="4" cy="8.5" r="1.6" fill="#63B3FF"/></svg></div>
+  <b>deepseek-v4-flash</b>
+  <div class="role">chat model</div>
+  <div class="st row" style="gap:8px"><span class="chip"><span class="dot ok"></span>in use</span><span class="small muted">chat · quick turns</span></div>
+ </div>
+ <div class="mcard">
+  <div class="mlogo l-fail" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="6.5" cy="12" r="2.6" stroke="var(--text-2)" stroke-width="2"/><circle cx="17.5" cy="12" r="2.6" stroke="var(--text-2)" stroke-width="2"/><path d="M9.2 12h5.6" stroke="#F59E0B" stroke-width="2" stroke-dasharray="3 2.5" stroke-linecap="round"/></svg></div>
+  <b>failover chain</b>
+  <div class="role">availability</div>
+  <div class="st row" style="gap:8px"><span class="chip"><span class="dot attn"></span>sonnet → opus</span><span class="small muted">automatic</span></div>
+ </div>
+</div>
+<div class="card enter" style="--d:140ms">
+ <div class="setrow">
+  <div class="x1">
+   <strong>Default model</strong>
+   <div class="small muted">claude-sonnet for coding · deepseek-v4-flash for chat · failover: sonnet → opus</div>
+  </div><button class="btn gho">Edit</button>
+ </div>
+ <div class="setrow">
+  <div class="x1">
+   <div class="row" style="justify-content:space-between;flex-wrap:wrap"><strong>Monthly budget</strong><span class="small muted">$500 limit · <b class="ok-text" id="budUsedTxt">$182.40 used</b> · <span id="budLeftTxt">$317.60 left</span></span></div>
+   <div class="budwrap">
+    <div class="budbar"><div class="budfill" id="budFill"></div><div class="budmark"></div></div>
+    <input type="range" class="bud" id="budRange" min="0" max="500" step="1" value="182" aria-label="Monthly budget used, dollars" title="Drag to change the used amount (mock)">
+    <div class="budnum"><span>$0</span><span style="color:var(--attn-text)">90% — fleet pauses new work</span><span>$500</span></div>
+   </div>
+   <div class="small muted" style="margin-top:8px">The fleet pauses new work at 90% and asks you.</div>
+  </div><button class="btn gho">Edit</button>
+ </div>
+</div>
+
+<div class="sec enter" style="--d:160ms" id="sec-vault">Secrets vault</div>
+<div class="card enter" style="--d:180ms">
+ <div class="setrow">
+  <svg class="locki" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5.5" y="10" width="13" height="10" rx="2.5"/><path d="M8.5 10V7.2a3.5 3.5 0 0 1 7 0V10"/><circle cx="12" cy="15" r="1.4" fill="currentColor"/></svg>
+  <div class="x1"><strong>PROD_DB_PASSWORD</strong><span class="chip">••••••••</span><div class="small muted">masked until the vault is unlocked · last used 2 h ago · rotated 3 d ago</div></div>
+  <button class="btn gho">Rotate</button><button class="btn gho">Revoke</button>
+ </div>
+ <div class="setrow">
+  <svg class="locki" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5.5" y="10" width="13" height="10" rx="2.5"/><path d="M8.5 10V7.2a3.5 3.5 0 0 1 7 0V10"/><circle cx="12" cy="15" r="1.4" fill="currentColor"/></svg>
+  <div class="x1"><strong>BACKUP_GPG_KEY</strong><span class="chip">••••••••</span><div class="small muted">used by nas-01 for the nightly backup · last used today 02:00</div></div>
+  <button class="btn gho">Rotate</button><button class="btn gho">Revoke</button>
+ </div>
+ <div class="small muted" style="margin-top:8px">Secrets show “—” until you unlock the vault. Nothing is ever pasted into chat or history.</div>
+</div>
+
+<div class="sec enter" style="--d:200ms" id="sec-ext">Extensions</div>
+<div class="card enter" style="--d:220ms">
+ <div class="setrow"><div class="x1"><strong>notion-mirror</strong><span class="tag low">Trusted</span><div class="small muted">author: the harness team · 1.2k installs · read/write scoped to the Docs workspace</div></div><button class="sw" role="switch" aria-checked="true" title="Enabled"><i></i></button></div>
+ <div class="setrow"><div class="x1"><strong>grafana-dash</strong><span class="tag low">Trusted</span><div class="small muted">author: the harness team · read-only dashboards</div></div><button class="sw" role="switch" aria-checked="true" title="Enabled"><i></i></button></div>
+ <div class="setrow"><div class="x1"><strong>code-search-mcp</strong><span class="tag med">Community</span><div class="small muted">author: n/a · read-only code search · MCP server</div></div><button class="sw" role="switch" aria-checked="false" title="Disabled"><i></i></button></div>
+ <div class="small muted" style="margin-top:8px">Untrusted extensions are greyed with a reason until you allow them — nothing is enabled silently.</div>
+</div>
+
+<div class="sec enter" style="--d:240ms" id="sec-users">Users &amp; roles</div>
+<div class="card enter" style="--d:260ms">
+ <div class="setrow"><div class="x1"><strong>Cheng</strong><span class="tag low">Owner</span><div class="small muted">you · full authority · all actions audited</div></div></div>
+ <div class="setrow"><div class="x1"><strong>Ana</strong><span class="tag med">Admin</span><div class="small muted">second approver · approvals + read everything · 1 d ago</div></div><button class="btn gho" title="Revoke then confirm (mock)">Remove</button></div>
+ <div class="setrow"><div class="x1"><strong>Invite with a link — no passwords</strong><div class="small muted">the link carries exactly the role you pick; it can be revoked anytime</div></div><button class="btn pri" id="inviteBtn">Invite</button></div>
+</div>
+
+<div class="sec enter" style="--d:280ms" id="sec-join">Install &amp; join</div>
+<div class="card enter" style="--d:300ms">
+ <div class="small muted" style="margin-bottom:8px">Paste this line on a new machine — it carries the overlord address and a one-time join token. That is all it ever asks.</div>
+ <div class="row" style="gap:10px;flex-wrap:wrap">
+  <div class="codebox" style="flex:1;min-width:260px" id="joinLine">curl -fsSL https://overlord-01.local:8443/install | bash -s -- join=t7c2-41f9-9b0e-e27d</div>
+  <button class="btn pri" id="copyBtn" title="Copies the line (mock)">Copy</button>
+ </div>
+ <div class="small muted" style="margin-top:10px">Every machine gets its own token. An expired token shows “ask your owner for a new one.”</div>
+</div>
+
+<div class="sec enter" style="--d:320ms" id="sec-upd">Update &amp; backups</div>
+<div class="card enter" style="--d:340ms">
+ <div class="setrow"><div class="x1"><strong>Release channel: stable</strong><div class="small muted">you are on v0.4.1 · latest is v0.4.2 · changelog shown before updating</div></div><button class="btn" id="updBtn">Update now</button></div>
+ <div class="setrow"><div class="x1"><strong>Backups</strong><div class="small muted">last backup today 03:00 · 280 MB · includes config, memory store, guardrails</div></div><button class="btn" id="bkBtn">Backup now</button><button class="btn gho">Restore</button></div>
+</div>
+
+<div class="sec enter" style="--d:360ms" id="sec-dz">Danger zone</div>
+<div class="card dz enter" style="--d:380ms">
+ <div class="setrow"><div class="x1"><strong>Stop a machine’s agents</strong><div class="small muted">full stop, not pause — use the minion page or this. For everything at once, use Emergency Stop in the header.</div></div><select class="chip" style="color:inherit;background:var(--card-2)"><option>lab-02</option><option>pi-01</option></select><button class="btn dgr" title="Stop, then confirmed (mock)">Stop agents</button></div>
+ <div class="setrow"><div class="x1"><strong>Delete a machine</strong><div class="small muted">removes the workspace and all history — double-confirm with the exact scope</div></div><button class="btn dgr" id="delOpenBtn">Delete lab-02…</button></div>
+</div>
+<div class="card dz enter" style="--d:400ms;margin-top:14px">
+ <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><strong>Really delete lab-02?</strong><span class="tag hi">Double-confirm</span></div>
+ <div class="small" style="color:var(--text-2);margin-top:6px">This removes <code>/srv/trellis/workspaces/lab-02</code> and all of its history — 12 GB, 9,401 ledger entries, 214 memories. It cannot be undone from the dashboard.</div>
+ <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:10px">
+  <input class="codebox" id="delConfirm" style="flex:1;min-width:200px" placeholder="type lab-02 to confirm" aria-label="type lab-02 to confirm">
+  <button class="btn dgr" id="delForreal" disabled title="Type the machine name first">Delete for real</button>
+  <button class="btn gho">Cancel</button>
+ </div>
+</div>
+
+<div class="small muted" style="margin-top:34px">Mockup S12 · Thales build grid · no real data. Keyboard: <kbd>g</kbd> fleet · <kbd>a</kbd> approvals · <kbd>/</kbd> search. Destructive actions always show a confirmation card with the exact scope.</div>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+</svg>
+<script>
+(function(){
+var mk=document.querySelector('#sec-models');
+// budget slider -> live meter (width from value)
+var r=document.getElementById('budRange'),fill=document.getElementById('budFill'),usedT=document.getElementById('budUsedTxt'),leftT=document.getElementById('budLeftTxt');
+function bud(){var v=+r.value,left=500-v;fill.style.width=Math.min(100,v/500*100)+'%';usedT.textContent='$'+v.toFixed(0)+' used';leftT.textContent='$'+(left>=0?left:0).toFixed(0)+' left';r.setAttribute('aria-valuenow',v);}
+r.addEventListener('input',bud);bud();
+// switches (extensions)
+document.querySelectorAll('.sw').forEach(function(s){s.addEventListener('click',function(){s.setAttribute('aria-checked',s.getAttribute('aria-checked')==='true'?'false':'true');});});
+// toast helper
+var wrap=document.createElement('div');wrap.className='toast-wrap';document.body.appendChild(wrap);
+function toast(txt){var t=document.createElement('div');t.className='toast show';t.innerHTML='<span class="t-ic">✓</span><div style="flex:1">'+txt+'</div><button class="t-x" aria-label="Dismiss">×</button>';wrap.appendChild(t);t.querySelector('.t-x').addEventListener('click',function(){t.remove();});setTimeout(function(){t.classList.remove('show');setTimeout(function(){t.remove();},260);},3400);}
+document.getElementById('copyBtn').addEventListener('click',function(){toast('Install line copied');});
+document.getElementById('inviteBtn').addEventListener('click',function(){toast('Invite link created — one-time');});
+document.getElementById('updBtn').addEventListener('click',function(){toast('Updating to v0.4.2 — changelog first');});
+document.getElementById('bkBtn').addEventListener('click',function(){toast('Backup started — progress in Observability');});
+// danger zone: typing the name arms the button
+var dc=document.getElementById('delConfirm'),df=document.getElementById('delForreal');
+dc.addEventListener('input',function(){df.disabled=dc.value.trim()!=='lab-02';});
+df.addEventListener('click',function(){toast('deleting lab-02 — double-confirmed (mock)');});
+// tab pills: highlight on click
+document.querySelectorAll('.tp').forEach(function(t){t.addEventListener('click',function(){document.querySelectorAll('.tp').forEach(function(o){o.classList.remove('act');});t.classList.add('act');});});
+})();
+</script>
+</body>
+</html>

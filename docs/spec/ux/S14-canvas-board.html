@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S14 · Canvas board — Trellis Harness (mockup)</title>
+<!-- TRELLIS-SHARED-CSS:START -->
+<style>
+:root{
+--bg:#0A0F18;--bg-2:#0D1522;--card:#121A28;--card-2:#182334;--elev:#1F2C40;
+--border:#1D2940;--border-2:#2B3B58;
+--text:#E8EDF4;--text-2:#C7D2E3;--muted:#9AA7BD;--faint:#8CA0BE;
+--link:#63B3FF;
+--ok:#22C55E;--attn:#F59E0B;--block:#EF4444;--off:#6B7280;
+--ok-text:#6EE7B7;--attn-text:#FCD34D;--block-text:#FCA5A5;--off-text:#8B94A5;
+--teal:#2DD4BF;--violet:#8B5CF6;--violet-d:#7C3AED;
+--grad:linear-gradient(135deg,#2DD4BF,#8B5CF6);
+--grad-btn:linear-gradient(135deg,#0F766E,#5A4BD1);
+--fill-dgr:#B91C1C;
+--r-sm:8px;--r-md:12px;--r-lg:16px;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;
+--ease-out:cubic-bezier(.23,1,.32,1);--ease-inout:cubic-bezier(.77,0,.175,1);
+--d-fast:140ms;--d-ui:220ms;--d-slow:380ms;
+--shadow-lg:0 18px 40px -18px rgba(2,6,16,.7),0 2px 8px -2px rgba(2,6,16,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+radial-gradient(900px 420px at 18% -6%,rgba(45,212,191,.07),transparent 65%),
+radial-gradient(800px 460px at 92% 108%,rgba(139,92,246,.06),transparent 65%)}
+a{color:inherit;text-decoration:none}
+.app{display:flex;min-height:100vh;position:relative;z-index:1}
+.nav{width:232px;flex-shrink:0;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--bg-2);border-right:1px solid var(--border);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px;font-size:15px;font-weight:700}
+.brand .mark{width:20px;height:20px;border-radius:7px;background:var(--grad);box-shadow:0 0 14px rgba(45,212,191,.45);position:relative}
+.brand .mark::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--bg)}
+.brand small{display:block;font-size:10px;color:var(--muted);font-weight:400;letter-spacing:.07em;margin-top:1px}
+.nav .grp{font-size:11px;color:var(--faint);padding:16px 8px 5px}
+.nav a.lnk{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:var(--r-sm);margin:1px 0;font-size:13.5px;color:var(--text-2);transition:background-color var(--d-ui) ease,color var(--d-ui) ease}
+@media(hover:hover) and (pointer:fine){.nav a.lnk:hover{background:var(--card);color:var(--text)}}
+.nav a.lnk.act{background:linear-gradient(90deg,rgba(45,212,191,.13),rgba(139,92,246,.09));color:#fff;font-weight:600;box-shadow:inset 2px 0 0 var(--teal)}
+.nav a.lnk .ic{width:16px;height:16px;flex-shrink:0;color:var(--faint)}
+.nav a.lnk.act .ic{color:var(--teal)}
+.nav a.lnk em.cnt{margin-left:auto;font-style:normal;background:var(--block);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;line-height:17px}
+.top{height:56px;position:sticky;top:0;z-index:50;background:rgba(10,15,24,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.top #estop{margin-left:14px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:8px;background:rgba(18,26,40,.66);border:1px solid var(--border);padding:6px 13px;border-radius:999px;font-size:13px;white-space:nowrap;transition:border-color var(--d-ui) ease,transform var(--d-ui) var(--ease-out)}
+.pill:hover{border-color:var(--border-2)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.ok{background:var(--ok)}.dot.attn{background:var(--attn)}.dot.block{background:var(--block)}.dot.offc{background:var(--off)}
+.user{margin-left:auto;display:flex;align-items:center;gap:10px}
+.user .who{font-size:13px;color:var(--muted)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(139,92,246,.25));border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border-2);color:var(--text);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:10px;cursor:pointer;transition:transform var(--d-fast) var(--ease-out),background-color var(--d-ui) ease,border-color var(--d-ui) ease,box-shadow var(--d-ui) ease,filter var(--d-ui) ease}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--grad-btn);border-color:transparent;color:#fff;box-shadow:0 6px 18px -6px rgba(90,75,209,.5)}
+@media(hover:hover) and (pointer:fine){.btn.pri:hover{filter:brightness(1.1)}}
+.btn.sec{background:transparent}
+.btn.dgr{background:var(--fill-dgr);border-color:transparent;color:#fff}
+.btn.gho{background:transparent;border-color:transparent;color:var(--muted)}
+.main{flex:1;min-width:0}
+.content{padding:24px 28px 48px;max-width:1180px}
+h1.page{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13.5px;margin:4px 0 20px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,.008)),var(--card);border:1px solid rgba(113,141,180,.22);border-radius:var(--r-lg);padding:16px;box-shadow:var(--shadow-lg)}
+.grid{display:grid;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12.5px}
+.sec{font-size:12px;color:var(--muted);margin:28px 0 10px}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.tag.low{background:#0E2A1E;color:#4ADE80;border:1px solid #1F5A40}
+.tag.med{background:#2E2205;color:#FBBF24;border:1px solid #4A3A0F}
+.tag.hi{background:#2E1212;color:#F87171;border:1px solid #4A1A1A}
+.alertbar{border:1px solid rgba(239,68,68,.4);border-radius:12px;padding:6px 14px;background:rgba(60,10,10,.35)}
+.alertbar a.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(239,68,68,.14)}
+.alertbar a.row:last-child{border-bottom:none}
+.chip{display:inline-flex;align-items:center;gap:7px;background:var(--card-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;white-space:nowrap;color:var(--text-2)}
+.ribbon{display:inline-block;background:rgba(45,212,191,.12);color:var(--ok-text);border:1px solid rgba(45,212,191,.35);border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+*:focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px}
+.enter{animation:fadeUp var(--d-slow) var(--ease-out) backwards;animation-delay:var(--d,0ms)}
+@keyframes fadeUp{from{transform:translateY(10px)}to{transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+.pulse{animation:pulse 2s var(--ease-inout) infinite}
+@keyframes glowPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.glow{animation:glowPulse 2.6s ease-in-out infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drawIn{to{stroke-dashoffset:0}}
+@keyframes growY{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.cnt-up{transition:none}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.enter{opacity:1!important;transform:none!important}
+}
+/* components: shared building blocks */
+.kpi{position:relative;overflow:hidden;padding:18px}
+.kpi .kpi-lbl{font-size:12.5px;color:var(--muted)}
+.kpi .kpi-num{font-size:30px;font-weight:800;letter-spacing:-.01em;margin:8px 0 2px;line-height:1.1}
+.kpi .kpi-foot{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-top:6px}
+.ok-text{color:var(--ok-text)}.attn-text{color:var(--attn-text)}.block-text{color:var(--block-text)}.off-text{color:var(--off-text)}
+.bar-chart{display:flex;align-items:flex-end;gap:10px;height:130px;padding-top:22px}
+.bar-chart .bar{flex:1;border-radius:6px 6px 3px 3px;background:var(--grad-btn);transform-origin:bottom;transition:filter 180ms ease}
+@media(hover:hover) and (pointer:fine){.bar-chart .bar:hover{filter:brightness(1.3)}}
+.tl{position:relative;padding:2px 0}
+.tl::before{content:"";position:absolute;left:7px;top:12px;bottom:12px;width:1px;background:var(--border-2)}
+.tl .tl-it{position:relative;padding:0 0 16px 28px;color:var(--text-2)}
+.tl .tl-it::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--border-2)}
+.tl .tl-it.ok::before{background:var(--ok)}
+.tl .tl-it.attn::before{background:var(--attn);box-shadow:0 0 0 4px rgba(245,158,11,.16)}
+.tl .tl-it.block::before{background:var(--block)}
+.tl .tl-it:last-child{padding-bottom:0}
+.tl .tl-it b{color:var(--text)}
+.tl .tl-it .t-time{font-size:11px;color:var(--muted);float:right}
+.steps{counter-reset:st;padding:4px 0}
+.steps .step-it{display:flex;gap:14px;padding:0 0 22px;position:relative}
+.steps .step-it:last-child{padding-bottom:0}
+.steps .step-it:not(:last-child)::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:1px;background:var(--border)}
+.steps .step-it .no{width:26px;height:26px;border-radius:50%;background:var(--card-2);border:1px solid var(--border-2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--text-2);flex-shrink:0;z-index:1}
+.steps .step-it.done .no{background:rgba(45,212,191,.14);border-color:var(--teal);color:var(--ok-text)}
+.steps .step-it.cur .no{background:var(--grad-btn);border-color:transparent;color:#fff}
+.skel{border-radius:8px;background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.1),rgba(255,255,255,.05));background-size:200% 100%;animation:shimmerSkel 1.5s linear infinite}
+@keyframes shimmerSkel{to{background-position:-200% 0}}
+@keyframes svgGlow{0%,100%{opacity:.13}50%{opacity:.38}}
+.empty-ill{animation:floatY 5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.toast{position:fixed;top:70px;right:22px;z-index:90;display:flex;gap:11px;align-items:flex-start;background:var(--elev);border:1px solid var(--border-2);border-radius:12px;padding:12px 15px;box-shadow:var(--shadow-lg);max-width:340px;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity var(--d-ui) var(--ease-out),transform var(--d-ui) var(--ease-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .t-ic{flex-shrink:0;color:var(--ok-text)}
+.toast .t-x{color:var(--faint);border:0;background:none;cursor:pointer;padding:2px;line-height:1}
+.modal-ov{position:fixed;inset:0;background:rgba(4,8,16,.64);display:flex;align-items:center;justify-content:center;z-index:80;opacity:0;pointer-events:none;transition:opacity var(--d-ui) ease}
+.modal-ov.show{opacity:1;pointer-events:auto}
+.modal-ov .modal{background:var(--card);border:1px solid var(--border-2);border-radius:16px;padding:22px;width:min(430px,92vw);box-shadow:var(--shadow-lg);transform:scale(.96);opacity:0;transition:transform var(--d-ui) var(--ease-out),opacity var(--d-ui) ease}
+.modal-ov.show .modal{transform:none;opacity:1}
+@media(max-width:920px){.top{gap:8px;padding:0 12px}.user .who{display:none}#estop{margin-left:auto}}
+</style>
+<!-- TRELLIS-SHARED-CSS:END -->
+<style>
+/* screen: canvas board */
+.linkcol{color:var(--link)}
+code,kbd{background:#0E141B;border:1px solid var(--border-2);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--text-2)}
+.tile{border-left:3px solid var(--ok);padding:13px 14px;display:flex;flex-direction:column;gap:9px;cursor:pointer;transition:transform var(--d-ui) var(--ease-out),border-color var(--d-ui) ease,border-left-color var(--d-ui) ease;position:relative;overflow:hidden}
+@media(hover:hover) and (pointer:fine){.tile:hover{transform:translateY(-2px)}}
+.tile.you{border-left-color:var(--link)}
+.tile.paused{border-left-color:var(--off)}
+.tile.okflag{border-left-color:var(--attn)}
+.tile .thead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tile .thead strong{font-size:14px}
+.tile .thead .sp{flex:1}
+.mini{position:relative;border:1px solid var(--border-2);border-radius:8px;overflow:hidden;background:#0D1117;height:96px}
+.mini .miniurl{display:flex;align-items:center;gap:5px;padding:4px 8px;background:#111923;border-bottom:1px solid var(--border);font-size:10px;color:var(--muted)}
+.mini .miniurl .tick{width:7px;height:7px;border-radius:50%;background:#3B4A5E;display:inline-block}
+.mini .miniurl .bar{flex:1;max-width:70%;height:9px;background:#0E141B;border:1px solid #16202E;border-radius:4px}
+.mini .livedot{position:absolute;top:16px;right:7px;font-size:9.5px;font-weight:700;color:var(--ok-text);letter-spacing:.05em;animation:glowPulse 2.6s ease-in-out infinite}
+.mini .mv{border:2px solid var(--attn);position:absolute;background:rgba(245,158,11,.10);border-radius:3px}
+.mini .mcur{position:absolute;width:9px;height:9px;border-left:4px solid #E8EDF4;border-top:3px solid transparent;border-bottom:3px solid transparent;filter:drop-shadow(0 0 3px #63B3FF);will-change:transform;animation:mcur 6s var(--ease-inout) infinite}
+.mini .mcur:before{content:"";position:absolute;right:6px;top:3px;width:14px;height:3px;background:linear-gradient(90deg,var(--link),transparent);border-radius:2px}
+@keyframes mcur{0%,8%{transform:translate(0,0)}34%{transform:translate(14px,3px)}62%{transform:translate(28px,1px)}88%,100%{transform:translate(-2px,-2px)}}
+.mini svg{display:block;width:100%;height:68px}
+.tile .foot{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);flex-wrap:wrap}
+.tile .foot .step{color:var(--muted);flex:1;min-width:0}
+.ctr{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:11.5px;font-weight:700}
+.ctr.agent{background:#0E2A1E;border:1px solid #1F5A40;color:#4ADE80}
+.ctr.you{background:#1E3A5F;border:1px solid #3B6BA8;color:#93C5FD}
+.ctr.paused{background:var(--card-2);border:1px solid #33415A;color:var(--text-2)}
+.abage{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700}
+.abage.alert{background:#2E1212;border:1px solid #4A1A1A;color:#F87171}
+.abage.ok{background:#0E2A1E;border:1px solid #1F5A40;color:#4ADE80}
+.fil{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid var(--border-2);color:var(--muted);border-radius:999px;padding:4px 12px;font-size:12.5px;cursor:pointer;transition:background-color var(--d-ui) ease,border-color var(--d-ui) ease,color var(--d-ui) ease,transform var(--d-fast) var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.fil:hover{border-color:var(--teal);color:var(--text)}}
+.fil.on{background:rgba(45,212,191,.13);border-color:var(--teal);color:#fff;font-weight:600}
+.shimmer{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit;z-index:4}
+.shimmer::before{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.05) 50%,transparent 58%);transform:translateX(-110%);animation:shimmer 4.2s linear infinite}
+.ripple{position:absolute;z-index:5;width:18px;height:18px;border:2px solid var(--link);border-radius:50%;opacity:0;animation:ripple 2.4s var(--ease-out) infinite;pointer-events:none}
+@keyframes ripple{0%{transform:scale(.4);opacity:.85}75%{transform:scale(2.6);opacity:0}100%{opacity:0}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="nav">
+<div class="brand"><span class="mark" aria-hidden="true"></span><div>Trellis Harness<small>Overlord · mockup</small></div></div>
+<!-- TRELLIS-SHELL:START -->
+<div class="grp">Home</div>
+<a class="lnk" href="S01-fleet-overview.html"><svg class="ic" aria-hidden="true"><use href="#i-fleet"/></svg>Fleet overview </a>
+<a class="lnk" href="S02-minion-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion detail </a>
+<div class="grp">Work</div>
+<a class="lnk" href="S03-chat.html"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg>Chat </a>
+<a class="lnk" href="S09-schedules-workflows.html"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Schedules &amp; events </a>
+<a class="lnk" href="S08-history-search.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>History </a>
+<div class="grp">Control</div>
+<a class="lnk" href="S04-approvals-inbox.html"><svg class="ic" aria-hidden="true"><use href="#i-approvals"/></svg>Approvals <em class="cnt">3</em></a>
+<a class="lnk" href="S05-self-change-review.html"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Self-change review <em class="cnt">2</em></a>
+<a class="lnk" href="S06-guardrails-editor.html"><svg class="ic" aria-hidden="true"><use href="#i-guardrails"/></svg>Guardrails</a>
+<div class="grp">Agent</div>
+<a class="lnk" href="S07-memory-browser.html"><svg class="ic" aria-hidden="true"><use href="#i-memory"/></svg>Memory </a>
+<a class="lnk" href="S10-embedded-app-pane.html"><svg class="ic" aria-hidden="true"><use href="#i-canvas"/></svg>Apps in harness </a>
+<a class="lnk act" href="S14-canvas-board.html"><svg class="ic" aria-hidden="true"><use href="#i-board"/></svg>Canvas board </a>
+<a class="lnk" href="S11-observability.html"><svg class="ic" aria-hidden="true"><use href="#i-observability"/></svg>Observability </a>
+<div class="grp">System</div>
+<a class="lnk" href="S12-settings.html"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings </a>
+<a class="lnk" href="S13-minion-local.html"><svg class="ic" aria-hidden="true"><use href="#i-minion"/></svg>Minion local page </a>
+</aside>
+<div class="main">
+<header class="top">
+<a class="pill" href="S01-fleet-overview.html" title="9 machines — 1 attention, 1 blocked"><span class="dot attn"></span>5 OK · 1 attention · 1 blocked · 2 off</a>
+<a class="pill" href="S04-approvals-inbox.html" title="3 requests waiting — 1 blocked on a human"><span class="dot block"></span>3 need your OK</a>
+<a class="btn dgr" id="estop" href="#" title="Stops all agents fleet-wide (mock)">⏹ Emergency Stop</a>
+<div class="user"><span class="who">Cheng · Owner</span><span class="avatar" aria-hidden="true">C</span></div>
+</header>
+<!-- TRELLIS-SHELL:END -->
+<div class="content">
+<h1 class="page enter" style="--d:0ms">Canvas board</h1>
+<div class="sub enter" style="--d:20ms">Every app running across the fleet — where it runs, who holds control, what step it is on. Click a tile to open its full canvas.</div>
+
+<div class="row" style="margin-bottom:20px;flex-wrap:wrap;gap:8px">
+ <span class="pill enter" style="--d:40ms"><span class="dot ok"></span>6 running apps</span>
+ <span class="pill enter" style="--d:50ms" title="Live thumbnails at low fps"><span class="dot ok pulse"></span>live · ~3 fps</span>
+ <span style="flex:1"></span>
+ <button class="fil on" data-f="all">All</button>
+ <button class="fil" data-f="agent">Agent</button>
+ <button class="fil" data-f="you">You</button>
+ <button class="fil" data-f="paused">Paused</button>
+ <button class="fil" data-f="ok" style="border-color:rgba(245,158,11,.45);color:var(--attn-text)">Needs your OK</button>
+</div>
+
+<div class="grid" style="grid-template-columns:repeat(3,1fr)" id="boardgrid">
+ <a class="card tile enter" style="--d:60ms;grid-column:span 1" href="S10-embedded-app-pane.html" title="Open the full canvas for Support inbox (mock)" data-f="agent ok">
+  <div class="thead"><strong>Support inbox</strong><span class="sp"></span><span class="ctr agent"><span class="dot ok" style="width:6px;height:6px"></span>agent</span></div>
+  <div class="small muted">minion <strong>build-01</strong> · Linux Debian 12</div>
+  <div class="mini">
+   <span class="shimmer" aria-hidden="true"></span>
+   <div class="miniurl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>support inbox<span class="bar"></span></div>
+   <svg viewBox="0 0 120 68" aria-hidden="true"><rect x="6" y="6" width="22" height="38" rx="2" fill="#182334"/><rect x="9" y="10" width="16" height="5" rx="1.5" fill="#3B4A5E"/><rect x="9" y="18" width="14" height="4" rx="1.5" fill="#3B4A5E"/><rect x="9" y="25" width="10" height="4" rx="1.5" fill="#3B4A5E"/><rect x="9" y="32" width="15" height="4" rx="1.5" fill="#63B3FF"/><rect x="33" y="6" width="58" height="7" rx="2" fill="#182334"/><rect x="33" y="17" width="64" height="5" rx="1.5" fill="#16202E"/><rect x="33" y="25" width="50" height="5" rx="1.5" fill="#16202E"/><rect x="33" y="36" width="40" height="5" rx="1.5" fill="#16202E"/><rect x="6" y="50" width="80" height="12" rx="2" fill="#122239" stroke="#24406B"/><rect x="10" y="54" width="40" height="4" rx="1.5" fill="#63B3FF"/></svg>
+   <span class="livedot">LIVE</span>
+   <div class="mv" style="left:26px;top:48px;width:40px;height:16px"></div>
+   <span class="mcur" style="left:30px;top:52px"></span>
+   <div class="ripple" style="left:52px;top:56px"></div>
+  </div>
+  <div class="foot"><span class="step">step 4 of 6 — typed the draft reply, next send</span><span class="abage alert">needs your OK</span></div>
+ </a>
+
+ <a class="card tile you enter" style="--d:80ms" href="S10-embedded-app-pane.html" title="Open the full canvas for Metrics dashboard — you are driving (mock)" data-f="you">
+  <div class="thead"><strong>Metrics dashboard</strong><span class="sp"></span><span class="ctr you"><span class="dot ok" style="width:6px;height:6px"></span>you</span></div>
+  <div class="small muted">minion <strong>ryzen-win</strong> · Windows 11</div>
+  <div class="mini">
+   <span class="shimmer" aria-hidden="true"></span>
+   <div class="miniurl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>metrics<span class="bar"></span></div>
+   <svg viewBox="0 0 120 68" aria-hidden="true"><rect x="6" y="10" width="50" height="34" rx="3" fill="#122239" stroke="#24406B"/><rect x="10" y="40" width="20" height="2" fill="#63B3FF"/><rect x="16" y="34" width="20" height="2" fill="#22C55E"/><rect x="22" y="28" width="20" height="2" fill="#63B3FF"/><rect x="28" y="22" width="20" height="2" fill="#22C55E"/><rect x="34" y="15" width="20" height="2" fill="#FBBF24"/><rect x="62" y="10" width="52" height="16" rx="3" fill="#182334"/><rect x="66" y="14" width="60" height="4" rx="1.5" fill="#3B4A5E"/><rect x="66" y="20" width="44" height="3" rx="1.5" fill="#3B4A5E"/><rect x="62" y="30" width="52" height="16" rx="3" fill="#182334"/><rect x="66" y="34" width="40" height="4" rx="1.5" fill="#F59E0B"/><rect x="6" y="52" width="110" height="6" rx="3" fill="#16202E"/><rect x="6" y="52" width="72" height="6" rx="3" fill="#22C55E"/></svg>
+   <span class="livedot">LIVE</span>
+   <span class="mcur" style="left:40px;top:20px"></span>
+   <div class="ripple" style="left:60px;top:24px"></div>
+  </div>
+  <div class="foot"><span class="step">step 2 of 5 — you are driving: moving to the memory panel</span><span class="abage ok">0 alerts</span></div>
+ </a>
+
+ <a class="card tile okflag enter" style="--d:100ms" href="S10-embedded-app-pane.html" title="Open the full canvas for Staging web app (mock)" data-f="agent">
+  <div class="thead"><strong>Staging web app</strong><span class="sp"></span><span class="ctr agent"><span class="dot ok" style="width:6px;height:6px"></span>agent</span></div>
+  <div class="small muted">minion <strong>lab-02</strong> · Linux Fedora 40</div>
+  <div class="mini">
+   <span class="shimmer" aria-hidden="true"></span>
+   <div class="miniurl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>staging — v0.4.2<span class="bar"></span></div>
+   <svg viewBox="0 0 120 68" aria-hidden="true"><rect x="6" y="6" width="60" height="14" rx="3" fill="#182334"/><rect x="10" y="22" width="40" height="6" rx="2" fill="#16202E"/><rect x="10" y="32" width="56" height="24" rx="3" fill="#122239" stroke="#24406B"/><rect x="76" y="6" width="38" height="12" rx="3" fill="#182334"/><rect x="76" y="22" width="38" height="34" rx="3" fill="#122239" stroke="#24406B"/><rect x="80" y="26" width="30" height="5" rx="1.5" fill="#63B3FF"/><rect x="80" y="34" width="26" height="4" rx="1.5" fill="#16202E"/><rect x="80" y="41" width="28" height="4" rx="1.5" fill="#16202E"/><rect x="80" y="48" width="22" height="4" rx="1.5" fill="#F59E0B"/></svg>
+   <span class="livedot">LIVE</span>
+   <span class="mcur" style="left:86px;top:26px"></span>
+  </div>
+  <div class="foot"><span class="step">step 1 of 9 — loading the staging copy of the app</span><span class="abage alert">1 alert</span></div>
+ </a>
+
+ <a class="card tile paused enter" style="--d:120ms" href="S10-embedded-app-pane.html" title="Open the full canvas for Docs site (mock)" data-f="paused">
+  <div class="thead"><strong>Docs site</strong><span class="sp"></span><span class="ctr paused"><span class="dot offc" style="width:6px;height:6px"></span>paused</span></div>
+  <div class="small muted">minion <strong>win-02</strong> · Windows 11</div>
+  <div class="mini">
+   <div class="miniurl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>docs — quickstart<span class="bar"></span></div>
+   <svg viewBox="0 0 120 68" aria-hidden="true"><rect x="10" y="8" width="46" height="8" rx="2" fill="#182334"/><rect x="10" y="20" width="70" height="5" rx="1.5" fill="#16202E"/><rect x="10" y="28" width="60" height="5" rx="1.5" fill="#16202E"/><rect x="10" y="38" width="30" height="6" rx="2" fill="#182334"/><rect x="10" y="48" width="66" height="5" rx="1.5" fill="#16202E"/><rect x="10" y="56" width="52" height="5" rx="1.5" fill="#16202E"/><rect x="90" y="8" width="24" height="40" rx="3" fill="#0E141B" stroke="#2A3648"/><rect x="94" y="14" width="16" height="6" rx="2" fill="#3B4A5E"/></svg>
+   <span class="livedot" style="color:var(--text-2);animation:none">PAUSED</span>
+   <div class="mv" style="left:10px;top:38px;width:24px;height:20px"></div>
+  </div>
+  <div class="foot"><span class="step">step 3 of 7 — paused by you 10:52, agent waits</span><span class="abage ok">0 alerts</span></div>
+ </a>
+
+ <a class="card tile enter" style="--d:140ms" href="S10-embedded-app-pane.html" title="Open the full canvas for Grafana mirror (mock)" data-f="agent">
+  <div class="thead"><strong>Grafana mirror</strong><span class="sp"></span><span class="ctr agent"><span class="dot ok" style="width:6px;height:6px"></span>agent</span></div>
+  <div class="small muted">minion <strong>devbox-03</strong> · Linux Ubuntu 22.04</div>
+  <div class="mini">
+   <span class="shimmer" aria-hidden="true"></span>
+   <div class="miniurl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>grafana — alerts<span class="bar"></span></div>
+   <svg viewBox="0 0 120 68" aria-hidden="true"><polyline points="8,50 20,42 32,46 44,30 56,36 68,22 80,28 92,14 110,18" fill="none" stroke="#22C55E" stroke-width="2"/><polyline points="8,56 24,52 40,55 56,48 72,50 88,44 104,47 112,45" fill="none" stroke="#63B3FF" stroke-width="1.5"/><rect x="14" y="58" width="92" height="4" rx="2" fill="#16202E"/><rect x="14" y="58" width="58" height="4" rx="2" fill="#F59E0B"/><rect x="86" y="8" width="26" height="14" rx="3" fill="#2E1212" stroke="#4A1A1A"/><rect x="90" y="11" width="18" height="4" rx="1.5" fill="#F87171"/><rect x="90" y="17" width="12" height="2" rx="1" fill="#F87171"/></svg>
+   <span class="livedot">LIVE</span>
+   <span class="mcur" style="left:86px;top:14px"></span>
+   <div class="ripple" style="left:92px;top:16px"></div>
+  </div>
+  <div class="foot"><span class="step">step 5 of 8 — comparing alert rules with prod</span><span class="abage alert">1 alert</span></div>
+ </a>
+
+ <a class="card tile okflag enter" style="--d:160ms" href="S10-embedded-app-pane.html" title="Open the full canvas for Inventory admin (mock)" data-f="agent ok">
+  <div class="thead"><strong>Inventory admin</strong><span class="sp"></span><span class="ctr agent"><span class="dot ok" style="width:6px;height:6px"></span>agent</span></div>
+  <div class="small muted">minion <strong>overlord-01</strong> · Linux Ubuntu 24.04</div>
+  <div class="mini">
+   <span class="shimmer" aria-hidden="true"></span>
+   <div class="miniurl"><span class="tick"></span><span class="tick"></span><span class="tick"></span>inventory — restock<span class="bar"></span></div>
+   <svg viewBox="0 0 120 68" aria-hidden="true"><rect x="8" y="6" width="104" height="7" rx="2" fill="#182334"/><rect x="8" y="16" width="34" height="5" rx="1.5" fill="#16202E"/><rect x="46" y="16" width="20" height="5" rx="1.5" fill="#16202E"/><rect x="70" y="16" width="20" height="5" rx="1.5" fill="#16202E"/><rect x="8" y="25" width="34" height="5" rx="1.5" fill="#16202E"/><rect x="46" y="25" width="20" height="5" rx="1.5" fill="#F59E0B"/><rect x="70" y="25" width="20" height="5" rx="1.5" fill="#16202E"/><rect x="8" y="34" width="34" height="5" rx="1.5" fill="#16202E"/><rect x="46" y="34" width="20" height="5" rx="1.5" fill="#16202E"/><rect x="70" y="34" width="20" height="5" rx="1.5" fill="#16202E"/><rect x="8" y="49" width="40" height="14" rx="3" fill="#122239" stroke="#24406B"/><rect x="12" y="53" width="30" height="4" rx="1.5" fill="#63B3FF"/><rect x="52" y="49" width="52" height="14" rx="3" fill="#2E1212" stroke="#4A1A1A"/><rect x="56" y="53" width="34" height="4" rx="1.5" fill="#F87171"/></svg>
+   <span class="livedot">LIVE</span>
+   <div class="mv" style="left:8px;top:49px;width:40px;height:14px"></div>
+   <span class="mcur" style="left:14px;top:54px"></span>
+  </div>
+  <div class="foot"><span class="step">step 5 of 6 — restock order to approve, send waits</span><span class="abage alert">needs your OK</span></div>
+ </a>
+</div>
+
+<div class="card enter" style="--d:180ms;margin-top:16px">
+ <div class="row" style="gap:10px">
+  <span class="dot ok"></span><span class="small" style="color:var(--text-2)">Live thumbnails stream at low fps from each pane controller; the tile border colour follows the one state map. Click a tile to open its full canvas in Apps in harness (S10) — same lease and controls.</span>
+ </div>
+</div>
+
+<div class="small muted" style="margin-top:34px">Mockup S14 · Thales build grid · no real data. Keyboard: <kbd>g</kbd> fleet · <kbd>a</kbd> approvals · <kbd>/</kbd> search.</div>
+</div>
+</div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+</svg>
+<script>
+(function(){
+var fil=document.querySelectorAll('.fil'),tiles=document.querySelectorAll('#boardgrid .tile');
+fil.forEach(function(f){
+ f.addEventListener('click',function(){
+  var v=f.getAttribute('data-f');
+  fil.forEach(function(o){o.classList.toggle('on',o===f);});
+  tiles.forEach(function(t){
+   var fv=t.getAttribute('data-f');
+   t.style.display=(v==='all'||fv.split(' ').indexOf(v)>=0)?'':'none';
+  });
+ });
+});
+})();
+</script>
+</body>
+</html>
