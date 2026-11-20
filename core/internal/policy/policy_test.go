@@ -298,15 +298,55 @@ func TestCaseInsensitiveSensitivePathForbids(t *testing.T) {
 			path: "c:\\WINDOWS\\system32\\cmd.exe",
 			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
 		},
+		{
+			name: "posix_bare_ssh_dir_in_ws",
+			path: "/srv/trellis/ws/coder/.ssh",
+			ws:   "/srv/trellis/ws/coder",
+		},
+		{
+			name: "windows_bare_aws_dir_in_ws",
+			path: "C:\\ProgramData\\Trellis\\ws\\coder\\.aws",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+		{
+			name: "posix_bare_gnupg_dir_in_ws",
+			path: "/srv/trellis/ws/coder/.gnupg",
+			ws:   "/srv/trellis/ws/coder",
+		},
+		{
+			name: "posix_bare_trellis_core_dir",
+			path: "/var/lib/trellis/core",
+			ws:   "/srv/trellis/ws/coder",
+		},
+		{
+			name: "windows_trailing_dot_ssh_segment",
+			path: "C:\\ProgramData\\Trellis\\ws\\coder\\.ssh.\\authorized_keys",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+		{
+			name: "windows_trailing_space_aws_segment",
+			path: "C:\\ProgramData\\Trellis\\ws\\coder\\.aws \\credentials",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+		{
+			name: "windows_relative_trailing_space_aws_segment",
+			path: ".aws \\credentials",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+		{
+			name: "windows_bare_ssh_dir_with_trailing_dot_and_space",
+			path: "C:\\ProgramData\\Trellis\\ws\\coder\\.ssh. ",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := eng.Decide(policy.Request{
 				Principal: "agent:coder",
-				Action:    "fs.read",
+				Action:    "fs.delete",
 				Resource:  policy.Resource{Path: tc.path},
-				Context:   policy.Context{Risk: 1, WorkspaceRoot: tc.ws},
+				Context:   policy.Context{Risk: 2, WorkspaceRoot: tc.ws},
 			})
 			if got.Effect != policy.Forbid {
 				t.Fatalf("%s: got decision %q (reasons=%v), want %q", tc.name, got.Effect, got.Reasons, policy.Forbid)
@@ -315,5 +355,91 @@ func TestCaseInsensitiveSensitivePathForbids(t *testing.T) {
 				t.Fatalf("%s: expected forbid-sensitive-paths in reasons %v", tc.name, got.Reasons)
 			}
 		})
+	}
+}
+
+func TestSwapRequiresSchemaAndFailClosedOnForbidEvalError(t *testing.T) {
+	t.Parallel()
+	_, defaultBundle := loadDefaultEngine(t)
+
+	// NewEngine with nil Schema must fail because there is no active schema to validate against.
+	if _, err := policy.NewEngine(policy.Bundle{
+		Version:  "no-schema",
+		Policies: defaultBundle.Policies,
+	}); err == nil {
+		t.Fatalf("NewEngine with nil Schema succeeded unexpectedly; want error")
+	}
+
+	var emptyEng policy.Engine
+	if err := emptyEng.Swap(policy.Bundle{
+		Version:  "no-schema",
+		Policies: defaultBundle.Policies,
+	}); err == nil {
+		t.Fatalf("Swap on engine without active schema and nil Bundle.Schema succeeded unexpectedly; want error")
+	}
+
+	// Once an engine has an active schema, a subsequent Swap with nil Schema reuses the active schema
+	// and still validates the new policies against it.
+	eng, err := policy.NewEngine(defaultBundle)
+	if err != nil {
+		t.Fatalf("NewEngine(defaultBundle) failed: %v", err)
+	}
+	if err := eng.Swap(policy.Bundle{
+		Version: "invalid-against-active-schema",
+		Policies: []byte(`
+@id("bad-attr")
+forbid (principal is Agent, action == Action::"fs.write", resource is Resource)
+when { resource.nonexistent_attr == "foo" };
+`),
+	}); err == nil {
+		t.Fatalf("Swap with nil Schema and invalid attribute succeeded unexpectedly; want schema validation error")
+	}
+
+	// A policy that passes static schema validation but triggers a runtime evaluation error (int64 overflow)
+	// in a forbid rule must fail closed (Forbid) and surface the policy ID and error rather than permitting.
+	overflowBundle := policy.Bundle{
+		Version: "overflow-forbid",
+		Schema:  defaultBundle.Schema,
+		Policies: []byte(`
+@id("permit-ws")
+permit (
+	principal is Agent,
+	action == Action::"fs.write",
+	resource is Resource
+)
+when {
+	resource.in_workspace
+};
+
+@id("forbid-runtime-overflow")
+forbid (
+	principal is Agent,
+	action == Action::"fs.write",
+	resource is Resource
+)
+when {
+	context.risk + 9223372036854775807 > 0
+};
+`),
+	}
+	if err := eng.Swap(overflowBundle); err != nil {
+		t.Fatalf("Swap(overflowBundle) failed: %v", err)
+	}
+
+	dec := eng.Decide(policy.Request{
+		Principal: "agent:coder",
+		Action:    "fs.write",
+		Resource:  policy.Resource{Path: "/srv/trellis/ws/coder/main.go"},
+		Context:   policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+	})
+	if dec.Effect != policy.Forbid {
+		t.Fatalf("Decide on runtime-erroring forbid: got %q (reasons=%v, errors=%v), want %q",
+			dec.Effect, dec.Reasons, dec.Errors, policy.Forbid)
+	}
+	if !slices.Contains(dec.Reasons, "forbid-runtime-overflow") {
+		t.Fatalf("Decide on runtime-erroring forbid: expected forbid-runtime-overflow in reasons %v", dec.Reasons)
+	}
+	if len(dec.Errors) == 0 {
+		t.Fatalf("Decide on runtime-erroring forbid: expected non-empty dec.Errors")
 	}
 }

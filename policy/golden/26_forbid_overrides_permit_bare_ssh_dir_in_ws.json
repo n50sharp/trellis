@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_bare_ssh_dir_in_ws",
+  "description": "Forbid overrides permit when an agent attempts to delete the bare .ssh directory inside its workspace",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.delete",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/.ssh"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

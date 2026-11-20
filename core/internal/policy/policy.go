@@ -121,6 +121,7 @@ type Decision struct {
 	Effect        Effect   `json:"decision"`
 	Reasons       []string `json:"reasons"`
 	PolicyIDs     []string `json:"policy_ids"`
+	Errors        []string `json:"errors,omitempty"`
 	BundleVersion string   `json:"bundle_version,omitempty"`
 }
 
@@ -206,6 +207,8 @@ func (e *Engine) Swap(b Bundle) error {
 	} else if cur := e.active.Load(); cur != nil && cur.resolvedSchema != nil {
 		rs = cur.resolvedSchema
 		schemaBytes = cur.schemaBytes
+	} else {
+		return errors.New("policy: bundle missing schema and engine has no active schema")
 	}
 
 	list, err := cedar.NewPolicyListFromBytes("bundle.cedar", b.Policies)
@@ -232,17 +235,15 @@ func (e *Engine) Swap(b Bundle) error {
 		ps.Add(id, p)
 	}
 
-	if rs != nil {
-		validator := validate.New(rs, validate.WithStrict())
-		var valErrs []error
-		for id, p := range ps.All() {
-			if err := validator.Policy(string(id), (*expast.Policy)(p.AST())); err != nil {
-				valErrs = append(valErrs, err)
-			}
+	validator := validate.New(rs, validate.WithStrict())
+	var valErrs []error
+	for id, p := range ps.All() {
+		if err := validator.Policy(string(id), (*expast.Policy)(p.AST())); err != nil {
+			valErrs = append(valErrs, err)
 		}
-		if len(valErrs) > 0 {
-			return fmt.Errorf("policy: schema validation failed: %w", errors.Join(valErrs...))
-		}
+	}
+	if len(valErrs) > 0 {
+		return fmt.Errorf("policy: schema validation failed: %w", errors.Join(valErrs...))
 	}
 
 	compiled := &compiledBundle{
@@ -270,14 +271,35 @@ func (e *Engine) Decide(req Request) Decision {
 	cedarReq, entities := buildCedarInput(req)
 	cedarDec, diag := cur.policySet.IsAuthorized(entities, cedarReq)
 
-	reasons := make([]string, 0, len(diag.Reasons))
+	reasons := make([]string, 0, len(diag.Reasons)+len(diag.Errors))
 	for _, r := range diag.Reasons {
 		reasons = append(reasons, string(r.PolicyID))
+	}
+
+	var (
+		diagErrs      []string
+		forbidErrored bool
+	)
+	if len(diag.Errors) > 0 {
+		diagErrs = make([]string, 0, len(diag.Errors))
+		for _, e := range diag.Errors {
+			diagErrs = append(diagErrs, fmt.Sprintf("%s: %s", e.PolicyID, e.Message))
+			p := cur.policySet.Get(e.PolicyID)
+			if p == nil || p.Effect() == cedar.Forbid {
+				forbidErrored = true
+				if !slices.Contains(reasons, string(e.PolicyID)) {
+					reasons = append(reasons, string(e.PolicyID))
+				}
+			}
+		}
 	}
 	slices.Sort(reasons)
 
 	var effect Effect
 	switch {
+	case forbidErrored:
+		// Fail closed if any forbid policy raised a runtime evaluation error.
+		effect = Forbid
 	case cedarDec == cedar.Allow:
 		effect = Permit
 	case len(diag.Reasons) > 0:
@@ -292,6 +314,7 @@ func (e *Engine) Decide(req Request) Decision {
 		Effect:        effect,
 		Reasons:       reasons,
 		PolicyIDs:     slices.Clone(reasons),
+		Errors:        diagErrs,
 		BundleVersion: cur.version,
 	}
 }
@@ -412,6 +435,29 @@ type parsedPath struct {
 	valid     bool
 }
 
+// cleanWindowsSegments strips trailing dots and spaces from each Windows path component
+// (matching Win32 path canonicalization) while preserving "." and ".." traversal semantics.
+func cleanWindowsSegments(p string) string {
+	parts := strings.Split(p, "/")
+	for i, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		ts := strings.TrimRight(seg, " ")
+		if ts == "." || ts == ".." {
+			parts[i] = ts
+			continue
+		}
+		trimmed := strings.TrimRight(seg, ". ")
+		if trimmed == "" {
+			parts[i] = ".."
+			continue
+		}
+		parts[i] = trimmed
+	}
+	return strings.Join(parts, "/")
+}
+
 // cleanCrossPlatformPath normalizes a POSIX or Windows path into a forward-slash canonical form,
 // resolving all "." and ".." segments deterministically regardless of host OS.
 func cleanCrossPlatformPath(raw string) parsedPath {
@@ -429,7 +475,7 @@ func cleanCrossPlatformPath(raw string) parsedPath {
 	// Check for Windows drive letter prefix: e.g. "C:/..." or "C:"
 	if len(slashed) >= 2 && isASCIIAlpha(slashed[0]) && slashed[1] == ':' {
 		drive := strings.ToUpper(slashed[:1]) + ":"
-		rest := slashed[2:]
+		rest := cleanWindowsSegments(slashed[2:])
 		if rest == "" {
 			return parsedPath{
 				cleaned:   drive,
@@ -467,7 +513,7 @@ func cleanCrossPlatformPath(raw string) parsedPath {
 
 	// Check for Windows UNC path: "\\server\share\..." -> "//server/share/..."
 	if strings.HasPrefix(slashed, "//") && hasBackslash {
-		cleaned := "/" + path.Clean(slashed)
+		cleaned := "/" + path.Clean(cleanWindowsSegments(slashed))
 		return parsedPath{
 			cleaned:   cleaned,
 			isWindows: true,
@@ -487,6 +533,9 @@ func cleanCrossPlatformPath(raw string) parsedPath {
 	}
 
 	// Relative path
+	if hasBackslash {
+		slashed = cleanWindowsSegments(slashed)
+	}
 	return parsedPath{
 		cleaned:   path.Clean(slashed),
 		isWindows: hasBackslash,
