@@ -5,7 +5,7 @@
 | Spike | W2 (`docs/spec/03-architecture.md` §14, §12 ADR-006, §5.1 K0) |
 | Gates | E25-S01, E24-S03 (`docs/spec/01-prd.md`), `T017` (`core/cmd/trellis-boot`) |
 | Code & Tests | `core/spikes/w2-selfreplace/spike.go`, `core/spikes/w2-selfreplace/main_windows.go`, `core/spikes/w2-selfreplace/main_stub.go`, `core/spikes/w2-selfreplace/spike_test.go`, `core/spikes/w2-selfreplace/spike_privileged_windows_test.go` |
-| Status | **Result: TODO** (cross-built and unit-tested on Linux; awaiting real Windows 11 host run with Defender on) |
+| Status | **Result: PASS** on Ryzen with Bitdefender + Trend Micro active (Defender passive); Defender-only run still open |
 
 ---
 
@@ -65,10 +65,11 @@ go build -ldflags "-X main.Version=v2.0.0-w2" -o ..\bin\w2-v2.exe ./spikes/w2-se
 
 ## 4. Result
 
-**TODO:** Run on a real Windows 11 host with Microsoft Defender enabled (and verify any Bitdefender/AV interaction if applicable), then record:
-
-- Host OS / Defender signature version
-- Per-step timings (`duration_ms`)
-- Observed `os error 5` (`ERROR_ACCESS_DENIED`) and `os error 32` (`ERROR_SHARING_VIOLATION`) counts and retry counts
-- Whether AV firewall/exclusion rules keyed to `trellisd.exe` survive the rename + copy swap
-- Any tuning needed for `trellis-boot` (`T017`) retry/backoff constants
+- Host: Ryzen (`ngom-ryzen5800x`), Windows, run over ssh as an elevated Administrator. Built on Linux from commit 885347c (`-X main.Version=v1|v2`, bad build `-X main.FailFast=true`), cross-compiled with `CGO_ENABLED=0`.
+- Antivirus active during the run: **Bitdefender Antivirus and Trend Micro Maximum Security** (SecurityCenter2 state 266240 = on). Windows Defender was in passive mode (`AMRunningMode: Not running`) because a third-party AV owns real-time protection, so this run proves the swap under Bitdefender and Trend Micro, **not** under Defender alone.
+- Two runs, both `passed: true`, 16/16 steps, 0 retries, 0 access-denied, 0 sharing violations, cleanup ok:
+  - v1 running -> rename running `trellisd.exe` to `trellisd.lkg` (0-1 ms) -> copy `trellisd.next` to `trellisd.exe` (about 50 ms) -> v2 heartbeats.
+  - bad next swapped in -> 3 failed starts seen (about 210 ms) -> `trellisd.lkg` restored (about 55 ms) -> the restored build heartbeats again.
+  - Whole sequence about 2.8 s.
+- Conclusion: ADR-006 "rename the running file, then copy" works at a fixed path on Windows with Bitdefender and Trend Micro on. T017's Windows swap may use it as designed. Still open: a run on a host where Defender itself is the active AV (no such host yet).
+- AV rules keyed to trellisd.exe surviving the swap: not tested (no per-exe AV rule set on Ryzen).
