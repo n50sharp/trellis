@@ -1,0 +1,13 @@
+{
+  "name": "x2-sqlite",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "spike": "node src/spike.ts",
+    "test": "node --test src/spike.test.ts"
+  },
+  "dependencies": {
+    "sqlite-vec": "0.1.9"
+  }
+}
