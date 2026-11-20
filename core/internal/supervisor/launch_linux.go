@@ -184,6 +184,14 @@ func prepareCgroupCaps(root, principal string, caps Caps) cgroupPlan {
 	}
 
 	isCG2 := isCgroup2FS(cgDir)
+	if !isCG2 {
+		// Never fail open: files written on a non-cgroup2 filesystem enforce nothing.
+		_ = os.Remove(cgDir)
+		return cgroupPlan{fd: -1, applied: AppliedCaps{
+			Enforced: false,
+			Note:     fmt.Sprintf("caps not enforced: %s is not cgroup2fs", root),
+		}}
+	}
 	// Best-effort enable controllers on root if running on real cgroupfs.
 	if isCG2 {
 		if _, err := os.Stat(filepath.Join(root, "cgroup.subtree_control")); err == nil {
@@ -218,17 +226,6 @@ func prepareCgroupCaps(root, principal string, caps Caps) cgroupPlan {
 			errsOut = append(errsOut, fmt.Sprintf("cpu.max: %v", err))
 		} else {
 			applied.CPUPct = caps.CPUPct
-		}
-	}
-
-	if !isCG2 {
-		return cgroupPlan{
-			dir:             cgDir,
-			fd:              -1,
-			isCG2:           false,
-			attachPostStart: true,
-			applied:         applied,
-			errsOut:         errsOut,
 		}
 	}
 

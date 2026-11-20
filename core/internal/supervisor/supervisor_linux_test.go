@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -256,7 +255,10 @@ func TestLinuxCgroupCapsWritableAndUnwritable(t *testing.T) {
 	t.Parallel()
 	usr := currentUsername(t)
 
-	t.Run("writable cgroup root enforces caps", func(t *testing.T) {
+	t.Run("non-cgroup2 root records caps not enforced", func(t *testing.T) {
+		// t.TempDir() is a regular filesystem: writing memory.max there enforces nothing,
+		// so Launch must report Enforced=false with zero applied caps (never fail open).
+		// Real enforcement is proven by the privileged test on cgroup2fs.
 		cgRoot := t.TempDir()
 		l := NewLauncher(WithCgroupRoot(cgRoot))
 		launch, err := l.Launch(context.Background(), Spec{
@@ -265,39 +267,24 @@ func TestLinuxCgroupCapsWritableAndUnwritable(t *testing.T) {
 			OSUser:    usr,
 			Exe:       "/bin/sh",
 			Args:      []string{"-c", "sleep 10"},
-			Caps: Caps{
-				MemBytes: 256 * 1024 * 1024,
-				Procs:    32,
-				CPUPct:   50,
-			},
+			Caps:      Caps{MemBytes: 256 * 1024 * 1024, Procs: 32, CPUPct: 50},
 		})
 		if err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		t.Cleanup(func() { _ = l.Signal(launch.ID, SignalKill) })
-
-		if !launch.Caps.Enforced {
-			t.Fatalf("expected Caps.Enforced=true, got %+v", launch.Caps)
+		if launch.Caps.Enforced {
+			t.Fatalf("expected Caps.Enforced=false on non-cgroup2 root, got %+v", launch.Caps)
 		}
-		if launch.Caps.MemBytes != 256*1024*1024 || launch.Caps.Procs != 32 || launch.Caps.CPUPct != 50 {
-			t.Fatalf("unexpected AppliedCaps: %+v", launch.Caps)
+		if launch.Caps.MemBytes != 0 || launch.Caps.Procs != 0 || launch.Caps.CPUPct != 0 {
+			t.Fatalf("expected zero applied caps, got %+v", launch.Caps)
 		}
-
-		cgDir := filepath.Join(cgRoot, "agent:coder")
-		checkFile := func(name, want string) {
-			t.Helper()
-			b, err := os.ReadFile(filepath.Join(cgDir, name))
-			if err != nil {
-				t.Fatalf("read %s: %v", name, err)
-			}
-			if got := strings.TrimSpace(string(b)); got != want {
-				t.Fatalf("%s = %q, want %q", name, got, want)
-			}
+		if !strings.Contains(launch.Caps.Note, "caps not enforced") || !strings.Contains(launch.Caps.Note, "not cgroup2fs") {
+			t.Fatalf("expected 'caps not enforced ... not cgroup2fs' note, got %q", launch.Caps.Note)
 		}
-		checkFile("memory.max", strconv.FormatInt(256*1024*1024, 10))
-		checkFile("pids.max", "32")
-		checkFile("cpu.max", "50000 100000")
-		checkFile("cgroup.procs", strconv.Itoa(launch.PID))
+		if _, err := os.Stat(filepath.Join(cgRoot, "agent:coder", "memory.max")); err == nil {
+			t.Fatal("memory.max written on a non-cgroup2 root")
+		}
 	})
 
 	t.Run("unwritable cgroup root records caps not enforced", func(t *testing.T) {
