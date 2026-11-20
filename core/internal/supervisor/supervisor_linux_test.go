@@ -637,3 +637,415 @@ func TestKeeperCrashloopAfterMoreThan5CrashesIn2Min(t *testing.T) {
 	}
 	_ = fmt.Sprintf("") // keep fmt available if needed
 }
+
+func TestKeeperStopAndStartAfterCrashloop(t *testing.T) {
+	t.Parallel()
+	w := openTestLedger(t)
+	clk := NewFakeClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	launcher := NewLauncher(WithLedger(w), WithClock(clk))
+
+	crashloopCh := make(chan CrashloopEvent, 1)
+	restartedCh := make(chan RestartEvent, 10)
+	keeper, err := NewKeeper(KeeperConfig{
+		Launcher:          launcher,
+		Ledger:            w,
+		Clock:             clk,
+		HeartbeatInterval: 5 * time.Second,
+		MissedBeatLimit:   3,
+		InitialBackoff:    1 * time.Second,
+		MaxBackoff:        60 * time.Second,
+		CrashWindow:       2 * time.Minute,
+		CrashThreshold:    5,
+		OnRestart: func(ev RestartEvent) {
+			restartedCh <- ev
+		},
+		OnCrashloop: func(ev CrashloopEvent) {
+			crashloopCh <- ev
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewKeeper: %v", err)
+	}
+	t.Cleanup(func() { _ = keeper.StopAll(context.Background()) })
+
+	usr := currentUsername(t)
+	badSpec := Spec{
+		Principal: "aux",
+		Kind:      KindAux,
+		OSUser:    usr,
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "exit 3"},
+	}
+	if _, err := keeper.Start(context.Background(), badSpec); err != nil {
+		t.Fatalf("Keeper.Start: %v", err)
+	}
+
+	for _, d := range []time.Duration{
+		1 * time.Second,
+		2 * time.Second,
+		4 * time.Second,
+		8 * time.Second,
+		16 * time.Second,
+	} {
+		if !clk.WaitForTimerDuration(d, 2*time.Second) {
+			t.Fatalf("timed out waiting for backoff %v", d)
+		}
+		clk.Advance(d)
+		select {
+		case <-restartedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for restart at backoff %v", d)
+		}
+	}
+
+	select {
+	case <-crashloopCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for crashloop")
+	}
+
+	// Stop transitions crashloop -> stopped so a rolled-back spec can be started.
+	if err := keeper.Stop(context.Background(), "aux"); err != nil {
+		t.Fatalf("Keeper.Stop after crashloop: %v", err)
+	}
+	st, ok := keeper.Status("aux")
+	if !ok {
+		t.Fatal("Status(aux) = false after Stop")
+	}
+	if st.State != KeeperStateStopped {
+		t.Fatalf("State after Stop = %q, want %q", st.State, KeeperStateStopped)
+	}
+
+	goodSpec := Spec{
+		Principal: "aux",
+		Kind:      KindAux,
+		OSUser:    usr,
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "sleep 30"},
+	}
+	relaunched, err := keeper.Start(context.Background(), goodSpec)
+	if err != nil {
+		t.Fatalf("Keeper.Start after crashloop+Stop: %v", err)
+	}
+	if _, ok := launcher.Lookup(relaunched.PID); !ok {
+		t.Fatalf("Lookup(%d) = false after relaunch", relaunched.PID)
+	}
+	if err := keeper.Beat(relaunched.ID); err != nil {
+		t.Fatalf("Beat(%s) after relaunch: %v", relaunched.ID, err)
+	}
+}
+
+type hookedLauncher struct {
+	*Launcher
+	mu       sync.Mutex
+	calls    int
+	onLaunch func(call int, ctx context.Context, spec Spec) (*Launch, error)
+}
+
+func (h *hookedLauncher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
+	h.mu.Lock()
+	h.calls++
+	call := h.calls
+	fn := h.onLaunch
+	h.mu.Unlock()
+	if fn != nil {
+		return fn(call, ctx, spec)
+	}
+	return h.Launcher.Launch(ctx, spec)
+}
+
+func TestKeeperStopDuringInFlightRestartDoesNotLeakChild(t *testing.T) {
+	t.Parallel()
+	w := openTestLedger(t)
+	clk := NewFakeClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	realLauncher := NewLauncher(WithLedger(w), WithClock(clk))
+
+	inSecondLaunch := make(chan struct{})
+	releaseSecondLaunch := make(chan struct{})
+	var secondLaunch *Launch
+	var secondMu sync.Mutex
+
+	hl := &hookedLauncher{
+		Launcher: realLauncher,
+		onLaunch: func(call int, ctx context.Context, spec Spec) (*Launch, error) {
+			if call == 2 {
+				close(inSecondLaunch)
+				<-releaseSecondLaunch
+				// Swap in a long-running process on restart so a leak stays alive if not killed.
+				spec.Args = []string{"-c", "sleep 30"}
+				l, err := realLauncher.Launch(ctx, spec)
+				if err == nil {
+					secondMu.Lock()
+					secondLaunch = l
+					secondMu.Unlock()
+				}
+				return l, err
+			}
+			return realLauncher.Launch(ctx, spec)
+		},
+	}
+
+	keeper, err := NewKeeper(KeeperConfig{
+		Launcher:          hl,
+		Ledger:            w,
+		Clock:             clk,
+		HeartbeatInterval: 5 * time.Second,
+		MissedBeatLimit:   3,
+		InitialBackoff:    1 * time.Second,
+		MaxBackoff:        60 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewKeeper: %v", err)
+	}
+	t.Cleanup(func() { _ = keeper.StopAll(context.Background()) })
+
+	if _, err := keeper.Start(context.Background(), Spec{
+		Principal: "aux",
+		Kind:      KindAux,
+		OSUser:    currentUsername(t),
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "exit 1"},
+	}); err != nil {
+		t.Fatalf("Keeper.Start: %v", err)
+	}
+
+	if !clk.WaitForTimerDuration(1*time.Second, 2*time.Second) {
+		t.Fatal("timed out waiting for 1s backoff timer")
+	}
+	clk.Advance(1 * time.Second)
+
+	select {
+	case <-inSecondLaunch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for restart Launch to start")
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- keeper.Stop(context.Background(), "aux")
+	}()
+
+	// Give Stop a moment to close stopCh and enter wait on doneCh before unblocking Launch.
+	time.Sleep(30 * time.Millisecond)
+	close(releaseSecondLaunch)
+
+	select {
+	case err := <-stopDone:
+		if err != nil {
+			t.Fatalf("Keeper.Stop: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Keeper.Stop")
+	}
+
+	secondMu.Lock()
+	leaked := secondLaunch
+	secondMu.Unlock()
+	if leaked == nil {
+		t.Fatal("expected secondLaunch to have been created during in-flight race")
+	}
+
+	// The child spawned during the in-flight restart must be dead and reaped when Stop returns.
+	if _, ok := realLauncher.Lookup(leaked.PID); ok {
+		t.Fatalf("Lookup(%d) = true after Stop returned; child leaked!", leaked.PID)
+	}
+	got, ok := realLauncher.Get(leaked.ID)
+	if !ok || got.State != StateExited {
+		t.Fatalf("secondLaunch state = %+v (ok=%v), want exited", got, ok)
+	}
+}
+
+func TestKeeperConcurrentStartSamePrincipal(t *testing.T) {
+	t.Parallel()
+	w := openTestLedger(t)
+	clk := NewFakeClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	realLauncher := NewLauncher(WithLedger(w), WithClock(clk))
+
+	inFirstLaunch := make(chan struct{})
+	releaseFirstLaunch := make(chan struct{})
+	hl := &hookedLauncher{
+		Launcher: realLauncher,
+		onLaunch: func(call int, ctx context.Context, spec Spec) (*Launch, error) {
+			if call == 1 {
+				close(inFirstLaunch)
+				<-releaseFirstLaunch
+			}
+			return realLauncher.Launch(ctx, spec)
+		},
+	}
+
+	keeper, err := NewKeeper(KeeperConfig{
+		Launcher:          hl,
+		Ledger:            w,
+		Clock:             clk,
+		HeartbeatInterval: 5 * time.Second,
+		MissedBeatLimit:   3,
+	})
+	if err != nil {
+		t.Fatalf("NewKeeper: %v", err)
+	}
+	t.Cleanup(func() { _ = keeper.StopAll(context.Background()) })
+
+	spec := Spec{
+		Principal: "aux",
+		Kind:      KindAux,
+		OSUser:    currentUsername(t),
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "sleep 30"},
+	}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := keeper.Start(context.Background(), spec)
+		firstDone <- err
+	}()
+
+	select {
+	case <-inFirstLaunch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first Start to enter Launch")
+	}
+
+	// Concurrent Start for the same principal must immediately fail with E_CONFLICT.
+	_, err = keeper.Start(context.Background(), spec)
+	assertErrCode(t, err, errs.E_CONFLICT)
+
+	close(releaseFirstLaunch)
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("first Start failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first Start")
+	}
+
+	hl.mu.Lock()
+	calls := hl.calls
+	hl.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("Launcher.Launch calls = %d, want 1", calls)
+	}
+}
+
+func TestKeeperOnCrashloopSynchronousStopAndRelaunch(t *testing.T) {
+	t.Parallel()
+	w := openTestLedger(t)
+	clk := NewFakeClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	launcher := NewLauncher(WithLedger(w), WithClock(clk))
+	usr := currentUsername(t)
+
+	var keeper *Keeper
+	restartedCh := make(chan RestartEvent, 10)
+	rolledBackCh := make(chan *Launch, 1)
+
+	var err error
+	keeper, err = NewKeeper(KeeperConfig{
+		Launcher:          launcher,
+		Ledger:            w,
+		Clock:             clk,
+		HeartbeatInterval: 5 * time.Second,
+		MissedBeatLimit:   3,
+		InitialBackoff:    1 * time.Second,
+		MaxBackoff:        60 * time.Second,
+		CrashWindow:       2 * time.Minute,
+		CrashThreshold:    5,
+		OnRestart: func(ev RestartEvent) {
+			restartedCh <- ev
+		},
+		OnCrashloop: func(ev CrashloopEvent) {
+			// T016 rollback pattern: synchronously Stop and Start the rolled-back slot.
+			if err := keeper.Stop(context.Background(), ev.Principal); err != nil {
+				t.Errorf("Stop inside OnCrashloop: %v", err)
+				return
+			}
+			l, err := keeper.Start(context.Background(), Spec{
+				Principal: ev.Principal,
+				Kind:      KindAux,
+				OSUser:    usr,
+				Exe:       "/bin/sh",
+				Args:      []string{"-c", "sleep 30"},
+			})
+			if err != nil {
+				t.Errorf("Start inside OnCrashloop: %v", err)
+				return
+			}
+			rolledBackCh <- l
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewKeeper: %v", err)
+	}
+	t.Cleanup(func() { _ = keeper.StopAll(context.Background()) })
+
+	if _, err := keeper.Start(context.Background(), Spec{
+		Principal: "aux",
+		Kind:      KindAux,
+		OSUser:    usr,
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "exit 4"},
+	}); err != nil {
+		t.Fatalf("Keeper.Start: %v", err)
+	}
+
+	for _, d := range []time.Duration{
+		1 * time.Second,
+		2 * time.Second,
+		4 * time.Second,
+		8 * time.Second,
+		16 * time.Second,
+	} {
+		if !clk.WaitForTimerDuration(d, 2*time.Second) {
+			t.Fatalf("timed out waiting for backoff %v", d)
+		}
+		clk.Advance(d)
+		select {
+		case <-restartedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for restart at %v", d)
+		}
+	}
+
+	select {
+	case l := <-rolledBackCh:
+		if _, ok := launcher.Lookup(l.PID); !ok {
+			t.Fatalf("Lookup(%d) = false for rolled-back launch", l.PID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for synchronous rollback inside OnCrashloop")
+	}
+}
+
+func TestLinuxCgroup2FSDetectionAndUnprivilegedFallback(t *testing.T) {
+	t.Parallel()
+	if isCgroup2FS(t.TempDir()) {
+		t.Fatal("isCgroup2FS(TempDir) = true, want false")
+	}
+	if !isCgroupPlacementErr(unix.EACCES) || !isCgroupPlacementErr(unix.EPERM) || isCgroupPlacementErr(unix.ENOENT) {
+		t.Fatal("unexpected isCgroupPlacementErr classification")
+	}
+
+	if os.Geteuid() != 0 {
+		if _, err := os.Stat("/sys/fs/cgroup"); err == nil && isCgroup2FS("/sys/fs/cgroup") {
+			l := NewLauncher(WithCgroupRoot("/sys/fs/cgroup/trellis-test-nonexistent-unpriv"))
+			launch, err := l.Launch(context.Background(), Spec{
+				Principal: "aux",
+				Kind:      KindAux,
+				OSUser:    currentUsername(t),
+				Exe:       "/bin/sh",
+				Args:      []string{"-c", "sleep 5"},
+				Caps:      Caps{MemBytes: 64 * 1024 * 1024, Procs: 8, CPUPct: 25},
+			})
+			if err != nil {
+				t.Fatalf("Launch with unwritable cgroup2fs: %v", err)
+			}
+			t.Cleanup(func() { _ = l.Signal(launch.ID, SignalKill) })
+			if launch.Caps.Enforced {
+				t.Fatalf("expected Caps.Enforced=false, got %+v", launch.Caps)
+			}
+			if !strings.Contains(launch.Caps.Note, "caps not enforced") {
+				t.Fatalf("expected 'caps not enforced' note, got %q", launch.Caps.Note)
+			}
+		}
+	}
+}

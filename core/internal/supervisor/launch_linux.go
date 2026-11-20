@@ -49,25 +49,34 @@ func platformLaunch(_ context.Context, spec Spec, cgroupRoot string) (*platformH
 	fixedEnv := make([]string, len(spec.Env))
 	copy(fixedEnv, spec.Env)
 
-	cmd := exec.Command(spec.Exe, spec.Args...)
-	cmd.Dir = spec.Dir
-	cmd.Env = fixedEnv
-	cmd.Stdout = spec.Stdout
-	cmd.Stderr = spec.Stderr
-
 	// Unprivileged self-launch cannot call setgroups(0, nil) (EPERM); root always drops groups.
 	noSetGroups := os.Geteuid() != 0 && uid == uint32(os.Getuid()) && gid == uint32(os.Getgid())
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{
-			Uid:         uid,
-			Gid:         gid,
-			NoSetGroups: noSetGroups,
-		},
-		Setpgid:   true,
-		Pdeathsig: syscall.SIGKILL,
-	}
 
-	if err := cmd.Start(); err != nil {
+	plan := prepareCgroupCaps(cgroupRoot, spec.Principal, spec.Caps)
+	defer plan.closeFD()
+
+	cmd := buildLinuxCmd(spec, fixedEnv, uid, gid, noSetGroups, plan.fd)
+	err = cmd.Start()
+	usedCgroupFD := plan.fd >= 0
+	plan.closeFD()
+	if err != nil && usedCgroupFD && isCgroupPlacementErr(err) {
+		// Atomic clone3(CLONE_INTO_CGROUP) was rejected (e.g. unprivileged/container policy);
+		// launch without CgroupFD and record explicitly that caps are not enforced.
+		fallbackCmd := buildLinuxCmd(spec, fixedEnv, uid, gid, noSetGroups, -1)
+		if err2 := fallbackCmd.Start(); err2 == nil {
+			cmd = fallbackCmd
+			plan.applied = AppliedCaps{
+				Enforced:   false,
+				CgroupPath: plan.dir,
+				Note:       fmt.Sprintf("caps not enforced: clone3 cgroup: %v", err),
+			}
+			plan.errsOut = nil
+			err = nil
+		} else {
+			err = err2
+		}
+	}
+	if err != nil {
 		return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: start %q: %v", spec.Exe, err))
 	}
 
@@ -78,7 +87,7 @@ func platformLaunch(_ context.Context, spec Spec, cgroupRoot string) (*platformH
 	}
 	startTime, _, _ := readProcStat(pid)
 
-	applied := applyCgroupCaps(cgroupRoot, spec.Principal, pid, spec.Caps)
+	applied := finalizeCgroupCaps(&plan, pid)
 
 	return &platformHandle{
 		cmd:       cmd,
@@ -86,6 +95,29 @@ func platformLaunch(_ context.Context, spec Spec, cgroupRoot string) (*platformH
 		pidfd:     pidfd,
 		startTime: startTime,
 	}, pid, applied, nil
+}
+
+func buildLinuxCmd(spec Spec, fixedEnv []string, uid, gid uint32, noSetGroups bool, cgroupFD int) *exec.Cmd {
+	cmd := exec.Command(spec.Exe, spec.Args...)
+	cmd.Dir = spec.Dir
+	cmd.Env = fixedEnv
+	cmd.Stdout = spec.Stdout
+	cmd.Stderr = spec.Stderr
+	sys := &syscall.SysProcAttr{
+		Credential: &syscall.Credential{
+			Uid:         uid,
+			Gid:         gid,
+			NoSetGroups: noSetGroups,
+		},
+		Setpgid:   true,
+		Pdeathsig: syscall.SIGKILL,
+	}
+	if cgroupFD >= 0 {
+		sys.UseCgroupFD = true
+		sys.CgroupFD = cgroupFD
+	}
+	cmd.SysProcAttr = sys
+	return cmd
 }
 
 func sanitizeCgroupComponent(s string) string {
@@ -97,9 +129,44 @@ func sanitizeCgroupComponent(s string) string {
 	return s
 }
 
-func applyCgroupCaps(root, principal string, pid int, caps Caps) AppliedCaps {
+type cgroupPlan struct {
+	dir             string
+	fd              int
+	isCG2           bool
+	attachPostStart bool
+	applied         AppliedCaps
+	errsOut         []string
+}
+
+func (p *cgroupPlan) closeFD() {
+	if p.fd >= 0 {
+		_ = unix.Close(p.fd)
+		p.fd = -1
+	}
+}
+
+func isCgroup2FS(path string) bool {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return false
+	}
+	return st.Type == unix.CGROUP2_SUPER_MAGIC
+}
+
+func isCgroupPlacementErr(err error) bool {
+	return errors.Is(err, unix.EACCES) ||
+		errors.Is(err, unix.EPERM) ||
+		errors.Is(err, unix.EINVAL) ||
+		errors.Is(err, unix.ENOSYS) ||
+		errors.Is(err, unix.ENODEV) ||
+		errors.Is(err, unix.EOPNOTSUPP) ||
+		errors.Is(err, unix.EBADF) ||
+		errors.Is(err, unix.EROFS)
+}
+
+func prepareCgroupCaps(root, principal string, caps Caps) cgroupPlan {
 	if !caps.anyRequested() {
-		return AppliedCaps{Enforced: false, Note: "no caps requested"}
+		return cgroupPlan{fd: -1, applied: AppliedCaps{Enforced: false, Note: "no caps requested"}}
 	}
 	if strings.TrimSpace(root) == "" {
 		root = defaultCgroupRoot
@@ -107,15 +174,21 @@ func applyCgroupCaps(root, principal string, pid int, caps Caps) AppliedCaps {
 
 	cgDir := filepath.Join(root, sanitizeCgroupComponent(principal))
 	if err := os.MkdirAll(cgDir, 0o755); err != nil {
-		return AppliedCaps{
-			Enforced: false,
-			Note:     fmt.Sprintf("caps not enforced: mkdir %s: %v", cgDir, err),
+		return cgroupPlan{
+			fd: -1,
+			applied: AppliedCaps{
+				Enforced: false,
+				Note:     fmt.Sprintf("caps not enforced: mkdir %s: %v", cgDir, err),
+			},
 		}
 	}
 
+	isCG2 := isCgroup2FS(cgDir)
 	// Best-effort enable controllers on root if running on real cgroupfs.
-	if _, err := os.Stat(filepath.Join(root, "cgroup.subtree_control")); err == nil {
-		_ = os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0o644)
+	if isCG2 {
+		if _, err := os.Stat(filepath.Join(root, "cgroup.subtree_control")); err == nil {
+			_ = os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0o644)
+		}
 	}
 
 	var (
@@ -148,23 +221,77 @@ func applyCgroupCaps(root, principal string, pid int, caps Caps) AppliedCaps {
 		}
 	}
 
-	if err := os.WriteFile(filepath.Join(cgDir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644); err != nil {
-		// Process was not attached to the cgroup, so none of the limits apply to it.
-		return AppliedCaps{
-			Enforced:   false,
-			CgroupPath: cgDir,
-			Note:       fmt.Sprintf("caps not enforced: cgroup.procs: %v", err),
+	if !isCG2 {
+		return cgroupPlan{
+			dir:             cgDir,
+			fd:              -1,
+			isCG2:           false,
+			attachPostStart: true,
+			applied:         applied,
+			errsOut:         errsOut,
 		}
 	}
 
-	applied.CgroupPath = cgDir
-	if len(errsOut) > 0 {
-		applied.Enforced = false
-		applied.Note = "caps not enforced: " + strings.Join(errsOut, "; ")
-		return applied
+	// Verify cgroup.procs is writable before spawning into it.
+	procsFile, err := os.OpenFile(filepath.Join(cgDir, "cgroup.procs"), os.O_WRONLY, 0)
+	if err != nil {
+		return cgroupPlan{
+			dir:   cgDir,
+			fd:    -1,
+			isCG2: true,
+			applied: AppliedCaps{
+				Enforced:   false,
+				CgroupPath: cgDir,
+				Note:       fmt.Sprintf("caps not enforced: cgroup.procs: %v", err),
+			},
+		}
 	}
-	applied.Enforced = true
-	return applied
+	_ = procsFile.Close()
+
+	fd, err := unix.Open(cgDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return cgroupPlan{
+			dir:   cgDir,
+			fd:    -1,
+			isCG2: true,
+			applied: AppliedCaps{
+				Enforced:   false,
+				CgroupPath: cgDir,
+				Note:       fmt.Sprintf("caps not enforced: open cgroup: %v", err),
+			},
+		}
+	}
+
+	return cgroupPlan{
+		dir:     cgDir,
+		fd:      fd,
+		isCG2:   true,
+		applied: applied,
+		errsOut: errsOut,
+	}
+}
+
+func finalizeCgroupCaps(plan *cgroupPlan, pid int) AppliedCaps {
+	if plan.applied.Note != "" {
+		return plan.applied
+	}
+	if plan.attachPostStart {
+		if err := os.WriteFile(filepath.Join(plan.dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644); err != nil {
+			return AppliedCaps{
+				Enforced:   false,
+				CgroupPath: plan.dir,
+				Note:       fmt.Sprintf("caps not enforced: cgroup.procs: %v", err),
+			}
+		}
+	}
+	plan.applied.CgroupPath = plan.dir
+	if len(plan.errsOut) > 0 {
+		plan.applied.Enforced = false
+		plan.applied.Note = "caps not enforced: " + strings.Join(plan.errsOut, "; ")
+		return plan.applied
+	}
+	plan.applied.Enforced = true
+	return plan.applied
 }
 
 func platformVerifyIdentity(h *platformHandle) bool {

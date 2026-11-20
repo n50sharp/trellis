@@ -23,6 +23,7 @@ const (
 
 // Keeper lifecycle states.
 const (
+	KeeperStateStarting   = "starting"
 	KeeperStateRunning    = "running"
 	KeeperStateRestarting = "restarting"
 	KeeperStateCrashloop  = "crashloop"
@@ -308,6 +309,7 @@ type keptEntry struct {
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
+	doneOnce sync.Once
 	doneCh   chan struct{}
 }
 
@@ -363,32 +365,59 @@ func (k *Keeper) Start(ctx context.Context, spec Spec) (*Launch, error) {
 			return nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("supervisor: principal %q already supervised (state=%s)", spec.Principal, st))
 		}
 	}
+	entry := &keptEntry{
+		spec:        spec,
+		state:       KeeperStateStarting,
+		nextBackoff: k.cfg.InitialBackoff,
+		stopCh:      make(chan struct{}),
+		doneCh:      make(chan struct{}),
+	}
+	k.byPrincipal[spec.Principal] = entry
 	k.mu.Unlock()
+
+	finishFailedStart := func() {
+		k.mu.Lock()
+		if k.byPrincipal[spec.Principal] == entry {
+			delete(k.byPrincipal, spec.Principal)
+		}
+		k.mu.Unlock()
+		entry.mu.Lock()
+		entry.state = KeeperStateStopped
+		entry.mu.Unlock()
+		entry.doneOnce.Do(func() { close(entry.doneCh) })
+	}
 
 	launch, err := k.cfg.Launcher.Launch(ctx, spec)
 	if err != nil {
+		finishFailedStart()
 		return nil, err
 	}
 	watchCh, err := k.cfg.Launcher.Watch(launch.ID)
 	if err != nil {
 		_ = k.cfg.Launcher.Signal(launch.ID, SignalKill)
+		finishFailedStart()
 		return nil, err
 	}
 
-	now := k.cfg.Clock.Now()
-	entry := &keptEntry{
-		spec:        spec,
-		state:       KeeperStateRunning,
-		current:     cloneLaunch(*launch),
-		startedAt:   now,
-		lastBeat:    now,
-		nextBackoff: k.cfg.InitialBackoff,
-		stopCh:      make(chan struct{}),
-		doneCh:      make(chan struct{}),
+	if isStopped(entry.stopCh) {
+		_ = k.cfg.Launcher.Signal(launch.ID, SignalKill)
+		<-watchCh
+		entry.mu.Lock()
+		entry.state = KeeperStateStopped
+		entry.mu.Unlock()
+		entry.doneOnce.Do(func() { close(entry.doneCh) })
+		return nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("supervisor: principal %q stopped during start", spec.Principal))
 	}
 
+	now := k.cfg.Clock.Now()
+	entry.mu.Lock()
+	entry.current = cloneLaunch(*launch)
+	entry.startedAt = now
+	entry.lastBeat = now
+	entry.state = KeeperStateRunning
+	entry.mu.Unlock()
+
 	k.mu.Lock()
-	k.byPrincipal[spec.Principal] = entry
 	k.byLaunchID[launch.ID] = entry
 	k.mu.Unlock()
 
@@ -428,11 +457,15 @@ func (k *Keeper) Status(principal string) (KeeperStatus, bool) {
 
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
-	cp := cloneLaunch(entry.current)
+	var launchPtr *Launch
+	if entry.current.ID != "" {
+		cp := cloneLaunch(entry.current)
+		launchPtr = &cp
+	}
 	return KeeperStatus{
 		Principal:   principal,
 		State:       entry.state,
-		Launch:      &cp,
+		Launch:      launchPtr,
 		Crashes:     len(entry.crashTimes),
 		LastBackoff: entry.lastBackoff,
 		MissedBeats: entry.missedBeats,
@@ -458,17 +491,31 @@ func (k *Keeper) Stop(ctx context.Context, principalOrID string) error {
 	entry.mu.Lock()
 	launchID := entry.current.ID
 	entry.mu.Unlock()
-	_ = k.cfg.Launcher.Signal(launchID, SignalKill)
+	if launchID != "" {
+		_ = k.cfg.Launcher.Signal(launchID, SignalKill)
+	}
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	select {
 	case <-entry.doneCh:
-		return nil
-	case <-ctx.Done():
-		return errs.New(errs.E_TIMEOUT, ctx.Err().Error())
+	default:
+		select {
+		case <-entry.doneCh:
+		case <-ctx.Done():
+			return errs.New(errs.E_TIMEOUT, ctx.Err().Error())
+		}
 	}
+
+	entry.mu.Lock()
+	entry.state = KeeperStateStopped
+	oldID := entry.current.ID
+	entry.mu.Unlock()
+	if oldID != "" {
+		k.removeLaunchID(oldID)
+	}
+	return nil
 }
 
 // StopAll stops all supervised entries and waits for their supervisor loops to exit.
@@ -490,7 +537,7 @@ func (k *Keeper) StopAll(ctx context.Context) error {
 }
 
 func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
-	defer close(entry.doneCh)
+	defer entry.doneOnce.Do(func() { close(entry.doneCh) })
 
 	for {
 		exitReason, stopped := k.waitExitOrHeartbeatTimeout(entry, watchCh)
@@ -499,7 +546,15 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 			entry.state = KeeperStateStopped
 			oldID := entry.current.ID
 			entry.mu.Unlock()
-			k.removeLaunchID(oldID)
+			if oldID != "" {
+				_ = k.cfg.Launcher.Signal(oldID, SignalKill)
+			}
+			if watchCh != nil {
+				<-watchCh
+			}
+			if oldID != "" {
+				k.removeLaunchID(oldID)
+			}
 			return
 		}
 
@@ -537,6 +592,9 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 				WindowS:   windowS,
 				Reason:    exitReason,
 			})
+			// Close doneCh before invoking OnCrashloop so synchronous Stop/Start inside
+			// the callback (e.g. rollback) does not deadlock waiting for supervise to return.
+			entry.doneOnce.Do(func() { close(entry.doneCh) })
 			if k.cfg.OnCrashloop != nil {
 				k.cfg.OnCrashloop(CrashloopEvent{
 					LaunchID:  prevLaunch.ID,
@@ -564,7 +622,7 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 		entry.mu.Unlock()
 		k.removeLaunchID(prevLaunch.ID)
 
-		if !k.waitBackoff(entry, backoff) {
+		if !k.waitBackoff(entry, backoff) || isStopped(entry.stopCh) {
 			entry.mu.Lock()
 			entry.state = KeeperStateStopped
 			entry.mu.Unlock()
@@ -573,6 +631,12 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 
 		newLaunch, err := k.cfg.Launcher.Launch(context.Background(), entry.spec)
 		if err != nil {
+			if isStopped(entry.stopCh) {
+				entry.mu.Lock()
+				entry.state = KeeperStateStopped
+				entry.mu.Unlock()
+				return
+			}
 			// Treat launch failure as another crash iteration on next loop.
 			watchCh = closedExitChannel(ExitEvent{
 				LaunchID:  prevLaunch.ID,
@@ -586,6 +650,12 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 		nextWatch, err := k.cfg.Launcher.Watch(newLaunch.ID)
 		if err != nil {
 			_ = k.cfg.Launcher.Signal(newLaunch.ID, SignalKill)
+			if isStopped(entry.stopCh) {
+				entry.mu.Lock()
+				entry.state = KeeperStateStopped
+				entry.mu.Unlock()
+				return
+			}
 			watchCh = closedExitChannel(ExitEvent{
 				LaunchID:  newLaunch.ID,
 				Principal: entry.spec.Principal,
@@ -594,6 +664,15 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 				ExitedAt:  k.cfg.Clock.Now().UTC(),
 			})
 			continue
+		}
+
+		if isStopped(entry.stopCh) {
+			_ = k.cfg.Launcher.Signal(newLaunch.ID, SignalKill)
+			<-nextWatch
+			entry.mu.Lock()
+			entry.state = KeeperStateStopped
+			entry.mu.Unlock()
+			return
 		}
 
 		restartNow := k.cfg.Clock.Now()
@@ -636,6 +715,9 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 func (k *Keeper) waitExitOrHeartbeatTimeout(entry *keptEntry, watchCh <-chan ExitEvent) (reason string, stopped bool) {
 	nextDelay := k.cfg.HeartbeatInterval
 	for {
+		if isStopped(entry.stopCh) {
+			return "stopped", true
+		}
 		tm := k.cfg.Clock.NewTimer(nextDelay)
 		select {
 		case <-entry.stopCh:
@@ -694,6 +776,15 @@ func (k *Keeper) removeLaunchID(id string) {
 	k.mu.Lock()
 	delete(k.byLaunchID, id)
 	k.mu.Unlock()
+}
+
+func isStopped(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 func closedExitChannel(ev ExitEvent) <-chan ExitEvent {

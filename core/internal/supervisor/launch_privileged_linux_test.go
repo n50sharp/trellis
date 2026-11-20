@@ -3,6 +3,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -24,12 +25,19 @@ func TestPrivilegedLaunchAsNobodyVerifyProcStatus(t *testing.T) {
 
 	// Use a dedicated trellis-test- cgroup root inside temp dir or cgroupfs and clean up.
 	cgRoot := filepath.Join("/sys/fs/cgroup", "trellis-test-supervisor-"+strconv.Itoa(os.Getpid()))
+	var usedCgroupFS bool
 	if err := os.MkdirAll(cgRoot, 0o755); err != nil {
 		// Fall back to temp dir if cgroupfs is read-only in container.
 		cgRoot = filepath.Join(t.TempDir(), "trellis-test-cg")
 	} else {
+		usedCgroupFS = isCgroup2FS(cgRoot)
 		t.Cleanup(func() {
-			_ = os.RemoveAll(cgRoot)
+			if usedCgroupFS {
+				_ = os.Remove(filepath.Join(cgRoot, "trellis-test-agent:nobody"))
+				_ = os.Remove(cgRoot)
+			} else {
+				_ = os.RemoveAll(cgRoot)
+			}
 		})
 	}
 
@@ -92,5 +100,69 @@ func TestPrivilegedLaunchAsNobodyVerifyProcStatus(t *testing.T) {
 	got, ok := l.Lookup(launch.PID)
 	if !ok || got.OSUser != "nobody" {
 		t.Fatalf("Lookup(%d) = (%+v, %v), want OSUser=nobody", launch.PID, got, ok)
+	}
+}
+
+func TestPrivilegedLaunchAtomicCgroupPlacement(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("privileged test requires root")
+	}
+	if !isCgroup2FS("/sys/fs/cgroup") {
+		t.Skip("/sys/fs/cgroup is not cgroup2fs")
+	}
+
+	cgRoot := filepath.Join("/sys/fs/cgroup", "trellis-test-atomic-"+strconv.Itoa(os.Getpid()))
+	if err := os.MkdirAll(cgRoot, 0o755); err != nil {
+		t.Skipf("cannot create %s on cgroup2fs: %v", cgRoot, err)
+	}
+	principal := "trellis-test-atomic-agent"
+	t.Cleanup(func() {
+		_ = os.Remove(filepath.Join(cgRoot, principal))
+		_ = os.Remove(cgRoot)
+	})
+
+	// Best-effort enable controllers on parent /sys/fs/cgroup if needed.
+	_ = os.WriteFile("/sys/fs/cgroup/cgroup.subtree_control", []byte("+memory +pids +cpu"), 0o644)
+
+	w := openTestLedger(t)
+	l := NewLauncher(WithLedger(w), WithCgroupRoot(cgRoot))
+	var stdout bytes.Buffer
+
+	launch, err := l.Launch(t.Context(), Spec{
+		Principal: principal,
+		Kind:      KindAgent,
+		OSUser:    "nobody",
+		Exe:       "/bin/sh",
+		Args:      []string{"-c", "cat /proc/$$/cgroup; sleep 10"},
+		Env:       []string{"PATH=/bin:/usr/bin"},
+		Caps: Caps{
+			MemBytes: 64 * 1024 * 1024,
+			Procs:    16,
+			CPUPct:   50,
+		},
+		Stdout: &stdout,
+	})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = l.Signal(launch.ID, SignalKill)
+		if ch, err := l.Watch(launch.ID); err == nil {
+			select {
+			case <-ch:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	})
+
+	cgContent, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(launch.PID), "cgroup"))
+	if err != nil {
+		t.Fatalf("read /proc/%d/cgroup: %v", launch.PID, err)
+	}
+	if !strings.Contains(string(cgContent), principal) {
+		t.Fatalf("/proc/%d/cgroup = %q, expected %q (atomic clone3 placement)", launch.PID, string(cgContent), principal)
+	}
+	if launch.Caps.CgroupPath == "" {
+		t.Fatalf("expected non-empty CgroupPath, got %+v", launch.Caps)
 	}
 }
