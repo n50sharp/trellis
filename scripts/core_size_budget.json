@@ -1,4 +1,5 @@
 {
-  "trellisd": 15000,
+  "trellisd": 17000,
+  "trellisd_ceiling": 40000,
   "trellis_boot": 600
 }

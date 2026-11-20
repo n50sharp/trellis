@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Core size ratchet (docs/spec/03-architecture.md section 4.3, E15-S03).
-# Counts first-party non-test, non-generated Go lines for trellisd and trellis-boot,
+# Counts first-party non-test, non-generated Go lines compiled into trellisd and
+# trellis-boot for each target OS (linux, windows),
 # enforces budgets from scripts/core_size_budget.json, and reports linux/amd64 and
 # windows/amd64 binary sizes (warning above 80 MB).
 set -euo pipefail
@@ -14,8 +15,14 @@ if [[ ! -f "${BUDGET_FILE}" ]]; then
 fi
 
 python3 - "${ROOT}" "${BUDGET_FILE}" <<'PY'
+# Owner decision 2026-11-20 (architecture 4.3 rule 4): count first-party files that
+# build for each target OS (all core packages, wired in yet or not), and take the
+# larger OS figure, since a shipped binary holds only one OS's code. Budgets ratchet up only by explicit owner-approved raises and
+# can never pass the ceiling.
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,54 +33,44 @@ core_dir = root / "core"
 budgets = json.loads(budget_path.read_text(encoding="utf-8"))
 trellisd_budget = int(budgets["trellisd"])
 boot_budget = int(budgets["trellis_boot"])
+ceiling = int(budgets.get("trellisd_ceiling", 40000))
 
 generated_re = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
+FMT = '{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}\n{{end}}'
 
-trellisd_lines = 0
-boot_lines = 0
 
-for go_file in sorted(core_dir.rglob("*.go")):
-    rel = go_file.relative_to(core_dir)
-    parts = rel.parts
-    name = go_file.name
+def os_lines(goos: str) -> dict:
+    """First-party non-test, non-generated lines that build for goos, split by binary."""
+    env = dict(os.environ, GOOS=goos, GOARCH="amd64", CGO_ENABLED="0")
+    out = subprocess.run(["go", "list", "-e", "-f", FMT, "./..."], cwd=core_dir, env=env,
+                         capture_output=True, text=True, check=True).stdout
+    totals = {"trellisd": 0, "trellis-boot": 0}
+    for f in sorted(set(x for x in out.splitlines() if x.endswith(".go"))):
+        parts = Path(f).relative_to(core_dir).parts
+        if "spikes" in parts or "testdata" in parts or "vendor" in parts:
+            continue
+        lines = Path(f).read_text(encoding="utf-8").splitlines()
+        if any(generated_re.match(line) for line in lines[:20]):
+            continue
+        boot = parts[:2] in (("cmd", "trellis-boot"), ("internal", "boot"))
+        totals["trellis-boot" if boot else "trellisd"] += len(lines)
+    return totals
 
-    if name.endswith("_test.go"):
-        continue
-    if "spikes" in parts or "testdata" in parts or "vendor" in parts:
-        continue
-
-    raw_lines = go_file.read_text(encoding="utf-8").splitlines()
-    # Standard Go generated-file marker (https://go.dev/s/generatedcode).
-    if any(generated_re.match(line) for line in raw_lines[:20]):
-        continue
-
-    line_count = len(raw_lines)
-    if (len(parts) >= 2 and parts[0] == "cmd" and parts[1] == "trellis-boot") or (
-        len(parts) >= 2 and parts[0] == "internal" and parts[1] == "boot"
-    ):
-        boot_lines += line_count
-    else:
-        trellisd_lines += line_count
-
-print(f"core_size: trellisd={trellisd_lines} lines (budget {trellisd_budget})")
-print(f"core_size: trellis-boot={boot_lines} lines (budget {boot_budget})")
 
 failed = False
-if trellisd_lines > trellisd_budget:
-    print(
-        f"core_size: FAIL: trellisd has {trellisd_lines} first-party Go lines, "
-        f"exceeding budget of {trellisd_budget} by {trellisd_lines - trellisd_budget} lines",
-        file=sys.stderr,
-    )
+if trellisd_budget > ceiling:
+    print(f"core_size: FAIL: trellisd budget {trellisd_budget} is above the ceiling {ceiling}", file=sys.stderr)
     failed = True
-
-if boot_lines > boot_budget:
-    print(
-        f"core_size: FAIL: trellis-boot has {boot_lines} first-party Go lines, "
-        f"exceeding budget of {boot_budget} by {boot_lines - boot_budget} lines",
-        file=sys.stderr,
-    )
-    failed = True
+per_os = {goos: os_lines(goos) for goos in ("linux", "windows")}
+for label, budget in (("trellisd", trellisd_budget), ("trellis-boot", boot_budget)):
+    counts = {goos: per_os[goos][label] for goos in per_os}
+    worst = max(counts.values())
+    extra = f", ceiling {ceiling}" if label == "trellisd" else ""
+    print(f"core_size: {label}={worst} lines (linux {counts['linux']}, windows {counts['windows']}; budget {budget}{extra})")
+    if worst > budget:
+        print(f"core_size: FAIL: {label} has {worst} first-party Go lines in a shipped binary, "
+              f"exceeding budget of {budget} by {worst - budget} lines", file=sys.stderr)
+        failed = True
 
 if failed:
     sys.exit(1)
