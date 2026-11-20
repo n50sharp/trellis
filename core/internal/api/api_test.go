@@ -14,9 +14,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +30,52 @@ import (
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 )
+
+var apiTestPipeSeq atomic.Uint64
+
+func testAPIEndpoint(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf(`\\.\pipe\trellis-test-api-%d-%d`, os.Getpid(), apiTestPipeSeq.Add(1))
+	}
+	dir, err := os.MkdirTemp("/tmp", "tr-api-*")
+	if err != nil {
+		dir, err = os.MkdirTemp("", "tr-api-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "core.sock")
+}
+
+func dialAPIEndpointErr(ep string) (io.ReadWriteCloser, error) {
+	if runtime.GOOS == "windows" {
+		var lastErr error
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			f, err := os.OpenFile(ep, os.O_RDWR, 0)
+			if err == nil {
+				return f, nil
+			}
+			lastErr = err
+			if os.IsNotExist(err) || time.Now().After(deadline) {
+				return nil, lastErr
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	return net.DialTimeout("unix", ep, 2*time.Second)
+}
+
+func dialAPIEndpoint(t *testing.T, ep string) io.ReadWriteCloser {
+	t.Helper()
+	conn, err := dialAPIEndpointErr(ep)
+	if err != nil {
+		t.Fatalf("dial %s: %v", ep, err)
+	}
+	return conn
+}
 
 func testPolicyEngine(t *testing.T) *policy.Engine {
 	t.Helper()
@@ -47,7 +95,7 @@ func startTestServer(t *testing.T, principalFn func(api.Peer) (string, error)) (
 	t.Helper()
 	dir := t.TempDir()
 	ledgerPath := filepath.Join(dir, "ledger.db")
-	sockPath := filepath.Join(dir, "core.sock")
+	sockPath := testAPIEndpoint(t)
 
 	w, err := ledger.Open(ledgerPath, "n-test01")
 	if err != nil {
@@ -105,7 +153,7 @@ type rpcResponse struct {
 	} `json:"error,omitempty"`
 }
 
-func sendRPC(t *testing.T, conn net.Conn, r *bufio.Reader, req map[string]any) rpcResponse {
+func sendRPC(t *testing.T, conn io.ReadWriter, r *bufio.Reader, req map[string]any) rpcResponse {
 	t.Helper()
 	raw, err := json.Marshal(req)
 	if err != nil {
@@ -137,18 +185,17 @@ func TestHelloRoundTripAndPeerCreds(t *testing.T) {
 	})
 	defer cleanup()
 
-	info, err := os.Stat(sockPath)
-	if err != nil {
-		t.Fatalf("os.Stat(%s): %v", sockPath, err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("socket mode = %04o, want 0600", perm)
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(sockPath)
+		if err != nil {
+			t.Fatalf("os.Stat(%s): %v", sockPath, err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("socket mode = %04o, want 0600", perm)
+		}
 	}
 
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	conn := dialAPIEndpoint(t, sockPath)
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
@@ -197,6 +244,9 @@ func TestHelloRoundTripAndPeerCreds(t *testing.T) {
 	}
 	if gotPeer.PID != os.Getpid() {
 		t.Fatalf("peer.PID = %d, want os.Getpid() = %d", gotPeer.PID, os.Getpid())
+	}
+	if runtime.GOOS == "windows" && gotPeer.SID == "" {
+		t.Fatalf("peer.SID is empty on Windows")
 	}
 
 	// Verify health.ping, policy.decide, and policy.status round trips as well.
@@ -274,10 +324,7 @@ func TestLedgerAppendReadHeadVerify(t *testing.T) {
 	sockPath, ledgerPath, _, cleanup := startTestServer(t, nil)
 	defer cleanup()
 
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	conn := dialAPIEndpoint(t, sockPath)
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
@@ -433,10 +480,7 @@ func TestForbiddenMethodForPrincipal(t *testing.T) {
 	defer cleanup()
 
 	// 1. Plugin principal (P): allowed core.hello, forbidden ledger.append, ledger.read, ledger.verify, policy.decide, etc.
-	connP, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	connP := dialAPIEndpoint(t, sockPath)
 	defer connP.Close()
 	rP := bufio.NewReader(connP)
 
@@ -473,10 +517,7 @@ func TestForbiddenMethodForPrincipal(t *testing.T) {
 
 	// 2. Agent principal (G): allowed ledger.append, forbidden ledger.verify.
 	currentPrincipal.Store("agent:coder")
-	connG, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	connG := dialAPIEndpoint(t, sockPath)
 	defer connG.Close()
 	rG := bufio.NewReader(connG)
 
@@ -491,10 +532,7 @@ func TestForbiddenMethodForPrincipal(t *testing.T) {
 
 	// 3. Admin principal (A): allowed ledger.verify, forbidden ledger.append and health.ping.
 	currentPrincipal.Store("admin")
-	connA, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	connA := dialAPIEndpoint(t, sockPath)
 	defer connA.Close()
 	rA := bufio.NewReader(connA)
 
@@ -513,10 +551,7 @@ func TestU2028RoundTrip(t *testing.T) {
 	sockPath, _, _, cleanup := startTestServer(t, nil)
 	defer cleanup()
 
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	conn := dialAPIEndpoint(t, sockPath)
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
@@ -576,10 +611,7 @@ func TestOversizeLine(t *testing.T) {
 	sockPath, _, _, cleanup := startTestServer(t, nil)
 	defer cleanup()
 
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	conn := dialAPIEndpoint(t, sockPath)
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
@@ -627,10 +659,7 @@ func TestDuplicateRequestID(t *testing.T) {
 	sockPath, _, _, cleanup := startTestServer(t, nil)
 	defer cleanup()
 
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	conn := dialAPIEndpoint(t, sockPath)
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
@@ -718,7 +747,7 @@ func Test50ConcurrentClients(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			conn, err := net.Dial("unix", sockPath)
+			conn, err := dialAPIEndpointErr(sockPath)
 			if err != nil {
 				errCh <- fmt.Errorf("client %d dial: %w", i, err)
 				return
@@ -788,10 +817,7 @@ func Test50ConcurrentClients(t *testing.T) {
 	}
 
 	// Verify final head is 50 and hash chain verifies cleanly.
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
-	}
+	conn := dialAPIEndpoint(t, sockPath)
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 

@@ -21,7 +21,7 @@ Wave 2
 Wave 3
 - [x] T015 `fence` Windows: WFP filters keyed to agent SID, loopback exception, from spike W1 (E05-S10)
 - [ ] T019 [P] `core/internal/telemetry` + `stop`: flight recorder ring (10 min), `ctl status/rollback/quarantine/stop` and stop file with aux dead (E15-S06 local, E15-S07, E27-S03)
-- [ ] T021 End-to-end acceptance: the seven scenarios of spec 002 scripted; run on the disposable Linux VM and the Windows host; results attached
+- [x] T021 End-to-end acceptance: the seven scenarios of spec 002 scripted; run on the disposable Linux VM and the Windows host; results attached
 
 ## Carried review findings (fold into wave 2 briefs)
 
@@ -29,3 +29,7 @@ From T012 review cycle 3 (passed with 4 low findings, merged 2f8709f). Add to th
 - `accounts.go:192` Create: if the ledger append fails after the OS user is made, roll back (remove user, home, workspace) so a retry does not hit E_CONFLICT.
 - `accounts_linux.go:174` removeOS: delete home/workspace before `userdel`, or record `agent.removed` even when cleanup partly fails, so the ledger never misses a removal.
 - `accounts_linux.go:276` ensureParentDirRoot0755: only chmod/chown a dir it created; never retouch an existing system dir passed via `--homes-dir` and similar flags.
+
+## Sprint 2 acceptance result (2026-11-20)
+All seven scenarios PASS on both OSes: `e2e-linux.txt` (fresh LXD container, root) and `e2e-windows.txt` (Windows 11, LocalSystem, AV on). No leftover users, filters, services or dirs. Accepted Windows gap (Public folder, architecture 3.4) logged as KNOWN GAP.
+Found by the real runs and fixed at merge: Node refuses to strip TypeScript under `node_modules`, so a signed (symlink-free) aux bundle must ship `@trellis/aux-sdk` as JS; the e2e stages it that way. **Carry to sprint 3:** the real aux bundle packager must do the same strip step.

@@ -1,0 +1,23 @@
+# spec-002 e2e, Linux (fresh ubuntu:24.04 LXD system container, root), 2026-11-20T14:20:56Z, main + T021
+=== RUN   TestE2EChild
+--- PASS: TestE2EChild (0.00s)
+=== RUN   TestE2EAcceptance
+=== RUN   TestE2EAcceptance/S1_AgentCreate
+=== RUN   TestE2EAcceptance/S2_ServeUnderBootAndPeerCreds
+=== RUN   TestE2EAcceptance/S3_TwentyPathDenial
+=== RUN   TestE2EAcceptance/S4_NetworkFence
+=== RUN   TestE2EAcceptance/S5_AuxRestartAndCrashloopRollback
+=== RUN   TestE2EAcceptance/S6_CtlOpsWithAuxStopped
+=== RUN   TestE2EAcceptance/S7_BootRestoresLKGAferThreeFailures
+--- PASS: TestE2EAcceptance (12.09s)
+    --- PASS: TestE2EAcceptance/S1_AgentCreate (0.29s)
+    --- PASS: TestE2EAcceptance/S2_ServeUnderBootAndPeerCreds (0.97s)
+    --- PASS: TestE2EAcceptance/S3_TwentyPathDenial (0.57s)
+    --- PASS: TestE2EAcceptance/S4_NetworkFence (3.10s)
+    --- PASS: TestE2EAcceptance/S5_AuxRestartAndCrashloopRollback (3.32s)
+    --- PASS: TestE2EAcceptance/S6_CtlOpsWithAuxStopped (0.49s)
+    --- PASS: TestE2EAcceptance/S7_BootRestoresLKGAferThreeFailures (3.35s)
+PASS
+E2E_EXIT 0
+LEFTOVER_USERS 
+LEFTOVER_NFT 0
