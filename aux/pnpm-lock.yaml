@@ -8,4 +8,10 @@ importers:
 
   .: {}
 
+  packages/aux-node:
+    dependencies:
+      '@trellis/aux-sdk':
+        specifier: workspace:*
+        version: link:../aux-sdk
+
   packages/aux-sdk: {}

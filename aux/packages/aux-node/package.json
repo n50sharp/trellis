@@ -1,0 +1,15 @@
+{
+  "name": "@trellis/aux-node",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/node.ts",
+  "exports": {
+    ".": "./src/node.ts"
+  },
+  "scripts": {
+    "test": "node --test src/node.test.ts"
+  },
+  "dependencies": {
+    "@trellis/aux-sdk": "workspace:*"
+  }
+}
