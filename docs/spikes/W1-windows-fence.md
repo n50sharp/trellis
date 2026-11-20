@@ -5,7 +5,7 @@
 | Spike | W1 / N S7 (`docs/spec/03-architecture.md` §3.4, §14) |
 | Gates | E05-S03, E05-S10 (`docs/spec/01-prd.md`), T013, T015 (`specs/002-m1-one-node/tasks.md`) |
 | Date | 2026-11-20 |
-| Status | **TODO** (awaiting real Windows 11 host run with Defender on) |
+| Status | **PASS** on Ryzen (Bitdefender + Trend Micro active, Defender passive), 2026-11-20; Defender-only run still open |
 | Code & Tests | `core/spikes/w1-winfence/` |
 | Cross-build check | `cd core && go vet ./spikes/... && GOOS=windows GOARCH=amd64 go vet ./spikes/... && GOOS=windows GOARCH=amd64 go build -o /dev/null ./spikes/w1-winfence` |
 | Run on Windows (Admin) | `w1-winfence.exe` (or `cd core && go test -v -tags privileged ./spikes/w1-winfence`) |
