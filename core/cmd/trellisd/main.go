@@ -11,21 +11,37 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 
+	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/version"
 )
 
-const usageText = `usage: trellisd <command>
+const (
+	defaultCtlLedgerPath = "/var/lib/trellis/core/ledger.db"
+	usageText            = `usage: trellisd <command>
 
 Commands:
   version    print version and exit
-  serve      run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)`
+  serve      run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)
+  ctl        admin control commands (requires euid 0): ctl agent create|list|remove <name>`
+
+	ctlUsageText = `usage: trellisd ctl agent <subcommand> [flags] [args]
+
+Subcommands:
+  create <name>    create agent user, home, and workspace
+  list             list provisioned agent accounts
+  remove <name>    remove agent user and workspace (archives home unless --archive=false)`
+)
+
+var currentEuid = os.Geteuid
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -53,8 +69,181 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 0
 	case "serve":
 		return runServe(ctx, args[1:], stdout, stderr)
+	case "ctl":
+		return runCtl(ctx, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, usageText)
+		return 2
+	}
+}
+
+func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if currentEuid() != 0 {
+		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root (euid 0)\n", errs.EForbidden)
+		return 1
+	}
+	if len(args) == 0 || args[0] != "agent" {
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
+	return runCtlAgent(ctx, args[1:], stdout, stderr)
+}
+
+func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
+	sub := args[0]
+	subArgs := args[1:]
+
+	fs := flag.NewFlagSet("ctl agent "+sub, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	defCfg := accounts.DefaultConfig()
+	var (
+		ledgerPath    string
+		nodeID        string
+		homesDir      string
+		workspacesDir string
+		archiveDir    string
+		archive       bool
+		noArchive     bool
+	)
+	fs.StringVar(&ledgerPath, "ledger", defaultCtlLedgerPath, "path to SQLite ledger.db (empty to skip)")
+	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
+	fs.StringVar(&homesDir, "homes-dir", defCfg.HomesDir, "parent directory for agent homes")
+	fs.StringVar(&workspacesDir, "workspaces-dir", defCfg.WorkspacesDir, "parent directory for agent workspaces")
+	fs.StringVar(&archiveDir, "archive-dir", defCfg.ArchiveDir, "directory for archived agent homes")
+	if sub == "remove" {
+		fs.BoolVar(&archive, "archive", true, "archive agent home before deletion")
+		fs.BoolVar(&noArchive, "no-archive", false, "do not archive agent home")
+	}
+
+	if err := fs.Parse(subArgs); err != nil {
+		return 2
+	}
+
+	openLedger := func() (*ledger.Writer, error) {
+		p := strings.TrimSpace(ledgerPath)
+		if p == "" {
+			return nil, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return nil, err
+		}
+		return ledger.Open(p, nodeID)
+	}
+
+	switch sub {
+	case "create":
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, ctlUsageText)
+			return 2
+		}
+		name := fs.Arg(0)
+		if err := accounts.ValidateName(name); err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		w, err := openLedger()
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: open ledger: %v\n", err)
+			return 1
+		}
+		if w != nil {
+			defer w.Close()
+		}
+		mgr, err := accounts.NewManager(accounts.Config{
+			HomesDir:      homesDir,
+			WorkspacesDir: workspacesDir,
+			ArchiveDir:    archiveDir,
+			Ledger:        w,
+			Principal:     "admin",
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		ag, err := mgr.Create(ctx, name)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "created agent %s (user=%s uid=%d home=%s workspace=%s)\n",
+			ag.Name, ag.OSUser, ag.UID, ag.Home, ag.Workspace)
+		return 0
+
+	case "list":
+		if fs.NArg() != 0 {
+			fmt.Fprintln(stderr, ctlUsageText)
+			return 2
+		}
+		mgr, err := accounts.NewManager(accounts.Config{
+			HomesDir:      homesDir,
+			WorkspacesDir: workspacesDir,
+			ArchiveDir:    archiveDir,
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent list: %v\n", err)
+			return 1
+		}
+		agents, err := mgr.List(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent list: %v\n", err)
+			return 1
+		}
+		for _, ag := range agents {
+			fmt.Fprintf(stdout, "%s\t%s\t%d\t%s\t%s\n", ag.Name, ag.OSUser, ag.UID, ag.Home, ag.Workspace)
+		}
+		return 0
+
+	case "remove":
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, ctlUsageText)
+			return 2
+		}
+		name := fs.Arg(0)
+		if err := accounts.ValidateName(name); err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		if noArchive {
+			archive = false
+		}
+		w, err := openLedger()
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: open ledger: %v\n", err)
+			return 1
+		}
+		if w != nil {
+			defer w.Close()
+		}
+		mgr, err := accounts.NewManager(accounts.Config{
+			HomesDir:      homesDir,
+			WorkspacesDir: workspacesDir,
+			ArchiveDir:    archiveDir,
+			Ledger:        w,
+			Principal:     "admin",
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		archivePath, err := mgr.Remove(ctx, name, archive)
+		if err != nil {
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
+			return 1
+		}
+		if archivePath != "" {
+			fmt.Fprintf(stdout, "removed agent %s (archive=%s)\n", name, archivePath)
+		} else {
+			fmt.Fprintf(stdout, "removed agent %s\n", name)
+		}
+		return 0
+
+	default:
+		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
 	}
 }

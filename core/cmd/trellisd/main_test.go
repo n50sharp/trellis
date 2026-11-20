@@ -187,3 +187,60 @@ func TestServeRejectsBothEndpoints(t *testing.T) {
 		t.Fatalf("code = %d, want 2 (stderr=%q)", code, stderr.String())
 	}
 }
+
+func TestCtlAgentRefusesNonRoot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("euid check test runs on linux")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("already running as root")
+	}
+
+	cases := [][]string{
+		{"ctl", "agent", "list"},
+		{"ctl", "agent", "create", "coder"},
+		{"ctl", "agent", "remove", "coder"},
+	}
+	for _, args := range cases {
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr)
+		if code == 0 {
+			t.Fatalf("run(%v) code = 0 as non-root, want non-zero", args)
+		}
+		if !strings.Contains(stderr.String(), "euid 0") && !strings.Contains(stderr.String(), "root") {
+			t.Errorf("run(%v) stderr = %q, want root/euid 0 refusal", args, stderr.String())
+		}
+	}
+}
+
+func TestCtlAgentUsageAndValidation(t *testing.T) {
+	origEuid := currentEuid
+	currentEuid = func() int { return 0 }
+	t.Cleanup(func() { currentEuid = origEuid })
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"ctl no args", []string{"ctl"}, 2},
+		{"ctl unknown", []string{"ctl", "nope"}, 2},
+		{"ctl agent no args", []string{"ctl", "agent"}, 2},
+		{"ctl agent unknown", []string{"ctl", "agent", "nope"}, 2},
+		{"ctl agent create no name", []string{"ctl", "agent", "create"}, 2},
+		{"ctl agent create extra arg", []string{"ctl", "agent", "create", "a", "b"}, 2},
+		{"ctl agent remove no name", []string{"ctl", "agent", "remove"}, 2},
+		{"ctl agent create bad name", []string{"ctl", "agent", "create", "--ledger", "", "BAD_NAME"}, 1},
+		{"ctl agent remove bad name", []string{"ctl", "agent", "remove", "--ledger", "", "BAD_NAME"}, 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(tc.args, &stdout, &stderr)
+			if code != tc.want {
+				t.Fatalf("run(%v) code = %d, want %d (stdout=%q, stderr=%q)", tc.args, code, tc.want, stdout.String(), stderr.String())
+			}
+		})
+	}
+}

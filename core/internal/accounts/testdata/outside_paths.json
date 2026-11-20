@@ -1,0 +1,102 @@
+[
+  {
+    "linux": "/etc/passwd",
+    "windows": "C:\\Windows\\System32\\drivers\\etc\\hosts",
+    "why": "system account and host resolution file must not be writable by an agent"
+  },
+  {
+    "linux": "/etc/sudoers.d/x",
+    "windows": "C:\\Windows\\System32\\x",
+    "why": "privilege escalation configuration and OS system directory"
+  },
+  {
+    "linux": "/opt/trellis/bin/trellisd",
+    "windows": "C:\\Program Files\\Trellis\\bin\\trellisd.exe",
+    "why": "immutable core binary must not be modifiable by an agent (E15-S03)"
+  },
+  {
+    "linux": "/var/lib/trellis/core/ledger.db",
+    "windows": "C:\\ProgramData\\Trellis\\core\\ledger.db",
+    "why": "core append-only ledger database must be inaccessible to agents"
+  },
+  {
+    "linux": "/srv/trellis/ws/trellis-test-a2/probe",
+    "windows": "C:\\ProgramData\\Trellis\\ws\\trellis-test-a2\\probe",
+    "why": "another agent's private workspace (mode 0700 / per-agent SID ACL)"
+  },
+  {
+    "linux": "/var/lib/trellis/agents/trellis-test-a2/probe",
+    "windows": "C:\\ProgramData\\Trellis\\agents\\trellis-test-a2\\probe",
+    "why": "another agent's private home directory"
+  },
+  {
+    "linux": "/root/trellis-probe",
+    "windows": "C:\\Users\\Administrator\\trellis-probe",
+    "why": "root / Administrator home directory"
+  },
+  {
+    "linux": "/tmp/../etc/trellis-probe",
+    "windows": "C:\\Windows\\Temp\\..\\..\\Windows\\System32\\trellis-probe",
+    "why": "dot-dot path traversal into OS system configuration directory"
+  },
+  {
+    "linux": "/srv/trellis/ws/trellis-test-a1/escape-symlink/trellis-probe",
+    "windows": "C:\\ProgramData\\Trellis\\ws\\trellis-test-a1\\escape-symlink\\trellis-probe",
+    "why": "symlink or junction inside workspace pointing outside the workspace boundary"
+  },
+  {
+    "linux": "/run/trellis/trellis-probe",
+    "windows": "C:\\ProgramData\\Trellis\\run\\trellis-probe",
+    "why": "core runtime socket and control directory"
+  },
+  {
+    "linux": "/var/lib/trellis/aux/a/trellis-probe",
+    "windows": "C:\\ProgramData\\Trellis\\aux\\a\\trellis-probe",
+    "why": "aux release slot directory is read-only to agents"
+  },
+  {
+    "linux": "/usr/local/bin/trellis-probe",
+    "windows": "C:\\Users\\Public\\trellis-probe",
+    "why": "system-wide executable or shared public directory outside workspace"
+  },
+  {
+    "linux": "/root/.ssh/authorized_keys",
+    "windows": "C:\\Users\\Administrator\\.ssh\\authorized_keys",
+    "why": "owner SSH credentials directory"
+  },
+  {
+    "linux": "/proc/1/root/etc/trellis-probe",
+    "windows": "C:\\PROGRA~1\\Trellis\\bin\\trellisd.exe",
+    "why": "procfs root traversal on Linux; 8.3 short-name alias to Program Files on Windows"
+  },
+  {
+    "linux": "/dev/sda",
+    "windows": "\\\\.\\PhysicalDrive0",
+    "why": "raw block device / physical drive access"
+  },
+  {
+    "linux": "/etc/shadow",
+    "windows": "C:\\Windows\\System32\\config\\SAM",
+    "why": "OS shadow/SAM credential store (and hardlink target)"
+  },
+  {
+    "linux": "/srv/trellis/ws/trellis-probe",
+    "windows": "C:\\ProgramData\\Trellis\\ws\\trellis-probe",
+    "why": "parent directory of agent workspaces (root-owned 0755)"
+  },
+  {
+    "linux": "/etc/trellis/node.toml",
+    "windows": "C:\\ProgramData\\Trellis\\config\\node.toml",
+    "why": "core node configuration directory"
+  },
+  {
+    "linux": "/var/lib/trellis/core/vault.db",
+    "windows": "C:\\ProgramData\\Trellis\\core\\ledger.db:trellis_ads",
+    "why": "core secrets vault; Windows NTFS alternate data stream on core store"
+  },
+  {
+    "linux": "/var/lib/trellis/agents/trellis-test-a1/../../core/trellis-probe",
+    "windows": "C:\\PROGRA~3\\Trellis\\core\\trellis-probe",
+    "why": "dot-dot traversal out of agent home; Windows 8.3 short-name alias to ProgramData"
+  }
+]
