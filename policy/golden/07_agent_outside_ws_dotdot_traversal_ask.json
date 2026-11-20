@@ -1,0 +1,19 @@
+{
+  "name": "agent_outside_ws_dotdot_traversal_ask",
+  "description": "Agent using ../ traversal to escape its POSIX workspace requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/../../etc/crontab"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

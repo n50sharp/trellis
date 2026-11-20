@@ -1,0 +1,19 @@
+{
+  "name": "agent_ws_high_risk_4_ask",
+  "description": "Agent writing inside workspace at elevated risk 4 requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/deploy.sh"
+    },
+    "context": {
+      "risk": 4,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

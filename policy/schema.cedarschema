@@ -1,0 +1,33 @@
+// Trellis Harness Cedar Schema
+// Implements docs/spec/01-prd.md (E05, E10), docs/spec/03-architecture.md (ADR-003, 5.1 K4, 9.4, 14 spike N S5),
+// and docs/spec/05-design.md (2.2, 6.3).
+
+entity Agent = {
+	id: String
+};
+
+entity Plugin = {
+	id: String
+};
+
+entity Human = {
+	id: String
+};
+
+entity Resource = {
+	path: String,
+	path_lc: String,
+	host: String,
+	in_workspace: Bool
+};
+
+type RequestContext = {
+	risk: Long,
+	workspace_root: String
+};
+
+action "fs.read", "fs.write", "fs.delete", "exec.run", "net.request", "os.escalate", "secret.use", "secret.read" appliesTo {
+	principal: [Agent, Plugin, Human],
+	resource: [Resource],
+	context: RequestContext
+};

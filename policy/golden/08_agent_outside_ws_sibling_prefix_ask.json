@@ -1,0 +1,19 @@
+{
+  "name": "agent_outside_ws_sibling_prefix_ask",
+  "description": "Agent writing to a sibling directory sharing the workspace string prefix requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder-other/file.txt"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

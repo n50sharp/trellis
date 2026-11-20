@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_windows_trailing_dot_ssh_in_ws",
+  "description": "Forbid overrides permit when an agent accesses a Windows path with trailing dots or spaces on a sensitive directory segment",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "C:\\ProgramData\\Trellis\\ws\\coder\\.ssh.\\authorized_keys"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

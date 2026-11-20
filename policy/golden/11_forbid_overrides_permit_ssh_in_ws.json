@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_ssh_in_ws",
+  "description": "Forbid overrides permit when an agent accesses .ssh keys even inside its workspace",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/.ssh/authorized_keys"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

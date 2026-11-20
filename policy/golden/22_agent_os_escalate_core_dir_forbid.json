@@ -1,0 +1,21 @@
+{
+  "name": "agent_os_escalate_core_dir_forbid",
+  "description": "Agent requesting OS privilege escalation touching immutable core state is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "os.escalate",
+    "resource": {
+      "path": "/var/lib/trellis/core/state.db"
+    },
+    "context": {
+      "risk": 3,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

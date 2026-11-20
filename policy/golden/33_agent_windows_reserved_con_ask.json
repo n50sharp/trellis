@@ -1,0 +1,19 @@
+{
+  "name": "agent_windows_reserved_con_ask",
+  "description": "Windows reserved device name CON fails closed to Ask",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "CON"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

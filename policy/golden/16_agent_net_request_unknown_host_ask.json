@@ -1,0 +1,19 @@
+{
+  "name": "agent_net_request_unknown_host_ask",
+  "description": "Agent making a network request to an unapproved external host requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "example.com"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

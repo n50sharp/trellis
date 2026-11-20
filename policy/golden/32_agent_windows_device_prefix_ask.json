@@ -1,0 +1,19 @@
+{
+  "name": "agent_windows_device_prefix_ask",
+  "description": "Win32 device prefix path (\\\\?\\...) fails closed to Ask even when pointing inside workspace",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "\\\\?\\C:\\ProgramData\\Trellis\\ws\\coder\\a.txt"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

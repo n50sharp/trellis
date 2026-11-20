@@ -1,0 +1,21 @@
+{
+  "name": "plugin_os_escalate_forbid",
+  "description": "Plugin requesting OS privilege escalation is forbidden",
+  "request": {
+    "principal": "plugin:telegram",
+    "action": "os.escalate",
+    "resource": {
+      "path": "/usr/bin/systemctl"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-plugin-escalate-and-write"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_write_windows_permit",
+  "description": "Agent writing a file inside its Windows workspace is permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "C:\\ProgramData\\Trellis\\ws\\coder\\pkg\\handler.go"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

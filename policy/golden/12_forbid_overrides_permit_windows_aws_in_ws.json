@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_windows_aws_in_ws",
+  "description": "Forbid overrides permit when an agent reads .aws credentials inside a Windows workspace",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "C:\\ProgramData\\Trellis\\ws\\coder\\.aws\\credentials"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

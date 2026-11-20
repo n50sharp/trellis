@@ -1,0 +1,19 @@
+{
+  "name": "agent_os_escalate_ask",
+  "description": "Agent requesting OS privilege escalation outside workspace requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "os.escalate",
+    "resource": {
+      "path": "/usr/bin/apt-get"
+    },
+    "context": {
+      "risk": 3,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

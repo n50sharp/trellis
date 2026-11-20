@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_read_posix_permit",
+  "description": "Agent reading a file inside its POSIX workspace at risk 1 is permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/README.md"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

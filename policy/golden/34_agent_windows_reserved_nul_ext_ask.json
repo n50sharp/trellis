@@ -1,0 +1,19 @@
+{
+  "name": "agent_windows_reserved_nul_ext_ask",
+  "description": "Windows reserved device name with extension (nul.txt) fails closed to Ask",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "nul.txt"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}
