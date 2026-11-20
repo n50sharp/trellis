@@ -249,6 +249,9 @@ func TestCtlAgentUsageAndValidation(t *testing.T) {
 }
 
 func TestEnsureLedgerDirPreservesTraversableParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes; Windows access is set by ACLs (T014)")
+	}
 	tmp := t.TempDir()
 	ledgerPath := filepath.Join(tmp, "trellis", "core", "ledger.db")
 
