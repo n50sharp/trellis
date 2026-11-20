@@ -1,20 +1,23 @@
-//go:build !linux
+//go:build !linux && !windows
 
-// Non-Linux stub for package fence; Windows WFP fencing is implemented in T015
-// (docs/spec/03-architecture.md section 3.4).
+// Unsupported-OS stub for package fence (Linux uses nftables; Windows uses WFP).
 package fence
 
 import "trellis.dev/core/internal/errs"
 
 func applyOS(_ []UserRange, _ int) error {
-	return errs.New(errs.EUnavailable, "fence: nftables fence is only available on Linux")
+	return errs.New(errs.EUnavailable, "fence: network fence is only available on Linux and Windows")
 }
 
 func checkOS(_ []UserRange, _ int, _ bool) (Status, error) {
-	err := errs.New(errs.EUnavailable, "fence: nftables fence is only available on Linux")
+	err := errs.New(errs.EUnavailable, "fence: network fence is only available on Linux and Windows")
 	return Status{TablePresent: false, Reason: err.Error()}, err
 }
 
 func removeOS() error {
-	return errs.New(errs.EUnavailable, "fence: nftables fence is only available on Linux")
+	return errs.New(errs.EUnavailable, "fence: network fence is only available on Linux and Windows")
+}
+
+func lookupUserSIDOS(_ string) (string, error) {
+	return "", errs.New(errs.EUnavailable, "fence: Windows SID lookup is only available on Windows")
 }

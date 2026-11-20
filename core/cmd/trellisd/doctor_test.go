@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"trellis.dev/core/internal/accounts"
@@ -19,6 +20,7 @@ func TestDoctorCommand(t *testing.T) {
 	t.Run("sandbox ok and no agents", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		deps := doctorDeps{
+			goos: "linux",
 			probeSandbox: func(sandbox.Mode) sandbox.Mechanism {
 				return sandbox.Mechanism{Name: sandbox.ModeBwrap, Reason: "bwrap usable"}
 			},
@@ -48,6 +50,7 @@ func TestDoctorCommand(t *testing.T) {
 	t.Run("no sandbox mechanism exits 1", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		deps := doctorDeps{
+			goos: "linux",
 			probeSandbox: func(sandbox.Mode) sandbox.Mechanism {
 				return sandbox.Mechanism{Name: sandbox.ModeNone, Reason: "no bwrap and no landlock"}
 			},
@@ -74,6 +77,7 @@ func TestDoctorCommand(t *testing.T) {
 	t.Run("agents exist and fence missing exits 1", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		deps := doctorDeps{
+			goos: "linux",
 			probeSandbox: func(sandbox.Mode) sandbox.Mechanism {
 				return sandbox.Mechanism{Name: sandbox.ModeLandlock, Reason: "landlock ABI v4 active; bwrap blocked"}
 			},
@@ -100,6 +104,7 @@ func TestDoctorCommand(t *testing.T) {
 	t.Run("agents exist and fence present exits 0", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		deps := doctorDeps{
+			goos: "linux",
 			probeSandbox: func(sandbox.Mode) sandbox.Mechanism {
 				return sandbox.Mechanism{Name: sandbox.ModeBwrap, Reason: "bwrap ok"}
 			},
@@ -126,6 +131,7 @@ func TestDoctorCommand(t *testing.T) {
 	t.Run("fence check error with agents exits 1", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		deps := doctorDeps{
+			goos: "linux",
 			probeSandbox: func(sandbox.Mode) sandbox.Mechanism {
 				return sandbox.Mechanism{Name: sandbox.ModeBwrap, Reason: "bwrap ok"}
 			},
@@ -139,6 +145,85 @@ func TestDoctorCommand(t *testing.T) {
 		code := runDoctorWithDeps(context.Background(), nil, &stdout, &stderr, deps)
 		if code != 1 {
 			t.Fatalf("code = %d, want 1", code)
+		}
+	})
+
+	t.Run("windows sandbox reports honest state and checks WFP with looked-up SIDs", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		deps := doctorDeps{
+			goos: "windows",
+			listAgents: func(context.Context) ([]accounts.Agent, error) {
+				return []accounts.Agent{
+					{Name: "writer", OSUser: "trellis-a-writer"},
+					{Name: "coder", OSUser: "trellis-a-coder"},
+				}, nil
+			},
+			lookupSID: func(osUser string) (string, error) {
+				switch osUser {
+				case "trellis-a-coder":
+					return "S-1-5-21-1-2-3-1001", nil
+				case "trellis-a-writer":
+					return "S-1-5-21-1-2-3-1002", nil
+				default:
+					return "", errors.New("not found")
+				}
+			},
+			checkFence: func(users []fence.UserRange, base int, hasUsers bool) (fence.Status, error) {
+				if !hasUsers || len(users) != 2 {
+					t.Fatalf("checkFence users=%+v hasUsers=%v", users, hasUsers)
+				}
+				if users[0].Name != "coder" || users[0].SID != "S-1-5-21-1-2-3-1001" || users[0].Slot != 0 {
+					t.Fatalf("users[0] = %+v, want coder slot 0", users[0])
+				}
+				if users[1].Name != "writer" || users[1].SID != "S-1-5-21-1-2-3-1002" || users[1].Slot != 1 {
+					t.Fatalf("users[1] = %+v, want writer slot 1", users[1])
+				}
+				return fence.Status{TablePresent: true, Drift: false}, nil
+			},
+		}
+		code := runDoctorWithDeps(context.Background(), nil, &stdout, &stderr, deps)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stderr=%q)", code, stderr.String())
+		}
+		var rep DoctorReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal(%q): %v", stdout.String(), err)
+		}
+		if !strings.Contains(strings.ToLower(rep.Sandbox.Reason), "wfp") ||
+			!strings.Contains(strings.ToLower(rep.Sandbox.Reason), "job") ||
+			!strings.Contains(strings.ToLower(rep.Sandbox.Reason), "acl") {
+			t.Fatalf("windows sandbox reason %q should mention ACL, Job Object, and WFP", rep.Sandbox.Reason)
+		}
+		if !rep.Fence.TablePresent || rep.Fence.Drift {
+			t.Fatalf("unexpected fence report: %+v", rep.Fence)
+		}
+	})
+
+	t.Run("windows SID lookup failure exits 1 and never skips user", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		deps := doctorDeps{
+			goos: "windows",
+			listAgents: func(context.Context) ([]accounts.Agent, error) {
+				return []accounts.Agent{{Name: "coder", OSUser: "trellis-a-coder"}}, nil
+			},
+			lookupSID: func(string) (string, error) {
+				return "", errors.New("LookupSID failed")
+			},
+			checkFence: func([]fence.UserRange, int, bool) (fence.Status, error) {
+				t.Fatal("checkFence should not be called when SID lookup fails")
+				return fence.Status{}, nil
+			},
+		}
+		code := runDoctorWithDeps(context.Background(), nil, &stdout, &stderr, deps)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		var rep DoctorReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal(%q): %v", stdout.String(), err)
+		}
+		if !strings.Contains(rep.Fence.Reason, "LookupSID failed") {
+			t.Fatalf("expected LookupSID failure in Fence.Reason, got %q", rep.Fence.Reason)
 		}
 	})
 }

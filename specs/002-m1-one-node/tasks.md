@@ -19,7 +19,7 @@ Wave 2
 - [x] T018 [P] `aux/packages/aux-node`: minimal node service run as `trellis-svc`, heartbeat over aux-sdk, health method, stderr to core
 
 Wave 3
-- [ ] T015 `fence` Windows: WFP filters keyed to agent SID, loopback exception, from spike W1 (E05-S10)
+- [x] T015 `fence` Windows: WFP filters keyed to agent SID, loopback exception, from spike W1 (E05-S10)
 - [ ] T019 [P] `core/internal/telemetry` + `stop`: flight recorder ring (10 min), `ctl status/rollback/quarantine/stop` and stop file with aux dead (E15-S06 local, E15-S07, E27-S03)
 - [ ] T021 End-to-end acceptance: the seven scenarios of spec 002 scripted; run on the disposable Linux VM and the Windows host; results attached
 

@@ -1,5 +1,5 @@
 // Package fence enforces per-agent outbound network isolation as specified in
-// docs/spec/01-prd.md (E05-S05), docs/spec/03-architecture.md (section 3.3),
+// docs/spec/01-prd.md (E05-S05, E05-S10), docs/spec/03-architecture.md (sections 3.3, 3.4),
 // and docs/spec/05-design.md (section 8).
 package fence
 
@@ -16,17 +16,18 @@ const (
 	TableName   = "trellis"
 	ChainName   = "output"
 
-	// DefaultLoopbackPortBase is the base port for agent loopback ranges (architecture 3.3).
+	// DefaultLoopbackPortBase is the base port for agent loopback ranges (architecture 3.3, 3.4).
 	DefaultLoopbackPortBase = 20000
 
 	// PortRangeSize is the number of loopback ports allocated to each agent slot.
 	PortRangeSize = 100
 )
 
-// UserRange identifies an agent UID and its assigned loopback port slot.
+// UserRange identifies an agent UID (Linux) or SID (Windows) and its assigned loopback port slot.
 type UserRange struct {
 	Name string `json:"name,omitempty"`
 	UID  uint32 `json:"uid"`
+	SID  string `json:"sid,omitempty"`
 	Slot int    `json:"slot"`
 }
 
@@ -107,9 +108,15 @@ func CheckUsers(users []UserRange, base int) (Status, error) {
 	return checkOS(users, base, true)
 }
 
-// Remove deletes table `inet trellis` if present.
+// Remove deletes the OS network fence if present.
 func Remove() error {
 	return removeOS()
+}
+
+// LookupUserSID resolves a local OS account name to its canonical Windows SID string.
+// Returns E_UNAVAILABLE on non-Windows platforms.
+func LookupUserSID(osUser string) (string, error) {
+	return lookupUserSIDOS(osUser)
 }
 
 type uidRuleSummary struct {

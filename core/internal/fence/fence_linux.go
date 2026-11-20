@@ -98,3 +98,7 @@ func isNFTNotFound(stderr string) bool {
 	return strings.Contains(lower, "no such file or directory") ||
 		strings.Contains(lower, "does not exist")
 }
+
+func lookupUserSIDOS(_ string) (string, error) {
+	return "", errs.New(errs.EUnavailable, "fence: Windows SID lookup is only available on Windows")
+}

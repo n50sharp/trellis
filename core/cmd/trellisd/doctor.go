@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 
 	"trellis.dev/core/internal/accounts"
@@ -27,9 +28,11 @@ type doctorSandbox struct {
 }
 
 type doctorDeps struct {
+	goos         string
 	probeSandbox func(sandbox.Mode) sandbox.Mechanism
 	checkFence   func(users []fence.UserRange, base int, hasUsers bool) (fence.Status, error)
 	listAgents   func(context.Context) ([]accounts.Agent, error)
+	lookupSID    func(string) (string, error)
 }
 
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -66,8 +69,20 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 		return 1
 	}
 
+	if deps.goos == "" {
+		deps.goos = runtime.GOOS
+	}
 	if deps.probeSandbox == nil {
-		deps.probeSandbox = sandbox.ProbeMode
+		if deps.goos == "windows" {
+			deps.probeSandbox = func(sandbox.Mode) sandbox.Mechanism {
+				return sandbox.Mechanism{
+					Name:   sandbox.Mode("windows-acl-job-wfp"),
+					Reason: "no bwrap/Landlock on Windows; protection = account ACL + Job Object + WFP",
+				}
+			}
+		} else {
+			deps.probeSandbox = sandbox.ProbeMode
+		}
 	}
 	if deps.checkFence == nil {
 		deps.checkFence = func(users []fence.UserRange, base int, hasUsers bool) (fence.Status, error) {
@@ -90,28 +105,67 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 			return mgr.List(ctx)
 		}
 	}
+	if deps.lookupSID == nil {
+		deps.lookupSID = fence.LookupUserSID
+	}
 
 	mech := deps.probeSandbox(cfg.Linux.Mode)
 
 	agents, agentsErr := deps.listAgents(ctx)
-	sort.Slice(agents, func(i, j int) bool {
-		return agents[i].UID < agents[j].UID
-	})
-	users := make([]fence.UserRange, 0, len(agents))
-	for slot, ag := range agents {
-		if ag.UID < 0 {
-			continue
-		}
-		users = append(users, fence.UserRange{
-			Name: ag.Name,
-			UID:  uint32(ag.UID),
-			Slot: slot,
+	var (
+		users        []fence.UserRange
+		sidLookupErr error
+	)
+	if deps.goos == "windows" {
+		sort.Slice(agents, func(i, j int) bool {
+			return agents[i].Name < agents[j].Name
 		})
+		users = make([]fence.UserRange, 0, len(agents))
+		for slot, ag := range agents {
+			osUser := ag.OSUser
+			if osUser == "" {
+				osUser = accounts.OSUserName(ag.Name)
+			}
+			sid, sidErr := deps.lookupSID(osUser)
+			if sidErr != nil {
+				sidLookupErr = fmt.Errorf("lookup SID for %s: %w", osUser, sidErr)
+				break
+			}
+			users = append(users, fence.UserRange{
+				Name: ag.Name,
+				SID:  sid,
+				Slot: slot,
+			})
+		}
+	} else {
+		sort.Slice(agents, func(i, j int) bool {
+			return agents[i].UID < agents[j].UID
+		})
+		users = make([]fence.UserRange, 0, len(agents))
+		for slot, ag := range agents {
+			if ag.UID < 0 {
+				continue
+			}
+			users = append(users, fence.UserRange{
+				Name: ag.Name,
+				UID:  uint32(ag.UID),
+				Slot: slot,
+			})
+		}
 	}
 
-	fenceStatus, fenceErr := deps.checkFence(users, cfg.Linux.LoopbackPortBase, len(users) > 0)
-	if fenceErr != nil && fenceStatus.Reason == "" {
-		fenceStatus.Reason = fenceErr.Error()
+	var (
+		fenceStatus fence.Status
+		fenceErr    error
+	)
+	if sidLookupErr != nil {
+		fenceErr = sidLookupErr
+		fenceStatus = fence.Status{Reason: sidLookupErr.Error()}
+	} else {
+		fenceStatus, fenceErr = deps.checkFence(users, cfg.Linux.LoopbackPortBase, len(users) > 0)
+		if fenceErr != nil && fenceStatus.Reason == "" {
+			fenceStatus.Reason = fenceErr.Error()
+		}
 	}
 
 	rep := DoctorReport{
@@ -135,7 +189,7 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	if mech.Name == "" || mech.Name == sandbox.ModeNone {
 		return 1
 	}
-	if len(agents) > 0 && (fenceErr != nil || !fenceStatus.TablePresent) {
+	if len(agents) > 0 && (fenceErr != nil || !fenceStatus.TablePresent || fenceStatus.Drift) {
 		return 1
 	}
 	return 0
