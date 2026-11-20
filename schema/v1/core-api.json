@@ -1,0 +1,654 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trellis.dev/schema/v1/core-api.json",
+  "title": "Trellis v1 Core API",
+  "description": "Core API (core.v1) method table generated from core/internal/api (docs/spec/05-design.md section 2.2).",
+  "schema_version": 1,
+  "api_version": "core.v1",
+  "methods": {
+    "blob.get": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "P"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "blob.put": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "P"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "core.hello": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G",
+        "P",
+        "A"
+      ],
+      "params_type": "HelloParams",
+      "result_type": "HelloResult",
+      "params": {
+        "api": "[]string",
+        "client_version": "string"
+      },
+      "result": {
+        "api_versions": "[]string",
+        "core_version": "string",
+        "node_id": "string",
+        "principal": "string",
+        "role": "string"
+      }
+    },
+    "escalate": {
+      "implemented": false,
+      "permissions": [
+        "G"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "escalation.status": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "fleet.request": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "fleet.send": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "fleet.status": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "fleet.subscribe": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "gate.report": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "gate.run": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "health.ping": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PingParams",
+      "result_type": "PingResult",
+      "params": {
+        "loop_seq": "int64",
+        "status": "string"
+      },
+      "result": {
+        "ok": "bool"
+      }
+    },
+    "identity.verify_assertion": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "ledger.append": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "LedgerAppendParams",
+      "result_type": "[]ledger.Receipt",
+      "params": {
+        "events": "[]AppendEventInput"
+      },
+      "result": {}
+    },
+    "ledger.head": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "LedgerHeadResult",
+      "params": {},
+      "result": {
+        "hash": "string",
+        "seq": "int64"
+      }
+    },
+    "ledger.query": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "ledger.read": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "LedgerReadParams",
+      "result_type": "LedgerReadResult",
+      "params": {
+        "filter": "LedgerReadFilter",
+        "from_seq": "int64",
+        "limit": "int"
+      },
+      "result": {
+        "events": "[]EventRecord"
+      }
+    },
+    "ledger.redact": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "ledger.subscribe": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "ledger.verify": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "LedgerVerifyParams",
+      "result_type": "LedgerVerifyResult",
+      "params": {
+        "from_seq": "int64"
+      },
+      "result": {
+        "first_bad_seq": "*int64",
+        "ok": "bool"
+      }
+    },
+    "live.publish": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "live.reply": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "live.subscribe": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "net.request": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "P"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "policy.decide": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "policy.Request",
+      "result_type": "PolicyDecideResult",
+      "params": {
+        "action": "string",
+        "context": "policy.Context",
+        "principal": "string",
+        "resource": "policy.Resource"
+      },
+      "result": {
+        "bundle_version": "string",
+        "decision": "policy.Effect",
+        "policy_ids": "[]string",
+        "reasons": "[]string"
+      }
+    },
+    "policy.status": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "PolicyStatusResult",
+      "params": {},
+      "result": {
+        "bundle_hash": "string",
+        "bundle_version": "string",
+        "overrides": "int",
+        "source": "string"
+      }
+    },
+    "proc.launch": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "proc.list": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "proc.signal": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "profile.create": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "profile.delete": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "release.activate": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "release.quarantine": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "release.rollback": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "release.stage": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "release.status": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "secret.list": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "secret.put": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "secret.revoke": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "secret.rotate": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "sign.verify": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "stop.clear": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "stop.set": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "stop.status": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "G",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "telemetry.flight_recorder": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    }
+  },
+  "types": {
+    "AppendEventInput": {
+      "agent_id": "string",
+      "blob_ref": "string",
+      "imported": "int",
+      "key_id": "string",
+      "kind": "string",
+      "node_id": "string",
+      "payload": "encoding/json/jsontext.Value",
+      "payload_ct": "[]byte",
+      "payload_hash": "string",
+      "sensitivity": "string",
+      "session_id": "string",
+      "turn_id": "string"
+    },
+    "EventRecord": {
+      "agent_id": "string",
+      "blob_ref": "string",
+      "event_id": "string",
+      "hash": "string",
+      "imported": "int",
+      "key_id": "string",
+      "kind": "string",
+      "node_id": "string",
+      "payload": "encoding/json/jsontext.Value",
+      "payload_ct": "[]byte",
+      "payload_hash": "string",
+      "prev_hash": "string",
+      "principal": "string",
+      "sensitivity": "string",
+      "seq": "int64",
+      "session_id": "string",
+      "ts": "string",
+      "turn_id": "string"
+    },
+    "HelloParams": {
+      "api": "[]string",
+      "client_version": "string"
+    },
+    "HelloResult": {
+      "api_versions": "[]string",
+      "core_version": "string",
+      "node_id": "string",
+      "principal": "string",
+      "role": "string"
+    },
+    "LedgerAppendParams": {
+      "events": "[]AppendEventInput"
+    },
+    "LedgerHeadResult": {
+      "hash": "string",
+      "seq": "int64"
+    },
+    "LedgerReadFilter": {
+      "agent_id": "string",
+      "kinds": "[]string",
+      "session_id": "string"
+    },
+    "LedgerReadParams": {
+      "filter": "LedgerReadFilter",
+      "from_seq": "int64",
+      "limit": "int"
+    },
+    "LedgerReadResult": {
+      "events": "[]EventRecord"
+    },
+    "LedgerVerifyParams": {
+      "from_seq": "int64"
+    },
+    "LedgerVerifyResult": {
+      "first_bad_seq": "*int64",
+      "ok": "bool"
+    },
+    "PingParams": {
+      "loop_seq": "int64",
+      "status": "string"
+    },
+    "PingResult": {
+      "ok": "bool"
+    },
+    "PolicyDecideResult": {
+      "bundle_version": "string",
+      "decision": "policy.Effect",
+      "policy_ids": "[]string",
+      "reasons": "[]string"
+    },
+    "PolicyStatusResult": {
+      "bundle_hash": "string",
+      "bundle_version": "string",
+      "overrides": "int",
+      "source": "string"
+    },
+    "ledger.Receipt": {
+      "event_id": "string",
+      "hash": "string",
+      "prev_hash": "string",
+      "seq": "int64",
+      "ts": "string"
+    },
+    "policy.Context": {
+      "risk": "int",
+      "workspace_root": "string"
+    },
+    "policy.Request": {
+      "action": "string",
+      "context": "policy.Context",
+      "principal": "string",
+      "resource": "policy.Resource"
+    },
+    "policy.Resource": {
+      "attrs": "map[string]string",
+      "host": "string",
+      "id": "string",
+      "path": "string",
+      "type": "string"
+    }
+  }
+}

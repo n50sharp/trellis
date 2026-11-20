@@ -56,6 +56,10 @@ if [[ "${boot_out}" != "${want_boot}" ]]; then
 fi
 echo "${boot_out}"
 
+CORE_SIZE_USE_EXISTING_BIN=1 bash "${ROOT}/scripts/core_size.sh"
+python3 "${ROOT}/scripts/api_compat.py"
+python3 -m unittest discover -s "${ROOT}/scripts" -p "test_*.py"
+
 (
   cd "${ROOT}/aux"
   pnpm install --frozen-lockfile
