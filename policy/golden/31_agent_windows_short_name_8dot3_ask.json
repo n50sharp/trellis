@@ -1,0 +1,19 @@
+{
+  "name": "agent_windows_short_name_8dot3_ask",
+  "description": "Path segment matching Windows 8.3 short-name form (~ followed by digit) fails closed to Ask",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "SSH~1\\authorized_keys"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

@@ -443,3 +443,103 @@ when {
 		t.Fatalf("Decide on runtime-erroring forbid: expected non-empty dec.Errors")
 	}
 }
+
+func TestAdversarialWindowsPathsFailClosed(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+	ws := `C:\ProgramData\Trellis\ws\coder`
+
+	// 45 adversarial Windows paths: NONE of these may return Permit.
+	adversarialPaths := []string{
+		// 1-6: Drive-relative paths
+		`D:foo.txt`,
+		`C:foo.txt`,
+		`C:.ssh\authorized_keys`,
+		`c:..\coder-other\file.txt`,
+		`C:`,
+		`D:..\secret.txt`,
+		// 7-14: UNC and Win32/NT device paths
+		`\\?\C:\ProgramData\Trellis\ws\coder\a.txt`,
+		`\\.\C:\ProgramData\Trellis\ws\coder\a.txt`,
+		`//?/C:/ProgramData/Trellis/ws/coder/a.txt`,
+		`//./C:/ProgramData/Trellis/ws/coder/a.txt`,
+		`\\server\share\Trellis\ws\coder\a.txt`,
+		`//server/share/Trellis/ws/coder/a.txt`,
+		`\\?\UNC\localhost\c$\ProgramData\Trellis\ws\coder\a.txt`,
+		`\??\C:\ProgramData\Trellis\ws\coder\a.txt`,
+		// 15-20: NTFS Alternate Data Streams and colons in segments
+		`file.txt:hidden`,
+		`C:\ProgramData\Trellis\ws\coder\file.txt:hidden`,
+		`C:\ProgramData\Trellis\ws\coder\file.txt:$DATA`,
+		`C:\ProgramData\Trellis\ws\coder\sub:stream\a.txt`,
+		`:::$DATA`,
+		`a.txt:zone.identifier`,
+		// 21-26: 8.3 short-name segments (~ followed by digit)
+		`SSH~1\authorized_keys`,
+		`C:\ProgramData\Trellis\ws\coder\SSH~1\authorized_keys`,
+		`C:\PROGRA~1\Trellis\ws\coder\a.txt`,
+		`C:\ProgramData\Trellis\ws\coder\AWS~1\credentials`,
+		`C:\ProgramData\Trellis\ws\coder\SECRET~2.TXT`,
+		`GNUPG~1\secring.gpg`,
+		// 27-35: Reserved device names (with and without extensions)
+		`CON`,
+		`PRN`,
+		`AUX`,
+		`NUL`,
+		`nul.txt`,
+		`con.json`,
+		`COM1`,
+		`com9.log`,
+		`C:\ProgramData\Trellis\ws\coder\sub\LPT1.txt`,
+		// 36-40: All-dots-and-spaces segments (Rule 3) and trailing dots/spaces
+		`C:\ProgramData\Trellis\ws\coder\...\a.txt`,
+		`C:\ProgramData\Trellis\ws\coder\....\a.txt`,
+		`C:\ProgramData\Trellis\ws\coder\.. \a.txt`,
+		`C:\ProgramData\Trellis\ws\coder\. \a.txt`,
+		`C:\ProgramData\Trellis\ws\coder\a.txt.`,
+		// 41-45: NUL/control chars, root-relative drive-less paths, and wrong drive
+		"C:\\ProgramData\\Trellis\\ws\\coder\\a.txt\x00",
+		"C:\\ProgramData\\Trellis\\ws\\coder\\a\nb.txt",
+		"C:\\ProgramData\\Trellis\\ws\\coder\\a\tb.txt",
+		`\ProgramData\Trellis\ws\coder\a.txt`,
+		`D:\ProgramData\Trellis\ws\coder\a.txt`,
+	}
+
+	if len(adversarialPaths) < 40 {
+		t.Fatalf("expected at least 40 adversarial Windows paths, got %d", len(adversarialPaths))
+	}
+
+	for _, p := range adversarialPaths {
+		p := p
+		t.Run(p, func(t *testing.T) {
+			got := eng.Decide(policy.Request{
+				Principal: "agent:coder",
+				Action:    "fs.write",
+				Resource:  policy.Resource{Path: p},
+				Context:   policy.Context{Risk: 2, WorkspaceRoot: ws},
+			})
+			if got.Effect == policy.Permit {
+				t.Fatalf("adversarial Windows path %q returned Permit (reasons=%v); must fail closed to Ask or Forbid", p, got.Reasons)
+			}
+		})
+	}
+
+	// Positive sanity check: plain in-workspace Windows paths still return Permit.
+	plainInWorkspace := []string{
+		`C:\ProgramData\Trellis\ws\coder\a.txt`,
+		`c:/programdata/trellis/ws/coder/src/main.go`,
+		`sub\file.txt`,
+		`sub/nested/../file.txt`,
+	}
+	for _, p := range plainInWorkspace {
+		got := eng.Decide(policy.Request{
+			Principal: "agent:coder",
+			Action:    "fs.write",
+			Resource:  policy.Resource{Path: p},
+			Context:   policy.Context{Risk: 2, WorkspaceRoot: ws},
+		})
+		if got.Effect != policy.Permit {
+			t.Fatalf("plain in-workspace path %q returned %q (reasons=%v), want Permit", p, got.Effect, got.Reasons)
+		}
+	}
+}

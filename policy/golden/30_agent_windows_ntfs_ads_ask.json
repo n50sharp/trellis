@@ -1,0 +1,19 @@
+{
+  "name": "agent_windows_ntfs_ads_ask",
+  "description": "Path segment containing a colon after the drive position (NTFS alternate data stream) fails closed to Ask",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "file.txt:hidden"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "agent_windows_drive_relative_other_drive_ask",
+  "description": "Windows drive-relative path on another drive is outside workspace and requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "D:foo.txt"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

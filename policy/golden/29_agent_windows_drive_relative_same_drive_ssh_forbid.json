@@ -1,0 +1,21 @@
+{
+  "name": "agent_windows_drive_relative_same_drive_ssh_forbid",
+  "description": "Windows drive-relative path referencing .ssh on the workspace drive is forbidden and never permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "C:.ssh\\authorized_keys"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

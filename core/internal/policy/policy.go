@@ -277,8 +277,9 @@ func (e *Engine) Decide(req Request) Decision {
 	}
 
 	var (
-		diagErrs      []string
-		forbidErrored bool
+		diagErrs         []string
+		forbidErrored    bool
+		rawForbidMatched bool
 	)
 	if len(diag.Errors) > 0 {
 		diagErrs = make([]string, 0, len(diag.Errors))
@@ -293,12 +294,41 @@ func (e *Engine) Decide(req Request) Decision {
 			}
 		}
 	}
+
+	// Also evaluate sensitive-path forbids against the raw request path lowercased with backslashes turned to slashes,
+	// so a forbid fires if either the normalized path or the raw lowercased slashed path matches.
+	if rawCedarReq, rawEntities, ok := buildRawPathCedarInput(req); ok {
+		_, rawDiag := cur.policySet.IsAuthorized(rawEntities, rawCedarReq)
+		for _, r := range rawDiag.Reasons {
+			p := cur.policySet.Get(r.PolicyID)
+			if p != nil && p.Effect() == cedar.Forbid {
+				rawForbidMatched = true
+				if !slices.Contains(reasons, string(r.PolicyID)) {
+					reasons = append(reasons, string(r.PolicyID))
+				}
+			}
+		}
+		for _, e := range rawDiag.Errors {
+			msg := fmt.Sprintf("%s: %s", e.PolicyID, e.Message)
+			if !slices.Contains(diagErrs, msg) {
+				diagErrs = append(diagErrs, msg)
+			}
+			p := cur.policySet.Get(e.PolicyID)
+			if p == nil || p.Effect() == cedar.Forbid {
+				forbidErrored = true
+				if !slices.Contains(reasons, string(e.PolicyID)) {
+					reasons = append(reasons, string(e.PolicyID))
+				}
+			}
+		}
+	}
+
 	slices.Sort(reasons)
 
 	var effect Effect
 	switch {
-	case forbidErrored:
-		// Fail closed if any forbid policy raised a runtime evaluation error.
+	case forbidErrored || rawForbidMatched:
+		// Fail closed if any forbid policy matched the raw path or raised a runtime evaluation error.
 		effect = Forbid
 	case cedarDec == cedar.Allow:
 		effect = Permit
@@ -317,6 +347,39 @@ func (e *Engine) Decide(req Request) Decision {
 		Errors:        diagErrs,
 		BundleVersion: cur.version,
 	}
+}
+
+func extractRawPath(req Request) string {
+	rawPath := req.Resource.Path
+	if rawPath == "" && req.Resource.Attrs != nil {
+		rawPath = req.Resource.Attrs["path"]
+	}
+	return rawPath
+}
+
+func buildRawPathCedarInput(req Request) (cedar.Request, cedar.EntityMap, bool) {
+	rawPath := extractRawPath(req)
+	if rawPath == "" {
+		return cedar.Request{}, nil, false
+	}
+	rawSlashedLower := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"))
+	if rawSlashedLower == "" {
+		return cedar.Request{}, nil, false
+	}
+	cedarReq, entities := buildCedarInput(req)
+	resEntity, ok := entities[cedarReq.Resource]
+	if !ok {
+		return cedar.Request{}, nil, false
+	}
+	resMap := resEntity.Attributes.Map()
+	if curPath, ok := resMap["path"]; ok && curPath == cedar.String(rawSlashedLower) {
+		return cedar.Request{}, nil, false
+	}
+	resMap["path"] = cedar.String(rawSlashedLower)
+	resMap["in_workspace"] = cedar.Boolean(false)
+	resEntity.Attributes = cedar.NewRecord(resMap)
+	entities[cedarReq.Resource] = resEntity
+	return cedarReq, entities, true
 }
 
 func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
@@ -428,119 +491,216 @@ func mapPrincipalEntityType(kind string) cedar.EntityType {
 	}
 }
 
-type parsedPath struct {
-	cleaned   string
-	isWindows bool
-	isAbs     bool
-	valid     bool
+type pathKind int
+
+const (
+	pathInvalid pathKind = iota
+	pathPosixAbs
+	pathWindowsAbs
+	pathRelative
+	pathDisallowed
+)
+
+type classifiedPath struct {
+	kind         pathKind
+	drive        string // lowercase drive letter ("c") for pathWindowsAbs
+	cleaned      string // normalized lowercase path (or relative body for pathRelative)
+	normBody     string // normalized segment body without leading root
+	hasBackslash bool
+	plainValid   bool // true only if every segment and prefix satisfies fail-closed workspace rules
+	valid        bool // true if non-empty
 }
 
-// cleanWindowsSegments strips trailing dots and spaces from each Windows path component
-// (matching Win32 path canonicalization) while preserving "." and ".." traversal semantics.
-func cleanWindowsSegments(p string) string {
-	parts := strings.Split(p, "/")
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return true
+		}
+	}
+	return false
+}
+
+func isShortNameSegment(seg string) bool {
+	for i := 0; i+1 < len(seg); i++ {
+		if seg[i] == '~' && seg[i+1] >= '0' && seg[i+1] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func isReservedDeviceSegment(seg string) bool {
+	s := strings.TrimRight(seg, ". ")
+	if idx := strings.IndexByte(s, '.'); idx >= 0 {
+		s = s[:idx]
+	}
+	s = strings.ToLower(strings.TrimRight(s, ". "))
+	switch s {
+	case "con", "prn", "aux", "nul", "conin$", "conout$", "clock$":
+		return true
+	case "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+		"com\u00b9", "com\u00b2", "com\u00b3":
+		return true
+	case "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+		"lpt\u00b9", "lpt\u00b2", "lpt\u00b3":
+		return true
+	default:
+		return false
+	}
+}
+
+// normalizeAndValidateSegments validates each segment against the fail-closed rules
+// and strips trailing dots/spaces from normal segments for normalized sensitive-path matching.
+// It never invents ".." for all-dots/spaces segments; any segment consisting only of dots and spaces
+// other than exact "." and ".." is marked invalid (plainValid=false).
+func normalizeAndValidateSegments(body string) (normBody string, plainValid bool) {
+	if body == "" {
+		return "", true
+	}
+	parts := strings.Split(body, "/")
+	plainValid = true
 	for i, seg := range parts {
-		if seg == "" || seg == "." || seg == ".." {
+		if seg == "" {
+			// Empty segment (consecutive or trailing slashes) is not a plain segment.
+			plainValid = false
 			continue
 		}
-		ts := strings.TrimRight(seg, " ")
-		if ts == "." || ts == ".." {
-			parts[i] = ts
+		if seg == "." || seg == ".." {
 			continue
 		}
+		// Rule 3: any segment that is only dots and spaces (other than "." and "..") is invalid.
+		if strings.Trim(seg, ". ") == "" {
+			plainValid = false
+			continue
+		}
+		// Rule 1: reject ':' after drive position (ADS / drive-relative), 8.3 short names,
+		// reserved device names, and Win32 wildcard/device characters.
+		if strings.ContainsRune(seg, ':') ||
+			isShortNameSegment(seg) ||
+			isReservedDeviceSegment(seg) ||
+			strings.ContainsAny(seg, "*?<>\"|") {
+			plainValid = false
+		}
+		// Strip trailing dots and spaces for normalized forbid matching,
+		// and mark non-canonical trailing dot/space or leading space as fail-closed for in_workspace.
 		trimmed := strings.TrimRight(seg, ". ")
-		if trimmed == "" {
-			parts[i] = ".."
-			continue
+		if trimmed != seg || strings.HasPrefix(seg, " ") {
+			plainValid = false
 		}
-		parts[i] = trimmed
+		if trimmed != "" {
+			// Re-check 8.3 short name and reserved device on the trimmed form as well.
+			if isShortNameSegment(trimmed) || isReservedDeviceSegment(trimmed) {
+				plainValid = false
+			}
+			parts[i] = trimmed
+		}
 	}
-	return strings.Join(parts, "/")
+	return strings.Join(parts, "/"), plainValid
 }
 
-// cleanCrossPlatformPath normalizes a POSIX or Windows path into a forward-slash canonical form,
-// resolving all "." and ".." segments deterministically regardless of host OS.
-func cleanCrossPlatformPath(raw string) parsedPath {
-	if raw == "" || strings.ContainsRune(raw, '\x00') {
-		return parsedPath{}
+func classifyPath(raw string) classifiedPath {
+	if raw == "" {
+		return classifiedPath{}
 	}
+	hasCtrl := hasControlChars(raw)
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return parsedPath{}
+		return classifiedPath{}
 	}
-
+	hasOuterSpace := raw != s
 	hasBackslash := strings.ContainsRune(s, '\\')
 	slashed := strings.ReplaceAll(s, "\\", "/")
 
-	// Check for Windows drive letter prefix: e.g. "C:/..." or "C:"
+	// Reject UNC and Win32/NT device prefixes: "\\server\share", "\\?\", "\\.\", "//?/", "\??\"
+	if strings.HasPrefix(slashed, "//") || strings.HasPrefix(slashed, "/??/") {
+		normBody, _ := normalizeAndValidateSegments(strings.TrimLeft(slashed, "/"))
+		cleaned := "/" + path.Clean("/"+normBody)
+		return classifiedPath{
+			kind:         pathDisallowed,
+			cleaned:      strings.ToLower(cleaned),
+			normBody:     normBody,
+			hasBackslash: hasBackslash,
+			plainValid:   false,
+			valid:        true,
+		}
+	}
+
+	// Check for Windows drive letter prefix: "<Drive>:..."
 	if len(slashed) >= 2 && isASCIIAlpha(slashed[0]) && slashed[1] == ':' {
-		drive := strings.ToUpper(slashed[:1]) + ":"
-		rest := cleanWindowsSegments(slashed[2:])
-		if rest == "" {
-			return parsedPath{
-				cleaned:   drive,
-				isWindows: true,
-				isAbs:     false,
-				valid:     true,
+		drive := strings.ToLower(slashed[:1])
+		rest := slashed[2:]
+		// Must be rooted "<Drive>:/..." (and not "<Drive>://...") to be a plain Windows absolute path.
+		if strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "//") {
+			normBody, segsValid := normalizeAndValidateSegments(rest[1:])
+			cleanedRest := path.Clean("/" + normBody)
+			cleaned := drive + ":" + cleanedRest
+			return classifiedPath{
+				kind:         pathWindowsAbs,
+				drive:        drive,
+				cleaned:      strings.ToLower(cleaned),
+				normBody:     normBody,
+				hasBackslash: hasBackslash,
+				plainValid:   !hasCtrl && !hasOuterSpace && segsValid,
+				valid:        true,
 			}
 		}
-		isAbs := strings.HasPrefix(rest, "/")
-		if isAbs {
-			cleanedRest := path.Clean(rest)
-			if cleanedRest == "/" {
-				return parsedPath{
-					cleaned:   drive + "/",
-					isWindows: true,
-					isAbs:     true,
-					valid:     true,
-				}
-			}
-			return parsedPath{
-				cleaned:   drive + cleanedRest,
-				isWindows: true,
-				isAbs:     true,
-				valid:     true,
-			}
-		}
-		// Drive-relative path like "C:foo/bar"
-		return parsedPath{
-			cleaned:   drive + path.Clean(rest),
-			isWindows: true,
-			isAbs:     false,
-			valid:     true,
+		// Drive-relative path ("D:foo", "C:.ssh\x", "C:") -> fail closed (in_workspace=false),
+		// but normalize as "<drive>:/<cleaned>" so sensitive-path forbids still match.
+		normBody, _ := normalizeAndValidateSegments(strings.TrimLeft(rest, "/"))
+		cleanedRest := path.Clean("/" + normBody)
+		cleaned := drive + ":" + cleanedRest
+		return classifiedPath{
+			kind:         pathDisallowed,
+			drive:        drive,
+			cleaned:      strings.ToLower(cleaned),
+			normBody:     normBody,
+			hasBackslash: hasBackslash,
+			plainValid:   false,
+			valid:        true,
 		}
 	}
 
-	// Check for Windows UNC path: "\\server\share\..." -> "//server/share/..."
-	if strings.HasPrefix(slashed, "//") && hasBackslash {
-		cleaned := "/" + path.Clean(cleanWindowsSegments(slashed))
-		return parsedPath{
-			cleaned:   cleaned,
-			isWindows: true,
-			isAbs:     true,
-			valid:     true,
-		}
-	}
-
-	// POSIX absolute path
+	// Path starting with "/" (or "\" converted to "/"):
 	if strings.HasPrefix(slashed, "/") {
-		return parsedPath{
-			cleaned:   path.Clean(slashed),
-			isWindows: false,
-			isAbs:     true,
-			valid:     true,
+		normBody, segsValid := normalizeAndValidateSegments(slashed[1:])
+		cleaned := path.Clean("/" + normBody)
+		// A plain POSIX absolute path has no backslashes. A leading "\" without a drive letter
+		// is a Windows drive-relative root path and is disallowed for in_workspace.
+		if hasBackslash {
+			return classifiedPath{
+				kind:         pathDisallowed,
+				cleaned:      strings.ToLower(cleaned),
+				normBody:     normBody,
+				hasBackslash: true,
+				plainValid:   false,
+				valid:        true,
+			}
+		}
+		return classifiedPath{
+			kind:         pathPosixAbs,
+			cleaned:      strings.ToLower(cleaned),
+			normBody:     normBody,
+			hasBackslash: false,
+			plainValid:   !hasCtrl && !hasOuterSpace && segsValid,
+			valid:        true,
 		}
 	}
 
-	// Relative path
-	if hasBackslash {
-		slashed = cleanWindowsSegments(slashed)
-	}
-	return parsedPath{
-		cleaned:   path.Clean(slashed),
-		isWindows: hasBackslash,
-		isAbs:     false,
-		valid:     true,
+	// Plain relative path (no leading slash/backslash, no drive letter).
+	normBody, segsValid := normalizeAndValidateSegments(slashed)
+	cleaned := path.Clean(normBody)
+	return classifiedPath{
+		kind:         pathRelative,
+		cleaned:      strings.ToLower(cleaned),
+		normBody:     normBody,
+		hasBackslash: hasBackslash,
+		plainValid:   !hasCtrl && !hasOuterSpace && segsValid,
+		valid:        true,
 	}
 }
 
@@ -549,50 +709,69 @@ func isASCIIAlpha(b byte) bool {
 }
 
 // evaluateWorkspacePath returns the normalized resource path, the normalized workspace root,
-// and whether the resource path resides within the workspace root after resolving ".." and Windows separators.
+// and whether the resource path resides within the workspace root under fail-closed rules.
 func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normWS string, inWorkspace bool) {
-	ws := cleanCrossPlatformPath(rawWorkspace)
+	ws := classifyPath(rawWorkspace)
 	if ws.valid {
-		normWS = strings.ToLower(ws.cleaned)
+		normWS = ws.cleaned
 	}
 
-	target := cleanCrossPlatformPath(rawPath)
+	target := classifyPath(rawPath)
 	if !target.valid {
 		return "", normWS, false
 	}
 
-	// If target is a relative path and workspace root is a valid absolute path,
-	// resolve the relative path against the workspace root using the raw slashed form
-	// so any leading ".." segments can escape the workspace root rather than being clamped.
-	if !target.isAbs && ws.valid && ws.isAbs {
-		rawSlashed := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
-		joined := cleanCrossPlatformPath(ws.cleaned + "/" + rawSlashed)
-		if joined.valid {
-			target = joined
+	// A workspace root is valid ONLY if it is a plain POSIX "/..." or plain Windows "<Drive>:/..." root,
+	// and never a bare filesystem root ("/" or "<drive>:/").
+	wsValid := ws.plainValid &&
+		(ws.kind == pathPosixAbs || ws.kind == pathWindowsAbs) &&
+		ws.cleaned != "/" &&
+		!(len(ws.cleaned) == 3 && ws.cleaned[1] == ':' && ws.cleaned[2] == '/')
+
+	if target.kind == pathRelative {
+		if ws.valid && (ws.kind == pathPosixAbs || ws.kind == pathWindowsAbs) {
+			if ws.kind == pathWindowsAbs {
+				joinedRest := path.Clean(ws.cleaned[2:] + "/" + target.normBody)
+				normPath = strings.ToLower(ws.drive + ":" + joinedRest)
+			} else {
+				normPath = strings.ToLower(path.Clean(ws.cleaned + "/" + target.normBody))
+			}
+		} else {
+			normPath = target.cleaned
 		}
-	}
 
-	normPath = strings.ToLower(target.cleaned)
-
-	if !ws.valid || !ws.isAbs || !target.isAbs {
+		if !wsValid || !target.plainValid {
+			return normPath, normWS, false
+		}
+		// Backslashes in a relative path are not valid separators for a POSIX workspace root.
+		if ws.kind == pathPosixAbs && target.hasBackslash {
+			return normPath, normWS, false
+		}
+		if normPath == normWS || strings.HasPrefix(normPath, normWS+"/") {
+			return normPath, normWS, true
+		}
 		return normPath, normWS, false
 	}
-	if ws.isWindows != target.isWindows {
-		return normPath, normWS, false
-	}
-	// Never treat bare filesystem root ("/" or "C:/") as a valid workspace boundary.
-	if ws.cleaned == "/" || (len(ws.cleaned) == 3 && ws.cleaned[1] == ':' && ws.cleaned[2] == '/') {
+
+	normPath = target.cleaned
+	if !wsValid || !target.plainValid {
 		return normPath, normWS, false
 	}
 
-	wsCmp := ws.cleaned
-	targetCmp := target.cleaned
-	if ws.isWindows {
-		wsCmp = strings.ToLower(wsCmp)
-		targetCmp = strings.ToLower(targetCmp)
+	switch ws.kind {
+	case pathPosixAbs:
+		if target.kind != pathPosixAbs {
+			return normPath, normWS, false
+		}
+	case pathWindowsAbs:
+		if target.kind != pathWindowsAbs || target.drive != ws.drive {
+			return normPath, normWS, false
+		}
+	default:
+		return normPath, normWS, false
 	}
 
-	if targetCmp == wsCmp || strings.HasPrefix(targetCmp, wsCmp+"/") {
+	if normPath == normWS || strings.HasPrefix(normPath, normWS+"/") {
 		return normPath, normWS, true
 	}
 	return normPath, normWS, false
