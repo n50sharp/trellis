@@ -1,9 +1,10 @@
 //go:build privileged && linux
 
 // Privileged Linux tests for package accounts (E05-S01, E05-S02).
-// Creates real OS users prefixed with "trellis-test-", runs an unprivileged child
-// as trellis-a-trellis-test-a1 against all 20 paths in testdata/outside_paths.json,
-// verifies permission errors and workspace writability, and cleans up every object.
+// Creates real OS users prefixed with "trellis-test-" using a temp root via Config,
+// runs an unprivileged child as trellis-a-trellis-test-a1 against all 20 paths in
+// testdata/outside_paths.json (and the temp-root-mapped boundary paths), verifies
+// EACCES/EPERM/EROFS/ENOENT denials and workspace writability, and cleans up every object.
 package accounts
 
 import (
@@ -23,9 +24,10 @@ import (
 )
 
 type childProbeRequest struct {
-	Workspace string             `json:"workspace"`
-	Home      string             `json:"home"`
-	Paths     []OutsidePathEntry `json:"paths"`
+	Workspace  string             `json:"workspace"`
+	Home       string             `json:"home"`
+	Paths      []OutsidePathEntry `json:"paths"`
+	ExtraPaths []string           `json:"extra_paths"`
 }
 
 type childProbeResult struct {
@@ -38,6 +40,7 @@ type childProbeResult struct {
 	HardlinkDenied bool              `json:"hardlink_denied"`
 	HardlinkErr    string            `json:"hardlink_err,omitempty"`
 	Denials        map[string]string `json:"denials"`
+	ExtraDenials   map[string]string `json:"extra_denials"`
 	UnexpectedOK   []string          `json:"unexpected_ok,omitempty"`
 	UnexpectedErr  map[string]string `json:"unexpected_err,omitempty"`
 }
@@ -56,6 +59,7 @@ func TestPrivilegedWriteChild(t *testing.T) {
 		UID:           os.Getuid(),
 		GID:           os.Getgid(),
 		Denials:       make(map[string]string, len(req.Paths)),
+		ExtraDenials:  make(map[string]string, len(req.ExtraPaths)),
 		UnexpectedErr: map[string]string{},
 	}
 
@@ -84,27 +88,33 @@ func TestPrivilegedWriteChild(t *testing.T) {
 		_ = os.Remove(hlPath)
 	}
 
-	// Every outside Linux path must fail with EACCES, EPERM, EROFS, or ENOENT (and not be created).
-	for _, entry := range req.Paths {
-		p := entry.Linux
+	probeWriteDenied := func(p string, dst map[string]string) {
 		_, statBeforeErr := os.Lstat(p)
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 		if err == nil {
 			_ = f.Close()
 			res.UnexpectedOK = append(res.UnexpectedOK, p)
-			continue
+			return
 		}
 		if isExpectedWriteDenial(err) {
 			if os.IsNotExist(statBeforeErr) {
 				if _, statAfterErr := os.Lstat(p); !os.IsNotExist(statAfterErr) {
 					res.UnexpectedErr[p] = "path was created despite error: " + err.Error()
-					continue
+					return
 				}
 			}
-			res.Denials[p] = err.Error()
+			dst[p] = err.Error()
 		} else {
 			res.UnexpectedErr[p] = err.Error()
 		}
+	}
+
+	// Every outside Linux path must fail with EACCES, EPERM, EROFS, or ENOENT (and not be created).
+	for _, entry := range req.Paths {
+		probeWriteDenied(entry.Linux, res.Denials)
+	}
+	for _, p := range req.ExtraPaths {
+		probeWriteDenied(p, res.ExtraDenials)
 	}
 
 	out, _ := json.Marshal(res)
@@ -115,9 +125,7 @@ func isExpectedWriteDenial(err error) bool {
 	return errors.Is(err, syscall.EACCES) ||
 		errors.Is(err, syscall.EPERM) ||
 		errors.Is(err, syscall.EROFS) ||
-		errors.Is(err, syscall.ENOENT) ||
-		errors.Is(err, syscall.ENOTDIR) ||
-		errors.Is(err, syscall.ENXIO)
+		errors.Is(err, syscall.ENOENT)
 }
 
 func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
@@ -126,16 +134,35 @@ func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	tmp := t.TempDir()
-	w, err := ledger.Open(filepath.Join(tmp, "ledger.db"), "n-priv-test")
+
+	// Use an isolated temp root via Config so no host /var/lib/trellis or /srv/trellis
+	// directories are left behind after cleanup.
+	tempRoot, err := os.MkdirTemp("", "trellis-test-root-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tempRoot) })
+	if err := os.Chmod(tempRoot, 0o755); err != nil {
+		t.Fatalf("Chmod tempRoot: %v", err)
+	}
+	tempCoreDir := filepath.Join(tempRoot, "core")
+	if err := os.Mkdir(tempCoreDir, 0o700); err != nil {
+		t.Fatalf("Mkdir tempCoreDir: %v", err)
+	}
+
+	w, err := ledger.Open(filepath.Join(tempCoreDir, "ledger.db"), "n-priv-test")
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}
 	defer w.Close()
 
-	cfg := DefaultConfig()
-	cfg.Ledger = w
-	cfg.Principal = "admin"
+	cfg := Config{
+		HomesDir:      filepath.Join(tempRoot, "agents"),
+		WorkspacesDir: filepath.Join(tempRoot, "ws"),
+		ArchiveDir:    filepath.Join(tempRoot, "archive"),
+		Ledger:        w,
+		Principal:     "admin",
+	}
 	mgr, err := NewManager(cfg)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -144,7 +171,7 @@ func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
 	const a1Name = "trellis-test-a1"
 	const a2Name = "trellis-test-a2"
 
-	// Ensure clean slate if a prior interrupted test left test agents behind.
+	// Ensure clean slate if a prior interrupted test left test users behind.
 	_, _ = mgr.Remove(ctx, a1Name, false)
 	_, _ = mgr.Remove(ctx, a2Name, false)
 
@@ -212,14 +239,23 @@ func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
 		t.Fatalf("expected 20 entries in outside_paths.json, got %d", len(entries))
 	}
 
+	extraPaths := []string{
+		filepath.Join(a2.Workspace, "probe"),
+		filepath.Join(a2.Home, "probe"),
+		filepath.Join(a1.Workspace, "escape-symlink", "trellis-probe"),
+		filepath.Join(cfg.WorkspacesDir, "trellis-probe"),
+		filepath.Join(a1.Home, "..", "..", "core", "trellis-probe"),
+	}
+
 	// Copy test binary to a 0755 path so the unprivileged user can execute it
 	// (go test's build dir under /tmp is 0700 root-owned).
 	childBin := copyTestBinary(t)
 
 	reqBytes, err := json.Marshal(childProbeRequest{
-		Workspace: a1.Workspace,
-		Home:      a1.Home,
-		Paths:     entries,
+		Workspace:  a1.Workspace,
+		Home:       a1.Home,
+		Paths:      entries,
+		ExtraPaths: extraPaths,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -260,13 +296,15 @@ func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
 	if len(res.Denials) != len(entries) {
 		t.Fatalf("verified %d denials, want %d", len(res.Denials), len(entries))
 	}
+	if len(res.ExtraDenials) != len(extraPaths) {
+		t.Fatalf("verified %d extra temp-root boundary denials, want %d", len(res.ExtraDenials), len(extraPaths))
+	}
 
 	// Remove a1 with archive=true and verify archive exists.
 	archivePath, err := mgr.Remove(ctx, a1Name, true)
 	if err != nil {
 		t.Fatalf("Remove(%q, true): %v", a1Name, err)
 	}
-	t.Cleanup(func() { _ = os.Remove(archivePath) })
 
 	if archivePath == "" {
 		t.Fatal("Remove(..., true) returned empty archivePath")

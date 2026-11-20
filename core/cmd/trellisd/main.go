@@ -124,16 +124,12 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		return 2
 	}
 
-	openLedger := func() (*ledger.Writer, error) {
-		p := strings.TrimSpace(ledgerPath)
-		if p == "" {
-			return nil, nil
+	nodeIDExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "node-id" {
+			nodeIDExplicit = true
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			return nil, err
-		}
-		return ledger.Open(p, nodeID)
-	}
+	})
 
 	switch sub {
 	case "create":
@@ -146,10 +142,13 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
 			return 1
 		}
-		w, err := openLedger()
+		w, lock, err := openCtlLedger(ledgerPath, nodeID, nodeIDExplicit)
 		if err != nil {
-			fmt.Fprintf(stderr, "trellisd ctl agent create: open ledger: %v\n", err)
+			fmt.Fprintf(stderr, "trellisd ctl agent create: %v\n", err)
 			return 1
+		}
+		if lock != nil {
+			defer lock.Close()
 		}
 		if w != nil {
 			defer w.Close()
@@ -211,10 +210,13 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		if noArchive {
 			archive = false
 		}
-		w, err := openLedger()
+		w, lock, err := openCtlLedger(ledgerPath, nodeID, nodeIDExplicit)
 		if err != nil {
-			fmt.Fprintf(stderr, "trellisd ctl agent remove: open ledger: %v\n", err)
+			fmt.Fprintf(stderr, "trellisd ctl agent remove: %v\n", err)
 			return 1
+		}
+		if lock != nil {
+			defer lock.Close()
 		}
 		if w != nil {
 			defer w.Close()
@@ -246,6 +248,89 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
 	}
+}
+
+// ensureLedgerDir creates any missing parent directories above ledgerDir with mode 0755
+// (so e.g. /var/lib/trellis stays traversable for /var/lib/trellis/agents/<name>)
+// and creates ledgerDir itself with mode 0700 (core-only state).
+func ensureLedgerDir(ledgerPath string) error {
+	ledgerDir := filepath.Dir(filepath.Clean(ledgerPath))
+	if ledgerDir == "" || ledgerDir == "." {
+		return nil
+	}
+	var missing []string
+	cur := ledgerDir
+	for {
+		if _, err := os.Stat(cur); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat ledger dir %q: %w", cur, err)
+		}
+		missing = append(missing, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		p := missing[i]
+		mode := os.FileMode(0o755)
+		if p == ledgerDir {
+			mode = 0o700
+		}
+		if err := os.Mkdir(p, mode); err != nil && !os.IsExist(err) {
+			return fmt.Errorf("mkdir %q: %w", p, err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			return fmt.Errorf("chmod %04o %q: %w", mode, p, err)
+		}
+		if os.Geteuid() == 0 {
+			if err := os.Chown(p, 0, 0); err != nil {
+				return fmt.Errorf("chown 0:0 %q: %w", p, err)
+			}
+		}
+	}
+	return nil
+}
+
+func openCtlLedger(ledgerPath, nodeID string, nodeIDExplicit bool) (*ledger.Writer, io.Closer, error) {
+	p := strings.TrimSpace(ledgerPath)
+	if p == "" {
+		return nil, nil, nil
+	}
+	if err := ensureLedgerDir(p); err != nil {
+		return nil, nil, err
+	}
+	lock, err := acquireLedgerLock(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := ledger.Open(p, nodeID)
+	if err != nil {
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("open ledger: %w", err)
+	}
+	evs, err := w.Read(1, 1)
+	if err != nil {
+		_ = w.Close()
+		_ = lock.Close()
+		return nil, nil, fmt.Errorf("read ledger head node_id: %w", err)
+	}
+	if len(evs) > 0 && evs[0].NodeID != "" && evs[0].NodeID != nodeID {
+		existingNodeID := evs[0].NodeID
+		_ = w.Close()
+		if nodeIDExplicit {
+			_ = lock.Close()
+			return nil, nil, errs.New(errs.EConflict, fmt.Sprintf("ledger %q uses node_id %q, cannot append with --node-id %q", p, existingNodeID, nodeID))
+		}
+		w, err = ledger.Open(p, existingNodeID)
+		if err != nil {
+			_ = lock.Close()
+			return nil, nil, fmt.Errorf("reopen ledger with node_id %q: %w", existingNodeID, err)
+		}
+	}
+	return w, lock, nil
 }
 
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -305,6 +390,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	h.Write([]byte{0})
 	h.Write(bundle.Policies)
 	bundleHash := "sha256:" + hex.EncodeToString(h.Sum(nil))
+
+	if err := ensureLedgerDir(ledgerPath); err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: create ledger dir: %v\n", err)
+		return 1
+	}
+	lock, err := acquireLedgerLock(ledgerPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: lock ledger: %v\n", err)
+		return 1
+	}
+	defer lock.Close()
 
 	w, err := ledger.Open(ledgerPath, nodeID)
 	if err != nil {

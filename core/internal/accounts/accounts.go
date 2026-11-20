@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -406,59 +405,5 @@ func openUniqueArchiveFile(archiveDir, name string, ts time.Time) (*os.File, str
 }
 
 func writeDirToTar(tw *tar.Writer, rootDir, prefix string) error {
-	if _, err := os.Lstat(rootDir); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("accounts: stat home %q: %w", rootDir, err)
-	}
-
-	return filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(rootDir, path)
-		if err != nil {
-			return err
-		}
-		tarName := prefix
-		if rel != "." {
-			tarName = filepath.ToSlash(filepath.Join(prefix, rel))
-		}
-		var linkTarget string
-		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err = os.Readlink(path)
-			if err != nil {
-				return err
-			}
-		}
-		hdr, err := tar.FileInfoHeader(info, linkTarget)
-		if err != nil {
-			return err
-		}
-		hdr.Name = tarName
-		if info.IsDir() && !strings.HasSuffix(hdr.Name, "/") {
-			hdr.Name += "/"
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(tw, f)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	})
+	return writeDirToTarOS(tw, rootDir, prefix)
 }
