@@ -1,0 +1,246 @@
+// Package events defines the v1 ledger event kinds as specified in
+// docs/spec/05-design.md section 3.2 (E08-S01, E22-S01).
+package events
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+type schemaEventsFile struct {
+	Schema        string   `json:"$schema"`
+	SchemaVersion int      `json:"schema_version"`
+	Enum          []string `json:"enum"`
+	Kinds         map[string]struct {
+		SchemaVersion int                        `json:"schema_version"`
+		Type          string                     `json:"type"`
+		Producer      string                     `json:"producer"`
+		Required      []string                   `json:"required"`
+		Properties    map[string]json.RawMessage `json:"properties"`
+	} `json:"kinds"`
+	Defs struct {
+		EventKind struct {
+			Enum []string `json:"enum"`
+		} `json:"EventKind"`
+	} `json:"$defs"`
+}
+
+type schemaEnvelopeFile struct {
+	Schema        string                     `json:"$schema"`
+	SchemaVersion int                        `json:"schema_version"`
+	Type          string                     `json:"type"`
+	Required      []string                   `json:"required"`
+	Properties    map[string]json.RawMessage `json:"properties"`
+	OneOf         []json.RawMessage          `json:"oneOf"`
+}
+
+func diffKindSets(goItems, jsonItems []string) (missingInGo, extraInGo []string) {
+	goMap := make(map[string]struct{}, len(goItems))
+	for _, item := range goItems {
+		goMap[item] = struct{}{}
+	}
+	jsonMap := make(map[string]struct{}, len(jsonItems))
+	for _, item := range jsonItems {
+		jsonMap[item] = struct{}{}
+		if _, ok := goMap[item]; !ok {
+			missingInGo = append(missingInGo, item)
+		}
+	}
+	for _, item := range goItems {
+		if _, ok := jsonMap[item]; !ok {
+			extraInGo = append(extraInGo, item)
+		}
+	}
+	return missingInGo, extraInGo
+}
+
+func TestEventsSchemaConformance(t *testing.T) {
+	schemaPath := filepath.Join("..", "..", "..", "schema", "v1", "events.json")
+	raw, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", schemaPath, err)
+	}
+
+	var parsed schemaEventsFile
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal %s: %v", schemaPath, err)
+	}
+
+	if parsed.Schema != "https://json-schema.org/draft/2020-12/schema" {
+		t.Errorf("$schema = %q, want 2020-12", parsed.Schema)
+	}
+	if parsed.SchemaVersion != 1 {
+		t.Errorf("schema_version = %d, want 1", parsed.SchemaVersion)
+	}
+	if len(parsed.Kinds) == 0 {
+		t.Fatal("schema kinds map is empty")
+	}
+	if len(parsed.Enum) != len(parsed.Kinds) {
+		t.Errorf("top-level enum len (%d) != kinds len (%d)", len(parsed.Enum), len(parsed.Kinds))
+	}
+	if len(parsed.Defs.EventKind.Enum) != len(parsed.Kinds) {
+		t.Errorf("$defs.EventKind.enum len (%d) != kinds len (%d)", len(parsed.Defs.EventKind.Enum), len(parsed.Kinds))
+	}
+
+	for i, k := range parsed.Enum {
+		if i < len(parsed.Defs.EventKind.Enum) && parsed.Defs.EventKind.Enum[i] != k {
+			t.Errorf("enum[%d] = %q != $defs.EventKind.enum[%d] = %q", i, k, i, parsed.Defs.EventKind.Enum[i])
+		}
+		if _, ok := parsed.Kinds[k]; !ok {
+			t.Errorf("kind %q in enum but missing from kinds map", k)
+		}
+	}
+
+	exportedConsts := []string{
+		KindUserMsg,
+		KindAssistantMsg,
+		KindToolCall,
+		KindToolResult,
+		KindSteer,
+		KindFollowUp,
+		KindModelChange,
+		KindUsage,
+		KindCompaction,
+		KindCapsuleCreated,
+		KindMemoryWrite,
+		KindSkillWrite,
+		KindPolicyDecision,
+		KindEscalation,
+		KindGrantUsed,
+		KindApprovalRequested,
+		KindApprovalDecided,
+		KindApprovalExpired,
+		KindJoin,
+		KindRevoke,
+		KindScopeChange,
+		KindPolicyPublished,
+		KindPolicyApplied,
+		KindChangeProposed,
+		KindChangeDecided,
+		KindReleaseStage,
+		KindRollback,
+		KindTaskAssigned,
+		KindTaskClaimed,
+		KindTaskProgress,
+		KindTaskResult,
+		KindTaskBlocked,
+		KindCronJob,
+		KindCronRun,
+		KindHookRule,
+		KindRuleFired,
+		KindPaneAction,
+		KindPaneOpened,
+		KindPaneClosed,
+		KindPaneReel,
+		KindBlobExpired,
+		KindLeaseChange,
+		KindDegraded,
+		KindRecovered,
+		KindStopSet,
+		KindStopCleared,
+		KindGuardNotice,
+		KindTombstone,
+		KindConfigChange,
+	}
+
+	goKinds := AllKinds()
+	if m, e := diffKindSets(goKinds, exportedConsts); len(m) > 0 || len(e) > 0 {
+		t.Fatalf("AllKinds() vs exported constants mismatch: missing=%v extra=%v", m, e)
+	}
+
+	jsonKinds := make([]string, 0, len(parsed.Kinds))
+	for k := range parsed.Kinds {
+		jsonKinds = append(jsonKinds, k)
+	}
+
+	missingInGo, extraInGo := diffKindSets(goKinds, jsonKinds)
+	if len(missingInGo) > 0 {
+		t.Errorf("kinds in %s missing from Go events package: %v", schemaPath, missingInGo)
+	}
+	if len(extraInGo) > 0 {
+		t.Errorf("kinds in Go events package missing from %s: %v", schemaPath, extraInGo)
+	}
+
+	for k, spec := range parsed.Kinds {
+		if spec.SchemaVersion != 1 {
+			t.Errorf("kind %q schema_version = %d, want 1", k, spec.SchemaVersion)
+		}
+		if spec.Type != "object" {
+			t.Errorf("kind %q type = %q, want \"object\"", k, spec.Type)
+		}
+		if len(spec.Properties) == 0 {
+			t.Errorf("kind %q has no payload properties in %s", k, schemaPath)
+		}
+		for _, req := range spec.Required {
+			if _, ok := spec.Properties[req]; !ok {
+				t.Errorf("kind %q required field %q missing from properties", k, req)
+			}
+		}
+		jsonProps := make([]string, 0, len(spec.Properties))
+		for prop := range spec.Properties {
+			jsonProps = append(jsonProps, prop)
+		}
+		if m, e := diffKindSets(PayloadFields(k), jsonProps); len(m) > 0 || len(e) > 0 {
+			t.Errorf("kind %q PayloadFields() vs schema properties mismatch: missing=%v extra=%v", k, m, e)
+		}
+		if !IsValidKind(k) {
+			t.Errorf("IsValidKind(%q) = false, want true", k)
+		}
+	}
+
+	if IsValidKind("nonexistent_kind") {
+		t.Error("IsValidKind(\"nonexistent_kind\") = true, want false")
+	}
+
+	// Verify two-way diff detects divergence in either direction.
+	if m, _ := diffKindSets(goKinds[:len(goKinds)-1], jsonKinds); len(m) != 1 {
+		t.Errorf("diffKindSets failed to detect missing Go kind: got %v", m)
+	}
+	if _, e := diffKindSets(append(append([]string{}, goKinds...), "extra_kind"), jsonKinds); len(e) != 1 {
+		t.Errorf("diffKindSets failed to detect extra Go kind: got %v", e)
+	}
+}
+
+func TestEnvelopeSchemaConformance(t *testing.T) {
+	schemaPath := filepath.Join("..", "..", "..", "schema", "v1", "envelope.json")
+	raw, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", schemaPath, err)
+	}
+
+	var parsed schemaEnvelopeFile
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal %s: %v", schemaPath, err)
+	}
+
+	if parsed.Schema != "https://json-schema.org/draft/2020-12/schema" {
+		t.Errorf("$schema = %q, want 2020-12", parsed.Schema)
+	}
+	if parsed.SchemaVersion != 1 {
+		t.Errorf("schema_version = %d, want 1", parsed.SchemaVersion)
+	}
+	if parsed.Type != "object" {
+		t.Errorf("type = %q, want \"object\"", parsed.Type)
+	}
+
+	wantProps := []string{
+		"v", "realm", "epoch", "msg_id", "sender", "seq", "ts", "kind", "origin",
+		"corr_id", "ttl_s", "payload", "payload_ref", "sig",
+	}
+	for _, prop := range wantProps {
+		if _, ok := parsed.Properties[prop]; !ok {
+			t.Errorf("envelope.json missing property %q", prop)
+		}
+	}
+
+	wantReq := []string{"v", "realm", "epoch", "msg_id", "sender", "seq", "ts", "kind", "origin", "sig"}
+	if m, e := diffKindSets(parsed.Required, wantReq); len(m) > 0 || len(e) > 0 {
+		t.Errorf("envelope.json required fields mismatch: missing=%v extra=%v", m, e)
+	}
+
+	if len(parsed.OneOf) != 2 {
+		t.Errorf("envelope.json oneOf len = %d, want 2 (payload vs payload_ref)", len(parsed.OneOf))
+	}
+}

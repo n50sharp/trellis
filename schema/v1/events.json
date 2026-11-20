@@ -1,0 +1,1892 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trellis.dev/schema/v1/events.json",
+  "title": "Trellis v1 Ledger Events",
+  "description": "Ledger event record and per-kind payload schemas (docs/spec/05-design.md sections 3.1 and 3.2).",
+  "schema_version": 1,
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "seq",
+    "event_id",
+    "node_id",
+    "ts",
+    "kind",
+    "principal",
+    "sensitivity",
+    "payload_hash",
+    "prev_hash",
+    "hash"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event_id": {
+      "type": "string",
+      "description": "UUIDv7 event identifier."
+    },
+    "node_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "agent_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "turn_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "$ref": "#/$defs/EventKind"
+    },
+    "principal": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sensitivity": {
+      "type": "string",
+      "enum": [
+        "public",
+        "internal",
+        "secret"
+      ]
+    },
+    "key_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    },
+    "blob_ref": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "payload_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "imported": {
+      "type": "integer",
+      "enum": [
+        0,
+        1
+      ],
+      "default": 0
+    }
+  },
+  "$defs": {
+    "EventKind": {
+      "type": "string",
+      "enum": [
+        "user_msg",
+        "assistant_msg",
+        "tool_call",
+        "tool_result",
+        "steer",
+        "follow_up",
+        "model_change",
+        "usage",
+        "compaction",
+        "capsule_created",
+        "memory_write",
+        "skill_write",
+        "policy_decision",
+        "escalation",
+        "grant_used",
+        "approval_requested",
+        "approval_decided",
+        "approval_expired",
+        "join",
+        "revoke",
+        "scope_change",
+        "policy_published",
+        "policy_applied",
+        "change_proposed",
+        "change_decided",
+        "release_stage",
+        "rollback",
+        "task_assigned",
+        "task_claimed",
+        "task_progress",
+        "task_result",
+        "task_blocked",
+        "cron_job",
+        "cron_run",
+        "hook_rule",
+        "rule_fired",
+        "pane_action",
+        "pane_opened",
+        "pane_closed",
+        "pane_reel",
+        "blob_expired",
+        "lease_change",
+        "degraded",
+        "recovered",
+        "stop_set",
+        "stop_cleared",
+        "guard_notice",
+        "tombstone",
+        "config_change"
+      ]
+    },
+    "Point": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    },
+    "Box": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      }
+    }
+  },
+  "enum": [
+    "user_msg",
+    "assistant_msg",
+    "tool_call",
+    "tool_result",
+    "steer",
+    "follow_up",
+    "model_change",
+    "usage",
+    "compaction",
+    "capsule_created",
+    "memory_write",
+    "skill_write",
+    "policy_decision",
+    "escalation",
+    "grant_used",
+    "approval_requested",
+    "approval_decided",
+    "approval_expired",
+    "join",
+    "revoke",
+    "scope_change",
+    "policy_published",
+    "policy_applied",
+    "change_proposed",
+    "change_decided",
+    "release_stage",
+    "rollback",
+    "task_assigned",
+    "task_claimed",
+    "task_progress",
+    "task_result",
+    "task_blocked",
+    "cron_job",
+    "cron_run",
+    "hook_rule",
+    "rule_fired",
+    "pane_action",
+    "pane_opened",
+    "pane_closed",
+    "pane_reel",
+    "blob_expired",
+    "lease_change",
+    "degraded",
+    "recovered",
+    "stop_set",
+    "stop_cleared",
+    "guard_notice",
+    "tombstone",
+    "config_change"
+  ],
+  "kinds": {
+    "user_msg": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E06-S01"
+      ],
+      "required": [
+        "content",
+        "model"
+      ],
+      "properties": {
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "model": {
+          "type": "string"
+        },
+        "usage": {
+          "type": "object"
+        }
+      }
+    },
+    "assistant_msg": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E06-S01"
+      ],
+      "required": [
+        "content",
+        "model"
+      ],
+      "properties": {
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "model": {
+          "type": "string"
+        },
+        "usage": {
+          "type": "object"
+        }
+      }
+    },
+    "tool_call": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E04"
+      ],
+      "required": [
+        "tool_call_id",
+        "tool",
+        "args"
+      ],
+      "properties": {
+        "tool_call_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object"
+        }
+      }
+    },
+    "tool_result": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E04"
+      ],
+      "required": [
+        "tool_call_id",
+        "ok",
+        "truncated",
+        "duration_ms"
+      ],
+      "properties": {
+        "tool_call_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "content": {},
+        "blob_ref": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "steer": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E28-S01"
+      ],
+      "required": [
+        "text",
+        "by"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "follow_up": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E28-S01"
+      ],
+      "required": [
+        "text",
+        "by"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "model_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E06-S05"
+      ],
+      "required": [
+        "scope",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "session",
+            "job",
+            "task"
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      }
+    },
+    "usage": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3",
+      "stories": [
+        "E20-S04"
+      ],
+      "required": [
+        "provider",
+        "model",
+        "lane",
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "cost",
+        "billed"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "lane": {
+          "type": "string"
+        },
+        "input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_write": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost": {
+          "type": "number",
+          "minimum": 0
+        },
+        "billed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "compaction": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A4",
+      "stories": [
+        "E08-S03"
+      ],
+      "required": [
+        "covers",
+        "capsule_id",
+        "trigger",
+        "tokens_before",
+        "tokens_after",
+        "coverage_ok"
+      ],
+      "properties": {
+        "covers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "capsule_id": {
+          "type": "string"
+        },
+        "trigger": {
+          "type": "string"
+        },
+        "tokens_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens_after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "coverage_ok": {
+          "type": "boolean"
+        }
+      }
+    },
+    "capsule_created": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A4",
+      "stories": [
+        "E08-S05"
+      ],
+      "required": [
+        "capsule_id",
+        "level",
+        "covers",
+        "fields",
+        "model",
+        "prompt_version"
+      ],
+      "properties": {
+        "capsule_id": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "segment",
+            "session",
+            "day",
+            "week"
+          ]
+        },
+        "covers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "type": "object"
+        },
+        "model": {
+          "type": "string"
+        },
+        "prompt_version": {
+          "type": "string"
+        }
+      }
+    },
+    "memory_write": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A5",
+      "stories": [
+        "E03-S03"
+      ],
+      "required": [
+        "item_id",
+        "op",
+        "scope",
+        "sensitivity",
+        "text",
+        "valid_from",
+        "source_event_ids"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "add",
+            "update",
+            "close",
+            "forget"
+          ]
+        },
+        "scope": {
+          "type": "string"
+        },
+        "sensitivity": {
+          "type": "string",
+          "enum": [
+            "public",
+            "internal",
+            "secret"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "valid_from": {
+          "type": "string"
+        },
+        "valid_to": {
+          "type": "string"
+        },
+        "source_event_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "skill_write": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A6",
+      "stories": [
+        "E02-S03"
+      ],
+      "required": [
+        "skill",
+        "op",
+        "diff_ref",
+        "version"
+      ],
+      "properties": {
+        "skill": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "create",
+            "patch",
+            "write_file",
+            "archive"
+          ]
+        },
+        "diff_ref": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "policy_decision": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K4",
+      "stories": [
+        "E10-S01"
+      ],
+      "required": [
+        "action",
+        "resource",
+        "decision",
+        "policy_ids",
+        "bundle_version"
+      ],
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "resource": {},
+        "decision": {
+          "type": "string",
+          "enum": [
+            "permit",
+            "forbid",
+            "ask"
+          ]
+        },
+        "policy_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bundle_version": {
+          "type": "string"
+        }
+      }
+    },
+    "escalation": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K5",
+      "stories": [
+        "E05-S06"
+      ],
+      "required": [
+        "escalation_id",
+        "op",
+        "digest",
+        "justification",
+        "state"
+      ],
+      "properties": {
+        "escalation_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "justification": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      }
+    },
+    "grant_used": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K5",
+      "stories": [
+        "E22-S01"
+      ],
+      "required": [
+        "grant_id",
+        "digest",
+        "os_user",
+        "pid",
+        "exe",
+        "exit_code",
+        "transcript_ref"
+      ],
+      "properties": {
+        "grant_id": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "os_user": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "exe": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "transcript_ref": {
+          "type": "string"
+        }
+      }
+    },
+    "approval_requested": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E29-S02"
+      ],
+      "required": [
+        "request_id",
+        "digest",
+        "risk",
+        "reason"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "approver": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "approval_decided": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E29-S02"
+      ],
+      "required": [
+        "request_id",
+        "digest",
+        "risk",
+        "reason"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "approver": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "approval_expired": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E29-S02"
+      ],
+      "required": [
+        "request_id",
+        "digest",
+        "risk",
+        "reason"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "approver": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "join": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K13",
+      "stories": [
+        "E12"
+      ],
+      "required": [
+        "node_id",
+        "outcome",
+        "reason",
+        "by"
+      ],
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "revoke": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K13",
+      "stories": [
+        "E12"
+      ],
+      "required": [
+        "node_id",
+        "outcome",
+        "reason",
+        "by"
+      ],
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "scope_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K13",
+      "stories": [
+        "E12"
+      ],
+      "required": [
+        "node_id",
+        "outcome",
+        "reason",
+        "by"
+      ],
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "policy_published": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E10-S03"
+      ],
+      "required": [
+        "version",
+        "hash",
+        "by",
+        "parent"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      }
+    },
+    "policy_applied": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K4",
+      "stories": [
+        "E10-S03"
+      ],
+      "required": [
+        "version",
+        "hash",
+        "by",
+        "parent"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      }
+    },
+    "change_proposed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A8",
+      "stories": [
+        "E14"
+      ],
+      "required": [
+        "proposal_id",
+        "tier",
+        "hash",
+        "reason"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "ring": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "object"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "change_decided": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E14"
+      ],
+      "required": [
+        "proposal_id",
+        "tier",
+        "hash",
+        "reason"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "ring": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "object"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "release_stage": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E14"
+      ],
+      "required": [
+        "proposal_id",
+        "tier",
+        "hash",
+        "reason"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "ring": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "object"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "rollback": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E14"
+      ],
+      "required": [
+        "proposal_id",
+        "tier",
+        "hash",
+        "reason"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "ring": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "object"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "task_assigned": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E31"
+      ],
+      "required": [
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "lease_expires": {
+          "type": "string"
+        },
+        "result_ref": {
+          "type": "string"
+        },
+        "block_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "task_claimed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A8",
+      "stories": [
+        "E31"
+      ],
+      "required": [
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "lease_expires": {
+          "type": "string"
+        },
+        "result_ref": {
+          "type": "string"
+        },
+        "block_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "task_progress": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A8",
+      "stories": [
+        "E31"
+      ],
+      "required": [
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "lease_expires": {
+          "type": "string"
+        },
+        "result_ref": {
+          "type": "string"
+        },
+        "block_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "task_result": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A8",
+      "stories": [
+        "E31"
+      ],
+      "required": [
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "lease_expires": {
+          "type": "string"
+        },
+        "result_ref": {
+          "type": "string"
+        },
+        "block_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "task_blocked": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A8",
+      "stories": [
+        "E31"
+      ],
+      "required": [
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "lease_expires": {
+          "type": "string"
+        },
+        "result_ref": {
+          "type": "string"
+        },
+        "block_reason": {
+          "type": "string"
+        }
+      }
+    },
+    "cron_job": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A7",
+      "stories": [
+        "E06-S02"
+      ],
+      "required": [
+        "job_id",
+        "spec",
+        "next_run_at",
+        "outcome"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "next_run_at": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "cron_run": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A7",
+      "stories": [
+        "E06-S02"
+      ],
+      "required": [
+        "job_id",
+        "spec",
+        "next_run_at",
+        "outcome"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "next_run_at": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        }
+      }
+    },
+    "hook_rule": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A7",
+      "stories": [
+        "E07-S05"
+      ],
+      "required": [
+        "rule_id",
+        "pattern",
+        "action",
+        "event_id"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "pattern": {},
+        "action": {},
+        "event_id": {
+          "type": "string"
+        }
+      }
+    },
+    "rule_fired": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A7",
+      "stories": [
+        "E07-S05"
+      ],
+      "required": [
+        "rule_id",
+        "pattern",
+        "action",
+        "event_id"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "pattern": {},
+        "action": {},
+        "event_id": {
+          "type": "string"
+        }
+      }
+    },
+    "pane_action": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10",
+      "stories": [
+        "E16-S04",
+        "E16-S10"
+      ],
+      "required": [
+        "pane_id",
+        "tier",
+        "target_ref",
+        "before_hash",
+        "after_hash",
+        "actor",
+        "step",
+        "t_ms",
+        "kind",
+        "summary",
+        "secret",
+        "irreversible",
+        "result"
+      ],
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "page_tool",
+            "ax",
+            "raw",
+            "vision"
+          ]
+        },
+        "target_ref": {
+          "type": "string"
+        },
+        "before_hash": {
+          "type": "string"
+        },
+        "after_hash": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^(agent|human:.+)$"
+        },
+        "screenshot_ref": {
+          "type": "string"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "t_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "click",
+            "type",
+            "key",
+            "scroll",
+            "navigate",
+            "select",
+            "page_tool",
+            "wait",
+            "screenshot"
+          ]
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        },
+        "box": {
+          "$ref": "#/$defs/Box"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "text_preview": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "irreversible": {
+          "type": "boolean"
+        },
+        "approval_request_id": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "failed",
+            "waiting",
+            "denied"
+          ]
+        },
+        "frame_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pane_opened": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10",
+      "stories": [
+        "E16-S01",
+        "E16-S14"
+      ],
+      "required": [
+        "pane_id",
+        "agent_id",
+        "app",
+        "source"
+      ],
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "cdp",
+            "desktop"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "pane_closed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10",
+      "stories": [
+        "E16-S01",
+        "E16-S14"
+      ],
+      "required": [
+        "pane_id",
+        "agent_id",
+        "app",
+        "source"
+      ],
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "cdp",
+            "desktop"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "pane_reel": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10",
+      "stories": [
+        "E16-S13"
+      ],
+      "required": [
+        "pane_id",
+        "segment",
+        "from_t_ms",
+        "to_t_ms",
+        "manifest_ref",
+        "frames",
+        "bytes",
+        "retain_until"
+      ],
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "segment": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "from_t_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "to_t_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "manifest_ref": {
+          "type": "string"
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retain_until": {
+          "type": "string"
+        }
+      }
+    },
+    "blob_expired": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K3",
+      "stories": [
+        "E16-S13"
+      ],
+      "required": [
+        "sha256s",
+        "reason",
+        "manifest_refs"
+      ],
+      "properties": {
+        "sha256s": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "retention",
+            "cap"
+          ]
+        },
+        "manifest_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "lease_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10, A3",
+      "stories": [
+        "E16-S03",
+        "E28-S02"
+      ],
+      "required": [
+        "from",
+        "to",
+        "by"
+      ],
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "degraded": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K8, K10",
+      "stories": [
+        "E26-S03"
+      ],
+      "required": [
+        "what",
+        "since",
+        "detail"
+      ],
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "recovered": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K8, K10",
+      "stories": [
+        "E26-S03"
+      ],
+      "required": [
+        "what",
+        "since",
+        "detail"
+      ],
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "stop_set": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K10",
+      "stories": [
+        "E27"
+      ],
+      "required": [
+        "scope",
+        "by",
+        "kill_inflight"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "node",
+            "fleet"
+          ]
+        },
+        "by": {
+          "type": "string"
+        },
+        "kill_inflight": {
+          "type": "boolean"
+        }
+      }
+    },
+    "stop_cleared": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K10",
+      "stories": [
+        "E27"
+      ],
+      "required": [
+        "scope",
+        "by",
+        "kill_inflight"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "node",
+            "fleet"
+          ]
+        },
+        "by": {
+          "type": "string"
+        },
+        "kill_inflight": {
+          "type": "boolean"
+        }
+      }
+    },
+    "guard_notice": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A3, K4",
+      "stories": [
+        "E04-S04",
+        "E20-S03"
+      ],
+      "required": [
+        "kind",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "loop",
+            "cap",
+            "budget",
+            "denial_breaker"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "tombstone": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K3",
+      "stories": [
+        "E08-S08"
+      ],
+      "required": [
+        "target_event_id",
+        "reason",
+        "by"
+      ],
+      "properties": {
+        "target_event_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "config_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2, A1",
+      "stories": [
+        "E22-S01"
+      ],
+      "required": [
+        "file",
+        "key",
+        "old_hash",
+        "new_hash",
+        "by"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "old_hash": {
+          "type": "string"
+        },
+        "new_hash": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

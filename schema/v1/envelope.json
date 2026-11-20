@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trellis.dev/schema/v1/envelope.json",
+  "title": "Trellis v1 Fleet Envelope",
+  "description": "Signed fleet message envelope (docs/spec/03-architecture.md section 8.3, docs/spec/05-design.md section 4).",
+  "schema_version": 1,
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "realm",
+    "epoch",
+    "msg_id",
+    "sender",
+    "seq",
+    "ts",
+    "kind",
+    "origin",
+    "sig"
+  ],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "const": 1,
+      "description": "Envelope major version (v1)."
+    },
+    "realm": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Realm identifier."
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Realm authority epoch."
+    },
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "ULID message identifier."
+    },
+    "sender": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Sender node identifier (e.g. n-<ulid> or m-<ulid>)."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic sequence number per sender and stream."
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC timestamp with milliseconds."
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Fleet message kind (docs/spec/05-design.md section 4)."
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "core",
+        "aux"
+      ],
+      "description": "Origin subsystem on the sender node."
+    },
+    "corr_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional correlation ID for request-reply flows."
+    },
+    "ttl_s": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Optional message time-to-live in seconds."
+    },
+    "payload": {
+      "description": "Inline message payload."
+    },
+    "payload_ref": {
+      "$ref": "#/$defs/PayloadRef"
+    },
+    "sig": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Base64 Ed25519 signature over the RFC 8785 JCS canonical form of all other fields."
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "payload"
+      ],
+      "not": {
+        "required": [
+          "payload_ref"
+        ]
+      }
+    },
+    {
+      "required": [
+        "payload_ref"
+      ],
+      "not": {
+        "required": [
+          "payload"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "PayloadRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "obj",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "obj": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Object store reference key."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Lowercase hex SHA-256 digest with sha256: prefix."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Object byte size."
+        }
+      }
+    }
+  }
+}
