@@ -15,7 +15,7 @@ Wave 1
 Wave 2
 - [x] T013a `accounts` Windows: local user outside Administrators, logon rights denied, workspace ACL agent+SYSTEM, DPAPI-stored password, `ctl` admin check on Windows, same 20-path test, plus the carried T012 findings (E05-S03)
 - [ ] T013b [P] `supervisor` Windows: LogonUser + CreateProcessAsUser + fresh Job Object per launch, caps reported honestly, `Spec.Password` (E05-S10 part)
-- [ ] T014 [P] `core/internal/sandbox` + `fence` Linux: bwrap with seccomp, Landlock fallback, nftables `inet trellis` per-skuid drop with loopback port range, `trellisd doctor` check (E05-S05)
+- [x] T014 [P] `core/internal/sandbox` + `fence` Linux: bwrap with seccomp, Landlock fallback, nftables `inet trellis` per-skuid drop with loopback port range, `trellisd doctor` check (E05-S05)
 - [x] T018 [P] `aux/packages/aux-node`: minimal node service run as `trellis-svc`, heartbeat over aux-sdk, health method, stderr to core
 
 Wave 3

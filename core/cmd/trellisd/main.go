@@ -28,9 +28,11 @@ const (
 	usageText = `usage: trellisd <command>
 
 Commands:
-  version    print version and exit
-  serve      run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)
-  ctl        admin control commands (requires root/Administrator): ctl agent create|list|remove <name>`
+  version       print version and exit
+  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)
+  ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
+  doctor        check sandbox and network fence availability (prints JSON)
+  sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)`
 
 	ctlUsageText = `usage: trellisd ctl agent <subcommand> [flags] [args]
 
@@ -70,6 +72,10 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return runServe(ctx, args[1:], stdout, stderr)
 	case "ctl":
 		return runCtl(ctx, args[1:], stdout, stderr)
+	case "doctor":
+		return runDoctor(ctx, args[1:], stdout, stderr)
+	case "sandbox-exec":
+		return runSandboxExec(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, usageText)
 		return 2
