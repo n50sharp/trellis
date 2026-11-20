@@ -1,13 +1,21 @@
-// Implements tests for trellisd CLI (docs/spec/03-architecture.md section 4.1, docs/spec/05-design.md section 9).
+// Implements tests for trellisd CLI (docs/spec/03-architecture.md section 4.1, docs/spec/05-design.md section 2, 9).
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/version"
 )
 
@@ -45,6 +53,12 @@ func TestRun(t *testing.T) {
 			wantCode:   2,
 			wantStderr: "usage: trellisd",
 		},
+		{
+			name:       "serve missing required flags exits 2",
+			args:       []string{"serve"},
+			wantCode:   2,
+			wantStderr: "serve",
+		},
 	}
 
 	for _, tc := range tests {
@@ -64,5 +78,112 @@ func TestRun(t *testing.T) {
 				t.Errorf("run(%v) stderr = %q, want substring %q", tc.args, stderr.String(), tc.wantStderr)
 			}
 		})
+	}
+}
+
+func TestServeSubcommand(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("unix socket test runs on linux")
+	}
+
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "ledger.db")
+	sockPath := filepath.Join(dir, "core.sock")
+	policyDir := filepath.Join("..", "..", "..", "policy")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var stdout, stderr bytes.Buffer
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- runContext(ctx, []string{
+			"serve",
+			"--ledger", ledgerPath,
+			"--socket", sockPath,
+			"--policy", policyDir,
+		}, &stdout, &stderr)
+	}()
+
+	// Wait for socket to appear (max 1.5s).
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for {
+		if _, err := os.Stat(sockPath); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("socket %s did not appear (stderr=%q)", sockPath, stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	conn, err := net.Dial("unix", sockPath)
+	if err != nil {
+		cancel()
+		t.Fatalf("net.Dial(%s): %v", sockPath, err)
+	}
+	defer conn.Close()
+
+	req := `{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"client_version":"0.1.0","api":["core.v1"]}}` + "\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatalf("conn.Write: %v", err)
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("ReadBytes: %v", err)
+	}
+	var resp struct {
+		Result struct {
+			CoreVersion string   `json:"core_version"`
+			APIVersions []string `json:"api_versions"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("Unmarshal(%q): %v", string(line), err)
+	}
+	if resp.Error != nil {
+		t.Fatalf("unexpected rpc error: %v", resp.Error)
+	}
+	if len(resp.Result.APIVersions) != 1 || resp.Result.APIVersions[0] != "core.v1" {
+		t.Fatalf("unexpected api_versions: %v", resp.Result.APIVersions)
+	}
+
+	_ = conn.Close()
+	cancel()
+
+	select {
+	case code := <-codeCh:
+		if code != 0 {
+			t.Fatalf("trellisd serve exited with code %d (stderr=%q)", code, stderr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("trellisd serve did not exit within 2s after context cancel")
+	}
+}
+
+func TestServePrincipal(t *testing.T) {
+	resolve := servePrincipal(1000)
+	if p, err := resolve(api.Peer{UID: 1000, PID: 42}); err != nil || p != "aux" {
+		t.Fatalf("same uid: got (%q, %v), want (aux, nil)", p, err)
+	}
+	if p, err := resolve(api.Peer{UID: 0, PID: 1}); err == nil {
+		t.Fatalf("root on the aux socket: got %q, want error", p)
+	}
+	if p, err := resolve(api.Peer{UID: 1001, PID: 7}); err == nil {
+		t.Fatalf("other uid: got %q, want error", p)
+	}
+	// Windows peers carry no uid (-1); the pipe DACL already limits who can connect.
+	if p, err := resolve(api.Peer{UID: -1, PID: 9, SID: "S-1-5-21-1"}); err != nil || p != "aux" {
+		t.Fatalf("windows peer: got (%q, %v), want (aux, nil)", p, err)
+	}
+}
+
+func TestServeRejectsBothEndpoints(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"serve", "--ledger", "l.db", "--policy", "p", "--socket", "a.sock", "--pipe", "b"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("code = %d, want 2 (stderr=%q)", code, stderr.String())
 	}
 }

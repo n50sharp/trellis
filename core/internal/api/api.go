@@ -1,0 +1,1288 @@
+// Package api implements the core.v1 JSON-RPC 2.0 server over local Unix domain
+// sockets (Linux) and named pipes (Windows) with OS peer credential verification,
+// principal-based method authorization, and request_id idempotency.
+//
+// Specification references:
+//   - docs/spec/05-design.md section 2.1 (Transport and identity)
+//   - docs/spec/05-design.md section 2.2 (Methods and permission table)
+//   - docs/spec/05-design.md section 5.1, 5.2 (Shared error enum and idempotency rules)
+//   - docs/spec/05-design.md section 6.3 (internal/api core.v1 server)
+//   - docs/spec/03-architecture.md section 5.1 K7 (Core API server)
+//   - docs/spec/01-prd.md stories E15-S05, E07-S01, E07-S02, E08-S01, E08-S04, E22-S03, E10-S01, E10-S03
+package api
+
+import (
+	"bufio"
+	"bytes"
+	"container/list"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/policy"
+	"trellis.dev/core/internal/version"
+)
+
+const (
+	// APIVersionV1 is the core API contract identifier (docs/spec/05-design.md section 2).
+	APIVersionV1 = "core.v1"
+
+	// MaxLineBytes is the maximum permitted JSON-RPC frame length (4 MiB, excluding LF).
+	MaxLineBytes = 4 * 1024 * 1024
+
+	// MaxReadLimit is the maximum number of events returned by a single ledger.read call (docs/spec/05-design.md section 1).
+	MaxReadLimit = 500
+
+	// CodeInvalid is the errs code returned for invalid frames: a line over
+	// MaxLineBytes, malformed JSON, a wrong jsonrpc version or a missing method.
+	// The T008 card calls this "E_INVALID", but the shared error enum in
+	// docs/spec/05-design.md section 5.1 (mirrored by core/internal/errs) has no
+	// E_INVALID; its code for malformed input is E_BAD_REQUEST. We emit that
+	// canonical code instead of inventing one outside the enum. If the spec later
+	// adds E_INVALID to errs, change this one constant.
+	CodeInvalid = errs.E_BAD_REQUEST
+
+	// defaultIdempotencyCap is the capacity of the in-memory request_id LRU cache.
+	defaultIdempotencyCap = 1024
+)
+
+// Standard JSON-RPC 2.0 integer error codes paired with errs.Error in data.
+const (
+	rpcCodeParseError     = -32700
+	rpcCodeInvalidRequest = -32600
+	rpcCodeMethodNotFound = -32601
+	rpcCodeInvalidParams  = -32602
+	rpcCodeInternalError  = -32603
+	rpcCodeServerError    = -32000
+)
+
+// Peer holds the OS-verified caller credentials extracted from the local transport
+// (SO_PEERCRED uid/gid/pid on Linux; client token SID and GetNamedPipeClientProcessId on Windows).
+type Peer struct {
+	UID int    `json:"uid,omitempty"`
+	GID int    `json:"gid,omitempty"`
+	PID int    `json:"pid"`
+	SID string `json:"sid,omitempty"`
+}
+
+// Conn is an accepted client connection coupled with its verified OS Peer credentials.
+type Conn interface {
+	io.ReadWriteCloser
+	Peer() Peer
+}
+
+// Listener accepts incoming local connections over a Unix domain socket (Linux)
+// or named pipe (Windows).
+type Listener interface {
+	Accept() (Conn, error)
+	Close() error
+	Addr() string
+}
+
+// PrincipalType represents a permission column category from docs/spec/05-design.md section 2.2:
+// X = aux, G = agent, P = plugin or MCP, A = admin.
+type PrincipalType string
+
+const (
+	PermAux    PrincipalType = "X"
+	PermAgent  PrincipalType = "G"
+	PermPlugin PrincipalType = "P"
+	PermAdmin  PrincipalType = "A"
+)
+
+// MethodPermissions maps each core.v1 method from docs/spec/05-design.md section 2.2
+// to its allowed principal types (X, G, P, A).
+var MethodPermissions = map[string][]PrincipalType{
+	"core.hello":                {PermAux, PermAgent, PermPlugin, PermAdmin},
+	"health.ping":               {PermAux, PermAgent},
+	"ledger.append":             {PermAux, PermAgent},
+	"ledger.read":               {PermAux, PermAgent, PermAdmin},
+	"ledger.query":              {PermAux, PermAgent, PermAdmin},
+	"ledger.subscribe":          {PermAux},
+	"ledger.head":               {PermAux, PermAgent, PermAdmin},
+	"ledger.verify":             {PermAux, PermAdmin},
+	"ledger.redact":             {PermAdmin},
+	"blob.put":                  {PermAux, PermAgent, PermPlugin},
+	"blob.get":                  {PermAux, PermAgent, PermPlugin},
+	"policy.decide":             {PermAux, PermAgent},
+	"policy.status":             {PermAux, PermAgent, PermAdmin},
+	"escalate":                  {PermAgent},
+	"escalation.status":         {PermAgent, PermAux},
+	"net.request":               {PermAgent, PermPlugin, PermAux},
+	"secret.list":               {PermAux, PermAgent, PermAdmin},
+	"secret.put":                {PermAdmin},
+	"secret.rotate":             {PermAdmin},
+	"secret.revoke":             {PermAdmin},
+	"proc.launch":               {PermAux},
+	"proc.signal":               {PermAux, PermAdmin},
+	"proc.list":                 {PermAux, PermAdmin},
+	"profile.create":            {PermAux},
+	"profile.delete":            {PermAux},
+	"fleet.send":                {PermAux},
+	"fleet.request":             {PermAux},
+	"fleet.subscribe":           {PermAux},
+	"fleet.status":              {PermAux, PermAgent, PermAdmin},
+	"release.status":            {PermAux, PermAdmin},
+	"release.stage":             {PermAdmin},
+	"release.activate":          {PermAdmin},
+	"release.rollback":          {PermAdmin},
+	"release.quarantine":        {PermAdmin},
+	"gate.run":                  {PermAux},
+	"gate.report":               {PermAux},
+	"stop.status":               {PermAux, PermAgent, PermAdmin},
+	"stop.set":                  {PermAdmin},
+	"stop.clear":                {PermAdmin},
+	"telemetry.flight_recorder": {PermAux, PermAdmin},
+	"identity.verify_assertion": {PermAux},
+	"sign.verify":               {PermAux},
+	"live.publish":              {PermAux},
+	"live.subscribe":            {PermAux},
+	"live.reply":                {PermAux},
+}
+
+// ClassifyPrincipal maps a resolved principal identifier (e.g. "aux", "agent:coder",
+// "plugin:telegram@node", "mcp:git@coder", "admin", or shorthand "X", "G", "P", "A")
+// to its section 2.2 PrincipalType.
+func ClassifyPrincipal(principal string) (PrincipalType, bool) {
+	p := strings.TrimSpace(principal)
+	switch {
+	case p == "aux" || p == string(PermAux):
+		return PermAux, true
+	case p == "agent" || strings.HasPrefix(p, "agent:") || p == string(PermAgent):
+		return PermAgent, true
+	case p == "plugin" || strings.HasPrefix(p, "plugin:") ||
+		p == "mcp" || strings.HasPrefix(p, "mcp:") || p == string(PermPlugin):
+		return PermPlugin, true
+	case p == "admin" || p == string(PermAdmin):
+		return PermAdmin, true
+	default:
+		return "", false
+	}
+}
+
+// IsMethodAllowed reports whether principal is permitted to invoke method according to section 2.2.
+func IsMethodAllowed(method, principal string) bool {
+	allowed, ok := MethodPermissions[method]
+	if !ok {
+		return false
+	}
+	pt, ok := ClassifyPrincipal(principal)
+	if !ok {
+		return false
+	}
+	return slices.Contains(allowed, pt)
+}
+
+// Server serves core.v1 JSON-RPC 2.0 requests over a local socket or named pipe.
+type Server struct {
+	Ledger    *ledger.Writer
+	Policy    *policy.Engine
+	Principal func(Peer) (string, error)
+
+	// Optional metadata returned by core.hello and policy.status.
+	NodeID       string
+	Role         string
+	CoreVersion  string
+	BundleHash   string
+	PolicySource string
+	Overrides    int
+
+	// Logf receives non-fatal transport events (a rejected client, an accept
+	// error Serve recovered from). Nil means log.Printf.
+	Logf func(format string, args ...any)
+
+	mu       sync.Mutex
+	cache    *idempotencyLRU
+	inflight map[string]*inflightCall
+}
+
+// inflightCall lets concurrent requests that share a request_id wait for the first
+// one instead of executing twice (docs/spec/05-design.md section 5.2).
+type inflightCall struct {
+	fingerprint string
+	done        chan struct{}
+	resp        rpcResponse
+}
+
+// idempotencyEntry stores the fingerprinted request and serialized result in the in-memory LRU cache.
+// Note: this is an in-memory LRU (capacity defaultIdempotencyCap, keyed by principal and
+// request_id). It satisfies the first-slice single-process idempotency of docs/spec/05-design.md
+// section 5.2; results do not survive a restart and old entries are evicted. A durable store is a
+// later card. Errors are never cached, so a failed call can be retried with the same request_id.
+type idempotencyEntry struct {
+	key         string
+	fingerprint string
+	result      json.RawMessage
+}
+
+type idempotencyLRU struct {
+	cap   int
+	ll    *list.List
+	items map[string]*list.Element
+}
+
+func newIdempotencyLRU(capacity int) *idempotencyLRU {
+	if capacity <= 0 {
+		capacity = defaultIdempotencyCap
+	}
+	return &idempotencyLRU{
+		cap:   capacity,
+		ll:    list.New(),
+		items: make(map[string]*list.Element, capacity),
+	}
+}
+
+func (c *idempotencyLRU) get(key string) (idempotencyEntry, bool) {
+	el, ok := c.items[key]
+	if !ok {
+		return idempotencyEntry{}, false
+	}
+	c.ll.MoveToFront(el)
+	return el.Value.(idempotencyEntry), true
+}
+
+func (c *idempotencyLRU) put(entry idempotencyEntry) {
+	if el, ok := c.items[entry.key]; ok {
+		c.ll.MoveToFront(el)
+		el.Value = entry
+		return
+	}
+	if c.ll.Len() >= c.cap {
+		oldest := c.ll.Back()
+		if oldest != nil {
+			c.ll.Remove(oldest)
+			oldEntry := oldest.Value.(idempotencyEntry)
+			delete(c.items, oldEntry.key)
+		}
+	}
+	el := c.ll.PushFront(entry)
+	c.items[entry.key] = el
+}
+
+// ListenAndServe opens a platform transport listener on endpoint and serves connections until ctx is canceled.
+func (s *Server) ListenAndServe(ctx context.Context, endpoint string) error {
+	ln, err := Listen(endpoint)
+	if err != nil {
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+// ErrClientFailed marks an Accept error that concerns one client only (it left
+// before its peer credentials could be read, its connect failed, ...). The
+// transport has already closed that connection; Serve logs it and keeps accepting.
+var ErrClientFailed = errors.New("api: client connection failed")
+
+// ErrAcceptTemporary marks an Accept error the listener can recover from (EMFILE,
+// ENFILE, ENOBUFS, a failed pipe-instance creation). Serve backs off and retries.
+var ErrAcceptTemporary = errors.New("api: temporary accept failure")
+
+// acceptError tags a transport error with its kind (ErrClientFailed or
+// ErrAcceptTemporary) while keeping the cause reachable through errors.Is/As.
+type acceptError struct {
+	kind  error
+	cause error
+}
+
+func (e *acceptError) Error() string   { return e.kind.Error() + ": " + e.cause.Error() }
+func (e *acceptError) Unwrap() []error { return []error{e.kind, e.cause} }
+
+func clientFailed(cause error) error    { return &acceptError{kind: ErrClientFailed, cause: cause} }
+func acceptTemporary(cause error) error { return &acceptError{kind: ErrAcceptTemporary, cause: cause} }
+
+// Accept-retry backoff after a temporary or unclassified Accept error: 5ms
+// doubling to 1s, reset by the next successful Accept (as net/http does).
+const (
+	acceptBackoffMin = 5 * time.Millisecond
+	acceptBackoffMax = time.Second
+)
+
+func (s *Server) logf(format string, args ...any) {
+	if s.Logf != nil {
+		s.Logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
+}
+
+// peerResolver is implemented by a Conn whose peer identity is completed only
+// after the first request bytes arrive (Windows: ImpersonateNamedPipeClient
+// needs data read from the pipe). ServeConn calls it before handling any request
+// and closes the connection if it fails.
+type peerResolver interface {
+	ResolvePeer() (Peer, error)
+}
+
+// Serve accepts connections from ln and handles each in a goroutine until ctx is
+// canceled or ln is closed; those are the only two ways it ends, and both return
+// nil. One client can never stop it: a per-client Accept failure (ErrClientFailed)
+// is logged and skipped, and any other Accept error is logged and retried with
+// backoff (5ms doubling to 1s, reset on success).
+func (s *Server) Serve(ctx context.Context, ln Listener) error {
+	if ln == nil {
+		return errors.New("api: listener must not be nil")
+	}
+
+	var (
+		wg        sync.WaitGroup
+		connsMu   sync.Mutex
+		openConns = make(map[Conn]struct{})
+	)
+
+	stopDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = ln.Close()
+			connsMu.Lock()
+			for c := range openConns {
+				_ = c.Close()
+			}
+			connsMu.Unlock()
+		case <-stopDone:
+		}
+	}()
+	defer close(stopDone)
+
+	var backoff time.Duration
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			if errors.Is(err, ErrClientFailed) {
+				s.logf("api: %s: rejected one client, still accepting: %v", ln.Addr(), err)
+				continue
+			}
+			if isClosedConnErr(err) {
+				break
+			}
+			if backoff == 0 {
+				backoff = acceptBackoffMin
+			} else if backoff *= 2; backoff > acceptBackoffMax {
+				backoff = acceptBackoffMax
+			}
+			s.logf("api: %s: accept error, retrying in %v: %v", ln.Addr(), backoff, err)
+			t := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+			case <-t.C:
+			}
+			continue
+		}
+		backoff = 0
+
+		connsMu.Lock()
+		openConns[conn] = struct{}{}
+		connsMu.Unlock()
+
+		wg.Add(1)
+		go func(c Conn) {
+			defer wg.Done()
+			defer func() {
+				connsMu.Lock()
+				delete(openConns, c)
+				connsMu.Unlock()
+				_ = c.Close()
+			}()
+			s.ServeConn(ctx, c)
+		}(conn)
+	}
+
+	wg.Wait()
+	return nil
+}
+
+// isClosedConnErr reports whether an Accept error means the listener itself is
+// closed. Per-client errors are tagged ErrClientFailed and checked before this.
+func isClosedConnErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "use of closed") ||
+		strings.Contains(msg, "closed network connection") ||
+		strings.Contains(msg, "listener closed")
+}
+
+// rpcRequest is the wire format of an incoming JSON-RPC 2.0 request line.
+type rpcRequest struct {
+	JSONRPC   string          `json:"jsonrpc"`
+	ID        json.RawMessage `json:"id"`
+	RequestID string          `json:"request_id,omitempty"`
+	Method    string          `json:"method"`
+	Params    json.RawMessage `json:"params,omitempty"`
+}
+
+// rpcErrorObject is the JSON-RPC 2.0 error object whose data carries *errs.Error.
+type rpcErrorObject struct {
+	Code    int         `json:"code"`
+	Message string      `json:"message"`
+	Data    *errs.Error `json:"data"`
+}
+
+// rpcResponse is the wire format of an outgoing JSON-RPC 2.0 response line.
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcErrorObject `json:"error,omitempty"`
+}
+
+// ServeConn reads LF-delimited JSON-RPC 2.0 requests from conn and writes one LF-delimited response per request.
+func (s *Server) ServeConn(ctx context.Context, conn Conn) {
+	peer := conn.Peer()
+	resolver, pending := conn.(peerResolver)
+	br := bufio.NewReaderSize(conn, 64*1024)
+
+	if pending {
+		// Wait for the first request bytes, then finish the identity before any
+		// request is handled; fail closed by dropping only this connection.
+		if _, err := br.Peek(1); err != nil {
+			return
+		}
+		p, err := resolver.ResolvePeer()
+		if err != nil {
+			s.logf("api: rejected one client, peer credentials unavailable: %v", err)
+			return
+		}
+		peer = p
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		line, oversize, err := readLFLine(br, MaxLineBytes)
+		if oversize {
+			resp := newErrorResponse(
+				json.RawMessage("null"),
+				rpcCodeInvalidRequest,
+				CodeInvalid,
+				fmt.Sprintf("request line exceeds maximum length of %d bytes", MaxLineBytes),
+			)
+			if writeErr := writeJSONLine(conn, resp); writeErr != nil {
+				return
+			}
+			if err != nil {
+				return
+			}
+			continue
+		}
+		if len(line) == 0 && err != nil {
+			return
+		}
+
+		line = bytes.TrimSuffix(line, []byte{'\r'})
+		if len(bytes.TrimSpace(line)) == 0 {
+			if err != nil {
+				return
+			}
+			continue
+		}
+
+		resp := s.handleLine(ctx, peer, line)
+		if writeErr := writeJSONLine(conn, resp); writeErr != nil {
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// readLFLine reads a single line delimited ONLY by LF ('\n', 0x0A) up to maxBytes.
+// Unlike scanners that split on Unicode line separators, bytes such as U+2028 or U+2029
+// are preserved verbatim inside the returned slice. If the line before '\n' exceeds maxBytes,
+// readLFLine drains the remainder of the line up to '\n' or EOF and returns oversize=true.
+func readLFLine(r *bufio.Reader, maxBytes int) (line []byte, oversize bool, err error) {
+	var buf []byte
+	for {
+		frag, readErr := r.ReadSlice('\n')
+		if readErr == nil {
+			// Found '\n' at the end of frag.
+			content := frag[:len(frag)-1]
+			if oversize || len(buf)+len(content) > maxBytes {
+				return nil, true, nil
+			}
+			if len(buf) == 0 {
+				out := make([]byte, len(content))
+				copy(out, content)
+				return out, false, nil
+			}
+			buf = append(buf, content...)
+			return buf, false, nil
+		}
+
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			if !oversize {
+				if len(buf)+len(frag) > maxBytes {
+					oversize = true
+					buf = nil
+				} else {
+					buf = append(buf, frag...)
+				}
+			}
+			continue
+		}
+
+		// EOF or underlying I/O error before '\n'.
+		if len(frag) > 0 {
+			if oversize || len(buf)+len(frag) > maxBytes {
+				return nil, true, readErr
+			}
+			buf = append(buf, frag...)
+		}
+		return buf, oversize, readErr
+	}
+}
+
+func writeJSONLine(w io.Writer, resp rpcResponse) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(resp); err != nil {
+		return err
+	}
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+func newErrorResponse(id json.RawMessage, rpcCode int, errCode, message string) rpcResponse {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	e := errs.New(errCode, message)
+	return rpcResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error: &rpcErrorObject{
+			Code:    rpcCode,
+			Message: e.Error(),
+			Data:    e,
+		},
+	}
+}
+
+func (s *Server) resolvePrincipal(peer Peer) (string, error) {
+	if s.Principal != nil {
+		p, err := s.Principal(peer)
+		if err != nil {
+			return "", err
+		}
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return "", errors.New("empty principal")
+		}
+		return p, nil
+	}
+	// Fail closed: without a resolver no caller identity can be established.
+	return "", errors.New("server has no principal resolver")
+}
+
+func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResponse {
+	var req rpcRequest
+	if err := json.Unmarshal(line, &req); err != nil {
+		return newErrorResponse(
+			json.RawMessage("null"),
+			rpcCodeParseError,
+			CodeInvalid,
+			fmt.Sprintf("malformed JSON-RPC request: %v", err),
+		)
+	}
+
+	id := req.ID
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+
+	if req.JSONRPC != "" && req.JSONRPC != "2.0" {
+		return newErrorResponse(
+			id,
+			rpcCodeInvalidRequest,
+			CodeInvalid,
+			fmt.Sprintf("unsupported jsonrpc version %q", req.JSONRPC),
+		)
+	}
+	if req.Method == "" {
+		return newErrorResponse(
+			id,
+			rpcCodeInvalidRequest,
+			CodeInvalid,
+			"method is required",
+		)
+	}
+
+	principal, err := s.resolvePrincipal(peer)
+	if err != nil {
+		return newErrorResponse(
+			id,
+			rpcCodeServerError,
+			errs.E_UNAUTHENTICATED,
+			fmt.Sprintf("caller identity not established: %v", err),
+		)
+	}
+
+	if _, known := MethodPermissions[req.Method]; !known {
+		return newErrorResponse(
+			id,
+			rpcCodeMethodNotFound,
+			errs.E_NOT_FOUND,
+			fmt.Sprintf("unknown method %q", req.Method),
+		)
+	}
+
+	if !IsMethodAllowed(req.Method, principal) {
+		return newErrorResponse(
+			id,
+			rpcCodeServerError,
+			errs.E_FORBIDDEN,
+			fmt.Sprintf("principal %q is not allowed to call %q", principal, req.Method),
+		)
+	}
+
+	reqID, cleanParams := extractRequestIDAndCleanParams(req.RequestID, req.Params)
+	if reqID == "" {
+		return withID(s.execute(ctx, principal, req.Method, cleanParams), id)
+	}
+
+	cacheKey := principal + "\x00" + reqID
+	fingerprint := computeRequestFingerprint(req.Method, cleanParams)
+	conflict := func() rpcResponse {
+		return newErrorResponse(id, rpcCodeServerError, errs.E_CONFLICT,
+			fmt.Sprintf("request_id %q already used with different method or params", reqID))
+	}
+
+	s.mu.Lock()
+	if s.cache == nil {
+		s.cache = newIdempotencyLRU(defaultIdempotencyCap)
+	}
+	if s.inflight == nil {
+		s.inflight = make(map[string]*inflightCall)
+	}
+	if cached, ok := s.cache.get(cacheKey); ok {
+		s.mu.Unlock()
+		if cached.fingerprint != fingerprint {
+			return conflict()
+		}
+		return rpcResponse{JSONRPC: "2.0", ID: id, Result: cached.result}
+	}
+	if call, ok := s.inflight[cacheKey]; ok {
+		s.mu.Unlock()
+		if call.fingerprint != fingerprint {
+			return conflict()
+		}
+		select {
+		case <-call.done:
+			return withID(call.resp, id)
+		case <-ctx.Done():
+			return newErrorResponse(id, rpcCodeServerError, errs.E_UNAVAILABLE, "server shutting down")
+		}
+	}
+	call := &inflightCall{fingerprint: fingerprint, done: make(chan struct{})}
+	s.inflight[cacheKey] = call
+	s.mu.Unlock()
+
+	resp := s.execute(ctx, principal, req.Method, cleanParams)
+
+	s.mu.Lock()
+	if resp.Error == nil {
+		s.cache.put(idempotencyEntry{key: cacheKey, fingerprint: fingerprint, result: resp.Result})
+	}
+	delete(s.inflight, cacheKey)
+	call.resp = resp
+	s.mu.Unlock()
+	close(call.done)
+
+	return withID(resp, id)
+}
+
+// execute dispatches one method call and encodes its outcome as a response without an id.
+func (s *Server) execute(ctx context.Context, principal, method string, params json.RawMessage) rpcResponse {
+	result, rpcCode, errObj := s.dispatch(ctx, principal, method, params)
+	if errObj != nil {
+		return rpcResponse{
+			JSONRPC: "2.0",
+			Error:   &rpcErrorObject{Code: rpcCode, Message: errObj.Error(), Data: errObj},
+		}
+	}
+	rawResult, err := marshalNoEscape(result)
+	if err != nil {
+		return newErrorResponse(nil, rpcCodeInternalError, errs.E_INTERNAL, err.Error())
+	}
+	return rpcResponse{JSONRPC: "2.0", Result: rawResult}
+}
+
+func withID(resp rpcResponse, id json.RawMessage) rpcResponse {
+	resp.ID = id
+	return resp
+}
+
+func marshalNoEscape(v any) (json.RawMessage, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(bytes.TrimRight(buf.Bytes(), "\n")), nil
+}
+
+func extractRequestIDAndCleanParams(topReqID string, rawParams json.RawMessage) (string, json.RawMessage) {
+	reqID := strings.TrimSpace(topReqID)
+	if len(rawParams) == 0 || string(rawParams) == "null" {
+		return reqID, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(rawParams, &obj); err != nil {
+		return reqID, rawParams
+	}
+	if rawID, ok := obj["request_id"]; ok {
+		var paramReqID string
+		if err := json.Unmarshal(rawID, &paramReqID); err == nil && reqID == "" {
+			reqID = strings.TrimSpace(paramReqID)
+		}
+		delete(obj, "request_id")
+		cleaned, err := json.Marshal(obj)
+		if err == nil {
+			return reqID, cleaned
+		}
+	}
+	return reqID, rawParams
+}
+
+func computeRequestFingerprint(method string, params json.RawMessage) string {
+	var canonParams []byte
+	if len(params) == 0 || string(params) == "null" {
+		canonParams = []byte("{}")
+	} else if c, err := envelope.Canonical(params); err == nil {
+		canonParams = c
+	} else {
+		canonParams = bytes.TrimSpace(params)
+	}
+	h := sha256.New()
+	h.Write([]byte(method))
+	h.Write([]byte{0})
+	h.Write(canonParams)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *Server) dispatch(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
+	switch method {
+	case "core.hello":
+		return s.handleHello(principal, params)
+	case "health.ping":
+		return s.handleHealthPing(params)
+	case "ledger.append":
+		return s.handleLedgerAppend(ctx, principal, params)
+	case "ledger.read":
+		return s.handleLedgerRead(principal, params)
+	case "ledger.head":
+		return s.handleLedgerHead()
+	case "ledger.verify":
+		return s.handleLedgerVerify(params)
+	case "policy.decide":
+		return s.handlePolicyDecide(principal, params)
+	case "policy.status":
+		return s.handlePolicyStatus()
+	default:
+		return nil, rpcCodeMethodNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("method %q is not implemented in this slice", method))
+	}
+}
+
+// HelloParams are the parameters for core.hello (docs/spec/05-design.md section 2.2).
+type HelloParams struct {
+	ClientVersion string   `json:"client_version,omitempty"`
+	API           []string `json:"api,omitempty"`
+}
+
+// HelloResult is the result of core.hello (docs/spec/05-design.md section 2.2).
+type HelloResult struct {
+	CoreVersion string   `json:"core_version"`
+	APIVersions []string `json:"api_versions"`
+	NodeID      string   `json:"node_id"`
+	Role        string   `json:"role"`
+	Principal   string   `json:"principal"`
+}
+
+func (s *Server) handleHello(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+	var params HelloParams
+	if len(rawParams) > 0 {
+		if err := json.Unmarshal(rawParams, &params); err != nil {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid core.hello params: %v", err))
+		}
+	}
+	if len(params.API) > 0 && !slices.Contains(params.API, APIVersionV1) {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("unsupported api versions %v (server supports %s)", params.API, APIVersionV1))
+	}
+
+	coreVer := s.CoreVersion
+	if coreVer == "" {
+		coreVer = version.Version
+	}
+	nodeID := s.NodeID
+	if nodeID == "" {
+		nodeID = "n-local"
+	}
+	role := s.Role
+	if role == "" {
+		role = "minion"
+	}
+
+	return HelloResult{
+		CoreVersion: coreVer,
+		APIVersions: []string{APIVersionV1},
+		NodeID:      nodeID,
+		Role:        role,
+		Principal:   principal,
+	}, 0, nil
+}
+
+// PingParams are the parameters for health.ping (docs/spec/05-design.md section 2.2).
+type PingParams struct {
+	LoopSeq int64  `json:"loop_seq,omitempty"`
+	Status  string `json:"status,omitempty"`
+}
+
+// PingResult is the result of health.ping (docs/spec/05-design.md section 2.2).
+type PingResult struct {
+	OK bool `json:"ok"`
+}
+
+func (s *Server) handleHealthPing(rawParams json.RawMessage) (any, int, *errs.Error) {
+	var params PingParams
+	if len(rawParams) > 0 {
+		if err := json.Unmarshal(rawParams, &params); err != nil {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid health.ping params: %v", err))
+		}
+	}
+	return PingResult{OK: true}, 0, nil
+}
+
+// AppendEventInput represents a single event in ledger.append params (docs/spec/05-design.md section 2.2).
+//
+// NodeID and Imported are not part of the 2.2 caller contract
+// ({kind, session_id?, turn_id?, payload|blob_ref, sensitivity}). They are decoded
+// only so that handleLedgerAppend can refuse them: the core always stamps its own
+// node and imported=0, and imported events come from sync import, never a socket caller.
+type AppendEventInput struct {
+	NodeID      string          `json:"node_id,omitempty"`
+	AgentID     string          `json:"agent_id,omitempty"`
+	SessionID   string          `json:"session_id,omitempty"`
+	TurnID      string          `json:"turn_id,omitempty"`
+	Kind        string          `json:"kind"`
+	Sensitivity string          `json:"sensitivity"`
+	KeyID       string          `json:"key_id,omitempty"`
+	Payload     json.RawMessage `json:"payload,omitempty"`
+	PayloadCT   []byte          `json:"payload_ct,omitempty"`
+	BlobRef     string          `json:"blob_ref,omitempty"`
+	PayloadHash string          `json:"payload_hash,omitempty"`
+	Imported    int             `json:"imported,omitempty"`
+}
+
+// LedgerAppendParams are the parameters for ledger.append (docs/spec/05-design.md section 2.2).
+type LedgerAppendParams struct {
+	Events []AppendEventInput `json:"events"`
+}
+
+func (s *Server) handleLedgerAppend(ctx context.Context, principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+	if s.Ledger == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
+	}
+	if len(rawParams) == 0 {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "ledger.append params required")
+	}
+
+	var params LedgerAppendParams
+	if err := json.Unmarshal(rawParams, &params); err != nil {
+		// Also accept a top-level array of events directly.
+		var directEvents []AppendEventInput
+		if arrErr := json.Unmarshal(rawParams, &directEvents); arrErr != nil {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid ledger.append params: %v", err))
+		}
+		params.Events = directEvents
+	}
+	if len(params.Events) == 0 {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "ledger.append requires at least one event")
+	}
+
+	callerClass, _ := ClassifyPrincipal(principal)
+	callerAgentID := strings.TrimPrefix(principal, "agent:")
+
+	events := make([]ledger.Event, len(params.Events))
+	for i, in := range params.Events {
+		if in.NodeID != "" || in.Imported != 0 {
+			return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("event[%d]: node_id and imported are set by the core and may not be supplied by %q", i, principal))
+		}
+		agentID := in.AgentID
+		if callerClass == PermAgent {
+			if agentID != "" && agentID != callerAgentID && agentID != principal {
+				return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("agent principal %q cannot append events for agent %q", principal, agentID))
+			}
+			if agentID == "" {
+				agentID = callerAgentID
+			}
+		}
+
+		sensitivity := in.Sensitivity
+		if sensitivity == "" {
+			sensitivity = ledger.SensitivityPublic
+		}
+
+		var payloadBytes []byte
+		if len(in.Payload) > 0 && string(in.Payload) != "null" {
+			payloadBytes = []byte(in.Payload)
+		} else if len(in.PayloadCT) > 0 {
+			payloadBytes = in.PayloadCT
+		}
+
+		events[i] = ledger.Event{
+			// NodeID empty: the writer stamps its own node. Imported stays 0.
+			AgentID:     agentID,
+			SessionID:   in.SessionID,
+			TurnID:      in.TurnID,
+			Kind:        in.Kind,
+			Principal:   principal,
+			Sensitivity: sensitivity,
+			KeyID:       in.KeyID,
+			Payload:     payloadBytes,
+			BlobRef:     in.BlobRef,
+			PayloadHash: in.PayloadHash,
+		}
+	}
+
+	receipts, err := s.Ledger.Append(ctx, events)
+	if err != nil {
+		// The ledger reports per-event validation failures as "ledger: event[i]: ...";
+		// anything else (closed writer, SQLite failure) is an internal error.
+		if strings.HasPrefix(err.Error(), "ledger: event[") {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, err.Error())
+		}
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	return receipts, 0, nil
+}
+
+// LedgerReadFilter filters events in ledger.read (docs/spec/05-design.md section 2.2).
+type LedgerReadFilter struct {
+	Kinds     []string `json:"kinds,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
+	AgentID   string   `json:"agent_id,omitempty"`
+}
+
+// LedgerReadParams are the parameters for ledger.read (docs/spec/05-design.md section 2.2).
+type LedgerReadParams struct {
+	FromSeq int64            `json:"from_seq,omitempty"`
+	Limit   int              `json:"limit,omitempty"`
+	Filter  LedgerReadFilter `json:"filter,omitempty"`
+}
+
+// EventRecord is the JSON representation of a ledger event returned by ledger.read.
+type EventRecord struct {
+	Seq         int64           `json:"seq"`
+	EventID     string          `json:"event_id"`
+	NodeID      string          `json:"node_id"`
+	TS          string          `json:"ts"`
+	AgentID     string          `json:"agent_id,omitempty"`
+	SessionID   string          `json:"session_id,omitempty"`
+	TurnID      string          `json:"turn_id,omitempty"`
+	Kind        string          `json:"kind"`
+	Principal   string          `json:"principal"`
+	Sensitivity string          `json:"sensitivity"`
+	KeyID       string          `json:"key_id,omitempty"`
+	Payload     json.RawMessage `json:"payload,omitempty"`
+	PayloadCT   []byte          `json:"payload_ct,omitempty"`
+	BlobRef     string          `json:"blob_ref,omitempty"`
+	PayloadHash string          `json:"payload_hash"`
+	PrevHash    string          `json:"prev_hash"`
+	Hash        string          `json:"hash"`
+	Imported    int             `json:"imported"`
+}
+
+// LedgerReadResult is the result of ledger.read (docs/spec/05-design.md section 2.2).
+type LedgerReadResult struct {
+	Events []EventRecord `json:"events"`
+}
+
+func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+	if s.Ledger == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
+	}
+
+	var params LedgerReadParams
+	if len(rawParams) > 0 {
+		if err := json.Unmarshal(rawParams, &params); err != nil {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid ledger.read params: %v", err))
+		}
+	}
+	if params.Limit < 0 {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "limit must not be negative")
+	}
+	limit := params.Limit
+	if limit == 0 || limit > MaxReadLimit {
+		limit = MaxReadLimit
+	}
+	fromSeq := params.FromSeq
+	if fromSeq < 1 {
+		fromSeq = 1
+	}
+
+	callerClass, _ := ClassifyPrincipal(principal)
+	callerAgentID := strings.TrimPrefix(principal, "agent:")
+	if callerClass == PermAgent && params.Filter.AgentID != "" {
+		filterAgent := strings.TrimPrefix(params.Filter.AgentID, "agent:")
+		if filterAgent != callerAgentID {
+			return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("agent principal %q cannot read events for agent %q", principal, params.Filter.AgentID))
+		}
+	}
+
+	matches := func(ev ledger.Event) bool {
+		if callerClass == PermAgent {
+			evAgent := strings.TrimPrefix(ev.AgentID, "agent:")
+			evPrinc := strings.TrimPrefix(ev.Principal, "agent:")
+			if evAgent != callerAgentID && evPrinc != callerAgentID {
+				return false
+			}
+		}
+		if len(params.Filter.Kinds) > 0 && !slices.Contains(params.Filter.Kinds, ev.Kind) {
+			return false
+		}
+		if params.Filter.SessionID != "" && ev.SessionID != params.Filter.SessionID {
+			return false
+		}
+		if params.Filter.AgentID != "" {
+			wantAgent := strings.TrimPrefix(params.Filter.AgentID, "agent:")
+			gotAgent := strings.TrimPrefix(ev.AgentID, "agent:")
+			if gotAgent != wantAgent {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Read in bounded pages of MaxReadLimit events and filter each page, so at most
+	// one page is held in memory however large the ledger is (docs/spec/05-design.md
+	// section 1, "limit at most 500"). Never call s.Ledger.Read with limit 0 here:
+	// that loads every event from fromSeq to head.
+	out := make([]EventRecord, 0, limit)
+	cursor := fromSeq
+	for len(out) < limit {
+		page, err := s.Ledger.Read(cursor, MaxReadLimit)
+		if err != nil {
+			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+		}
+		for _, ev := range page {
+			if len(out) >= limit {
+				break
+			}
+			if matches(ev) {
+				out = append(out, toEventRecord(ev))
+			}
+		}
+		if len(page) < MaxReadLimit {
+			break // reached the head
+		}
+		cursor = page[len(page)-1].Seq + 1
+	}
+
+	return LedgerReadResult{Events: out}, 0, nil
+}
+
+// toEventRecord converts a ledger event to its ledger.read JSON form.
+func toEventRecord(ev ledger.Event) EventRecord {
+	rec := EventRecord{
+		Seq:         ev.Seq,
+		EventID:     ev.EventID,
+		NodeID:      ev.NodeID,
+		TS:          ev.TS,
+		AgentID:     ev.AgentID,
+		SessionID:   ev.SessionID,
+		TurnID:      ev.TurnID,
+		Kind:        ev.Kind,
+		Principal:   ev.Principal,
+		Sensitivity: ev.Sensitivity,
+		KeyID:       ev.KeyID,
+		BlobRef:     ev.BlobRef,
+		PayloadHash: ev.PayloadHash,
+		PrevHash:    ev.PrevHash,
+		Hash:        ev.Hash,
+		Imported:    ev.Imported,
+	}
+	if len(ev.Payload) > 0 {
+		rec.PayloadCT = ev.Payload
+		if json.Valid(ev.Payload) {
+			rec.Payload = json.RawMessage(ev.Payload)
+		} else {
+			quoted, _ := json.Marshal(string(ev.Payload))
+			rec.Payload = json.RawMessage(quoted)
+		}
+	}
+	return rec
+}
+
+// LedgerHeadResult is the result of ledger.head (docs/spec/05-design.md section 2.2).
+type LedgerHeadResult struct {
+	Seq  int64  `json:"seq"`
+	Hash string `json:"hash"`
+}
+
+func (s *Server) handleLedgerHead() (any, int, *errs.Error) {
+	if s.Ledger == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
+	}
+	seq, hash := s.Ledger.Head()
+	return LedgerHeadResult{
+		Seq:  seq,
+		Hash: hash,
+	}, 0, nil
+}
+
+// LedgerVerifyParams are the parameters for ledger.verify (docs/spec/05-design.md section 2.2).
+type LedgerVerifyParams struct {
+	FromSeq int64 `json:"from_seq,omitempty"`
+}
+
+// LedgerVerifyResult is the result of ledger.verify (docs/spec/05-design.md section 2.2).
+type LedgerVerifyResult struct {
+	OK          bool   `json:"ok"`
+	FirstBadSeq *int64 `json:"first_bad_seq,omitempty"`
+}
+
+func (s *Server) handleLedgerVerify(rawParams json.RawMessage) (any, int, *errs.Error) {
+	if s.Ledger == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
+	}
+	var params LedgerVerifyParams
+	if len(rawParams) > 0 {
+		if err := json.Unmarshal(rawParams, &params); err != nil {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid ledger.verify params: %v", err))
+		}
+	}
+	err := s.Ledger.Verify(params.FromSeq)
+	if err == nil {
+		return LedgerVerifyResult{OK: true}, 0, nil
+	}
+	var verr *ledger.VerifyError
+	if errors.As(err, &verr) {
+		badSeq := verr.Seq
+		return LedgerVerifyResult{
+			OK:          false,
+			FirstBadSeq: &badSeq,
+		}, 0, nil
+	}
+	return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+}
+
+// PolicyDecideResult is the result of policy.decide (docs/spec/05-design.md section 2.2).
+type PolicyDecideResult struct {
+	Decision      policy.Effect `json:"decision"`
+	PolicyIDs     []string      `json:"policy_ids"`
+	Reasons       []string      `json:"reasons,omitempty"`
+	BundleVersion string        `json:"bundle_version"`
+}
+
+func (s *Server) handlePolicyDecide(callerPrincipal string, rawParams json.RawMessage) (any, int, *errs.Error) {
+	if len(rawParams) == 0 {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "policy.decide params required")
+	}
+	var req policy.Request
+	if err := json.Unmarshal(rawParams, &req); err != nil {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid policy.decide params: %v", err))
+	}
+	if req.Action == "" {
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "policy.decide action is required")
+	}
+	if req.Principal == "" {
+		req.Principal = callerPrincipal
+	}
+	// Agents may only ask about their own principal (section 2.2: G = own resources only).
+	if pt, _ := ClassifyPrincipal(callerPrincipal); pt == PermAgent && req.Principal != callerPrincipal {
+		return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("agent principal %q cannot ask policy.decide for %q", callerPrincipal, req.Principal))
+	}
+
+	var dec policy.Decision
+	if s.Policy != nil {
+		dec = s.Policy.Decide(req)
+	} else {
+		dec = (&policy.Engine{}).Decide(req)
+	}
+
+	policyIDs := dec.PolicyIDs
+	if policyIDs == nil {
+		policyIDs = []string{}
+	}
+	bundleVer := dec.BundleVersion
+	if bundleVer == "" {
+		bundleVer = "none"
+	}
+
+	return PolicyDecideResult{
+		Decision:      dec.Effect,
+		PolicyIDs:     policyIDs,
+		Reasons:       dec.Reasons,
+		BundleVersion: bundleVer,
+	}, 0, nil
+}
+
+// PolicyStatusResult is the result of policy.status (docs/spec/05-design.md section 2.2).
+type PolicyStatusResult struct {
+	BundleVersion string `json:"bundle_version"`
+	BundleHash    string `json:"bundle_hash"`
+	Source        string `json:"source"`
+	Overrides     int    `json:"overrides"`
+}
+
+func (s *Server) handlePolicyStatus() (any, int, *errs.Error) {
+	var bundleVer string
+	if s.Policy != nil {
+		bundleVer = s.Policy.Decide(policy.Request{}).BundleVersion
+	}
+
+	source := s.PolicySource
+	bundleHash := s.BundleHash
+
+	if bundleVer == "" {
+		bundleVer = "none"
+		if source == "" {
+			source = "none"
+		}
+		if bundleHash == "" {
+			sum := sha256.Sum256(nil)
+			bundleHash = "sha256:" + hex.EncodeToString(sum[:])
+		}
+	} else {
+		if source == "" {
+			source = "fleet"
+		}
+		if bundleHash == "" {
+			sum := sha256.Sum256([]byte(bundleVer))
+			bundleHash = "sha256:" + hex.EncodeToString(sum[:])
+		}
+	}
+
+	return PolicyStatusResult{
+		BundleVersion: bundleVer,
+		BundleHash:    bundleHash,
+		Source:        source,
+		Overrides:     s.Overrides,
+	}, 0, nil
+}
