@@ -1,0 +1,242 @@
+// Package events defines the v1 ledger event kinds and payload field contracts
+// as specified in docs/spec/05-design.md section 3.2 (schema/v1/events.json).
+package events
+
+// Kind is an alias for string representing a v1 ledger event kind.
+type Kind = string
+
+// Ledger event kinds (docs/spec/05-design.md section 3.2).
+const (
+	KindUserMsg           = "user_msg"
+	KindAssistantMsg      = "assistant_msg"
+	KindToolCall          = "tool_call"
+	KindToolResult        = "tool_result"
+	KindSteer             = "steer"
+	KindFollowUp          = "follow_up"
+	KindModelChange       = "model_change"
+	KindUsage             = "usage"
+	KindCompaction        = "compaction"
+	KindCapsuleCreated    = "capsule_created"
+	KindMemoryWrite       = "memory_write"
+	KindSkillWrite        = "skill_write"
+	KindPolicyDecision    = "policy_decision"
+	KindEscalation        = "escalation"
+	KindGrantUsed         = "grant_used"
+	KindApprovalRequested = "approval_requested"
+	KindApprovalDecided   = "approval_decided"
+	KindApprovalExpired   = "approval_expired"
+	KindJoin              = "join"
+	KindRevoke            = "revoke"
+	KindScopeChange       = "scope_change"
+	KindPolicyPublished   = "policy_published"
+	KindPolicyApplied     = "policy_applied"
+	KindChangeProposed    = "change_proposed"
+	KindChangeDecided     = "change_decided"
+	KindReleaseStage      = "release_stage"
+	KindRollback          = "rollback"
+	KindTaskAssigned      = "task_assigned"
+	KindTaskClaimed       = "task_claimed"
+	KindTaskProgress      = "task_progress"
+	KindTaskResult        = "task_result"
+	KindTaskBlocked       = "task_blocked"
+	KindCronJob           = "cron_job"
+	KindCronRun           = "cron_run"
+	KindHookRule          = "hook_rule"
+	KindRuleFired         = "rule_fired"
+	KindPaneAction        = "pane_action"
+	KindPaneOpened        = "pane_opened"
+	KindPaneClosed        = "pane_closed"
+	KindPaneReel          = "pane_reel"
+	KindBlobExpired       = "blob_expired"
+	KindLeaseChange       = "lease_change"
+	KindDegraded          = "degraded"
+	KindRecovered         = "recovered"
+	KindStopSet           = "stop_set"
+	KindStopCleared       = "stop_cleared"
+	KindGuardNotice       = "guard_notice"
+	KindTombstone         = "tombstone"
+	KindConfigChange      = "config_change"
+)
+
+// Unprefixed aliases for convenience.
+const (
+	UserMsg           = KindUserMsg
+	AssistantMsg      = KindAssistantMsg
+	ToolCall          = KindToolCall
+	ToolResult        = KindToolResult
+	Steer             = KindSteer
+	FollowUp          = KindFollowUp
+	ModelChange       = KindModelChange
+	Usage             = KindUsage
+	Compaction        = KindCompaction
+	CapsuleCreated    = KindCapsuleCreated
+	MemoryWrite       = KindMemoryWrite
+	SkillWrite        = KindSkillWrite
+	PolicyDecision    = KindPolicyDecision
+	Escalation        = KindEscalation
+	GrantUsed         = KindGrantUsed
+	ApprovalRequested = KindApprovalRequested
+	ApprovalDecided   = KindApprovalDecided
+	ApprovalExpired   = KindApprovalExpired
+	Join              = KindJoin
+	Revoke            = KindRevoke
+	ScopeChange       = KindScopeChange
+	PolicyPublished   = KindPolicyPublished
+	PolicyApplied     = KindPolicyApplied
+	ChangeProposed    = KindChangeProposed
+	ChangeDecided     = KindChangeDecided
+	ReleaseStage      = KindReleaseStage
+	Rollback          = KindRollback
+	TaskAssigned      = KindTaskAssigned
+	TaskClaimed       = KindTaskClaimed
+	TaskProgress      = KindTaskProgress
+	TaskResult        = KindTaskResult
+	TaskBlocked       = KindTaskBlocked
+	CronJob           = KindCronJob
+	CronRun           = KindCronRun
+	HookRule          = KindHookRule
+	RuleFired         = KindRuleFired
+	PaneAction        = KindPaneAction
+	PaneOpened        = KindPaneOpened
+	PaneClosed        = KindPaneClosed
+	PaneReel          = KindPaneReel
+	BlobExpired       = KindBlobExpired
+	LeaseChange       = KindLeaseChange
+	Degraded          = KindDegraded
+	Recovered         = KindRecovered
+	StopSet           = KindStopSet
+	StopCleared       = KindStopCleared
+	GuardNotice       = KindGuardNotice
+	Tombstone         = KindTombstone
+	ConfigChange      = KindConfigChange
+)
+
+var orderedKinds = []string{
+	KindUserMsg,
+	KindAssistantMsg,
+	KindToolCall,
+	KindToolResult,
+	KindSteer,
+	KindFollowUp,
+	KindModelChange,
+	KindUsage,
+	KindCompaction,
+	KindCapsuleCreated,
+	KindMemoryWrite,
+	KindSkillWrite,
+	KindPolicyDecision,
+	KindEscalation,
+	KindGrantUsed,
+	KindApprovalRequested,
+	KindApprovalDecided,
+	KindApprovalExpired,
+	KindJoin,
+	KindRevoke,
+	KindScopeChange,
+	KindPolicyPublished,
+	KindPolicyApplied,
+	KindChangeProposed,
+	KindChangeDecided,
+	KindReleaseStage,
+	KindRollback,
+	KindTaskAssigned,
+	KindTaskClaimed,
+	KindTaskProgress,
+	KindTaskResult,
+	KindTaskBlocked,
+	KindCronJob,
+	KindCronRun,
+	KindHookRule,
+	KindRuleFired,
+	KindPaneAction,
+	KindPaneOpened,
+	KindPaneClosed,
+	KindPaneReel,
+	KindBlobExpired,
+	KindLeaseChange,
+	KindDegraded,
+	KindRecovered,
+	KindStopSet,
+	KindStopCleared,
+	KindGuardNotice,
+	KindTombstone,
+	KindConfigChange,
+}
+
+var payloadFieldsByKind = map[string][]string{
+	KindUserMsg:           {"content", "model", "usage"},
+	KindAssistantMsg:      {"content", "model", "usage"},
+	KindToolCall:          {"tool_call_id", "tool", "args"},
+	KindToolResult:        {"tool_call_id", "ok", "content", "blob_ref", "truncated", "duration_ms"},
+	KindSteer:             {"text", "by"},
+	KindFollowUp:          {"text", "by"},
+	KindModelChange:       {"scope", "from", "to"},
+	KindUsage:             {"provider", "model", "lane", "input", "output", "cache_read", "cache_write", "cost", "billed"},
+	KindCompaction:        {"covers", "capsule_id", "trigger", "tokens_before", "tokens_after", "coverage_ok"},
+	KindCapsuleCreated:    {"capsule_id", "level", "covers", "fields", "model", "prompt_version"},
+	KindMemoryWrite:       {"item_id", "op", "scope", "sensitivity", "text", "valid_from", "valid_to", "source_event_ids"},
+	KindSkillWrite:        {"skill", "op", "diff_ref", "version"},
+	KindPolicyDecision:    {"action", "resource", "decision", "policy_ids", "bundle_version"},
+	KindEscalation:        {"escalation_id", "op", "digest", "justification", "state"},
+	KindGrantUsed:         {"grant_id", "digest", "os_user", "pid", "exe", "exit_code", "transcript_ref"},
+	KindApprovalRequested: {"request_id", "digest", "risk", "approver", "reason"},
+	KindApprovalDecided:   {"request_id", "digest", "risk", "approver", "reason"},
+	KindApprovalExpired:   {"request_id", "digest", "risk", "approver", "reason"},
+	KindJoin:              {"node_id", "outcome", "reason", "by"},
+	KindRevoke:            {"node_id", "outcome", "reason", "by"},
+	KindScopeChange:       {"node_id", "outcome", "reason", "by"},
+	KindPolicyPublished:   {"version", "hash", "by", "parent"},
+	KindPolicyApplied:     {"version", "hash", "by", "parent"},
+	KindChangeProposed:    {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
+	KindChangeDecided:     {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
+	KindReleaseStage:      {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
+	KindRollback:          {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
+	KindTaskAssigned:      {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskClaimed:       {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskProgress:      {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskResult:        {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskBlocked:       {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindCronJob:           {"job_id", "spec", "next_run_at", "outcome"},
+	KindCronRun:           {"job_id", "spec", "next_run_at", "outcome"},
+	KindHookRule:          {"rule_id", "pattern", "action", "event_id"},
+	KindRuleFired:         {"rule_id", "pattern", "action", "event_id"},
+	KindPaneAction:        {"pane_id", "tier", "target_ref", "before_hash", "after_hash", "actor", "screenshot_ref", "step", "t_ms", "kind", "point", "box", "label", "summary", "text_preview", "chars", "secret", "irreversible", "approval_request_id", "result", "frame_refs"},
+	KindPaneOpened:        {"pane_id", "agent_id", "app", "source", "reason"},
+	KindPaneClosed:        {"pane_id", "agent_id", "app", "source", "reason"},
+	KindPaneReel:          {"pane_id", "segment", "from_t_ms", "to_t_ms", "manifest_ref", "frames", "bytes", "retain_until"},
+	KindBlobExpired:       {"sha256s", "reason", "manifest_refs"},
+	KindLeaseChange:       {"pane_id", "session_id", "from", "to", "by"},
+	KindDegraded:          {"what", "since", "detail"},
+	KindRecovered:         {"what", "since", "detail"},
+	KindStopSet:           {"scope", "by", "kill_inflight"},
+	KindStopCleared:       {"scope", "by", "kill_inflight"},
+	KindGuardNotice:       {"kind", "detail"},
+	KindTombstone:         {"target_event_id", "reason", "by"},
+	KindConfigChange:      {"file", "key", "old_hash", "new_hash", "by"},
+}
+
+// AllKinds returns all v1 event kinds in specification order.
+func AllKinds() []string {
+	out := make([]string, len(orderedKinds))
+	copy(out, orderedKinds)
+	return out
+}
+
+// Valid reports whether kind is a known v1 event kind.
+func Valid(kind string) bool {
+	_, ok := payloadFieldsByKind[kind]
+	return ok
+}
+
+// IsValidKind reports whether kind is a known v1 event kind.
+func IsValidKind(kind string) bool {
+	return Valid(kind)
+}
+
+// PayloadFields returns the expected payload field names for a v1 event kind.
+func PayloadFields(kind string) []string {
+	fields := payloadFieldsByKind[kind]
+	out := make([]string, len(fields))
+	copy(out, fields)
+	return out
+}

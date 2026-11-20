@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trellis.dev/schema/v1/errors.json",
+  "title": "Trellis v1 Shared Error Enum",
+  "description": "Shared error enum and error payload schema for core API, aux API and fleet replies (docs/spec/05-design.md section 5.1).",
+  "schema_version": 1,
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "message",
+    "retryable"
+  ],
+  "properties": {
+    "code": {
+      "$ref": "#/$defs/ErrorCode"
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "details": {
+      "type": "array",
+      "description": "JSON Pointer validation failure details for E_BAD_REQUEST.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "policy_ids": {
+      "type": "array",
+      "description": "Matching Cedar policy IDs for E_POLICY_FORBID.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Approval request ID for E_POLICY_ASK."
+    },
+    "existing_id": {
+      "type": "string",
+      "description": "Existing resource or task ID for E_CONFLICT."
+    },
+    "queued": {
+      "type": "boolean",
+      "description": "Whether the message was queued in the local outbox for E_UNAVAILABLE."
+    },
+    "retry_after_s": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Backoff delay in seconds for E_RATE_LIMITED."
+    },
+    "class": {
+      "type": "string",
+      "enum": [
+        "retry",
+        "compress",
+        "rotate_credential",
+        "fallback",
+        "abort"
+      ],
+      "description": "Provider failure classification for E_PROVIDER (E20-S01)."
+    }
+  },
+  "$defs": {
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "E_BAD_REQUEST",
+        "E_UNAUTHENTICATED",
+        "E_FORBIDDEN",
+        "E_POLICY_FORBID",
+        "E_POLICY_ASK",
+        "E_HARDLINE",
+        "E_NOT_FOUND",
+        "E_CONFLICT",
+        "E_EXPIRED",
+        "E_STALE_EPOCH",
+        "E_BAD_SIGNATURE",
+        "E_UNAVAILABLE",
+        "E_TIMEOUT",
+        "E_RATE_LIMITED",
+        "E_CAP_REACHED",
+        "E_STOPPED",
+        "E_DEGRADED",
+        "E_PROVIDER",
+        "E_INTERNAL",
+        "E_UNKNOWN"
+      ]
+    }
+  },
+  "enum": [
+    "E_BAD_REQUEST",
+    "E_UNAUTHENTICATED",
+    "E_FORBIDDEN",
+    "E_POLICY_FORBID",
+    "E_POLICY_ASK",
+    "E_HARDLINE",
+    "E_NOT_FOUND",
+    "E_CONFLICT",
+    "E_EXPIRED",
+    "E_STALE_EPOCH",
+    "E_BAD_SIGNATURE",
+    "E_UNAVAILABLE",
+    "E_TIMEOUT",
+    "E_RATE_LIMITED",
+    "E_CAP_REACHED",
+    "E_STOPPED",
+    "E_DEGRADED",
+    "E_PROVIDER",
+    "E_INTERNAL",
+    "E_UNKNOWN"
+  ],
+  "errors": [
+    {
+      "code": "E_BAD_REQUEST",
+      "meaning": "Schema validation failed; details has JSON Pointer paths",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_UNAUTHENTICATED",
+      "meaning": "Caller identity not established",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_FORBIDDEN",
+      "meaning": "Principal may not call this method or touch this resource",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_POLICY_FORBID",
+      "meaning": "Cedar forbid; policy_ids included",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_POLICY_ASK",
+      "meaning": "Needs approval; request_id included",
+      "retry": "Wait for decision",
+      "retryable": false
+    },
+    {
+      "code": "E_HARDLINE",
+      "meaning": "Hard-line list match",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_NOT_FOUND",
+      "meaning": "Id unknown",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_CONFLICT",
+      "meaning": "Idempotency key or version conflict; existing id returned",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_EXPIRED",
+      "meaning": "Grant, lease, token or request past expiry",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_STALE_EPOCH",
+      "meaning": "Lower epoch or foreign realm",
+      "retry": "No; log and alert",
+      "retryable": false
+    },
+    {
+      "code": "E_BAD_SIGNATURE",
+      "meaning": "Signature or hash mismatch",
+      "retry": "No; log and alert",
+      "retryable": false
+    },
+    {
+      "code": "E_UNAVAILABLE",
+      "meaning": "Peer or overlord unreachable; queued if queued: true",
+      "retry": "Yes, backoff",
+      "retryable": true
+    },
+    {
+      "code": "E_TIMEOUT",
+      "meaning": "Deadline passed",
+      "retry": "Yes, if the call is replay-safe",
+      "retryable": true
+    },
+    {
+      "code": "E_RATE_LIMITED",
+      "meaning": "Local or provider rate limit; retry_after_s",
+      "retry": "Yes, after the delay",
+      "retryable": true
+    },
+    {
+      "code": "E_CAP_REACHED",
+      "meaning": "Task or budget cap; task paused",
+      "retry": "No; ask the owner",
+      "retryable": false
+    },
+    {
+      "code": "E_STOPPED",
+      "meaning": "Emergency stop or pause in force",
+      "retry": "No",
+      "retryable": false
+    },
+    {
+      "code": "E_DEGRADED",
+      "meaning": "Orphan mode or no policy bundle prevents this action",
+      "retry": "Wait",
+      "retryable": false
+    },
+    {
+      "code": "E_PROVIDER",
+      "meaning": "Model provider error; class is one of retry, compress, rotate_credential, fallback, abort (E20-S01)",
+      "retry": "Per class",
+      "retryable": false
+    },
+    {
+      "code": "E_INTERNAL",
+      "meaning": "Bug; full error chain logged; never shown as success",
+      "retry": "No; alert",
+      "retryable": false
+    },
+    {
+      "code": "E_UNKNOWN",
+      "meaning": "Peer returned a code this version does not know",
+      "retry": "No; fail loud, park the task",
+      "retryable": false
+    }
+  ],
+  "codes": {
+    "E_BAD_REQUEST": {
+      "meaning": "Schema validation failed; details has JSON Pointer paths",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_UNAUTHENTICATED": {
+      "meaning": "Caller identity not established",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_FORBIDDEN": {
+      "meaning": "Principal may not call this method or touch this resource",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_POLICY_FORBID": {
+      "meaning": "Cedar forbid; policy_ids included",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_POLICY_ASK": {
+      "meaning": "Needs approval; request_id included",
+      "retry": "Wait for decision",
+      "retryable": false
+    },
+    "E_HARDLINE": {
+      "meaning": "Hard-line list match",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_NOT_FOUND": {
+      "meaning": "Id unknown",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_CONFLICT": {
+      "meaning": "Idempotency key or version conflict; existing id returned",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_EXPIRED": {
+      "meaning": "Grant, lease, token or request past expiry",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_STALE_EPOCH": {
+      "meaning": "Lower epoch or foreign realm",
+      "retry": "No; log and alert",
+      "retryable": false
+    },
+    "E_BAD_SIGNATURE": {
+      "meaning": "Signature or hash mismatch",
+      "retry": "No; log and alert",
+      "retryable": false
+    },
+    "E_UNAVAILABLE": {
+      "meaning": "Peer or overlord unreachable; queued if queued: true",
+      "retry": "Yes, backoff",
+      "retryable": true
+    },
+    "E_TIMEOUT": {
+      "meaning": "Deadline passed",
+      "retry": "Yes, if the call is replay-safe",
+      "retryable": true
+    },
+    "E_RATE_LIMITED": {
+      "meaning": "Local or provider rate limit; retry_after_s",
+      "retry": "Yes, after the delay",
+      "retryable": true
+    },
+    "E_CAP_REACHED": {
+      "meaning": "Task or budget cap; task paused",
+      "retry": "No; ask the owner",
+      "retryable": false
+    },
+    "E_STOPPED": {
+      "meaning": "Emergency stop or pause in force",
+      "retry": "No",
+      "retryable": false
+    },
+    "E_DEGRADED": {
+      "meaning": "Orphan mode or no policy bundle prevents this action",
+      "retry": "Wait",
+      "retryable": false
+    },
+    "E_PROVIDER": {
+      "meaning": "Model provider error; class is one of retry, compress, rotate_credential, fallback, abort (E20-S01)",
+      "retry": "Per class",
+      "retryable": false
+    },
+    "E_INTERNAL": {
+      "meaning": "Bug; full error chain logged; never shown as success",
+      "retry": "No; alert",
+      "retryable": false
+    },
+    "E_UNKNOWN": {
+      "meaning": "Peer returned a code this version does not know",
+      "retry": "No; fail loud, park the task",
+      "retryable": false
+    }
+  }
+}
