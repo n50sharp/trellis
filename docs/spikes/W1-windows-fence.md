@@ -79,14 +79,13 @@ The spike binary `core/spikes/w1-winfence` (`package main`, cross-compilable on 
 
 ## 3. Result
 
-TODO: Run on the real Windows 11 host (with Windows Defender enabled) as Administrator and record the JSON output, Windows build number, Defender/AV observations, and whether `CreateProcessAsUser` vs `CreateProcessWithTokenW` was exercised:
+**PASS** (orchestrator real-host run, 2026-11-20, commit 266e638). Host: Ryzen (`ngom-ryzen5800x`), Windows 11, elevated Administrator over ssh; active AV Bitdefender + Trend Micro (Defender passive). 6/6 steps pass, exit 0, no leftover user.
 
-```powershell
-# Build on Windows (or copy cross-built w1-winfence.exe):
-cd core
-go build -o w1-winfence.exe ./spikes/w1-winfence
-.\w1-winfence.exe
-
-# Or via privileged test suite:
-go test -v -tags privileged ./spikes/w1-winfence
-```
+- User `trellis-test-w1`: not in Administrators; service logon right granted, local and RDP logon denied; 32-byte random password.
+- WFP: provider `Trellis`, own sublayer, 4 filters (ALE_AUTH_CONNECT v4+v6) keyed to the user's SID.
+- Child as that user, inside a Job Object (256 MiB, 32 processes, kill on close): 1.1.1.1:443 **blocked**, 127.0.0.1:20001 and [::1]:20001 **allowed**, 127.0.0.1:30001 and [::1]:30001 **blocked**.
+- Parent (Administrator) to 1.1.1.1:443: **allowed**. So the fence is per user, not machine wide.
+- Pipe DACL (SYSTEM + agent SID only): the owner's own SID is **denied**; the agent child connects; `GetNamedPipeClientProcessId` and the client token SID match the launched child.
+- Cleanup: filters, sublayer, provider, user, pipe, job and staging dir removed.
+- First run failed on wrong WFP enum values and on job reuse; both are explained under Findings and fixed.
+- Consequences for T013/T015: launch from the LocalSystem service with `CreateProcessAsUser` (no seclogon); use one fresh Job Object per launch; copy the WFP enum constants and their pinning test. Still open: run on a Defender-only host.
