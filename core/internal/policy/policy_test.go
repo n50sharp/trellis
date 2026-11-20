@@ -543,3 +543,56 @@ func TestAdversarialWindowsPathsFailClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestSwapForbidUnlessInWorkspacePermitsRelativeAndDotDot(t *testing.T) {
+	t.Parallel()
+	eng, defaultBundle := loadDefaultEngine(t)
+
+	extraForbid := []byte(`
+@id("forbid-unless-in-workspace")
+forbid (principal, action, resource)
+unless { resource.in_workspace };
+`)
+	combinedPolicies := append(slices.Clone(defaultBundle.Policies), extraForbid...)
+	if err := eng.Swap(policy.Bundle{
+		Version:  "with-forbid-unless-in-ws",
+		Schema:   defaultBundle.Schema,
+		Policies: combinedPolicies,
+	}); err != nil {
+		t.Fatalf("Swap failed: %v", err)
+	}
+
+	ws := "/srv/trellis/ws/coder"
+	permitPaths := []string{
+		"sub/file.txt",
+		"/srv/trellis/ws/coder/sub/../a.go",
+	}
+	for _, p := range permitPaths {
+		got := eng.Decide(policy.Request{
+			Principal: "agent:coder",
+			Action:    "fs.write",
+			Resource:  policy.Resource{Path: p},
+			Context:   policy.Context{Risk: 2, WorkspaceRoot: ws},
+		})
+		if got.Effect != policy.Permit {
+			t.Fatalf("path %q under forbid-unless-in-workspace: got %q (reasons=%v), want Permit", p, got.Effect, got.Reasons)
+		}
+	}
+
+	// Case-mismatched POSIX paths are outside workspace and must be forbidden by forbid-unless-in-workspace.
+	forbidPaths := []string{
+		"/srv/trellis/ws/CODER/x",
+		"/SRV/trellis/ws/coder/x",
+	}
+	for _, p := range forbidPaths {
+		got := eng.Decide(policy.Request{
+			Principal: "agent:coder",
+			Action:    "fs.write",
+			Resource:  policy.Resource{Path: p},
+			Context:   policy.Context{Risk: 2, WorkspaceRoot: ws},
+		})
+		if got.Effect != policy.Forbid || !slices.Contains(got.Reasons, "forbid-unless-in-workspace") {
+			t.Fatalf("path %q under forbid-unless-in-workspace: got %q (reasons=%v), want Forbid with forbid-unless-in-workspace", p, got.Effect, got.Reasons)
+		}
+	}
+}

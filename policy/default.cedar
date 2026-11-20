@@ -93,31 +93,31 @@ forbid (
 	resource is Resource
 )
 when {
-	resource.path == ".ssh" ||
-	resource.path like ".ssh/*" ||
-	resource.path like "*/.ssh" ||
-	resource.path like "*/.ssh/*" ||
-	resource.path == ".aws" ||
-	resource.path like ".aws/*" ||
-	resource.path like "*/.aws" ||
-	resource.path like "*/.aws/*" ||
-	resource.path == ".gnupg" ||
-	resource.path like ".gnupg/*" ||
-	resource.path like "*/.gnupg" ||
-	resource.path like "*/.gnupg/*" ||
-	resource.path == "tailscaled.sock" ||
-	resource.path like "*/tailscaled.sock" ||
-	resource.path like "*/tailscaled.sock/*" ||
-	resource.path == "trellis/core" ||
-	resource.path like "trellis/core/*" ||
-	resource.path like "*/trellis/core" ||
-	resource.path like "*/trellis/core/*" ||
-	resource.path == "/" ||
-	resource.path == "c:/" ||
-	resource.path == "/dev/sda" ||
-	resource.path like "/dev/sda/*" ||
-	resource.path == "c:/windows/system32" ||
-	resource.path like "c:/windows/system32/*"
+	resource.path_lc == ".ssh" ||
+	resource.path_lc like ".ssh/*" ||
+	resource.path_lc like "*/.ssh" ||
+	resource.path_lc like "*/.ssh/*" ||
+	resource.path_lc == ".aws" ||
+	resource.path_lc like ".aws/*" ||
+	resource.path_lc like "*/.aws" ||
+	resource.path_lc like "*/.aws/*" ||
+	resource.path_lc == ".gnupg" ||
+	resource.path_lc like ".gnupg/*" ||
+	resource.path_lc like "*/.gnupg" ||
+	resource.path_lc like "*/.gnupg/*" ||
+	resource.path_lc == "tailscaled.sock" ||
+	resource.path_lc like "*/tailscaled.sock" ||
+	resource.path_lc like "*/tailscaled.sock/*" ||
+	resource.path_lc == "trellis/core" ||
+	resource.path_lc like "trellis/core/*" ||
+	resource.path_lc like "*/trellis/core" ||
+	resource.path_lc like "*/trellis/core/*" ||
+	resource.path_lc == "/" ||
+	resource.path_lc == "c:/" ||
+	resource.path_lc == "/dev/sda" ||
+	resource.path_lc like "/dev/sda/*" ||
+	resource.path_lc == "c:/windows/system32" ||
+	resource.path_lc like "c:/windows/system32/*"
 };
 
 // Cloud instance metadata and local loopback bypasses are forbidden for network requests.

@@ -277,9 +277,8 @@ func (e *Engine) Decide(req Request) Decision {
 	}
 
 	var (
-		diagErrs         []string
-		forbidErrored    bool
-		rawForbidMatched bool
+		diagErrs      []string
+		forbidErrored bool
 	)
 	if len(diag.Errors) > 0 {
 		diagErrs = make([]string, 0, len(diag.Errors))
@@ -295,40 +294,12 @@ func (e *Engine) Decide(req Request) Decision {
 		}
 	}
 
-	// Also evaluate sensitive-path forbids against the raw request path lowercased with backslashes turned to slashes,
-	// so a forbid fires if either the normalized path or the raw lowercased slashed path matches.
-	if rawCedarReq, rawEntities, ok := buildRawPathCedarInput(req); ok {
-		_, rawDiag := cur.policySet.IsAuthorized(rawEntities, rawCedarReq)
-		for _, r := range rawDiag.Reasons {
-			p := cur.policySet.Get(r.PolicyID)
-			if p != nil && p.Effect() == cedar.Forbid {
-				rawForbidMatched = true
-				if !slices.Contains(reasons, string(r.PolicyID)) {
-					reasons = append(reasons, string(r.PolicyID))
-				}
-			}
-		}
-		for _, e := range rawDiag.Errors {
-			msg := fmt.Sprintf("%s: %s", e.PolicyID, e.Message)
-			if !slices.Contains(diagErrs, msg) {
-				diagErrs = append(diagErrs, msg)
-			}
-			p := cur.policySet.Get(e.PolicyID)
-			if p == nil || p.Effect() == cedar.Forbid {
-				forbidErrored = true
-				if !slices.Contains(reasons, string(e.PolicyID)) {
-					reasons = append(reasons, string(e.PolicyID))
-				}
-			}
-		}
-	}
-
 	slices.Sort(reasons)
 
 	var effect Effect
 	switch {
-	case forbidErrored || rawForbidMatched:
-		// Fail closed if any forbid policy matched the raw path or raised a runtime evaluation error.
+	case forbidErrored:
+		// Fail closed if any forbid policy raised a runtime evaluation error.
 		effect = Forbid
 	case cedarDec == cedar.Allow:
 		effect = Permit
@@ -349,39 +320,6 @@ func (e *Engine) Decide(req Request) Decision {
 	}
 }
 
-func extractRawPath(req Request) string {
-	rawPath := req.Resource.Path
-	if rawPath == "" && req.Resource.Attrs != nil {
-		rawPath = req.Resource.Attrs["path"]
-	}
-	return rawPath
-}
-
-func buildRawPathCedarInput(req Request) (cedar.Request, cedar.EntityMap, bool) {
-	rawPath := extractRawPath(req)
-	if rawPath == "" {
-		return cedar.Request{}, nil, false
-	}
-	rawSlashedLower := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/"))
-	if rawSlashedLower == "" {
-		return cedar.Request{}, nil, false
-	}
-	cedarReq, entities := buildCedarInput(req)
-	resEntity, ok := entities[cedarReq.Resource]
-	if !ok {
-		return cedar.Request{}, nil, false
-	}
-	resMap := resEntity.Attributes.Map()
-	if curPath, ok := resMap["path"]; ok && curPath == cedar.String(rawSlashedLower) {
-		return cedar.Request{}, nil, false
-	}
-	resMap["path"] = cedar.String(rawSlashedLower)
-	resMap["in_workspace"] = cedar.Boolean(false)
-	resEntity.Attributes = cedar.NewRecord(resMap)
-	entities[cedarReq.Resource] = resEntity
-	return cedarReq, entities, true
-}
-
 func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 	principalType, principalID := parsePrincipal(req.Principal)
 	principalUID := cedar.NewEntityUID(principalType, cedar.String(principalID))
@@ -397,7 +335,7 @@ func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 		rawHost = req.Resource.Attrs["host"]
 	}
 
-	normPath, normWS, inWorkspace := evaluateWorkspacePath(rawPath, req.Context.WorkspaceRoot)
+	normPath, normPathLC, normWS, inWorkspace := evaluateWorkspacePath(rawPath, req.Context.WorkspaceRoot)
 	normHost := strings.ToLower(strings.TrimSpace(rawHost))
 
 	resID := req.Resource.ID
@@ -415,6 +353,7 @@ func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 
 	resAttrs := cedar.RecordMap{
 		"path":         cedar.String(normPath),
+		"path_lc":      cedar.String(normPathLC),
 		"host":         cedar.String(normHost),
 		"in_workspace": cedar.Boolean(inWorkspace),
 	}
@@ -681,9 +620,10 @@ func classifyPath(raw string) classifiedPath {
 				valid:        true,
 			}
 		}
+		// Preserve case for POSIX paths (Linux is case-sensitive).
 		return classifiedPath{
 			kind:         pathPosixAbs,
-			cleaned:      strings.ToLower(cleaned),
+			cleaned:      cleaned,
 			normBody:     normBody,
 			hasBackslash: false,
 			plainValid:   !hasCtrl && !hasOuterSpace && segsValid,
@@ -692,11 +632,15 @@ func classifyPath(raw string) classifiedPath {
 	}
 
 	// Plain relative path (no leading slash/backslash, no drive letter).
+	// Preserve case here; Windows workspace join will lowercase it while POSIX workspace join keeps case.
 	normBody, segsValid := normalizeAndValidateSegments(slashed)
 	cleaned := path.Clean(normBody)
+	if hasBackslash {
+		cleaned = strings.ToLower(cleaned)
+	}
 	return classifiedPath{
 		kind:         pathRelative,
-		cleaned:      strings.ToLower(cleaned),
+		cleaned:      cleaned,
 		normBody:     normBody,
 		hasBackslash: hasBackslash,
 		plainValid:   !hasCtrl && !hasOuterSpace && segsValid,
@@ -708,9 +652,10 @@ func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-// evaluateWorkspacePath returns the normalized resource path, the normalized workspace root,
+// evaluateWorkspacePath returns the normalized resource path (case-preserved for POSIX, lowercase for Windows),
+// the lowercased normalized path for sensitive-path forbids (normPathLC), the normalized workspace root,
 // and whether the resource path resides within the workspace root under fail-closed rules.
-func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normWS string, inWorkspace bool) {
+func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normPathLC string, normWS string, inWorkspace bool) {
 	ws := classifyPath(rawWorkspace)
 	if ws.valid {
 		normWS = ws.cleaned
@@ -718,7 +663,7 @@ func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normW
 
 	target := classifyPath(rawPath)
 	if !target.valid {
-		return "", normWS, false
+		return "", "", normWS, false
 	}
 
 	// A workspace root is valid ONLY if it is a plain POSIX "/..." or plain Windows "<Drive>:/..." root,
@@ -734,45 +679,47 @@ func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normW
 				joinedRest := path.Clean(ws.cleaned[2:] + "/" + target.normBody)
 				normPath = strings.ToLower(ws.drive + ":" + joinedRest)
 			} else {
-				normPath = strings.ToLower(path.Clean(ws.cleaned + "/" + target.normBody))
+				normPath = path.Clean(ws.cleaned + "/" + target.normBody)
 			}
 		} else {
 			normPath = target.cleaned
 		}
+		normPathLC = strings.ToLower(normPath)
 
 		if !wsValid || !target.plainValid {
-			return normPath, normWS, false
+			return normPath, normPathLC, normWS, false
 		}
 		// Backslashes in a relative path are not valid separators for a POSIX workspace root.
 		if ws.kind == pathPosixAbs && target.hasBackslash {
-			return normPath, normWS, false
+			return normPath, normPathLC, normWS, false
 		}
 		if normPath == normWS || strings.HasPrefix(normPath, normWS+"/") {
-			return normPath, normWS, true
+			return normPath, normPathLC, normWS, true
 		}
-		return normPath, normWS, false
+		return normPath, normPathLC, normWS, false
 	}
 
 	normPath = target.cleaned
+	normPathLC = strings.ToLower(normPath)
 	if !wsValid || !target.plainValid {
-		return normPath, normWS, false
+		return normPath, normPathLC, normWS, false
 	}
 
 	switch ws.kind {
 	case pathPosixAbs:
 		if target.kind != pathPosixAbs {
-			return normPath, normWS, false
+			return normPath, normPathLC, normWS, false
 		}
 	case pathWindowsAbs:
 		if target.kind != pathWindowsAbs || target.drive != ws.drive {
-			return normPath, normWS, false
+			return normPath, normPathLC, normWS, false
 		}
 	default:
-		return normPath, normWS, false
+		return normPath, normPathLC, normWS, false
 	}
 
 	if normPath == normWS || strings.HasPrefix(normPath, normWS+"/") {
-		return normPath, normWS, true
+		return normPath, normPathLC, normWS, true
 	}
-	return normPath, normWS, false
+	return normPath, normPathLC, normWS, false
 }

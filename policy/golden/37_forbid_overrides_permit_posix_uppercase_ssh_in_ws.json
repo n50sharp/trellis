@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_posix_uppercase_ssh_in_ws",
+  "description": "Sensitive-path forbid matches lowercased resource.path_lc on POSIX (/srv/trellis/ws/coder/.SSH/id -> forbid)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/.SSH/id"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

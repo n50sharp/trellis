@@ -1,0 +1,19 @@
+{
+  "name": "agent_posix_case_mismatch_root_ask",
+  "description": "POSIX workspace containment is case-sensitive: /SRV/trellis/ws/coder/x is outside /srv/trellis/ws/coder (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/SRV/trellis/ws/coder/x"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

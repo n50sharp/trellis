@@ -16,6 +16,7 @@ entity Human = {
 
 entity Resource = {
 	path: String,
+	path_lc: String,
 	host: String,
 	in_workspace: Bool
 };
