@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_localhost_trailing_dot_forbid",
+  "description": "Uppercase trailing-dot FQDN LOCALHOST. normalizes to loopback host_class and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "LOCALHOST."
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

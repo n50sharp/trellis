@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_loopback_127_0_0_2_forbid",
+  "description": "Any 127.0.0.0/8 loopback IP such as 127.0.0.2 has host_class loopback and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "127.0.0.2"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

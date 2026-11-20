@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_ipv6_ec2_metadata_forbid",
+  "description": "AWS EC2 IPv6 metadata address fd00:ec2::254 has host_class metadata and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "[fd00:ec2::254]"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

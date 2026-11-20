@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_trailing_backslash_windows_permit",
+  "description": "Trailing backslash on Windows workspace_root (C:\\ws\\coder\\) is harmless and permits in-workspace access",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "C:\\ws\\coder\\a.go"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ws\\coder\\"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

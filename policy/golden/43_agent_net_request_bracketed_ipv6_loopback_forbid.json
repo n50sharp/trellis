@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_bracketed_ipv6_loopback_forbid",
+  "description": "Bracketed IPv6 loopback [::1] normalizes to ::1 with host_class loopback and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "[::1]"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_link_local_ipv4_forbid",
+  "description": "IPv4 link-local address in 169.254.0.0/16 has host_class link_local and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "169.254.1.1"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

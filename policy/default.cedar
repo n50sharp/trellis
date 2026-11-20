@@ -24,6 +24,7 @@ permit (
 	resource is Resource
 )
 when {
+	resource.host_class != "invalid" &&
 	(resource.host == "api.anthropic.com" ||
 	 resource.host == "api.openai.com" ||
 	 resource.host like "*.trellis.internal") &&
@@ -39,6 +40,7 @@ permit (
 	resource is Resource
 )
 when {
+	resource.host_class != "invalid" &&
 	(resource.host == "api.anthropic.com" ||
 	 resource.host == "api.openai.com" ||
 	 resource.host like "*.trellis.internal") &&
@@ -76,7 +78,8 @@ permit (
 )
 when {
 	context.risk >= 1 &&
-	context.risk <= 4
+	context.risk <= 4 &&
+	!((action == Action::"net.request" || action == Action::"secret.use") && resource.host_class == "invalid")
 };
 
 // Hard-line and sensitive credential/core paths are always forbidden, even inside a workspace.
@@ -120,7 +123,7 @@ when {
 	resource.path_lc like "c:/windows/system32/*"
 };
 
-// Cloud instance metadata and local loopback bypasses are forbidden for network requests.
+// Cloud instance metadata, link-local, and local loopback bypasses are forbidden for network requests.
 @id("forbid-net-metadata-and-loopback")
 forbid (
 	principal,
@@ -128,11 +131,9 @@ forbid (
 	resource is Resource
 )
 when {
-	resource.host == "169.254.169.254" ||
-	resource.host == "metadata.google.internal" ||
-	resource.host == "localhost" ||
-	resource.host == "127.0.0.1" ||
-	resource.host == "::1"
+	resource.host_class == "metadata" ||
+	resource.host_class == "loopback" ||
+	resource.host_class == "link_local"
 };
 
 // Raw secret value reads are forbidden; secrets are injected by reference in the core only.

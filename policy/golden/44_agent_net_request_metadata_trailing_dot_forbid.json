@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_metadata_trailing_dot_forbid",
+  "description": "Cloud metadata IP with trailing dot (169.254.169.254.) normalizes to metadata host_class and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "169.254.169.254."
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

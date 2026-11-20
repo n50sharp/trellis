@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_windows_ntfs_ads_ssh_in_ws",
+  "description": "Sensitive credential directory with NTFS alternate stream (.ssh::$INDEX_ALLOCATION) is forbidden, not downgraded to Ask",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "C:\\ws\\coder\\.ssh::$INDEX_ALLOCATION\\k"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "C:\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

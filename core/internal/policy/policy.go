@@ -11,10 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -336,7 +338,7 @@ func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 	}
 
 	normPath, normPathLC, normWS, inWorkspace := evaluateWorkspacePath(rawPath, req.Context.WorkspaceRoot)
-	normHost := strings.ToLower(strings.TrimSpace(rawHost))
+	normHost, hostClass := normalizeAndClassifyHost(rawHost)
 
 	resID := req.Resource.ID
 	if resID == "" {
@@ -355,6 +357,7 @@ func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 		"path":         cedar.String(normPath),
 		"path_lc":      cedar.String(normPathLC),
 		"host":         cedar.String(normHost),
+		"host_class":   cedar.String(hostClass),
 		"in_workspace": cedar.Boolean(inWorkspace),
 	}
 	for k, v := range req.Resource.Attrs {
@@ -465,12 +468,190 @@ func hasControlChars(s string) bool {
 }
 
 func isShortNameSegment(seg string) bool {
+	return shortNameTildeIndex(seg) >= 0
+}
+
+func shortNameTildeIndex(seg string) int {
 	for i := 0; i+1 < len(seg); i++ {
 		if seg[i] == '~' && seg[i+1] >= '0' && seg[i+1] <= '9' {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
+}
+
+func expandShortNamePrefix(prefix string) string {
+	lc := strings.ToLower(prefix)
+	if strings.HasPrefix(lc, ".") && len(lc) >= 3 {
+		for _, sens := range []string{".ssh", ".aws", ".gnupg"} {
+			if strings.HasPrefix(sens, lc) {
+				return sens
+			}
+		}
+	}
+	if len(lc) >= 6 {
+		for _, sens := range []string{"tailscaled.sock", "system32", "trellis"} {
+			if strings.HasPrefix(sens, lc) {
+				return sens
+			}
+		}
+	}
+	return prefix
+}
+
+var (
+	metadataIPv4  = netip.MustParseAddr("169.254.169.254")
+	metadataIPv6  = netip.MustParseAddr("fd00:ec2::254")
+	loopbackV4Net = netip.MustParsePrefix("127.0.0.0/8")
+	loopbackV6    = netip.MustParseAddr("::1")
+	linkLocalV4   = netip.MustParsePrefix("169.254.0.0/16")
+	linkLocalV6   = netip.MustParsePrefix("fe80::/10")
+)
+
+func normalizeAndClassifyHost(raw string) (normHost string, hostClass string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "invalid"
+	}
+	if hasControlChars(raw) {
+		return strings.ToLower(s), "invalid"
+	}
+	s = strings.ToLower(s)
+
+	bracketed := false
+	badSyntax := false
+
+	if strings.HasPrefix(s, "[") {
+		bracketed = true
+		closeIdx := strings.IndexByte(s, ']')
+		if closeIdx < 0 {
+			return s, "invalid"
+		}
+		inner := s[1:closeIdx]
+		rest := strings.TrimSuffix(s[closeIdx+1:], ".")
+		if rest != "" {
+			if !strings.HasPrefix(rest, ":") || !isValidPort(rest[1:]) {
+				badSyntax = true
+			}
+		}
+		s = strings.TrimSuffix(inner, ".")
+	} else {
+		if strings.ContainsAny(s, "[]") {
+			return s, "invalid"
+		}
+		// Unbracketed IPv6 literals always contain at least two colons; a single colon is host:port.
+		if strings.Count(s, ":") == 1 {
+			idx := strings.IndexByte(s, ':')
+			hostPart := s[:idx]
+			portPart := s[idx+1:]
+			if !isValidPort(portPart) {
+				badSyntax = true
+			}
+			s = hostPart
+		}
+		// Strip one trailing dot.
+		s = strings.TrimSuffix(s, ".")
+	}
+
+	if s == "" {
+		return "", "invalid"
+	}
+
+	if addr, err := netip.ParseAddr(s); err == nil {
+		if bracketed && !addr.Is6() {
+			badSyntax = true
+		}
+		unmapped := addr.Unmap().WithZone("")
+		normHost = unmapped.String()
+		class := classifyIP(unmapped)
+		if badSyntax && class != "metadata" && class != "loopback" && class != "link_local" {
+			return normHost, "invalid"
+		}
+		return normHost, class
+	}
+
+	if bracketed || !isValidDNSName(s) {
+		return s, "invalid"
+	}
+	if s == "metadata.google.internal" || strings.HasSuffix(s, ".metadata.google.internal") {
+		return s, "metadata"
+	}
+	if s == "localhost" || strings.HasSuffix(s, ".localhost") {
+		return s, "loopback"
+	}
+	if badSyntax {
+		return s, "invalid"
+	}
+	return s, "public"
+}
+
+func classifyIP(addr netip.Addr) string {
+	if !addr.IsValid() {
+		return "invalid"
+	}
+	if addr == metadataIPv4 || addr == metadataIPv6 {
+		return "metadata"
+	}
+	if addr == loopbackV6 || loopbackV4Net.Contains(addr) || addr.IsLoopback() {
+		return "loopback"
+	}
+	if linkLocalV4.Contains(addr) || linkLocalV6.Contains(addr) || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return "link_local"
+	}
+	if addr.IsPrivate() {
+		return "private"
+	}
+	if addr.IsGlobalUnicast() {
+		return "public"
+	}
+	return "invalid"
+}
+
+func isValidPort(s string) bool {
+	if s == "" || len(s) > 5 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+func isValidDNSName(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	labels := strings.Split(s, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	if strings.HasPrefix(last, "xn--") {
+		return len(last) > 4
+	}
+	for i := 0; i < len(last); i++ {
+		if last[i] < 'a' || last[i] > 'z' {
+			return false
+		}
+	}
+	if len(labels) == 1 && last != "localhost" {
+		return false
+	}
+	return true
 }
 
 func isReservedDeviceSegment(seg string) bool {
@@ -493,8 +674,10 @@ func isReservedDeviceSegment(seg string) bool {
 	}
 }
 
-// normalizeAndValidateSegments validates each segment against the fail-closed rules
-// and strips trailing dots/spaces from normal segments for normalized sensitive-path matching.
+// normalizeAndValidateSegments collapses empty segments (trailing or doubled separators),
+// validates each segment against the fail-closed rules, and normalizes unsafe segment forms
+// (":stream" suffixes, 8.3 short-name "~<digit>" suffixes, and trailing dots/spaces) so
+// sensitive-path forbids still fire on fail-closed spellings.
 // It never invents ".." for all-dots/spaces segments; any segment consisting only of dots and spaces
 // other than exact "." and ".." is marked invalid (plainValid=false).
 func normalizeAndValidateSegments(body string) (normBody string, plainValid bool) {
@@ -502,19 +685,21 @@ func normalizeAndValidateSegments(body string) (normBody string, plainValid bool
 		return "", true
 	}
 	parts := strings.Split(body, "/")
+	kept := make([]string, 0, len(parts))
 	plainValid = true
-	for i, seg := range parts {
+	for _, seg := range parts {
 		if seg == "" {
-			// Empty segment (consecutive or trailing slashes) is not a plain segment.
-			plainValid = false
+			// Empty segments from trailing or doubled separators are collapsed before fail-closed checks.
 			continue
 		}
 		if seg == "." || seg == ".." {
+			kept = append(kept, seg)
 			continue
 		}
 		// Rule 3: any segment that is only dots and spaces (other than "." and "..") is invalid.
 		if strings.Trim(seg, ". ") == "" {
 			plainValid = false
+			kept = append(kept, seg)
 			continue
 		}
 		// Rule 1: reject ':' after drive position (ADS / drive-relative), 8.3 short names,
@@ -536,10 +721,27 @@ func normalizeAndValidateSegments(body string) (normBody string, plainValid bool
 			if isShortNameSegment(trimmed) || isReservedDeviceSegment(trimmed) {
 				plainValid = false
 			}
-			parts[i] = trimmed
+		}
+
+		// For sensitive-path forbid matching, also strip ":stream" suffixes and compare
+		// 8.3 short-name segments by their prefix before "~<digit>" (e.g. ".ssh~1" -> ".ssh").
+		normSeg := seg
+		if idx := strings.IndexByte(normSeg, ':'); idx > 0 {
+			normSeg = normSeg[:idx]
+		}
+		normSeg = strings.TrimRight(normSeg, ". ")
+		if idx := shortNameTildeIndex(normSeg); idx > 0 {
+			normSeg = expandShortNamePrefix(strings.TrimRight(normSeg[:idx], ". "))
+		}
+		normSeg = strings.TrimRight(normSeg, ". ")
+
+		if normSeg != "" && normSeg != "." && normSeg != ".." {
+			kept = append(kept, normSeg)
+		} else {
+			kept = append(kept, seg)
 		}
 	}
-	return strings.Join(parts, "/"), plainValid
+	return strings.Join(kept, "/"), plainValid
 }
 
 func classifyPath(raw string) classifiedPath {
@@ -573,8 +775,8 @@ func classifyPath(raw string) classifiedPath {
 	if len(slashed) >= 2 && isASCIIAlpha(slashed[0]) && slashed[1] == ':' {
 		drive := strings.ToLower(slashed[:1])
 		rest := slashed[2:]
-		// Must be rooted "<Drive>:/..." (and not "<Drive>://...") to be a plain Windows absolute path.
-		if strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "//") {
+		// Must be rooted "<Drive>:/..." to be a plain Windows absolute path.
+		if strings.HasPrefix(rest, "/") {
 			normBody, segsValid := normalizeAndValidateSegments(rest[1:])
 			cleanedRest := path.Clean("/" + normBody)
 			cleaned := drive + ":" + cleanedRest

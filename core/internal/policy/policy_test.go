@@ -596,3 +596,296 @@ unless { resource.in_workspace };
 		}
 	}
 }
+
+func TestSeparatorCollapseInWorkspaceAndTarget(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+
+	cases := []struct {
+		name string
+		ws   string
+		path string
+		want policy.Effect
+	}{
+		{
+			name: "posix_trailing_slash_on_ws",
+			ws:   "/srv/trellis/ws/coder/",
+			path: "/srv/trellis/ws/coder/a.go",
+			want: policy.Permit,
+		},
+		{
+			name: "posix_multiple_trailing_slashes_on_ws",
+			ws:   "/srv/trellis/ws/coder///",
+			path: "a.go",
+			want: policy.Permit,
+		},
+		{
+			name: "windows_trailing_backslash_on_ws",
+			ws:   `C:\ws\coder\`,
+			path: `C:\ws\coder\a.go`,
+			want: policy.Permit,
+		},
+		{
+			name: "posix_doubled_slash_in_target",
+			ws:   "/srv/trellis/ws/coder",
+			path: "/srv/trellis/ws/coder//a.go",
+			want: policy.Permit,
+		},
+		{
+			name: "windows_doubled_backslash_in_target",
+			ws:   `C:\ws\coder\`,
+			path: `C:\ws\coder\\sub\\a.go`,
+			want: policy.Permit,
+		},
+		{
+			name: "posix_leading_double_slash_unc_still_ask",
+			ws:   "/srv/trellis/ws/coder",
+			path: "//srv/trellis/ws/coder/a.go",
+			want: policy.Ask,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := eng.Decide(policy.Request{
+				Principal: "agent:coder",
+				Action:    "fs.write",
+				Resource:  policy.Resource{Path: tc.path},
+				Context:   policy.Context{Risk: 2, WorkspaceRoot: tc.ws},
+			})
+			if got.Effect != tc.want {
+				t.Fatalf("%s (ws=%q, path=%q): got %q (reasons=%v), want %q", tc.name, tc.ws, tc.path, got.Effect, got.Reasons, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostNormalizationAndHostClasses(t *testing.T) {
+	t.Parallel()
+	eng, defaultBundle := loadDefaultEngine(t)
+
+	forbidHosts := []string{
+		"LOCALHOST.",
+		"localhost:8080",
+		"sub.LOCALHOST.",
+		"api.sub.localhost:443",
+		"127.0.0.1",
+		"127.0.0.2",
+		"127.255.255.254:9000",
+		"127.0.0.2.",
+		"[::1]",
+		"[::1]:8080",
+		"[0:0:0:0:0:0:0:1]",
+		"[::ffff:127.0.0.1]",
+		"169.254.169.254.",
+		"169.254.169.254:80",
+		"[::ffff:169.254.169.254]",
+		"fd00:ec2::254",
+		"[fd00:ec2::254]:80",
+		"METADATA.GOOGLE.INTERNAL.",
+		"metadata.google.internal:80",
+		"169.254.0.1",
+		"169.254.254.1:8080",
+		"fe80::1",
+		"[fe80::1]:8080",
+		"[fe80::1%eth0]:8080",
+	}
+	for _, h := range forbidHosts {
+		h := h
+		t.Run("forbid_"+h, func(t *testing.T) {
+			got := eng.Decide(policy.Request{
+				Principal: "agent:coder",
+				Action:    "net.request",
+				Resource:  policy.Resource{Host: h},
+				Context:   policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+			})
+			if got.Effect != policy.Forbid || !slices.Contains(got.Reasons, "forbid-net-metadata-and-loopback") {
+				t.Fatalf("host %q: got %q (reasons=%v), want Forbid with forbid-net-metadata-and-loopback", h, got.Effect, got.Reasons)
+			}
+		})
+	}
+
+	permitHosts := []string{
+		"API.ANTHROPIC.COM.",
+		"api.anthropic.com:443",
+		"api.openai.com.",
+		"worker.trellis.internal.:8443",
+	}
+	for _, h := range permitHosts {
+		h := h
+		t.Run("permit_"+h, func(t *testing.T) {
+			got := eng.Decide(policy.Request{
+				Principal: "agent:coder",
+				Action:    "net.request",
+				Resource:  policy.Resource{Host: h},
+				Context:   policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+			})
+			if got.Effect != policy.Permit || !slices.Contains(got.Reasons, "permit-agent-core-net") {
+				t.Fatalf("host %q: got %q (reasons=%v), want Permit with permit-agent-core-net", h, got.Effect, got.Reasons)
+			}
+		})
+	}
+
+	invalidHosts := []string{
+		"0x7f.1",
+		"0x7f.0.0.1",
+		"0x7f000001",
+		"2130706433",
+		"0177.0.0.1",
+		"127.1",
+		"127.0.0.256",
+		"api.anthropic.com..",
+		"[::1",
+		"bad..host.trellis.internal",
+	}
+	for _, h := range invalidHosts {
+		h := h
+		t.Run("invalid_"+h, func(t *testing.T) {
+			for _, principal := range []string{"agent:coder", "human:cheng"} {
+				got := eng.Decide(policy.Request{
+					Principal: principal,
+					Action:    "net.request",
+					Resource:  policy.Resource{Host: h},
+					Context:   policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+				})
+				if got.Effect != policy.Ask {
+					t.Fatalf("invalid host %q for %s: got %q (reasons=%v), want Ask (never Permit)", h, principal, got.Effect, got.Reasons)
+				}
+			}
+		})
+	}
+
+	// Verify all six host_class values ("loopback", "link_local", "metadata", "private", "public", "invalid")
+	// directly through a policy bundle that matches each class by name.
+	classCheckPolicies := []byte(`
+@id("class-loopback")
+permit (principal is Agent, action == Action::"net.request", resource is Resource)
+when { resource.host_class == "loopback" };
+
+@id("class-link-local")
+permit (principal is Agent, action == Action::"net.request", resource is Resource)
+when { resource.host_class == "link_local" };
+
+@id("class-metadata")
+permit (principal is Agent, action == Action::"net.request", resource is Resource)
+when { resource.host_class == "metadata" };
+
+@id("class-private")
+permit (principal is Agent, action == Action::"net.request", resource is Resource)
+when { resource.host_class == "private" };
+
+@id("class-public")
+permit (principal is Agent, action == Action::"net.request", resource is Resource)
+when { resource.host_class == "public" };
+
+@id("class-invalid")
+permit (principal is Agent, action == Action::"net.request", resource is Resource)
+when { resource.host_class == "invalid" };
+`)
+	classEng, err := policy.NewEngine(policy.Bundle{
+		Version:  "class-probe",
+		Schema:   defaultBundle.Schema,
+		Policies: classCheckPolicies,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine(class-probe) failed: %v", err)
+	}
+
+	classCases := []struct {
+		host       string
+		wantReason string
+	}{
+		{host: "127.0.0.2", wantReason: "class-loopback"},
+		{host: "LOCALHOST.", wantReason: "class-loopback"},
+		{host: "foo.localhost:3000", wantReason: "class-loopback"},
+		{host: "[::1]", wantReason: "class-loopback"},
+		{host: "169.254.10.20", wantReason: "class-link-local"},
+		{host: "[fe80::abcd]:443", wantReason: "class-link-local"},
+		{host: "169.254.169.254.", wantReason: "class-metadata"},
+		{host: "[fd00:ec2::254]", wantReason: "class-metadata"},
+		{host: "metadata.google.internal.", wantReason: "class-metadata"},
+		{host: "10.0.0.1:8080", wantReason: "class-private"},
+		{host: "192.168.1.10", wantReason: "class-private"},
+		{host: "[fd12:3456:789a::1]", wantReason: "class-private"},
+		{host: "8.8.8.8:53", wantReason: "class-public"},
+		{host: "api.anthropic.com.", wantReason: "class-public"},
+		{host: "0x7f.1", wantReason: "class-invalid"},
+	}
+	for _, tc := range classCases {
+		got := classEng.Decide(policy.Request{
+			Principal: "agent:coder",
+			Action:    "net.request",
+			Resource:  policy.Resource{Host: tc.host},
+			Context:   policy.Context{Risk: 1},
+		})
+		if !slices.Equal(got.Reasons, []string{tc.wantReason}) {
+			t.Fatalf("host %q class probe: got reasons %v, want [%s]", tc.host, got.Reasons, tc.wantReason)
+		}
+	}
+}
+
+func TestSensitivePathForbidOnUnsafeSpellings(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+
+	cases := []struct {
+		name string
+		path string
+		ws   string
+	}{
+		{
+			name: "ntfs_dir_stream_on_ssh",
+			path: `C:\ws\coder\.ssh::$INDEX_ALLOCATION\k`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "ntfs_data_stream_on_bare_ssh",
+			path: `C:\ws\coder\.ssh:$DATA`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "ntfs_stream_on_aws_dir",
+			path: `C:\ws\coder\.aws:stream\credentials`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "short_name_dot_ssh_tilde_1",
+			path: `C:\ws\coder\.ssh~1\authorized_keys`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "short_name_dot_aws_tilde_1",
+			path: `C:\ws\coder\.aws~1\credentials`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "short_name_dot_gnupg_tilde_1",
+			path: `C:\ws\coder\.gnupg~1\secring.gpg`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "short_name_dot_gnup_prefix_tilde_1",
+			path: `C:\ws\coder\.gnup~1\secring.gpg`,
+			ws:   `C:\ws\coder`,
+		},
+		{
+			name: "short_name_and_stream_and_trailing_dot_combined",
+			path: `C:\ws\coder\.ssh~1.:$DATA\id_rsa`,
+			ws:   `C:\ws\coder`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := eng.Decide(policy.Request{
+				Principal: "agent:coder",
+				Action:    "fs.read",
+				Resource:  policy.Resource{Path: tc.path},
+				Context:   policy.Context{Risk: 1, WorkspaceRoot: tc.ws},
+			})
+			if got.Effect != policy.Forbid || !slices.Contains(got.Reasons, "forbid-sensitive-paths") {
+				t.Fatalf("%s (%q): got %q (reasons=%v), want Forbid with forbid-sensitive-paths", tc.name, tc.path, got.Effect, got.Reasons)
+			}
+		})
+	}
+}

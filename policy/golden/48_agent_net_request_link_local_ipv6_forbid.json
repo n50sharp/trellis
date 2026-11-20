@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_link_local_ipv6_forbid",
+  "description": "IPv6 link-local address in fe80::/10 with brackets and port has host_class link_local and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "[fe80::1]:8080"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_doubled_slash_target_permit",
+  "description": "Doubled separator inside target path (/srv/trellis/ws/coder//a.go) is collapsed and permitted inside workspace",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder//a.go"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

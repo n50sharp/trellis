@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_subdomain_localhost_port_forbid",
+  "description": "Subdomain *.localhost with :port normalizes to loopback host_class and is forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "sub.localhost:8080"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

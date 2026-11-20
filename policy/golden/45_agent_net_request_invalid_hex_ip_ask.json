@@ -1,0 +1,19 @@
+{
+  "name": "agent_net_request_invalid_hex_ip_ask",
+  "description": "Ambiguous legacy hex/shorthand IP 0x7f.1 is classified as host_class invalid and returns Ask (never Permit)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "0x7f.1"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

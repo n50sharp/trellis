@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_windows_short_name_dot_ssh_in_ws",
+  "description": "Sensitive credential directory in 8.3 short-name form (.ssh~1) is compared by its prefix (.ssh) and forbidden",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "C:\\ws\\coder\\.ssh~1\\authorized_keys"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "C:\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-sensitive-paths"
+    ]
+  }
+}

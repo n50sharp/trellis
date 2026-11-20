@@ -18,6 +18,7 @@ entity Resource = {
 	path: String,
 	path_lc: String,
 	host: String,
+	host_class: String,
 	in_workspace: Bool
 };
 
