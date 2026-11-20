@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_allowed_host_permit",
+  "description": "Agent making a core-mediated network request to an approved provider host is permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "api.anthropic.com"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-core-net"
+    ]
+  }
+}

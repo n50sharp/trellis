@@ -1,0 +1,19 @@
+{
+  "name": "agent_outside_ws_windows_dotdot_traversal_ask",
+  "description": "Agent using ..\\ traversal to escape its Windows workspace requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "C:\\ProgramData\\Trellis\\ws\\coder\\..\\..\\other\\config.toml"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

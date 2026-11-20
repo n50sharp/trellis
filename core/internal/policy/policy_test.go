@@ -1,0 +1,270 @@
+package policy_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"trellis.dev/core/internal/policy"
+)
+
+type goldenCase struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Request     policy.Request `json:"request"`
+	Expected    struct {
+		Decision policy.Effect `json:"decision"`
+		Reasons  []string      `json:"reasons"`
+	} `json:"expected"`
+}
+
+func policyDir(t *testing.T) string {
+	t.Helper()
+	return filepath.Join("..", "..", "..", "policy")
+}
+
+func loadDefaultEngine(t *testing.T) (*policy.Engine, policy.Bundle) {
+	t.Helper()
+	b, err := policy.LoadBundleFromDir(policyDir(t))
+	if err != nil {
+		t.Fatalf("LoadBundleFromDir failed: %v", err)
+	}
+	eng, err := policy.NewEngine(b)
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	return eng, b
+}
+
+func TestGoldenCases(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+
+	goldenGlob := filepath.Join(policyDir(t), "golden", "*.json")
+	files, err := filepath.Glob(goldenGlob)
+	if err != nil {
+		t.Fatalf("Glob(%q) failed: %v", goldenGlob, err)
+	}
+	slices.Sort(files)
+
+	if len(files) < 20 {
+		t.Fatalf("expected at least 20 golden test files, found %d", len(files))
+	}
+
+	seenDecisions := map[policy.Effect]int{}
+
+	for _, file := range files {
+		file := file
+		base := filepath.Base(file)
+		t.Run(base, func(t *testing.T) {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", file, err)
+			}
+			var tc goldenCase
+			if err := json.Unmarshal(data, &tc); err != nil {
+				t.Fatalf("Unmarshal(%s): %v", file, err)
+			}
+
+			got := eng.Decide(tc.Request)
+			if got.Effect != tc.Expected.Decision {
+				t.Fatalf("%s (%s): got decision %q (reasons=%v), want %q (reasons=%v)",
+					tc.Name, tc.Description, got.Effect, got.Reasons, tc.Expected.Decision, tc.Expected.Reasons)
+			}
+
+			wantReasons := slices.Clone(tc.Expected.Reasons)
+			slices.Sort(wantReasons)
+			if !slices.Equal(got.Reasons, wantReasons) {
+				t.Fatalf("%s: got reasons %v, want %v", tc.Name, got.Reasons, wantReasons)
+			}
+			if !slices.Equal(got.PolicyIDs, wantReasons) {
+				t.Fatalf("%s: got policy_ids %v, want %v", tc.Name, got.PolicyIDs, wantReasons)
+			}
+		})
+
+		data, err := os.ReadFile(file)
+		if err == nil {
+			var tc goldenCase
+			if json.Unmarshal(data, &tc) == nil {
+				seenDecisions[tc.Expected.Decision]++
+			}
+		}
+	}
+
+	for _, eff := range []policy.Effect{policy.Permit, policy.Forbid, policy.Ask} {
+		if seenDecisions[eff] == 0 {
+			t.Fatalf("golden suite did not cover decision outcome %q", eff)
+		}
+	}
+}
+
+func TestSwapAtomicAndBrokenBundle(t *testing.T) {
+	t.Parallel()
+	eng, defaultBundle := loadDefaultEngine(t)
+
+	wsReq := policy.Request{
+		Principal: "agent:coder",
+		Action:    "fs.write",
+		Resource:  policy.Resource{Path: "/srv/trellis/ws/coder/main.go"},
+		Context:   policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+	}
+
+	before := eng.Decide(wsReq)
+	if before.Effect != policy.Permit {
+		t.Fatalf("initial decision: got %q, want %q", before.Effect, policy.Permit)
+	}
+
+	brokenBundles := []struct {
+		name   string
+		bundle policy.Bundle
+	}{
+		{
+			name: "empty_policies",
+			bundle: policy.Bundle{
+				Version:  "broken-empty",
+				Schema:   defaultBundle.Schema,
+				Policies: []byte("   \n\t "),
+			},
+		},
+		{
+			name: "syntax_error_in_cedar",
+			bundle: policy.Bundle{
+				Version:  "broken-syntax",
+				Schema:   defaultBundle.Schema,
+				Policies: []byte(`@id("bad") permit(principal is Agent, action ==`),
+			},
+		},
+		{
+			name: "syntax_error_in_schema",
+			bundle: policy.Bundle{
+				Version:  "broken-schema",
+				Schema:   []byte(`entity Agent = { unclosed`),
+				Policies: defaultBundle.Policies,
+			},
+		},
+		{
+			name: "schema_validation_unknown_action",
+			bundle: policy.Bundle{
+				Version: "broken-action",
+				Schema:  defaultBundle.Schema,
+				Policies: []byte(`
+@id("unknown-action")
+permit (
+	principal is Agent,
+	action == Action::"nonexistent.action",
+	resource is Resource
+);`),
+			},
+		},
+		{
+			name: "schema_validation_type_error",
+			bundle: policy.Bundle{
+				Version: "broken-type",
+				Schema:  defaultBundle.Schema,
+				Policies: []byte(`
+@id("bad-type")
+permit (
+	principal is Agent,
+	action == Action::"fs.write",
+	resource is Resource
+)
+when {
+	context.risk == "not-a-number"
+};`),
+			},
+		},
+		{
+			name: "duplicate_policy_id",
+			bundle: policy.Bundle{
+				Version: "broken-dup-id",
+				Schema:  defaultBundle.Schema,
+				Policies: []byte(`
+@id("dup")
+permit (principal is Agent, action == Action::"fs.read", resource is Resource);
+@id("dup")
+permit (principal is Agent, action == Action::"fs.write", resource is Resource);
+`),
+			},
+		},
+	}
+
+	for _, bb := range brokenBundles {
+		t.Run(bb.name, func(t *testing.T) {
+			if err := eng.Swap(bb.bundle); err == nil {
+				t.Fatalf("Swap(%s) succeeded unexpectedly; want error", bb.name)
+			}
+			after := eng.Decide(wsReq)
+			if after.Effect != before.Effect || !slices.Equal(after.Reasons, before.Reasons) || after.BundleVersion != before.BundleVersion {
+				t.Fatalf("after failed Swap(%s), active bundle changed: got %+v, want %+v", bb.name, after, before)
+			}
+		})
+	}
+
+	// Now swap in a valid stricter bundle that forbids fs.write even in the workspace.
+	strictBundle := policy.Bundle{
+		Version: "v2-strict",
+		Schema:  defaultBundle.Schema,
+		Policies: []byte(`
+@id("forbid-all-writes")
+forbid (
+	principal is Agent,
+	action == Action::"fs.write",
+	resource is Resource
+);
+`),
+	}
+	if err := eng.Swap(strictBundle); err != nil {
+		t.Fatalf("Swap(strictBundle) failed: %v", err)
+	}
+
+	afterValid := eng.Decide(wsReq)
+	if afterValid.Effect != policy.Forbid || !slices.Equal(afterValid.Reasons, []string{"forbid-all-writes"}) || afterValid.BundleVersion != "v2-strict" {
+		t.Fatalf("after valid Swap, got %+v, want Forbid with reason forbid-all-writes and version v2-strict", afterValid)
+	}
+}
+
+func TestConcurrentDecideAndSwap(t *testing.T) {
+	t.Parallel()
+	eng, defaultBundle := loadDefaultEngine(t)
+
+	req := policy.Request{
+		Principal: "agent:coder",
+		Action:    "fs.read",
+		Resource:  policy.Resource{Path: "/srv/trellis/ws/coder/README.md"},
+		Context:   policy.Context{Risk: 1, WorkspaceRoot: "/srv/trellis/ws/coder"},
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				dec := eng.Decide(req)
+				if dec.Effect != policy.Permit {
+					t.Errorf("concurrent Decide got %q, want %q", dec.Effect, policy.Permit)
+				}
+			}
+		}()
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 20; j++ {
+			if err := eng.Swap(defaultBundle); err != nil {
+				t.Errorf("concurrent valid Swap failed: %v", err)
+			}
+			_ = eng.Swap(policy.Bundle{
+				Version:  "broken",
+				Schema:   defaultBundle.Schema,
+				Policies: []byte("invalid cedar"),
+			})
+		}
+	}()
+
+	wg.Wait()
+}

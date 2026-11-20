@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_write_posix_permit",
+  "description": "Agent writing a file inside its POSIX workspace at routine risk is permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/src/main.go"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

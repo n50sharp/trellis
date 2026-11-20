@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_delete_internal_dotdot_permit",
+  "description": "Agent deleting a path with .. that still resolves inside its workspace is permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.delete",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/sub/../tmp/build.o"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "agent_ws_read_windows_mixed_slash_permit",
+  "description": "Agent reading a Windows workspace path with mixed slashes and internal .. is permitted",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.read",
+    "resource": {
+      "path": "c:/programdata/trellis/ws/coder/sub\\..\\notes.md"
+    },
+    "context": {
+      "risk": 1,
+      "workspace_root": "C:\\ProgramData\\Trellis\\ws\\coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-workspace-fs"
+    ]
+  }
+}

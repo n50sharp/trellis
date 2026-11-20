@@ -1,0 +1,21 @@
+{
+  "name": "forbid_overrides_permit_extreme_risk_in_ws",
+  "description": "Forbid overrides permit when risk is 5 even for a file inside the workspace",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/src/app.go"
+    },
+    "context": {
+      "risk": 5,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-extreme-risk"
+    ]
+  }
+}

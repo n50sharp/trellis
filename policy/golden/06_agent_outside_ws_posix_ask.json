@@ -1,0 +1,19 @@
+{
+  "name": "agent_outside_ws_posix_ask",
+  "description": "Agent writing a POSIX path outside its workspace requires approval (Ask)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/etc/hosts"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

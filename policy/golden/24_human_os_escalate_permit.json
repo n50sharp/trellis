@@ -1,0 +1,21 @@
+{
+  "name": "human_os_escalate_permit",
+  "description": "Human principal performing a standard OS escalation is permitted",
+  "request": {
+    "principal": "human:cheng",
+    "action": "os.escalate",
+    "resource": {
+      "path": "/usr/bin/systemctl"
+    },
+    "context": {
+      "risk": 3,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-human-standard"
+    ]
+  }
+}
