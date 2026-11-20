@@ -1,19 +1,20 @@
 # Tasks 002 (each task = one factory card; builder agy, fallback Claude)
 
 Wave 0 (spikes, real hosts, result note in `docs/spikes/`)
-- [ ] S1 Spike W1 / N S7: Windows WFP per-user outbound block, Job Object caps, pipe DACL agent SID only, with Defender on
-- [ ] S2 Spike W2: `trellis-boot` replaces a running `trellisd.exe` at a fixed path and restores LKG, Defender on
-- [ ] S3 Spike L1: core binary size and RSS vs architecture 3.5 targets (Linux and Windows)
+- [x] S1 Spike W1 / N S7: Windows WFP per-user outbound block, Job Object caps, pipe DACL agent SID only, with Defender on
+- [x] S2 Spike W2: `trellis-boot` replaces a running `trellisd.exe` at a fixed path and restores LKG, Defender on
+- [ ] S3 Spike L1: core binary size and RSS vs architecture 3.5 targets (Linux and Windows); own module `spikes/l1-footprint/`, runs with wave 2
 
 Wave 1
-- [ ] T011 `core/internal/supervisor`: Launcher interface, launch records, Linux fork/exec as uid/gid with fixed env and cgroup caps, heartbeat watch, restart with backoff (K1, design 6.3)
-- [ ] T012 [P] `core/internal/accounts` Linux: `trellisd ctl agent create/list/remove`, user `trellis-a-<agent>`, home and workspace 0700, shared 20-path denial test (E05-S01 part, E05-S02)
-- [ ] T016 [P] `core/internal/release`: aux slots a/b, atomic `current` pointer, last-known-good, probation, rollback within 60 s, signed bundle check via envelope (E15-S04)
-- [ ] T017 [P] `core/cmd/trellis-boot`: start core at fixed path, `trellisd.next` swap, `trellisd.lkg` restore after 3 failed starts; systemd notify + watchdog, Windows SCM service (K0, ADR-006)
-- [ ] T020 [P] CI: core size ratchet (trellisd <= 15k first-party lines, trellis-boot <= 600) and `schema/v1/core-api.json` additive-only compatibility test (E15-S03, E15-S05)
+- [x] T011 `core/internal/supervisor`: Launcher interface, launch records, Linux fork/exec as uid/gid with fixed env and cgroup caps, heartbeat watch, restart with backoff (K1, design 6.3)
+- [x] T012 [P] `core/internal/accounts` Linux: `trellisd ctl agent create/list/remove`, user `trellis-a-<agent>`, home and workspace 0700, shared 20-path denial test (E05-S01 part, E05-S02)
+- [x] T016 [P] `core/internal/release`: aux slots a/b, atomic `current` pointer, last-known-good, probation, rollback within 60 s, signed bundle check via envelope (E15-S04)
+- [x] T017 [P] `core/cmd/trellis-boot`: start core at fixed path, `trellisd.next` swap, `trellisd.lkg` restore after 3 failed starts; systemd notify + watchdog, Windows SCM service (K0, ADR-006)
+- [x] T020 [P] CI: core size ratchet (trellisd <= 15k first-party lines, trellis-boot <= 600) and `schema/v1/core-api.json` additive-only compatibility test (E15-S03, E15-S05)
 
 Wave 2
-- [ ] T013 `accounts` + `supervisor` Windows: local user outside Administrators, logon rights denied, workspace ACL agent+SYSTEM, LogonUser + CreateProcessAsUser + Job Object, same 20-path test (E05-S03, E05-S10 part)
+- [ ] T013a `accounts` Windows: local user outside Administrators, logon rights denied, workspace ACL agent+SYSTEM, DPAPI-stored password, `ctl` admin check on Windows, same 20-path test, plus the carried T012 findings (E05-S03)
+- [ ] T013b [P] `supervisor` Windows: LogonUser + CreateProcessAsUser + fresh Job Object per launch, caps reported honestly, `Spec.Password` (E05-S10 part)
 - [ ] T014 [P] `core/internal/sandbox` + `fence` Linux: bwrap with seccomp, Landlock fallback, nftables `inet trellis` per-skuid drop with loopback port range, `trellisd doctor` check (E05-S05)
 - [ ] T018 [P] `aux/packages/aux-node`: minimal node service run as `trellis-svc`, heartbeat over aux-sdk, health method, stderr to core
 
