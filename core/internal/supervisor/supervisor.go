@@ -89,6 +89,7 @@ type Spec struct {
 	Principal string
 	Kind      string
 	OSUser    string
+	Password  string `json:"-"` // Windows logon password; never logged or stored in records/events.
 	Exe       string
 	Args      []string
 	Env       []string // Fixed environment; never inherited from parent.

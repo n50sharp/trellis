@@ -596,10 +596,12 @@ func (k *Keeper) supervise(entry *keptEntry, watchCh <-chan ExitEvent) {
 			// the callback (e.g. rollback) does not deadlock waiting for supervise to return.
 			entry.doneOnce.Do(func() { close(entry.doneCh) })
 			if k.cfg.OnCrashloop != nil {
+				redactedSpec := entry.spec
+				redactedSpec.Password = ""
 				k.cfg.OnCrashloop(CrashloopEvent{
 					LaunchID:  prevLaunch.ID,
 					Principal: prevLaunch.Principal,
-					Spec:      entry.spec,
+					Spec:      redactedSpec,
 					Crashes:   crashesInWindow,
 					Window:    k.cfg.CrashWindow,
 					At:        now,
