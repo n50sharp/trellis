@@ -268,3 +268,52 @@ func TestConcurrentDecideAndSwap(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestCaseInsensitiveSensitivePathForbids(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+
+	cases := []struct {
+		name string
+		path string
+		ws   string
+	}{
+		{
+			name: "windows_uppercase_ssh_in_ws",
+			path: "C:/programdata/trellis/ws/coder/.SSH/authorized_keys",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+		{
+			name: "windows_uppercase_aws_in_ws",
+			path: "C:\\ProgramData\\Trellis\\ws\\coder\\.AWS\\credentials",
+			ws:   "c:/programdata/trellis/ws/coder",
+		},
+		{
+			name: "windows_mixed_case_gnupg_in_ws",
+			path: "C:\\ProgramData\\Trellis\\ws\\coder\\.GnuPG\\secring.gpg",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+		{
+			name: "windows_mixed_case_system32",
+			path: "c:\\WINDOWS\\system32\\cmd.exe",
+			ws:   "C:\\ProgramData\\Trellis\\ws\\coder",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := eng.Decide(policy.Request{
+				Principal: "agent:coder",
+				Action:    "fs.read",
+				Resource:  policy.Resource{Path: tc.path},
+				Context:   policy.Context{Risk: 1, WorkspaceRoot: tc.ws},
+			})
+			if got.Effect != policy.Forbid {
+				t.Fatalf("%s: got decision %q (reasons=%v), want %q", tc.name, got.Effect, got.Reasons, policy.Forbid)
+			}
+			if !slices.Contains(got.Reasons, "forbid-sensitive-paths") {
+				t.Fatalf("%s: expected forbid-sensitive-paths in reasons %v", tc.name, got.Reasons)
+			}
+		})
+	}
+}

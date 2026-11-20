@@ -100,8 +100,8 @@ when {
 	resource.path like "*/trellis/core/*" ||
 	resource.path == "/" ||
 	resource.path == "/dev/sda" ||
-	resource.path == "C:/Windows/System32" ||
-	resource.path like "C:/Windows/System32/*"
+	resource.path == "c:/windows/system32" ||
+	resource.path like "c:/windows/system32/*"
 };
 
 // Cloud instance metadata and local loopback bypasses are forbidden for network requests.

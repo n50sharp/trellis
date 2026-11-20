@@ -504,7 +504,7 @@ func isASCIIAlpha(b byte) bool {
 func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normWS string, inWorkspace bool) {
 	ws := cleanCrossPlatformPath(rawWorkspace)
 	if ws.valid {
-		normWS = ws.cleaned
+		normWS = strings.ToLower(ws.cleaned)
 	}
 
 	target := cleanCrossPlatformPath(rawPath)
@@ -513,7 +513,7 @@ func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normW
 	}
 
 	// If target is a relative path and workspace root is a valid absolute path,
-	// resolve the relative path against the workspace root using theRaw slashed form
+	// resolve the relative path against the workspace root using the raw slashed form
 	// so any leading ".." segments can escape the workspace root rather than being clamped.
 	if !target.isAbs && ws.valid && ws.isAbs {
 		rawSlashed := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
@@ -523,7 +523,7 @@ func evaluateWorkspacePath(rawPath, rawWorkspace string) (normPath string, normW
 		}
 	}
 
-	normPath = target.cleaned
+	normPath = strings.ToLower(target.cleaned)
 
 	if !ws.valid || !ws.isAbs || !target.isAbs {
 		return normPath, normWS, false
