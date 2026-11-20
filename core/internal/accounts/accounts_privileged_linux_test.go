@@ -339,6 +339,49 @@ func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
 	if err := w.Verify(1); err != nil {
 		t.Fatalf("ledger.Verify: %v", err)
 	}
+
+	// Verify Create rolls back OS user, home, and workspace if ledger append fails.
+	const rbName = "trellis-test-rb"
+	_, _ = mgr.Remove(ctx, rbName, false)
+	t.Cleanup(func() { _, _ = mgr.Remove(ctx, rbName, false) })
+
+	closedLedger, err := ledger.Open(filepath.Join(tempCoreDir, "rb-ledger.db"), "n-priv-rb")
+	if err != nil {
+		t.Fatalf("ledger.Open(rb): %v", err)
+	}
+	if err := closedLedger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rbMgr, err := NewManager(Config{
+		HomesDir:      cfg.HomesDir,
+		WorkspacesDir: cfg.WorkspacesDir,
+		ArchiveDir:    cfg.ArchiveDir,
+		Ledger:        closedLedger,
+		Principal:     "admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rbMgr.Create(ctx, rbName); err == nil {
+		t.Fatal("Create with closed ledger succeeded, want error")
+	}
+	if _, found, err := lookupPasswdUser(OSUserName(rbName)); err != nil {
+		t.Fatal(err)
+	} else if found {
+		t.Fatalf("OS user %s still exists after Create ledger failure rollback", OSUserName(rbName))
+	}
+	if _, err := os.Stat(rbMgr.HomePath(rbName)); !os.IsNotExist(err) {
+		t.Fatalf("home %s still exists after Create rollback", rbMgr.HomePath(rbName))
+	}
+	if _, err := os.Stat(rbMgr.WorkspacePath(rbName)); !os.IsNotExist(err) {
+		t.Fatalf("workspace %s still exists after Create rollback", rbMgr.WorkspacePath(rbName))
+	}
+	if _, err := mgr.Create(ctx, rbName); err != nil {
+		t.Fatalf("retry Create(%q) after rollback failed: %v", rbName, err)
+	}
+	if _, err := mgr.Remove(ctx, rbName, false); err != nil {
+		t.Fatalf("cleanup Remove(%q): %v", rbName, err)
+	}
 }
 
 func assertDirModeAndOwner(t *testing.T, path string, wantMode os.FileMode, wantUID, wantGID int) {

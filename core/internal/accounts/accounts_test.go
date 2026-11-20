@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,7 @@ func TestPathLayoutAndOSUser(t *testing.T) {
 		HomesDir:      filepath.Join(tmp, "agents"),
 		WorkspacesDir: filepath.Join(tmp, "ws"),
 		ArchiveDir:    filepath.Join(tmp, "archive"),
+		StateDir:      filepath.Join(tmp, "core"),
 	})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -76,6 +78,9 @@ func TestPathLayoutAndOSUser(t *testing.T) {
 	}
 	if got, want := mgr.WorkspacePath("coder"), filepath.Join(tmp, "ws", "coder"); got != want {
 		t.Errorf("WorkspacePath = %q, want %q", got, want)
+	}
+	if got, want := mgr.CredPath("coder"), filepath.Join(tmp, "core", "agents", "coder.cred"); got != want {
+		t.Errorf("CredPath = %q, want %q", got, want)
 	}
 
 	ts := time.Date(2026, 11, 20, 10, 15, 30, 0, time.UTC)
@@ -109,6 +114,9 @@ func TestParseAndCheckForbiddenGroups(t *testing.T) {
 }
 
 func TestParsePasswdAgents(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("parses Linux /etc/passwd paths")
+	}
 	passwd := strings.Join([]string{
 		"root:x:0:0:root:/root:/bin/bash",
 		"trellis-svc:x:998:998::/var/lib/trellis/svc:/usr/sbin/nologin",
@@ -312,5 +320,24 @@ func TestManagerRejectsInvalidNames(t *testing.T) {
 	}
 	if _, err := mgr.Remove(ctx, "Invalid_Name", false); err == nil {
 		t.Fatal("Remove with invalid name succeeded, want error")
+	}
+	if _, err := mgr.Credential("Invalid_Name"); err == nil {
+		t.Fatal("Credential with invalid name succeeded, want error")
+	}
+}
+
+func TestSDDLBuilders(t *testing.T) {
+	const sid = "S-1-5-21-100-200-300-1001"
+	if got, want := agentDirSDDL(sid), "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;"+sid+")"; got != want {
+		t.Errorf("agentDirSDDL = %q, want %q", got, want)
+	}
+	if got, want := parentDirSDDL(), "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;FRFX;;;AU)"; got != want {
+		t.Errorf("parentDirSDDL = %q, want %q", got, want)
+	}
+	if got, want := credDirSDDL(), "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"; got != want {
+		t.Errorf("credDirSDDL = %q, want %q", got, want)
+	}
+	if got, want := credFileSDDL(), "D:P(A;;FA;;;SY)(A;;FA;;;BA)"; got != want {
+		t.Errorf("credFileSDDL = %q, want %q", got, want)
 	}
 }

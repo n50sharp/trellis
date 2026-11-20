@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,6 +56,7 @@ type Config struct {
 	HomesDir      string
 	WorkspacesDir string
 	ArchiveDir    string
+	StateDir      string
 	Ledger        *ledger.Writer
 	Principal     string
 	Now           func() time.Time
@@ -66,6 +68,7 @@ func DefaultConfig() Config {
 		HomesDir:      defaultHomesDir,
 		WorkspacesDir: defaultWorkspacesDir,
 		ArchiveDir:    defaultArchiveDir,
+		StateDir:      defaultStateDir,
 		Principal:     "admin",
 		Now:           time.Now,
 	}
@@ -111,6 +114,11 @@ func NewManager(cfg Config) (*Manager, error) {
 	} else {
 		cfg.ArchiveDir = filepath.Clean(cfg.ArchiveDir)
 	}
+	if strings.TrimSpace(cfg.StateDir) == "" {
+		cfg.StateDir = def.StateDir
+	} else {
+		cfg.StateDir = filepath.Clean(cfg.StateDir)
+	}
 	if strings.TrimSpace(cfg.Principal) == "" {
 		cfg.Principal = def.Principal
 	}
@@ -146,6 +154,43 @@ func (m *Manager) WorkspacePath(name string) string {
 // ArchivePath returns the archive tarball path for name at UTC timestamp ts.
 func (m *Manager) ArchivePath(name string, ts time.Time) string {
 	return filepath.Join(m.cfg.ArchiveDir, fmt.Sprintf("%s-%s.tar.gz", name, ts.UTC().Format(archiveTSFormat)))
+}
+
+// CredPath returns the DPAPI credential file path for name (used on Windows).
+func (m *Manager) CredPath(name string) string {
+	return filepath.Join(m.cfg.StateDir, "agents", name+".cred")
+}
+
+// Credential returns the DPAPI-protected service logon password for name on Windows.
+// On Linux it returns E_UNAVAILABLE.
+func (m *Manager) Credential(name string) (string, error) {
+	if err := ValidateName(name); err != nil {
+		return "", err
+	}
+	return m.credentialOS(name)
+}
+
+// agentDirSDDL returns the Windows SDDL string for an agent home or workspace:
+// protected DACL granting full control only to SYSTEM and the agent SID, nothing inherited.
+func agentDirSDDL(agentSID string) string {
+	return fmt.Sprintf("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;%s)", agentSID)
+}
+
+// parentDirSDDL returns the Windows SDDL string for shared parent directories
+// (agents\, ws\): protected DACL granting full control to SYSTEM and Administrators
+// and non-inheriting read/traverse only to Authenticated Users.
+func parentDirSDDL() string {
+	return "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;FRFX;;;AU)"
+}
+
+// credDirSDDL returns the Windows SDDL string for the core state and credential directories.
+func credDirSDDL() string {
+	return "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+}
+
+// credFileSDDL returns the Windows SDDL string for an agent's DPAPI credential file.
+func credFileSDDL() string {
+	return "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
 }
 
 // ParseGroups parses space/newline-separated group names as output by `id -nG`.
@@ -190,7 +235,12 @@ func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 		return Agent{}, err
 	}
 	if err := m.recordCreated(ctx, ag); err != nil {
-		return ag, err
+		// Roll back OS user, home, workspace, and cred file so a retry does not hit E_CONFLICT.
+		_, _, _, rbErr := m.removeOS(context.WithoutCancel(ctx), name, false)
+		if rbErr != nil {
+			return Agent{}, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
+		}
+		return Agent{}, err
 	}
 	return ag, nil
 }
@@ -213,12 +263,20 @@ func (m *Manager) Remove(ctx context.Context, name string, archive bool) (string
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	ag, archivePath, err := m.removeOS(ctx, name, archive)
-	if err != nil {
+	ag, archivePath, removed, err := m.removeOS(ctx, name, archive)
+	if !removed {
 		return "", err
 	}
-	if err := m.recordRemoved(ctx, ag, archive, archivePath); err != nil {
+	// Record agent.removed whenever the OS user was deleted, even if directory/file cleanup partly failed.
+	recErr := m.recordRemoved(ctx, ag, archive, archivePath)
+	if err != nil {
+		if recErr != nil {
+			return archivePath, errors.Join(err, recErr)
+		}
 		return archivePath, err
+	}
+	if recErr != nil {
+		return archivePath, recErr
 	}
 	return archivePath, nil
 }

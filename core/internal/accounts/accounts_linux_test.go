@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trellis.dev/core/internal/errs"
 )
 
 func TestArchiveHomeDoesNotFollowSymlinks(t *testing.T) {
@@ -124,5 +126,48 @@ func TestVerifyAncestorsTraversable(t *testing.T) {
 	}
 	if err := verifyAncestorsTraversable(child); err != nil {
 		t.Fatalf("unexpected error with 0755 parent: %v", err)
+	}
+}
+
+func TestEnsureParentDirRoot0755PreservesExistingDir(t *testing.T) {
+	tmp := t.TempDir()
+	existing := filepath.Join(tmp, "existing")
+	if err := os.Mkdir(existing, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	nested := filepath.Join(existing, "sub", "agents")
+	if err := ensureParentDirRoot0755(nested); err != nil {
+		t.Fatalf("ensureParentDirRoot0755: %v", err)
+	}
+
+	exInfo, err := os.Stat(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := exInfo.Mode().Perm(); got != 0o750 {
+		t.Errorf("existing dir mode = %04o, want preserved 0750", got)
+	}
+
+	subInfo, err := os.Stat(filepath.Join(existing, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := subInfo.Mode().Perm(); got != 0o755 {
+		t.Errorf("newly created sub mode = %04o, want 0755", got)
+	}
+}
+
+func TestCredentialUnavailableOnLinux(t *testing.T) {
+	mgr, err := NewManager(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = mgr.Credential("coder")
+	if err == nil || !strings.Contains(err.Error(), errs.EUnavailable) {
+		t.Fatalf("Credential on Linux = %v, want %s", err, errs.EUnavailable)
 	}
 }

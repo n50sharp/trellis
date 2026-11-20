@@ -26,11 +26,16 @@ const (
 	defaultHomesDir      = "/var/lib/trellis/agents"
 	defaultWorkspacesDir = "/srv/trellis/ws"
 	defaultArchiveDir    = "/var/lib/trellis/archive"
+	defaultStateDir      = "/var/lib/trellis/core"
 
 	nologinShell = "/usr/sbin/nologin"
 	passwdPath   = "/etc/passwd"
 	procDir      = "/proc"
 )
+
+func (m *Manager) credentialOS(_ string) (string, error) {
+	return "", errs.New(errs.EUnavailable, "accounts: agent credentials are only stored on Windows")
+}
 
 func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
 	osUser := OSUserName(name)
@@ -129,38 +134,38 @@ func (m *Manager) listOS(_ context.Context) ([]Agent, error) {
 	return parsePasswdAgents(f, m.cfg.HomesDir, m.cfg.WorkspacesDir)
 }
 
-func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agent, string, error) {
+func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agent, string, bool, error) {
 	osUser := OSUserName(name)
 	ag, found, err := lookupPasswdUser(osUser)
 	if err != nil {
-		return Agent{}, "", err
+		return Agent{}, "", false, err
 	}
 	if !found {
-		return Agent{}, "", errs.New(errs.ENotFound, fmt.Sprintf("accounts: agent %q (%s) not found", name, osUser))
+		return Agent{}, "", false, errs.New(errs.ENotFound, fmt.Sprintf("accounts: agent %q (%s) not found", name, osUser))
 	}
 	ag.Name = name
 	ag.Home = m.HomePath(name)
 	ag.Workspace = m.WorkspacePath(name)
 
 	if pid, running, err := findRunningProcessForUID(procDir, ag.UID); err != nil {
-		return Agent{}, "", err
+		return Agent{}, "", false, err
 	} else if running {
-		return Agent{}, "", errs.New(errs.EConflict, fmt.Sprintf("accounts: agent %q (%s, uid %d) has running process pid %d; stop agent processes before removal", name, osUser, ag.UID, pid))
+		return Agent{}, "", false, errs.New(errs.EConflict, fmt.Sprintf("accounts: agent %q (%s, uid %d) has running process pid %d; stop agent processes before removal", name, osUser, ag.UID, pid))
 	}
 
 	userdelBin, err := lookupSystemBin("userdel", "/usr/sbin/userdel", "/sbin/userdel")
 	if err != nil {
-		return Agent{}, "", err
+		return Agent{}, "", false, err
 	}
 
 	var archivePath string
 	if archive {
 		if err := ensureParentDirRoot0755(m.cfg.ArchiveDir); err != nil {
-			return Agent{}, "", err
+			return Agent{}, "", false, err
 		}
 		archivePath, err = archiveHomeDir(ag.Home, m.cfg.ArchiveDir, name, m.cfg.Now().UTC())
 		if err != nil {
-			return Agent{}, "", err
+			return Agent{}, "", false, err
 		}
 	}
 
@@ -168,17 +173,18 @@ func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agen
 		if archivePath != "" {
 			_ = os.Remove(archivePath)
 		}
-		return Agent{}, "", fmt.Errorf("accounts: userdel %q: %w (%s)", osUser, err, strings.TrimSpace(string(out)))
+		return Agent{}, "", false, fmt.Errorf("accounts: userdel %q: %w (%s)", osUser, err, strings.TrimSpace(string(out)))
 	}
 
+	var cleanupErrs []error
 	if err := os.RemoveAll(ag.Home); err != nil {
-		return Agent{}, "", fmt.Errorf("accounts: remove home %q: %w", ag.Home, err)
+		cleanupErrs = append(cleanupErrs, fmt.Errorf("accounts: remove home %q: %w", ag.Home, err))
 	}
 	if err := os.RemoveAll(ag.Workspace); err != nil {
-		return Agent{}, "", fmt.Errorf("accounts: remove workspace %q: %w", ag.Workspace, err)
+		cleanupErrs = append(cleanupErrs, fmt.Errorf("accounts: remove workspace %q: %w", ag.Workspace, err))
 	}
 
-	return ag, archivePath, nil
+	return ag, archivePath, true, errors.Join(cleanupErrs...)
 }
 
 func lookupSystemBin(name string, fallbacks ...string) (string, error) {
@@ -266,14 +272,18 @@ func ensureParentDirRoot0755(dir string) error {
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
 		p := missing[i]
-		if err := os.Mkdir(p, 0o755); err != nil && !os.IsExist(err) {
+		err := os.Mkdir(p, 0o755)
+		if err != nil {
+			if os.IsExist(err) {
+				continue
+			}
 			return fmt.Errorf("accounts: mkdir %q: %w", p, err)
 		}
 		if err := setRoot0755(p); err != nil {
 			return err
 		}
 	}
-	return setRoot0755(clean)
+	return nil
 }
 
 func setRoot0755(p string) error {

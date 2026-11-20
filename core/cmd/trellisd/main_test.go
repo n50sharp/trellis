@@ -191,35 +191,56 @@ func TestServeRejectsBothEndpoints(t *testing.T) {
 	}
 }
 
-func TestCtlAgentRefusesNonRoot(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("euid check test runs on linux")
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("already running as root")
-	}
+func TestCtlAgentRefusesNonAdmin(t *testing.T) {
+	t.Run("hooked non-admin", func(t *testing.T) {
+		orig := currentIsAdmin
+		currentIsAdmin = func() bool { return false }
+		t.Cleanup(func() { currentIsAdmin = orig })
 
-	cases := [][]string{
-		{"ctl", "agent", "list"},
-		{"ctl", "agent", "create", "coder"},
-		{"ctl", "agent", "remove", "coder"},
-	}
-	for _, args := range cases {
-		var stdout, stderr bytes.Buffer
-		code := run(args, &stdout, &stderr)
-		if code == 0 {
-			t.Fatalf("run(%v) code = 0 as non-root, want non-zero", args)
+		for _, args := range [][]string{
+			{"ctl", "agent", "list"},
+			{"ctl", "agent", "create", "coder"},
+			{"ctl", "agent", "remove", "coder"},
+		} {
+			var stdout, stderr bytes.Buffer
+			code := run(args, &stdout, &stderr)
+			if code == 0 {
+				t.Fatalf("run(%v) code = 0 as non-admin, want non-zero", args)
+			}
+			if !strings.Contains(stderr.String(), "E_FORBIDDEN") {
+				t.Errorf("run(%v) stderr = %q, want E_FORBIDDEN", args, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "root") && !strings.Contains(stderr.String(), "Administrator") {
+				t.Errorf("run(%v) stderr = %q, want root/Administrator refusal", args, stderr.String())
+			}
 		}
-		if !strings.Contains(stderr.String(), "euid 0") && !strings.Contains(stderr.String(), "root") {
-			t.Errorf("run(%v) stderr = %q, want root/euid 0 refusal", args, stderr.String())
+	})
+
+	t.Run("real OS check", func(t *testing.T) {
+		if isAdmin() {
+			t.Skip("already running as admin/root")
 		}
-	}
+		for _, args := range [][]string{
+			{"ctl", "agent", "list"},
+			{"ctl", "agent", "create", "coder"},
+			{"ctl", "agent", "remove", "coder"},
+		} {
+			var stdout, stderr bytes.Buffer
+			code := run(args, &stdout, &stderr)
+			if code == 0 {
+				t.Fatalf("run(%v) code = 0 as non-admin, want non-zero", args)
+			}
+			if !strings.Contains(stderr.String(), "root") && !strings.Contains(stderr.String(), "Administrator") {
+				t.Errorf("run(%v) stderr = %q, want root/Administrator refusal", args, stderr.String())
+			}
+		}
+	})
 }
 
 func TestCtlAgentUsageAndValidation(t *testing.T) {
-	origEuid := currentEuid
-	currentEuid = func() int { return 0 }
-	t.Cleanup(func() { currentEuid = origEuid })
+	origAdmin := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { currentIsAdmin = origAdmin })
 
 	cases := []struct {
 		name string
@@ -281,9 +302,9 @@ func TestCtlAgentRefusesWhileServeHoldsLedgerAndMatchesNodeID(t *testing.T) {
 		t.Skip("unix socket test runs on linux")
 	}
 
-	origEuid := currentEuid
-	currentEuid = func() int { return 0 }
-	t.Cleanup(func() { currentEuid = origEuid })
+	origAdmin := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { currentIsAdmin = origAdmin })
 
 	// Use /tmp-backed temp dir to stay well under Linux sun_path (107 bytes).
 	dir, err := os.MkdirTemp("/tmp", "trellis-ctl-lock-*")

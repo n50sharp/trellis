@@ -25,13 +25,12 @@ import (
 )
 
 const (
-	defaultCtlLedgerPath = "/var/lib/trellis/core/ledger.db"
-	usageText            = `usage: trellisd <command>
+	usageText = `usage: trellisd <command>
 
 Commands:
   version    print version and exit
   serve      run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)
-  ctl        admin control commands (requires euid 0): ctl agent create|list|remove <name>`
+  ctl        admin control commands (requires root/Administrator): ctl agent create|list|remove <name>`
 
 	ctlUsageText = `usage: trellisd ctl agent <subcommand> [flags] [args]
 
@@ -41,7 +40,7 @@ Subcommands:
   remove <name>    remove agent user and workspace (archives home unless --archive=false)`
 )
 
-var currentEuid = os.Geteuid
+var currentIsAdmin = isAdmin
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -78,8 +77,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 }
 
 func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if currentEuid() != 0 {
-		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root (euid 0)\n", errs.EForbidden)
+	if !currentIsAdmin() {
+		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root or Administrator privileges\n", errs.EForbidden)
 		return 1
 	}
 	if len(args) == 0 || args[0] != "agent" {
@@ -101,20 +100,23 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	fs.SetOutput(stderr)
 
 	defCfg := accounts.DefaultConfig()
+	defaultLedgerPath := filepath.Join(defCfg.StateDir, "ledger.db")
 	var (
 		ledgerPath    string
 		nodeID        string
 		homesDir      string
 		workspacesDir string
 		archiveDir    string
+		stateDir      string
 		archive       bool
 		noArchive     bool
 	)
-	fs.StringVar(&ledgerPath, "ledger", defaultCtlLedgerPath, "path to SQLite ledger.db (empty to skip)")
+	fs.StringVar(&ledgerPath, "ledger", defaultLedgerPath, "path to SQLite ledger.db (empty to skip)")
 	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
 	fs.StringVar(&homesDir, "homes-dir", defCfg.HomesDir, "parent directory for agent homes")
 	fs.StringVar(&workspacesDir, "workspaces-dir", defCfg.WorkspacesDir, "parent directory for agent workspaces")
 	fs.StringVar(&archiveDir, "archive-dir", defCfg.ArchiveDir, "directory for archived agent homes")
+	fs.StringVar(&stateDir, "state-dir", defCfg.StateDir, "core state directory (agent credentials on Windows)")
 	if sub == "remove" {
 		fs.BoolVar(&archive, "archive", true, "archive agent home before deletion")
 		fs.BoolVar(&noArchive, "no-archive", false, "do not archive agent home")
@@ -157,6 +159,7 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			HomesDir:      homesDir,
 			WorkspacesDir: workspacesDir,
 			ArchiveDir:    archiveDir,
+			StateDir:      stateDir,
 			Ledger:        w,
 			Principal:     "admin",
 		})
@@ -182,6 +185,7 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			HomesDir:      homesDir,
 			WorkspacesDir: workspacesDir,
 			ArchiveDir:    archiveDir,
+			StateDir:      stateDir,
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "trellisd ctl agent list: %v\n", err)
@@ -225,6 +229,7 @@ func runCtlAgent(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			HomesDir:      homesDir,
 			WorkspacesDir: workspacesDir,
 			ArchiveDir:    archiveDir,
+			StateDir:      stateDir,
 			Ledger:        w,
 			Principal:     "admin",
 		})
