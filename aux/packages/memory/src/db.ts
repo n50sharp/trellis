@@ -1,0 +1,363 @@
+// node.db: the aux memory store (A5). A projection of the ledger: every table except migrations and
+// embedding_generations can be dropped and rebuilt from ledger.read (ADR-004, constitution IV).
+// Specification references:
+// - docs/spec/05-design.md section 3.4 (node.db tables)
+// - docs/spec/03-architecture.md A5 (memory service), ADR-004 (stores)
+// - docs/spikes/X2-sqlite.md (DQS=0 single quotes, extension loading locked after load, BigInt for vec0 ints)
+// - docs/spec/01-prd.md E03-S01 (no committed item lost after kill -9: WAL + synchronous=FULL)
+
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { createRequire } from "node:module";
+import { EmbeddingManager } from "./embed.ts";
+
+export const SCHEMA_VERSION = 1;
+
+export interface OpenOptions {
+  /** Load sqlite-vec and keep vector tables. When false (or the extension fails to load) recall is keyword-only. */
+  vectors: boolean;
+  /** Test hook: path of a loadable extension to use instead of the sqlite-vec package. */
+  extensionPath?: string;
+}
+
+export interface VectorStatus {
+  enabled: boolean;
+  version?: string;
+  reason?: string;
+}
+
+export interface NodeDbStatus {
+  schema_version: number;
+  sqlite_version: string;
+  vectors: VectorStatus;
+  generations: {
+    generation: number;
+    model_id: string;
+    dim: number;
+    quantizer: string;
+    state: "building" | "complete";
+    licence: string;
+    embedded: number;
+  }[];
+  query_generation: number | null;
+  chunks: number;
+  items: number;
+  capsules: number;
+  sessions: number;
+  cursor: number;
+}
+
+/** Base tables: not derived from the ledger, kept across rebuild. */
+const BASE_SQL = `
+CREATE TABLE IF NOT EXISTS migrations (
+  schema_version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS projection_cursor (
+  projection TEXT PRIMARY KEY,
+  last_seq INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS embedding_generations (
+  generation INTEGER PRIMARY KEY,
+  model_id TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  quantizer TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('building', 'complete')),
+  licence TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  completed_at TEXT,
+  last_rid INTEGER NOT NULL DEFAULT 0
+);
+`;
+
+/** Derived tables: dropped and replayed by Projector.rebuild(). */
+export const DERIVED_SQL = `
+CREATE TABLE IF NOT EXISTS ledger_events (
+  event_id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  agent_id TEXT,
+  session_id TEXT,
+  ts TEXT NOT NULL,
+  sensitivity TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ledger_events_seq ON ledger_events(seq);
+CREATE TABLE IF NOT EXISTS memory_items (
+  item_id TEXT PRIMARY KEY,
+  agent_id TEXT,
+  scope TEXT NOT NULL CHECK (scope IN ('node', 'project', 'fleet')),
+  project TEXT,
+  sensitivity TEXT NOT NULL CHECK (sensitivity IN ('public', 'internal', 'secret')),
+  text TEXT NOT NULL,
+  confidence REAL,
+  importance REAL NOT NULL DEFAULT 0.5,
+  valid_from TEXT NOT NULL,
+  valid_to TEXT,
+  supersedes TEXT,
+  source_event_ids TEXT NOT NULL,
+  fleet_version INTEGER,
+  close_reason TEXT,
+  event_ids TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_items_agent ON memory_items(agent_id);
+CREATE TABLE IF NOT EXISTS chunks (
+  rid INTEGER PRIMARY KEY AUTOINCREMENT,
+  chunk_id TEXT NOT NULL UNIQUE,
+  source TEXT NOT NULL CHECK (source IN ('event', 'capsule', 'item', 'skill')),
+  source_id TEXT NOT NULL,
+  part INTEGER NOT NULL DEFAULT 0,
+  text TEXT NOT NULL,
+  tokens INTEGER NOT NULL,
+  agent_id TEXT,
+  session_id TEXT,
+  seq INTEGER,
+  ts TEXT,
+  kind TEXT,
+  sensitivity TEXT NOT NULL,
+  event_id TEXT
+);
+CREATE INDEX IF NOT EXISTS chunks_source ON chunks(source, source_id);
+CREATE INDEX IF NOT EXISTS chunks_agent_seq ON chunks(agent_id, seq);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts_chunks USING fts5(
+  text, content='chunks', content_rowid='rid', tokenize='porter unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts_chunks_tri USING fts5(
+  text, content='chunks', content_rowid='rid', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+  INSERT INTO fts_chunks(rowid, text) VALUES (new.rid, new.text);
+  INSERT INTO fts_chunks_tri(rowid, text) VALUES (new.rid, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+  INSERT INTO fts_chunks(fts_chunks, rowid, text) VALUES ('delete', old.rid, old.text);
+  INSERT INTO fts_chunks_tri(fts_chunks_tri, rowid, text) VALUES ('delete', old.rid, old.text);
+END;
+CREATE TABLE IF NOT EXISTS capsules (
+  capsule_id TEXT PRIMARY KEY,
+  level TEXT NOT NULL,
+  agent_id TEXT,
+  session_id TEXT,
+  covers_first TEXT,
+  covers_last TEXT,
+  covers_first_seq INTEGER,
+  covers_last_seq INTEGER,
+  children TEXT NOT NULL DEFAULT '[]',
+  text TEXT NOT NULL,
+  fields_json TEXT NOT NULL DEFAULT '{}',
+  model TEXT,
+  prompt_version TEXT,
+  event_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  ts TEXT NOT NULL,
+  sensitivity TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS capsules_agent ON capsules(agent_id, covers_first_seq);
+CREATE TABLE IF NOT EXISTS sessions (
+  session_id TEXT PRIMARY KEY,
+  agent_id TEXT,
+  title TEXT,
+  origin TEXT NOT NULL CHECK (origin IN ('human', 'automation')),
+  started_at TEXT NOT NULL,
+  last_event_seq INTEGER NOT NULL
+);
+`;
+
+export const DERIVED_TABLES = [
+  "ledger_events",
+  "memory_items",
+  "fts_chunks",
+  "fts_chunks_tri",
+  "chunks",
+  "capsules",
+  "sessions",
+];
+
+const MIGRATIONS: { version: number; name: string; up: (db: DatabaseSync) => void }[] = [
+  {
+    version: 1,
+    name: "node.db v1: items, chunks, fts (porter + trigram), capsules, sessions, generations, cursor",
+    up: (db) => db.exec(DERIVED_SQL),
+  },
+];
+
+/** Opened node.db with its statement cache, vector status and embedding generations. */
+export class NodeDb {
+  readonly db: DatabaseSync;
+  readonly path: string;
+  readonly vectors: VectorStatus;
+  readonly embeddings: EmbeddingManager;
+  #stmts = new Map<string, StatementSync>();
+  #txDepth = 0;
+  #closed = false;
+
+  constructor(db: DatabaseSync, path: string, vectors: VectorStatus) {
+    this.db = db;
+    this.path = path;
+    this.vectors = vectors;
+    this.embeddings = new EmbeddingManager(this);
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** Cached prepared statement. */
+  stmt(sql: string): StatementSync {
+    let s = this.#stmts.get(sql);
+    if (s === undefined) {
+      s = this.db.prepare(sql);
+      this.#stmts.set(sql, s);
+    }
+    return s;
+  }
+
+  /** Forget cached statements (after DROP TABLE, statements on dropped tables are stale). */
+  resetStatements(): void {
+    this.#stmts.clear();
+  }
+
+  /** Run fn in one IMMEDIATE transaction (nested calls join the outer one). fn must be synchronous. */
+  tx<T>(fn: () => T): T {
+    if (this.#txDepth > 0) {
+      this.#txDepth++;
+      try {
+        return fn();
+      } finally {
+        this.#txDepth--;
+      }
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    this.#txDepth = 1;
+    try {
+      const out = fn();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // already rolled back
+      }
+      throw err;
+    } finally {
+      this.#txDepth = 0;
+    }
+  }
+
+  cursor(projection = "ledger"): number {
+    const row = this.stmt("SELECT last_seq FROM projection_cursor WHERE projection = ?").get(projection) as
+      | { last_seq: number }
+      | undefined;
+    return row?.last_seq ?? 0;
+  }
+
+  setCursor(seq: number, projection = "ledger"): void {
+    this.stmt(
+      "INSERT INTO projection_cursor(projection, last_seq) VALUES (?, ?) " +
+        "ON CONFLICT(projection) DO UPDATE SET last_seq = excluded.last_seq",
+    ).run(projection, seq);
+  }
+
+  schemaVersion(): number {
+    const row = this.stmt("SELECT MAX(schema_version) AS v FROM migrations").get() as { v: number | null };
+    return row.v ?? 0;
+  }
+
+  status(): NodeDbStatus {
+    const count = (table: string): number =>
+      (this.stmt(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    const sqliteVersion = (this.stmt("SELECT sqlite_version() AS v").get() as { v: string }).v;
+    return {
+      schema_version: this.schemaVersion(),
+      sqlite_version: sqliteVersion,
+      vectors: { ...this.vectors },
+      generations: this.embeddings.listGenerations().map((g) => ({
+        generation: g.generation,
+        model_id: g.modelId,
+        dim: g.dim,
+        quantizer: g.quantizer,
+        state: g.state,
+        licence: g.licence,
+        embedded: this.embeddings.countVectors(g.generation),
+      })),
+      query_generation: this.embeddings.queryGeneration()?.generation ?? null,
+      chunks: count("chunks"),
+      items: count("memory_items"),
+      capsules: count("capsules"),
+      sessions: count("sessions"),
+      cursor: this.cursor(),
+    };
+  }
+
+  /** Stop the background re-embed loops and close the file (Windows needs this before removing the dir). */
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    await this.embeddings.stop();
+    this.#closed = true;
+    this.#stmts.clear();
+    this.db.close();
+  }
+}
+
+function loadVectors(db: DatabaseSync, opts: OpenOptions): VectorStatus {
+  if (!opts.vectors) return { enabled: false, reason: "vectors disabled by configuration" };
+  try {
+    let path = opts.extensionPath;
+    if (path === undefined) {
+      const require = createRequire(import.meta.url);
+      const vec = require("sqlite-vec") as { getLoadablePath(): string };
+      path = vec.getLoadablePath();
+    }
+    db.loadExtension(path);
+    const row = db.prepare("SELECT vec_version() AS v").get() as { v: string };
+    return { enabled: true, version: row.v };
+  } catch (err) {
+    return { enabled: false, reason: `sqlite-vec failed to load: ${(err as Error).message}` };
+  } finally {
+    // X2: lock extension loading right after the load, whatever happened.
+    db.enableLoadExtension(false);
+  }
+}
+
+/**
+ * Open (or create) node.db at path: WAL, synchronous=FULL, foreign keys, migrations, sqlite-vec when asked.
+ * With vectors off or sqlite-vec missing everything but vector search works and status() says why.
+ */
+export function openNodeDb(path: string, opts: OpenOptions): NodeDb {
+  const db = new DatabaseSync(path, { allowExtension: true });
+  let vectors: VectorStatus;
+  try {
+    vectors = loadVectors(db, opts);
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA synchronous = FULL");
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(BASE_SQL);
+    const current = (db.prepare("SELECT MAX(schema_version) AS v FROM migrations").get() as { v: number | null })
+      .v ?? 0;
+    if (current > SCHEMA_VERSION) {
+      throw new Error(`node.db schema_version ${current} is newer than this build (${SCHEMA_VERSION})`);
+    }
+    for (const m of MIGRATIONS) {
+      if (m.version <= current) continue;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        m.up(db);
+        db.prepare("INSERT INTO migrations(schema_version, name, applied_at) VALUES (?, ?, ?)").run(
+          m.version,
+          m.name,
+          new Date().toISOString(),
+        );
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    }
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  const node = new NodeDb(db, path, vectors);
+  node.embeddings.init();
+  return node;
+}

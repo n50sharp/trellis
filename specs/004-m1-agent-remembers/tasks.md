@@ -9,7 +9,7 @@
 ## Wave 1
 - [ ] S5 Spike M1: local embedding model and runtime for Node on Linux and Windows; recall@k on Trellis-like history;
   licence; `docs/spikes/M1-embedding.md` (E03-S02)
-- [ ] T030 `@trellis/memory`: `node.db` schema, ledger projection with cursor and rebuild, hybrid recall (RRF +
+- [x] T030 `@trellis/memory`: `node.db` schema, ledger projection with cursor and rebuild, hybrid recall (RRF +
   recency, importance, scope), `Embedder` and `VectorIndex` with generations, `MemoryProvider` registry, validity and
   sensitivity rules (E03-S01, S02, S03, E02-S09)
 - [x] T031 `@trellis/context`: context compiler (stable prefix, capsule stack, tail, retrieval slot), deterministic
