@@ -10,7 +10,7 @@
   parked requests with TTL, `escalate`, `escalation.status`, `approvals.list|show|decide` on the core API, audit
   records through `audit.Recorder`; runner behind an interface with a fake runner in tests (E05-S06, E05-S07 core
   side, E22-S01 rest)
-- [ ] T039 [agy] `@trellis/scheduler`: cron expression, interval, one-shot, time zone, next-run advance before
+- [x] T039 [agy] `@trellis/scheduler`: cron expression, interval, one-shot, time zone, next-run advance before
   dispatch, grace and catch-up, missed state, run records as `cron_job`/`cron_run` events, projection into
   `node.db` tables (E06-S02)
 - [ ] T040 [agy] `@trellis/checkpoints`: snapshot before first write in a turn, absent-file records, caps,
