@@ -129,22 +129,3 @@ func TestHelperRunnerFailures(t *testing.T) {
 		t.Fatalf("hung helper: %v", err)
 	}
 }
-
-func TestHelperRunnerUnavailableOnWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("windows only")
-	}
-	state := t.TempDir()
-	s, err := LoadOrCreateNodeKey(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := newHelper(t, state)
-	if err := h.PublishTrust(NewTrustStore(s)); err != nil {
-		t.Fatal(err)
-	}
-	a := Action{Op: OpFSWriteOutside, Binary: "builtin:fs.write_outside", Args: rawJSON(FSWriteArgs{Path: abs(t, "f"), Content: "x"})}
-	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.EUnavailable {
-		t.Fatalf("windows stub: %v", err)
-	}
-}

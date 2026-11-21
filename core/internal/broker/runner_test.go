@@ -378,8 +378,13 @@ func TestRunnerUnavailableOp(t *testing.T) {
 func TestPlatformCommands(t *testing.T) {
 	cmds := PlatformCommands()
 	if runtime.GOOS == "windows" {
-		if len(cmds) != 0 {
-			t.Fatalf("windows stub table should be empty until T043b: %v", cmds)
+		for _, op := range Ops {
+			if _, ok := cmds[op]; !ok {
+				t.Fatalf("op %s missing", op)
+			}
+		}
+		if cmds[OpServiceRestart].Path == "" || cmds[OpPkgInstall].Path == "" {
+			t.Fatalf("windows table lacks binaries: %v", cmds)
 		}
 		return
 	}
