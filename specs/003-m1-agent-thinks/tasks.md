@@ -6,7 +6,7 @@
   `secret.used`, `secret.changed`, `proc.signaled`; contract `schema/v1/aux-api.json`.
 
 ## Wave 1
-- [ ] S4 Spike X1: pi-ai `anthropic-messages` and `openai-completions` over a fetch on a Unix socket and a named pipe, streaming + tool calls; `docs/spikes/X1-pi-socket.md` (E06-S06, E19-S02)
+- [x] S4 Spike X1: pi-ai `anthropic-messages` and `openai-completions` over a fetch on a Unix socket and a named pipe, streaming + tool calls; `docs/spikes/X1-pi-socket.md` (E06-S06, E19-S02)
 - [ ] T022 `core/internal/vault` + `trellisd ctl secret put/list/rotate/revoke` + `secret.list` API (E19-S01, S03)
 - [ ] T023 `core/internal/egress` + `net.request` over HTTP on the core endpoint, `egress.toml`, policy, injection, streaming, redaction (E19-S02, S04)
 - [ ] T024 `proc.launch` / `proc.signal` / `proc.list` for `kind: agent` with the agent bus binding (E05-S01, E27-S01)

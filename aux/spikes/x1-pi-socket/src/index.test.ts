@@ -1,5 +1,0 @@
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import { PACKAGE } from "./index.ts";
-
-test("placeholder", () => assert.equal(PACKAGE, "x1-pi-socket"));
