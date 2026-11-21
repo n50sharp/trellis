@@ -743,7 +743,7 @@ flowchart LR
 | B1 Owner device to front door | HTTPS over the tailnet | `WhoIs` on the connection; login allowlist; roles from K15; core pages for decisions (E30-S01, E17-S04) |
 | B2 Core to aux | Proxied requests with a core-signed identity assertion; core API calls back | Peer credentials; per-principal method permissions; privileged kinds core-only (section 4.3) |
 | B3 Agent to core | Core API socket or pipe | Peer credentials mapped to launch record; policy on every escalation and egress; no secret values ever returned (E19-S01) |
-| B4 Agent to aux | Aux bus socket | Peer credentials; agent may act only on its own sessions, memory scopes and panes |
+| B4 Agent to aux | Bus relayed by the core (`bus.attach`/`bus.connect`, 2026-11-21) | Core endpoint identity (uid/SID + launch pid); agent may act only on its own sessions, memory scopes and panes |
 | B5 Plugin, MCP, browser to agent | stdio JSON-RPC, CDP pipe held by A10 | Out of process, sandboxed, capability manifest (ADR-008); untrusted-content tagging (E10-S06) |
 | B6 Node to node | NATS envelopes | Signed envelopes, realm and epoch fencing, per-minion subjects (E11-S02, E12-S06) |
 | B7 Node to internet | Core egress proxy | `NetConnect` policy per principal; secret injection by reference; audit (E05-S05, E19-S02) |

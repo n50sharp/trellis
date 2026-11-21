@@ -12,9 +12,13 @@
       "override": "env TRELLIS_AUX_SOCKET (tests)"
     },
     "agent_bus": {
-      "linux": "/run/trellis/aux/bus/<agent>.sock, created by aux before proc.launch (dir 0755 trellis-svc, socket 0666); aux accepts only a peer whose SO_PEERCRED uid equals the agent's OS user from the launch record",
-      "windows": "\\\\.\\pipe\\trellis-bus-<agent> (DACL: trellis-svc, the agent user's SID, SYSTEM); aux checks the client SID",
-      "agent_side": "env TRELLIS_AUX_BUS holds the path; the agent connects as a client. The core passes it and binds it into the sandbox; it never reads the traffic."
+      "how": "brokered by the core (changed 2026-11-21: Node cannot set a named-pipe DACL on Windows, a Node pipe server's default DACL gives Everyone read only, so an agent user cannot open it for write; Node also has no SO_PEERCRED). No extra socket or pipe exists.",
+      "aux_side": "aux opens a NEW connection to its core endpoint and sends core.v1 bus.attach {agent, launch_id}; on result {ok:true} that connection becomes a raw byte relay to the agent.",
+      "agent_side": "the agent opens a NEW connection to its own core endpoint (TRELLIS_CORE_SOCKET) and sends core.v1 bus.connect {}; on result {ok:true} that connection becomes a raw byte relay to aux.",
+      "framing": "after the bus.attach / bus.connect response line, both ends speak aux.v1 bus JSON-RPC 2.0, one object per line (bus.hello first, from the agent). The core never parses or logs relayed bytes.",
+      "identity": "the core pairs the agent principal resolved on the per-agent endpoint (uid/SID + launch pid) with the aux principal; launch_id must be a running launch of that agent. Whoever arrives first waits up to 30 s for the other side, else E_UNAVAILABLE.",
+      "lifetime": "one relay per agent; a new bus.attach for the same agent closes the old relay. When either side closes, the core closes the other. The agent exits when its relay closes; aux restarts it on the next chat.send.",
+      "env": "TRELLIS_AUX_BUS is no longer set and proc.launch has no bus param."
     },
     "aux_config": {
       "linux": "/etc/trellis/aux/ (owner trellis-svc): models.toml, agents/<agent>.toml",
@@ -41,7 +45,7 @@
       "result": {
         "launch_id": "string"
       },
-      "notes": "creates the bus, then core proc.launch {kind: agent, owner_agent, bus}; idempotent when running"
+      "notes": "core proc.launch {kind: agent, owner_agent, argv:[node, <slot>/packages/agent-runtime/src/main.ts]}, then core.v1 bus.attach; idempotent when running"
     },
     "agent.signal": {
       "by": "cli",

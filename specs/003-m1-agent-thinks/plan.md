@@ -14,15 +14,17 @@
 ## How the pieces talk (contract in `schema/v1/aux-api.json`, written before wave 1)
 ```
 trellis (CLI) --aux.v1 JSON-RPC--> trellis-aux (aux socket)
-trellis-aux  --core.v1 proc.launch{kind:agent, bus}--> trellisd --launches--> trellis-agent (agent user, sandboxed)
-trellis-aux  <--agent bus (JSON-RPC, one socket/pipe per agent, created by aux)--> trellis-agent
+trellis-aux  --core.v1 proc.launch{kind:agent}--> trellisd --launches--> trellis-agent (agent user, sandboxed)
+trellis-aux  <--agent bus (JSON-RPC relayed by trellisd: bus.attach / bus.connect)--> trellis-agent
 trellis-agent --core.v1 on its own socket--> ledger.append, policy.decide, net.request (model + web fetch)
 trellisd (egress) --HTTPS + injected key--> model provider
 ```
-- **Agent bus.** aux creates it before `proc.launch`: Linux `/run/trellis/aux/bus/<agent>.sock` (dir owned by
-  `trellis-svc`), aux checks the caller with `SO_PEERCRED` uid = the agent user from the launch record; Windows
-  `\\.\pipe\trellis-bus-<agent>` with a DACL of `trellis-svc`, the agent SID and SYSTEM. The core only passes the
-  path in `TRELLIS_AUX_BUS` and binds it into the bwrap sandbox / Landlock rules (same as the core socket today).
+- **Agent bus (changed 2026-11-21, brokered by the core).** Node cannot set a named-pipe DACL (its pipe server
+  gives Everyone read only, so an agent user cannot write) and has no SO_PEERCRED, so aux cannot own a checked bus
+  socket. Instead aux sends `bus.attach {agent, launch_id}` on a new core connection and the agent sends
+  `bus.connect {}` on a new connection to its own core endpoint; after the `{ok:true}` reply the core relays raw
+  bytes between the two (aux.v1 bus JSON-RPC, one object per line) and never reads them. Identity comes from the
+  core endpoints that already check uid/SID and launch pid. No bus socket, no `TRELLIS_AUX_BUS`, no bind. Card T024b.
 - **Model calls.** pi-ai takes a per-request `fetch`; the agent passes a fetch that speaks HTTP/1.1 to its core
   socket (`node:http` `socketPath`, works for Unix sockets and named pipes) at `/egress/<profile>/...`. The core
   checks `net.request` policy on the profile host, injects the key, streams the response back.

@@ -60,7 +60,9 @@ Permission column: **X** = aux, **G** = agent (own resources only), **P** = plug
 | `net.request` (HTTP) | Any method and path under `/egress/<profile>/...`; headers `X-Trellis-Secret`, `X-Trellis-Purpose` | Upstream response, streamed | G P X | E19-S02, E05-S05 |
 | `secret.list` | `scope?` | `[{name, scope, created, rotated, last_used}]` (never values) | X G(own) A | E19-S03 |
 | `secret.put`, `secret.rotate`, `secret.revoke` | `name`, `scope`, value via core page or admin socket only | `ok` | A, human | E19-S03 |
-| `proc.launch` | `kind: agent|plugin|mcp|browser`, `owner_agent`, `manifest_ref`, `argv`, `caps` | `launch_id`, `endpoint` | X | E05-S01, E02-S07 |
+| `proc.launch` | `kind: agent|plugin|mcp|browser`, `owner_agent`, `manifest_ref`, `argv`, `caps` (no bus param; see `bus.attach`) | `launch_id`, `endpoint` | X | E05-S01, E02-S07 |
+| `bus.attach` | `agent`, `launch_id` | `ok`; then the connection is a raw relay to that agent's `bus.connect` connection | X | E05-S01, E27-S01 |
+| `bus.connect` | none (caller is `agent:<id>` on its own endpoint) | `ok`; then the connection is a raw relay to aux | G(own) | E05-S01, E27-S01 |
 | `proc.signal` | `launch_id`, `signal: pause|resume|stop|kill` | `ok` | X A | E27-S01 |
 | `proc.list` | `filter` | launch records | X A | E18-S03 |
 | `profile.create` | `agent_id`, `template?` | `os_user`, `home`, `workspace` | X (after human or policy approval) | E05-S01 |
