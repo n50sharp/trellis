@@ -13,7 +13,7 @@
 - [x] T039 [agy] `@trellis/scheduler`: cron expression, interval, one-shot, time zone, next-run advance before
   dispatch, grace and catch-up, missed state, run records as `cron_job`/`cron_run` events, projection into
   `node.db` tables (E06-S02)
-- [ ] T040 [agy] `@trellis/checkpoints`: snapshot before first write in a turn, absent-file records, caps,
+- [x] T040 [agy] `@trellis/checkpoints`: snapshot before first write in a turn, absent-file records, caps,
   list, rollback, `checkpoint` events, no git use (E04-S05)
 - [ ] T041 [claude] core `budget`: daily and monthly totals from `usage` events, `budget_state` events, stop gate on
   model `net.request` (`E_CAP_REACHED`), `budget.status`, `budget.set`, credential pool with cooldown and `fallback`
