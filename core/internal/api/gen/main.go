@@ -40,6 +40,8 @@ var implementedMethods = map[string]methodBinding{
 	"health.ping":   {params: api.PingParams{}, result: api.PingResult{}},
 	"ledger.append": {params: api.LedgerAppendParams{}, result: []ledger.Receipt{}},
 	"ledger.read":   {params: api.LedgerReadParams{}, result: api.LedgerReadResult{}},
+	"ledger.query":  {params: api.LedgerQueryParams{}, result: api.LedgerQueryResult{}},
+	"audit.export":  {params: api.AuditExportParams{}, result: api.AuditExportResult{}},
 	"ledger.head":   {params: nil, result: api.LedgerHeadResult{}},
 	"ledger.verify": {params: api.LedgerVerifyParams{}, result: api.LedgerVerifyResult{}},
 	"policy.decide": {params: policy.Request{}, result: api.PolicyDecideResult{}},

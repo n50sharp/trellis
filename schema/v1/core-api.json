@@ -6,6 +6,31 @@
   "schema_version": 1,
   "api_version": "core.v1",
   "methods": {
+    "audit.export": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "AuditExportParams",
+      "result_type": "AuditExportResult",
+      "params": {
+        "actor": "string",
+        "after_seq": "int64",
+        "agent_id": "string",
+        "format": "string",
+        "limit": "int",
+        "session_id": "string",
+        "since": "string",
+        "types": "[]string",
+        "until": "string"
+      },
+      "result": {
+        "blob_ref": "string",
+        "count": "int",
+        "data": "string",
+        "format": "string"
+      }
+    },
     "blob.get": {
       "implemented": false,
       "permissions": [
@@ -210,16 +235,30 @@
       }
     },
     "ledger.query": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "X",
         "G",
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "LedgerQueryParams",
+      "result_type": "LedgerQueryResult",
+      "params": {
+        "actor": "string",
+        "after_seq": "int64",
+        "agent_id": "string",
+        "event_ids": "[]string",
+        "limit": "int",
+        "session_id": "string",
+        "since": "string",
+        "types": "[]string",
+        "until": "string"
+      },
+      "result": {
+        "events": "[]EventRecord",
+        "has_more": "bool",
+        "next_after_seq": "int64"
+      }
     },
     "ledger.read": {
       "implemented": true,
@@ -569,6 +608,23 @@
       "session_id": "string",
       "turn_id": "string"
     },
+    "AuditExportParams": {
+      "actor": "string",
+      "after_seq": "int64",
+      "agent_id": "string",
+      "format": "string",
+      "limit": "int",
+      "session_id": "string",
+      "since": "string",
+      "types": "[]string",
+      "until": "string"
+    },
+    "AuditExportResult": {
+      "blob_ref": "string",
+      "count": "int",
+      "data": "string",
+      "format": "string"
+    },
     "EventRecord": {
       "agent_id": "string",
       "blob_ref": "string",
@@ -606,6 +662,22 @@
     "LedgerHeadResult": {
       "hash": "string",
       "seq": "int64"
+    },
+    "LedgerQueryParams": {
+      "actor": "string",
+      "after_seq": "int64",
+      "agent_id": "string",
+      "event_ids": "[]string",
+      "limit": "int",
+      "session_id": "string",
+      "since": "string",
+      "types": "[]string",
+      "until": "string"
+    },
+    "LedgerQueryResult": {
+      "events": "[]EventRecord",
+      "has_more": "bool",
+      "next_after_seq": "int64"
     },
     "LedgerReadFilter": {
       "agent_id": "string",

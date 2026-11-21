@@ -136,6 +136,9 @@ type headerJSON struct {
 type Writer struct {
 	mu       sync.Mutex
 	db       *sql.DB
+	path     string
+	idxPath  string
+	idxDB    *sql.DB
 	nodeID   string
 	headSeq  int64
 	headHash string
@@ -204,6 +207,8 @@ func Open(path, nodeID string) (*Writer, error) {
 
 	w := &Writer{
 		db:       db,
+		path:     path,
+		idxPath:  indexPathFor(path),
 		nodeID:   nodeID,
 		headSeq:  0,
 		headHash: GenesisHash(nodeID),
@@ -228,12 +233,16 @@ func Open(path, nodeID string) (*Writer, error) {
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	idxErr := w.closeIndexLocked()
 	if w.db == nil {
-		return nil
+		return idxErr
 	}
 	err := w.db.Close()
 	w.db = nil
-	return err
+	if err != nil {
+		return err
+	}
+	return idxErr
 }
 
 // Head returns the current highest sequence number and its hash (or 0 and genesis prev_hash when empty).
@@ -273,9 +282,12 @@ func (w *Writer) Append(ctx context.Context, events []Event) ([]Receipt, error) 
 	}
 	defer stmt.Close()
 
+	prevHeadSeq := w.headSeq
+	prevHeadHash := w.headHash
 	nextSeq := w.headSeq
 	prevHash := w.headHash
 	receipts := make([]Receipt, len(events))
+	indexed := make([]indexedEvent, len(events))
 
 	for i := range events {
 		ev := events[i]
@@ -335,7 +347,8 @@ func (w *Writer) Append(ctx context.Context, events []Event) ([]Receipt, error) 
 		if err != nil {
 			return nil, fmt.Errorf("ledger: generate uuidv7: %w", err)
 		}
-		ts := time.Now().UTC().Format(time.RFC3339Nano)
+		nowUTC := time.Now().UTC()
+		ts := nowUTC.Format(time.RFC3339Nano)
 
 		agentID := toNullString(ev.AgentID)
 		sessionID := toNullString(ev.SessionID)
@@ -395,6 +408,14 @@ func (w *Writer) Append(ctx context.Context, events []Event) ([]Receipt, error) 
 			PrevHash: prevHash,
 			Hash:     hash,
 		}
+		indexed[i] = indexedEvent{
+			seq:       nextSeq,
+			tsNs:      nowUTC.UnixNano(),
+			kind:      ev.Kind,
+			principal: ev.Principal,
+			agentID:   ev.AgentID,
+			sessionID: ev.SessionID,
+		}
 		prevHash = hash
 	}
 
@@ -411,6 +432,7 @@ func (w *Writer) Append(ctx context.Context, events []Event) ([]Receipt, error) 
 
 	w.headSeq = nextSeq
 	w.headHash = prevHash
+	w.appendIndexLocked(indexed, prevHeadSeq, prevHeadHash)
 	return receipts, nil
 }
 

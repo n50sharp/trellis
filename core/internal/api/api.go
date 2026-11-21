@@ -119,6 +119,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"ledger.head":               {PermAux, PermAgent, PermAdmin},
 	"ledger.verify":             {PermAux, PermAdmin},
 	"ledger.redact":             {PermAdmin},
+	"audit.export":              {PermAdmin},
 	"blob.put":                  {PermAux, PermAgent, PermPlugin},
 	"blob.get":                  {PermAux, PermAgent, PermPlugin},
 	"policy.decide":             {PermAux, PermAgent},
@@ -837,6 +838,10 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleLedgerAppend(ctx, principal, params)
 	case "ledger.read":
 		return s.handleLedgerRead(principal, params)
+	case "ledger.query":
+		return s.handleLedgerQuery(ctx, principal, params)
+	case "audit.export":
+		return s.handleAuditExport(ctx, params)
 	case "ledger.head":
 		return s.handleLedgerHead()
 	case "ledger.verify":
