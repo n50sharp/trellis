@@ -13,7 +13,7 @@
 - [x] T025 `@trellis/tools`: registry, built-in tools, workspace containment, loop guard (E04-S01, S02, S04)
 
 ## Wave 2
-- [ ] T024b core: agent bus brokered by the core (`bus.attach` / `bus.connect` relay), drop the bus socket bind; fix T024 Windows job test and endpoint release race (t3-claude; gates T026, T027)
+- [x] T024b core: agent bus brokered by the core (`bus.attach` / `bus.connect` relay), drop the bus socket bind; fix T024 Windows job test and endpoint release race (t3-claude; gates T026, T027)
 - [ ] T026 `@trellis/agent-runtime` (`trellis-agent`): pi-agent-core loop, models via core socket, tools, ledger first, caps, error classes, usage/cost, model catalog (E06-S05, S06, E04-S03, E20-S01, S03, S04)
 - [ ] T027 `aux-node` `aux.v1` local API + agent bus server (E06-S01, E05-S01, E27-S01)
 

@@ -133,6 +133,8 @@ var MethodPermissions = map[string][]PrincipalType{
 	"proc.launch":               {PermAux},
 	"proc.signal":               {PermAux, PermAdmin},
 	"proc.list":                 {PermAux, PermAdmin},
+	"bus.attach":                {PermAux},
+	"bus.connect":               {PermAgent},
 	"profile.create":            {PermAux},
 	"profile.delete":            {PermAux},
 	"fleet.send":                {PermAux},
@@ -465,6 +467,8 @@ type rpcResponse struct {
 	ID      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *rpcErrorObject `json:"error,omitempty"`
+
+	takeover func(context.Context, io.ReadWriteCloser) // see Takeover (takeover.go)
 }
 
 // ServeConn reads LF-delimited JSON-RPC 2.0 requests from conn and writes one LF-delimited response per request.
@@ -525,7 +529,12 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn) {
 		}
 
 		resp := s.handleLine(ctx, peer, line)
-		if writeErr := writeJSONLine(conn, resp); writeErr != nil {
+		writeErr := writeJSONLine(conn, resp)
+		if resp.takeover != nil {
+			runTakeover(ctx, conn, br, resp.takeover)
+			return
+		}
+		if writeErr != nil {
 			return
 		}
 		if err != nil {
@@ -729,11 +738,15 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 	resp := s.execute(ctx, principal, req.Method, cleanParams)
 
 	s.mu.Lock()
-	if resp.Error == nil {
+	call.resp = resp
+	if resp.takeover != nil {
+		// A connection takeover cannot be replayed onto another connection.
+		call.resp = newErrorResponse(nil, rpcCodeServerError, errs.E_CONFLICT,
+			fmt.Sprintf("request_id %q started a connection takeover; it cannot be replayed", reqID))
+	} else if resp.Error == nil {
 		s.cache.put(idempotencyEntry{key: cacheKey, fingerprint: fingerprint, result: resp.Result})
 	}
 	delete(s.inflight, cacheKey)
-	call.resp = resp
 	s.mu.Unlock()
 	close(call.done)
 
@@ -749,11 +762,15 @@ func (s *Server) execute(ctx context.Context, principal, method string, params j
 			Error:   &rpcErrorObject{Code: rpcCode, Message: errObj.Error(), Data: errObj},
 		}
 	}
+	var run func(context.Context, io.ReadWriteCloser)
+	if t, ok := result.(Takeover); ok && t.Run != nil {
+		result, run = t.Result, t.Run
+	}
 	rawResult, err := marshalNoEscape(result)
 	if err != nil {
 		return newErrorResponse(nil, rpcCodeInternalError, errs.E_INTERNAL, err.Error())
 	}
-	return rpcResponse{JSONRPC: "2.0", Result: rawResult}
+	return rpcResponse{JSONRPC: "2.0", Result: rawResult, takeover: run}
 }
 
 func withID(resp rpcResponse, id json.RawMessage) rpcResponse {

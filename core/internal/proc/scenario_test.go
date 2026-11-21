@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,12 +17,16 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/accounts"
+	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/bus"
 	"trellis.dev/core/internal/supervisor"
 )
 
 // agentScript is the stand-in trellis-agent: it calls core.hello on its own endpoint and
-// on another agent's, connects to its agent bus, writes in its home and workspace, then
-// writes a heartbeat file every 20ms. With argv[2] == "idle" it only stays alive.
+// on another agent's, opens its agent bus (bus.connect on a second connection to its own
+// endpoint; then it echoes every line as "<agent>:<line>"), writes in its home and
+// workspace, then writes a heartbeat file every 20ms. With argv[2] == "idle" it only
+// opens its bus and stays alive.
 const agentScript = `import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,16 +41,37 @@ function rpc(sock, method) {
     c.on('close', () => resolve({ transport_error: 'closed' }));
   });
 }
+function busConnect() {
+  return new Promise((resolve) => {
+    let buf = '';
+    let ok = false;
+    const c = net.createConnection(process.env.TRELLIS_CORE_SOCKET);
+    c.on('connect', () => c.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'bus.connect', params: {} }) + '\n'));
+    c.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (ok) { c.write(process.env.TRELLIS_AGENT + ':' + line + '\n'); continue; }
+        const r = JSON.parse(line);
+        if (r.result && r.result.ok) { ok = true; resolve('connected'); continue; }
+        resolve(JSON.stringify(r.error));
+        c.destroy();
+        return;
+      }
+    });
+    c.on('error', (e) => resolve(e.code || String(e)));
+    c.on('close', () => resolve('closed'));
+  });
+}
 if (process.argv[2] === 'idle') {
+  busConnect();
   setInterval(() => {}, 1000);
 } else {
   const hello = await rpc(process.env.TRELLIS_CORE_SOCKET, 'core.hello');
   const other = process.env.TRELLIS_TEST_OTHER ? await rpc(process.env.TRELLIS_TEST_OTHER, 'core.hello') : null;
-  const bus = await new Promise((resolve) => {
-    const c = net.createConnection(process.env.TRELLIS_AUX_BUS);
-    c.on('connect', () => { c.end('bus-hello\n'); resolve('connected'); });
-    c.on('error', (e) => resolve(e.code || String(e)));
-  });
+  const bus = await busConnect();
   let homeWrite = 'ok';
   try { fs.writeFileSync(path.join(process.env.HOME || process.env.USERPROFILE, 'home.txt'), 'h'); } catch (e) { homeWrite = e.code || String(e); }
   let shadow = 'readable';
@@ -66,11 +93,11 @@ func writeAgentScript(t *testing.T, auxRoot string) string {
 
 type agentScenario struct {
 	svc           *Service
+	srv           *api.Server // the API server behind svc.Serve; the test plays aux on it
 	agent, other  string
 	workspace     string
 	nodeExe       string
 	script        string
-	busLines      <-chan string
 	shadowDenied  bool
 	dial          func(path string) (io.ReadWriteCloser, error)
 	checkEndpoint func(t *testing.T, path string) // optional OS check of the opened endpoint
@@ -160,15 +187,27 @@ func runAgentScenario(t *testing.T, sc *agentScenario) {
 	ctx := context.Background()
 	svc := sc.svc
 
-	idle, e := svc.Launch(ctx, LaunchParams{Kind: "agent", OwnerAgent: sc.other, Argv: []string{sc.nodeExe, sc.script, "idle"}, Bus: expectedBus(svc.busDir(), sc.other)})
+	// The bus is registered before the first launch: each agent endpoint snapshots the
+	// server's methods when it opens.
+	broker := bus.NewBroker(svc.Running)
+	broker.Register(sc.srv)
+	if sc.srv.Principal == nil {
+		sc.srv.Principal = func(api.Peer) (string, error) { return "aux", nil }
+	}
+
+	idle, e := svc.Launch(ctx, LaunchParams{Kind: "agent", OwnerAgent: sc.other, Argv: []string{sc.nodeExe, sc.script, "idle"}})
 	if e != nil {
 		t.Fatalf("launch %s: %v", sc.other, e)
 	}
 	t.Cleanup(func() { _, _ = svc.Signal(ctx, "test", SignalParams{LaunchID: idle.LaunchID, Signal: "kill"}) })
+	// The other agent's bus.connect is waiting before this agent's bus is attached.
+	if !poll(10*time.Second, func() bool { return broker.Active(sc.other) }) {
+		t.Fatalf("%s never sent bus.connect", sc.other)
+	}
 
 	res, e := svc.Launch(ctx, LaunchParams{
 		Kind: "agent", OwnerAgent: sc.agent, Argv: []string{sc.nodeExe, sc.script},
-		Env: map[string]string{"TRELLIS_TEST_OTHER": idle.Endpoint}, Bus: expectedBus(svc.busDir(), sc.agent),
+		Env: map[string]string{"TRELLIS_TEST_OTHER": idle.Endpoint},
 	})
 	if e != nil {
 		t.Fatalf("launch %s: %v", sc.agent, e)
@@ -180,6 +219,21 @@ func runAgentScenario(t *testing.T, sc *agentScenario) {
 	}
 	if sc.checkEndpoint != nil {
 		sc.checkEndpoint(t, res.Endpoint)
+	}
+
+	// Aux side of the bus: a launch of another agent is refused, then this agent's own
+	// launch pairs with its bus.connect (never with the other agent's) and lines relay.
+	if _, _, code := auxAttach(t, sc.srv, sc.agent, idle.LaunchID); code != "E_NOT_FOUND" {
+		t.Fatalf("bus.attach %s with %s's launch: %q, want E_NOT_FOUND", sc.agent, sc.other, code)
+	}
+	busConn, busR, code := auxAttach(t, sc.srv, sc.agent, res.LaunchID)
+	if code != "" {
+		t.Fatalf("bus.attach %s: %s", sc.agent, code)
+	}
+	defer busConn.Close()
+	go func() { _, _ = busConn.Write([]byte("ping\n")) }()
+	if got, err := busR.ReadString('\n'); err != nil || got != sc.agent+":ping\n" {
+		t.Fatalf("bus echo = %q, %v; want %q", got, err, sc.agent+":ping")
 	}
 
 	reportPath := filepath.Join(sc.workspace, "report.json")
@@ -210,14 +264,6 @@ func runAgentScenario(t *testing.T, sc *agentScenario) {
 	}
 	if rep.Bus != "connected" {
 		t.Fatalf("bus connect = %q", rep.Bus)
-	}
-	select {
-	case line := <-sc.busLines:
-		if line != "bus-hello" {
-			t.Fatalf("bus got %q", line)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("bus listener saw no client")
 	}
 	if rep.HomeWrite != "ok" {
 		t.Fatalf("home write = %q", rep.HomeWrite)
@@ -267,6 +313,11 @@ func runAgentScenario(t *testing.T, sc *agentScenario) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("launch did not exit after kill")
 	}
+	// The agent's end of the relay died with it, so the core closed aux's end.
+	_ = busConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := busR.ReadByte(); err != io.EOF {
+		t.Fatalf("aux bus after the agent exited: %v, want EOF", err)
+	}
 	if !poll(3*time.Second, func() bool { return !svc.EndpointOpen(sc.agent) }) {
 		t.Fatal("endpoint still open after the agent's last launch exited")
 	}
@@ -294,6 +345,45 @@ func runAgentScenario(t *testing.T, sc *agentScenario) {
 			t.Fatalf("proc.signaled for %s = %v", res.LaunchID, sigs)
 		}
 	}
+}
+
+// auxAttach sends bus.attach as aux over an in-memory connection to srv and returns the
+// connection, its reader and "" on {ok:true}, or the error code.
+func auxAttach(t *testing.T, srv *api.Server, agent, launchID string) (net.Conn, *bufio.Reader, string) {
+	t.Helper()
+	client, server := net.Pipe()
+	go srv.ServeConn(t.Context(), pipeConn{server})
+	t.Cleanup(func() { _ = client.Close() })
+	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
+	req := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"bus.attach","params":{"agent":%q,"launch_id":%q}}`+"\n", agent, launchID)
+	go func() { _, _ = client.Write([]byte(req)) }()
+	r := bufio.NewReader(client)
+	line, err := r.ReadBytes('\n')
+	if err != nil {
+		return client, r, "transport: " + err.Error()
+	}
+	var resp struct {
+		Result struct {
+			OK bool `json:"ok"`
+		} `json:"result"`
+		Error *struct {
+			Data struct {
+				Code string `json:"code"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return client, r, "bad response: " + string(line)
+	}
+	if resp.Error != nil {
+		_ = client.Close()
+		return client, r, resp.Error.Data.Code
+	}
+	if !resp.Result.OK {
+		return client, r, "not ok: " + string(line)
+	}
+	_ = client.SetDeadline(time.Now().Add(30 * time.Second))
+	return client, r, ""
 }
 
 func accountsAgentFor(t *testing.T, svc *Service, name string) accounts.Agent {

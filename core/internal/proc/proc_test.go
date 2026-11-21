@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,7 +157,6 @@ type fixture struct {
 	auxRoot  string
 	script   string
 	nodeExe  string
-	bus      string
 	agent    accounts.Agent
 	mu       sync.Mutex
 }
@@ -176,10 +176,6 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.nodeExe = filepath.Join(dir, "bin", "node")
-	busDir := filepath.Join(dir, "bus")
-	if err := os.MkdirAll(busDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	ws, home := filepath.Join(dir, "ws", "coder"), filepath.Join(dir, "home", "coder")
 	f.agent = accounts.Agent{Name: "coder", OSUser: "trellis-a-coder", UID: agentUID, GID: agentUID, Home: home, Workspace: ws}
 	f.svc = &Service{
@@ -190,7 +186,6 @@ func newFixture(t *testing.T) *fixture {
 		Sandbox:  sandbox.Mechanism{Name: sandbox.ModeLandlock},
 		SelfExe:  "/opt/trellis/bin/trellisd",
 		CoreDir:  filepath.Join(dir, "core"),
-		BusDir:   busDir,
 		Serve: func(ctx context.Context, ln api.Listener, principal func(api.Peer) (string, error)) error {
 			f.mu.Lock()
 			f.resolver[ln.Addr()] = principal
@@ -210,13 +205,12 @@ func newFixture(t *testing.T) *fixture {
 			return nil
 		}, nil
 	}
-	f.bus = expectedBus(busDir, "coder")
 	return f
 }
 
 func (f *fixture) params() LaunchParams {
 	return LaunchParams{Kind: "agent", OwnerAgent: "coder", Argv: []string{f.nodeExe, f.script, "--session", "s1"},
-		Env: map[string]string{"TRELLIS_LOG_LEVEL": "debug"}, Bus: f.bus}
+		Env: map[string]string{"TRELLIS_LOG_LEVEL": "debug"}}
 }
 
 func wantCode(t *testing.T, e *errs.Error, code string) {
@@ -262,9 +256,6 @@ func TestLaunchRejects(t *testing.T) {
 		{"env digit", func(p *LaunchParams) { p.Env = map[string]string{"TRELLIS_A1": "1"} }, errs.E_BAD_REQUEST},
 		{"env core key", func(p *LaunchParams) { p.Env = map[string]string{EnvCoreSocket: "/tmp/x.sock"} }, errs.E_BAD_REQUEST},
 		{"env agent key", func(p *LaunchParams) { p.Env = map[string]string{EnvAgent: "other"} }, errs.E_BAD_REQUEST},
-		{"bus empty", func(p *LaunchParams) { p.Bus = "" }, errs.E_BAD_REQUEST},
-		{"bus other agent", func(p *LaunchParams) { p.Bus = expectedBus(f.svc.BusDir, "other") }, errs.E_BAD_REQUEST},
-		{"bus elsewhere", func(p *LaunchParams) { p.Bus = "/tmp/coder.sock" }, errs.E_BAD_REQUEST},
 		{"negative caps", func(p *LaunchParams) { p.Caps.MemBytes = -1 }, errs.E_BAD_REQUEST},
 	}
 	if linkErr == nil {
@@ -330,7 +321,7 @@ func TestLaunchSpecEnvAndEndpointLifetime(t *testing.T) {
 		t.Fatalf("Launch: %v", e)
 	}
 	endpoint := agentEndpoint(f.svc.CoreDir, "coder")
-	if res.Endpoint != endpoint || res.Bus != f.bus || res.OSUser != "trellis-a-coder" || res.LaunchID == "" {
+	if res.Endpoint != endpoint || res.OSUser != "trellis-a-coder" || res.LaunchID == "" {
 		t.Fatalf("result = %+v", res)
 	}
 	spec := f.launcher.specs[0]
@@ -343,7 +334,7 @@ func TestLaunchSpecEnvAndEndpointLifetime(t *testing.T) {
 		env[k] = v
 	}
 	want := map[string]string{
-		EnvAgent: "coder", EnvCoreSocket: endpoint, EnvAuxBus: f.bus, EnvWorkspace: f.agent.Workspace,
+		EnvAgent: "coder", EnvCoreSocket: endpoint, EnvWorkspace: f.agent.Workspace,
 		"TRELLIS_LOG_LEVEL": "debug",
 	}
 	for k, v := range osEnv(f.agent) {
@@ -373,7 +364,6 @@ func TestLaunchSpecEnvAndEndpointLifetime(t *testing.T) {
 			"--ro " + f.auxRoot,
 			"--ro " + filepath.Dir(f.nodeExe),
 			"--socket " + endpoint,
-			"--bind " + f.svc.BusDir,
 			"-- " + f.nodeExe + " " + f.script + " --session s1",
 		} {
 			if !strings.Contains(args, frag) {
@@ -567,7 +557,7 @@ func TestListFiltersAndPages(t *testing.T) {
 		t.Fatalf("List all = %+v %v", all, e)
 	}
 	mine, _ := f.svc.List(ListParams{Filter: ListFilter{OwnerAgent: "coder", State: "running"}})
-	if len(mine.Launches) != 2 || mine.Launches[0].LaunchID != ids[1] || mine.Launches[0].Endpoint == "" || mine.Launches[0].Bus != f.bus || mine.Launches[0].OwnerAgent != "coder" {
+	if len(mine.Launches) != 2 || mine.Launches[0].LaunchID != ids[1] || mine.Launches[0].Endpoint == "" || mine.Launches[0].OwnerAgent != "coder" {
 		t.Fatalf("List running coder = %+v", mine.Launches)
 	}
 	aux, _ := f.svc.List(ListParams{Filter: ListFilter{Kind: "aux"}})
@@ -711,5 +701,100 @@ func TestAgentPrincipalJobMembership(t *testing.T) {
 	f.launcher.mu.Unlock()
 	if got, err := resolve(api.Peer{PID: 900, SID: "S-coder"}); err == nil {
 		t.Fatalf("member of an exited launch's job resolved %q", got)
+	}
+}
+
+// slowListener holds its Close until gate opens, like a named pipe or socket whose close
+// is still in progress; the path is busy until then.
+type slowListener struct {
+	fakeListener
+	started chan struct{}
+	gate    chan struct{}
+	busy    *atomic.Int32
+}
+
+func (l *slowListener) Close() error {
+	l.closeOnce.Do(func() {
+		close(l.started)
+		<-l.gate
+		l.busy.Add(-1)
+		close(l.closed)
+	})
+	return nil
+}
+
+// TestReleaseAcquireRace: a launch of the same agent while its last launch's endpoint is
+// still closing waits for the close and opens a fresh endpoint (review finding on T024).
+func TestReleaseAcquireRace(t *testing.T) {
+	f := newFixture(t)
+	var busy atomic.Int32
+	var mu sync.Mutex
+	var lns []*slowListener
+	f.svc.listen = func(ag accounts.Agent, path string) (api.Listener, func(api.Peer) error, error) {
+		if busy.Load() > 0 {
+			return nil, nil, errors.New("address already in use")
+		}
+		busy.Add(1)
+		l := &slowListener{fakeListener: fakeListener{closed: make(chan struct{})}, started: make(chan struct{}), gate: make(chan struct{}), busy: &busy}
+		mu.Lock()
+		lns = append(lns, l)
+		mu.Unlock()
+		return l, func(api.Peer) error { return nil }, nil
+	}
+	res, e := f.svc.Launch(context.Background(), f.params())
+	if e != nil {
+		t.Fatalf("Launch: %v", e)
+	}
+	f.launcher.exit(res.LaunchID)
+	first := lns[0]
+	select {
+	case <-first.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("release did not start closing the endpoint")
+	}
+	if f.svc.EndpointOpen("coder") {
+		t.Fatal("a closing endpoint reported open")
+	}
+
+	done := make(chan *errs.Error, 1)
+	go func() {
+		_, e := f.svc.Launch(context.Background(), f.params())
+		done <- e
+	}()
+	select {
+	case e := <-done:
+		t.Fatalf("launch finished while the old endpoint was still closing: %v", e)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(first.gate)
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatalf("launch after the close: %v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("launch never finished")
+	}
+	mu.Lock()
+	n := len(lns)
+	mu.Unlock()
+	if n != 2 || !f.svc.EndpointOpen("coder") {
+		t.Fatalf("listeners = %d open = %v, want a fresh endpoint", n, f.svc.EndpointOpen("coder"))
+	}
+	close(lns[1].gate)
+}
+
+func TestRunning(t *testing.T) {
+	f := newFixture(t)
+	f.launcher.add(supervisor.Launch{ID: "l-coder", PID: 500, Principal: "agent:coder", Kind: supervisor.KindAgent, State: supervisor.StateRunning})
+	f.launcher.add(supervisor.Launch{ID: "l-aux", PID: 800, Principal: "aux", Kind: supervisor.KindAux, State: supervisor.StateRunning})
+	f.launcher.add(supervisor.Launch{ID: "l-old", PID: 501, Principal: "agent:coder", Kind: supervisor.KindAgent, State: supervisor.StateExited})
+	for _, c := range []struct {
+		agent, id string
+		want      bool
+	}{{"coder", "l-coder", true}, {"other", "l-coder", false}, {"coder", "l-old", false}, {"aux", "l-aux", false}, {"coder", "", false}, {"coder", "nope", false}} {
+		if got := f.svc.Running(c.agent, c.id); got != c.want {
+			t.Fatalf("Running(%q, %q) = %v", c.agent, c.id, got)
+		}
 	}
 }

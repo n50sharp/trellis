@@ -1,11 +1,11 @@
 //go:build privileged && windows
 
 // Privileged Windows test for package proc, run AS LocalSystem: real agent accounts,
-// the per-agent named pipe, the agent bus pipe, pause/resume/kill.
+// the per-agent named pipe, the core-brokered agent bus (bus.attach / bus.connect),
+// pause/resume/kill, and Job Object membership of a real agent-user launch.
 package proc
 
 import (
-	"bufio"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -76,34 +76,19 @@ func dialPipe(path string) (io.ReadWriteCloser, error) {
 	return os.OpenFile(path, os.O_RDWR, 0)
 }
 
-// listenBusPipe plays aux: \\.\pipe\trellis-bus-<agent> for the agent SID and SYSTEM.
-func listenBusPipe(t *testing.T, path, sid string) <-chan string {
-	t.Helper()
-	ln, err := api.ListenWithSID(path, sid)
-	if err != nil {
-		t.Fatalf("bus pipe %s: %v", path, err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	lines := make(chan string, 4)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				line, err := bufio.NewReader(c).ReadString('\n')
-				if err == nil {
-					lines <- strings.TrimRight(line, "\r\n")
-				}
-			}()
-		}
-	}()
-	return lines
+// winAgents is a throwaway agent environment under %ProgramData%: real agent users
+// (trellis-a-tp?-<suffix>), a ledger, the node runtime copied into a directory the agents
+// may read and execute, and an aux slot with the agent script.
+type winAgents struct {
+	root, auxRoot, nodeExe, script string
+	ledger                         *ledger.Writer
+	mgr                            *accounts.Manager
+	agents                         []accounts.Agent
+	sids                           []string
 }
 
-func TestPrivilegedAgentLaunchWindows(t *testing.T) {
+func newWinAgents(t *testing.T, prefixes ...string) *winAgents {
+	t.Helper()
 	if !isLocalSystem(t) {
 		t.Fatal("privileged Windows proc test must run as LocalSystem (CreateProcessAsUser, no seclogon)")
 	}
@@ -120,23 +105,24 @@ func TestPrivilegedAgentLaunchWindows(t *testing.T) {
 	if base == "" {
 		base = `C:\ProgramData`
 	}
-	root := filepath.Join(base, "trellis-test-proc-"+suffix)
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	e := &winAgents{root: filepath.Join(base, "trellis-test-proc-"+suffix)}
+	if err := os.MkdirAll(e.root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	setDirSDDL(t, root, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	t.Cleanup(func() { _ = os.RemoveAll(e.root) })
+	setDirSDDL(t, e.root, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
 
-	w, err := ledger.Open(filepath.Join(root, "ledger.db"), "n-priv-proc-win")
+	w, err := ledger.Open(filepath.Join(e.root, "ledger.db"), "n-priv-proc-win")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
-	mgr, err := accounts.NewManager(accounts.Config{
-		HomesDir:      filepath.Join(root, "homes"),
-		WorkspacesDir: filepath.Join(root, "ws"),
-		ArchiveDir:    filepath.Join(root, "archive"),
-		StateDir:      filepath.Join(root, "state"),
+	e.ledger = w
+	e.mgr, err = accounts.NewManager(accounts.Config{
+		HomesDir:      filepath.Join(e.root, "homes"),
+		WorkspacesDir: filepath.Join(e.root, "ws"),
+		ArchiveDir:    filepath.Join(e.root, "archive"),
+		StateDir:      filepath.Join(e.root, "state"),
 		Ledger:        w,
 		Principal:     "admin",
 	})
@@ -144,45 +130,47 @@ func TestPrivilegedAgentLaunchWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "trellis-a-" + name must stay within the 20-character SAM account name.
-	p1, p2 := "tpa-"+suffix, "tpb-"+suffix
 	ctx := t.Context()
-	var a1 accounts.Agent
-	var sids []string
-	for _, n := range []string{p1, p2} {
-		_, _ = mgr.Remove(ctx, n, false)
-		ag, err := mgr.Create(ctx, n)
+	for _, pre := range prefixes {
+		n := pre + "-" + suffix
+		_, _ = e.mgr.Remove(ctx, n, false)
+		ag, err := e.mgr.Create(ctx, n)
 		if err != nil {
 			t.Fatalf("create %s: %v", n, err)
 		}
-		name := n
-		t.Cleanup(func() { _, _ = mgr.Remove(t.Context(), name, false) })
+		t.Cleanup(func() { _, _ = e.mgr.Remove(t.Context(), n, false) })
 		sid, err := accountSID(ag.OSUser)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sids = append(sids, sid)
-		if n == p1 {
-			a1 = ag
-		}
+		e.agents = append(e.agents, ag)
+		e.sids = append(e.sids, sid)
 	}
 
-	// Runtime and aux slot: read and execute for both agents only.
-	binDir := filepath.Join(root, "bin")
-	auxRoot := filepath.Join(root, "releases", "aux", "a")
-	for _, d := range []string{binDir, auxRoot} {
+	// Runtime and aux slot: read and execute for the agents only.
+	binDir := filepath.Join(e.root, "bin")
+	e.auxRoot = filepath.Join(e.root, "releases", "aux", "a")
+	for _, d := range []string{binDir, e.auxRoot} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sddl := "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
-	for _, sid := range sids {
+	for _, sid := range e.sids {
 		sddl += fmt.Sprintf("(A;OICI;FRFX;;;%s)", sid)
 	}
-	nodeExe := filepath.Join(binDir, "node.exe")
-	copyFile(t, nodeSrc, nodeExe)
-	script := writeAgentScript(t, auxRoot)
+	e.nodeExe = filepath.Join(binDir, "node.exe")
+	copyFile(t, nodeSrc, e.nodeExe)
+	e.script = writeAgentScript(t, e.auxRoot)
 	setDirSDDL(t, binDir, sddl)
-	setDirSDDL(t, filepath.Join(root, "releases"), sddl)
+	setDirSDDL(t, filepath.Join(e.root, "releases"), sddl)
+	return e
+}
+
+func TestPrivilegedAgentLaunchWindows(t *testing.T) {
+	env := newWinAgents(t, "tpa", "tpb")
+	p1, p2 := env.agents[0].Name, env.agents[1].Name
+	a1, w, mgr, nodeExe, script, auxRoot := env.agents[0], env.ledger, env.mgr, env.nodeExe, env.script, env.auxRoot
 
 	var out syncBuf
 	srv := &api.Server{Ledger: w, Logf: func(string, ...any) {}}
@@ -200,33 +188,31 @@ func TestPrivilegedAgentLaunchWindows(t *testing.T) {
 	t.Cleanup(func() {
 		poll(3*time.Second, func() bool { return !svc.EndpointOpen(p1) && !svc.EndpointOpen(p2) })
 	})
-	lines := listenBusPipe(t, expectedBus("", p1), sids[0])
 	defer func() {
 		if t.Failed() {
 			t.Logf("agent output:\n%s", out.String())
 		}
 	}()
 	runAgentScenario(t, &agentScenario{
-		svc: svc, agent: p1, other: p2, workspace: a1.Workspace,
-		nodeExe: nodeExe, script: script, busLines: lines, dial: dialPipe,
+		svc: svc, srv: srv, agent: p1, other: p2, workspace: a1.Workspace,
+		nodeExe: nodeExe, script: script, dial: dialPipe,
 	})
 }
 
 // TestPrivilegedJobMembershipWindows checks the real IsProcessInJob path of section 2.1
-// against a supervisor launch: the launch and its child pass, the core and an unrelated
-// process do not, and an unrelated process that is put into the launch's Job Object
-// passes although it is no descendant (membership, not ancestry). After the launch is
-// killed nothing passes.
+// against a supervisor launch as a real agent user: the launch and its child pass, the
+// core and an unrelated process of the same agent user do not, and a process that is
+// put into the launch's Job Object passes although it is no descendant (membership, not
+// ancestry). After the launch is killed nothing passes.
 func TestPrivilegedJobMembershipWindows(t *testing.T) {
-	if !isLocalSystem(t) {
-		t.Fatal("privileged Windows proc test must run as LocalSystem")
-	}
-	nodeExe, err := exec.LookPath("node")
+	env := newWinAgents(t, "tpj")
+	ag := env.agents[0]
+	nodeExe := env.nodeExe
+	password, err := env.mgr.Credential(ag.Name)
 	if err != nil {
-		t.Fatalf("node not found: %v", err)
+		t.Fatalf("credential: %v", err)
 	}
-	dir := t.TempDir()
-	script := filepath.Join(dir, "job.js")
+	script := filepath.Join(env.auxRoot, "job.js")
 	const js = `const {spawn} = require('child_process');
 const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {stdio: 'ignore'});
 console.log('child ' + c.pid);
@@ -235,12 +221,14 @@ setTimeout(() => {}, 60000);
 	if err := os.WriteFile(script, []byte(js), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const principal = "agent:trellis-test-job"
+	principal := "agent:" + ag.Name
 	var out syncBuf
 	l := supervisor.NewLauncher()
 	launch, err := l.Launch(t.Context(), supervisor.Spec{
-		Principal: principal, Kind: supervisor.KindAgent, Exe: nodeExe, Args: []string{script},
-		Dir: dir, Stdout: &out, Stderr: &out,
+		Principal: principal, Kind: supervisor.KindAgent, OSUser: ag.OSUser, Password: password,
+		Exe: nodeExe, Args: []string{script}, Dir: ag.Workspace, Stdout: &out, Stderr: &out,
+		// Node aborts at start (ncrypto CSPRNG) without SystemRoot; give it the agent env.
+		Env: envList(osEnv(ag)),
 	})
 	if err != nil {
 		t.Fatalf("launch: %v", err)
@@ -283,6 +271,23 @@ setTimeout(() => {}, 60000);
 		}
 	}
 
+	// An unrelated process of the same agent user: its own launch (own Job Object) on a
+	// launcher the service does not know.
+	l2 := supervisor.NewLauncher()
+	same, err := l2.Launch(t.Context(), supervisor.Spec{
+		Principal: "agent:trellis-test-stranger", Kind: supervisor.KindAgent, OSUser: ag.OSUser, Password: password,
+		Exe: nodeExe, Args: []string{"-e", "setTimeout(() => {}, 60000)"}, Dir: ag.Workspace, Stdout: io.Discard, Stderr: io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("same-user launch: %v", err)
+	}
+	t.Cleanup(func() { _ = l2.Signal(same.ID, supervisor.SignalKill) })
+	if svc.pidInLaunchJob(same.PID, principal) {
+		t.Fatal("an unrelated process of the same agent user passed")
+	}
+
+	// A process outside any launch (started by the core, LocalSystem) fails until it is
+	// assigned into the launch's Job Object.
 	stranger := exec.Command(nodeExe, "-e", "setTimeout(() => {}, 60000)")
 	if err := stranger.Start(); err != nil {
 		t.Fatal(err)

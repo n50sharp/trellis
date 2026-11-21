@@ -1,7 +1,8 @@
 package main
 
-// `trellisd serve` wiring for proc.launch / proc.signal / proc.list (kind agent):
-// specs/003-m1-agent-thinks T024, docs/spec/05-design.md section 2.1 and 2.2.
+// `trellisd serve` wiring for proc.launch / proc.signal / proc.list (kind agent) and the
+// core-brokered agent bus bus.attach / bus.connect: specs/003-m1-agent-thinks T024 and
+// T024b, docs/spec/05-design.md section 2.1 and 2.2.
 
 import (
 	"context"
@@ -15,6 +16,7 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/bus"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/proc"
 	"trellis.dev/core/internal/release"
@@ -52,7 +54,8 @@ func activeAuxSlot(root string) string {
 	return filepath.Join(filepath.Clean(root), "aux", st.Current)
 }
 
-// setupProc registers proc.launch, proc.signal and proc.list on srv.
+// setupProc registers proc.launch, proc.signal, proc.list, bus.attach and bus.connect on
+// srv. It runs before any endpoint opens, so per-agent endpoints serve bus.connect too.
 func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Server, launcher *supervisor.Launcher,
 	w *ledger.Writer, stopStore *stop.Store, stateDir string, stderr io.Writer) error {
 	releaseRoot := pf.releaseRoot
@@ -104,5 +107,6 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 		Logf:     srv.Logf,
 	}
 	svc.Register(srv)
+	bus.NewBroker(svc.Running).Register(srv)
 	return nil
 }

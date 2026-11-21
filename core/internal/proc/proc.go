@@ -5,8 +5,8 @@
 //   - docs/spec/05-design.md section 2.1 (endpoint per caller, caller identity checked
 //     against the launch record) and section 2.2 rows proc.launch, proc.signal, proc.list
 //   - docs/spec/03-architecture.md K1 (process supervisor) and K3 (sandbox)
-//   - schema/v1/aux-api.json transport.agent_bus (aux creates the bus; the core only
-//     passes its path in TRELLIS_AUX_BUS and binds it into the sandbox)
+//   - schema/v1/aux-api.json transport.agent_bus (T024b: the core brokers the bus over
+//     the agent endpoint, internal/bus; launches carry no bus path)
 //   - schema/v1/events.json proc.signaled
 //
 // Nothing but the pinned Node runtime running a script from the ACTIVE aux slot can be
@@ -52,7 +52,6 @@ const EventProcSignaled = "proc.signaled"
 const (
 	EnvAgent      = "TRELLIS_AGENT"
 	EnvCoreSocket = "TRELLIS_CORE_SOCKET"
-	EnvAuxBus     = "TRELLIS_AUX_BUS"
 	EnvWorkspace  = "TRELLIS_WORKSPACE"
 )
 
@@ -111,10 +110,8 @@ type Service struct {
 	SelfExe       string
 	ExtraReadOnly []string
 
-	// CoreDir holds per-agent sockets (Linux, default /run/trellis/core). BusDir holds
-	// the aux agent-bus sockets (Linux, default /run/trellis/aux/bus).
+	// CoreDir holds per-agent sockets (Linux, default /run/trellis/core).
 	CoreDir string
-	BusDir  string
 
 	// Stdout and Stderr receive the agents' output (nil: discarded).
 	Stdout io.Writer
@@ -140,7 +137,6 @@ type Service struct {
 type launchMeta struct {
 	agent    string
 	endpoint string
-	bus      string
 }
 
 type endpoint struct {
@@ -150,6 +146,9 @@ type endpoint struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	refs   int
+	// closing is set by the last release while the listener is still being closed;
+	// acquire waits on done instead of reusing the dying endpoint.
+	closing bool
 }
 
 // LaunchParams are the proc.launch params (docs/spec/05-design.md section 2.2).
@@ -160,7 +159,6 @@ type LaunchParams struct {
 	Argv        []string          `json:"argv"`
 	Env         map[string]string `json:"env,omitempty"`
 	Caps        supervisor.Caps   `json:"caps,omitempty"`
-	Bus         string            `json:"bus"`
 }
 
 // LaunchResult is the proc.launch result.
@@ -169,7 +167,6 @@ type LaunchResult struct {
 	Endpoint string `json:"endpoint"`
 	PID      int    `json:"pid"`
 	OSUser   string `json:"os_user"`
-	Bus      string `json:"bus"`
 }
 
 // SignalParams are the proc.signal params.
@@ -212,7 +209,6 @@ type Record struct {
 	ExitCode   *int                   `json:"exit_code,omitempty"`
 	Caps       supervisor.AppliedCaps `json:"caps"`
 	Endpoint   string                 `json:"endpoint,omitempty"`
-	Bus        string                 `json:"bus,omitempty"`
 }
 
 // ListResult is the proc.list result.
@@ -285,7 +281,6 @@ type launchPlan struct {
 	auxRoot  string
 	argv     []string
 	env      map[string]string
-	bus      string
 	endpoint string
 }
 
@@ -334,11 +329,6 @@ func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *e
 		return nil, e
 	}
 
-	bus := expectedBus(s.busDir(), p.OwnerAgent)
-	if p.Bus != bus {
-		return nil, badRequest("bus %q must be %q", p.Bus, bus)
-	}
-
 	endpointPath := agentEndpoint(s.coreDir(), p.OwnerAgent)
 	env := map[string]string{}
 	for k, v := range p.Env {
@@ -346,7 +336,7 @@ func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *e
 			return nil, badRequest("env key %q not allowed (only ^TRELLIS_[A-Z_]+$)", k)
 		}
 		switch k {
-		case EnvAgent, EnvCoreSocket, EnvAuxBus, EnvWorkspace:
+		case EnvAgent, EnvCoreSocket, EnvWorkspace:
 			return nil, badRequest("env key %q is set by the core", k)
 		}
 		if strings.ContainsRune(v, 0) {
@@ -356,7 +346,6 @@ func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *e
 	}
 	env[EnvAgent] = p.OwnerAgent
 	env[EnvCoreSocket] = endpointPath
-	env[EnvAuxBus] = bus
 	env[EnvWorkspace] = ag.Workspace
 	for k, v := range osEnv(ag) {
 		env[k] = v
@@ -369,7 +358,6 @@ func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *e
 		auxRoot:  rootReal,
 		argv:     append([]string{nodeExe, script}, p.Argv[2:]...),
 		env:      env,
-		bus:      bus,
 		endpoint: endpointPath,
 	}, nil
 }
@@ -443,13 +431,6 @@ func (s *Service) coreDir() string {
 	return defaultCoreDir
 }
 
-func (s *Service) busDir() string {
-	if strings.TrimSpace(s.BusDir) != "" {
-		return filepath.Clean(s.BusDir)
-	}
-	return defaultBusDir
-}
-
 func (s *Service) logf(format string, args ...any) {
 	if s.Logf != nil {
 		s.Logf(format, args...)
@@ -490,7 +471,7 @@ func (s *Service) Launch(ctx context.Context, p LaunchParams) (*LaunchResult, *e
 	if s.meta == nil {
 		s.meta = make(map[string]launchMeta)
 	}
-	s.meta[l.ID] = launchMeta{agent: plan.agent.Name, endpoint: plan.endpoint, bus: plan.bus}
+	s.meta[l.ID] = launchMeta{agent: plan.agent.Name, endpoint: plan.endpoint}
 	s.mu.Unlock()
 
 	ch, werr := s.Launcher.Watch(l.ID)
@@ -510,7 +491,6 @@ func (s *Service) Launch(ctx context.Context, p LaunchParams) (*LaunchResult, *e
 		Endpoint: plan.endpoint,
 		PID:      l.PID,
 		OSUser:   plan.agent.OSUser,
-		Bus:      plan.bus,
 	}, nil
 }
 
@@ -534,9 +514,23 @@ func (s *Service) acquire(ag accounts.Agent, path string) (*endpoint, error) {
 	if s.endpoints == nil {
 		s.endpoints = make(map[string]*endpoint)
 	}
-	if ep, ok := s.endpoints[ag.Name]; ok {
-		ep.refs++
-		return ep, nil
+	for {
+		ep, ok := s.endpoints[ag.Name]
+		if !ok {
+			break
+		}
+		if !ep.closing {
+			ep.refs++
+			return ep, nil
+		}
+		// The last launch is closing this endpoint: wait for the listener to be gone,
+		// then open a fresh one (the old path is free again).
+		s.mu.Unlock()
+		<-ep.done
+		s.mu.Lock()
+		if s.endpoints[ag.Name] == ep {
+			delete(s.endpoints, ag.Name)
+		}
 	}
 	if s.Serve == nil {
 		return nil, errs.New(errs.E_UNAVAILABLE, "proc: no API server for agent endpoints")
@@ -566,13 +560,15 @@ func (s *Service) acquire(ag accounts.Agent, path string) (*endpoint, error) {
 	return ep, nil
 }
 
-// release drops one reference; the last one closes the endpoint.
+// release drops one reference; the last one closes the endpoint. The endpoint stays in
+// the map, marked closing, until its listener is closed, so a launch of the same agent in
+// that gap waits for the close (acquire) instead of failing to listen on a busy path.
 func (s *Service) release(ep *endpoint) {
 	s.mu.Lock()
 	ep.refs--
 	last := ep.refs <= 0
-	if last && s.endpoints[ep.agent] == ep {
-		delete(s.endpoints, ep.agent)
+	if last {
+		ep.closing = true
 	}
 	s.mu.Unlock()
 	if !last {
@@ -581,14 +577,29 @@ func (s *Service) release(ep *endpoint) {
 	ep.cancel()
 	_ = ep.ln.Close()
 	<-ep.done
+	s.mu.Lock()
+	if s.endpoints[ep.agent] == ep {
+		delete(s.endpoints, ep.agent)
+	}
+	s.mu.Unlock()
 }
 
 // EndpointOpen reports whether agent currently has an open endpoint (tests, doctor).
 func (s *Service) EndpointOpen(agent string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.endpoints[agent]
-	return ok
+	ep, ok := s.endpoints[agent]
+	return ok && !ep.closing
+}
+
+// Running reports whether launchID is a running agent launch of agent (bus.attach,
+// internal/bus).
+func (s *Service) Running(agent, launchID string) bool {
+	if s.Launcher == nil || strings.TrimSpace(agent) == "" || strings.TrimSpace(launchID) == "" {
+		return false
+	}
+	l, ok := s.Launcher.Get(launchID)
+	return ok && l.Kind == supervisor.KindAgent && l.Principal == "agent:"+agent && l.State == supervisor.StateRunning
 }
 
 // agentPrincipal resolves callers of agent's endpoint: the OS identity check of the
@@ -822,7 +833,6 @@ func (s *Service) List(p ListParams) (*ListResult, *errs.Error) {
 			ExitCode:   l.ExitCode,
 			Caps:       l.Caps,
 			Endpoint:   m.endpoint,
-			Bus:        m.bus,
 		})
 	}
 	if !started {

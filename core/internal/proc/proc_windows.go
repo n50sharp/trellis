@@ -26,14 +26,7 @@ import (
 // DefaultNodeExe is the pinned Node runtime shipped with the core.
 const DefaultNodeExe = `C:\Program Files\Trellis\bin\node.exe`
 
-const (
-	defaultCoreDir = `\\.\pipe`
-	defaultBusDir  = `\\.\pipe`
-)
-
-func expectedBus(_ string, agent string) string {
-	return `\\.\pipe\trellis-bus-` + agent
-}
+const defaultCoreDir = `\\.\pipe`
 
 func agentEndpoint(_ string, agent string) string {
 	return `\\.\pipe\trellis-core-agent-` + agent

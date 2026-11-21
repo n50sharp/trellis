@@ -30,6 +30,26 @@
       "params": {},
       "result": {}
     },
+    "bus.attach": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "bus.connect": {
+      "implemented": false,
+      "permissions": [
+        "G"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
     "core.hello": {
       "implemented": true,
       "permissions": [

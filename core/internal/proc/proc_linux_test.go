@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -106,37 +105,6 @@ func dialUnix(path string) (io.ReadWriteCloser, error) {
 	return c, nil
 }
 
-// listenBus plays aux: it creates the agent bus socket (0666) and reports each line.
-func listenBus(t *testing.T, path string) <-chan string {
-	t.Helper()
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatalf("bus listen %s: %v", path, err)
-	}
-	if err := os.Chmod(path, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close(); _ = os.Remove(path) })
-	lines := make(chan string, 4)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				line, err := bufio.NewReader(c).ReadString('\n')
-				if err == nil {
-					lines <- line[:len(line)-1]
-				}
-			}()
-		}
-	}()
-	return lines
-}
-
 // TestAgentLaunchUnprivileged runs the whole path as the current user: real supervisor,
 // real per-agent socket served by api.Server.ServeWith, the real sandbox (bwrap through
 // the seccomp trampoline, and Landlock) and a real node agent.
@@ -175,7 +143,6 @@ func TestAgentLaunchUnprivileged(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			auxRoot := filepath.Join(root, "aux", "a")
-			busDir := filepath.Join(root, "bus")
 			mk := func(name string) accounts.Agent {
 				ag := accounts.Agent{Name: name, OSUser: me.Username, UID: uid, GID: gid,
 					Home: filepath.Join(root, "home", name), Workspace: filepath.Join(root, "ws", name)}
@@ -186,7 +153,7 @@ func TestAgentLaunchUnprivileged(t *testing.T) {
 				}
 				return ag
 			}
-			for _, d := range []string{auxRoot, busDir} {
+			for _, d := range []string{auxRoot} {
 				if err := os.MkdirAll(d, 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -205,20 +172,18 @@ func TestAgentLaunchUnprivileged(t *testing.T) {
 				Sandbox:  sandbox.Mechanism{Name: mode},
 				SelfExe:  self,
 				CoreDir:  filepath.Join(root, "core"),
-				BusDir:   busDir,
 				Stdout:   &out,
 				Stderr:   &out,
 				Ctx:      t.Context(),
 			}
-			lines := listenBus(t, expectedBus(busDir, "coder"))
 			defer func() {
 				if t.Failed() {
 					t.Logf("agent output:\n%s", out.String())
 				}
 			}()
 			runAgentScenario(t, &agentScenario{
-				svc: svc, agent: "coder", other: "other", workspace: coder.Workspace,
-				nodeExe: nodeExe, script: script, busLines: lines, dial: dialUnix,
+				svc: svc, srv: srv, agent: "coder", other: "other", workspace: coder.Workspace,
+				nodeExe: nodeExe, script: script, dial: dialUnix,
 			})
 			fi, err := os.Stat(svc.CoreDir)
 			if err != nil || fi.Mode().Perm() != 0o755 {

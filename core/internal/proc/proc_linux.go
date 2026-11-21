@@ -16,7 +16,6 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
-	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/sandbox"
 	"trellis.dev/core/internal/supervisor"
 )
@@ -24,14 +23,7 @@ import (
 // DefaultNodeExe is the pinned Node runtime shipped with the core.
 const DefaultNodeExe = "/opt/trellis/bin/node"
 
-const (
-	defaultCoreDir = "/run/trellis/core"
-	defaultBusDir  = "/run/trellis/aux/bus"
-)
-
-func expectedBus(busDir, agent string) string {
-	return filepath.Join(busDir, agent+".sock")
-}
+const defaultCoreDir = "/run/trellis/core"
 
 func agentEndpoint(coreDir, agent string) string {
 	return filepath.Join(coreDir, "agent-"+agent+".sock")
@@ -76,13 +68,10 @@ func (s *Service) listenOS(ag accounts.Agent, path string) (api.Listener, func(a
 	}, nil
 }
 
-// buildSpec wraps node in the sandbox: rw workspace, home, the agent's core socket and the
-// bus directory; ro the node runtime and the active aux slot.
+// buildSpec wraps node in the sandbox: rw workspace, home and the agent's core socket; ro
+// the node runtime and the active aux slot. The agent bus is relayed by the core over that
+// socket (bus.connect), so nothing else is bound.
 func (s *Service) buildSpec(plan *launchPlan, caps supervisor.Caps) (supervisor.Spec, error) {
-	busDir := s.busDir()
-	if fi, err := os.Stat(busDir); err != nil || !fi.IsDir() {
-		return supervisor.Spec{}, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("proc: agent bus directory %s is missing (aux creates it before proc.launch)", busDir))
-	}
 	var ro []string
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -105,7 +94,6 @@ func (s *Service) buildSpec(plan *launchPlan, caps supervisor.Caps) (supervisor.
 		Home:        plan.agent.Home,
 		ReadOnly:    ro,
 		AgentSocket: plan.endpoint,
-		Binds:       []string{busDir},
 	}
 	exe, args, err := sandbox.WrapExec(s.Sandbox, view, s.SelfExe, plan.nodeExe, plan.argv[1:])
 	if err != nil {

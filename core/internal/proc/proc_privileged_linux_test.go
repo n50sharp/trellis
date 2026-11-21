@@ -126,7 +126,6 @@ func TestPrivilegedAgentLaunchLinux(t *testing.T) {
 	}
 
 	ensureDir(t, defaultCoreDir)
-	ensureDir(t, defaultBusDir)
 
 	var modes []sandbox.Mode
 	if sandbox.ProbeMode(sandbox.ModeBwrap).Name == sandbox.ModeBwrap {
@@ -161,15 +160,14 @@ func TestPrivilegedAgentLaunchLinux(t *testing.T) {
 			t.Cleanup(func() {
 				poll(3*time.Second, func() bool { return !svc.EndpointOpen(p1) && !svc.EndpointOpen(p2) })
 			})
-			lines := listenBus(t, expectedBus(defaultBusDir, p1))
 			defer func() {
 				if t.Failed() {
 					t.Logf("agent output:\n%s", out.String())
 				}
 			}()
 			runAgentScenario(t, &agentScenario{
-				svc: svc, agent: p1, other: p2, workspace: a1.Workspace,
-				nodeExe: nodeExe, script: script, busLines: lines, dial: dialUnix, shadowDenied: true,
+				svc: svc, srv: srv, agent: p1, other: p2, workspace: a1.Workspace,
+				nodeExe: nodeExe, script: script, dial: dialUnix, shadowDenied: true,
 				checkEndpoint: func(t *testing.T, path string) {
 					fi, err := os.Stat(path)
 					if err != nil {
