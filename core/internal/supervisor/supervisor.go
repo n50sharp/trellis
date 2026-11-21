@@ -251,6 +251,10 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 	}
 
 	id := l.nextID()
+	if spec.Kind == KindAgent {
+		// The agent names its launch in bus.hello; aux checks it against bus.attach.
+		spec.Env = append(append([]string(nil), spec.Env...), "TRELLIS_LAUNCH_ID="+id)
+	}
 	handle, pid, appliedCaps, err := platformLaunch(ctx, spec, l.cgroupRoot)
 	if err != nil {
 		return nil, err

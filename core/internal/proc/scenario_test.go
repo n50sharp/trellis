@@ -76,7 +76,7 @@ if (process.argv[2] === 'idle') {
   try { fs.writeFileSync(path.join(process.env.HOME || process.env.USERPROFILE, 'home.txt'), 'h'); } catch (e) { homeWrite = e.code || String(e); }
   let shadow = 'readable';
   try { fs.readFileSync('/etc/shadow'); } catch (e) { shadow = e.code || String(e); }
-  fs.writeFileSync(path.join(ws, 'report.json'), JSON.stringify({ hello, other, bus, homeWrite, shadow, env: Object.keys(process.env) }));
+  fs.writeFileSync(path.join(ws, 'report.json'), JSON.stringify({ hello, other, bus, homeWrite, shadow, env: Object.keys(process.env), launchId: process.env.TRELLIS_LAUNCH_ID || '' }));
   let n = 0;
   setInterval(() => { fs.writeFileSync(path.join(ws, 'beat'), String(++n)); }, 20);
 }
@@ -120,6 +120,7 @@ type agentReport struct {
 	HomeWrite string   `json:"homeWrite"`
 	Shadow    string   `json:"shadow"`
 	Env       []string `json:"env"`
+	LaunchID  string   `json:"launchId"`
 }
 
 // poll waits up to d for cond (short sleeps; no single sleep near 2s).
@@ -279,6 +280,10 @@ func runAgentScenario(t *testing.T, sc *agentScenario) {
 		if !allowed[strings.ToUpper(k)] && !envKeyPattern.MatchString(k) && !strings.HasPrefix(k, "=") {
 			t.Fatalf("agent env has unexpected key %q (all: %v)", k, rep.Env)
 		}
+	}
+
+	if rep.LaunchID != res.LaunchID {
+		t.Fatalf("agent env TRELLIS_LAUNCH_ID = %q, want the launch id %q (bus.hello names it)", rep.LaunchID, res.LaunchID)
 	}
 
 	// A process that is not a launch of the agent gets no principal on its endpoint.

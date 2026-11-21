@@ -53,6 +53,7 @@ const (
 	EnvAgent      = "TRELLIS_AGENT"
 	EnvCoreSocket = "TRELLIS_CORE_SOCKET"
 	EnvWorkspace  = "TRELLIS_WORKSPACE"
+	EnvLaunchID   = "TRELLIS_LAUNCH_ID" // set by the supervisor, which allocates the id
 )
 
 // maxListLimit caps one proc.list page (docs/spec/05-design.md section 1).
@@ -336,7 +337,7 @@ func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *e
 			return nil, badRequest("env key %q not allowed (only ^TRELLIS_[A-Z_]+$)", k)
 		}
 		switch k {
-		case EnvAgent, EnvCoreSocket, EnvWorkspace:
+		case EnvAgent, EnvCoreSocket, EnvWorkspace, EnvLaunchID:
 			return nil, badRequest("env key %q is set by the core", k)
 		}
 		if strings.ContainsRune(v, 0) {
