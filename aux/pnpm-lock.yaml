@@ -91,6 +91,12 @@ importers:
         specifier: file:../../vendor/sqlite-vec/sqlite-vec-0.1.9.tgz
         version: file:vendor/sqlite-vec/sqlite-vec-0.1.9.tgz
 
+  packages/scheduler:
+    dependencies:
+      '@trellis/aux-sdk':
+        specifier: workspace:*
+        version: link:../aux-sdk
+
   packages/skills:
     dependencies:
       '@earendil-works/pi-schema':
