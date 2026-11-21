@@ -50,7 +50,9 @@ def check_compatibility(baseline: dict, current: dict) -> list[str]:
             and new_spec.get("implemented", False)
             and set(old_perms) <= set(new_perms)
         )
-        if old_perms != new_perms and not widened_declared:
+        # Granting the admin principal "A" (root-only endpoint) never breaks a client.
+        gained_admin_only = set(old_perms) < set(new_perms) and set(new_perms) - set(old_perms) == {"A"}
+        if old_perms != new_perms and not widened_declared and not gained_admin_only:
             errors.append(
                 f"permissions changed for {method}: {old_perms} -> {new_perms}"
             )

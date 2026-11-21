@@ -117,8 +117,7 @@ func ListenWithSID(endpoint, allowedSID string) (Listener, error) {
 		}
 	}
 
-	// Protected DACL granting Generic All (GA) only to SYSTEM (SY) and the target principal SID.
-	sddl := fmt.Sprintf("D:P(A;;GA;;;SY)(A;;GA;;;%s)", sid)
+	sddl := PipeSDDL(sid)
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return nil, fmt.Errorf("api: build pipe security descriptor (%s): %w", sddl, err)

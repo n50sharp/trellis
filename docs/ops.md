@@ -60,6 +60,23 @@ In `"json"` (JSON lines) format, each line also includes `payload` as a JSON val
 - **Redaction**: `ledger.query` and `audit.export` pass payloads, summaries, and serialized output through `Server.Redact` (vault secret filter), keeping secret values redacted as `[redacted:<name>]`. Encrypted payloads (`key_id` set) are never emitted as plaintext.
 - **Filter Index**: Queries use a rebuildable sidecar SQLite index (`<ledger>.index.db`) indexed by `(kind, principal, seq)`, `(kind, seq)`, `(principal, seq)`, `(ts_ns, seq)`, `(agent_id, seq)`, and `(session_id, seq)`. If the index file is missing, stale, or corrupt, it is automatically rebuilt from `ledger.db` without modifying `ledger.db` or affecting `ledger.verify`.
 
+## Core endpoints (aux and admin)
+
+`trellisd serve` opens two endpoints on the same core.v1 server (docs/spec/05-design.md section 2.1):
+
+| Endpoint | Flag | Default | Who may connect | Principal |
+|---|---|---|---|---|
+| aux | `--socket <path>` (Linux) / `--pipe <name>` (Windows) | required | Linux: the daemon's own uid (socket mode 0600). Windows: the daemon's SID and SYSTEM (pipe DACL). | `aux` |
+| admin | `--admin-socket <path>` (Linux) / `--admin-pipe <name>` (Windows) | `/run/trellis/core/admin.sock` / `\\.\pipe\trellis-core-admin`, opened by default only when serve runs as root / Administrator | Linux: peer uid 0 only (socket mode 0600; any other uid gets `E_FORBIDDEN` before a method runs). Windows: Administrators (elevated token) and SYSTEM only, DACL `D:P(A;;GA;;;SY)(A;;GA;;;BA)`. | `admin` |
+
+Give one admin flag, not both. An explicit admin endpoint that cannot be opened stops serve; the default one is
+logged and skipped. Admin-only methods (`approvals.*`, `audit.export`, `budget.set`, `secret.put|rotate|revoke`,
+`stop.set|clear`, `release.stage|activate|rollback|quarantine`, `ledger.redact`) answer `E_FORBIDDEN` on the aux endpoint, so a compromised aux or
+agent cannot approve its own escalation. The admin endpoint can also read `blob.get` (blob_refs in an audit
+export) and `budget.status`. A client that must act as admin (approvals, audit export, budget set) connects
+to the admin endpoint directly, as root / elevated; the same calls relayed through the aux arrive as `aux` and
+are refused.
+
 ## Escalations and budgets
 
 Spec: `specs/005-m1-agent-works-unattended/plan.md` decisions 2 to 4 and 6; architecture K5 and K6.

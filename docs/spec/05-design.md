@@ -52,7 +52,7 @@ Permission column: **X** = aux, **G** = agent (own resources only), **P** = plug
 | `ledger.verify` | `from_seq?` | `ok`, `first_bad_seq?` | X A | E08-S01 |
 | `ledger.redact` | `event_id`, `reason` | `tombstone_event_id` | A, human via core page | E08-S08 |
 | `blob.put` (HTTP PUT) | body, `Content-Type` | `sha256`, `size` | X G P | E04-S02 |
-| `blob.get` (HTTP GET) | `sha256`, `range?` | body | X G(own) P(own) | E04-S02 |
+| `blob.get` (HTTP GET) | `sha256`, `range?` | body | X G(own) P(own) A | E04-S02 |
 | `policy.decide` | `principal`, `action`, `resource {type, id, attrs}`, `context` | `decision: permit|forbid|ask`, `policy_ids[]`, `bundle_version` | X G | E10-S01 |
 | `policy.status` | — | `bundle_version`, `bundle_hash`, `source: fleet|none`, `overrides` | X G A | E10-S03 |
 | `escalate` | `op`, `args`, `cwd`, `justification`, `ttl_s` | `escalation_id`, `state: running|pending|denied`, `reason?` | G | E05-S06 |

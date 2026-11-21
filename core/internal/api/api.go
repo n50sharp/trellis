@@ -122,7 +122,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"ledger.redact":             {PermAdmin},
 	"audit.export":              {PermAdmin},
 	"blob.put":                  {PermAux, PermAgent, PermPlugin},
-	"blob.get":                  {PermAux, PermAgent, PermPlugin},
+	"blob.get":                  {PermAux, PermAgent, PermPlugin, PermAdmin},
 	"policy.decide":             {PermAux, PermAgent},
 	"policy.status":             {PermAux, PermAgent, PermAdmin},
 	"escalate":                  {PermAgent},
@@ -624,6 +624,11 @@ func newErrorResponse(id json.RawMessage, rpcCode int, errCode, message string) 
 	}
 }
 
+// ErrPeerForbidden is returned (wrapped) by a Principal resolver for a caller whose identity
+// is known but who may not use this endpoint (a non-root peer on the admin socket). The server
+// answers E_FORBIDDEN before any method runs, instead of E_UNAUTHENTICATED.
+var ErrPeerForbidden = errors.New("peer not allowed on this endpoint")
+
 func (s *Server) resolvePrincipal(peer Peer) (string, error) {
 	if s.Principal != nil {
 		p, err := s.Principal(peer)
@@ -674,6 +679,9 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 	}
 
 	principal, err := s.resolvePrincipal(peer)
+	if errors.Is(err, ErrPeerForbidden) {
+		return newErrorResponse(id, rpcCodeServerError, errs.E_FORBIDDEN, err.Error())
+	}
 	if err != nil {
 		return newErrorResponse(
 			id,

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -80,6 +81,10 @@ func isHTTPStart(br *bufio.Reader) bool {
 
 func (s *Server) gateHTTP(principal string, perr error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if errors.Is(perr, ErrPeerForbidden) {
+			WriteHTTPError(w, http.StatusForbidden, errs.New(errs.E_FORBIDDEN, perr.Error()))
+			return
+		}
 		if perr != nil {
 			WriteHTTPError(w, http.StatusUnauthorized, errs.New(errs.E_UNAUTHENTICATED, "caller identity not established: "+perr.Error()))
 			return

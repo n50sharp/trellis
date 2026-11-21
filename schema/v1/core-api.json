@@ -110,7 +110,8 @@
       "permissions": [
         "X",
         "G",
-        "P"
+        "P",
+        "A"
       ],
       "params_type": "",
       "result_type": "",

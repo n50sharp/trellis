@@ -2,7 +2,16 @@
 
 package main
 
-import "golang.org/x/sys/windows"
+import (
+	"golang.org/x/sys/windows"
+
+	"trellis.dev/core/internal/api"
+)
+
+// listenAdmin opens the admin pipe with a DACL for Administrators and SYSTEM only.
+func listenAdmin(ep string) (api.Listener, error) {
+	return api.ListenWithSID(ep, adminPipeSID)
+}
 
 func isAdmin() bool {
 	tok := windows.GetCurrentProcessToken()

@@ -35,7 +35,7 @@ const (
 
 Commands:
   version       print version and exit
-  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir> [--node <path>])
+  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir> [--admin-socket <path>|--admin-pipe <name>])
   ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
   doctor        check sandbox and network fence availability (prints JSON)
   sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
@@ -400,8 +400,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	egressPath := egressFlag(fs)
 	coreConfig := fs.String("core-config", budget.DefaultConfigPath(), "core config file ([budget] keys; missing file = no limits)")
 	procOpts := addProcFlags(fs)
+	adminOpts := addAdminFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	adminEP, adminExplicit, err := adminEndpoint(*adminOpts.socket, *adminOpts.pipe)
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: %v\n%s\n", err, usageText)
 		return 2
 	}
 	if fs.NArg() > 0 {
@@ -540,6 +546,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}}); err != nil {
 		srv.Logf("broker unavailable: %v", err)
 	}
+
+	stopAdmin, err := serveAdmin(ctx, srv, adminEP, adminExplicit)
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
+		return 1
+	}
+	defer stopAdmin()
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
 	fmt.Fprintln(stdout, "READY")
