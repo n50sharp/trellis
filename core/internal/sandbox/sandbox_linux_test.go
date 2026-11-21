@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -115,6 +117,12 @@ func TestSeccompBPFInterpreter(t *testing.T) {
 			t.Errorf("%s: got 0x%x, want 0x%x (ERRNO|EPERM)", tc.name, got, wantDeny)
 		}
 	}
+	if got := evalBPF(t, raw, unix.SYS_IOCTL, arch, [6]uint64{0, unix.TIOCSTI}); got != wantDeny {
+		t.Errorf("ioctl(TIOCSTI): got 0x%x, want deny", got)
+	}
+	if got := evalBPF(t, raw, unix.SYS_IOCTL, arch, [6]uint64{1, unix.TCGETS}); got != unix.SECCOMP_RET_ALLOW {
+		t.Errorf("ioctl(TCGETS): got 0x%x, want allow", got)
+	}
 
 	allowed := []struct {
 		name string
@@ -192,6 +200,7 @@ func TestWrapArgvGolden(t *testing.T) {
 		Home:        "/var/lib/trellis/agents/coder",
 		ReadOnly:    []string{"/var/lib/trellis/aux/a"},
 		AgentSocket: "/run/trellis/agent-coder.sock",
+		Binds:       []string{"/run/trellis/aux/bus"},
 	}
 
 	t.Run("bwrap", func(t *testing.T) {
@@ -206,7 +215,6 @@ func TestWrapArgvGolden(t *testing.T) {
 			"--unshare-all",
 			"--share-net",
 			"--die-with-parent",
-			"--new-session",
 			"--proc", "/proc",
 			"--dev", "/dev",
 			"--tmpfs", "/tmp",
@@ -219,6 +227,7 @@ func TestWrapArgvGolden(t *testing.T) {
 			"--bind", "/srv/trellis/ws/coder", "/srv/trellis/ws/coder",
 			"--bind", "/var/lib/trellis/agents/coder", "/var/lib/trellis/agents/coder",
 			"--bind", "/run/trellis/agent-coder.sock", "/run/trellis/agent-coder.sock",
+			"--bind", "/run/trellis/aux/bus", "/run/trellis/aux/bus",
 			"--seccomp", "3",
 			"--",
 			"/opt/node/bin/node", "--version",
@@ -243,6 +252,7 @@ func TestWrapArgvGolden(t *testing.T) {
 			"--home", "/var/lib/trellis/agents/coder",
 			"--ro", "/var/lib/trellis/aux/a",
 			"--socket", "/run/trellis/agent-coder.sock",
+			"--bind", "/run/trellis/aux/bus",
 			"--",
 			"/opt/node/bin/node", "--version",
 		}
@@ -250,6 +260,57 @@ func TestWrapArgvGolden(t *testing.T) {
 			t.Fatalf("landlock args2 mismatch:\ngot:  %q\nwant: %q", args2, wantArgs)
 		}
 	})
+
+	t.Run("wrapexec bwrap", func(t *testing.T) {
+		exe2, args2, err := WrapExec(Mechanism{Name: ModeBwrap}, view, "/opt/trellis/bin/trellisd", "/opt/node/bin/node", []string{"a.js"})
+		if err != nil {
+			t.Fatalf("WrapExec(bwrap): %v", err)
+		}
+		if exe2 != "/opt/trellis/bin/trellisd" {
+			t.Fatalf("exe2 = %q", exe2)
+		}
+		want := []string{"sandbox-exec", BwrapSeccompFlag, "--", "/usr/bin/bwrap"}
+		if !reflect.DeepEqual(args2[:4], want) {
+			t.Fatalf("args2 prefix = %q, want %q", args2[:4], want)
+		}
+		if got := args2[len(args2)-3:]; !reflect.DeepEqual(got, []string{"--", "/opt/node/bin/node", "a.js"}) {
+			t.Fatalf("args2 tail = %q", got)
+		}
+	})
+
+	t.Run("wrapexec landlock", func(t *testing.T) {
+		exe2, args2, err := WrapExec(Mechanism{Name: ModeLandlock}, view, "/usr/local/bin/trellisd", "/opt/node/bin/node", nil)
+		if err != nil {
+			t.Fatalf("WrapExec(landlock): %v", err)
+		}
+		if exe2 != "/usr/local/bin/trellisd" || args2[0] != "sandbox-exec" || args2[1] != "--landlock" {
+			t.Fatalf("WrapExec(landlock) = %q %q", exe2, args2)
+		}
+	})
+
+	t.Run("wrapexec none", func(t *testing.T) {
+		if _, _, err := WrapExec(Mechanism{Name: ModeNone, Reason: "off"}, view, "/x", "/opt/node/bin/node", nil); err == nil {
+			t.Fatal("WrapExec(none) succeeded")
+		}
+	})
+}
+
+func TestBindsValidation(t *testing.T) {
+	base := View{Workspace: "/srv/trellis/ws/coder", Home: "/var/lib/trellis/agents/coder"}
+	for _, ok := range []string{"/run/trellis/aux/bus", "/srv/other"} {
+		v := base
+		v.Binds = []string{ok}
+		if err := ValidateView(v); err != nil {
+			t.Errorf("bind %q rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"/run/trellis", "/run/trellis/core", "/run/trellis/core/agent-x.sock", "/run", "/", "relative", "/run/tailscale/tailscaled.sock", "/run/trellis/aux/../core"} {
+		v := base
+		v.Binds = []string{bad}
+		if err := ValidateView(v); err == nil {
+			t.Errorf("bind %q accepted", bad)
+		}
+	}
 }
 
 func TestWrapRejectsForbiddenPaths(t *testing.T) {
@@ -370,6 +431,88 @@ func TestSandboxExecutionUnprivileged(t *testing.T) {
 			}
 			if !strings.Contains(string(out), "PASS") {
 				t.Fatalf("unexpected child output: %s", string(out))
+			}
+		})
+	}
+}
+
+// TestMain lets the test binary stand in for trellisd: `<test> sandbox-exec ...` runs
+// the sandbox-exec helper exactly as cmd/trellisd does.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "sandbox-exec" {
+		if err := ExecLandlock(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "sandbox-exec: %v\n", err)
+		}
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+// TestWrapExecRunsUnprivileged starts the test binary through WrapExec's command line
+// (bwrap via the --bwrap-seccomp trampoline, and Landlock) with no extra descriptors and
+// checks the view: workspace and the extra bind are writable, seccomp is loaded
+// (TIOCSTI and CLONE_NEWUSER give EPERM), /etc/shadow is unreadable.
+func TestWrapExecRunsUnprivileged(t *testing.T) {
+	if os.Getenv("TRELLIS_WRAPEXEC_CHILD") == "1" {
+		ws, bind := os.Getenv("TRELLIS_WS"), os.Getenv("TRELLIS_BIND")
+		if err := os.WriteFile(filepath.Join(ws, "ok.txt"), []byte("ws"), 0o600); err != nil {
+			t.Fatalf("write workspace: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(bind, "bind.txt"), []byte("bind"), 0o600); err != nil {
+			t.Fatalf("write bind: %v", err)
+		}
+		if _, err := os.ReadFile("/etc/shadow"); err == nil {
+			t.Fatal("unexpectedly read /etc/shadow")
+		}
+		var c byte = 'x'
+		if _, _, e := unix.Syscall(unix.SYS_IOCTL, 0, uintptr(unix.TIOCSTI), uintptr(unsafe.Pointer(&c))); e != unix.EPERM {
+			t.Fatalf("ioctl(TIOCSTI) errno = %v, want EPERM", e)
+		}
+		if err := unix.Unshare(unix.CLONE_NEWUSER); !errors.Is(err, unix.EPERM) {
+			t.Fatalf("unshare(CLONE_NEWUSER) err = %v, want EPERM", err)
+		}
+		fmt.Println("CHILD-OK")
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mech := Probe()
+	var modes []Mode
+	if mech.BwrapOK {
+		modes = append(modes, ModeBwrap)
+	}
+	if mech.LandlockABI >= 1 {
+		modes = append(modes, ModeLandlock)
+	}
+	if len(modes) == 0 {
+		t.Skipf("no sandbox mechanism on this host: %s", mech.Reason)
+	}
+	for _, mode := range modes {
+		t.Run(string(mode), func(t *testing.T) {
+			dir := t.TempDir()
+			ws, home, bind := filepath.Join(dir, "ws"), filepath.Join(dir, "home"), filepath.Join(dir, "bus")
+			for _, d := range []string{ws, home, bind} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			view := View{Workspace: ws, Home: home, ReadOnly: []string{filepath.Dir(exe)}, Binds: []string{bind}}
+			exe2, args2, err := WrapExec(Mechanism{Name: mode}, view, exe, exe, []string{"-test.run=^TestWrapExecRunsUnprivileged$"})
+			if err != nil {
+				t.Fatalf("WrapExec: %v", err)
+			}
+			cmd := exec.Command(exe2, args2...)
+			cmd.Env = []string{"TRELLIS_WRAPEXEC_CHILD=1", "TRELLIS_WS=" + ws, "TRELLIS_BIND=" + bind}
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "CHILD-OK") {
+				t.Fatalf("sandboxed child: %v\n%s", err, out)
+			}
+			for _, f := range []string{filepath.Join(ws, "ok.txt"), filepath.Join(bind, "bind.txt")} {
+				if _, err := os.Stat(f); err != nil {
+					t.Fatalf("child file missing: %v", err)
+				}
 			}
 		})
 	}

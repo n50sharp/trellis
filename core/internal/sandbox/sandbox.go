@@ -166,11 +166,15 @@ func unquoteTOMLString(s string) (string, error) {
 }
 
 // View defines the filesystem paths exposed to a sandboxed agent process.
+// Binds are extra read-write binds, used for the agent bus socket's directory
+// (schema/v1/aux-api.json transport.agent_bus, created by aux; aux recreates the
+// socket, so the directory is bound rather than the socket inode).
 type View struct {
 	Workspace   string
 	Home        string
 	ReadOnly    []string
 	AgentSocket string
+	Binds       []string
 }
 
 // Mechanism reports the active sandbox mechanism and why the alternative is or is not used.
@@ -208,6 +212,43 @@ func WrapCommand(mech Mechanism, view View, exe string, args []string) (*exec.Cm
 	return wrapCommandOS(mech, view, exe, args)
 }
 
+// WrapExec returns a command line for mech and view that needs no inherited file
+// descriptors, so a supervisor that takes only exe, args and env can start it
+// (specs/003-m1-agent-thinks T024). Landlock re-executes selfExe (trellisd)
+// `sandbox-exec --landlock ...`; bwrap is started through
+// `selfExe sandbox-exec --bwrap-seccomp -- bwrap ...`, which creates the seccomp
+// filter pipe itself and hands its descriptor to bwrap --seccomp. An empty selfExe
+// means the running executable. ModeAuto is probed first.
+func WrapExec(mech Mechanism, view View, selfExe, exe string, args []string) (string, []string, error) {
+	if mech.Name == ModeAuto || mech.Name == "" {
+		mech = probeOS(ModeAuto)
+	}
+	exe2, args2, err := wrapOS(mech, view, exe, args)
+	if err != nil {
+		return "", nil, err
+	}
+	if strings.TrimSpace(selfExe) == "" {
+		self, err := os.Executable()
+		if err != nil {
+			return "", nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: resolve self executable: %v", err))
+		}
+		selfExe = self
+	}
+	switch mech.Name {
+	case ModeBwrap:
+		out := append([]string{"sandbox-exec", BwrapSeccompFlag, "--", exe2}, args2...)
+		return selfExe, out, nil
+	case ModeLandlock:
+		return selfExe, args2, nil
+	default:
+		return "", nil, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox: unknown mechanism %q", mech.Name))
+	}
+}
+
+// BwrapSeccompFlag is the first `trellisd sandbox-exec` argument of the bwrap trampoline
+// built by WrapExec.
+const BwrapSeccompFlag = "--bwrap-seccomp"
+
 // ValidateView verifies that view paths are absolute and never expose tailscaled.sock or /run/trellis.
 func ValidateView(view View) error {
 	if err := validateMountPath("workspace", view.Workspace, false); err != nil {
@@ -226,7 +267,24 @@ func ValidateView(view View) error {
 			return err
 		}
 	}
+	for _, b := range view.Binds {
+		if err := validateBindPath(b); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// validateBindPath allows the plain mount rules plus one /run/trellis subtree: the aux
+// agent-bus directory under /run/trellis/aux/. The core socket directory never is.
+func validateBindPath(raw string) error {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+	for _, pre := range []string{"/run/trellis/aux/", "/var/run/trellis/aux/"} {
+		if strings.HasPrefix(clean, pre) {
+			return validateMountPath("bind", raw, true)
+		}
+	}
+	return validateMountPath("bind", raw, false)
 }
 
 func validateMountPath(field, raw string, isAgentSocket bool) error {

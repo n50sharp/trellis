@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"unsafe"
 
@@ -196,11 +197,13 @@ func wrapOS(mech Mechanism, view View, exe string, args []string) (string, []str
 		if bwrapExe == "" {
 			return "", nil, errs.New(errs.EUnavailable, "sandbox: bwrap binary not found")
 		}
+		// No --new-session: the agent must stay in the launch's process group so
+		// pause/resume/stop reach it (proc.signal). TIOCSTI, the attack --new-session
+		// blocks, is denied by the seccomp filter instead.
 		outArgs := []string{
 			"--unshare-all",
 			"--share-net",
 			"--die-with-parent",
-			"--new-session",
 			"--proc", "/proc",
 			"--dev", "/dev",
 			"--tmpfs", "/tmp",
@@ -219,6 +222,10 @@ func wrapOS(mech Mechanism, view View, exe string, args []string) (string, []str
 		if strings.TrimSpace(view.AgentSocket) != "" {
 			sock := filepath.Clean(view.AgentSocket)
 			outArgs = append(outArgs, "--bind", sock, sock)
+		}
+		for _, b := range view.Binds {
+			clean := filepath.Clean(b)
+			outArgs = append(outArgs, "--bind", clean, clean)
 		}
 		outArgs = append(outArgs, "--seccomp", fmt.Sprintf("%d", SeccompFD), "--", exe)
 		outArgs = append(outArgs, args...)
@@ -240,6 +247,9 @@ func wrapOS(mech Mechanism, view View, exe string, args []string) (string, []str
 		}
 		if strings.TrimSpace(view.AgentSocket) != "" {
 			outArgs = append(outArgs, "--socket", filepath.Clean(view.AgentSocket))
+		}
+		for _, b := range view.Binds {
+			outArgs = append(outArgs, "--bind", filepath.Clean(b))
 		}
 		outArgs = append(outArgs, "--", exe)
 		outArgs = append(outArgs, args...)
@@ -283,7 +293,8 @@ func expectedAuditArch() (uint32, error) {
 
 // SeccompFilters returns the classic BPF seccomp program denying dangerous syscalls:
 // ptrace, mount, mount_setattr, kexec_load, kexec_file_load, bpf, keyctl, add_key,
-// and unshare/clone with CLONE_NEWUSER.
+// unshare/clone with CLONE_NEWUSER, and ioctl(TIOCSTI) (terminal input injection,
+// which bwrap --new-session used to block).
 func SeccompFilters() ([]unix.SockFilter, error) {
 	arch, err := expectedAuditArch()
 	if err != nil {
@@ -309,16 +320,22 @@ func SeccompFilters() ([]unix.SockFilter, error) {
 	// [4..4+N-1] JEQ deniedNR -> jt to deny_errno
 	// [4+N]      JEQ SYS_UNSHARE -> jt to check_userns
 	// [4+N+1]    JEQ SYS_CLONE   -> jt to check_userns
-	// [4+N+2]    RET SECCOMP_RET_ALLOW
-	// check_userns (idx = 4+N+3):
+	// [4+N+2]    JEQ SYS_IOCTL   -> jt to check_ioctl
+	// [4+N+3]    RET SECCOMP_RET_ALLOW
+	// check_userns (idx = 4+N+4):
 	// [+0] LD args[0] low32 (offset 16)
-	// [+1] JSET CLONE_NEWUSER -> jt=1 (to deny_errno), jf=0
+	// [+1] JSET CLONE_NEWUSER -> jt to deny_errno
 	// [+2] RET SECCOMP_RET_ALLOW
-	// deny_errno (idx = 4+N+6):
+	// check_ioctl (idx = 4+N+7):
+	// [+0] LD args[1] low32 (offset 24)
+	// [+1] JEQ TIOCSTI -> jt to deny_errno
+	// [+2] RET SECCOMP_RET_ALLOW
+	// deny_errno (idx = 4+N+10):
 	// [+0] RET SECCOMP_RET_ERRNO | EPERM
 	n := len(deniedNRs)
-	checkUsernsIdx := 4 + n + 3
-	denyErrnoIdx := 4 + n + 6
+	checkUsernsIdx := 4 + n + 4
+	checkIoctlIdx := 4 + n + 7
+	denyErrnoIdx := 4 + n + 10
 
 	insns := make([]unix.SockFilter, 0, denyErrnoIdx+1)
 	insns = append(insns,
@@ -327,33 +344,37 @@ func SeccompFilters() ([]unix.SockFilter, error) {
 		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL},
 		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
 	)
+	jeqTo := func(nr uint32, target int) {
+		cur := len(insns)
+		insns = append(insns, unix.SockFilter{
+			Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K,
+			Jt:   uint8(target - (cur + 1)),
+			Jf:   0,
+			K:    nr,
+		})
+	}
 	for _, nr := range deniedNRs {
-		cur := len(insns)
-		insns = append(insns, unix.SockFilter{
-			Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K,
-			Jt:   uint8(denyErrnoIdx - (cur + 1)),
-			Jf:   0,
-			K:    nr,
-		})
+		jeqTo(nr, denyErrnoIdx)
 	}
-	for _, nr := range []uint32{unix.SYS_UNSHARE, unix.SYS_CLONE} {
-		cur := len(insns)
-		insns = append(insns, unix.SockFilter{
-			Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K,
-			Jt:   uint8(checkUsernsIdx - (cur + 1)),
-			Jf:   0,
-			K:    nr,
-		})
-	}
+	jeqTo(unix.SYS_UNSHARE, checkUsernsIdx)
+	jeqTo(unix.SYS_CLONE, checkUsernsIdx)
+	jeqTo(unix.SYS_IOCTL, checkIoctlIdx)
 	insns = append(insns,
 		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
 		// check_userns:
 		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 16},
-		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, Jt: 1, Jf: 0, K: unix.CLONE_NEWUSER},
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, Jt: uint8(denyErrnoIdx - (checkUsernsIdx + 2)), Jf: 0, K: unix.CLONE_NEWUSER},
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+		// check_ioctl:
+		unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 24},
+		unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Jt: uint8(denyErrnoIdx - (checkIoctlIdx + 2)), Jf: 0, K: unix.TIOCSTI},
 		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
 		// deny_errno:
 		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
 	)
+	if len(insns) != denyErrnoIdx+1 {
+		return nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: seccomp layout has %d instructions, want %d", len(insns), denyErrnoIdx+1))
+	}
 	return insns, nil
 }
 
@@ -513,6 +534,11 @@ func ApplyLandlock(view View) error {
 			return err
 		}
 	}
+	for _, b := range view.Binds {
+		if err := addRule(b, true, true); err != nil {
+			return err
+		}
+	}
 	for _, sysPath := range listSystemROPaths() {
 		if err := addRule(sysPath, false, false); err != nil {
 			return err
@@ -551,7 +577,12 @@ func (s *stringSliceFlag) Set(v string) error {
 
 // ExecLandlock parses `sandbox-exec --landlock ... -- <exe> [args...]`, applies
 // the Landlock + seccomp sandbox, and replaces the process with the target executable.
+// `sandbox-exec --bwrap-seccomp -- <bwrap> [args...]` (WrapExec) instead creates the
+// seccomp filter pipe and replaces the process with bwrap reading it.
 func ExecLandlock(args []string) error {
+	if len(args) > 0 && args[0] == BwrapSeccompFlag {
+		return execBwrapSeccomp(args[1:])
+	}
 	fs := flag.NewFlagSet("sandbox-exec", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
@@ -567,6 +598,8 @@ func ExecLandlock(args []string) error {
 	fs.StringVar(&home, "home", "", "read-write agent home directory")
 	fs.StringVar(&sock, "socket", "", "agent broker socket path")
 	fs.Var(&roList, "ro", "read-only path (repeatable)")
+	var bindList stringSliceFlag
+	fs.Var(&bindList, "bind", "extra read-write path (repeatable)")
 
 	if err := fs.Parse(args); err != nil {
 		return errs.New(errs.EBadRequest, fmt.Sprintf("sandbox-exec: %v", err))
@@ -593,9 +626,64 @@ func ExecLandlock(args []string) error {
 		Home:        home,
 		ReadOnly:    roList,
 		AgentSocket: sock,
+		Binds:       bindList,
 	}
 	if err := ApplyLandlock(view); err != nil {
 		return err
 	}
 	return unix.Exec(targetExe, append([]string{targetExe}, rest[1:]...), os.Environ())
+}
+
+// execBwrapSeccomp runs `<bwrap> [args...]` with the seccomp filter on a pipe whose
+// descriptor replaces the value of the first `--seccomp` option. The pipe is made with
+// raw syscalls (never registered with the Go poller) and gets a free descriptor number,
+// so no descriptor the Go runtime holds is overwritten before exec.
+func execBwrapSeccomp(args []string) error {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	if len(args) == 0 || !filepath.IsAbs(args[0]) {
+		return errs.New(errs.EBadRequest, "sandbox-exec: --bwrap-seccomp needs an absolute bwrap path after --")
+	}
+	seccompAt := -1
+	for i := 1; i < len(args)-1; i++ {
+		if args[i] == "--" {
+			break
+		}
+		if args[i] == "--seccomp" {
+			seccompAt = i + 1
+			break
+		}
+	}
+	if seccompAt < 0 {
+		return errs.New(errs.EBadRequest, "sandbox-exec: --bwrap-seccomp: bwrap arguments carry no --seccomp option")
+	}
+	raw, err := SeccompBPF()
+	if err != nil {
+		return err
+	}
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+		return fmt.Errorf("sandbox-exec: seccomp pipe: %w", err)
+	}
+	for off := 0; off < len(raw); {
+		n, err := unix.Write(p[1], raw[off:])
+		if err != nil {
+			_ = unix.Close(p[0])
+			_ = unix.Close(p[1])
+			return fmt.Errorf("sandbox-exec: write seccomp bpf: %w", err)
+		}
+		off += n
+	}
+	_ = unix.Close(p[1])
+	// Clear FD_CLOEXEC on the read end only: it must survive exec into bwrap.
+	if _, err := unix.FcntlInt(uintptr(p[0]), unix.F_SETFD, 0); err != nil {
+		_ = unix.Close(p[0])
+		return fmt.Errorf("sandbox-exec: seccomp fd: %w", err)
+	}
+	argv := append([]string(nil), args...)
+	argv[seccompAt] = strconv.Itoa(p[0])
+	err = unix.Exec(argv[0], argv, os.Environ())
+	_ = unix.Close(p[0])
+	return fmt.Errorf("sandbox-exec: exec %s: %w", argv[0], err)
 }

@@ -34,7 +34,7 @@ const (
 
 Commands:
   version       print version and exit
-  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir>)
+  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir> [--node <path>])
   ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
   doctor        check sandbox and network fence availability (prints JSON)
   sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)`
@@ -394,6 +394,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
 	fs.StringVar(&role, "role", "minion", "node role (minion|overlord)")
 	egressPath := egressFlag(fs)
+	procOpts := addProcFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -522,6 +523,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1
 	}
+	if err := setupProc(ctx, fs, procOpts, srv, launcher, w, stopStore, stateDir, stderr); err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: proc methods: %v\n", err)
+		return 1
+	}
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
 	fmt.Fprintln(stdout, "READY")
@@ -536,7 +541,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 // (docs/spec/05-design.md section 2.1). Only the daemon's own OS user is the aux; root is
 // refused here because admin uses its own admin endpoint. Windows peers have no uid (-1):
 // the pipe DACL already limits connections to the daemon's SID and SYSTEM.
-// Per-principal endpoints and launch-record pid checks come with proc.launch.
+// Agents get their own endpoints with launch-record pid checks (serve_proc.go).
 func servePrincipal(selfUID int) func(api.Peer) (string, error) {
 	return func(p api.Peer) (string, error) {
 		if p.UID < 0 || p.UID == selfUID {
