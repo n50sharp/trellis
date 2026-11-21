@@ -5,6 +5,7 @@
 package proc
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -122,7 +123,7 @@ func TestPrivilegedAgentLaunchLinux(t *testing.T) {
 			a1 = ag
 		}
 		name := n
-		t.Cleanup(func() { _, _ = mgr.Remove(t.Context(), name, false) })
+		t.Cleanup(func() { _, _ = mgr.Remove(context.Background(), name, false) }) // t.Context() is already cancelled in Cleanup
 	}
 
 	ensureDir(t, defaultCoreDir)

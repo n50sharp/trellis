@@ -6,6 +6,7 @@
 package proc
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -138,7 +139,7 @@ func newWinAgents(t *testing.T, prefixes ...string) *winAgents {
 		if err != nil {
 			t.Fatalf("create %s: %v", n, err)
 		}
-		t.Cleanup(func() { _, _ = e.mgr.Remove(t.Context(), n, false) })
+		t.Cleanup(func() { _, _ = e.mgr.Remove(context.Background(), n, false) }) // t.Context() is already cancelled in Cleanup
 		sid, err := accountSID(ag.OSUser)
 		if err != nil {
 			t.Fatal(err)
