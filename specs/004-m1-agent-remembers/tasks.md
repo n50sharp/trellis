@@ -30,7 +30,7 @@
   background re-embed (E03-S02)
 
 ## Wave 3
-- [ ] T036 Needle test in `scripts/ci.sh`: 20 facts, 300k tokens, three compactions, at least 18 found (E08-S06)
+- [x] T036 Needle test in `scripts/ci.sh`: 20 facts, 300k tokens, three compactions, at least 18 found (E08-S06)
 - [ ] T037 End-to-end acceptance: the nine spec-004 scenarios on Linux and Windows
 
 ## Carried from sprint 3

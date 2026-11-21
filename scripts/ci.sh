@@ -64,6 +64,7 @@ python3 -m unittest discover -s "${ROOT}/scripts" -p "test_*.py"
   cd "${ROOT}/aux"
   pnpm install --frozen-lockfile
   pnpm -r test
+  node --test scripts/needle.test.mts
 )
 
 echo "CI OK"
