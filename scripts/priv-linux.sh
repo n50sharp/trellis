@@ -18,6 +18,12 @@ fi
 
 lxc launch -q ubuntu:24.04 "$NAME"
 for i in $(seq 1 30); do lxc exec "$NAME" -- true 2>/dev/null && break; sleep 1; done
+# Agent launch tests need node; the stock image has none. Push the host binary and the one lib it lacks.
+if NODE_BIN="$(readlink -f "$(command -v node 2>/dev/null)")" && [ -x "$NODE_BIN" ]; then
+  lxc file push -q "$NODE_BIN" "$NAME/usr/local/bin/node"
+  LA="$(ldd "$NODE_BIN" | awk '/libatomic/ {print $3}')"
+  [ -n "$LA" ] && lxc file push -q "$LA" "$NAME/usr/lib/x86_64-linux-gnu/libatomic.so.1"
+fi
 
 rc=0
 for p in "${PKGS[@]}"; do

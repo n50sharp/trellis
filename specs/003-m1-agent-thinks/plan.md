@@ -55,6 +55,7 @@ LocalSystem run while it is in review.
 ## Risks
 - Core size: Windows core is 15,431 of 17,000 lines; vault + egress + proc methods are estimated at 1,500 to 2,000.
   If a merge would pass 17,000, merges hold and the owner decides (raise or trim), as in sprint 2.
+  Owner 2026-11-21: raised to 22,000 per OS for M1 (T023 would have made 17,471); ceiling 40,000 unchanged.
 - pi-ai providers may not all accept a custom `fetch` (its docs say some adapters reject it); X1 tests exactly the
   two adapters M1 needs (`anthropic-messages`, `openai-completions`). If one fails, T023 adds a plain HTTP form.
 - Named pipes with `node:http` `socketPath` on Windows: covered by X1 on Ryzen before T026 starts.
