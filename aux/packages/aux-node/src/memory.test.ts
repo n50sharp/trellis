@@ -327,3 +327,97 @@ test("MemoryService catch-up pages ledgerRead across >500 events from stored cur
     await core.close();
   }
 });
+
+test("scheduler projection shares node.db with memory and rebuilds identical cron tables after deleting node.db", async (t) => {
+  const dir = tempDir(t);
+  const core = await startFakeCore(dir);
+  const client = new CoreClient({ endpoint: core.endpoint });
+  let svc1: MemoryService | null = null;
+  let svc2: MemoryService | null = null;
+
+  try {
+    core.push({
+      kind: "cron_job",
+      agent_id: "coder",
+      session_id: null,
+      payload: {
+        job_id: "nightly-audit",
+        agent_id: "coder",
+        spec: "0 3 * * *",
+        tz: "America/New_York",
+        model: "claude-sonnet-4-6",
+        skills: ["audit"],
+        prompt: "Run nightly audit",
+        next_run_at: "2026-11-22T08:00:00.000Z",
+        grace_s: 600,
+        catch_up: true,
+        enabled: true,
+        overlap: "skip",
+        one_shot: false,
+        outcome: "created",
+      },
+    });
+    core.push({
+      kind: "cron_run",
+      agent_id: "coder",
+      session_id: "s-cron-1",
+      payload: {
+        job_id: "nightly-audit",
+        run_id: "run-1",
+        spec: "0 3 * * *",
+        next_run_at: "2026-11-22T08:00:00.000Z",
+        outcome: "ok",
+        started_at: "2026-11-21T08:00:00.000Z",
+        finished_at: "2026-11-21T08:00:05.000Z",
+        agent_id: "coder",
+        session_id: "s-cron-1",
+        model: "claude-sonnet-4-6",
+        trigger: "schedule",
+        output_ref: "sha256:" + "a".repeat(64),
+      },
+    });
+
+    const stateDir = path.join(dir, "state");
+    const openSvc = () =>
+      MemoryService.open({
+        stateDir,
+        embedder: "off",
+        read: coreReadFn(client),
+        append: coreAppendFn(client),
+      });
+
+    svc1 = await openSvc();
+    const jobsBefore = svc1.schedulerProjection.listJobs();
+    const runsBefore = svc1.schedulerProjection.listRuns("nightly-audit", 10);
+    assert.equal(jobsBefore.length, 1);
+    assert.equal(jobsBefore[0]!.job_id, "nightly-audit");
+    assert.equal(jobsBefore[0]!.tz, "America/New_York");
+    assert.deepEqual(jobsBefore[0]!.skills, ["audit"]);
+    assert.equal(runsBefore.length, 1);
+    assert.equal(runsBefore[0]!.outcome, "ok");
+    assert.equal(svc1.schedulerProjection.runOutput("run-1"), "sha256:" + "a".repeat(64));
+
+    // Memory schema_version stays 1 and scheduler cursor tracks independently.
+    const memVer = (svc1.db.stmt("SELECT MAX(schema_version) AS v FROM migrations").get() as { v: number }).v;
+    assert.equal(memVer, 1);
+    assert.equal(svc1.schedulerProjection.cursor(), 2);
+
+    await svc1.close();
+    svc1 = null;
+
+    // Delete node.db (+ WAL/SHM) and restart -> rebuilds identical cron_jobs and cron_runs.
+    for (const suffix of ["", "-wal", "-shm"]) {
+      fs.rmSync(path.join(stateDir, NODE_DB + suffix), { force: true });
+    }
+
+    svc2 = await openSvc();
+    assert.deepEqual(svc2.schedulerProjection.listJobs(), jobsBefore);
+    assert.deepEqual(svc2.schedulerProjection.listRuns("nightly-audit", 10), runsBefore);
+    assert.equal(svc2.schedulerProjection.runOutput("run-1"), "sha256:" + "a".repeat(64));
+  } finally {
+    await svc1?.close();
+    await svc2?.close();
+    await client.close();
+    await core.close();
+  }
+});

@@ -26,6 +26,7 @@ import {
 } from "@trellis/memory";
 import type { AppendFn, NodeDb, ReadFn, Scope, ScanFn, Sensitivity, SyncResult } from "@trellis/memory";
 import { scanText } from "@trellis/skills";
+import { registerProjection, type SchedulerProjection, type SyncResult as SchedulerSyncResult } from "../../scheduler/src/index.ts";
 
 import { validateAgentName, type EmbedderMode } from "./config.ts";
 
@@ -171,9 +172,11 @@ export class MemoryService {
   readonly db: NodeDb;
   readonly stateDir: string;
   readonly projector: Projector;
+  readonly schedulerProjection: SchedulerProjection;
   readonly registry: ProviderRegistry;
   readonly #opts: MemoryServiceOptions;
   readonly #log: MemLog;
+  #pageCache: Array<{ fromSeq: number; limit: number; events: LedgerEvent[] }> | null = null;
   #timer: NodeJS.Timeout | null = null;
   #closed = false;
   #kickPending = false;
@@ -185,7 +188,20 @@ export class MemoryService {
     this.stateDir = opts.stateDir;
     this.#opts = opts;
     this.#log = opts.log ?? (() => {});
-    this.projector = new Projector({ db, read: opts.read });
+    const sharedRead: ReadFn = async (fromSeq, limit) => {
+      if (this.#pageCache !== null) {
+        const hit = this.#pageCache.find((p) => p.fromSeq === fromSeq && p.limit === limit);
+        if (hit) return hit.events;
+      }
+      const res = await opts.read(fromSeq, limit);
+      const events = Array.isArray(res) ? res : (res?.events ?? []);
+      if (this.#pageCache !== null && this.#pageCache.length < 16) {
+        this.#pageCache.push({ fromSeq, limit, events });
+      }
+      return events;
+    };
+    this.projector = new Projector({ db, read: sharedRead });
+    this.schedulerProjection = registerProjection(db, { read: sharedRead });
     const builtin = new BuiltinProvider({
       db,
       append: opts.append,
@@ -208,8 +224,16 @@ export class MemoryService {
       if (opts.embedder === "hash") db.embeddings.setEmbedder(new HashEmbedder());
       const t0 = Date.now();
       const before = db.cursor();
-      const res = await svc.projector.sync();
-      await db.embeddings.whenIdle();
+      svc.#pageCache = [];
+      let res: SyncResult;
+      let schedRes: SchedulerSyncResult;
+      try {
+        res = await svc.projector.sync();
+        await db.embeddings.whenIdle();
+        schedRes = await svc.schedulerProjection.sync();
+      } finally {
+        svc.#pageCache = null;
+      }
       const st = db.status();
       svc.#log("info", "memory projection caught up", {
         state_dir: opts.stateDir,
@@ -221,6 +245,10 @@ export class MemoryService {
         cursor: res.cursor,
         items: svc.#count("memory_items"),
         chunks: svc.#count("chunks"),
+        cron_applied: schedRes.applied,
+        cron_cursor: schedRes.cursor,
+        cron_jobs: svc.#count("cron_jobs"),
+        cron_runs: svc.#count("cron_runs"),
         ms: Date.now() - t0,
       });
     } catch (err) {
@@ -251,11 +279,26 @@ export class MemoryService {
     this.#timer.unref();
   }
 
-  /** Read and index everything after the cursor (serialised). */
+  /** Read and index everything after the cursor (serialised across memory and scheduler projections). */
   sync(): Promise<SyncResult> {
-    const p = this.projector.sync();
-    const tracked = p.catch(() => undefined);
-    this.#inFlight = this.#inFlight.then(() => tracked);
+    const p = this.#inFlight.then(async () => {
+      this.#pageCache = [];
+      try {
+        const res = await this.projector.sync();
+        await this.schedulerProjection.sync();
+        return res;
+      } finally {
+        this.#pageCache = null;
+      }
+    });
+    this.#inFlight = p.catch(() => undefined);
+    return p;
+  }
+
+  /** Sync only the scheduler projection (serialised with sync()). */
+  syncScheduler(): Promise<SchedulerSyncResult> {
+    const p = this.#inFlight.then(() => this.schedulerProjection.sync());
+    this.#inFlight = p.catch(() => undefined);
     return p;
   }
 

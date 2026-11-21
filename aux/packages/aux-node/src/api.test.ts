@@ -449,6 +449,34 @@ async function startFakeCoreWithAgent(opts?: {
             reply({ events: matched.slice(0, limit) });
             break;
           }
+          case "ledger.append": {
+            const p = (req.params ?? {}) as { events?: Array<Record<string, unknown>> };
+            const events = Array.isArray(p.events) ? p.events : [];
+            const receipts = events.map((ev) => {
+              const seq = ++seqCounter;
+              const event_id = generateUuidV7();
+              const ts = new Date(1763700000000 + seq * 1000).toISOString();
+              ledger.push({
+                seq,
+                event_id,
+                node_id: "n-test",
+                ts,
+                agent_id: typeof ev.agent_id === "string" ? ev.agent_id : "",
+                session_id: typeof ev.session_id === "string" ? ev.session_id : "",
+                turn_id: typeof ev.turn_id === "string" ? ev.turn_id : "",
+                kind: String(ev.kind),
+                principal: "aux",
+                sensitivity: typeof ev.sensitivity === "string" ? ev.sensitivity : "internal",
+                payload: ev.payload ?? {},
+                payload_hash: "sha256:00",
+                prev_hash: "sha256:00",
+                hash: "sha256:00",
+              });
+              return { event_id, seq, hash: "sha256:00", ts };
+            });
+            reply({ receipts });
+            break;
+          }
           default:
             replyErr("E_NOT_FOUND", `unknown method ${req.method}`);
         }

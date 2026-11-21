@@ -86,7 +86,7 @@ test("HandoverTimer sends day at daily local time, and on Mondays sends week aft
     ],
   });
 
-  timer.start();
+  await timer.start();
   assert.equal(calls.length, 0, "before daily time on fresh start nothing fires");
 
   // Advance 1 minute -> Sunday 03:00 -> day only.
@@ -138,7 +138,7 @@ test("HandoverTimer missed run runs once at start and persists across restart", 
       },
     ],
   });
-  timer1.start();
+  await timer1.start();
   await timer1.stop();
   assert.deepEqual(calls1, ["day", "week"], "missed Monday run fires day then week once at start");
 
@@ -161,7 +161,7 @@ test("HandoverTimer missed run runs once at start and persists across restart", 
       },
     ],
   });
-  timer2.start();
+  await timer2.start();
   await timer2.stop();
   assert.deepEqual(calls2, [], "same day restart must not duplicate missed run");
 
@@ -184,8 +184,7 @@ test("HandoverTimer missed run runs once at start and persists across restart", 
       },
     ],
   });
-  timer3.start();
-  await new Promise((r) => setImmediate(r));
+  await timer3.start();
   assert.deepEqual(calls3, ["day"], "missed yesterday slot fires once at start");
   await clock3.advanceBy(2 * 60 * 60_000);
   assert.deepEqual(calls3, ["day", "day"], "today's 03:00 still fires on schedule");
@@ -222,7 +221,7 @@ test("HandoverTimer errors from agents are logged, not fatal, and other agents s
     ],
   });
 
-  timer.start();
+  await timer.start();
   await timer.stop();
 
   assert.deepEqual(okCalls, ["day"]);

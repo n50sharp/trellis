@@ -3,6 +3,7 @@
 // turns the attaching socket into a fake agent peer in-process (the core relay is not under test here).
 // Not a test file itself (no .test.ts suffix).
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -37,10 +38,14 @@ export interface FakeCore {
   ledger: LedgerEvent[];
   appends: Array<{ principal: string; events: unknown[] }>;
   agents: Map<string, FakeAgentCtx>;
+  blobs: Map<string, string>;
+  blobPuts: number;
+  blobGets: number;
   reads: number;
   /** Push an event as another writer (the agent or the core) would. */
   push(e: Partial<LedgerEvent> & { kind: string }): LedgerEvent;
   failAppend: boolean;
+  disableBlobs: boolean;
   close(): Promise<void>;
 }
 
@@ -61,8 +66,12 @@ export async function startFakeCore(dir: string, opts: FakeCoreOptions = {}): Pr
     ledger: [],
     appends: [],
     agents: new Map(),
+    blobs: new Map(),
+    blobPuts: 0,
+    blobGets: 0,
     reads: 0,
     failAppend: false,
+    disableBlobs: false,
     push(e) {
       clock += 1000;
       const s = core.ledger.length + 1;
@@ -181,6 +190,33 @@ export async function startFakeCore(dir: string, opts: FakeCoreOptions = {}): Pr
             reply({ events: out.slice(0, limit) });
             break;
           }
+          case "blob.put": {
+            if (core.disableBlobs) {
+              replyErr("E_NOT_FOUND", 'method "blob.put" is not implemented in this slice');
+              break;
+            }
+            const rawData = typeof p.data === "string" ? p.data : "";
+            const buf = p.encoding === "base64" ? Buffer.from(rawData, "base64") : Buffer.from(rawData, "utf8");
+            const ref = `sha256:${createHash("sha256").update(buf).digest("hex")}`;
+            core.blobs.set(ref, buf.toString("utf8"));
+            core.blobPuts++;
+            reply({ blob_ref: ref, sha256: ref, size: buf.length });
+            break;
+          }
+          case "blob.get": {
+            if (core.disableBlobs) {
+              replyErr("E_NOT_FOUND", 'method "blob.get" is not implemented in this slice');
+              break;
+            }
+            const ref = String(p.blob_ref ?? p.sha256 ?? "");
+            if (!core.blobs.has(ref)) {
+              replyErr("E_NOT_FOUND", `blob ${ref} not found`);
+              break;
+            }
+            core.blobGets++;
+            reply({ blob_ref: ref, data: core.blobs.get(ref), encoding: "utf8" });
+            break;
+          }
           case "bus.attach": {
             const agent = String(p.agent);
             const launchId = String(p.launch_id);
@@ -255,9 +291,9 @@ export async function connect(endpoint: string): Promise<JsonRpcPeer> {
   return new JsonRpcPeer(socket);
 }
 
-export async function waitFor(cond: () => boolean, ms = 2000, what = "condition"): Promise<void> {
+export async function waitFor(cond: () => boolean | Promise<boolean>, ms = 2000, what = "condition"): Promise<void> {
   const end = Date.now() + ms;
-  while (!cond()) {
+  while (!(await cond())) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 10));
   }

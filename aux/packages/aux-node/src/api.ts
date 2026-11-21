@@ -22,7 +22,9 @@ import {
   rewriteAgentModel,
   validateAgentName,
 } from "./config.ts";
-import { HandoverTimer, type HandoverClock } from "./handover.ts";
+import { registerHandoverJobs, type HandoverClock } from "./handover.ts";
+import { CronService } from "./cron.ts";
+import type { SchedulerClock } from "../../scheduler/src/index.ts";
 import { coreAppendFn, coreReadFn, MemoryService, resolveAuxStateDir } from "./memory.ts";
 import type { MemLog } from "./memory.ts";
 import { writeLogLine } from "./node.ts";
@@ -111,6 +113,7 @@ export interface AuxApiServerOptions {
   busAttachTimeoutMs?: number;
   helloTimeoutMs?: number;
   memoryPollMs?: number;
+  schedulerClock?: SchedulerClock;
   handoverClock?: HandoverClock;
   handoverEverySeconds?: number;
   log?: MemLog;
@@ -135,6 +138,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
   const clients = new Set<ClientSession>();
   const activeTurns = new Map<string, ActiveTurn>();
   let agents!: AgentManager;
+  let cron!: CronService;
 
   const memory = await MemoryService.open({
     stateDir,
@@ -147,6 +151,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
   });
 
   const dispatchBusEvent = (ev: BusEventPayload): void => {
+    cron?.handleBusEvent(ev);
     const targets = new Set<ClientSession>();
     const activeTurn = ev.turn_id ? activeTurns.get(ev.turn_id) : undefined;
 
@@ -199,6 +204,16 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
         }
       }
     },
+  });
+
+  cron = new CronService({
+    core: opts.core,
+    memory,
+    agents,
+    configDir,
+    stateDir,
+    clock: opts.schedulerClock ?? opts.handoverClock,
+    log: memLog,
   });
 
   if (!isWindowsPipe(socketPath)) {
@@ -421,6 +436,17 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
 
     peer.handle("memory.list", (rawParams) => memory.list(rawParams));
 
+    peer.handle("cron.create", (rawParams) => cron.create(rawParams));
+    peer.handle("cron.list", (rawParams) => cron.list(rawParams));
+    peer.handle("cron.get", (rawParams) => cron.get(rawParams));
+    peer.handle("cron.update", (rawParams) => cron.update(rawParams));
+    peer.handle("cron.delete", (rawParams) => cron.delete(rawParams));
+    peer.handle("cron.pause", (rawParams) => cron.pause(rawParams));
+    peer.handle("cron.resume", (rawParams) => cron.resume(rawParams));
+    peer.handle("cron.run_now", (rawParams) => cron.runNow(rawParams));
+    peer.handle("cron.runs", (rawParams) => cron.runs(rawParams));
+    peer.handle("cron.run_output", (rawParams) => cron.runOutput(rawParams));
+
     peer.handle("skills.list", async (rawParams) => {
       const p = asObj(rawParams);
       const agent = requireString(p, "agent");
@@ -470,21 +496,22 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
 
   memory.startPolling();
 
-  const handover = new HandoverTimer({
+  const handoverDispatch = await registerHandoverJobs({
+    scheduler: cron.scheduler,
     daily: ctxCfg.handover.daily,
     everySeconds: opts.handoverEverySeconds,
-    stateFile: path.join(stateDir, "handover.json"),
     getRunningAgents: () => agents.listRunningEntries(),
-    clock: opts.handoverClock,
+    clock: opts.schedulerClock ?? opts.handoverClock,
     log: memLog,
   });
-  handover.start();
+  cron.setHandoverDispatch(handoverDispatch);
+  await cron.start();
 
   let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
-    await handover.stop().catch(() => {});
+    await cron.stop().catch(() => {});
     agents.closeAll();
     await memory.close().catch(() => {});
     for (const client of Array.from(clients)) {
