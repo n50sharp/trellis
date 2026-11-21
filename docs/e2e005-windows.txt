@@ -1,0 +1,31 @@
+=== RUN   TestE2E005Acceptance
+=== RUN   TestE2E005Acceptance/Scenario1_ApprovedEscalation
+SCENARIO 1 PASS (Scenario1_ApprovedEscalation)
+=== RUN   TestE2E005Acceptance/Scenario2_DenialSilenceDurability
+SCENARIO 2 PASS (Scenario2_DenialSilenceDurability)
+=== RUN   TestE2E005Acceptance/Scenario3_UntrustedTextCannotApprove
+SCENARIO 3 PASS (Scenario3_UntrustedTextCannotApprove)
+=== RUN   TestE2E005Acceptance/Scenario4_Cron
+SCENARIO 4 PASS (Scenario4_Cron)
+=== RUN   TestE2E005Acceptance/Scenario5_Checkpoints
+SCENARIO 5 PASS (Scenario5_Checkpoints)
+=== RUN   TestE2E005Acceptance/Scenario6_Fallback
+SCENARIO 6 PASS (Scenario6_Fallback)
+=== RUN   TestE2E005Acceptance/Scenario7_Budgets
+SCENARIO 7 PASS (Scenario7_Budgets)
+=== RUN   TestE2E005Acceptance/Scenario8_Audit
+    s6_8_test.go:412: 100k audit.export filter(actor+type): 3.1888ms (matched 50/100000)
+SCENARIO 8 PASS (Scenario8_Audit)
+E2E005 PASS
+--- PASS: TestE2E005Acceptance (97.18s)
+    --- PASS: TestE2E005Acceptance/Scenario1_ApprovedEscalation (1.41s)
+    --- PASS: TestE2E005Acceptance/Scenario2_DenialSilenceDurability (8.20s)
+    --- PASS: TestE2E005Acceptance/Scenario3_UntrustedTextCannotApprove (2.06s)
+    --- PASS: TestE2E005Acceptance/Scenario4_Cron (23.90s)
+    --- PASS: TestE2E005Acceptance/Scenario5_Checkpoints (1.46s)
+    --- PASS: TestE2E005Acceptance/Scenario6_Fallback (1.87s)
+    --- PASS: TestE2E005Acceptance/Scenario7_Budgets (2.18s)
+    --- PASS: TestE2E005Acceptance/Scenario8_Audit (7.79s)
+PASS
+e2e005 exit 0 (output in C:\ProgramData\trellis-e2e005-run\docs\e2e005-windows.txt)
+E2E005_WIN_EXIT 0 

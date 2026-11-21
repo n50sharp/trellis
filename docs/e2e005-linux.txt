@@ -1,0 +1,29 @@
+=== RUN   TestE2E005Acceptance
+=== RUN   TestE2E005Acceptance/Scenario1_ApprovedEscalation
+SCENARIO 1 PASS (Scenario1_ApprovedEscalation)
+=== RUN   TestE2E005Acceptance/Scenario2_DenialSilenceDurability
+SCENARIO 2 PASS (Scenario2_DenialSilenceDurability)
+=== RUN   TestE2E005Acceptance/Scenario3_UntrustedTextCannotApprove
+SCENARIO 3 PASS (Scenario3_UntrustedTextCannotApprove)
+=== RUN   TestE2E005Acceptance/Scenario4_Cron
+SCENARIO 4 PASS (Scenario4_Cron)
+=== RUN   TestE2E005Acceptance/Scenario5_Checkpoints
+SCENARIO 5 PASS (Scenario5_Checkpoints)
+=== RUN   TestE2E005Acceptance/Scenario6_Fallback
+SCENARIO 6 PASS (Scenario6_Fallback)
+=== RUN   TestE2E005Acceptance/Scenario7_Budgets
+SCENARIO 7 PASS (Scenario7_Budgets)
+=== RUN   TestE2E005Acceptance/Scenario8_Audit
+    s6_8_test.go:412: 100k audit.export filter(actor+type): 2.35426ms (matched 50/100000)
+SCENARIO 8 PASS (Scenario8_Audit)
+E2E005 PASS
+--- PASS: TestE2E005Acceptance (73.60s)
+    --- PASS: TestE2E005Acceptance/Scenario1_ApprovedEscalation (1.21s)
+    --- PASS: TestE2E005Acceptance/Scenario2_DenialSilenceDurability (8.81s)
+    --- PASS: TestE2E005Acceptance/Scenario3_UntrustedTextCannotApprove (2.29s)
+    --- PASS: TestE2E005Acceptance/Scenario4_Cron (25.51s)
+    --- PASS: TestE2E005Acceptance/Scenario5_Checkpoints (1.60s)
+    --- PASS: TestE2E005Acceptance/Scenario6_Fallback (2.17s)
+    --- PASS: TestE2E005Acceptance/Scenario7_Budgets (2.54s)
+    --- PASS: TestE2E005Acceptance/Scenario8_Audit (9.77s)
+PASS
