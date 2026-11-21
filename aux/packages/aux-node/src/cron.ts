@@ -485,6 +485,7 @@ export class CronService {
         session_id: sessionId,
         turn_id: turnId,
         text: job.prompt ?? "",
+        trigger: "cron",
       };
       if (job.model) {
         turnParams.model = job.model;

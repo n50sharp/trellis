@@ -530,11 +530,13 @@
         "turn_id": "string",
         "text": "string",
         "model": "string?",
-        "skills": "[string]?"
+        "skills": "[string]?",
+        "trigger": "string?"
       },
       "result": {
         "stop_reason": "end|tool_cap|turn_cap|token_cap|wall_cap|cancelled|error|clarify",
-        "usage": "{input, output, cache_read, cache_write, cost}"
+        "usage": "{input, output, cache_read, cache_write, cost}",
+        "text": "string?"
       },
       "notes": "the agent streams event notifications while it runs; clarify ends the turn with the question as the last assistant message"
     },
