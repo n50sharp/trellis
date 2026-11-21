@@ -97,7 +97,7 @@ The socket adds low single-digit milliseconds. Real first-token latency is set b
 
 ## 6. Windows
 
-The test picks `\\\\.\\pipe\\trellis-test-x1-<pid>-<rand>` when `process.platform === "win32"`. Orchestrator run
+The test picks `\\.\pipe\trellis-test-x1-<pid>-<rand>` when `process.platform === "win32"`. Orchestrator run
 2026-11-21 on the Ryzen host (Windows 11, Node v26.13.0, normal user, flat `pnpm deploy` copy of the spike): the same
 `node --test src/spike.test.ts` passes, so `node:http` with `socketPath` on a named pipe works for streaming, tool
 calls, abort and the error cases. No adapter difference between the two OSes.
