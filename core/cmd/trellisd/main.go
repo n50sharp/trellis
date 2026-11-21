@@ -47,7 +47,8 @@ Subcommands:
   rollback                     roll back active probation aux slot to LKG
   quarantine <slot>            quarantine aux slot (a|b)
   stop                         set or clear local emergency stop file
-  flight-recorder              dump flight recorder JSONL via core API`
+  flight-recorder              dump flight recorder JSONL via core API
+  secret <put|list|rotate|revoke>  manage core vault secrets (value on stdin)`
 )
 
 var currentIsAdmin = isAdmin
@@ -112,6 +113,8 @@ func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runCtlStop(ctx, args[1:], stdout, stderr)
 	case "flight-recorder":
 		return runCtlFlightRecorder(ctx, args[1:], stdout, stderr)
+	case "secret":
+		return runCtlSecret(ctx, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
@@ -512,6 +515,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			fmt.Fprintln(stderr, msg)
 		},
 	}
+
+	serveVault(ctx, srv, stateDir, w)
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
 	fmt.Fprintln(stdout, "READY")

@@ -1,0 +1,183 @@
+//go:build windows
+
+package vault
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+
+	"trellis.dev/core/internal/errs"
+)
+
+// SYSTEM and Administrators only (architecture K6); dirs inherit to children.
+const (
+	dirSDDL  = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+	fileSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+)
+
+func ensureDir(dir string) error {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return errs.New(errs.EInternal, fmt.Sprintf("vault: mkdir: %v", err))
+		}
+		if err := applyACL(dir, true); err != nil {
+			return errs.New(errs.EInternal, fmt.Sprintf("vault: dir ACL: %v", err))
+		}
+	}
+	return nil
+}
+
+// lockFile takes an exclusive LockFileEx on path, waiting for other holders.
+func lockFile(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: open lock: %v", err))
+	}
+	var ol windows.Overlapped
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ol); err != nil {
+		_ = f.Close()
+		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: lock: %v", err))
+	}
+	return func() {
+		var ol windows.Overlapped
+		_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &ol)
+		_ = f.Close()
+	}, nil
+}
+
+// writeAtomic writes a temp file, sets the protected ACL, and moves it over path.
+func writeAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".vault-*.tmp")
+	if err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = applyACL(tmp.Name(), false)
+	}
+	if err != nil {
+		return err
+	}
+	from, err := windows.UTF16PtrFromString(tmp.Name())
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+		return fmt.Errorf("MoveFileEx: %w", err)
+	}
+	done = true
+	return nil
+}
+
+// applyACL sets the protected SYSTEM+Administrators DACL (and SYSTEM owner when elevated).
+// A non-elevated test process also keeps its own SID so it can read back what it wrote.
+func applyACL(path string, isDir bool) error {
+	sddl, inherit := fileSDDL, ""
+	if isDir {
+		sddl, inherit = dirSDDL, "OICI"
+	}
+	tok := windows.GetCurrentProcessToken()
+	priv := tok.IsElevated()
+	if !priv {
+		if tu, err := tok.GetTokenUser(); err == nil && tu.User.Sid != nil {
+			sddl += fmt.Sprintf("(A;%s;FA;;;%s)", inherit, tu.User.Sid.String())
+		}
+	}
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return fmt.Errorf("parse SDDL: %w", err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		return fmt.Errorf("extract DACL: %v", err)
+	}
+	p16, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	access := uint32(windows.READ_CONTROL | windows.WRITE_DAC)
+	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	var owner *windows.SID
+	if priv {
+		access |= windows.WRITE_OWNER
+		info |= windows.OWNER_SECURITY_INFORMATION
+		if owner, err = windows.CreateWellKnownSid(windows.WinLocalSystemSid); err != nil {
+			return err
+		}
+	}
+	h, err := windows.CreateFile(p16, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return fmt.Errorf("open %q for ACL: %w", path, err)
+	}
+	defer windows.CloseHandle(h)
+	var fi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
+		return err
+	}
+	if fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("%q is a reparse point", path)
+	}
+	err = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, info, owner, nil, dacl, nil)
+	runtime.KeepAlive(sd)
+	return err
+}
+
+// protectKey wraps the data key with DPAPI machine scope (pattern of accounts.dpapiProtect).
+func protectKey(key []byte) ([]byte, error) {
+	in := windows.DataBlob{Size: uint32(len(key))}
+	if len(key) > 0 {
+		in.Data = &key[0]
+	}
+	var out windows.DataBlob
+	flags := uint32(windows.CRYPTPROTECT_LOCAL_MACHINE | windows.CRYPTPROTECT_UI_FORBIDDEN)
+	if err := windows.CryptProtectData(&in, nil, nil, 0, nil, flags, &out); err != nil {
+		return nil, fmt.Errorf("CryptProtectData: %w", err)
+	}
+	runtime.KeepAlive(key)
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...), nil
+}
+
+func unprotectKey(blob []byte) ([]byte, error) {
+	if len(blob) == 0 {
+		return nil, errors.New("empty key blob")
+	}
+	in := windows.DataBlob{Size: uint32(len(blob)), Data: &blob[0]}
+	var out windows.DataBlob
+	if err := windows.CryptUnprotectData(&in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); err != nil {
+		return nil, fmt.Errorf("CryptUnprotectData: %w", err)
+	}
+	runtime.KeepAlive(blob)
+	plain := unsafe.Slice(out.Data, out.Size)
+	defer func() {
+		clear(plain)
+		_, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	}()
+	return append([]byte(nil), plain...), nil
+}
+
+// checkKeyFile: the DACL set at write time is the guard on Windows; DPAPI binds the key to the machine.
+func checkKeyFile(string) error { return nil }
