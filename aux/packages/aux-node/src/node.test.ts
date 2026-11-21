@@ -310,13 +310,19 @@ test("main.ts emits READY on stdout, JSON logs on stderr, and exits 0 on SIGTERM
       sendRpcResult(socket, req.id, { ok: true });
       return;
     }
+    if (req.method === "ledger.read") {
+      sendRpcResult(socket, req.id, { events: [] });
+      return;
+    }
     sendRpcError(socket, req.id, "E_NOT_FOUND", `unexpected method ${req.method}`);
   });
 
+  const winState = process.platform === "win32" ? fs.mkdtempSync(path.join(os.tmpdir(), "trellis-node-state-")) : undefined;
   const child = spawn(
     process.execPath,
     [MAIN_PATH, "--socket", srv.endpoint, "--interval-ms", "20"],
     {
+      ...(winState ? { env: { ...process.env, TRELLIS_AUX_STATE: winState } } : {}),
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
@@ -365,6 +371,7 @@ test("main.ts emits READY on stdout, JSON logs on stderr, and exits 0 on SIGTERM
       child.kill("SIGKILL");
     }
     await srv.close();
+    if (winState) fs.rmSync(winState, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -390,13 +397,19 @@ test("main.ts exits with code 3 after 3 consecutive failed beats", async () => {
       }
       return;
     }
+    if (req.method === "ledger.read") {
+      sendRpcResult(socket, req.id, { events: [] });
+      return;
+    }
     sendRpcError(socket, req.id, "E_NOT_FOUND", `unexpected method ${req.method}`);
   });
 
+  const winState = process.platform === "win32" ? fs.mkdtempSync(path.join(os.tmpdir(), "trellis-node-state-")) : undefined;
   const child = spawn(
     process.execPath,
     [MAIN_PATH, "--socket", srv.endpoint, "--interval-ms", "20"],
     {
+      ...(winState ? { env: { ...process.env, TRELLIS_AUX_STATE: winState } } : {}),
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -448,6 +461,7 @@ test("main.ts exits with code 3 after 3 consecutive failed beats", async () => {
       child.kill("SIGKILL");
     }
     await srv.close();
+    if (winState) fs.rmSync(winState, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -467,11 +481,20 @@ test("main.ts uses TRELLIS_CORE_SOCKET env fallback and fails cleanly when socke
       sendRpcResult(socket, req.id, { ok: true });
       return;
     }
+    if (req.method === "ledger.read") {
+      sendRpcResult(socket, req.id, { events: [] });
+      return;
+    }
     sendRpcError(socket, req.id, "E_NOT_FOUND", `unexpected method ${req.method}`);
   });
 
+  const winState = process.platform === "win32" ? fs.mkdtempSync(path.join(os.tmpdir(), "trellis-node-state-")) : undefined;
   const envChild = spawn(process.execPath, [MAIN_PATH, "--interval-ms", "20"], {
-    env: { ...process.env, TRELLIS_CORE_SOCKET: srv.endpoint },
+    env: {
+      ...process.env,
+      TRELLIS_CORE_SOCKET: srv.endpoint,
+      ...(winState ? { TRELLIS_AUX_STATE: winState } : {}),
+    },
     stdio: ["pipe", "pipe", "pipe"],
   });
 
@@ -508,6 +531,7 @@ test("main.ts uses TRELLIS_CORE_SOCKET env fallback and fails cleanly when socke
       envChild.kill("SIGKILL");
     }
     await srv.close();
+    if (winState) fs.rmSync(winState, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   // Missing socket should exit non-zero, write nothing to stdout, and log JSON error to stderr.

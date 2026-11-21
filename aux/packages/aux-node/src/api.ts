@@ -15,11 +15,17 @@ import { AgentManager } from "./agents.ts";
 import type { AgentSignal, BusEventPayload } from "./agents.ts";
 import {
   loadAgentProfile,
+  loadAuxConfig,
+  loadContextConfig,
   loadModelsCatalog,
   resolveAuxConfigDir,
   rewriteAgentModel,
   validateAgentName,
 } from "./config.ts";
+import { HandoverTimer, type HandoverClock } from "./handover.ts";
+import { coreAppendFn, coreReadFn, MemoryService, resolveAuxStateDir } from "./memory.ts";
+import type { MemLog } from "./memory.ts";
+import { writeLogLine } from "./node.ts";
 import { getSessionHistory, listSessions } from "./sessions.ts";
 
 export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/aux/aux.sock";
@@ -100,23 +106,45 @@ export interface AuxApiServerOptions {
   core: CoreClient;
   socketPath?: string;
   configDir?: string;
+  stateDir?: string;
   agentEntrypoint?: string;
   busAttachTimeoutMs?: number;
   helloTimeoutMs?: number;
+  memoryPollMs?: number;
+  handoverClock?: HandoverClock;
+  handoverEverySeconds?: number;
+  log?: MemLog;
 }
 
 export interface AuxApiServerHandle {
   readonly socketPath: string;
   readonly configDir: string;
+  readonly stateDir: string;
   close(): Promise<void>;
 }
 
 export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxApiServerHandle> {
   const socketPath = resolveAuxSocketPath(opts.socketPath);
   const configDir = resolveAuxConfigDir(opts.configDir);
+  const stateDir = resolveAuxStateDir(opts.stateDir);
+  const auxCfg = loadAuxConfig(configDir);
+  const ctxCfg = loadContextConfig(configDir);
+  const memLog: MemLog =
+    opts.log ?? ((level, msg, fields) => writeLogLine({ ...(fields ?? {}), level, msg }));
 
   const clients = new Set<ClientSession>();
   const activeTurns = new Map<string, ActiveTurn>();
+  let agents!: AgentManager;
+
+  const memory = await MemoryService.open({
+    stateDir,
+    embedder: auxCfg.memory.embedder,
+    read: coreReadFn(opts.core),
+    append: coreAppendFn(opts.core),
+    pollMs: opts.memoryPollMs,
+    isActive: () => agents?.hasRunningAgents() ?? false,
+    log: memLog,
+  });
 
   const dispatchBusEvent = (ev: BusEventPayload): void => {
     const targets = new Set<ClientSession>();
@@ -146,9 +174,10 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     }
   };
 
-  const agents = new AgentManager({
+  agents = new AgentManager({
     core: opts.core,
     configDir,
+    memory,
     agentEntrypoint: opts.agentEntrypoint,
     busAttachTimeoutMs: opts.busAttachTimeoutMs,
     helloTimeoutMs: opts.helloTimeoutMs,
@@ -389,6 +418,24 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       });
       return { ok: true };
     });
+
+    peer.handle("memory.list", (rawParams) => memory.list(rawParams));
+
+    peer.handle("skills.list", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const running = agents.getRunningEntry(agent);
+      if (!running || running.state !== "running") {
+        throw new CoreError({
+          code: "E_UNAVAILABLE",
+          message: `agent "${agent}" is not running`,
+          retryable: true,
+        });
+      }
+      const res = await running.peer.call<{ skills?: unknown[] }>("skills.list", {});
+      return { skills: Array.isArray(res?.skills) ? res.skills : [] };
+    });
   };
 
   const server = net.createServer((socket) => {
@@ -401,26 +448,45 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(socketPath, () => {
-      server.removeListener("error", reject);
-      try {
-        if (!isWindowsPipe(socketPath)) {
-          fs.chmodSync(socketPath, 0o600);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => {
+        server.removeListener("error", reject);
+        try {
+          if (!isWindowsPipe(socketPath)) {
+            fs.chmodSync(socketPath, 0o600);
+          }
+          resolve();
+        } catch (err: unknown) {
+          server.close(() => reject(err));
         }
-        resolve();
-      } catch (err: unknown) {
-        server.close(() => reject(err));
-      }
+      });
     });
+  } catch (err: unknown) {
+    await memory.close().catch(() => {});
+    throw err;
+  }
+
+  memory.startPolling();
+
+  const handover = new HandoverTimer({
+    daily: ctxCfg.handover.daily,
+    everySeconds: opts.handoverEverySeconds,
+    stateFile: path.join(stateDir, "handover.json"),
+    getRunningAgents: () => agents.listRunningEntries(),
+    clock: opts.handoverClock,
+    log: memLog,
   });
+  handover.start();
 
   let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    await handover.stop().catch(() => {});
     agents.closeAll();
+    await memory.close().catch(() => {});
     for (const client of Array.from(clients)) {
       client.peer.close();
     }
@@ -439,5 +505,5 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     }
   };
 
-  return { socketPath, configDir, close };
+  return { socketPath, configDir, stateDir, close };
 }

@@ -13,9 +13,12 @@ import type { CallOptions, CoreClient } from "@trellis/aux-sdk";
 import {
   listAgentProfiles,
   loadAgentProfile,
+  loadBusProfile,
   loadModelsCatalog,
   validateAgentName,
 } from "./config.ts";
+import { registerMemoryBusHandlers } from "./memory.ts";
+import type { MemoryService } from "./memory.ts";
 import { countSessionsByAgent } from "./sessions.ts";
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -88,6 +91,7 @@ interface ActiveAgentEntry {
 export interface AgentManagerOptions {
   core: CoreClient;
   configDir: string;
+  memory?: MemoryService | null;
   agentEntrypoint?: string;
   busAttachTimeoutMs?: number;
   helloTimeoutMs?: number;
@@ -283,6 +287,7 @@ async function attachCoreBus(
 export class AgentManager {
   private readonly core: CoreClient;
   private readonly configDir: string;
+  private readonly memory: MemoryService | null;
   private readonly agentEntrypoint: string;
   private readonly busAttachTimeoutMs: number;
   private readonly helloTimeoutMs: number;
@@ -295,6 +300,7 @@ export class AgentManager {
   constructor(opts: AgentManagerOptions) {
     this.core = opts.core;
     this.configDir = opts.configDir;
+    this.memory = opts.memory ?? null;
     this.agentEntrypoint = opts.agentEntrypoint ?? DEFAULT_AGENT_ENTRYPOINT;
     this.busAttachTimeoutMs = opts.busAttachTimeoutMs ?? DEFAULT_BUS_ATTACH_TIMEOUT_MS;
     this.helloTimeoutMs = opts.helloTimeoutMs ?? DEFAULT_BUS_HELLO_TIMEOUT_MS;
@@ -308,6 +314,25 @@ export class AgentManager {
       return null;
     }
     return { launchId: entry.launchId, state: entry.state, peer: entry.peer };
+  }
+
+  hasRunningAgents(): boolean {
+    for (const entry of this.active.values()) {
+      if (!entry.peer.isClosed && entry.state === "running") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  listRunningEntries(): Array<{ agent: string; launchId: string; peer: JsonRpcPeer }> {
+    const out: Array<{ agent: string; launchId: string; peer: JsonRpcPeer }> = [];
+    for (const entry of this.active.values()) {
+      if (!entry.peer.isClosed && entry.state === "running") {
+        out.push({ agent: entry.agent, launchId: entry.launchId, peer: entry.peer });
+      }
+    }
+    return out;
   }
 
   async checkStopStatus(agent?: string): Promise<void> {
@@ -498,7 +523,17 @@ export class AgentManager {
           throw err;
         }
 
-        const profile = loadAgentProfile(this.configDir, agent);
+        let profile: ReturnType<typeof loadBusProfile>;
+        try {
+          profile = loadBusProfile(this.configDir, agent);
+        } catch (cfgErr: unknown) {
+          const err =
+            cfgErr instanceof CoreError
+              ? cfgErr
+              : new CoreError({ code: "E_INTERNAL", message: `profile for "${agent}": ${String(cfgErr)}` });
+          queueMicrotask(() => finishErr(err));
+          throw err;
+        }
         if (!profile) {
           const err = new CoreError({
             code: "E_NOT_FOUND",
@@ -517,6 +552,7 @@ export class AgentManager {
         peer.handle("bus.hello", () => {
           throw new CoreError({ code: "E_CONFLICT", message: "duplicate bus.hello" });
         });
+        registerMemoryBusHandlers(peer, agent, this.memory);
         resolve();
         return { profile, catalog };
       });

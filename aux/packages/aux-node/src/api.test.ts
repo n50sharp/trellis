@@ -573,11 +573,13 @@ test("aux.v1 full lifecycle: agent.start idempotency, chat.send streaming, event
   const { configDir, cleanup: cleanupCfg } = setupTestConfigDir();
   const sockTmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-aux-sock-"));
   const auxSocket = makeTempEndpoint(sockTmp, "aux");
+  const stateDir = path.join(sockTmp, "state");
 
   const coreClient = new CoreClient({ endpoint: fakeCore.auxCoreEndpoint });
   let auxSrv = await startAuxApiServer({
     socketPath: auxSocket,
     configDir,
+    stateDir,
     core: coreClient,
   });
 
@@ -762,6 +764,7 @@ test("aux.v1 full lifecycle: agent.start idempotency, chat.send streaming, event
     auxSrv = await startAuxApiServer({
       socketPath: auxSocket,
       configDir,
+      stateDir,
       core: coreClient2,
     });
 
@@ -810,6 +813,7 @@ test("aux.v1 rejects bus message other than bus.hello first, and keeps connectio
   const auxSrv = await startAuxApiServer({
     socketPath: auxSocket,
     configDir,
+    stateDir: path.join(sockTmp, "state"),
     core: coreClient,
     helloTimeoutMs: 500,
   });
@@ -866,6 +870,7 @@ test("main.ts starts aux.v1 server alongside heartbeat and prints READY once", a
       ...process.env,
       TRELLIS_AUX_SOCKET: auxSocket,
       TRELLIS_AUX_CONFIG: configDir,
+      TRELLIS_AUX_STATE: path.join(sockTmp, "state"),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -942,8 +947,10 @@ test(
       process.env.TRELLIS_AUX_SOCKET = customPipe;
       assert.equal(resolveAuxSocketPath(), customPipe);
 
+      const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-aux-state-win-"));
       const srv = await startAuxApiServer({
         configDir,
+        stateDir,
         core: coreClient,
       });
       try {
@@ -954,6 +961,7 @@ test(
         peer.close();
       } finally {
         await srv.close();
+        fs.rmSync(stateDir, { recursive: true, force: true });
       }
     } finally {
       if (prevEnv === undefined) delete process.env.TRELLIS_AUX_SOCKET;

@@ -20,7 +20,7 @@
   exfiltration scanner with its test set (E02-S01, S02, S03, E10-S06 part)
 
 ## Wave 2
-- [ ] T033 aux-node: memory service in trellis-aux (state dir, projection loop, `memory.recall` / `memory.remember` /
+- [x] T033 aux-node: memory service in trellis-aux (state dir, projection loop, `memory.recall` / `memory.remember` /
   `history.*` bus handlers using the T032 scanner, `memory.list`, `skills.list`), handover timer, profile fields
   `skills`, `notes`, `context`, `lanes` (E03-S04, E08-S04, S05, E06-S07)
 - [x] T034 agent-runtime: compiler in the loop, automatic retrieval (5 items, 3k tokens, trivial skip, fenced),

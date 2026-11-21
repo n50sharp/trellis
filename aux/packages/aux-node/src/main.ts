@@ -20,6 +20,7 @@ interface CliConfig {
   intervalMs: number;
   auxSocket?: string;
   auxConfig?: string;
+  auxState?: string;
 }
 
 // Pipes are asynchronous on Windows: exit only after BOTH stdout (READY) and
@@ -44,6 +45,7 @@ function parseCliArgs(argv: string[]): CliConfig {
       "interval-ms": { type: "string" },
       "aux-socket": { type: "string" },
       "aux-config": { type: "string" },
+      "aux-state": { type: "string" },
     },
     strict: true,
     allowPositionals: false,
@@ -66,8 +68,9 @@ function parseCliArgs(argv: string[]): CliConfig {
 
   const auxSocket = values["aux-socket"]?.trim() || undefined;
   const auxConfig = values["aux-config"]?.trim() || undefined;
+  const auxState = values["aux-state"]?.trim() || undefined;
 
-  return { socket, intervalMs, auxSocket, auxConfig };
+  return { socket, intervalMs, auxSocket, auxConfig, auxState };
 }
 
 async function main(): Promise<void> {
@@ -97,24 +100,27 @@ async function main(): Promise<void> {
   let auxCoreClient: CoreClient | null = new CoreClient({ endpoint: config.socket });
   let auxApiServer: AuxApiServerHandle | null = null;
   const explicitAuxSocket = Boolean(config.auxSocket || process.env.TRELLIS_AUX_SOCKET?.trim());
+  const explicitAuxState = Boolean(config.auxState || process.env.TRELLIS_AUX_STATE?.trim());
 
   try {
     auxApiServer = await startAuxApiServer({
       core: auxCoreClient,
       socketPath: config.auxSocket,
       configDir: config.auxConfig,
+      stateDir: config.auxState,
     });
     writeLogLine({
       level: "info",
       msg: "aux.v1 server listening",
       socket: auxApiServer.socketPath,
       config_dir: auxApiServer.configDir,
+      state_dir: auxApiServer.stateDir,
     });
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
     // When running unprivileged without an explicit TRELLIS_AUX_SOCKET (e.g. heartbeat-only tests),
-    // do not abort startup if the default system socket directory is not writable.
-    if (!explicitAuxSocket && (code === "EACCES" || code === "EPERM" || code === "EROFS")) {
+    // do not abort startup if the default system socket/state directory is not writable.
+    if (!explicitAuxSocket && !explicitAuxState && (code === "EACCES" || code === "EPERM" || code === "EROFS")) {
       writeLogLine({
         level: "warn",
         msg: "aux.v1 server skipped on default socket (permission denied)",

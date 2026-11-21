@@ -725,3 +725,180 @@ export function rewriteAgentModel(configDir: string, agent: string, model: strin
     throw err;
   }
 }
+
+// --- Sprint 4 (T033): aux.toml [memory] / [lanes.<name>], context.toml, agent skills[] / [notes] ---
+// Specification references:
+// - docs/spec/05-design.md section 8 (aux.toml lanes.<name>.model, context.toml defaults, agents/<agent>.toml skills[])
+// - schema/v1/aux-api.json transport.aux_state.memory_config and bus bus.hello result.profile
+// - docs/spec/01-prd.md E06-S07 (background model lanes), E02-S01 (note budgets), E08 (context)
+
+export type EmbedderMode = "hash" | "off";
+export const LANE_NAMES = ["compaction", "curation", "search"] as const;
+export type LaneName = (typeof LANE_NAMES)[number];
+
+export interface LaneConfig {
+  /** Empty when aux.toml does not name a model; the bus profile fills in the agent model. */
+  model: string;
+  fallback: string[];
+  /** True when aux.toml gave a fallback list for this lane. */
+  fallbackSet: boolean;
+}
+
+export interface AuxConfig {
+  memory: { embedder: EmbedderMode };
+  lanes: Record<LaneName, LaneConfig>;
+}
+
+export interface ContextConfig {
+  budget_ratio: number;
+  budget_cap: number;
+  tail_floor: number;
+  retrieval: { k: number; max_tokens: number };
+  tool_result_blob_tokens: number;
+  handover: { daily: string };
+}
+
+export const DEFAULT_CONTEXT: ContextConfig = Object.freeze({
+  budget_ratio: 0.45,
+  budget_cap: 120000,
+  tail_floor: 20000,
+  retrieval: Object.freeze({ k: 5, max_tokens: 3000 }),
+  tool_result_blob_tokens: 8000,
+  handover: Object.freeze({ daily: "03:00" }),
+}) as ContextConfig;
+
+export const DEFAULT_NOTES = Object.freeze({ memory_chars: 2200, user_chars: 1375 });
+
+export interface BusProfile extends AgentProfile {
+  skills: string[];
+  notes: { memory_chars: number; user_chars: number };
+  context: Omit<ContextConfig, "handover">;
+  lanes: Record<LaneName, { model: string; fallback: string[] }>;
+}
+
+const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+function readTomlFile(filePath: string): Record<string, unknown> | null {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+  return parseTomlSubset(raw);
+}
+
+function table(v: unknown): Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function configError(file: string, message: string): CoreError {
+  return new CoreError({ code: "E_BAD_REQUEST", message: `${file}: ${message}` });
+}
+
+function positive(file: string, key: string, v: unknown, fallback: number, opts: { int?: boolean; max?: number } = {}): number {
+  if (v === undefined) return fallback;
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (opts.int === true && !Number.isInteger(v))) {
+    throw configError(file, `${key} must be a positive ${opts.int === true ? "integer" : "number"}`);
+  }
+  if (opts.max !== undefined && v > opts.max) throw configError(file, `${key} must be at most ${opts.max}`);
+  return v;
+}
+
+/** aux.toml: [memory] embedder ("hash" default, "off") and [lanes.compaction|curation|search] model, fallback[]. */
+export function loadAuxConfig(configDir: string): AuxConfig {
+  const parsed = readTomlFile(path.join(configDir, "aux.toml")) ?? {};
+  const mem = table(parsed.memory);
+  let embedder: EmbedderMode = "hash";
+  if (mem.embedder !== undefined) {
+    if (mem.embedder !== "hash" && mem.embedder !== "off") {
+      throw configError("aux.toml", `memory.embedder must be "hash" or "off", got ${JSON.stringify(mem.embedder)}`);
+    }
+    embedder = mem.embedder;
+  }
+  const lanesRaw = table(parsed.lanes);
+  const lanes = {} as Record<LaneName, LaneConfig>;
+  for (const name of LANE_NAMES) {
+    const l = table(lanesRaw[name]);
+    if (l.model !== undefined && typeof l.model !== "string") throw configError("aux.toml", `lanes.${name}.model must be a string`);
+    if (l.fallback !== undefined && !Array.isArray(l.fallback)) {
+      throw configError("aux.toml", `lanes.${name}.fallback must be an array of strings`);
+    }
+    lanes[name] = {
+      model: typeof l.model === "string" ? l.model.trim() : "",
+      fallback: asStringArray(l.fallback),
+      fallbackSet: l.fallback !== undefined,
+    };
+  }
+  return { memory: { embedder }, lanes };
+}
+
+/** context.toml with design section 8 defaults for every absent key. */
+export function loadContextConfig(configDir: string): ContextConfig {
+  const f = "context.toml";
+  const parsed = readTomlFile(path.join(configDir, f)) ?? {};
+  const retrieval = table(parsed.retrieval);
+  const handover = table(parsed.handover);
+  const ratio = positive(f, "budget_ratio", parsed.budget_ratio, DEFAULT_CONTEXT.budget_ratio, { max: 1 });
+  let daily = DEFAULT_CONTEXT.handover.daily;
+  if (handover.daily !== undefined) {
+    if (typeof handover.daily !== "string" || !HHMM_RE.test(handover.daily)) {
+      throw configError(f, `handover.daily must be "HH:MM" (24 h local time), got ${JSON.stringify(handover.daily)}`);
+    }
+    daily = handover.daily;
+  }
+  return {
+    budget_ratio: ratio,
+    budget_cap: positive(f, "budget_cap", parsed.budget_cap, DEFAULT_CONTEXT.budget_cap, { int: true }),
+    tail_floor: positive(f, "tail_floor", parsed.tail_floor, DEFAULT_CONTEXT.tail_floor, { int: true }),
+    retrieval: {
+      k: positive(f, "retrieval.k", retrieval.k, DEFAULT_CONTEXT.retrieval.k, { int: true }),
+      max_tokens: positive(f, "retrieval.max_tokens", retrieval.max_tokens, DEFAULT_CONTEXT.retrieval.max_tokens, { int: true }),
+    },
+    tool_result_blob_tokens: positive(
+      f,
+      "tool_result_blob_tokens",
+      parsed.tool_result_blob_tokens,
+      DEFAULT_CONTEXT.tool_result_blob_tokens,
+      { int: true },
+    ),
+    handover: { daily },
+  };
+}
+
+/**
+ * The bus.hello profile: agents/<agent>.toml (existing fields unchanged) plus skills[], notes, context (from
+ * context.toml) and lanes (from aux.toml; a lane without a model uses the agent model and, unless the lane names
+ * its own fallback list, the agent fallback list).
+ */
+export function loadBusProfile(configDir: string, agent: string): BusProfile | null {
+  const base = loadAgentProfile(configDir, agent);
+  if (base === null) return null;
+  const parsed = readTomlFile(path.join(configDir, "agents", `${agent}.toml`)) ?? {};
+  const f = `agents/${agent}.toml`;
+  if (parsed.skills !== undefined && !Array.isArray(parsed.skills)) throw configError(f, "skills must be an array of strings");
+  const notes = table(parsed.notes);
+  const ctx = loadContextConfig(configDir);
+  const aux = loadAuxConfig(configDir);
+  const lanes = {} as BusProfile["lanes"];
+  for (const name of LANE_NAMES) {
+    const l = aux.lanes[name];
+    if (l.model !== "") {
+      lanes[name] = { model: l.model, fallback: [...l.fallback] };
+    } else {
+      lanes[name] = { model: base.model, fallback: l.fallbackSet ? [...l.fallback] : [...base.fallback] };
+    }
+  }
+  const { handover: _handover, ...context } = ctx;
+  return {
+    ...base,
+    skills: asStringArray(parsed.skills),
+    notes: {
+      memory_chars: positive(f, "notes.memory_chars", notes.memory_chars, DEFAULT_NOTES.memory_chars, { int: true }),
+      user_chars: positive(f, "notes.user_chars", notes.user_chars, DEFAULT_NOTES.user_chars, { int: true }),
+    },
+    context: { ...context, retrieval: { ...context.retrieval } },
+    lanes,
+  };
+}
