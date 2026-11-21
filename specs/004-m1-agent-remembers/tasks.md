@@ -7,7 +7,7 @@
   additions in `schema/v1/aux-api.json`; spike X2 PASS on Windows recorded in `docs/spikes/X2-sqlite.md`.
 
 ## Wave 1
-- [ ] S5 Spike M1: local embedding model and runtime for Node on Linux and Windows; recall@k on Trellis-like history;
+- [x] S5 Spike M1: local embedding model and runtime for Node on Linux and Windows; recall@k on Trellis-like history;
   licence; `docs/spikes/M1-embedding.md` (E03-S02)
 - [x] T030 `@trellis/memory`: `node.db` schema, ledger projection with cursor and rebuild, hybrid recall (RRF +
   recency, importance, scope), `Embedder` and `VectorIndex` with generations, `MemoryProvider` registry, validity and
