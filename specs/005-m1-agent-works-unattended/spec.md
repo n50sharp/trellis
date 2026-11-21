@@ -8,7 +8,7 @@ nine-scenario acceptance PASS on Linux and Windows). This is the last sprint of 
 On one Linux and one Windows machine, an agent works on a schedule without the owner at the keyboard: it runs cron
 jobs, asks for approval when it needs something outside its workspace and gets it only through the owner, stays
 inside daily budgets with automatic model fallback, can undo its own file changes, and every privileged step is
-visible in an audit view. Then one agent per machine runs for 7 days with no lost work.
+visible in an audit view. The 7-day run is POSTPONED to much later (owner 2026-11-21); sprint 5 closes on scenarios 1 to 8.
 
 ## Stories touched
 | Story | Pts | What this sprint delivers | Later |
@@ -62,7 +62,7 @@ Total about 57 points (sprint 4 delivered 66, sprint 3 67).
 8. **Audit.** `trellis audit export --format csv` and `--format json` with filters by actor, type and time return
    exactly the scenario-1 and scenario-2 records, and nothing outside the filter; 100,000 synthetic records filter in
    under 2 seconds on both machines.
-9. **Seven-day run (M1 exit test).** After the suite passes, one scripted agent per machine (cron-driven chat and
+9. **Seven-day run (M1 exit test) - POSTPONED to much later by the owner (2026-11-21); no card in this sprint, M1 stays formally open until it runs.** After the suite passes, one scripted agent per machine (cron-driven chat and
    memory work, a daily escalation the harness approves, a daily `kill -9` of aux and a core restart) runs for 7 days;
    at the end `ledger.verify` is OK, no cron run or approved escalation is lost or doubled, memory recall still
    returns the day-1 facts, and the soak report is committed. This scenario is a calendar wait, not a card.

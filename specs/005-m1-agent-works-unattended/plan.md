@@ -77,12 +77,12 @@ scripts 429/5xx.
   path (claude).
 - **Wave 3:** T046 agent-runtime: fallback chain, credential-cooldown handling, budget stop handling, cron job run
   mode and per-job model (claude), T047 CLI verbs `approvals`, `audit`, `cron`, `checkpoints`, `budget` (agy).
-- **Wave 4:** T048 end-to-end acceptance suite, scenarios 1 to 8, Linux and Windows (agy), T049 soak harness for
-  scenario 9 (claude). After T048 and T049 merge the orchestrator starts the 7-day run on both machines.
+- **Wave 4:** T048 end-to-end acceptance suite, scenarios 1 to 8, Linux and Windows (agy). T049 (soak harness)
+  and the 7-day run are POSTPONED to much later (owner 2026-11-21); sprint 5 closes after T048.
 
 ## Builder split
 Owner 2026-11-21: "distribute the work to both claude and agy". Cards alternate by size so each lane carries about
-half the points: claude about 31 points (T038, T041, T043, T045, T046, T049), agy about 26 (T039, T040, T042,
+half the points: claude about 28 points (T038, T041, T043, T045, T046), agy about 26 (T039, T040, T042,
 T044, T047, T048). The watcher fails over both ways when a lane is out of usage (`claude_fallback` and
 `agy_fallback` in `private/vaos.toml`); cards still `ready` can be moved with `reassign`.
 
@@ -94,7 +94,7 @@ T044, T047, T048). The watcher fails over both ways when a lane is out of usage 
 - **Windows helper** (SYSTEM service, pipe SID check, winget behaviour with antivirus on) first runs on Ryzen in
   wave 2; wave 1 keeps all OS-specific code behind interfaces so it can land late without blocking.
 - **Wall clock** (45-minute run limit): every card commits after each numbered step.
-- **7-day soak is a calendar wait** after wave 4; M1 is complete only after its report.
+- **7-day soak** postponed to much later by the owner; M1 is formally complete only after it runs.
 
 ## What comes after
 M2 "the fleet": discovery, one overlord, join, guardrail publishing, fleet memory, work queue, dashboard,

@@ -38,9 +38,9 @@
 
 ## Wave 4
 - [ ] T048 [agy] end-to-end acceptance: scenarios 1 to 8 as one privileged suite on Linux and Windows
-- [ ] T049 [claude] soak harness for scenario 9 (scripted agent, daily kill and restart, final verification report)
+- [ ] T049 [claude] POSTPONED (owner 2026-11-21): soak harness for scenario 9; not created as a card
 
-## After wave 4 (orchestrator)
+## Postponed to much later (owner 2026-11-21)
 - [ ] Seven-day run on one Linux and one Windows node; report committed; M1 closed.
 
 ## Carried
