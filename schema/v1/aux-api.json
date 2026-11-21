@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trellis.dev/schema/v1/aux-api.json",
+  "title": "aux.v1 local API and agent bus (sprint 3 subset)",
+  "description": "Contract between the trellis CLI and trellis-aux (aux.v1), and between trellis-aux and each trellis-agent (agent bus). JSON-RPC 2.0, one JSON object per line, LF only, both directions on one connection. Hand-written; additive-only like core-api.json. Errors use schema/v1/errors.json codes in error.data.code.",
+  "schema_version": 1,
+  "api_version": "aux.v1",
+  "transport": {
+    "aux_socket": {
+      "linux": "/run/trellis/aux/aux.sock (owner trellis-svc, mode 0600; local root connects; caller checked by SO_PEERCRED: uid 0 = admin, else E_FORBIDDEN)",
+      "windows": "\\\\.\\pipe\\trellis-aux (DACL: trellis-svc, Administrators, SYSTEM; caller must hold an Administrators token)",
+      "override": "env TRELLIS_AUX_SOCKET (tests)"
+    },
+    "agent_bus": {
+      "linux": "/run/trellis/aux/bus/<agent>.sock, created by aux before proc.launch (dir 0755 trellis-svc, socket 0666); aux accepts only a peer whose SO_PEERCRED uid equals the agent's OS user from the launch record",
+      "windows": "\\\\.\\pipe\\trellis-bus-<agent> (DACL: trellis-svc, the agent user's SID, SYSTEM); aux checks the client SID",
+      "agent_side": "env TRELLIS_AUX_BUS holds the path; the agent connects as a client. The core passes it and binds it into the sandbox; it never reads the traffic."
+    },
+    "aux_config": {
+      "linux": "/etc/trellis/aux/ (owner trellis-svc): models.toml, agents/<agent>.toml",
+      "windows": "C:\\ProgramData\\Trellis\\config\\aux\\",
+      "override": "env TRELLIS_AUX_CONFIG (tests)"
+    }
+  },
+  "methods": {
+    "agent.list": {
+      "by": "cli",
+      "params": {},
+      "result": {
+        "agents": "[{agent, state: stopped|starting|running|paused, launch_id?, model, sessions: int}]"
+      },
+      "stories": [
+        "E05-S01"
+      ]
+    },
+    "agent.start": {
+      "by": "cli",
+      "params": {
+        "agent": "string"
+      },
+      "result": {
+        "launch_id": "string"
+      },
+      "notes": "creates the bus, then core proc.launch {kind: agent, owner_agent, bus}; idempotent when running"
+    },
+    "agent.signal": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "signal": "pause|resume|stop|kill"
+      },
+      "result": {
+        "ok": "bool"
+      },
+      "stories": [
+        "E27-S01"
+      ],
+      "notes": "maps to core proc.signal"
+    },
+    "chat.send": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "session_id": "string?",
+        "text": "string",
+        "model": "string?"
+      },
+      "result": {
+        "session_id": "string",
+        "turn_id": "string"
+      },
+      "stories": [
+        "E06-S01"
+      ],
+      "notes": "starts the agent if stopped; streams event notifications for this turn on the same connection until type turn_end or error"
+    },
+    "chat.cancel": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "session_id": "string"
+      },
+      "result": {
+        "ok": "bool"
+      }
+    },
+    "session.list": {
+      "by": "cli",
+      "params": {
+        "agent": "string"
+      },
+      "result": {
+        "sessions": "[{session_id, title, started_at, last_event_seq}]"
+      },
+      "stories": [
+        "E06-S01"
+      ],
+      "notes": "projection of ledger.read (user_msg/assistant_msg by session_id)"
+    },
+    "session.history": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "session_id": "string",
+        "limit": "int?"
+      },
+      "result": {
+        "messages": "[{event_id, kind, ts, content[], model?}]"
+      }
+    },
+    "model.list": {
+      "by": "cli",
+      "params": {},
+      "result": {
+        "models": "[{id, provider, api: anthropic-messages|openai-completions, egress_profile, context_window, max_output, cost {input, output, cache_read, cache_write} per Mtok USD, capabilities[]}]"
+      },
+      "stories": [
+        "E06-S05"
+      ],
+      "notes": "from the catalog file models.toml in the aux config dir"
+    },
+    "model.set": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "scope": "agent|session",
+        "session_id": "string?",
+        "model": "string"
+      },
+      "result": {
+        "ok": "bool"
+      },
+      "stories": [
+        "E06-S05"
+      ],
+      "notes": "agent scope rewrites agents/<agent>.toml model; both write model_change via the agent"
+    },
+    "events.subscribe": {
+      "by": "cli",
+      "params": {
+        "agent": "string?",
+        "session_id": "string?"
+      },
+      "result": {
+        "ok": "bool"
+      },
+      "notes": "then event notifications until the connection closes"
+    }
+  },
+  "bus": {
+    "bus.hello": {
+      "from": "agent",
+      "params": {
+        "agent": "string",
+        "launch_id": "string",
+        "version": "string"
+      },
+      "result": {
+        "profile": "object: agents/<agent>.toml as JSON {persona, role, model, fallback[], toolsets[], caps {turns, tool_calls, input_tokens, wall_s}}",
+        "catalog": "model.list result models[]"
+      },
+      "notes": "first message; aux refuses any other first message. The agent gets its profile and the model catalog here (it cannot read aux config files)."
+    },
+    "turn.run": {
+      "from": "aux",
+      "params": {
+        "session_id": "string",
+        "turn_id": "string",
+        "text": "string",
+        "model": "string?"
+      },
+      "result": {
+        "stop_reason": "end|tool_cap|turn_cap|token_cap|wall_cap|cancelled|error|clarify",
+        "usage": "{input, output, cache_read, cache_write, cost}"
+      },
+      "notes": "the agent streams event notifications while it runs; clarify ends the turn with the question as the last assistant message"
+    },
+    "turn.cancel": {
+      "from": "aux",
+      "params": {
+        "session_id": "string"
+      },
+      "result": {
+        "ok": "bool"
+      }
+    },
+    "model.set": {
+      "from": "aux",
+      "params": {
+        "scope": "agent|session",
+        "session_id": "string?",
+        "model": "string"
+      },
+      "result": {
+        "ok": "bool"
+      }
+    }
+  },
+  "event": {
+    "notification": "event",
+    "params": {
+      "agent": "string",
+      "session_id": "string",
+      "turn_id": "string",
+      "type": "string",
+      "ledger_event_id": "string?",
+      "data": "object"
+    },
+    "types": {
+      "agent_start": {},
+      "turn_start": {
+        "model": "string"
+      },
+      "message_update": {
+        "delta": "string"
+      },
+      "message_end": {
+        "content": "Pi content blocks"
+      },
+      "tool_execution_start": {
+        "tool_call_id": "string",
+        "tool": "string",
+        "args": "object"
+      },
+      "tool_execution_end": {
+        "tool_call_id": "string",
+        "ok": "bool",
+        "summary": "string",
+        "duration_ms": "int"
+      },
+      "guard_notice": {
+        "kind": "loop|cap|budget|denial_breaker",
+        "detail": "string"
+      },
+      "error": {
+        "code": "E_* from errors.json",
+        "message": "string",
+        "hint": "string"
+      },
+      "turn_end": {
+        "stop_reason": "string",
+        "usage": "object"
+      }
+    },
+    "rule": "Pi agent event names (pi-agent-core) are kept; anything that is also a ledger event is appended to the ledger before it is sent, and carries ledger_event_id."
+  }
+}

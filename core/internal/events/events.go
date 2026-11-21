@@ -67,6 +67,9 @@ const (
 	KindReleaseRolledBack  = "release.rolled_back"
 	KindReleaseQuarantined = "release.quarantined"
 	KindReleasePromotedLkg = "release.promoted_lkg"
+	KindSecretUsed         = "secret.used"
+	KindSecretChanged      = "secret.changed"
+	KindProcSignaled       = "proc.signaled"
 )
 
 // Unprefixed aliases for convenience.
@@ -131,6 +134,9 @@ const (
 	ReleaseRolledBack  = KindReleaseRolledBack
 	ReleaseQuarantined = KindReleaseQuarantined
 	ReleasePromotedLkg = KindReleasePromotedLkg
+	SecretUsed         = KindSecretUsed
+	SecretChanged      = KindSecretChanged
+	ProcSignaled       = KindProcSignaled
 )
 
 var orderedKinds = []string{
@@ -194,6 +200,9 @@ var orderedKinds = []string{
 	KindReleaseRolledBack,
 	KindReleaseQuarantined,
 	KindReleasePromotedLkg,
+	KindSecretUsed,
+	KindSecretChanged,
+	KindProcSignaled,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -257,6 +266,9 @@ var payloadFieldsByKind = map[string][]string{
 	KindReleaseRolledBack:  {"from_slot", "to_slot", "from_version", "to_version", "bundle_hash", "reason", "manual"},
 	KindReleaseQuarantined: {"slot", "version", "bundle_hash", "reason"},
 	KindReleasePromotedLkg: {"slot", "version", "bundle_hash"},
+	KindSecretUsed:         {"name", "scope", "principal", "purpose", "profile"},
+	KindSecretChanged:      {"name", "scope", "op", "by"},
+	KindProcSignaled:       {"launch_id", "principal", "signal", "by"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

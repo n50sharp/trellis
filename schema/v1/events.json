@@ -168,7 +168,10 @@
         "release.activated",
         "release.rolled_back",
         "release.quarantined",
-        "release.promoted_lkg"
+        "release.promoted_lkg",
+        "secret.used",
+        "secret.changed",
+        "proc.signaled"
       ]
     },
     "Point": {
@@ -272,7 +275,10 @@
     "release.activated",
     "release.rolled_back",
     "release.quarantined",
-    "release.promoted_lkg"
+    "release.promoted_lkg",
+    "secret.used",
+    "secret.changed",
+    "proc.signaled"
   ],
   "kinds": {
     "user_msg": {
@@ -2313,6 +2319,106 @@
         "bundle_hash": {
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "secret.used": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K6",
+      "stories": [
+        "E19-S01",
+        "E19-S02",
+        "E19-S03"
+      ],
+      "required": [
+        "name",
+        "scope",
+        "principal",
+        "purpose"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        }
+      }
+    },
+    "secret.changed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K6",
+      "stories": [
+        "E19-S03"
+      ],
+      "required": [
+        "name",
+        "scope",
+        "op",
+        "by"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "put",
+            "rotate",
+            "revoke"
+          ]
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "proc.signaled": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K1",
+      "stories": [
+        "E27-S01"
+      ],
+      "required": [
+        "launch_id",
+        "principal",
+        "signal",
+        "by"
+      ],
+      "properties": {
+        "launch_id": {
+          "type": "string"
+        },
+        "principal": {
+          "type": "string"
+        },
+        "signal": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "resume",
+            "stop",
+            "kill"
+          ]
+        },
+        "by": {
+          "type": "string"
         }
       }
     }

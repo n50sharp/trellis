@@ -154,6 +154,9 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindReleaseRolledBack,
 		KindReleaseQuarantined,
 		KindReleasePromotedLkg,
+		KindSecretUsed,
+		KindSecretChanged,
+		KindProcSignaled,
 	}
 
 	goKinds := AllKinds()

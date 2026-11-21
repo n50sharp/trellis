@@ -1,4 +1,12 @@
 {
   "name": "trellis-aux",
-  "private": true
+  "private": true,
+  "pnpm": {
+    "overrides": {
+      "@earendil-works/pi-ai": "file:vendor/pi/earendil-works-pi-ai-1.5.2.tgz",
+      "@earendil-works/pi-agent-core": "file:vendor/pi/earendil-works-pi-agent-core-1.5.2.tgz",
+      "@earendil-works/pi-schema": "file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz",
+      "@earendil-works/pi-telemetry": "file:vendor/pi/earendil-works-pi-telemetry-1.5.2.tgz"
+    }
+  }
 }

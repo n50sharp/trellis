@@ -212,6 +212,7 @@ type Server struct {
 	Logf func(format string, args ...any)
 
 	mu       sync.Mutex
+	methods  map[string]MethodFunc // see Handle (hooks.go)
 	cache    *idempotencyLRU
 	inflight map[string]*inflightCall
 }

@@ -115,6 +115,13 @@ func (s *Server) dispatchOps(ctx context.Context, principal, method string, para
 		return FlightRecorderResult{BlobRef: h.String()}, 0, nil
 
 	default:
+		if fn := s.registered(method); fn != nil {
+			res, e := fn(ctx, principal, params)
+			if e != nil {
+				return nil, rpcCodeApplication(e), e
+			}
+			return res, 0, nil
+		}
 		return nil, rpcCodeMethodNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("method %q is not implemented in this slice", method))
 	}
 }
