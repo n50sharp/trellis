@@ -38,7 +38,7 @@
 - [x] T047 [agy] CLI verbs `approvals`, `audit`, `cron`, `checkpoints`, `budget` with `--json` (E17-S06 part)
 
 ## Wave 4
-- [ ] T048 [agy] (card t_b6951614) end-to-end acceptance: scenarios 1 to 8 as one privileged suite on Linux and Windows
+- [x] T048 [agy] (card t_b6951614) end-to-end acceptance: scenarios 1 to 8 as one privileged suite on Linux and Windows
 - [ ] T049 [claude] POSTPONED (owner 2026-11-21): soak harness for scenario 9; not created as a card
 
 ## Postponed to much later (owner 2026-11-21)
