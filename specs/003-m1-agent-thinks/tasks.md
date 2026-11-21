@@ -27,3 +27,6 @@
   (core/e2e/e2e_test.go `stripSDKTypes`). Applies to T026/T027 bundles and T029.
 - Windows `core/internal/api` tests dial a Unix socket (7 fail on Windows): fix in T023 (it owns the endpoint
   change) by dialing the named pipe on Windows.
+- `@trellis/aux-sdk` CoreClient tests (sprint 2, T008) listen on a Unix socket in the temp dir: 8 fail on Windows
+  with `listen EACCES` (Ryzen run 2026-11-21 during T027), and the errors-drift test needs `schema/v1` next to the
+  package. Use a named pipe on Windows like aux-node's tests do; fix in T028 (it owns aux-sdk client changes) or T029.
