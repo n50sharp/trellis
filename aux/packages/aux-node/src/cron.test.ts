@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -618,7 +619,10 @@ test("non-UTC time zone, per-job model produces model_change, and agent_not_runn
   const cli = await connect(srv.socketPath);
 
   try {
-    // 1. Agent not running -> recorded error with agent_not_running, not retried silently
+    // 1. Agent paused (owner-stopped) -> recorded error with agent_not_running, not retried silently
+    await cli.call("agent.start", { agent: "coder" });
+    await cli.call("agent.signal", { agent: "coder", signal: "pause" });
+
     await cli.call("cron.create", {
       name: "ny-morning",
       spec: "0 9 * * *",
@@ -632,7 +636,7 @@ test("non-UTC time zone, per-job model produces model_change, and agent_not_runn
     assert.equal(jobInfo.job.tz, "America/New_York");
     assert.equal(jobInfo.job.next_run_at, "2026-11-21T14:00:00.000Z", "09:00 EST maps to 14:00 UTC");
 
-    // Advance 1 minute while agent is stopped -> fires, records agent_not_running
+    // Advance 1 minute while agent is paused -> fires, records agent_not_running
     await clock.advanceBy(60_000);
     await waitFor(
       async () => {
@@ -651,8 +655,8 @@ test("non-UTC time zone, per-job model produces model_change, and agent_not_runn
     await clock.advanceBy(5 * 60_000);
     assert.equal((await cli.call<{ runs: unknown[] }>("cron.runs", { job_id: "ny-morning" })).runs.length, 1);
 
-    // 2. Start agent and trigger run_now -> model_change scope=job appended BEFORE turn.run
-    await cli.call("agent.start", { agent: "coder" });
+    // 2. Resume agent and trigger run_now -> model_change scope=job appended BEFORE turn.run
+    await cli.call("agent.signal", { agent: "coder", signal: "resume" });
     const manualRes = await cli.call<{ run: { outcome: string; model: string; session_id: string } }>("cron.run_now", {
       job_id: "ny-morning",
     });
@@ -859,6 +863,413 @@ test("deleting node.db and restarting rebuilds cron_jobs/cron_runs, and blob fal
     await srv2?.close();
     await client1.close().catch(() => {});
     await client2.close();
+    await core.close();
+  }
+});
+
+test("catch-up run starts a stopped agent and ends outcome ok", async (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, { "agents/coder.toml": CODER_TOML });
+  const stateDir = path.join(dir, "state");
+
+  let agentStarts = 0;
+  let turns = 0;
+  const core = await startFakeCore(dir, {
+    onAgent: helloAgent(
+      () => {
+        agentStarts++;
+      },
+      (ctx) => {
+        ctx.peer.handle("turn.run", (raw) => {
+          turns++;
+          const p = raw as { session_id: string; turn_id: string; text: string };
+          ctx.peer.notify("event", {
+            agent: ctx.agent,
+            session_id: p.session_id,
+            turn_id: p.turn_id,
+            type: "message_end",
+            data: { content: [{ type: "text", text: `catchup-autostart:${p.text}` }] },
+          });
+          return { stop_reason: "end", usage: { input: 1, output: 1 } };
+        });
+      },
+    ),
+  });
+  const client = new CoreClient({ endpoint: core.endpoint });
+
+  // Seed job at 10:00 (next_run_at = 11:00) while agent is not started, then shut down.
+  const clock1 = new FakeClock("2026-11-21T10:00:00.000Z");
+  const mem1 = await MemoryService.open({
+    stateDir,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  const agents1 = new AgentManager({ core: client, configDir, memory: mem1 });
+  const cron1 = new CronService({ core: client, memory: mem1, agents: agents1, configDir, stateDir, clock: clock1 });
+  await cron1.start();
+  await cron1.create({
+    name: "catchup-autostart",
+    spec: "every 1h",
+    agent_id: "coder",
+    prompt: "wake and run",
+    grace_s: 600,
+  });
+  await cron1.stop();
+  agents1.closeAll();
+  await mem1.close();
+
+  // Restart at 11:05 (inside 600s grace) WITHOUT calling startAgent beforehand.
+  const clock2 = new FakeClock("2026-11-21T11:05:00.000Z");
+  const mem2 = await MemoryService.open({
+    stateDir,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  let cron2!: CronService;
+  const agents2 = new AgentManager({
+    core: client,
+    configDir,
+    memory: mem2,
+    onBusEvent: (ev) => cron2.handleBusEvent(ev),
+  });
+  cron2 = new CronService({ core: client, memory: mem2, agents: agents2, configDir, stateDir, clock: clock2 });
+
+  try {
+    assert.equal(agents2.getRunningEntry("coder"), null, "agent starts stopped");
+    const startRuns = await cron2.start();
+    assert.equal(startRuns.length, 1);
+    assert.equal(agentStarts, 1, "cron dispatch started the stopped agent once");
+    assert.equal(turns, 1, "cron turn executed after starting agent");
+    assert.equal(agents2.getRunningEntry("coder")?.state, "running");
+
+    const runs = (await cron2.runs({ job_id: "catchup-autostart" })).runs;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]!.outcome, "ok");
+    assert.equal(runs[0]!.trigger, "catchup");
+    const out = await cron2.runOutput({ run_id: runs[0]!.run_id });
+    assert.equal(out.output, "catchup-autostart:wake and run");
+  } finally {
+    await cron2.stop();
+    agents2.closeAll();
+    await mem2.close();
+    await client.close();
+    await core.close();
+  }
+});
+
+test("start failure and 30s start timeout give outcome error agent_start_failed", async (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, { "agents/coder.toml": CODER_TOML });
+  const stateDirFail = path.join(dir, "state-fail");
+  const stateDirTimeout = path.join(dir, "state-timeout");
+
+  // Fake core whose agent attaches to bus but never sends bus.hello -> startAgent fails / times out.
+  const core = await startFakeCore(dir, {
+    onAgent: () => {},
+  });
+  const client = new CoreClient({ endpoint: core.endpoint });
+
+  // 1. startAgent fails (short helloTimeoutMs) -> outcome=error, error=agent_start_failed
+  const clockFail = new FakeClock("2026-11-21T10:00:00.000Z");
+  const memFail = await MemoryService.open({
+    stateDir: stateDirFail,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  const agentsFail = new AgentManager({
+    core: client,
+    configDir,
+    memory: memFail,
+    helloTimeoutMs: 50,
+  });
+  const cronFail = new CronService({
+    core: client,
+    memory: memFail,
+    agents: agentsFail,
+    configDir,
+    stateDir: stateDirFail,
+    clock: clockFail,
+  });
+
+  // 2. startAgent hangs past 30s bound -> outcome=error, error=agent_start_failed
+  const clockTimeout = new FakeClock("2026-11-21T10:00:00.000Z");
+  const memTimeout = await MemoryService.open({
+    stateDir: stateDirTimeout,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  const agentsTimeout = new AgentManager({
+    core: client,
+    configDir,
+    memory: memTimeout,
+    helloTimeoutMs: 120_000,
+  });
+  const cronTimeout = new CronService({
+    core: client,
+    memory: memTimeout,
+    agents: agentsTimeout,
+    configDir,
+    stateDir: stateDirTimeout,
+    clock: clockTimeout,
+  });
+
+  try {
+    await cronFail.start();
+    await cronFail.create({
+      name: "fail-start",
+      spec: "every 5m",
+      agent_id: "coder",
+      prompt: "should fail start",
+    });
+    const runRes = await cronFail.runNow({ job_id: "fail-start" });
+    assert.equal(runRes.run.outcome, "error");
+    assert.equal(runRes.run.error, "agent_start_failed");
+
+    await cronTimeout.start();
+    await cronTimeout.create({
+      name: "timeout-start",
+      spec: "every 5m",
+      agent_id: "coder",
+      prompt: "should timeout start",
+    });
+    const runP = cronTimeout.runNow({ job_id: "timeout-start" });
+    await waitFor(() => core.agents.has("coder"), 2000, "agent attached before 30s timeout");
+    await clockTimeout.advanceBy(30_000);
+    const timeoutRes = await runP;
+    assert.equal(timeoutRes.run.outcome, "error");
+    assert.equal(timeoutRes.run.error, "agent_start_failed");
+  } finally {
+    await cronFail.stop();
+    agentsFail.closeAll();
+    await memFail.close();
+    await cronTimeout.stop();
+    agentsTimeout.closeAll();
+    await memTimeout.close();
+    await client.close();
+    await core.close();
+  }
+});
+
+test("owner-stopped agent (emergency stop or paused) does not start and still gives agent_not_running", async (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, { "agents/coder.toml": CODER_TOML });
+  const stateDir = path.join(dir, "state");
+
+  let agentStarts = 0;
+  let turns = 0;
+  const core = await startFakeCore(dir, {
+    onAgent: helloAgent(
+      () => {
+        agentStarts++;
+      },
+      (ctx) => {
+        ctx.peer.handle("turn.run", () => {
+          turns++;
+          return { stop_reason: "end", usage: { input: 1, output: 1 } };
+        });
+      },
+    ),
+  });
+
+  // Real socket proxy at the core edge that overrides stop.status when emergencyStop=true.
+  let emergencyStop = true;
+  const proxyEndpoint = tempEndpoint(dir, "core-stop-proxy");
+  const proxySockets = new Set<net.Socket>();
+  const proxy = net.createServer((clientSock) => {
+    proxySockets.add(clientSock);
+    const upstream = net.createConnection({ path: core.endpoint });
+    proxySockets.add(upstream);
+    clientSock.on("close", () => {
+      proxySockets.delete(clientSock);
+      upstream.destroy();
+    });
+    upstream.on("close", () => {
+      proxySockets.delete(upstream);
+      clientSock.destroy();
+    });
+    clientSock.on("error", () => {});
+    upstream.on("error", () => {});
+
+    let rawMode = false;
+    let buf = Buffer.alloc(0);
+    upstream.on("data", (chunk) => clientSock.write(chunk));
+    clientSock.on("data", (chunk) => {
+      if (rawMode) {
+        upstream.write(chunk);
+        return;
+      }
+      buf = Buffer.concat([buf, chunk]);
+      let nl: number;
+      while ((nl = buf.indexOf(0x0a)) !== -1) {
+        const line = buf.subarray(0, nl).toString("utf8");
+        buf = buf.subarray(nl + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line) as { id?: string; method?: string };
+        if (msg.method === "stop.status" && emergencyStop) {
+          clientSock.write(
+            JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { local: true, fleet: false, kill_inflight: false } }) +
+              "\n",
+          );
+          continue;
+        }
+        upstream.write(line + "\n");
+        if (msg.method === "bus.attach") {
+          rawMode = true;
+          if (buf.length > 0) upstream.write(buf);
+          buf = Buffer.alloc(0);
+          break;
+        }
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(proxyEndpoint, () => {
+      proxy.removeListener("error", reject);
+      resolve();
+    });
+  });
+
+  const client = new CoreClient({ endpoint: proxyEndpoint });
+  const clock = new FakeClock("2026-11-21T10:00:00.000Z");
+  const mem = await MemoryService.open({
+    stateDir,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  const agents = new AgentManager({ core: client, configDir, memory: mem });
+  const cron = new CronService({ core: client, memory: mem, agents, configDir, stateDir, clock });
+
+  try {
+    await cron.start();
+    await cron.create({
+      name: "owner-stopped-job",
+      spec: "every 5m",
+      agent_id: "coder",
+      prompt: "should stay stopped",
+    });
+
+    // 1. Emergency stop active while agent is not running -> does not start agent, returns agent_not_running
+    const stoppedRun = (await cron.runNow({ job_id: "owner-stopped-job" })).run;
+    assert.equal(stoppedRun.outcome, "error");
+    assert.equal(stoppedRun.error, "agent_not_running");
+    assert.equal(agentStarts, 0);
+    assert.equal(turns, 0);
+    assert.equal(agents.getRunningEntry("coder"), null);
+
+    // 2. Clear emergency stop, start and pause agent -> does not run, returns agent_not_running
+    emergencyStop = false;
+    await agents.startAgent("coder");
+    await waitFor(() => agentStarts === 1, 2000, "agent bus.hello completed");
+    await agents.signalAgent("coder", "pause");
+    const pausedRun = (await cron.runNow({ job_id: "owner-stopped-job" })).run;
+    assert.equal(pausedRun.outcome, "error");
+    assert.equal(pausedRun.error, "agent_not_running");
+    assert.equal(agentStarts, 1);
+    assert.equal(turns, 0);
+  } finally {
+    await cron.stop();
+    agents.closeAll();
+    await mem.close();
+    await client.close();
+    for (const s of proxySockets) s.destroy();
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    await core.close();
+  }
+});
+
+test("one run only (no duplicate) when two jobs for the same agent are due together", async (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, { "agents/coder.toml": CODER_TOML });
+  const stateDir = path.join(dir, "state");
+
+  let agentStarts = 0;
+  const executedPrompts: string[] = [];
+  const core = await startFakeCore(dir, {
+    onAgent: helloAgent(
+      () => {
+        agentStarts++;
+      },
+      (ctx) => {
+        ctx.peer.handle("turn.run", (raw) => {
+          const p = raw as { session_id: string; turn_id: string; text: string };
+          executedPrompts.push(p.text);
+          ctx.peer.notify("event", {
+            agent: ctx.agent,
+            session_id: p.session_id,
+            turn_id: p.turn_id,
+            type: "message_end",
+            data: { content: [{ type: "text", text: `done:${p.text}` }] },
+          });
+          return { stop_reason: "end", usage: { input: 1, output: 1 } };
+        });
+      },
+    ),
+  });
+  const client = new CoreClient({ endpoint: core.endpoint });
+
+  // Seed two jobs for the same agent due at the exact same slot (11:00:00Z).
+  const clock1 = new FakeClock("2026-11-21T10:00:00.000Z");
+  const mem1 = await MemoryService.open({
+    stateDir,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  const agents1 = new AgentManager({ core: client, configDir, memory: mem1 });
+  const cron1 = new CronService({ core: client, memory: mem1, agents: agents1, configDir, stateDir, clock: clock1 });
+  await cron1.start();
+  await cron1.create({
+    name: "concurrent-job-a",
+    spec: "every 1h",
+    agent_id: "coder",
+    prompt: "job-a",
+    grace_s: 600,
+  });
+  await cron1.create({
+    name: "concurrent-job-b",
+    spec: "every 1h",
+    agent_id: "coder",
+    prompt: "job-b",
+    grace_s: 600,
+  });
+  await cron1.stop();
+  agents1.closeAll();
+  await mem1.close();
+
+  // Restart at 11:05:00Z while agent is stopped -> both catch-up runs dispatch concurrently.
+  const clock2 = new FakeClock("2026-11-21T11:05:00.000Z");
+  const mem2 = await MemoryService.open({
+    stateDir,
+    embedder: "off",
+    read: coreReadFn(client),
+    append: coreAppendFn(client),
+  });
+  const agents2 = new AgentManager({ core: client, configDir, memory: mem2 });
+  const cron2 = new CronService({ core: client, memory: mem2, agents: agents2, configDir, stateDir, clock: clock2 });
+
+  try {
+    const runs = await cron2.start();
+    assert.equal(runs.length, 2);
+    assert.equal(agentStarts, 1, "concurrent due jobs dedupe to one agent start");
+    assert.deepEqual(executedPrompts.sort(), ["job-a", "job-b"]);
+
+    const runsA = (await cron2.runs({ job_id: "concurrent-job-a" })).runs;
+    const runsB = (await cron2.runs({ job_id: "concurrent-job-b" })).runs;
+    assert.equal(runsA.length, 1);
+    assert.equal(runsB.length, 1);
+    assert.equal(runsA[0]!.outcome, "ok");
+    assert.equal(runsB[0]!.outcome, "ok");
+  } finally {
+    await cron2.stop();
+    agents2.closeAll();
+    await mem2.close();
+    await client.close();
     await core.close();
   }
 });

@@ -39,6 +39,8 @@ const SHA256_REF_RE = /^sha256:[0-9a-f]{64}$/;
 const MAX_TIMER_MS = 2_147_483_647;
 const DEFAULT_RUNS_LIMIT = 50;
 const MAX_RUNS_LIMIT = 1000;
+const AGENT_START_TIMEOUT_MS = 30_000;
+const AGENT_START_POLL_MS = 25;
 
 export interface CronJobView extends CronJob {
   name: string;
@@ -428,6 +430,59 @@ export class CronService {
     }
   }
 
+  async #ensureAgentRunning(agent: string): Promise<ReturnType<AgentManager["getRunningEntry"]>> {
+    let timedOut = false;
+    let timeoutHandle: unknown = null;
+    let resolveTimeout!: () => void;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      resolveTimeout = () => {
+        timedOut = true;
+        reject(new Error("agent start timed out"));
+      };
+    });
+    timeoutPromise.catch(() => {});
+
+    const setTimer = this.#clock.setTimeout
+      ? (fn: () => void, ms: number) => this.#clock.setTimeout!(fn, ms)
+      : (fn: () => void, ms: number) => {
+          const t = setTimeout(fn, ms);
+          t.unref();
+          return t;
+        };
+    const clearTimer = this.#clock.clearTimeout
+      ? (h: unknown) => this.#clock.clearTimeout!(h)
+      : (h: unknown) => clearTimeout(h as NodeJS.Timeout);
+
+    timeoutHandle = setTimer(resolveTimeout, AGENT_START_TIMEOUT_MS);
+
+    try {
+      const startP = this.#agents.startAgent(agent);
+      startP.catch(() => {});
+      await Promise.race([startP, timeoutPromise]);
+
+      while (!timedOut && !this.#stopped) {
+        const entry = this.#agents.getRunningEntry(agent);
+        if (entry) {
+          return entry;
+        }
+        await Promise.race([
+          new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, AGENT_START_POLL_MS);
+            t.unref();
+          }),
+          timeoutPromise,
+        ]);
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (timeoutHandle !== null) {
+        clearTimer(timeoutHandle);
+      }
+    }
+  }
+
   async #dispatchJob(job: Readonly<CronJob>, run: Readonly<CronRun>): Promise<DispatchResult | void> {
     if (this.#externalDispatch) {
       return this.#externalDispatch(job, run);
@@ -444,15 +499,25 @@ export class CronService {
       return { ok: false, error: "agent_not_running" };
     }
 
-    const running = this.#agents.getRunningEntry(agent);
-    if (!running || running.state !== "running") {
-      return { ok: false, error: "agent_not_running" };
-    }
-
     try {
       await this.#agents.checkStopStatus(agent);
     } catch {
       return { ok: false, error: "agent_not_running" };
+    }
+
+    let running = this.#agents.getRunningEntry(agent);
+    if (running?.state === "paused") {
+      return { ok: false, error: "agent_not_running" };
+    }
+
+    if (!running || running.state !== "running") {
+      running = await this.#ensureAgentRunning(agent);
+      if (!running) {
+        return { ok: false, error: "agent_start_failed" };
+      }
+      if (running.state === "paused") {
+        return { ok: false, error: "agent_not_running" };
+      }
     }
 
     const sessionId = generateUuidV7();
