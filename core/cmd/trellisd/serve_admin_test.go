@@ -187,3 +187,19 @@ func TestAdminPipeSDDL(t *testing.T) {
 		t.Fatalf("admin pipe SDDL = %q, want %q", got, want)
 	}
 }
+
+// The admin socket's directory is shared with the agent sockets, so it must stay traversable.
+func TestEnsureAdminDirIs0755(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix directory mode")
+	}
+	ep := filepath.Join(t.TempDir(), "core", "admin.sock")
+	ensureAdminDir(ep)
+	fi, err := os.Stat(filepath.Dir(ep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o755 {
+		t.Fatalf("admin socket dir mode = %o, want 755", got)
+	}
+}

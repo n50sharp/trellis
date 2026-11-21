@@ -10,6 +10,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -71,6 +73,7 @@ func serveAdmin(ctx context.Context, srv *api.Server, ep string, explicit bool) 
 	if ep == "" {
 		return func() {}, nil
 	}
+	ensureAdminDir(ep)
 	ln, err := listenAdmin(ep)
 	if err != nil {
 		if explicit {
@@ -87,4 +90,23 @@ func serveAdmin(ctx context.Context, srv *api.Server, ep string, explicit bool) 
 		}
 	}()
 	return func() { _ = ln.Close(); <-done }, nil
+}
+
+// ensureAdminDir creates the endpoint's directory 0755 before api.Listen can create it 0700.
+// The default admin socket shares /run/trellis/core with the agent sockets, and a sandboxed
+// agent must be able to traverse that directory; the socket itself stays 0600 and root-only.
+func ensureAdminDir(ep string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dir := filepath.Dir(ep)
+	if dir == "" || dir == "." {
+		return
+	}
+	if _, err := os.Stat(dir); err == nil {
+		return // never change the mode of a directory somebody else made
+	}
+	if os.MkdirAll(dir, 0o755) == nil {
+		_ = os.Chmod(dir, 0o755) // MkdirAll honours the umask; the agents need the full mode
+	}
 }
