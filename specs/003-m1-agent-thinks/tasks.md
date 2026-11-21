@@ -1,4 +1,4 @@
-# Tasks 003 (each task = one factory card; wave 1 on t3-claude, T026 and T027 on t3-agy)
+# Tasks 003 (each task = one factory card; T026 and T027 on t3-agy, every other card on t3-claude, owner 2026-11-21)
 
 ## Wave 0 (orchestrator, on main before any card)
 - [x] O3 Vendored Pi 1.5.2 tarballs (`aux/vendor/pi/`, pnpm overrides, lockfile), skeleton packages
