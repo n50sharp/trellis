@@ -18,7 +18,7 @@
 - [ ] T041 [claude] core `budget`: daily and monthly totals from `usage` events, `budget_state` events, stop gate on
   model `net.request` (`E_CAP_REACHED`), `budget.status`, `budget.set`, credential pool with cooldown and `fallback`
   events (E20-S05, E20-S02 pool half, E20-S04 rest)
-- [ ] T042 [agy] core `ledger.query` (filters by actor, type, time, agent, session; paging) and `audit.export`
+- [x] T042 [agy] core `ledger.query` (filters by actor, type, time, agent, session; paging) and `audit.export`
   (CSV, JSON), index for the filters, 100k-record timing test (E22-S02)
 
 ## Wave 2
