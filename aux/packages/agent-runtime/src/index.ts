@@ -20,6 +20,17 @@ export { egressPath, makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 export { AgentRuntime } from "./loop.ts";
 export type { AgentRuntimeOptions } from "./loop.ts";
 
+export { busCall, busTools, formatHits } from "./bus-tools.ts";
+export type { BusCaller, BusToolDeps, RecallHitWire } from "./bus-tools.ts";
+export { makeLaneSummarize } from "./lane.ts";
+export type { LaneOptions } from "./lane.ts";
+export { effectiveToolsets, PROFILE_DEFAULTS, resolveProfile } from "./profile.ts";
+export type { LaneConfig, ResolvedProfile } from "./profile.ts";
+
+export { REDACTED, redactSecrets } from "./redact.ts";
+export { isTrivialPrompt } from "./retrieval.ts";
+export { fenceToolContent, fenceUntrusted, isFenced, UNTRUSTED_TOOLS } from "./untrusted.ts";
+
 export { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
 export type { UsageEventPayload } from "./usage.ts";
 

@@ -137,6 +137,7 @@ export interface FakeCoreAndUpstream {
   clearSteps(): void;
   setStopped(stopped: boolean): void;
   setEgressError(status: number, body: unknown): void;
+  setWebHandler(handler: ((path: string) => { status: number; headers?: Record<string, string>; body: string }) | undefined): void;
   /** Opens a bus peer connection via bus.attach (just like aux-node). */
   attachBus(agent: string, launchId: string): Promise<FakeBusPeer>;
   close(): Promise<void>;
@@ -150,6 +151,7 @@ export interface FakeBusNotification {
 export interface FakeBusPeer {
   notifications: FakeBusNotification[];
   onHello(handler: (params: Record<string, unknown>) => { profile: AgentProfile; catalog: CatalogModel[] }): void;
+  onRequest(handler: (method: string, params: Record<string, unknown>) => unknown | Promise<unknown>): void;
   call<R = unknown>(method: string, params: unknown): Promise<R>;
   waitForNotification(predicate: (n: FakeBusNotification) => boolean, timeoutMs?: number): Promise<FakeBusNotification>;
   close(): void;
@@ -315,6 +317,7 @@ export async function startFakeCoreAndUpstream(opts?: {
 
   let stopped = false;
   let egressOverrideError: { status: number; body: unknown } | undefined;
+  let webHandler: ((path: string) => { status: number; headers?: Record<string, string>; body: string }) | undefined;
 
   // Fake upstream server (separate socket, only reached by core's /egress/ proxy)
   const upstreamServer = http.createServer({ keepAlive: false }, (req: IncomingMessage, res: ServerResponse) => {
@@ -426,6 +429,12 @@ export async function startFakeCoreAndUpstream(opts?: {
       }
       const profile = match[1]!;
       const forwardPath = match[2]!;
+      if (profile === "web" && webHandler) {
+        const w = webHandler(forwardPath);
+        res.writeHead(w.status, { "content-type": "text/html; charset=utf-8", ...(w.headers ?? {}) });
+        res.end(w.body);
+        return;
+      }
 
       // Build forwarded headers: keep non-credential headers, inject core secret
       const fwdHeaders: Record<string, string> = {};
@@ -675,11 +684,47 @@ export async function startFakeCoreAndUpstream(opts?: {
     let nextId = 10;
     const pendingHelloQueue: Array<{ id: string | number; params: Record<string, unknown> }> = [];
     let helloHandler: ((params: Record<string, unknown>) => { profile: AgentProfile; catalog: CatalogModel[] }) | undefined;
+    let requestHandler: ((method: string, params: Record<string, unknown>) => unknown | Promise<unknown>) | undefined;
 
     const replyHello = (id: string | number, params: Record<string, unknown>) => {
       if (!helloHandler) return;
       const res = helloHandler(params);
       sock.write(JSON.stringify({ jsonrpc: "2.0", id, result: res }) + "\n");
+    };
+
+    const handleAgentRequest = async (id: string | number, method: string, params: Record<string, unknown>) => {
+      try {
+        let result: unknown;
+        if (requestHandler) {
+          result = await requestHandler(method, params);
+        } else if (method === "memory.recall") {
+          result = { hits: [] };
+        } else {
+          sock.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              error: { code: -32601, message: `method not found: ${method}`, data: { code: "E_NOT_FOUND", message: `method not found: ${method}`, retryable: false } },
+            }) + "\n",
+          );
+          return;
+        }
+        if (!sock.destroyed) {
+          sock.write(JSON.stringify({ jsonrpc: "2.0", id, result: result ?? null }) + "\n");
+        }
+      } catch (err) {
+        if (sock.destroyed) return;
+        const anyErr = err as { code?: unknown; data?: { code?: unknown }; message?: unknown } | undefined;
+        const code = typeof anyErr?.code === "string" ? anyErr.code : typeof anyErr?.data?.code === "string" ? anyErr.data.code : "E_INTERNAL";
+        const message = err instanceof Error ? err.message : String(err);
+        sock.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message, data: { code, message, retryable: false } },
+          }) + "\n",
+        );
+      }
     };
 
     const handleBusLine = (line: string) => {
@@ -697,7 +742,9 @@ export async function startFakeCoreAndUpstream(opts?: {
             return;
           }
           replyHello(msg.id, msg.params ?? {});
+          return;
         }
+        void handleAgentRequest(msg.id, msg.method, msg.params ?? {});
         return;
       }
       if (msg.method) {
@@ -761,6 +808,9 @@ export async function startFakeCoreAndUpstream(opts?: {
         }
         if (rxBuf.length > 0) processBuf();
       },
+      onRequest(handler) {
+        requestHandler = handler;
+      },
       call<R = unknown>(method: string, params: unknown): Promise<R> {
         const id = String(nextId++);
         return new Promise<R>((resolve, reject) => {
@@ -806,6 +856,9 @@ export async function startFakeCoreAndUpstream(opts?: {
     },
     setEgressError(status, body) {
       egressOverrideError = { status, body };
+    },
+    setWebHandler(handler) {
+      webHandler = handler;
     },
     attachBus,
     async close() {

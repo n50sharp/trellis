@@ -19,6 +19,17 @@ export interface AgentProfile {
   fallback?: string[];
   toolsets?: string[];
   caps?: AgentCaps;
+  /** Sprint 4 (bus.hello profile): enabled skill names, empty = all. */
+  skills?: string[];
+  notes?: { memory_chars?: number; user_chars?: number };
+  context?: {
+    budget_ratio?: number;
+    budget_cap?: number;
+    tail_floor?: number;
+    retrieval?: { k?: number; max_tokens?: number };
+    tool_result_blob_tokens?: number;
+  };
+  lanes?: Partial<Record<"compaction" | "curation" | "search", { model?: string; fallback?: string[] }>>;
 }
 
 export interface CatalogModelCost {
