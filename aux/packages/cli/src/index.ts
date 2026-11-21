@@ -1,2 +1,18 @@
-// @trellis/cli: placeholder until its sprint-3 card lands (specs/003-m1-agent-thinks/tasks.md).
+// @trellis/cli: the `trellis` operator CLI over the aux.v1 local API (schema/v1/aux-api.json).
+// The entry point is src/main.ts (bin `trellis`); this module re-exports its pieces for tests and tooling.
 export const PACKAGE = "@trellis/cli";
+
+export { AuxConnectError, connectAux, resolveAuxSocket, EXIT_CONNECT, NOT_RUNNING_MESSAGE } from "./client.ts";
+export {
+  ChatTurn,
+  InterruptController,
+  runRepl,
+  runTurn,
+  formatError,
+  formatUsage,
+  exitCodeForStop,
+  summarizeArgs,
+  STOP_FILE_HINT,
+} from "./chat.ts";
+export { run, USAGE, EXIT_USAGE } from "./main.ts";
+export type { Runtime } from "./main.ts";

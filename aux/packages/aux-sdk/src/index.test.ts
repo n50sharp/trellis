@@ -10,7 +10,9 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   generateErrorsSource,
@@ -49,8 +51,26 @@ interface FakeServerContext {
   close: () => Promise<void>;
 }
 
+let pipeSeq = 0;
+
 /**
- * Starts a fake JSON-RPC 2.0 line server on a temporary Unix domain socket.
+ * Walks up from this file to the repo root (the first ancestor holding schema/v1/errors.json).
+ * Returns undefined when the package was copied without the repo (for example to a Windows test host).
+ */
+function findErrorsSchemaPath(): string | undefined {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    const candidate = path.join(dir, "schema", "v1", "errors.json");
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/**
+ * Starts a fake JSON-RPC 2.0 line server on a temporary Unix domain socket, or on Windows on a
+ * named pipe (\\.\pipe\trellis-test-<random>): a Unix socket in the temp dir fails there with EACCES.
  * Framing splits strictly on LF (0x0a), never readline, so U+2028 survives.
  */
 async function startFakeRpcServer(
@@ -60,8 +80,11 @@ async function startFakeRpcServer(
     meta: { connectionIndex: number; requestIndex: number },
   ) => void | Promise<void>,
 ): Promise<FakeServerContext> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-core-rpc-"));
-  const socketPath = path.join(tmpDir, "core.sock");
+  const isWin = process.platform === "win32";
+  const tmpDir = isWin ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), "trellis-core-rpc-"));
+  const socketPath = tmpDir
+    ? path.join(tmpDir, "core.sock")
+    : `\\\\.\\pipe\\trellis-test-${process.pid}-${++pipeSeq}-${randomBytes(4).toString("hex")}`;
   const requests: FakeRpcRequest[] = [];
   const connections: net.Socket[] = [];
   const handlerErrors: unknown[] = [];
@@ -110,7 +133,7 @@ async function startFakeRpcServer(
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     if (handlerErrors.length > 0) {
       throw handlerErrors[0];
     }
@@ -129,39 +152,49 @@ test("SDK_VERSION equals 0.0.0", () => {
   assert.equal(SDK_VERSION, "0.0.0");
 });
 
-test("generated error codes match schema/v1/errors.json and fail on drift", () => {
-  const schema = loadErrorsSchema();
-  const expectedSource = generateErrorsSource(schema);
-  const committedPath = resolveGeneratedFilePath();
-  const committedSource = fs.readFileSync(committedPath, "utf8");
+const errorsSchemaPath = findErrorsSchemaPath();
 
-  assert.equal(
-    committedSource,
-    expectedSource,
-    "src/errors.generated.ts has drifted from schema/v1/errors.json; run scripts/gen-errors.ts",
-  );
+test(
+  "generated error codes match schema/v1/errors.json and fail on drift",
+  {
+    skip: errorsSchemaPath
+      ? false
+      : "schema/v1/errors.json not found in any parent directory (package copied without the repo root)",
+  },
+  () => {
+    const schema = loadErrorsSchema(errorsSchemaPath);
+    const expectedSource = generateErrorsSource(schema);
+    const committedPath = resolveGeneratedFilePath();
+    const committedSource = fs.readFileSync(committedPath, "utf8");
 
-  assert.equal(ERROR_CODES.length, 20);
-  assert.equal(ErrorCodes.E_BAD_REQUEST, "E_BAD_REQUEST");
-  assert.equal(ErrorCodes.E_UNKNOWN, "E_UNKNOWN");
-  assert.equal(ERROR_SPECS.E_TIMEOUT.retryable, true);
-  assert.equal(ERROR_SPECS.E_FORBIDDEN.retryable, false);
-  assert.equal(isValidErrorCode("E_POLICY_FORBID"), true);
-  assert.equal(isValidErrorCode("E_NOT_A_REAL_CODE"), false);
+    assert.equal(
+      committedSource,
+      expectedSource,
+      "src/errors.generated.ts has drifted from schema/v1/errors.json; run scripts/gen-errors.ts",
+    );
 
-  // Verify drift detection fails when schema changes
-  const driftedSchema = structuredClone(schema);
-  driftedSchema.$defs!.ErrorCode!.enum!.push("E_DRIFT_TEST");
-  driftedSchema.enum!.push("E_DRIFT_TEST");
-  driftedSchema.errors!.push({
-    code: "E_DRIFT_TEST",
-    meaning: "Drift test",
-    retry: "No",
-    retryable: false,
-  });
-  const driftedSource = generateErrorsSource(driftedSchema);
-  assert.notEqual(committedSource, driftedSource);
-});
+    assert.equal(ERROR_CODES.length, 20);
+    assert.equal(ErrorCodes.E_BAD_REQUEST, "E_BAD_REQUEST");
+    assert.equal(ErrorCodes.E_UNKNOWN, "E_UNKNOWN");
+    assert.equal(ERROR_SPECS.E_TIMEOUT.retryable, true);
+    assert.equal(ERROR_SPECS.E_FORBIDDEN.retryable, false);
+    assert.equal(isValidErrorCode("E_POLICY_FORBID"), true);
+    assert.equal(isValidErrorCode("E_NOT_A_REAL_CODE"), false);
+
+    // Verify drift detection fails when schema changes
+    const driftedSchema = structuredClone(schema);
+    driftedSchema.$defs!.ErrorCode!.enum!.push("E_DRIFT_TEST");
+    driftedSchema.enum!.push("E_DRIFT_TEST");
+    driftedSchema.errors!.push({
+      code: "E_DRIFT_TEST",
+      meaning: "Drift test",
+      retry: "No",
+      retryable: false,
+    });
+    const driftedSource = generateErrorsSource(driftedSchema);
+    assert.notEqual(committedSource, driftedSource);
+  },
+);
 
 test("UUIDv7 generator produces RFC 9562 v7 monotonically ordered IDs", () => {
   const gen = new UuidV7Generator();

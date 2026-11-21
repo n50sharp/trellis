@@ -18,7 +18,7 @@
 - [x] T027 `aux-node` `aux.v1` local API + agent bus server (E06-S01, E05-S01, E27-S01)
 
 ## Wave 3
-- [ ] T028 `@trellis/cli` (`trellis`): chat, sessions, models, agent control, `--json` (E06-S01, E06-S05, E27-S01)
+- [x] T028 `@trellis/cli` (`trellis`): chat, sessions, models, agent control, `--json` (E06-S01, E06-S05, E27-S01)
 - [ ] T029 End-to-end acceptance: the eight spec-003 scenarios on Linux and Windows
 
 ## Carried from sprint 2
