@@ -29,7 +29,9 @@
       "linux": "/var/lib/trellis/aux/state/ (owner trellis-svc, 0700): node.db (spec 004, design 3.4)",
       "windows": "C:\\ProgramData\\Trellis\\aux\\state\\ (DACL: trellis-svc, Administrators, SYSTEM)",
       "override": "env TRELLIS_AUX_STATE (tests)",
-      "rule": "node.db is a projection of the ledger: deleting it and restarting trellis-aux rebuilds the same content from ledger.read (spec 004 scenario 3)"
+      "rule": "node.db is a projection of the ledger: deleting it and restarting trellis-aux rebuilds the same content from ledger.read (spec 004 scenario 3)",
+      "memory_config": "aux.toml [memory] embedder = \"hash\" | \"off\" (default \"hash\": the deterministic HashEmbedder from @trellis/memory until T035 ships the spike-M1 model; \"off\" = keyword only); [lanes.compaction|curation|search] model, fallback[]",
+      "test_hooks": "tests only: env TRELLIS_AUX_HANDOVER_EVERY_S=<n> makes trellis-aux send context.handover day, then week, to every running agent every n seconds with until = now, instead of the context.toml handover.daily timer"
     },
     "agent_files": {
       "skills": "$HOME/skills/<name>/SKILL.md (+ scripts/, references/, templates/; Hermes and Agent Skills layout); archive: $HOME/skills/.archive/<name>-<ts>/; backups before bulk change: $HOME/skills/.backup/<ts>/",
