@@ -1,0 +1,349 @@
+package egress
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/audit"
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/policy"
+	"trellis.dev/core/internal/telemetry"
+)
+
+// Secrets is the vault as the proxy sees it (T022 plugs in core/internal/vault). Use returns the value of
+// secret name in scope for principal and audits the use (secret.used); a secret missing from the scope
+// is an *errs.Error with code E_NOT_FOUND. Values lists every current value, for redaction.
+type Secrets interface {
+	Use(scope, name, principal, purpose, profile string) ([]byte, error)
+	Values() [][]byte
+}
+
+// NamedSecrets is optionally implemented by a Secrets so redaction can say which secret it removed.
+type NamedSecrets interface {
+	NamedValues() map[string][]byte
+}
+
+// Decider is the policy engine (*policy.Engine).
+type Decider interface {
+	Decide(policy.Request) policy.Decision
+}
+
+// NodeScope is the vault scope shared by every agent on the node; an agent's own scope is its principal.
+const NodeScope = "node"
+
+// Handler serves net.request at /egress/<profile>/<rest> (design 2.3). The api server has already
+// checked that the principal (api.PrincipalFrom) may call net.request.
+type Handler struct {
+	Profiles map[string]*Profile
+	Vault    Secrets
+	Policy   Decider
+	Ledger   *ledger.Writer      // policy_decision events
+	Recorder *telemetry.Recorder // flight recorder lines (redacted)
+	Client   *http.Client        // nil = DefaultClient(); redirects are never followed
+
+	auditOnce sync.Once
+	audit     *audit.Recorder
+	redact    Redactor
+}
+
+// Refresh reloads the redaction set from the vault; the vault calls it when a secret changes. It also
+// updates the process-wide set used by Redact.
+func (h *Handler) Refresh() {
+	named := map[string][]byte{}
+	if h.Vault != nil {
+		if n, ok := h.Vault.(NamedSecrets); ok {
+			named = n.NamedValues()
+		} else {
+			for i, v := range h.Vault.Values() {
+				named[fmt.Sprintf("secret-%d", i+1)] = v
+			}
+		}
+	}
+	h.redact.Set(named)
+	std.Set(named)
+}
+
+// Redact redacts b with this handler's current secret set.
+func (h *Handler) Redact(b []byte) []byte { return h.redact.Redact(b) }
+
+var hopHeaders = []string{"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Proxy-Connection",
+	"Te", "Trailer", "Transfer-Encoding", "Upgrade"}
+
+// droppedHeaders are never forwarded: the core is the only source of credentials, and the upstream
+// body must reach the redactor uncompressed (the transport negotiates and decodes gzip itself).
+var droppedHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "Cookie", "Accept-Encoding"}
+
+func stripHop(h http.Header) {
+	for _, f := range h.Values("Connection") {
+		for _, k := range strings.Split(f, ",") {
+			h.Del(strings.TrimSpace(k))
+		}
+	}
+	for _, k := range hopHeaders {
+		h.Del(k)
+	}
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	principal, _ := api.PrincipalFrom(r.Context())
+	status, e := h.serve(w, r, principal)
+	if e != nil {
+		e.Message = h.redact.RedactString(e.Message)
+		api.WriteHTTPError(w, status, e)
+	}
+	h.record(fmt.Sprintf("egress %s %s principal=%s status=%d", r.Method, r.URL.Path, principal, status))
+}
+
+func (h *Handler) record(line string) {
+	if h.Recorder != nil {
+		h.Recorder.Record("egress", h.redact.RedactString(line))
+	}
+}
+
+// serve returns the HTTP status and, if the request failed before the response started, the error.
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string) (int, *errs.Error) {
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/egress/")
+	if !ok {
+		return http.StatusNotFound, errs.New(errs.ENotFound, "not an egress path")
+	}
+	name, rest, _ := strings.Cut(rest, "/")
+	p := h.Profiles[name]
+	if p == nil {
+		return http.StatusNotFound, errs.New(errs.ENotFound, fmt.Sprintf("unknown egress profile %q", name))
+	}
+	agentID, isAgent := strings.CutPrefix(principal, "agent:")
+	if !isAgent {
+		agentID = principal
+	}
+	if !slices.Contains(p.Agents, agentID) && !slices.Contains(p.Agents, "*") {
+		return http.StatusForbidden, errs.New(errs.EForbidden, fmt.Sprintf("principal %q may not use egress profile %q", principal, name))
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if u, err := url.PathUnescape(seg); err != nil || u == "." || u == ".." || strings.ContainsAny(u, "/\\") {
+			return http.StatusBadRequest, errs.New(errs.EBadRequest, "egress path must not contain dot segments or encoded slashes")
+		}
+	}
+
+	// Policy on the profile host (golden cases 15, 41-43): forbid and ask stop before any connection.
+	port := p.BaseURL.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[p.BaseURL.Scheme]
+	}
+	host := p.BaseURL.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	preq := policy.Request{
+		Principal: principal,
+		Action:    "net.request",
+		Resource: policy.Resource{Type: "host", ID: host, Host: host,
+			Attrs: map[string]string{"profile": name, "port": port, "scheme": p.BaseURL.Scheme}},
+		Context: policy.Context{Risk: 2},
+	}
+	dec := h.decide(preq)
+	h.recordDecision(r.Context(), principal, agentID, isAgent, preq, dec)
+	switch dec.Effect {
+	case policy.Permit:
+	case policy.Forbid:
+		return http.StatusForbidden, errs.New(errs.EPolicyForbid, fmt.Sprintf("net.request to %s forbidden by policy %v", host, dec.PolicyIDs))
+	default:
+		return http.StatusForbidden, errs.New(errs.EPolicyAsk, fmt.Sprintf("net.request to %s needs approval", host))
+	}
+
+	out := r.Header.Clone()
+	stripHop(out)
+	for _, k := range droppedHeaders {
+		out.Del(k)
+	}
+	for k := range out {
+		if strings.HasPrefix(k, "X-Trellis-") {
+			delete(out, k)
+		}
+	}
+	if p.Secret != "" {
+		purpose := strings.TrimSpace(r.Header.Get("X-Trellis-Purpose"))
+		if purpose == "" {
+			purpose = "unspecified"
+		}
+		val, e := h.useSecret(principal, isAgent, p, purpose)
+		if e != nil {
+			return statusFor(e.Code), e
+		}
+		if !h.redact.knows(val) {
+			h.Refresh() // the vault changed since the last refresh: never stream an unknown value back
+		}
+		if p.Scheme != "" {
+			val = p.Scheme + " " + val
+		}
+		out.Set(p.Header, val)
+	}
+
+	target := *p.BaseURL
+	target.RawPath = strings.TrimRight(p.BaseURL.EscapedPath(), "/") + "/" + rest
+	target.Path, _ = url.PathUnescape(target.RawPath)
+	target.RawQuery = r.URL.RawQuery
+
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(p.TimeoutS)*time.Second)
+	defer cancel()
+	up, err := http.NewRequestWithContext(ctx, r.Method, target.String(), r.Body)
+	if err != nil {
+		return http.StatusBadRequest, errs.New(errs.EBadRequest, err.Error())
+	}
+	up.Header, up.ContentLength = out, r.ContentLength
+	if r.ContentLength == 0 {
+		up.Body = nil
+	}
+	client := *h.client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(up)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return http.StatusGatewayTimeout, errs.New(errs.ETimeout, "upstream timed out: "+err.Error())
+		}
+		return http.StatusBadGateway, errs.New(errs.EProvider, "upstream request failed: "+err.Error())
+	}
+	defer resp.Body.Close()
+
+	stripHop(resp.Header)
+	resp.Header.Del("Content-Length") // redaction may change the length
+	for k, vs := range resp.Header {
+		for i, v := range vs {
+			vs[i] = h.redact.RedactString(v)
+		}
+		w.Header()[k] = vs
+	}
+	w.WriteHeader(resp.StatusCode)
+	rc := http.NewResponseController(w)
+	_ = rc.Flush()
+	s := stream{rules: h.redact.snapshot()}
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(s.push(buf[:n])); werr != nil {
+				return resp.StatusCode, nil // client went away; the deferred cancel stops the upstream
+			}
+			if err := rc.Flush(); err != nil {
+				return resp.StatusCode, nil
+			}
+		}
+		if rerr == io.EOF {
+			_, _ = w.Write(s.end())
+			return resp.StatusCode, nil
+		}
+		if rerr != nil {
+			h.record("egress upstream body error: " + rerr.Error())
+			panic(http.ErrAbortHandler) // truncate: the client must not take a cut stream for a whole one
+		}
+	}
+}
+
+func (h *Handler) decide(req policy.Request) policy.Decision {
+	if h.Policy == nil {
+		return policy.Decision{Effect: policy.Ask}
+	}
+	return h.Policy.Decide(req)
+}
+
+func (h *Handler) recordDecision(ctx context.Context, principal, agentID string, isAgent bool, req policy.Request, d policy.Decision) {
+	h.auditOnce.Do(func() {
+		if h.Ledger != nil {
+			h.audit, _ = audit.NewRecorder(h.Ledger)
+		}
+	})
+	if h.audit == nil {
+		return
+	}
+	m := audit.Meta{Actor: principal}
+	if peer, ok := api.PeerFrom(ctx); ok {
+		m.PID = peer.PID
+	}
+	if isAgent {
+		m.AgentID = agentID
+	}
+	if _, _, err := h.audit.RecordDecision(context.WithoutCancel(ctx), m, req, d); err != nil {
+		h.record("egress: policy_decision not recorded: " + err.Error())
+	}
+}
+
+// useSecret injects the profile secret: the agent's own scope first, then the node scope.
+func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, purpose string) (string, *errs.Error) {
+	if h.Vault == nil {
+		return "", errs.New(errs.EUnavailable, "vault is not available")
+	}
+	scopes := []string{NodeScope}
+	if isAgent {
+		scopes = []string{principal, NodeScope}
+	}
+	var err error
+	for _, sc := range scopes {
+		var v []byte
+		if v, err = h.Vault.Use(sc, p.Secret, principal, purpose, p.Name); err == nil {
+			return string(v), nil
+		}
+		var e *errs.Error
+		if !errors.As(err, &e) || e.Code != errs.ENotFound {
+			break
+		}
+	}
+	var e *errs.Error
+	if errors.As(err, &e) {
+		return "", errs.New(e.Code, fmt.Sprintf("secret %q for profile %q: %s", p.Secret, p.Name, e.Message))
+	}
+	return "", errs.New(errs.EInternal, fmt.Sprintf("secret %q for profile %q: %v", p.Secret, p.Name, err))
+}
+
+func statusFor(code string) int {
+	switch code {
+	case errs.ENotFound:
+		return http.StatusNotFound
+	case errs.EForbidden, errs.EPolicyForbid, errs.EPolicyAsk:
+		return http.StatusForbidden
+	case errs.EUnavailable:
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusInternalServerError
+}
+
+func (h *Handler) client() *http.Client {
+	if h.Client != nil {
+		return h.Client
+	}
+	return defaultClient
+}
+
+var defaultClient = DefaultClient()
+
+// DefaultClient is the core's upstream client. Its dialer refuses loopback, link-local, metadata and
+// unspecified addresses, so a name that resolves there cannot bypass the host policy. No environment
+// proxy is used and the client has no overall timeout (streams run up to the profile timeout_s).
+func DefaultClient() *http.Client {
+	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil {
+				return err
+			}
+			a := ap.Addr().Unmap()
+			if a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsUnspecified() ||
+				a == netip.MustParseAddr("169.254.169.254") || a == netip.MustParseAddr("fd00:ec2::254") {
+				return fmt.Errorf("egress: refusing to connect to %s", a)
+			}
+			return nil
+		}}
+	return &http.Client{Transport: &http.Transport{DialContext: d.DialContext, ForceAttemptHTTP2: true,
+		TLSHandshakeTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
+}

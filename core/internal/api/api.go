@@ -24,6 +24,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -211,6 +212,13 @@ type Server struct {
 	// error Serve recovered from). Nil means log.Printf.
 	Logf func(format string, args ...any)
 
+	// HTTP serves connections that start with an HTTP/1.1 request line (design 2.1: net.request at
+	// /egress/); nil keeps every connection JSON-RPC. See http.go.
+	HTTP http.Handler
+
+	// Redact, if set, filters secret values out of log lines and flight recorder snapshots (E19-S04).
+	Redact func([]byte) []byte
+
 	mu       sync.Mutex
 	methods  map[string]MethodFunc // see Handle (hooks.go)
 	cache    *idempotencyLRU
@@ -319,11 +327,15 @@ const (
 )
 
 func (s *Server) logf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if s.Redact != nil {
+		msg = string(s.Redact([]byte(msg)))
+	}
 	if s.Logf != nil {
-		s.Logf(format, args...)
+		s.Logf("%s", msg)
 		return
 	}
-	log.Printf(format, args...)
+	log.Print(msg)
 }
 
 // peerResolver is implemented by a Conn whose peer identity is completed only
@@ -473,6 +485,10 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn) {
 			return
 		}
 		peer = p
+	}
+	if s.HTTP != nil && isHTTPStart(br) {
+		s.serveHTTP(ctx, conn, br, peer)
+		return
 	}
 
 	for {
@@ -813,6 +829,9 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "policy.status":
 		return s.handlePolicyStatus()
 	default:
+		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
+			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go
+		}
 		return s.dispatchOps(ctx, principal, method, params)
 	}
 }

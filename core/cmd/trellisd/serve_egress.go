@@ -1,0 +1,49 @@
+// Egress wiring for trellisd serve (T023): net.request at /egress/<profile>/... on the core endpoint
+// (docs/spec/05-design.md sections 2.1, 2.3; architecture K6). Keys come from the core vault (T022);
+// when the vault failed to open, profiles that inject a secret answer E_UNAVAILABLE.
+package main
+
+import (
+	"flag"
+	"fmt"
+
+	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/egress"
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/telemetry"
+	"trellis.dev/core/internal/vault"
+)
+
+// egressFlag registers --egress on the serve flag set.
+func egressFlag(fs *flag.FlagSet) *string {
+	return fs.String("egress", egress.DefaultPath(), "path to egress.toml (missing file = no egress profiles)")
+}
+
+// serveEgress loads the egress profiles and installs the proxy and the redaction filter on srv.
+func serveEgress(srv *api.Server, path string, rec *telemetry.Recorder, v *vault.Vault) error {
+	profiles, err := egress.Load(path)
+	if err != nil {
+		return fmt.Errorf("load egress profiles: %w", err)
+	}
+	var secrets egress.Secrets = noVault{}
+	if v != nil { // never store a typed nil *vault.Vault in the interface
+		secrets = v
+	}
+	h := &egress.Handler{Profiles: profiles, Vault: secrets, Ledger: srv.Ledger, Recorder: rec}
+	if srv.Policy != nil {
+		h.Policy = srv.Policy
+	}
+	h.Refresh()
+	srv.HTTP = h
+	srv.Redact = egress.Redact
+	return nil
+}
+
+// noVault is used when the vault could not be opened at start.
+type noVault struct{}
+
+func (noVault) Use(_, name, _, _, _ string) ([]byte, error) {
+	return nil, errs.New(errs.EUnavailable, "vault is not available in this build; secret "+name+" cannot be injected")
+}
+
+func (noVault) Values() [][]byte { return nil }

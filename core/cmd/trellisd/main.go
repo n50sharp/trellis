@@ -393,6 +393,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.StringVar(&blobsDir, "blobs-dir", "", "blob store directory (default: <state-dir>/blobs)")
 	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
 	fs.StringVar(&role, "role", "minion", "node role (minion|overlord)")
+	egressPath := egressFlag(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -516,7 +517,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		},
 	}
 
-	serveVault(ctx, srv, stateDir, w)
+	v := serveVault(ctx, srv, stateDir, w)
+	if err := serveEgress(srv, *egressPath, rec, v); err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
+		return 1
+	}
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
 	fmt.Fprintln(stdout, "READY")
