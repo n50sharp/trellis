@@ -360,3 +360,233 @@ func TestWindowsTranscriptIdentityFakeTokenSource(t *testing.T) {
 		t.Fatalf("token error: err=%v called=%v", err, called)
 	}
 }
+
+func TestWindowsRunnerUsedGrantsAndDenyRoots(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	usedPath := filepath.Join(stateDir, "used.json")
+	used, err := OpenUsedGrants(usedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var calls int
+	fakeExec := func(_ context.Context, _ CommandStep, _ []string, _ string, stdout, _ io.Writer) (int, int, error) {
+		calls++
+		_, _ = fmt.Fprintln(stdout, "ok")
+		return 888, 0, nil
+	}
+
+	pkgArgs, _ := json.Marshal(PkgInstallArgs{Name: "jq"})
+	pkgAct := Action{Op: OpPkgInstall, Binary: "builtin:pkg.install", Args: pkgArgs}
+	trust, g := signTestAction(t, stateDir, "n-win", pkgAct)
+
+	runner := &WindowsRunner{
+		Trust:  trust,
+		NodeID: "n-win",
+		Used:   used,
+		Tokens: fakeTokenSource{user: `NT AUTHORITY\SYSTEM`},
+		Exec:   fakeExec,
+	}
+	tr, err := runner.Run(context.Background(), g, pkgAct)
+	if err != nil || tr.ExitCode != 0 || calls != 1 {
+		t.Fatalf("first run: tr=%+v err=%v calls=%d", tr, err, calls)
+	}
+	if tr, err := runner.Run(context.Background(), g, pkgAct); codeOfWin(err) != errs.EConflict || tr.ExitCode != -1 || calls != 1 {
+		t.Fatalf("replay run: tr=%+v err=%v calls=%d, want E_CONFLICT and no exec", tr, err, calls)
+	}
+	// Reloading the durable table from disk still refuses the replayed grant.
+	reloaded, err := OpenUsedGrants(usedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner2 := &WindowsRunner{
+		Trust:  trust,
+		NodeID: "n-win",
+		Used:   reloaded,
+		Tokens: fakeTokenSource{user: `NT AUTHORITY\SYSTEM`},
+		Exec:   fakeExec,
+	}
+	if _, err := runner2.Run(context.Background(), g, pkgAct); codeOfWin(err) != errs.EConflict || calls != 1 {
+		t.Fatalf("reloaded replay: err=%v calls=%d, want E_CONFLICT", err, calls)
+	}
+
+	// DenyRoots refuses fs.write_outside at or inside any denied root (case-insensitively on Windows).
+	ws := t.TempDir()
+	sib := ws + "-other"
+	if err := os.MkdirAll(sib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sib) })
+
+	runWrite := func(path string, deny []string) (Transcript, error) {
+		raw, _ := json.Marshal(FSWriteArgs{Path: path, Content: "nope"})
+		act := Action{Op: OpFSWriteOutside, Binary: "builtin:fs.write_outside", Args: raw}
+		ts, grant := signTestAction(t, stateDir, "n-win", act)
+		wr := &WindowsRunner{
+			Trust:     ts,
+			NodeID:    "n-win",
+			DenyRoots: deny,
+			Tokens:    fakeTokenSource{user: `NT AUTHORITY\SYSTEM`},
+		}
+		return wr.Run(context.Background(), grant, act)
+	}
+
+	deniedSub := filepath.Join(ws, "sub", "file.txt")
+	for _, tc := range []struct {
+		name string
+		path string
+		deny []string
+	}{
+		{name: "exact root", path: ws, deny: []string{ws}},
+		{name: "nested path", path: deniedSub, deny: []string{ws}},
+		{name: "case insensitive", path: deniedSub, deny: []string{strings.ToUpper(ws)}},
+	} {
+		tr, err := runWrite(tc.path, tc.deny)
+		if codeOfWin(err) != errs.EForbidden || tr.ExitCode != -1 {
+			t.Fatalf("%s: tr=%+v err=%v, want E_FORBIDDEN and ExitCode -1", tc.name, tr, err)
+		}
+		if !strings.Contains(err.Error(), "inside an agent workspace or home") {
+			t.Fatalf("%s: error %q missing workspace message", tc.name, err)
+		}
+	}
+	if _, err := os.Stat(deniedSub); !os.IsNotExist(err) {
+		t.Fatal("denied write created target")
+	}
+
+	// A sibling with a shared prefix is allowed.
+	allowed := filepath.Join(sib, "ok.txt")
+	if tr, err := runWrite(allowed, []string{ws}); err != nil || tr.ExitCode != 0 {
+		t.Fatalf("sibling write: tr=%+v err=%v", tr, err)
+	}
+	if b, err := os.ReadFile(allowed); err != nil || string(b) != "nope" {
+		t.Fatalf("sibling read back = %q, %v", b, err)
+	}
+}
+
+func TestWindowsHelperDispatchesToWindowsRunner(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := LoadOrCreateNodeKey(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trustPath := filepath.Join(stateDir, TrustStoreFile)
+	if err := WriteTrustStore(trustPath, NewTrustStore(signer)); err != nil {
+		t.Fatal(err)
+	}
+	usedPath := filepath.Join(stateDir, HelperUsedFile)
+	denyRoot := filepath.Join(dir, "workspace")
+
+	var calls []CommandStep
+	fakeExec := func(_ context.Context, step CommandStep, _ []string, _ string, stdout, _ io.Writer) (int, int, error) {
+		calls = append(calls, step)
+		_, _ = fmt.Fprintf(stdout, "ran %s %v\n", step.Binary, step.Args)
+		return 999, 0, nil
+	}
+
+	build := func(trust *TrustStore, nodeID string, deny []string, used *UsedGrants) Runner {
+		r := newPlatformRunner(trust, nodeID, deny, used)
+		wr, ok := r.(*WindowsRunner)
+		if !ok {
+			t.Fatalf("newPlatformRunner returned %T, want *WindowsRunner", r)
+		}
+		if wr.Trust != trust || wr.NodeID != "n-win" || !slices.Equal(wr.DenyRoots, deny) || wr.Used != used {
+			t.Fatalf("newPlatformRunner wired unexpected fields: %+v", wr)
+		}
+		wr.Exec = fakeExec
+		wr.Tokens = fakeTokenSource{user: `NT AUTHORITY\SYSTEM`}
+		return wr
+	}
+
+	runHelper := func(grantID string, act Action) HelperResponse {
+		t.Helper()
+		digest, err := act.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := signer.Sign(Grant{
+			GrantID:      grantID,
+			RequestID:    "req-" + grantID,
+			ActionDigest: digest,
+			NodeID:       "n-win",
+			Expires:      time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339Nano),
+			SingleUse:    true,
+			Approver:     "admin",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqBytes, err := json.Marshal(HelperRequest{
+			Grant:      g,
+			Action:     act,
+			TrustStore: trustPath,
+			NodeID:     "n-win",
+			UsedGrants: usedPath,
+			DenyRoots:  []string{denyRoot},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		if code := serveHelper(context.Background(), strings.NewReader(string(reqBytes)), &out, build); code != 0 {
+			t.Fatalf("serveHelper exit = %d", code)
+		}
+		var resp HelperResponse
+		if err := json.Unmarshal([]byte(out.String()), &resp); err != nil {
+			t.Fatalf("decode HelperResponse (%s): %v", out.String(), err)
+		}
+		return resp
+	}
+
+	// 1. service.restart through the helper path reaches WindowsRunner.Exec (no real sc.exe runs).
+	scSha, err := HashFile(scExePath)
+	if err != nil {
+		t.Fatalf("hash %s: %v", scExePath, err)
+	}
+	svcArgs, _ := json.Marshal(ServiceRestartArgs{Name: "Spooler"})
+	svcResp := runHelper("g-svc-1", Action{Op: OpServiceRestart, Binary: scExePath, BinarySHA256: scSha, Args: svcArgs})
+	if svcResp.Error != nil || svcResp.ExitCode != 0 || svcResp.PID != 999 || len(calls) != 2 {
+		t.Fatalf("service.restart helper: resp=%+v calls=%+v", svcResp, calls)
+	}
+	if !slices.Equal(calls[0].Args, []string{"stop", "Spooler"}) || !slices.Equal(calls[1].Args, []string{"start", "Spooler"}) {
+		t.Fatalf("service.restart helper args: %+v", calls)
+	}
+
+	// 2. pkg.install through the helper path reaches WindowsRunner.Exec (no real winget.exe runs).
+	calls = nil
+	pkgArgs, _ := json.Marshal(PkgInstallArgs{Name: "jq", Version: "1.7"})
+	pkgAct := Action{Op: OpPkgInstall, Binary: "builtin:pkg.install", Args: pkgArgs}
+	pkgResp := runHelper("g-pkg-1", pkgAct)
+	if pkgResp.Error != nil || pkgResp.ExitCode != 0 || pkgResp.PID != 999 || len(calls) != 1 {
+		t.Fatalf("pkg.install helper: resp=%+v calls=%+v", pkgResp, calls)
+	}
+	wantPkg := []string{
+		"install", "--id", "jq", "--exact", "--silent",
+		"--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
+		"--version", "1.7",
+	}
+	if !slices.Equal(calls[0].Args, wantPkg) {
+		t.Fatalf("pkg.install helper args = %v, want %v", calls[0].Args, wantPkg)
+	}
+
+	// 3. Replaying the same grant ID through the helper is refused with E_CONFLICT before Exec.
+	calls = nil
+	replayResp := runHelper("g-pkg-1", pkgAct)
+	if replayResp.Error == nil || replayResp.Error.Code != errs.EConflict || len(calls) != 0 {
+		t.Fatalf("replay helper: resp=%+v calls=%+v, want E_CONFLICT", replayResp, calls)
+	}
+
+	// 4. fs.write_outside under DenyRoots through the helper is refused with E_FORBIDDEN.
+	deniedPath := filepath.Join(denyRoot, "sub", "out.txt")
+	fsArgs, _ := json.Marshal(FSWriteArgs{Path: deniedPath, Content: "nope"})
+	fsResp := runHelper("g-fs-1", Action{Op: OpFSWriteOutside, Binary: "builtin:fs.write_outside", Args: fsArgs})
+	if fsResp.Error == nil || fsResp.Error.Code != errs.EForbidden {
+		t.Fatalf("deny root helper: resp=%+v, want E_FORBIDDEN", fsResp)
+	}
+	if _, err := os.Stat(deniedPath); !os.IsNotExist(err) {
+		t.Fatal("denied helper write created target")
+	}
+}

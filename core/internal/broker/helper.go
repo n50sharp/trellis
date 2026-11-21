@@ -2,9 +2,9 @@ package broker
 
 // The privileged helper channel (T043; plan decision 4): the core runs each approved action in a child
 // process started from its own executable (`trellisd helper`), root on Linux, LocalSystem on Windows. The
-// child reads one HelperRequest as JSON on stdin, re-verifies everything with ExecRunner against the trust
-// store file and its own used-grants table, and writes one HelperResponse as JSON on stdout. HelperRunner is
-// the core side and implements Runner.
+// child reads one HelperRequest as JSON on stdin, re-verifies everything with the platform runner
+// (`newPlatformRunner`) against the trust store file and its own used-grants table, and writes one
+// HelperResponse as JSON on stdout. HelperRunner is the core side and implements Runner.
 
 import (
 	"context"
@@ -100,7 +100,11 @@ func asErr(err error) *errs.Error {
 // ServeHelper is the body of `trellisd helper`: one request from in, one response to out. It returns the
 // process exit code (0 when a response was written, whatever the op's outcome).
 func ServeHelper(ctx context.Context, in io.Reader, out io.Writer) int {
-	resp := helperRun(ctx, in)
+	return serveHelper(ctx, in, out, newPlatformRunner)
+}
+
+func serveHelper(ctx context.Context, in io.Reader, out io.Writer, build func(*TrustStore, string, []string, *UsedGrants) Runner) int {
+	resp := helperRunWith(ctx, in, build)
 	if resp.Stdout == nil {
 		resp.Stdout = []byte{}
 	}
@@ -114,6 +118,10 @@ func ServeHelper(ctx context.Context, in io.Reader, out io.Writer) int {
 }
 
 func helperRun(ctx context.Context, in io.Reader) HelperResponse {
+	return helperRunWith(ctx, in, newPlatformRunner)
+}
+
+func helperRunWith(ctx context.Context, in io.Reader, build func(*TrustStore, string, []string, *UsedGrants) Runner) HelperResponse {
 	fail := func(err error) HelperResponse {
 		return HelperResponse{Transcript: Transcript{ExitCode: -1}, Error: asErr(err)}
 	}
@@ -131,12 +139,13 @@ func helperRun(ctx context.Context, in io.Reader) HelperResponse {
 	if err != nil {
 		return fail(err)
 	}
-	r := &ExecRunner{Trust: trust, NodeID: req.NodeID, DenyRoots: req.DenyRoots}
+	var used *UsedGrants
 	if req.UsedGrants != "" {
-		if r.Used, err = OpenUsedGrants(req.UsedGrants); err != nil {
+		if used, err = OpenUsedGrants(req.UsedGrants); err != nil {
 			return fail(err)
 		}
 	}
+	r := build(trust, req.NodeID, req.DenyRoots, used)
 	tr, err := r.Run(ctx, req.Grant, req.Action)
 	resp := HelperResponse{Transcript: tr, Stdout: tr.Stdout, Stderr: tr.Stderr,
 		Truncated: strings.HasSuffix(string(tr.Stdout), TruncatedMarker) || strings.HasSuffix(string(tr.Stderr), TruncatedMarker)}

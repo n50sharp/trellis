@@ -34,3 +34,7 @@ func platformCommands() Commands {
 func platformEnv() []string {
 	return []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C"}
 }
+
+func platformRunner(trust *TrustStore, nodeID string, deny []string, used *UsedGrants) Runner {
+	return &ExecRunner{Trust: trust, NodeID: nodeID, DenyRoots: deny, Used: used}
+}

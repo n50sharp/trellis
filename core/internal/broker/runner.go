@@ -53,6 +53,11 @@ type Commands map[Op]Command
 // PlatformCommands returns this OS's command table (the one the helper uses).
 func PlatformCommands() Commands { return platformCommands() }
 
+// newPlatformRunner returns the Runner used by the privileged helper on this OS.
+func newPlatformRunner(trust *TrustStore, nodeID string, deny []string, used *UsedGrants) Runner {
+	return platformRunner(trust, nodeID, deny, used)
+}
+
 // ExecRunner implements Runner by running the action in this process (the helper).
 type ExecRunner struct {
 	Trust  *TrustStore

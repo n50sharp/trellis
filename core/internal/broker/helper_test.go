@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,9 +46,6 @@ func TestTrustStoreFileRoundTrip(t *testing.T) {
 // The broker runs an approved action through a real helper child process (the test binary re-executed as
 // the helper); the child re-verifies the grant from the trust store file and refuses a replay on its own.
 func TestHelperRunnerThroughBroker(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the Windows command table is a stub until T043b (covered by TestHelperRunnerUnavailableOnWindows)")
-	}
 	e := newEnv(t, policy.Ask)
 	state := filepath.Join(e.dir, "state")
 	h := newHelper(t, state)
@@ -127,5 +123,29 @@ func TestHelperRunnerFailures(t *testing.T) {
 	h.Args, h.Timeout = []string{fakeCmdArg, "sleep=1500ms"}, 200*time.Millisecond
 	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.ETimeout {
 		t.Fatalf("hung helper: %v", err)
+	}
+}
+
+func TestHelperRunnerDenyRoots(t *testing.T) {
+	e := newEnv(t, policy.Permit)
+	state := filepath.Join(e.dir, "state")
+	deny := t.TempDir()
+	h := newHelper(t, state)
+	h.DenyRoots = []string{deny}
+	s, err := New(Config{StateDir: state, NodeID: "n-test", Policy: fakeDecider{policy.Permit}, Recorder: e.rec, Blobs: e.blobs,
+		Runner: h, Resolver: FileResolver{Commands: DefaultCommands()}, Now: e.clk.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.PublishTrust(s.Trust); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(deny, "sub", "motd")
+	tk, err := s.Escalate(ctx(), "agent:coder", escParams(OpFSWriteOutside, FSWriteArgs{Path: target, Content: "nope"}, 0))
+	if err != nil || tk.State != StateFailed || tk.Result == nil || !strings.Contains(tk.Result.Error, errs.EForbidden) {
+		t.Fatalf("deny root via helper: tk=%+v err=%v", tk, err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("denied helper write created target")
 	}
 }

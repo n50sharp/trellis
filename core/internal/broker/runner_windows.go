@@ -171,6 +171,8 @@ type ExecFunc func(ctx context.Context, step CommandStep, env []string, cwd stri
 type WindowsRunner struct {
 	Trust       *TrustStore
 	NodeID      string
+	Used        *UsedGrants
+	DenyRoots   []string
 	Commands    WinCommands
 	Env         []string
 	Tokens      TokenSource
@@ -242,6 +244,11 @@ func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript,
 	if execFn == nil {
 		execFn = defaultWinExec
 	}
+	if r.Used != nil {
+		if err := r.Used.Consume(g, now); err != nil {
+			return Transcript{ExitCode: -1}, err
+		}
+	}
 
 	timeout := r.Timeout
 	if timeout <= 0 {
@@ -270,16 +277,18 @@ func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript,
 
 	switch v := typed.(type) {
 	case FSWriteArgs:
-		if err := writeOutsideAtomicWindows(v.Path, []byte(v.Content)); err != nil {
-			return Transcript{}, err
-		}
-		exe = r.SelfExe
-		if exe == "" {
-			if self, err := os.Executable(); err == nil {
-				exe = self
-			} else {
-				exe = "trellisd.exe"
+		exe = r.selfExe()
+		for _, root := range r.DenyRoots {
+			if root != "" && under(v.Path, filepath.Clean(root)) {
+				err := errs.New(errs.EForbidden, "broker runner: "+v.Path+" is inside an agent workspace or home ("+root+"); that is not an escalation")
+				return Transcript{
+					OSUser: osUser, PID: os.Getpid(), Exe: exe, ExitCode: -1,
+					Stderr: []byte(err.Error() + "\n"), Started: started, Finished: nowFn(),
+				}, err
 			}
+		}
+		if err := writeOutsideAtomicWindows(v.Path, []byte(v.Content)); err != nil {
+			return Transcript{ExitCode: -1}, err
 		}
 		pid = os.Getpid()
 		exitCode = 0
@@ -385,6 +394,16 @@ func (r *WindowsRunner) serviceWait() time.Duration {
 		return r.ServiceWait
 	}
 	return defaultServiceWait
+}
+
+func (r *WindowsRunner) selfExe() string {
+	if r.SelfExe != "" {
+		return r.SelfExe
+	}
+	if self, err := os.Executable(); err == nil {
+		return self
+	}
+	return "trellisd.exe"
 }
 
 func execServiceRestartSteps(ctx context.Context, execFn ExecFunc, steps []CommandStep, env []string, cwd string, stdout, stderr io.Writer, maxWait time.Duration) (int, int, error) {
@@ -671,4 +690,8 @@ func platformCommands() Commands {
 		OpPkgInstall:     {Path: w.PkgInstallBin, Timeout: 300 * time.Second, Argv: unavailable},
 		OpExecRaw:        {},
 	}
+}
+
+func platformRunner(trust *TrustStore, nodeID string, deny []string, used *UsedGrants) Runner {
+	return &WindowsRunner{Trust: trust, NodeID: nodeID, DenyRoots: deny, Used: used}
 }
