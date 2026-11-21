@@ -69,6 +69,9 @@ export interface TurnRunParams {
   turn_id: string;
   text: string;
   model?: string;
+  skills?: string[];
+  /** T046: "cron" runs the turn unattended (no clarify, escalations parked, final text in the result). */
+  trigger?: string;
 }
 
 export interface TurnUsageSummary {
@@ -92,6 +95,8 @@ export type TurnStopReason =
 export interface TurnRunResult {
   stop_reason: TurnStopReason;
   usage: TurnUsageSummary;
+  /** Cron run mode only: the run's final assistant text. */
+  text?: string;
 }
 
 export interface TurnCancelParams {

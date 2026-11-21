@@ -21,6 +21,11 @@ export const OUTPUT_CAP_BYTES = 8 * 1024;
 /** Core limit on provenance entries (core/internal/broker/ops.go MaxProvenance). */
 export const MAX_PROVENANCE = 64;
 
+/** Added to a pending escalation in an unattended (cron) run (T046). */
+export const PARKED_NOTE =
+  "This run is unattended: the request is parked for the owner and nobody will wait for it. " +
+  "Do not wait or poll; finish what you can without it and say that the request is pending.";
+
 export const ESCALATION_OPS = ["fs.write_outside", "service.restart", "pkg.install", "exec.raw"] as const;
 export type EscalationOp = (typeof ESCALATION_OPS)[number];
 
@@ -47,6 +52,8 @@ export interface EscalateDeps {
   core: BrokerCore;
   /** Provenance for the session's current context window, built by the runtime (never by the model). */
   provenance(sessionId: string): ProvenanceEntry[];
+  /** True while the session runs unattended (cron): requests are parked, never waited on (T046). */
+  unattended?(sessionId: string): boolean;
   /** Reads a core blob by ref. Defaults to core `blob.get`. */
   readBlob?(ref: string): Promise<string | Uint8Array>;
 }
@@ -227,6 +234,8 @@ export function escalationTools(d: EscalateDeps): ToolSpec[] {
       const bad = checkOpArgs(a.op, a.args);
       if (bad) throw new ToolError("E_BAD_REQUEST", bad);
       const provenance = capProvenance(d.provenance(ctx.sessionId));
+      const parked = d.unattended?.(ctx.sessionId) === true;
+      const waitMs = parked ? 0 : ESCALATE_WAIT_MS;
       let t: Ticket;
       try {
         t = await d.core.call<Ticket>(
@@ -237,14 +246,16 @@ export function escalationTools(d: EscalateDeps): ToolSpec[] {
             justification: a.justification,
             ...(provenance.length ? { provenance } : {}),
             session_id: ctx.sessionId,
-            wait_ms: ESCALATE_WAIT_MS,
+            wait_ms: waitMs,
           },
-          ESCALATE_WAIT_MS + 10_000,
+          waitMs + 10_000,
         );
       } catch (e) {
         throw escalationError("escalate", e);
       }
-      return { text: await formatTicket(t, d), details: { ticket: t }, isError: t.state === "refused" || t.state === "denied" };
+      let text = await formatTicket(t, d);
+      if (parked && t.state === "pending") text += "\n" + PARKED_NOTE;
+      return { text, details: { ticket: t }, isError: t.state === "refused" || t.state === "denied" };
     },
   };
 
@@ -262,8 +273,8 @@ export function escalationTools(d: EscalateDeps): ToolSpec[] {
     maxResultBytes: 24_000,
     parallelSafe: true,
     replay: "safe",
-    async run(a) {
-      const waitMs = STATUS_WAIT_CAP_MS;
+    async run(a, ctx) {
+      const waitMs = d.unattended?.(ctx.sessionId) === true ? 0 : STATUS_WAIT_CAP_MS;
       let t: Ticket;
       try {
         t = await d.core.call<Ticket>("escalation.status", { escalation_id: a.id, wait_ms: waitMs }, waitMs + 10_000);

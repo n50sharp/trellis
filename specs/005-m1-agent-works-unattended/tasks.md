@@ -33,7 +33,7 @@
   approval boundary, checkpoints taken in the tool path (E05-S06 agent side, E10-S06 rest, E04-S05 wiring)
 
 ## Wave 3
-- [ ] T046 [claude] agent-runtime: fallback chain from the profile, credential-cooldown handling, budget stop
+- [x] T046 [claude] agent-runtime: fallback chain from the profile, credential-cooldown handling, budget stop
   handling, cron job run mode, per-job model (E20-S02, E20-S05 agent side, E06-S05 rest)
 - [x] T047 [agy] CLI verbs `approvals`, `audit`, `cron`, `checkpoints`, `budget` with `--json` (E17-S06 part)
 

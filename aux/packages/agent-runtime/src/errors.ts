@@ -1,5 +1,8 @@
 // Provider & core error classifier for @trellis/agent-runtime (E20-S01).
 // Spec: docs/spec/05-design.md section 5.1 (E_PROVIDER class), schema/v1/errors.json, docs/spikes/X1-pi-socket.md section 4.
+// T046 (spec 005 plan decisions 6 and 7; E20-S02, E20-S05): E_CAP_REACHED from the core budget gate is a budget stop
+// (never retried), E_RATE_LIMITED or a 401/403 carrying the core's cooldown hint is a credential rotation (the core
+// picks the next pooled credential, the runtime never sees a key), and an overloaded provider is marked for fallback.
 
 import { isContextOverflow, isRetryableAssistantError, type AssistantMessage } from "@earendil-works/pi-ai";
 import { CoreError, type ErrorCode, type ProviderErrorClass } from "@trellis/aux-sdk";
@@ -24,7 +27,70 @@ export type ClassifiedOutcome =
       hint: string;
       retryAfterMs?: number;
       fallbackModelId?: string;
+      /** HTTP status of the failed call, when known. */
+      status?: number;
+      /** rotate_credential: the core answered with a credential cooldown hint, so one immediate retry rotates. */
+      cooldown?: boolean;
+      /** retry: the provider is overloaded; the runtime moves down the chain instead of waiting. */
+      overloaded?: boolean;
+    }
+  | {
+      kind: "budget_stop";
+      code: "E_CAP_REACHED";
+      period: string;
+      budget?: Record<string, unknown>;
+      message: string;
+      hint: string;
     };
+
+/** A core error body (`{"error": {code, message, details}}`) found in a provider error message. */
+export interface CoreErrorBody {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+/** The user-facing line for a budget stop (spec 005 scenario 6). */
+export function budgetStopLine(period: string): string {
+  return `Budget reached for ${period}; ask the owner to raise the limit (trellis budget set)`;
+}
+
+/** Parses the first JSON object of a provider error message as a core error body. */
+export function parseCoreErrorBody(errorMessage: string): CoreErrorBody | undefined {
+  const idx = errorMessage.indexOf("{");
+  if (idx < 0) return undefined;
+  try {
+    const parsed = JSON.parse(errorMessage.slice(idx)) as Record<string, unknown>;
+    const e = (parsed.error && typeof parsed.error === "object" ? parsed.error : parsed) as Record<string, unknown>;
+    if (typeof e.code !== "string" || !/^E_[A-Z_]+$/.test(e.code)) return undefined;
+    const details = e.details && typeof e.details === "object" && !Array.isArray(e.details) ? (e.details as Record<string, unknown>) : undefined;
+    return { code: e.code, message: typeof e.message === "string" ? e.message : errorMessage, ...(details ? { details } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+function budgetOf(details: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  const b = details?.budget;
+  return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : undefined;
+}
+
+function periodOf(budget: Record<string, unknown> | undefined, message: string): string {
+  if (typeof budget?.period === "string" && budget.period) return budget.period;
+  const m = /\b(day|month)\b/i.exec(message);
+  return m ? m[1]!.toLowerCase() : "day";
+}
+
+/** A budget warning carried in the core's answer details (`budget_state: "warning"`), if any. */
+export function budgetWarningOf(msg: AssistantMessage): { period: string; budget?: Record<string, unknown> } | undefined {
+  const body = parseCoreErrorBody(msg.errorMessage ?? "");
+  const d = body?.details;
+  if (!d) return undefined;
+  const budget = budgetOf(d);
+  const state = d.budget_state ?? budget?.state;
+  if (state !== "warning") return undefined;
+  return { period: periodOf(budget, body!.message), ...(budget ? { budget } : {}) };
+}
 
 export interface ClassifyOptions {
   contextWindow?: number;
@@ -116,6 +182,21 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
     };
   }
 
+  // 1b. Core budget stop (E_CAP_REACHED with details.budget): never retried, never falls back.
+  const body = parseCoreErrorBody(rawMsg);
+  if (body?.code === "E_CAP_REACHED" || (!body && /\bE_CAP_REACHED\b/.test(rawMsg))) {
+    const budget = budgetOf(body?.details);
+    const period = periodOf(budget, body?.message ?? rawMsg);
+    return {
+      kind: "budget_stop",
+      code: "E_CAP_REACHED",
+      period,
+      ...(budget ? { budget } : {}),
+      message: body?.message ?? rawMsg,
+      hint: budgetStopLine(period),
+    };
+  }
+
   // 2. Context overflow -> compress
   if (isContextOverflow(msg, opts.contextWindow)) {
     return {
@@ -129,12 +210,28 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
 
   const status = opts.status ?? parseStatusFromErrorMessage(rawMsg);
 
-  // 3. Upstream 401 / 403 -> rotate_credential
+  // 3. Core credential cooldown (E_RATE_LIMITED) or upstream 401 / 403 -> rotate_credential
+  const cooldownHint =
+    body !== undefined &&
+    (body.details?.retry_after_s !== undefined || body.details?.cooldown !== undefined || body.details?.until !== undefined);
+  if (body?.code === "E_RATE_LIMITED") {
+    return {
+      kind: "provider",
+      code: "E_PROVIDER",
+      class: "rotate_credential",
+      cooldown: true,
+      status,
+      message: rawMsg,
+      hint: "credential cooling down; the core rotates to the next pooled credential",
+    };
+  }
   if (status === 401 || status === 403) {
     return {
       kind: "provider",
       code: "E_PROVIDER",
       class: "rotate_credential",
+      ...(cooldownHint ? { cooldown: true } : {}),
+      status,
       message: rawMsg,
       hint: `key rejected: run trellisd ctl secret rotate ${opts.secretName}`,
     };
@@ -147,6 +244,7 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
       kind: "provider",
       code: "E_PROVIDER",
       class: "fallback",
+      status,
       fallbackModelId: nextFallback,
       message: rawMsg,
       hint: nextFallback
@@ -162,6 +260,8 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
       kind: "provider",
       code: "E_PROVIDER",
       class: "retry",
+      status,
+      ...(status === 529 || /overloaded/i.test(rawMsg) ? { overloaded: true } : {}),
       retryAfterMs: parseRetryAfterMs(opts.headers),
       message: rawMsg,
       hint: "Transient provider error; retrying with backoff.",
