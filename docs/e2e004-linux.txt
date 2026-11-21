@@ -1,0 +1,24 @@
+=== SETUP spec-004 e2e (linux/x64) ===
+(node:654) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+--- SETUP OK (root=/tmp/trellis-test-e4-3zKkA1, agentA=e4a0933, agentB=e4b9565)
+=== RUN   S1_RememberAndRecall
+--- PASS: S1_RememberAndRecall (6.48s)
+=== RUN   S2_ValidityAndProvenance
+--- PASS: S2_ValidityAndProvenance (2.66s)
+=== RUN   S3_RebuildFromLedger
+--- PASS: S3_RebuildFromLedger (0.73s)
+=== RUN   S4_Skills
+--- PASS: S4_Skills (2.10s)
+=== RUN   S5_Notes
+--- PASS: S5_Notes (1.30s)
+=== RUN   S6_ContextAndCompaction
+--- PASS: S6_ContextAndCompaction (18.16s)
+=== RUN   S7_HistorySearchAndGrep
+--- PASS: S7_HistorySearchAndGrep (0.00s)
+=== RUN   S8_Handover
+--- PASS: S8_Handover (6.50s)
+=== RUN   S9_SecretsStayOut
+--- PASS: S9_SecretsStayOut (0.23s)
+CLEANUP OK: no test users, hosts entries, sockets, pipes, or ProgramData test dirs left
+E2E004 PASS (9/9 scenarios)

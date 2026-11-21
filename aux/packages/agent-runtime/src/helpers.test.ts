@@ -1,7 +1,9 @@
 // Unit tests for card T034 helpers: profile defaults (step 1), redaction (step 3), retrieval gate (step 4),
 // untrusted fencing (step 6).
 import assert from "node:assert/strict";
+import net from "node:net";
 import { describe, test } from "node:test";
+import { JsonRpcPeer } from "./bus.ts";
 import { effectiveToolsets, resolveProfile } from "./profile.ts";
 import { REDACTED, redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
@@ -75,5 +77,60 @@ describe("untrusted fencing (step 6)", () => {
     assert.ok(wrapped[0]!.text!.startsWith('<untrusted source="recall">'));
     assert.equal(fenceToolContent("recall", wrapped)[0]!.text, wrapped[0]!.text, "idempotent");
     assert.deepEqual(fenceToolContent("read_file", [{ type: "text", text: "a" }]), [{ type: "text", text: "a" }]);
+  });
+});
+
+describe("bus JsonRpcPeer request buffering", () => {
+  test("queues incoming requests received before onRequest() is registered (e.g. same chunk as bus.hello response)", async () => {
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address() as net.AddressInfo;
+
+    const serverConnPromise = new Promise<net.Socket>((resolve) => server.once("connection", resolve));
+    const clientSock = net.createConnection({ port: addr.port, host: "127.0.0.1" });
+    await new Promise<void>((resolve) => clientSock.once("connect", resolve));
+    const serverSock = await serverConnPromise;
+
+    try {
+      const peer = new JsonRpcPeer(clientSock);
+      const serverReplyPromise = new Promise<string>((resolve) => {
+        let buf = "";
+        serverSock.on("data", (chunk: Buffer) => {
+          buf += chunk.toString("utf8");
+          const lines = buf.split("\n").filter(Boolean);
+          if (lines.length === 1) {
+            const helloReq = JSON.parse(lines[0]!) as { id: string };
+            // Send bus.hello result AND an immediate turn.run request in the same chunk!
+            serverSock.write(
+              JSON.stringify({ jsonrpc: "2.0", id: helloReq.id, result: { ok: true } }) +
+                "\n" +
+                JSON.stringify({ jsonrpc: "2.0", id: "srv-1", method: "turn.run", params: { text: "hi" } }) +
+                "\n",
+            );
+          } else if (lines.length >= 2) {
+            resolve(lines[1]!);
+          }
+        });
+      });
+
+      const helloRes = await peer.request<{ ok: boolean }>("bus.hello", {});
+      assert.equal(helloRes.ok, true);
+
+      peer.onRequest((method, params) => {
+        assert.equal(method, "turn.run");
+        assert.equal(params.text, "hi");
+        return { stop_reason: "end" };
+      });
+
+      const replyLine = await serverReplyPromise;
+      const reply = JSON.parse(replyLine) as { id: string; result?: { stop_reason: string }; error?: unknown };
+      assert.equal(reply.id, "srv-1");
+      assert.equal(reply.error, undefined);
+      assert.equal(reply.result?.stop_reason, "end");
+      peer.close();
+    } finally {
+      serverSock.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

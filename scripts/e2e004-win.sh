@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Stage the spec-004 acceptance bundle onto Ryzen (Windows 11), install aux offline, run
+# scripts/e2e004.ps1 AS LocalSystem via schtasks, pull back docs/e2e004-windows.txt, and clean up.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WIN_HOST="${TRELLIS_WIN_HOST:-ryzen}"
+BIN_DIR="${ROOT}/bin/windows-amd64"
+
+if [[ ! -f "${BIN_DIR}/trellisd.exe" || ! -f "${BIN_DIR}/trellis-boot.exe" ]]; then
+  (cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
+fi
+
+K="$(mktemp -d)"
+trap 'rm -rf "$K"' EXIT
+
+tar -C "${ROOT}" -czf "${K}/e2e004-win.tar.gz" \
+  --exclude='*/node_modules' \
+  --exclude='aux/spikes' \
+  bin/windows-amd64 policy scripts aux schema
+
+# Minimal Node tar.gz extractor (avoids Windows Expand-Archive / bsdtar renaming top-level "aux" to "_aux").
+cat > "${K}/untar.mjs" <<'J'
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+
+const [, , tgzPath, outDir] = process.argv;
+const buf = zlib.gunzipSync(fs.readFileSync(tgzPath));
+let off = 0;
+let longName = null;
+while (off + 512 <= buf.length) {
+  const hdr = buf.subarray(off, off + 512);
+  off += 512;
+  if (hdr.every((b) => b === 0)) break;
+  const rawName = hdr.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+  const prefix = hdr.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
+  const sizeStr = hdr.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim();
+  const size = sizeStr ? parseInt(sizeStr, 8) : 0;
+  const type = String.fromCharCode(hdr[156]);
+  const data = buf.subarray(off, off + size);
+  off += Math.ceil(size / 512) * 512;
+  if (type === "L") {
+    longName = data.toString("utf8").replace(/\0+$/, "");
+    continue;
+  }
+  const name = longName ?? (prefix ? `${prefix}/${rawName}` : rawName);
+  longName = null;
+  if (!name || type === "x" || type === "g") continue;
+  const rel = name.replace(/^\.\//, "");
+  if (!rel || rel.includes("..")) continue;
+  const target = path.join(outDir, ...rel.split("/"));
+  if (type === "5" || rel.endsWith("/")) {
+    fs.mkdirSync(target, { recursive: true });
+  } else if (type === "0" || type === "\0") {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, data);
+  }
+}
+J
+
+cat > "${K}/run.cmd" <<'C'
+@echo off
+set PATH=D:\Program Files\nodejs;%PATH%
+cd /d C:\ProgramData\trellis-e2e004-run
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\trellis-e2e004-run\scripts\e2e004.ps1 > C:\ProgramData\trellis-e2e004-run\run.txt 2>&1
+echo E2E004_WIN_EXIT %ERRORLEVEL% >> C:\ProgramData\trellis-e2e004-run\run.txt
+echo done > C:\ProgramData\trellis-e2e004-run\exit.txt
+C
+
+cat > "${K}/go.ps1" <<'S'
+$ErrorActionPreference = 'Stop'
+$d = 'C:\ProgramData\trellis-e2e004-run'
+$cp = 'C:\Users\ngomc\AppData\Local\hermes\node\corepack.cmd'
+if (Test-Path $d) { Remove-Item -Recurse -Force $d }
+New-Item -ItemType Directory -Force -Path $d | Out-Null
+try {
+  $nodeExe = 'D:\Program Files\nodejs\node.exe'
+  & $nodeExe "$env:USERPROFILE\e2e004-untar.mjs" "$env:USERPROFILE\e2e004-win.tar.gz" $d
+  if ($LASTEXITCODE -ne 0) { throw "untar failed ($LASTEXITCODE)" }
+  Copy-Item -Force "$env:USERPROFILE\e2e004-run.cmd" "$d\run.cmd"
+
+  $env:PATH = "D:\Program Files\nodejs;" + $env:PATH
+  $auxDir = Join-Path $d 'aux'
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  & cmd /c "cd /d `"$auxDir`" && `"$cp`" pnpm install --frozen-lockfile --offline > `"$d\install.log`" 2>&1"
+  $irc = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  if ($irc -ne 0) {
+    Get-Content "$d\install.log" -ErrorAction SilentlyContinue | Out-Host
+    throw "pnpm offline install failed ($irc)"
+  }
+
+  & icacls $d /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+
+  & schtasks /create /f /tn trellis-e2e004-sys /ru SYSTEM /sc once /st 23:59 /tr "$d\run.cmd" | Out-Null
+  & schtasks /run /tn trellis-e2e004-sys | Out-Null
+
+  $done = $false
+  for ($i = 0; $i -lt 600; $i++) {
+    if (Test-Path "$d\exit.txt") { $done = $true; break }
+    Start-Sleep 1
+  }
+  if (-not $done) { throw "timed out waiting for trellis-e2e004-sys LocalSystem task" }
+
+  Get-Content "$d\run.txt"
+} finally {
+  $ErrorActionPreference = 'Continue'
+  & schtasks /delete /f /tn trellis-e2e004-sys 2>$null | Out-Null
+  Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+  Remove-Item "$env:USERPROFILE\e2e004-win.tar.gz" -ErrorAction SilentlyContinue
+  Remove-Item "$env:USERPROFILE\e2e004-untar.mjs" -ErrorAction SilentlyContinue
+  Remove-Item "$env:USERPROFILE\e2e004-run.cmd" -ErrorAction SilentlyContinue
+}
+S
+
+scp -q "${K}/e2e004-win.tar.gz" "${WIN_HOST}:e2e004-win.tar.gz"
+scp -q "${K}/untar.mjs" "${WIN_HOST}:e2e004-untar.mjs"
+scp -q "${K}/run.cmd" "${WIN_HOST}:e2e004-run.cmd"
+scp -q "${K}/go.ps1" "${WIN_HOST}:e2e004-go.ps1"
+
+mkdir -p "${ROOT}/docs"
+OUT="${ROOT}/docs/e2e004-windows.txt"
+set +e
+timeout 900 ssh "${WIN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\ngomc\\e2e004-go.ps1" 2>&1 \
+  | grep -v -E "post-quantum|store now|server may need|^\*\*" \
+  | tr -d '\r' \
+  | tee "${OUT}"
+rc=${PIPESTATUS[0]}
+set -e
+ssh "${WIN_HOST}" "del %USERPROFILE%\\e2e004-go.ps1" 2>/dev/null || true
+if grep -q "E2E004_WIN_EXIT 0" "${OUT}"; then
+  exit 0
+fi
+exit "${rc:-1}"

@@ -28,6 +28,7 @@ export class JsonRpcPeer {
   private rxBuf: Buffer;
   private nextId = 1;
   private readonly pending = new Map<string, PendingRequest>();
+  private readonly pendingIncoming: Array<{ id: string | number; method: string; params: Record<string, unknown> }> = [];
   private requestHandler?: RequestHandler;
   private notificationHandler?: NotificationHandler;
   private isClosed = false;
@@ -47,6 +48,7 @@ export class JsonRpcPeer {
       this.isClosed = true;
       const entries = Array.from(this.pending.values());
       this.pending.clear();
+      this.pendingIncoming.length = 0;
       const err = new Error(reason);
       for (const p of entries) p.reject(err);
       resolveClosed();
@@ -67,6 +69,12 @@ export class JsonRpcPeer {
 
   onRequest(handler: RequestHandler): void {
     this.requestHandler = handler;
+    if (this.pendingIncoming.length > 0) {
+      const queued = this.pendingIncoming.splice(0);
+      for (const req of queued) {
+        void this.handleIncomingRequest(req.id, req.method, req.params);
+      }
+    }
     if (this.rxBuf.length > 0) this.drainLines();
   }
 
@@ -150,11 +158,9 @@ export class JsonRpcPeer {
 
   private async handleIncomingRequest(id: string | number, method: string, params: Record<string, unknown>): Promise<void> {
     if (!this.requestHandler) {
-      this.writeResponse(id, undefined, {
-        code: -32601,
-        message: `method not found: ${method}`,
-        data: { code: "E_NOT_FOUND", message: `method not found: ${method}`, retryable: false },
-      });
+      // Requests such as turn.run can arrive immediately after bus.hello resolves,
+      // before AgentRuntime finishes constructing and registers onRequest().
+      this.pendingIncoming.push({ id, method, params });
       return;
     }
     try {

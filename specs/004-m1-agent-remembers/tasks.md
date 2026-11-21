@@ -31,7 +31,7 @@
 
 ## Wave 3
 - [x] T036 Needle test in `scripts/ci.sh`: 20 facts, 300k tokens, three compactions, at least 18 found (E08-S06)
-- [ ] T037 End-to-end acceptance: the nine spec-004 scenarios on Linux and Windows
+- [x] T037 End-to-end acceptance: the nine spec-004 scenarios on Linux and Windows
 
 ## Carried from sprint 3
 - `@trellis/aux-sdk` CoreClient tests listen on a Unix socket: 8 fail on Windows with `listen EACCES`. Use a named

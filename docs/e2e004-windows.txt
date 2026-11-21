@@ -1,0 +1,24 @@
+=== SETUP spec-004 e2e (win32/x64) ===
+--- SETUP OK (root=C:\ProgramData\trellis-test-e4-KCq801, agentA=e4aba5e, agentB=e4ba167)
+=== RUN   S1_RememberAndRecall
+--- PASS: S1_RememberAndRecall (10.15s)
+=== RUN   S2_ValidityAndProvenance
+--- PASS: S2_ValidityAndProvenance (2.24s)
+=== RUN   S3_RebuildFromLedger
+--- PASS: S3_RebuildFromLedger (0.75s)
+=== RUN   S4_Skills
+--- PASS: S4_Skills (1.44s)
+=== RUN   S5_Notes
+--- PASS: S5_Notes (0.92s)
+=== RUN   S6_ContextAndCompaction
+--- PASS: S6_ContextAndCompaction (12.97s)
+=== RUN   S7_HistorySearchAndGrep
+--- PASS: S7_HistorySearchAndGrep (0.00s)
+=== RUN   S8_Handover
+--- PASS: S8_Handover (5.70s)
+=== RUN   S9_SecretsStayOut
+--- PASS: S9_SecretsStayOut (3.41s)
+CLEANUP OK: no test users, hosts entries, sockets, pipes, or ProgramData test dirs left
+E2E004 PASS (9/9 scenarios)
+e2e004 exit 0 (output in C:\ProgramData\trellis-e2e004-run\docs\e2e004-windows.txt)
+E2E004_WIN_EXIT 0 
