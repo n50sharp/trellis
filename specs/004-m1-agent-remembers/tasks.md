@@ -15,7 +15,7 @@
 - [x] T031 `@trellis/context`: context compiler (stable prefix, capsule stack, tail, retrieval slot), deterministic
   prune, summary capsule with fallback, coverage check, frame text, handover capsules, secret redaction of compaction
   input (E08-S02, S03, S05, E19-S04 rest)
-- [ ] T032 `@trellis/skills`: SKILL.md loader, skill index for the prompt, `skill_view`, `skill_manage` (create,
+- [x] T032 `@trellis/skills`: SKILL.md loader, skill index for the prompt, `skill_view`, `skill_manage` (create,
   patch, write_file, archive, pinned), `/skill-name`, curated notes with budgets and frozen snapshot, injection and
   exfiltration scanner with its test set (E02-S01, S02, S03, E10-S06 part)
 
