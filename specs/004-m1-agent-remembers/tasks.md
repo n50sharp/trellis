@@ -12,7 +12,7 @@
 - [ ] T030 `@trellis/memory`: `node.db` schema, ledger projection with cursor and rebuild, hybrid recall (RRF +
   recency, importance, scope), `Embedder` and `VectorIndex` with generations, `MemoryProvider` registry, validity and
   sensitivity rules (E03-S01, S02, S03, E02-S09)
-- [ ] T031 `@trellis/context`: context compiler (stable prefix, capsule stack, tail, retrieval slot), deterministic
+- [x] T031 `@trellis/context`: context compiler (stable prefix, capsule stack, tail, retrieval slot), deterministic
   prune, summary capsule with fallback, coverage check, frame text, handover capsules, secret redaction of compaction
   input (E08-S02, S03, S05, E19-S04 rest)
 - [ ] T032 `@trellis/skills`: SKILL.md loader, skill index for the prompt, `skill_view`, `skill_manage` (create,
