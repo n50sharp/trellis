@@ -248,6 +248,11 @@ func TestE2EChild(t *testing.T) {
 		fmt.Printf("TRELLIS_E2E_CHILD_JSON={\"ok\":true}\n")
 
 	default:
+		// Child modes of the spec-003 suite (e2e003_test.go).
+		if fn, ok := extraChildModes[mode]; ok {
+			fn(t)
+			return
+		}
 		t.Fatalf("unknown TRELLIS_E2E_CHILD_MODE %q", mode)
 	}
 }
@@ -1590,6 +1595,8 @@ func stageAuxNodeFiles(t *testing.T, repoRoot, dstDir, version, overrideMainTS s
 // to strip TypeScript types for files under node_modules, and a signed bundle may
 // not contain the workspace symlink that avoids this in development. Uses Node's
 // own module.stripTypeScriptTypes, rewrites "./x.ts" specifiers and the exports map.
+// Used for any @trellis workspace package staged under node_modules (spec 003: aux-sdk, tools): it walks
+// src/ recursively, drops tests and declarations and rewrites every "./src/....ts" in package.json.
 func stripSDKTypes(t *testing.T, sdkDir string) {
 	t.Helper()
 	nodeExe, err := exec.LookPath("node")
@@ -1600,16 +1607,20 @@ func stripSDKTypes(t *testing.T, sdkDir string) {
 const fs = require("node:fs"), path = require("node:path"), { stripTypeScriptTypes } = require("node:module");
 const dir = process.argv[1];
 const re = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
-for (const f of fs.readdirSync(path.join(dir, "src"))) {
-  if (!f.endsWith(".ts") || f.endsWith(".test.ts")) continue;
-  const p = path.join(dir, "src", f);
-  const js = stripTypeScriptTypes(fs.readFileSync(p, "utf8"), { mode: "strip" }).replace(re, "$1$2.js$3");
-  fs.writeFileSync(p.slice(0, -3) + ".js", js);
-  fs.rmSync(p);
-}
-for (const f of fs.readdirSync(path.join(dir, "src"))) if (f.endsWith(".test.ts")) fs.rmSync(path.join(dir, "src", f));
+const walk = (d) => {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) { walk(p); continue; }
+    if (!e.name.endsWith(".ts")) continue;
+    if (e.name.endsWith(".test.ts") || e.name.endsWith(".d.ts")) { fs.rmSync(p); continue; }
+    const js = stripTypeScriptTypes(fs.readFileSync(p, "utf8"), { mode: "strip" }).replace(re, "$1$2.js$3");
+    fs.writeFileSync(p.slice(0, -3) + ".js", js);
+    fs.rmSync(p);
+  }
+};
+walk(path.join(dir, "src"));
 const pj = path.join(dir, "package.json");
-fs.writeFileSync(pj, fs.readFileSync(pj, "utf8").replace(/\.\/src\/index\.ts/g, "./src/index.js"));
+fs.writeFileSync(pj, fs.readFileSync(pj, "utf8").replace(/(\.\/src\/[^"']*?)\.ts(["'])/g, "$1.js$2"));
 `
 	cmd := exec.Command(nodeExe, "-e", script, sdkDir)
 	if out, err := cmd.CombinedOutput(); err != nil {
