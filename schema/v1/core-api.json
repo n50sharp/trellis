@@ -120,6 +120,7 @@
       },
       "result": {
         "data": "string",
+        "encoding": "string",
         "size": "int"
       }
     },
@@ -792,6 +793,7 @@
     },
     "BlobGetResult": {
       "data": "string",
+      "encoding": "string",
       "size": "int"
     },
     "BudgetStatusParams": {

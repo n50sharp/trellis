@@ -398,10 +398,7 @@ export class CronService {
     try {
       const res = await (this.#core as unknown as CoreInvoker).invoke<unknown>(
         "blob.get",
-        {
-          blob_ref: norm,
-          sha256: norm,
-        },
+        { ref: norm },
         {},
       );
       if (typeof res === "string") return res;

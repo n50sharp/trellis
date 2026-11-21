@@ -208,13 +208,21 @@ export async function startFakeCore(dir: string, opts: FakeCoreOptions = {}): Pr
               replyErr("E_NOT_FOUND", 'method "blob.get" is not implemented in this slice');
               break;
             }
-            const ref = String(p.blob_ref ?? p.sha256 ?? "");
-            if (!core.blobs.has(ref)) {
+            // Contract is core.v1 blob.get {ref} -> {size, data(base64), encoding:"base64"}
+            // (core/internal/api/blob.go); do not accept alias param names here, a double that
+            // accepts anything hides a caller sending the wrong field.
+            const ref = String(p.ref ?? "");
+            const body = core.blobs.get(ref);
+            if (body === undefined) {
               replyErr("E_NOT_FOUND", `blob ${ref} not found`);
               break;
             }
             core.blobGets++;
-            reply({ blob_ref: ref, data: core.blobs.get(ref), encoding: "utf8" });
+            reply({
+              size: Buffer.byteLength(body),
+              data: Buffer.from(body).toString("base64"),
+              encoding: "base64",
+            });
             break;
           }
           case "bus.attach": {

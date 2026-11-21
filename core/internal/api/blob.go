@@ -27,8 +27,9 @@ type BlobGetParams struct {
 
 // BlobGetResult is the result of blob.get (docs/spec/05-design.md section 2.2).
 type BlobGetResult struct {
-	Size int    `json:"size"`
-	Data string `json:"data"`
+	Size     int    `json:"size"`
+	Data     string `json:"data"`
+	Encoding string `json:"encoding"` // always "base64": JSON-RPC carries bytes as base64 text
 }
 
 func parseBlobRef(raw string) (blob.Hash, error) {
@@ -89,7 +90,8 @@ func (s *Server) handleBlobGet(_ context.Context, _ string, rawParams json.RawMe
 	}
 
 	return BlobGetResult{
-		Size: len(data),
-		Data: base64.StdEncoding.EncodeToString(data),
+		Size:     len(data),
+		Data:     base64.StdEncoding.EncodeToString(data),
+		Encoding: "base64",
 	}, 0, nil
 }
