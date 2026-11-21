@@ -1,0 +1,17 @@
+Trellis Aux — Third-Party Notices for Local Embedding Runtime & Model
+
+1. onnxruntime-node (1.31.1) and onnxruntime-common (1.31.1)
+   Copyright (c) Microsoft Corporation
+   License: MIT (see LICENSE in this directory)
+   Source: https://github.com/microsoft/onnxruntime
+   Note: Repackaged from npm onnxruntime-node@1.31.1 to include CPU-only
+   native binaries for linux-x64 and win32-x64 (darwin, arm64, DirectML GPU
+   DLLs, and network-downloading postinstall script removed).
+
+2. all-MiniLM-L6-v2 (Xenova ONNX int8 conversion)
+   Upstream model: sentence-transformers/all-MiniLM-L6-v2
+   ONNX conversion: Xenova/all-MiniLM-L6-v2 (onnx/model_quantized.onnx)
+   License: Apache License, Version 2.0
+   (see ../../packages/memory/LICENSE-APACHE-2.0)
+   Source: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+   ONNX weights: https://huggingface.co/Xenova/all-MiniLM-L6-v2

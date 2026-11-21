@@ -21,7 +21,49 @@ export {
   SqliteVectorIndex,
   vecTable,
 } from "./embed.ts";
-export type { Embedder } from "./embed.ts";
+export type {
+  Embedder,
+  EmbedGuardNotice,
+  EmbedGuardNoticeFn,
+  EmbedLogFn,
+  EmbedLogLevel,
+  ReembedProgress,
+} from "./embed.ts";
+
+export { BertWordPieceTokenizer, DEFAULT_MAX_TOKENS } from "./tokenizer.ts";
+export type { EncodedText, TokenizerConfigJson, TokenizerJson } from "./tokenizer.ts";
+
+export {
+  DEFAULT_LINUX_AUX_STATE,
+  fetchModelFiles,
+  findExistingModelDir,
+  MINILM_SPEC,
+  ModelFilesError,
+  resolveModelDir,
+  resolvePlatformStateDir,
+  sha256FileSync,
+  verifyModelFiles,
+} from "./model-files.ts";
+export type {
+  FetchModelOptions,
+  ModelErrorCode,
+  ModelFileSpec,
+  ModelSpec,
+  ResolveModelDirOptions,
+  VerifiedModelPaths,
+} from "./model-files.ts";
+
+export { DEFAULT_MINILM_BATCH, loadOnnxRuntime, MiniLmEmbedder } from "./minilm.ts";
+export type { MiniLmLoadOptions } from "./minilm.ts";
+
+export { configureEmbedder, parseMemoryEmbedderConfig } from "./config.ts";
+export type {
+  ConfigureEmbedderOptions,
+  ConfigureEmbedderResult,
+  EmbedderMode,
+  MemoryEmbedderConfig,
+  ResolvedMemoryEmbedderConfig,
+} from "./config.ts";
 
 export { applyEvent, applyEvents, defaultOriginOf, eventText, Projector } from "./projection.ts";
 export type { ChunkSource, Origin, OriginFn, ProjectorOptions, ReadFn, SyncResult } from "./projection.ts";

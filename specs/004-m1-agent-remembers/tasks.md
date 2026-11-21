@@ -26,7 +26,7 @@
 - [x] T034 agent-runtime: compiler in the loop, automatic retrieval (5 items, 3k tokens, trivial skip, fenced),
   `recall`, `remember`, `history_*`, skill and notes tools, lane model calls with `usage.lane`, error class
   `compress`, untrusted tagging of tool output and web pages (E03-S04, E08-S02..S05, E06-S07, E20-S01 rest, E10-S06)
-- [ ] T035 Real embedder per the M1 result (after the owner's licence check): vendored runtime, model file handling,
+- [x] T035 Real embedder per the M1 result (after the owner's licence check): vendored runtime, model file handling,
   background re-embed (E03-S02)
 
 ## Wave 3

@@ -15,10 +15,16 @@ overrides:
   sqlite-vec-windows-x64: file:vendor/sqlite-vec/sqlite-vec-windows-x64-0.1.9.tgz
   sqlite-vec-darwin-x64: '-'
   sqlite-vec-darwin-arm64: '-'
+  onnxruntime-node: file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz
+  onnxruntime-common: file:vendor/onnxruntime-node/onnxruntime-common-1.31.1.tgz
 
 importers:
 
-  .: {}
+  .:
+    dependencies:
+      onnxruntime-node:
+        specifier: file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz
+        version: file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz
 
   packages/agent-runtime:
     dependencies:
@@ -409,6 +415,16 @@ packages:
   node-fetch@3.3.2:
     resolution: {integrity: sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+
+  onnxruntime-common@file:vendor/onnxruntime-node/onnxruntime-common-1.31.1.tgz:
+    resolution: {integrity: sha512-F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==, tarball: file:vendor/onnxruntime-node/onnxruntime-common-1.31.1.tgz}
+    version: 1.31.1
+
+  onnxruntime-node@file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz:
+    resolution: {integrity: sha512-lJVLY8lUoIhw9LcJrAey8wY12ohhlpq4+ZmkqY6+tX9o1/GHB58iCUr+NeG9W2sUTUT8r5al4yJSBP6BjsStTw==, tarball: file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz}
+    version: 1.31.1
+    cpu: [x64]
+    os: [win32, linux]
 
   openai@7.19.0:
     resolution: {integrity: sha512-MX2s3u2L5racTO0CC/SWpCOasJQBCJrqLKXK+l82cAhdeF8mPMBEe/gxMm0ZFa2xpKpOFLRjxv5afYEZbBXmbQ==}
@@ -946,6 +962,12 @@ snapshots:
       data-uri-to-buffer: 4.0.1
       fetch-blob: 3.2.0
       formdata-polyfill: 4.0.10
+
+  onnxruntime-common@file:vendor/onnxruntime-node/onnxruntime-common-1.31.1.tgz: {}
+
+  onnxruntime-node@file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz:
+    dependencies:
+      onnxruntime-common: file:vendor/onnxruntime-node/onnxruntime-common-1.31.1.tgz
 
   openai@7.19.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(ws@8.23.0):
     optionalDependencies:

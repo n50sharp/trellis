@@ -1,4 +1,7 @@
 {
   "name": "trellis-aux",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "onnxruntime-node": "file:vendor/onnxruntime-node/onnxruntime-node-1.31.1.tgz"
+  }
 }

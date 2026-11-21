@@ -1,0 +1,14 @@
+Trellis Memory (@trellis/memory) — Third-Party Notices
+
+This package supports local offline embedding inference using:
+
+1. sentence-transformers/all-MiniLM-L6-v2 (Xenova/all-MiniLM-L6-v2 ONNX int8)
+   Model ID: all-MiniLM-L6-v2@onnx-int8 (384 dimensions, int8 quantized ONNX)
+   License: Apache License, Version 2.0 (see LICENSE-APACHE-2.0)
+   Upstream: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+   ONNX conversion: https://huggingface.co/Xenova/all-MiniLM-L6-v2
+
+2. onnxruntime-node (1.31.1) & onnxruntime-common (1.31.1)
+   Copyright (c) Microsoft Corporation
+   License: MIT (see ../../vendor/onnxruntime-node/LICENSE)
+   Source: https://github.com/microsoft/onnxruntime

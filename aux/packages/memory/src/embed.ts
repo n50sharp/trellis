@@ -15,13 +15,35 @@ import type { NodeDb } from "./db.ts";
 import { wordTokens } from "./text.ts";
 
 export interface Embedder {
-  /** Model id, pinned (for example "embeddinggemma-300m@q8"). */
+  /** Model id, pinned (for example "all-MiniLM-L6-v2@onnx-int8"). */
   id: string;
   dim: number;
   quantizer: "int8";
   /** Licence of the model, recorded on the generation (E03-S02). */
   licence?: string;
   embed(texts: string[]): Promise<Float32Array[]>;
+  dispose?(): Promise<void>;
+}
+
+export type EmbedLogLevel = "info" | "warn" | "error";
+export type EmbedLogFn = (level: EmbedLogLevel, msg: string, fields?: Record<string, unknown>) => void;
+
+export interface EmbedGuardNotice {
+  kind: "loop" | "cap" | "budget" | "denial_breaker";
+  detail: string;
+}
+
+export type EmbedGuardNoticeFn = (notice: EmbedGuardNotice) => void | Promise<void>;
+
+export interface ReembedProgress {
+  generation: number;
+  model_id: string;
+  dim: number;
+  quantizer: string;
+  embedded: number;
+  total: number;
+  last_rid: number;
+  state: "building" | "complete";
 }
 
 /** Quantise an L2-normalised float vector to int8 (x * 127, rounded, clamped). */
@@ -191,12 +213,23 @@ export class EmbeddingManager {
   /** Bumped by reset(): a batch embedding across a rebuild throws its result away. */
   #epoch = 0;
   #stopped = false;
+  #log: EmbedLogFn = () => {};
+  #onGuardNotice: EmbedGuardNoticeFn = () => {};
+  #guardEmitted = new Set<number>();
   batchSize = REEMBED_BATCH;
   /** Last background re-embed failure (the loop stops; the generation stays building and resumable). */
   lastError: { generation: number; message: string } | null = null;
 
-  constructor(node: NodeDb) {
+  constructor(node: NodeDb, hooks?: { log?: EmbedLogFn; onGuardNotice?: EmbedGuardNoticeFn }) {
     this.#node = node;
+    if (hooks?.log) this.#log = hooks.log;
+    if (hooks?.onGuardNotice) this.#onGuardNotice = hooks.onGuardNotice;
+  }
+
+  /** Configure structured progress logging and guard_notice callback for background re-embed. */
+  setHooks(hooks: { log?: EmbedLogFn; onGuardNotice?: EmbedGuardNoticeFn }): void {
+    if (hooks.log) this.#log = hooks.log;
+    if (hooks.onGuardNotice) this.#onGuardNotice = hooks.onGuardNotice;
   }
 
   get enabled(): boolean {
@@ -289,8 +322,51 @@ export class EmbeddingManager {
       this.#createTable(row);
     }
     this.#embedders.set(row.generation, e);
-    if (row.state === "building") this.#startLoop(row.generation);
+    this.#guardEmitted.delete(row.generation);
+    if (row.state === "building") {
+      const total = this.#chunkCount();
+      this.#log("info", "re-embed generation started", {
+        generation: row.generation,
+        model_id: row.model_id,
+        dim: row.dim,
+        quantizer: row.quantizer,
+        licence: row.licence,
+        last_rid: row.last_rid,
+        total_chunks: total,
+      });
+      this.#startLoop(row.generation);
+    }
     return toInfo(row);
+  }
+
+  /** Attach an embedder to an already-complete matching generation (e.g. across restart during migration). */
+  attachCompleteEmbedder(e: Embedder): GenerationInfo | null {
+    if (!this.enabled) return null;
+    const row = this.#rows()
+      .reverse()
+      .find((r) => r.state === "complete" && r.model_id === e.id && r.dim === e.dim && r.quantizer === e.quantizer);
+    if (row === undefined) return null;
+    this.#createTable(row);
+    this.#embedders.set(row.generation, e);
+    return toInfo(row);
+  }
+
+  #chunkCount(): number {
+    try {
+      return Number((this.#node.stmt("SELECT COUNT(*) AS n FROM chunks").get() as { n: number | bigint }).n);
+    } catch {
+      return 0;
+    }
+  }
+
+  async #emitGuard(generation: number, detail: string): Promise<void> {
+    if (this.#guardEmitted.has(generation)) return;
+    this.#guardEmitted.add(generation);
+    try {
+      await this.#onGuardNotice({ kind: "denial_breaker", detail });
+    } catch {
+      // Never let a guard_notice sink crash the embed manager.
+    }
   }
 
   /** Newest complete generation whose embedder is registered in this process, or null (keyword-only). */
@@ -365,11 +441,21 @@ export class EmbeddingManager {
     if (newest === undefined) return;
     for (const r of rows) {
       if (r.generation >= newest.generation) continue;
+      const oldEmb = this.#embedders.get(r.generation);
       this.#node.db.exec(`DROP TABLE IF EXISTS ${vecTable(r.generation)}`);
       this.#node.stmt("DELETE FROM embedding_generations WHERE generation = ?").run(r.generation);
       this.#embedders.delete(r.generation);
+      this.#guardEmitted.delete(r.generation);
+      if (oldEmb && !this.#hasEmbedderInstance(oldEmb)) {
+        void oldEmb.dispose?.().catch(() => undefined);
+      }
     }
     this.#node.resetStatements();
+  }
+
+  #hasEmbedderInstance(emb: Embedder): boolean {
+    for (const v of this.#embedders.values()) if (v === emb) return true;
+    return false;
   }
 
   #startLoop(generation: number): void {
@@ -378,12 +464,46 @@ export class EmbeddingManager {
       try {
         while (!this.#stopped && !this.#node.closed) {
           const n = await this.#batch(generation, true);
+          const cur = this.#row(generation);
+          if (cur !== undefined) {
+            if (n > 0) {
+              this.#log("info", "re-embed progress", {
+                generation,
+                model_id: cur.model_id,
+                dim: cur.dim,
+                quantizer: cur.quantizer,
+                embedded: this.countVectors(generation),
+                total_chunks: this.#chunkCount(),
+                last_rid: cur.last_rid,
+              });
+            } else if (cur.state === "complete") {
+              this.#log("info", "re-embed complete", {
+                generation,
+                model_id: cur.model_id,
+                dim: cur.dim,
+                quantizer: cur.quantizer,
+                embedded: this.countVectors(generation),
+                total_chunks: this.#chunkCount(),
+              });
+            }
+          }
           if (n === 0) break;
           await new Promise<void>((res) => setImmediate(res));
         }
       } catch (err) {
         // The generation stays building with its cursor; setEmbedder() again (or a restart) resumes it.
-        this.lastError = { generation, message: (err as Error)?.message ?? String(err) };
+        const message = (err as Error)?.message ?? String(err);
+        this.lastError = { generation, message };
+        const row = this.#row(generation);
+        this.#log("error", "re-embed failed", {
+          generation,
+          model_id: row?.model_id ?? "unknown",
+          error: message,
+        });
+        await this.#emitGuard(
+          generation,
+          `background re-embed failed for generation ${generation} (${row?.model_id ?? "unknown"}): ${message}`,
+        );
       } finally {
         this.#loops.delete(generation);
       }
@@ -402,7 +522,17 @@ export class EmbeddingManager {
         }
       } catch (err) {
         // Never fail the caller (the item is already committed and keyword-searchable); retried next time.
-        this.lastError = { generation: r.generation, message: (err as Error)?.message ?? String(err) };
+        const message = (err as Error)?.message ?? String(err);
+        this.lastError = { generation: r.generation, message };
+        this.#log("warn", "embedding catch-up failed", {
+          generation: r.generation,
+          model_id: r.model_id,
+          error: message,
+        });
+        await this.#emitGuard(
+          r.generation,
+          `embedding catch-up failed for generation ${r.generation} (${r.model_id}): ${message}`,
+        );
       }
     }
   }
@@ -439,5 +569,11 @@ export class EmbeddingManager {
     this.#stopped = true;
     await this.whenIdle();
     await Promise.all([...this.#locks.values()]);
+    const disposed = new Set<Embedder>();
+    for (const emb of this.#embedders.values()) {
+      if (disposed.has(emb)) continue;
+      disposed.add(emb);
+      await emb.dispose?.().catch(() => undefined);
+    }
   }
 }
