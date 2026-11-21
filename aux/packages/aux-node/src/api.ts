@@ -459,13 +459,6 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     peer.handle("cron.runs", (rawParams) => cron.runs(rawParams));
     peer.handle("cron.run_output", (rawParams) => cron.runOutput(rawParams));
 
-    peer.handle("approvals.list", (rawParams) => passthrough.approvalsList(rawParams));
-    peer.handle("approvals.show", (rawParams) => passthrough.approvalsShow(rawParams));
-    peer.handle("approvals.decide", (rawParams) => passthrough.approvalsDecide(rawParams));
-    peer.handle("audit.query", (rawParams) => passthrough.auditQuery(rawParams));
-    peer.handle("audit.export", (rawParams) => passthrough.auditExport(rawParams));
-    peer.handle("budget.status", (rawParams) => passthrough.budgetStatus(rawParams));
-    peer.handle("budget.set", (rawParams) => passthrough.budgetSet(rawParams));
     peer.handle("checkpoints.list", (rawParams) => passthrough.checkpointsList(rawParams));
     peer.handle("checkpoints.roll", (rawParams) => passthrough.checkpointsRoll(rawParams));
 

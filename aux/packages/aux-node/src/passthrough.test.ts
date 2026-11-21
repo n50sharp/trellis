@@ -1,8 +1,7 @@
-// Tests for aux.v1 admin passthroughs (approvals.*, audit.*, budget.*) and checkpoints.* over a real socket/pipe.
+// Tests for checkpoints.* on aux.v1 over a real socket/pipe, and verifying removed admin passthroughs are unregistered.
 // Specification references:
-// - schema/v1/aux-api.json (approvals.*, audit.*, budget.*, checkpoints.*)
-// - schema/v1/core-api.json (approvals.*, ledger.query, audit.export, budget.*)
-// - specs/005-m1-agent-works-unattended/plan.md Design Decisions 1, 3, 6, 8, 9
+// - schema/v1/aux-api.json (checkpoints.*)
+// - specs/005-m1-agent-works-unattended/plan.md Design Decisions 1, 8
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -11,7 +10,7 @@ import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 
-import { CoreClient, CoreError, generateUuidV7, type LedgerEvent } from "@trellis/aux-sdk";
+import { CoreClient, CoreError, JsonRpcCodes, generateUuidV7, type LedgerEvent } from "@trellis/aux-sdk";
 
 import { Checkpointer } from "../../checkpoints/src/index.ts";
 import { startAuxApiServer } from "./api.ts";
@@ -145,100 +144,6 @@ async function startFakeAdminCore(dir: string): Promise<FakeAdminCore> {
             reply({ launches });
             break;
           }
-          case "approvals.list":
-            reply({
-              approvals: [
-                {
-                  id: "esc-1",
-                  state: cleanParams.state || "pending",
-                  op: "fs.write_outside",
-                  risk: "medium",
-                  agent: "coder",
-                  digest: "sha256:abc",
-                  justification: "need hosts",
-                  justification_marked: '<<untrusted "need hosts">>',
-                  untrusted_fields: ["justification", "provenance"],
-                },
-              ],
-            });
-            break;
-          case "approvals.show":
-            if (cleanParams.id === "missing") {
-              replyErr("E_NOT_FOUND", "broker: no request missing");
-              break;
-            }
-            reply({
-              id: cleanParams.id,
-              state: "pending",
-              op: "fs.write_outside",
-              risk: "medium",
-              agent: "coder",
-              digest: "sha256:abc",
-              args: { path: "/etc/hosts", content: "127.0.0.1 x\n" },
-              justification: "need hosts",
-              justification_marked: '<<untrusted "need hosts">>',
-              untrusted_fields: ["justification", "provenance"],
-            });
-            break;
-          case "approvals.decide":
-            if (cleanParams.id === "expired") {
-              replyErr("E_EXPIRED", "broker: request expired");
-              break;
-            }
-            reply({
-              escalation_id: cleanParams.id,
-              request_id: cleanParams.id,
-              state: cleanParams.decision === "approve" ? "done" : "denied",
-              op: "fs.write_outside",
-              digest: "sha256:abc",
-              reason: cleanParams.reason ?? (cleanParams.decision === "approve" ? "approved" : "denied"),
-              grant_id: cleanParams.decision === "approve" ? "g-1" : "",
-            });
-            break;
-          case "ledger.query":
-            reply({
-              events: [
-                {
-                  seq: 1,
-                  event_id: "ev-1",
-                  ts: "2026-11-21T10:00:00Z",
-                  kind: "escalation",
-                  agent_id: cleanParams.agent_id ?? "coder",
-                  principal: "agent:coder",
-                  payload: { op: "fs.write_outside", state: "pending" },
-                },
-              ],
-              next_after_seq: 1,
-              has_more: false,
-            });
-            break;
-          case "audit.export":
-            reply({
-              format: cleanParams.format ?? "json",
-              count: 1,
-              data: cleanParams.format === "csv" ? "seq,ts,kind\n1,2026-11-21T10:00:00Z,escalation\n" : '{"seq":1}\n',
-            });
-            break;
-          case "budget.status":
-            reply({
-              timezone: "UTC",
-              node: { id: "node", period: "month", spent_usd: 1.5, limit_usd: 100, state: "ok" },
-              agents: [
-                {
-                  agent_id: cleanParams.agent_id ?? "coder",
-                  day: { id: "coder", period: "day", spent_usd: 0.25, limit_usd: 5, state: "ok" },
-                  month_spent_usd: 1.5,
-                },
-              ],
-            });
-            break;
-          case "budget.set":
-            reply({
-              timezone: "UTC",
-              node: { id: "node", period: "month", spent_usd: 1.5, limit_usd: cleanParams.period === "month" ? cleanParams.limit_usd : 100, state: "ok" },
-              agents: [],
-            });
-            break;
           default:
             replyErr("E_NOT_FOUND", `unknown method ${req.method}`);
         }
@@ -269,7 +174,7 @@ async function startFakeAdminCore(dir: string): Promise<FakeAdminCore> {
   };
 }
 
-test("aux.v1 passthroughs forward approvals.*, audit.*, budget.* and map core errors unchanged", async (t) => {
+test("aux.v1 does not register admin methods (approvals.*, audit.*, budget.*) so aux can never decide approvals", async (t) => {
   const dir = tempDir(t);
   const configDir = writeConfig(dir, { "agents/coder.toml": CODER_TOML });
   const core = await startFakeAdminCore(dir);
@@ -282,111 +187,29 @@ test("aux.v1 passthroughs forward approvals.*, audit.*, budget.* and map core er
   });
   const cli = await connect(srv.socketPath);
 
+  const removedMethods: Array<[string, Record<string, unknown>]> = [
+    ["approvals.list", {}],
+    ["approvals.show", { id: "esc-1" }],
+    ["approvals.decide", { id: "esc-1", decision: "approve" }],
+    ["audit.query", {}],
+    ["audit.export", { format: "json" }],
+    ["budget.status", {}],
+    ["budget.set", { period: "day", agent_id: "coder", limit_usd: 5 }],
+  ];
+
   try {
-    const listRes = await cli.call<{ approvals: Array<{ id: string }> }>("approvals.list", { state: "pending" });
-    assert.equal(listRes.approvals[0]?.id, "esc-1");
-    assert.deepEqual(core.calls.at(-1), { method: "approvals.list", params: { state: "pending" } });
-
-    const showRes = await cli.call<{ id: string; digest: string }>("approvals.show", { id: "esc-1" });
-    assert.equal(showRes.id, "esc-1");
-    assert.equal(showRes.digest, "sha256:abc");
-
-    await assert.rejects(
-      () => cli.call("approvals.show", { id: "missing" }),
-      (err: unknown) => err instanceof CoreError && err.code === "E_NOT_FOUND",
-    );
-
-    const decRes = await cli.call<{ state: string; grant_id: string }>("approvals.decide", {
-      id: "esc-1",
-      decision: "approve",
-      reason: "looks good",
-    });
-    assert.equal(decRes.state, "done");
-    assert.equal(decRes.grant_id, "g-1");
-    assert.deepEqual(core.calls.at(-1), {
-      method: "approvals.decide",
-      params: { id: "esc-1", decision: "approve", reason: "looks good" },
-    });
-
-    await assert.rejects(
-      () => cli.call("approvals.decide", { id: "expired", decision: "approve" }),
-      (err: unknown) => err instanceof CoreError && err.code === "E_EXPIRED",
-    );
-
-    // audit.query maps to core ledger.query
-    const qRes = await cli.call<{ events: Array<{ seq: number }>; has_more: boolean }>("audit.query", {
-      agent_id: "coder",
-      types: ["escalation"],
-      since: "2026-11-21T00:00:00Z",
-      until: "2026-11-21T23:59:59Z",
-      after_seq: 0,
-      limit: 50,
-    });
-    assert.equal(qRes.events.length, 1);
-    assert.equal(qRes.has_more, false);
-    assert.equal(core.calls.at(-1)?.method, "ledger.query");
-    assert.deepEqual(core.calls.at(-1)?.params, {
-      agent_id: "coder",
-      types: ["escalation"],
-      since: "2026-11-21T00:00:00Z",
-      until: "2026-11-21T23:59:59Z",
-      after_seq: 0,
-      limit: 50,
-    });
-
-    // audit.export forwards to audit.export
-    const exRes = await cli.call<{ format: string; count: number; data: string }>("audit.export", {
-      format: "csv",
-      agent_id: "coder",
-    });
-    assert.equal(exRes.format, "csv");
-    assert.equal(exRes.count, 1);
-    assert.match(exRes.data, /^seq,ts,kind/);
-    assert.equal(core.calls.at(-1)?.method, "audit.export");
-
-    // budget.status and budget.set
-    const bSt = await cli.call<{ timezone: string; node: { limit_usd: number } }>("budget.status", {
-      agent_id: "coder",
-    });
-    assert.equal(bSt.timezone, "UTC");
-    assert.equal(bSt.node.limit_usd, 100);
-    assert.deepEqual(core.calls.at(-1), { method: "budget.status", params: { agent_id: "coder" } });
-
-    const bSet = await cli.call<{ node: { limit_usd: number } }>("budget.set", {
-      period: "month",
-      limit_usd: 250,
-    });
-    assert.equal(bSet.node.limit_usd, 250);
-    assert.deepEqual(core.calls.at(-1), { method: "budget.set", params: { period: "month", limit_usd: 250 } });
-
-    // Core errors on forwarded calls pass through unchanged
-    core.setNextError("budget.set", "E_FORBIDDEN", "admin required");
-    await assert.rejects(
-      () => cli.call("budget.set", { period: "day", agent_id: "coder", limit_usd: 5 }),
-      (err: unknown) => err instanceof CoreError && err.code === "E_FORBIDDEN" && err.message === "admin required",
-    );
-
-    // Local param validation produces E_BAD_REQUEST without calling core
     const callsBefore = core.calls.length;
-    for (const [method, params] of [
-      ["approvals.show", {}],
-      ["approvals.decide", { id: "esc-1", decision: "maybe" }],
-      ["approvals.list", { bogus: 1 }],
-      ["audit.query", { since: "not-a-date" }],
-      ["audit.query", { since: "2026-11-22T00:00:00Z", until: "2026-11-21T00:00:00Z" }],
-      ["audit.query", { limit: -1 }],
-      ["audit.export", { format: "xml" }],
-      ["budget.set", { period: "week", limit_usd: 5 }],
-      ["budget.set", { period: "month", agent_id: "coder", limit_usd: 5 }],
-      ["budget.set", { period: "day", limit_usd: -1 }],
-    ] as Array<[string, Record<string, unknown>]>) {
+    for (const [method, params] of removedMethods) {
       await assert.rejects(
         () => cli.call(method, params),
-        (err: unknown) => err instanceof CoreError && err.code === "E_BAD_REQUEST",
-        `${method} ${JSON.stringify(params)}`,
+        (err: unknown) =>
+          err instanceof CoreError &&
+          err.rpcCode === JsonRpcCodes.METHOD_NOT_FOUND &&
+          err.code === "E_NOT_FOUND",
+        `expected ${method} to be unregistered`,
       );
     }
-    assert.equal(core.calls.length, callsBefore);
+    assert.equal(core.calls.length, callsBefore, "removed admin methods must not forward to core");
   } finally {
     cli.close();
     await srv.close();

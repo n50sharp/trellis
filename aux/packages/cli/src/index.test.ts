@@ -1,8 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DEFAULT_LINUX_AUX_SOCKET, DEFAULT_WINDOWS_AUX_PIPE } from "./client.ts";
-import { PACKAGE, exitCodeForStop, formatUsage, resolveAuxSocket, summarizeArgs } from "./index.ts";
+import {
+  AdminConnectError,
+  DEFAULT_LINUX_ADMIN_SOCKET,
+  DEFAULT_LINUX_AUX_SOCKET,
+  DEFAULT_WINDOWS_ADMIN_PIPE,
+  DEFAULT_WINDOWS_AUX_PIPE,
+} from "./client.ts";
+import { startFakeAdmin, tempAdminEndpoint } from "./fakeadmin.ts";
+import {
+  PACKAGE,
+  connectAdmin,
+  exitCodeForStop,
+  formatUsage,
+  resolveAdminEndpoint,
+  resolveAuxSocket,
+  summarizeArgs,
+} from "./index.ts";
 import { STOP_FILE_HINT, formatError } from "./chat.ts";
 
 test("package name", () => assert.equal(PACKAGE, "@trellis/cli"));
@@ -14,6 +29,40 @@ test("aux socket: platform defaults and TRELLIS_AUX_SOCKET override", () => {
   assert.equal(DEFAULT_WINDOWS_AUX_PIPE, "\\\\.\\pipe\\trellis-aux");
   assert.equal(resolveAuxSocket({ TRELLIS_AUX_SOCKET: "/tmp/x.sock" }, "linux"), "/tmp/x.sock");
   assert.equal(resolveAuxSocket({ TRELLIS_AUX_SOCKET: "  " }, "win32"), DEFAULT_WINDOWS_AUX_PIPE);
+});
+
+test("admin endpoint: platform defaults and TRELLIS_ADMIN_SOCKET override", () => {
+  assert.equal(resolveAdminEndpoint({}, "linux"), DEFAULT_LINUX_ADMIN_SOCKET);
+  assert.equal(DEFAULT_LINUX_ADMIN_SOCKET, "/run/trellis/core/admin.sock");
+  assert.equal(resolveAdminEndpoint({}, "win32"), DEFAULT_WINDOWS_ADMIN_PIPE);
+  assert.equal(DEFAULT_WINDOWS_ADMIN_PIPE, "\\\\.\\pipe\\trellis-core-admin");
+  assert.equal(resolveAdminEndpoint({ TRELLIS_ADMIN_SOCKET: "/tmp/admin.sock" }, "linux"), "/tmp/admin.sock");
+  assert.equal(resolveAdminEndpoint({ TRELLIS_ADMIN_SOCKET: "  " }, "win32"), DEFAULT_WINDOWS_ADMIN_PIPE);
+});
+
+test("connectAdmin connects to fake admin socket and wraps ENOENT in AdminConnectError", async () => {
+  const srv = await startFakeAdmin();
+  try {
+    const peer = await connectAdmin(srv.endpoint);
+    try {
+      const res = await peer.call<{ principal: string }>("core.hello", { api: ["core.v1"] });
+      assert.equal(res.principal, "admin");
+    } finally {
+      peer.close();
+    }
+  } finally {
+    await srv.close();
+  }
+
+  const missing = tempAdminEndpoint();
+  try {
+    await assert.rejects(
+      () => connectAdmin(missing.endpoint),
+      (err: unknown) => err instanceof AdminConnectError && err.osCode === "ENOENT" && err.endpoint === missing.endpoint,
+    );
+  } finally {
+    missing.cleanup();
+  }
 });
 
 test("stop reasons map to exit codes", () => {

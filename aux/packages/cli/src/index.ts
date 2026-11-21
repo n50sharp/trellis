@@ -2,7 +2,17 @@
 // The entry point is src/main.ts (bin `trellis`); this module re-exports its pieces for tests and tooling.
 export const PACKAGE = "@trellis/cli";
 
-export { AuxConnectError, connectAux, resolveAuxSocket, EXIT_CONNECT, NOT_RUNNING_MESSAGE } from "./client.ts";
+export {
+  ADMIN_FORBIDDEN_MESSAGE,
+  AdminConnectError,
+  AuxConnectError,
+  connectAdmin,
+  connectAux,
+  resolveAdminEndpoint,
+  resolveAuxSocket,
+  EXIT_CONNECT,
+  NOT_RUNNING_MESSAGE,
+} from "./client.ts";
 export {
   ChatTurn,
   InterruptController,

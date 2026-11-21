@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// `trellis`: the operator CLI over the trellis-aux local API (aux.v1).
+// `trellis`: the operator CLI over the trellis-aux local API (aux.v1) and core.v1 admin endpoint.
 // Specification references:
-// - schema/v1/aux-api.json (methods agent.*, chat.*, session.*, model.*; `event` notifications)
+// - schema/v1/aux-api.json (methods agent.*, chat.*, session.*, model.*, cron.*, checkpoints.*; `event` notifications)
+// - schema/v1/core-api.json (admin endpoint methods approvals.*, ledger.query, audit.export, blob.get, budget.*)
 // - docs/spec/01-prd.md stories E06-S01 (chat, sessions, resume), E06-S05 (model list/set), E27-S01 (agent control)
 // - specs/003-m1-agent-thinks/spec.md acceptance scenarios 4 (chat), 7 (model selection), 8 (control, E_STOPPED)
-// - docs/spec/05-design.md section 5.1 (error enum; `error: <code>: <message>`, exit 1)
+// - docs/spec/05-design.md section 2.1 (admin endpoint) and section 5.1 (error enum; `error: <code>: <message>`, exit 1)
 //
-// Exit codes: 0 ok; 1 error (any errors.json code); 2 usage error, or a chat turn that stopped on a cap or a
-// clarify question (the agent is asking); 3 trellis-aux unreachable; 130 chat turn cancelled with Ctrl-C.
+// Exit codes: 0 ok; 1 error (any errors.json code, or admin endpoint E_FORBIDDEN); 2 usage error, or a chat turn
+// that stopped on a cap or a clarify question (the agent is asking); 3 endpoint unreachable; 130 chat turn cancelled.
 
 import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
@@ -25,7 +26,16 @@ import {
   runTurn,
 } from "./chat.ts";
 import type { CliIO, Out } from "./chat.ts";
-import { AuxConnectError, EXIT_CONNECT, connectAux, resolveAuxSocket } from "./client.ts";
+import {
+  ADMIN_FORBIDDEN_MESSAGE,
+  AdminConnectError,
+  AuxConnectError,
+  EXIT_CONNECT,
+  connectAdmin,
+  connectAux,
+  resolveAdminEndpoint,
+  resolveAuxSocket,
+} from "./client.ts";
 import {
   EXIT_USAGE,
   UsageError,
@@ -60,7 +70,7 @@ export const USAGE = `usage: trellis <command> [options]
   approvals list [--state pending|all]
                                  approval requests (default pending)
   approvals show <id>            details of an approval request
-  approvals approve <id> [--ttl s] [--note t] [--yes]
+  approvals approve <id> [--note t] [--yes]
                                  show digest/args and approve (--yes in non-interactive mode)
   approvals deny <id> [--note t] deny an approval request
   audit [--agent a] [--actor a] [--kind k] [--since t] [--until t] [--limit n] [--cursor c]
@@ -84,9 +94,11 @@ export const USAGE = `usage: trellis <command> [options]
                                  set daily or monthly budget limit
 
   every command takes --json (raw result on stdout; for chat, one JSON event per line)
+  approvals, audit, and budget connect to the core admin endpoint (root / Administrator required; e.g. sudo trellis ...)
 
-exit: 0 ok, 1 error, 2 usage or the agent is asking (cap/clarify), 3 trellis-aux unreachable, 130 cancelled
+exit: 0 ok, 1 error, 2 usage or the agent is asking (cap/clarify), 3 endpoint unreachable, 130 cancelled
 env: TRELLIS_AUX_SOCKET overrides the aux socket / pipe
+     TRELLIS_ADMIN_SOCKET overrides the core admin socket / pipe
 `;
 
 export interface Runtime {
@@ -96,6 +108,8 @@ export interface Runtime {
   env: NodeJS.ProcessEnv;
   /** Opens the aux connection (default connectAux on resolveAuxSocket(env)). */
   connect?: (endpoint: string) => Promise<JsonRpcPeer>;
+  /** Opens the core admin connection (default connectAdmin on resolveAdminEndpoint(env)). */
+  connectAdmin?: (endpoint: string) => Promise<JsonRpcPeer>;
   /** Installs a Ctrl-C handler, returns its remover (default process.on("SIGINT")). */
   onSigint?: (handler: () => void) => () => void;
   /** Hard exit on a second Ctrl-C (default process.exit). */
@@ -109,7 +123,6 @@ const OPTIONS = {
   model: { type: "string" },
   limit: { type: "string" },
   state: { type: "string" },
-  ttl: { type: "string" },
   note: { type: "string" },
   yes: { type: "boolean" },
   agent: { type: "string" },
@@ -191,9 +204,9 @@ export async function run(argv: string[], rt: Runtime): Promise<number> {
   };
 
   // Validate the whole command line before connecting.
-  let action: (peer: JsonRpcPeer) => Promise<number>;
+  let planned: Planned;
   try {
-    action = plan(positionals, values, io, rt);
+    planned = plan(positionals, values, io, rt);
   } catch (err: unknown) {
     if (err instanceof UsageError) {
       rt.stderr.write(`error: ${err.message}\n${USAGE}`);
@@ -202,21 +215,43 @@ export async function run(argv: string[], rt: Runtime): Promise<number> {
     throw err;
   }
 
-  const endpoint = resolveAuxSocket(rt.env);
   let peer: JsonRpcPeer;
-  try {
-    peer = await (rt.connect ?? connectAux)(endpoint);
-  } catch (err: unknown) {
-    if (err instanceof AuxConnectError) {
-      rt.stderr.write(`error: ${err.message}\n`);
+  if (planned.target === "admin") {
+    const endpoint = resolveAdminEndpoint(rt.env);
+    try {
+      peer = await (rt.connectAdmin ?? connectAdmin)(endpoint);
+    } catch (err: unknown) {
+      const osCode =
+        err instanceof AdminConnectError
+          ? err.osCode
+          : (err as NodeJS.ErrnoException | undefined)?.code;
+      if (osCode === "ENOENT" || osCode === "EACCES") {
+        rt.stderr.write(`error: E_FORBIDDEN: ${ADMIN_FORBIDDEN_MESSAGE}\n`);
+        return EXIT_ERROR;
+      }
+      if (err instanceof AdminConnectError) {
+        rt.stderr.write(`error: ${err.message}\n`);
+        return EXIT_CONNECT;
+      }
+      rt.stderr.write(`error: cannot connect to ${endpoint}: ${(err as Error).message}\n`);
       return EXIT_CONNECT;
     }
-    rt.stderr.write(`error: cannot connect to ${endpoint}: ${(err as Error).message}\n`);
-    return EXIT_CONNECT;
+  } else {
+    const endpoint = resolveAuxSocket(rt.env);
+    try {
+      peer = await (rt.connect ?? connectAux)(endpoint);
+    } catch (err: unknown) {
+      if (err instanceof AuxConnectError) {
+        rt.stderr.write(`error: ${err.message}\n`);
+        return EXIT_CONNECT;
+      }
+      rt.stderr.write(`error: cannot connect to ${endpoint}: ${(err as Error).message}\n`);
+      return EXIT_CONNECT;
+    }
   }
 
   try {
-    return await action(peer);
+    return await planned.action(peer);
   } catch (err: unknown) {
     rt.stderr.write(formatCaughtError(err));
     return EXIT_ERROR;
@@ -225,33 +260,38 @@ export async function run(argv: string[], rt: Runtime): Promise<number> {
   }
 }
 
+interface Planned {
+  target: "aux" | "admin";
+  action: (peer: JsonRpcPeer) => Promise<number>;
+}
+
 function plan(
   positionals: string[],
   values: Parsed,
   io: CliIO,
   rt: Runtime,
-): (peer: JsonRpcPeer) => Promise<number> {
+): Planned {
   const [cmd, sub] = positionals;
   if (!cmd) throw new UsageError("missing command");
 
   switch (cmd) {
     case "chat":
-      return planChat(positionals.slice(1), values, io, rt);
+      return { target: "aux", action: planChat(positionals.slice(1), values, io, rt) };
 
     case "approvals":
-      return planApprovals(positionals, values, io, rt);
+      return { target: "admin", action: planApprovals(positionals, values, io, rt) };
 
     case "audit":
-      return planAudit(positionals, values, io);
+      return { target: "admin", action: planAudit(positionals, values, io) };
 
     case "cron":
-      return planCron(positionals, values, io);
+      return { target: "aux", action: planCron(positionals, values, io) };
 
     case "checkpoints":
-      return planCheckpoints(positionals, values, io, rt);
+      return { target: "aux", action: planCheckpoints(positionals, values, io, rt) };
 
     case "budget":
-      return planBudget(positionals, values, io);
+      return { target: "admin", action: planBudget(positionals, values, io) };
 
     case "session": {
       if (sub === "list") {
@@ -259,17 +299,20 @@ function plan(
         need(positionals, 3, "<agent>");
         noExtra(positionals, 3);
         const agent = positionals[2]!;
-        return async (peer) => {
-          const res = await peer.call<{ sessions?: Array<Record<string, unknown>> }>("session.list", { agent });
-          printResult(io, res, () => {
-            const sessions = res?.sessions ?? [];
-            if (sessions.length === 0) return `no sessions for ${agent}\n`;
-            return pad([
-              ["SESSION", "STARTED", "LAST SEQ", "TITLE"],
-              ...sessions.map((x) => [s(x.session_id), s(x.started_at), s(x.last_event_seq), s(x.title)]),
-            ]);
-          });
-          return EXIT_OK;
+        return {
+          target: "aux",
+          action: async (peer) => {
+            const res = await peer.call<{ sessions?: Array<Record<string, unknown>> }>("session.list", { agent });
+            printResult(io, res, () => {
+              const sessions = res?.sessions ?? [];
+              if (sessions.length === 0) return `no sessions for ${agent}\n`;
+              return pad([
+                ["SESSION", "STARTED", "LAST SEQ", "TITLE"],
+                ...sessions.map((x) => [s(x.session_id), s(x.started_at), s(x.last_event_seq), s(x.title)]),
+              ]);
+            });
+            return EXIT_OK;
+          },
         };
       }
       if (sub === "show") {
@@ -284,19 +327,22 @@ function plan(
           if (!Number.isInteger(n) || n <= 0) throw new UsageError("--limit must be a positive integer");
           params.limit = n;
         }
-        return async (peer) => {
-          const res = await peer.call<{ messages?: Array<Record<string, unknown>> }>("session.history", params);
-          printResult(io, res, () => {
-            const msgs = res?.messages ?? [];
-            if (msgs.length === 0) return `no messages in session ${session_id}\n`;
-            return msgs
-              .map((m) => {
-                const model = m.model ? ` (${s(m.model)})` : "";
-                return `[${s(m.ts)}] ${roleOf(s(m.kind))}${model}:\n${blockText(m.content)}\n`;
-              })
-              .join("\n");
-          });
-          return EXIT_OK;
+        return {
+          target: "aux",
+          action: async (peer) => {
+            const res = await peer.call<{ messages?: Array<Record<string, unknown>> }>("session.history", params);
+            printResult(io, res, () => {
+              const msgs = res?.messages ?? [];
+              if (msgs.length === 0) return `no messages in session ${session_id}\n`;
+              return msgs
+                .map((m) => {
+                  const model = m.model ? ` (${s(m.model)})` : "";
+                  return `[${s(m.ts)}] ${roleOf(s(m.kind))}${model}:\n${blockText(m.content)}\n`;
+                })
+                .join("\n");
+            });
+            return EXIT_OK;
+          },
         };
       }
       throw new UsageError(sub ? `unknown session command ${JSON.stringify(sub)}` : "missing session command");
@@ -306,28 +352,31 @@ function plan(
       if (sub === "list") {
         allowOnly(values, [], "model list");
         noExtra(positionals, 2);
-        return async (peer) => {
-          const res = await peer.call<{ models?: Array<Record<string, unknown>> }>("model.list", {});
-          printResult(io, res, () => {
-            const models = res?.models ?? [];
-            if (models.length === 0) return "no models in the catalog\n";
-            return pad([
-              ["ID", "PROVIDER", "API", "CONTEXT", "MAX OUT", "IN $/MTOK", "OUT $/MTOK"],
-              ...models.map((m) => {
-                const cost = (m.cost && typeof m.cost === "object" ? m.cost : {}) as Record<string, unknown>;
-                return [
-                  s(m.id),
-                  s(m.provider),
-                  s(m.api),
-                  s(m.context_window),
-                  s(m.max_output),
-                  s(cost.input),
-                  s(cost.output),
-                ];
-              }),
-            ]);
-          });
-          return EXIT_OK;
+        return {
+          target: "aux",
+          action: async (peer) => {
+            const res = await peer.call<{ models?: Array<Record<string, unknown>> }>("model.list", {});
+            printResult(io, res, () => {
+              const models = res?.models ?? [];
+              if (models.length === 0) return "no models in the catalog\n";
+              return pad([
+                ["ID", "PROVIDER", "API", "CONTEXT", "MAX OUT", "IN $/MTOK", "OUT $/MTOK"],
+                ...models.map((m) => {
+                  const cost = (m.cost && typeof m.cost === "object" ? m.cost : {}) as Record<string, unknown>;
+                  return [
+                    s(m.id),
+                    s(m.provider),
+                    s(m.api),
+                    s(m.context_window),
+                    s(m.max_output),
+                    s(cost.input),
+                    s(cost.output),
+                  ];
+                }),
+              ]);
+            });
+            return EXIT_OK;
+          },
         };
       }
       if (sub === "set") {
@@ -338,18 +387,21 @@ function plan(
         const model = positionals[3]!;
         const params: Record<string, unknown> = { agent, model, scope: values.session ? "session" : "agent" };
         if (values.session) params.session_id = values.session;
-        return async (peer) => {
-          const res = await peer.call<{ ok?: boolean }>("model.set", params);
-          if (res?.ok === false) {
-            rt.stderr.write(formatError("E_INTERNAL", `model.set for ${agent} was not applied`));
-            return EXIT_ERROR;
-          }
-          printResult(io, res, () =>
-            values.session
-              ? `${agent}: model for session ${values.session} set to ${model}\n`
-              : `${agent}: model set to ${model}\n`,
-          );
-          return EXIT_OK;
+        return {
+          target: "aux",
+          action: async (peer) => {
+            const res = await peer.call<{ ok?: boolean }>("model.set", params);
+            if (res?.ok === false) {
+              rt.stderr.write(formatError("E_INTERNAL", `model.set for ${agent} was not applied`));
+              return EXIT_ERROR;
+            }
+            printResult(io, res, () =>
+              values.session
+                ? `${agent}: model for session ${values.session} set to ${model}\n`
+                : `${agent}: model set to ${model}\n`,
+            );
+            return EXIT_OK;
+          },
         };
       }
       throw new UsageError(sub ? `unknown model command ${JSON.stringify(sub)}` : "missing model command");
@@ -359,17 +411,20 @@ function plan(
       if (sub === "list") {
         allowOnly(values, [], "agent list");
         noExtra(positionals, 2);
-        return async (peer) => {
-          const res = await peer.call<{ agents?: Array<Record<string, unknown>> }>("agent.list", {});
-          printResult(io, res, () => {
-            const agents = res?.agents ?? [];
-            if (agents.length === 0) return "no agents configured\n";
-            return pad([
-              ["AGENT", "STATE", "MODEL", "SESSIONS", "LAUNCH"],
-              ...agents.map((a) => [s(a.agent), s(a.state), s(a.model), s(a.sessions), s(a.launch_id)]),
-            ]);
-          });
-          return EXIT_OK;
+        return {
+          target: "aux",
+          action: async (peer) => {
+            const res = await peer.call<{ agents?: Array<Record<string, unknown>> }>("agent.list", {});
+            printResult(io, res, () => {
+              const agents = res?.agents ?? [];
+              if (agents.length === 0) return "no agents configured\n";
+              return pad([
+                ["AGENT", "STATE", "MODEL", "SESSIONS", "LAUNCH"],
+                ...agents.map((a) => [s(a.agent), s(a.state), s(a.model), s(a.sessions), s(a.launch_id)]),
+              ]);
+            });
+            return EXIT_OK;
+          },
         };
       }
       if (sub === "start" || (sub !== undefined && SIGNALS.has(sub))) {
@@ -378,21 +433,27 @@ function plan(
         noExtra(positionals, 3);
         const agent = positionals[2]!;
         if (sub === "start") {
-          return async (peer) => {
-            const res = await peer.call<{ launch_id?: string }>("agent.start", { agent });
-            printResult(io, res, () => `${agent}: started (launch ${s(res?.launch_id)})\n`);
-            return EXIT_OK;
+          return {
+            target: "aux",
+            action: async (peer) => {
+              const res = await peer.call<{ launch_id?: string }>("agent.start", { agent });
+              printResult(io, res, () => `${agent}: started (launch ${s(res?.launch_id)})\n`);
+              return EXIT_OK;
+            },
           };
         }
-        return async (peer) => {
-          const res = await peer.call<{ ok?: boolean }>("agent.signal", { agent, signal: sub });
-          if (res?.ok === false) {
-            if (io.json) io.stdout.write(JSON.stringify(res) + "\n");
-            rt.stderr.write(formatError("E_INTERNAL", `${sub} was not applied to ${agent}`));
-            return EXIT_ERROR;
-          }
-          printResult(io, res, () => `${agent}: ${sub} ok\n`);
-          return EXIT_OK;
+        return {
+          target: "aux",
+          action: async (peer) => {
+            const res = await peer.call<{ ok?: boolean }>("agent.signal", { agent, signal: sub });
+            if (res?.ok === false) {
+              if (io.json) io.stdout.write(JSON.stringify(res) + "\n");
+              rt.stderr.write(formatError("E_INTERNAL", `${sub} was not applied to ${agent}`));
+              return EXIT_ERROR;
+            }
+            printResult(io, res, () => `${agent}: ${sub} ok\n`);
+            return EXIT_OK;
+          },
         };
       }
       throw new UsageError(sub ? `unknown agent command ${JSON.stringify(sub)}` : "missing agent command");

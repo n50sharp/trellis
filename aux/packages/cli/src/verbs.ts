@@ -3,7 +3,8 @@
 // - docs/spec/01-prd.md stories E17-S06 (CLI verbs), E05-S07 (approvals), E22-S02 (audit),
 //   E06-S02 (cron), E04-S05 (checkpoints), E20-S05 (budget)
 // - specs/005-m1-agent-works-unattended/plan.md Design Decisions 1, 3, 5, 6, 8, 9
-// - schema/v1/aux-api.json (approvals.*, audit.*, cron.*, checkpoints.*, budget.*)
+// - schema/v1/core-api.json (admin endpoint: approvals.*, ledger.query, audit.export, blob.get, budget.*)
+// - schema/v1/aux-api.json (aux endpoint: cron.*, checkpoints.*)
 
 import fs from "node:fs";
 import readline from "node:readline";
@@ -25,7 +26,6 @@ export interface ParsedFlags {
   model?: string;
   limit?: string;
   state?: string;
-  ttl?: string;
   note?: string;
   yes?: boolean;
   agent?: string;
@@ -243,13 +243,10 @@ export function planApprovals(positionals: string[], values: ParsedFlags, io: Cl
   }
 
   if (sub === "approve") {
-    allowOnly(values, ["ttl", "note", "yes"], "approvals approve");
+    allowOnly(values, ["note", "yes"], "approvals approve");
     need(positionals, 3, "<id>");
     noExtra(positionals, 3);
     const id = positionals[2]!;
-    if (values.ttl !== undefined) {
-      parsePositiveInt(values.ttl, "--ttl");
-    }
     const decideParams: Record<string, unknown> = { id, decision: "approve" };
     if (values.note !== undefined) decideParams.reason = values.note;
 
@@ -338,6 +335,18 @@ function summarizeAuditPayload(ev: Record<string, unknown>): string {
   return raw.length > 60 ? raw.slice(0, 59) + "…" : raw;
 }
 
+function decodeBlobBytes(raw: unknown): Buffer | null {
+  if (typeof raw === "string") return Buffer.from(raw, "utf8");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.text === "string") return Buffer.from(o.text, "utf8");
+  if (typeof o.content === "string") return Buffer.from(o.content, "utf8");
+  if (typeof o.data === "string") {
+    return o.encoding === "utf8" ? Buffer.from(o.data, "utf8") : Buffer.from(o.data, "base64");
+  }
+  return null;
+}
+
 export function planAudit(positionals: string[], values: ParsedFlags, io: CliIO): Action {
   const sub = positionals[1];
   if (sub === "export") {
@@ -358,14 +367,28 @@ export function planAudit(positionals: string[], values: ParsedFlags, io: CliIO)
         "audit.export",
         params,
       );
+      let bytes: Buffer | null = null;
+      if (typeof res?.data === "string" && res.data.length > 0) {
+        bytes = Buffer.from(res.data, "utf8");
+      } else if (typeof res?.blob_ref === "string" && res.blob_ref.length > 0) {
+        const blobRes = await peer.call<unknown>("blob.get", { ref: res.blob_ref });
+        bytes = decodeBlobBytes(blobRes);
+        if (!bytes || bytes.length === 0) {
+          io.stderr.write(formatError("E_INTERNAL", `blob.get returned empty data for ${res.blob_ref}`));
+          return EXIT_ERROR;
+        }
+      } else {
+        io.stderr.write(formatError("E_INTERNAL", "audit.export returned neither data nor blob_ref"));
+        return EXIT_ERROR;
+      }
+
       if (outFile !== undefined) {
-        fs.writeFileSync(outFile, res?.data ?? "", "utf8");
+        fs.writeFileSync(outFile, bytes);
         printResult(io, res, () => `exported ${n(res?.count)} events (${s(res?.format) || fmtRaw}) to ${outFile}\n`);
       } else {
         printResult(io, res, () => {
-          const data = res?.data ?? "";
-          if (data.length === 0) return "";
-          return data.endsWith("\n") ? data : data + "\n";
+          const text = bytes.toString("utf8");
+          return text.endsWith("\n") ? text : text + "\n";
         });
       }
       return EXIT_OK;
@@ -384,7 +407,7 @@ export function planAudit(positionals: string[], values: ParsedFlags, io: CliIO)
       events?: Array<Record<string, unknown>>;
       next_after_seq?: number;
       has_more?: boolean;
-    }>("audit.query", params);
+    }>("ledger.query", params);
     printResult(io, res, () => {
       const events = res?.events ?? [];
       if (events.length === 0) return "no audit events\n";
