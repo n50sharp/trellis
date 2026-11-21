@@ -157,6 +157,9 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindSecretUsed,
 		KindSecretChanged,
 		KindProcSignaled,
+		KindCheckpoint,
+		KindBudgetState,
+		KindFallback,
 	}
 
 	goKinds := AllKinds()

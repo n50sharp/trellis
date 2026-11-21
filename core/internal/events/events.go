@@ -70,6 +70,9 @@ const (
 	KindSecretUsed         = "secret.used"
 	KindSecretChanged      = "secret.changed"
 	KindProcSignaled       = "proc.signaled"
+	KindCheckpoint         = "checkpoint"
+	KindBudgetState        = "budget_state"
+	KindFallback           = "fallback"
 )
 
 // Unprefixed aliases for convenience.
@@ -137,6 +140,9 @@ const (
 	SecretUsed         = KindSecretUsed
 	SecretChanged      = KindSecretChanged
 	ProcSignaled       = KindProcSignaled
+	Checkpoint         = KindCheckpoint
+	BudgetState        = KindBudgetState
+	Fallback           = KindFallback
 )
 
 var orderedKinds = []string{
@@ -203,6 +209,9 @@ var orderedKinds = []string{
 	KindSecretUsed,
 	KindSecretChanged,
 	KindProcSignaled,
+	KindCheckpoint,
+	KindBudgetState,
+	KindFallback,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -238,8 +247,8 @@ var payloadFieldsByKind = map[string][]string{
 	KindTaskProgress:       {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
 	KindTaskResult:         {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
 	KindTaskBlocked:        {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
-	KindCronJob:            {"job_id", "spec", "next_run_at", "outcome"},
-	KindCronRun:            {"job_id", "spec", "next_run_at", "outcome"},
+	KindCronJob:            {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
+	KindCronRun:            {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
 	KindHookRule:           {"rule_id", "pattern", "action", "event_id"},
 	KindRuleFired:          {"rule_id", "pattern", "action", "event_id"},
 	KindPaneAction:         {"pane_id", "tier", "target_ref", "before_hash", "after_hash", "actor", "screenshot_ref", "step", "t_ms", "kind", "point", "box", "label", "summary", "text_preview", "chars", "secret", "irreversible", "approval_request_id", "result", "frame_refs"},
@@ -269,6 +278,9 @@ var payloadFieldsByKind = map[string][]string{
 	KindSecretUsed:         {"name", "scope", "principal", "purpose", "profile"},
 	KindSecretChanged:      {"name", "scope", "op", "by"},
 	KindProcSignaled:       {"launch_id", "principal", "signal", "by"},
+	KindCheckpoint:         {"checkpoint_id", "op", "files", "turn_id", "bytes"},
+	KindBudgetState:        {"agent_id", "period", "spent_usd", "limit_usd", "state"},
+	KindFallback:           {"lane", "from", "to", "class", "credential", "reason", "until"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.
