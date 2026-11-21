@@ -129,6 +129,41 @@
       "params": {},
       "result": {}
     },
+    "budget.set": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "budget.SetParams",
+      "result_type": "budget.Status",
+      "params": {
+        "agent_id": "string",
+        "limit_usd": "float64",
+        "period": "string"
+      },
+      "result": {
+        "agents": "[]budget.AgentStatus",
+        "node": "budget.PeriodStatus",
+        "timezone": "string"
+      }
+    },
+    "budget.status": {
+      "implemented": true,
+      "permissions": [
+        "G",
+        "A"
+      ],
+      "params_type": "BudgetStatusParams",
+      "result_type": "budget.Status",
+      "params": {
+        "agent_id": "string"
+      },
+      "result": {
+        "agents": "[]budget.AgentStatus",
+        "node": "budget.PeriodStatus",
+        "timezone": "string"
+      }
+    },
     "bus.attach": {
       "implemented": false,
       "permissions": [
@@ -746,6 +781,9 @@
       "data": "string",
       "format": "string"
     },
+    "BudgetStatusParams": {
+      "agent_id": "string"
+    },
     "EscalationStatusParams": {
       "escalation_id": "string",
       "wait_ms": "int"
@@ -899,6 +937,30 @@
       "session": "string",
       "state": "string",
       "untrusted_fields": "[]string"
+    },
+    "budget.AgentStatus": {
+      "agent_id": "string",
+      "day": "budget.PeriodStatus",
+      "jobs": "map[string]float64",
+      "lanes": "map[string]float64",
+      "month_spent_usd": "float64"
+    },
+    "budget.PeriodStatus": {
+      "id": "string",
+      "limit_usd": "float64",
+      "period": "string",
+      "spent_usd": "float64",
+      "state": "string"
+    },
+    "budget.SetParams": {
+      "agent_id": "string",
+      "limit_usd": "float64",
+      "period": "string"
+    },
+    "budget.Status": {
+      "agents": "[]budget.AgentStatus",
+      "node": "budget.PeriodStatus",
+      "timezone": "string"
     },
     "ledger.Receipt": {
       "event_id": "string",

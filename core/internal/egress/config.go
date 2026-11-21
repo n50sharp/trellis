@@ -32,6 +32,32 @@ type Profile struct {
 	Scheme   string   // value prefix, for example "Bearer" ("" = the bare value)
 	TimeoutS int      // whole-request timeout including the streamed body
 	Agents   []string // agent ids (or full principals) allowed to use the profile; "*" = any
+
+	// T041 (plan 005 decisions 6 and 7): a model profile is gated by the budget; Pool lists the
+	// credential labels of the provider, secrets named <secret>.<label> in the vault, used round robin.
+	Model    bool
+	Provider string   // pool key ("" = the profile name)
+	Pool     []string // labels; empty = the single secret
+}
+
+// Credentials are the vault secret names the profile injects, in round robin order.
+func (p *Profile) Credentials() []string {
+	if len(p.Pool) == 0 {
+		return []string{p.Secret}
+	}
+	out := make([]string, len(p.Pool))
+	for i, l := range p.Pool {
+		out[i] = p.Secret + "." + l
+	}
+	return out
+}
+
+// ProviderKey is the key the credential pool keeps its rotation and cooldowns under.
+func (p *Profile) ProviderKey() string {
+	if p.Provider != "" {
+		return p.Provider
+	}
+	return p.Name
 }
 
 // DefaultPath is where trellisd serve reads egress.toml when --egress is not given.
@@ -53,6 +79,8 @@ func Load(path string) (map[string]*Profile, error) {
 	}
 	return Parse(data)
 }
+
+var poolLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,15}$`)
 
 var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -115,6 +143,19 @@ func Parse(data []byte) (map[string]*Profile, error) {
 			}
 		case "agents":
 			cur.Agents, err = parseStringArray(val)
+		case "model":
+			cur.Model, err = strconv.ParseBool(val)
+		case "provider":
+			cur.Provider, err = unquote(val)
+		case "pool":
+			if cur.Pool, err = parseStringArray(val); err == nil {
+				for _, l := range cur.Pool {
+					if !poolLabel.MatchString(l) {
+						err = fmt.Errorf("pool label %q must match %s", l, poolLabel)
+						break
+					}
+				}
+			}
 		default:
 			err = fmt.Errorf("unknown key %q", key)
 		}
@@ -125,6 +166,9 @@ func Parse(data []byte) (map[string]*Profile, error) {
 	for name, p := range out {
 		if p.BaseURL == nil {
 			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml profile %q: base_url is required", name))
+		}
+		if len(p.Pool) > 0 && p.Secret == "" {
+			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml profile %q: pool needs a secret", name))
 		}
 		if p.Secret != "" && p.Header == "" {
 			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml profile %q: secret needs a header", name))

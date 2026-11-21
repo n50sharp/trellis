@@ -17,6 +17,7 @@ import (
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/audit"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
@@ -53,8 +54,11 @@ type Handler struct {
 	Ledger   *ledger.Writer      // policy_decision events
 	Recorder *telemetry.Recorder // flight recorder lines (redacted)
 	Client   *http.Client        // nil = DefaultClient(); redirects are never followed
+	Budget   BudgetGate          // T041: stop gate for model profiles (nil = not gated)
+	Pool     *budget.Pool        // T041: credential pool (nil = one is made on first use)
 
 	auditOnce sync.Once
+	poolOnce  sync.Once
 	audit     *audit.Recorder
 	redact    Redactor
 }
@@ -162,6 +166,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	default:
 		return http.StatusForbidden, errs.New(errs.EPolicyAsk, fmt.Sprintf("net.request to %s needs approval", host))
 	}
+	if p.Model && h.Budget != nil && h.budgetRefused(w, r, agentID, isAgent) {
+		return http.StatusPaymentRequired, nil // T041: the single budget gate call site
+	}
 
 	out := r.Header.Clone()
 	stripHop(out)
@@ -173,12 +180,20 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 			delete(out, k)
 		}
 	}
+	lane := strings.TrimSpace(r.Header.Get("X-Trellis-Lane"))
+	credential := ""
 	if p.Secret != "" {
+		var wait time.Duration
+		if credential, wait = h.pickCredential(p); credential == "" {
+			writeDetailed(w, http.StatusTooManyRequests, errs.New(errs.ERateLimited,
+				fmt.Sprintf("every credential of %s is cooling down", p.ProviderKey())), wait, nil)
+			return http.StatusTooManyRequests, nil
+		}
 		purpose := strings.TrimSpace(r.Header.Get("X-Trellis-Purpose"))
 		if purpose == "" {
 			purpose = "unspecified"
 		}
-		val, e := h.useSecret(principal, isAgent, p, purpose)
+		val, e := h.useSecret(principal, isAgent, p, credential, purpose)
 		if e != nil {
 			return statusFor(e.Code), e
 		}
@@ -216,6 +231,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		return http.StatusBadGateway, errs.New(errs.EProvider, "upstream request failed: "+err.Error())
 	}
 	defer resp.Body.Close()
+	if credential != "" && resp.StatusCode == http.StatusTooManyRequests {
+		h.credentialRateLimited(r.Context(), agentID, isAgent, lane, p, credential, resp.Header.Get("Retry-After"))
+	}
 
 	stripHop(resp.Header)
 	resp.Header.Del("Content-Length") // redaction may change the length
@@ -280,7 +298,7 @@ func (h *Handler) recordDecision(ctx context.Context, principal, agentID string,
 }
 
 // useSecret injects the profile secret: the agent's own scope first, then the node scope.
-func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, purpose string) (string, *errs.Error) {
+func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, secret, purpose string) (string, *errs.Error) {
 	if h.Vault == nil {
 		return "", errs.New(errs.EUnavailable, "vault is not available")
 	}
@@ -291,7 +309,7 @@ func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, purpose 
 	var err error
 	for _, sc := range scopes {
 		var v []byte
-		if v, err = h.Vault.Use(sc, p.Secret, principal, purpose, p.Name); err == nil {
+		if v, err = h.Vault.Use(sc, secret, principal, purpose, p.Name); err == nil {
 			return string(v), nil
 		}
 		var e *errs.Error
@@ -301,9 +319,9 @@ func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, purpose 
 	}
 	var e *errs.Error
 	if errors.As(err, &e) {
-		return "", errs.New(e.Code, fmt.Sprintf("secret %q for profile %q: %s", p.Secret, p.Name, e.Message))
+		return "", errs.New(e.Code, fmt.Sprintf("secret %q for profile %q: %s", secret, p.Name, e.Message))
 	}
-	return "", errs.New(errs.EInternal, fmt.Sprintf("secret %q for profile %q: %v", p.Secret, p.Name, err))
+	return "", errs.New(errs.EInternal, fmt.Sprintf("secret %q for profile %q: %v", secret, p.Name, err))
 }
 
 func statusFor(code string) int {

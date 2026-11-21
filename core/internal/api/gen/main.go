@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 )
@@ -52,6 +53,8 @@ var implementedMethods = map[string]methodBinding{
 	"approvals.list":    {params: api.ApprovalsListParams{}, result: api.ApprovalsListResult{}},
 	"approvals.show":    {params: api.ApprovalsShowParams{}, result: api.ApprovalView{}},
 	"approvals.decide":  {params: api.ApprovalsDecideParams{}, result: api.EscalateResult{}},
+	"budget.status":     {params: api.BudgetStatusParams{}, result: budget.Status{}},
+	"budget.set":        {params: budget.SetParams{}, result: budget.Status{}},
 }
 
 type coreAPISchema struct {

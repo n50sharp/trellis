@@ -15,7 +15,7 @@
   `node.db` tables (E06-S02)
 - [x] T040 [agy] `@trellis/checkpoints`: snapshot before first write in a turn, absent-file records, caps,
   list, rollback, `checkpoint` events, no git use (E04-S05)
-- [ ] T041 [claude] core `budget`: daily and monthly totals from `usage` events, `budget_state` events, stop gate on
+- [x] T041 [claude] core `budget`: daily and monthly totals from `usage` events, `budget_state` events, stop gate on
   model `net.request` (`E_CAP_REACHED`), `budget.status`, `budget.set`, credential pool with cooldown and `fallback`
   events (E20-S05, E20-S02 pool half, E20-S04 rest)
 - [x] T042 [agy] core `ledger.query` (filters by actor, type, time, agent, session; paging) and `audit.export`

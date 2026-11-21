@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/blob"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
@@ -161,6 +162,8 @@ var MethodPermissions = map[string][]PrincipalType{
 	"live.publish":              {PermAux},
 	"live.subscribe":            {PermAux},
 	"live.reply":                {PermAux},
+	"budget.status":             {PermAgent, PermAdmin},
+	"budget.set":                {PermAdmin},
 }
 
 // ClassifyPrincipal maps a resolved principal identifier (e.g. "aux", "agent:coder",
@@ -205,6 +208,7 @@ type Server struct {
 	Blobs     *blob.Store
 	OnStop    func(stop.Status)
 	Principal func(Peer) (string, error)
+	Budget    *budget.Budget // T041 budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
 
 	// Optional metadata returned by core.hello and policy.status.
 	NodeID       string
@@ -855,6 +859,10 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handlePolicyStatus()
 	case "escalate", "escalation.status", "approvals.list", "approvals.show", "approvals.decide":
 		return s.dispatchBroker(ctx, principal, method, params) // broker.go (T038)
+	case "budget.status":
+		return s.handleBudgetStatus(ctx, principal, params)
+	case "budget.set":
+		return s.handleBudgetSet(ctx, params)
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
 			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go
