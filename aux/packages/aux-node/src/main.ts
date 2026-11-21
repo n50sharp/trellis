@@ -1,17 +1,25 @@
-// CLI entrypoint for trellis-aux (`trellis-svc`): runs the core.v1 heartbeat service.
+// CLI entrypoint for trellis-aux (`trellis-svc`): runs the core.v1 heartbeat service and aux.v1 local API.
 // Specification references:
 // - docs/spec/03-architecture.md section 3.1 (line 85, process table row: trellis-aux as trellis-svc)
+// - docs/spec/03-architecture.md section 5.1 A1 (Local API and event stream)
 // - specs/002-m1-one-node/spec.md scenarios 2 and 5 (launch as trellis-svc, READY, heartbeat resilience)
 // - docs/spec/05-design.md section 2.1 & 2.2 (Transport, core.hello, health.ping)
+// - schema/v1/aux-api.json (aux.v1 socket and agent bus)
 
 import { Socket } from "node:net";
 import { parseArgs } from "node:util";
 
+import { CoreClient } from "@trellis/aux-sdk";
+
+import { startAuxApiServer } from "./api.ts";
+import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
 
 interface CliConfig {
   socket: string;
   intervalMs: number;
+  auxSocket?: string;
+  auxConfig?: string;
 }
 
 // Pipes are asynchronous on Windows: exit only after BOTH stdout (READY) and
@@ -34,6 +42,8 @@ function parseCliArgs(argv: string[]): CliConfig {
     options: {
       socket: { type: "string" },
       "interval-ms": { type: "string" },
+      "aux-socket": { type: "string" },
+      "aux-config": { type: "string" },
     },
     strict: true,
     allowPositionals: false,
@@ -54,10 +64,13 @@ function parseCliArgs(argv: string[]): CliConfig {
     intervalMs = parsed;
   }
 
-  return { socket, intervalMs };
+  const auxSocket = values["aux-socket"]?.trim() || undefined;
+  const auxConfig = values["aux-config"]?.trim() || undefined;
+
+  return { socket, intervalMs, auxSocket, auxConfig };
 }
 
-function main(): void {
+async function main(): Promise<void> {
   let config: CliConfig;
   try {
     config = parseCliArgs(process.argv.slice(2));
@@ -81,6 +94,47 @@ function main(): void {
   const stdinLifeline =
     process.platform === "win32" && process.stdin instanceof Socket && !process.stdin.isTTY;
 
+  let auxCoreClient: CoreClient | null = new CoreClient({ endpoint: config.socket });
+  let auxApiServer: AuxApiServerHandle | null = null;
+  const explicitAuxSocket = Boolean(config.auxSocket || process.env.TRELLIS_AUX_SOCKET?.trim());
+
+  try {
+    auxApiServer = await startAuxApiServer({
+      core: auxCoreClient,
+      socketPath: config.auxSocket,
+      configDir: config.auxConfig,
+    });
+    writeLogLine({
+      level: "info",
+      msg: "aux.v1 server listening",
+      socket: auxApiServer.socketPath,
+      config_dir: auxApiServer.configDir,
+    });
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    // When running unprivileged without an explicit TRELLIS_AUX_SOCKET (e.g. heartbeat-only tests),
+    // do not abort startup if the default system socket directory is not writable.
+    if (!explicitAuxSocket && (code === "EACCES" || code === "EPERM" || code === "EROFS")) {
+      writeLogLine({
+        level: "warn",
+        msg: "aux.v1 server skipped on default socket (permission denied)",
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await auxCoreClient.close();
+      auxCoreClient = null;
+    } else {
+      writeLogLine({
+        level: "error",
+        msg: "failed to start aux.v1 server",
+        error: err instanceof Error ? err.message : String(err),
+        exit_code: 1,
+      });
+      await auxCoreClient.close();
+      exitAfterStderrFlush(1);
+      return;
+    }
+  }
+
   const cleanupListeners = (): void => {
     process.removeListener("SIGINT", onSigint);
     process.removeListener("SIGTERM", onSigterm);
@@ -88,6 +142,19 @@ function main(): void {
       process.stdin.removeListener("end", onStdinClose);
       process.stdin.removeListener("close", onStdinClose);
       process.stdin.pause();
+    }
+  };
+
+  const closeAuxApi = async (): Promise<void> => {
+    const srv = auxApiServer;
+    auxApiServer = null;
+    if (srv) {
+      await srv.close().catch(() => {});
+    }
+    const cli = auxCoreClient;
+    auxCoreClient = null;
+    if (cli) {
+      await cli.close().catch(() => {});
     }
   };
 
@@ -103,7 +170,9 @@ function main(): void {
       }
       fatalExited = true;
       cleanupListeners();
-      exitAfterStderrFlush(info.exitCode);
+      void closeAuxApi().finally(() => {
+        exitAfterStderrFlush(info.exitCode);
+      });
     },
   });
 
@@ -121,7 +190,7 @@ function main(): void {
     }, 1500);
     forceTimer.unref();
 
-    void node.stop().finally(() => {
+    void Promise.allSettled([node.stop(), closeAuxApi()]).finally(() => {
       clearTimeout(forceTimer);
       exitAfterStderrFlush(0);
     });
@@ -148,7 +217,7 @@ function main(): void {
       exit_code: 1,
     });
     cleanupListeners();
-    exitAfterStderrFlush(1);
+    void closeAuxApi().finally(() => exitAfterStderrFlush(1));
   });
 
   process.on("unhandledRejection", (reason: unknown) => {
@@ -159,8 +228,8 @@ function main(): void {
       exit_code: 1,
     });
     cleanupListeners();
-    exitAfterStderrFlush(1);
+    void closeAuxApi().finally(() => exitAfterStderrFlush(1));
   });
 }
 
-main();
+void main();

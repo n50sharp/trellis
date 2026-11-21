@@ -1,0 +1,443 @@
+// aux.v1 local JSON-RPC 2.0 server (agents, chat, sessions, models, events).
+// Specification references:
+// - docs/spec/03-architecture.md section 5.1 A1 (Local API and event stream)
+// - schema/v1/aux-api.json (aux.v1 transport, methods, event notifications)
+// - docs/spec/05-design.md section 5.1 (Shared error enum in error.data.code)
+
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+
+import { CoreError, JsonRpcPeer, generateUuidV7 } from "@trellis/aux-sdk";
+import type { CoreClient } from "@trellis/aux-sdk";
+
+import { AgentManager } from "./agents.ts";
+import type { AgentSignal, BusEventPayload } from "./agents.ts";
+import {
+  loadAgentProfile,
+  loadModelsCatalog,
+  resolveAuxConfigDir,
+  rewriteAgentModel,
+  validateAgentName,
+} from "./config.ts";
+import { getSessionHistory, listSessions } from "./sessions.ts";
+
+export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/aux/aux.sock";
+export const DEFAULT_WINDOWS_AUX_PIPE = "\\\\.\\pipe\\trellis-aux";
+
+const WINDOWS_PIPE_RE = /^\\\\[.?]\\pipe\\[^\\]+/;
+
+export function resolveAuxSocketPath(override?: string): string {
+  const fromArg = override?.trim();
+  if (fromArg) return fromArg;
+
+  const fromEnv = process.env.TRELLIS_AUX_SOCKET?.trim();
+  if (fromEnv) return fromEnv;
+
+  if (process.platform === "win32") {
+    return DEFAULT_WINDOWS_AUX_PIPE;
+  }
+  return DEFAULT_LINUX_AUX_SOCKET;
+}
+
+function isWindowsPipe(p: string): boolean {
+  return WINDOWS_PIPE_RE.test(p);
+}
+
+function asObj(params: unknown): Record<string, unknown> {
+  if (params === undefined || params === null) return {};
+  if (typeof params === "object" && !Array.isArray(params)) {
+    return params as Record<string, unknown>;
+  }
+  throw new CoreError({
+    code: "E_BAD_REQUEST",
+    message: "params must be a JSON object",
+  });
+}
+
+function requireString(obj: Record<string, unknown>, key: string, allowEmpty = false): string {
+  const v = obj[key];
+  if (typeof v !== "string" || (!allowEmpty && v.trim().length === 0)) {
+    throw new CoreError({
+      code: "E_BAD_REQUEST",
+      message: `${key} must be a non-empty string`,
+    });
+  }
+  return v;
+}
+
+function optionalString(obj: Record<string, unknown>, key: string): string | undefined {
+  const v = obj[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") {
+    throw new CoreError({
+      code: "E_BAD_REQUEST",
+      message: `${key} must be a string`,
+    });
+  }
+  return v.trim().length > 0 ? v : undefined;
+}
+
+interface SubscriptionFilter {
+  agent?: string;
+  session_id?: string;
+}
+
+interface ClientSession {
+  peer: JsonRpcPeer;
+  subscriptions: SubscriptionFilter[];
+}
+
+interface ActiveTurn {
+  agent: string;
+  session_id: string;
+  turn_id: string;
+  caller: ClientSession | null;
+  finished: boolean;
+}
+
+export interface AuxApiServerOptions {
+  core: CoreClient;
+  socketPath?: string;
+  configDir?: string;
+  agentEntrypoint?: string;
+  busAttachTimeoutMs?: number;
+  helloTimeoutMs?: number;
+}
+
+export interface AuxApiServerHandle {
+  readonly socketPath: string;
+  readonly configDir: string;
+  close(): Promise<void>;
+}
+
+export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxApiServerHandle> {
+  const socketPath = resolveAuxSocketPath(opts.socketPath);
+  const configDir = resolveAuxConfigDir(opts.configDir);
+
+  const clients = new Set<ClientSession>();
+  const activeTurns = new Map<string, ActiveTurn>();
+
+  const dispatchBusEvent = (ev: BusEventPayload): void => {
+    const targets = new Set<ClientSession>();
+    const activeTurn = ev.turn_id ? activeTurns.get(ev.turn_id) : undefined;
+
+    if (activeTurn && activeTurn.caller && !activeTurn.caller.peer.isClosed) {
+      targets.add(activeTurn.caller);
+    }
+
+    for (const client of clients) {
+      if (client.peer.isClosed) continue;
+      for (const sub of client.subscriptions) {
+        if (sub.agent && sub.agent !== ev.agent) continue;
+        if (sub.session_id && sub.session_id !== ev.session_id) continue;
+        targets.add(client);
+        break;
+      }
+    }
+
+    for (const target of targets) {
+      target.peer.notify("event", ev);
+    }
+
+    if (activeTurn && (ev.type === "turn_end" || ev.type === "error")) {
+      activeTurn.finished = true;
+      activeTurns.delete(ev.turn_id);
+    }
+  };
+
+  const agents = new AgentManager({
+    core: opts.core,
+    configDir,
+    agentEntrypoint: opts.agentEntrypoint,
+    busAttachTimeoutMs: opts.busAttachTimeoutMs,
+    helloTimeoutMs: opts.helloTimeoutMs,
+    onBusEvent: dispatchBusEvent,
+    onAgentStopped: (agent) => {
+      for (const [turnId, turn] of activeTurns) {
+        if (turn.agent === agent && !turn.finished) {
+          dispatchBusEvent({
+            agent: turn.agent,
+            session_id: turn.session_id,
+            turn_id: turnId,
+            type: "error",
+            data: {
+              code: "E_UNAVAILABLE",
+              message: `agent "${agent}" bus closed while turn was running`,
+              hint: "send another message to restart the agent",
+            },
+          });
+        }
+      }
+    },
+  });
+
+  if (!isWindowsPipe(socketPath)) {
+    const dir = path.dirname(socketPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(dir, 0o700);
+    }
+    try {
+      const st = fs.lstatSync(socketPath);
+      if (st.isSocket()) {
+        fs.unlinkSync(socketPath);
+      }
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
+    }
+  }
+
+  const registerClientHandlers = (client: ClientSession): void => {
+    const { peer } = client;
+
+    peer.handle("agent.list", async () => {
+      const list = await agents.listAgents();
+      return { agents: list };
+    });
+
+    peer.handle("agent.start", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      return agents.startAgent(agent);
+    });
+
+    peer.handle("agent.signal", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      const signal = requireString(p, "signal") as AgentSignal;
+      return agents.signalAgent(agent, signal);
+    });
+
+    peer.handle("chat.send", async (rawParams, ctx) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const text = requireString(p, "text", true);
+      const model = optionalString(p, "model");
+      const session_id = optionalString(p, "session_id") ?? generateUuidV7();
+      const turn_id = generateUuidV7();
+
+      await agents.checkStopStatus(agent);
+      await agents.startAgent(agent);
+
+      const running = agents.getRunningEntry(agent);
+      if (!running) {
+        throw new CoreError({
+          code: "E_UNAVAILABLE",
+          message: `agent "${agent}" is not running`,
+          retryable: true,
+        });
+      }
+
+      const activeTurn: ActiveTurn = {
+        agent,
+        session_id,
+        turn_id,
+        caller: client,
+        finished: false,
+      };
+      activeTurns.set(turn_id, activeTurn);
+
+      ctx.afterResponse(() => {
+        const turnParams: Record<string, unknown> = {
+          session_id,
+          turn_id,
+          text,
+        };
+        if (model !== undefined) {
+          turnParams.model = model;
+        }
+        running.peer
+          .call<Record<string, unknown>>("turn.run", turnParams, { timeoutMs: 0 })
+          .then(
+            (res) => {
+              if (!activeTurn.finished) {
+                dispatchBusEvent({
+                  agent,
+                  session_id,
+                  turn_id,
+                  type: "turn_end",
+                  data: res && typeof res === "object" ? res : {},
+                });
+              }
+            },
+            (err: unknown) => {
+              if (!activeTurn.finished) {
+                const code = err instanceof CoreError ? err.code : "E_INTERNAL";
+                const message = err instanceof Error ? err.message : String(err);
+                dispatchBusEvent({
+                  agent,
+                  session_id,
+                  turn_id,
+                  type: "error",
+                  data: { code, message, hint: "" },
+                });
+              }
+            },
+          );
+      });
+
+      return { session_id, turn_id };
+    });
+
+    peer.handle("chat.cancel", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const session_id = requireString(p, "session_id");
+
+      const running = agents.getRunningEntry(agent);
+      if (!running) {
+        throw new CoreError({
+          code: "E_NOT_FOUND",
+          message: `agent "${agent}" is not running`,
+        });
+      }
+      const res = await running.peer.call<{ ok?: boolean }>("turn.cancel", { session_id });
+      return { ok: res?.ok !== false };
+    });
+
+    peer.handle("session.list", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      const sessions = await listSessions(opts.core, agent);
+      return { sessions };
+    });
+
+    peer.handle("session.history", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      const session_id = requireString(p, "session_id");
+      let limit: number | undefined;
+      if (p.limit !== undefined && p.limit !== null) {
+        if (typeof p.limit !== "number") {
+          throw new CoreError({ code: "E_BAD_REQUEST", message: "limit must be an integer" });
+        }
+        limit = p.limit;
+      }
+      const messages = await getSessionHistory(opts.core, agent, session_id, limit);
+      return { messages };
+    });
+
+    peer.handle("model.list", () => {
+      const models = loadModelsCatalog(configDir);
+      return { models };
+    });
+
+    peer.handle("model.set", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const scope = requireString(p, "scope");
+      if (scope !== "agent" && scope !== "session") {
+        throw new CoreError({
+          code: "E_BAD_REQUEST",
+          message: `scope must be "agent" or "session", got ${JSON.stringify(scope)}`,
+        });
+      }
+      const model = requireString(p, "model");
+      const session_id = optionalString(p, "session_id");
+      if (scope === "session" && !session_id) {
+        throw new CoreError({
+          code: "E_BAD_REQUEST",
+          message: "session_id is required when scope is session",
+        });
+      }
+
+      if (!loadAgentProfile(configDir, agent)) {
+        throw new CoreError({
+          code: "E_NOT_FOUND",
+          message: `agent profile "${agent}" not found`,
+        });
+      }
+
+      if (scope === "agent") {
+        rewriteAgentModel(configDir, agent, model);
+      }
+
+      await agents.startAgent(agent);
+      const running = agents.getRunningEntry(agent);
+      if (!running) {
+        throw new CoreError({
+          code: "E_UNAVAILABLE",
+          message: `agent "${agent}" is not running`,
+          retryable: true,
+        });
+      }
+
+      const busParams: Record<string, unknown> = { scope, model };
+      if (session_id !== undefined) {
+        busParams.session_id = session_id;
+      }
+      const res = await running.peer.call<{ ok?: boolean }>("model.set", busParams);
+      return { ok: res?.ok !== false };
+    });
+
+    peer.handle("events.subscribe", (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = optionalString(p, "agent");
+      if (agent !== undefined) {
+        validateAgentName(agent);
+      }
+      const session_id = optionalString(p, "session_id");
+      client.subscriptions.push({
+        ...(agent !== undefined ? { agent } : {}),
+        ...(session_id !== undefined ? { session_id } : {}),
+      });
+      return { ok: true };
+    });
+  };
+
+  const server = net.createServer((socket) => {
+    const peer = new JsonRpcPeer(socket);
+    const client: ClientSession = { peer, subscriptions: [] };
+    clients.add(client);
+    registerClientHandlers(client);
+    peer.onClose(() => {
+      clients.delete(client);
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      server.removeListener("error", reject);
+      try {
+        if (!isWindowsPipe(socketPath)) {
+          fs.chmodSync(socketPath, 0o600);
+        }
+        resolve();
+      } catch (err: unknown) {
+        server.close(() => reject(err));
+      }
+    });
+  });
+
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    agents.closeAll();
+    for (const client of Array.from(clients)) {
+      client.peer.close();
+    }
+    clients.clear();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    if (!isWindowsPipe(socketPath)) {
+      try {
+        fs.unlinkSync(socketPath);
+      } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          // Ignore unlink errors on cleanup.
+        }
+      }
+    }
+  };
+
+  return { socketPath, configDir, close };
+}

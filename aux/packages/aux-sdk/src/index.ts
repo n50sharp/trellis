@@ -41,6 +41,23 @@ export {
   UuidV7Generator,
 } from "./uuidv7.ts";
 
+export {
+  createJsonRpcPeer,
+  DEFAULT_MAX_LINE_BYTES,
+  JsonRpcCodes,
+  JsonRpcPeer,
+} from "./jsonrpc.ts";
+export type {
+  JsonRpcAnyNotificationHandler,
+  JsonRpcAnyRequestHandler,
+  JsonRpcCallOptions,
+  JsonRpcId,
+  JsonRpcNotificationHandler,
+  JsonRpcPeerOptions,
+  JsonRpcRequestContext,
+  JsonRpcRequestHandler,
+} from "./jsonrpc.ts";
+
 export type {
   Caps,
   CapsuleRef,

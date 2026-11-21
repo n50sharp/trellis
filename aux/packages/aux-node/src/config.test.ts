@@ -1,0 +1,246 @@
+// Tests for @trellis/aux-node config TOML parser, model catalog, agent profiles, and atomic model.set rewrite.
+// Specification references:
+// - docs/spec/05-design.md section 8 (agents/<agent>.toml)
+// - schema/v1/aux-api.json (transport.aux_config, model.list, model.set, bus.hello.result.profile)
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { CoreError } from "@trellis/aux-sdk";
+
+import {
+  listAgentProfiles,
+  loadAgentProfile,
+  loadModelsCatalog,
+  parseTomlSubset,
+  resolveAuxConfigDir,
+  rewriteAgentModel,
+} from "./config.ts";
+
+function makeTempDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "trellis-aux-cfg-"));
+}
+
+test("parseTomlSubset parses strings, numbers, bools, arrays, comments, and tables", () => {
+  const input = `
+# Top-level agent config
+schema_version = 1
+persona = "You are a helpful \\"agent\\".\\nBe concise."
+role = 'coder-role'
+active = true
+disabled = false
+max_retries = 3
+ratio = 0.45
+big = 128_000
+fallback = ["gpt-4.1", "claude-haiku-4-5"]
+toolsets = [
+  "files",
+  "shell", # trailing comment inside array
+]
+
+[caps]
+turns = 25
+tool_calls = 100
+input_tokens = 200_000
+wall_s = 300.5
+
+[model."claude-sonnet-4-6"]
+provider = "anthropic"
+api = "anthropic-messages"
+egress_profile = "anthropic"
+base_url = "https://api.anthropic.com"
+context_window = 200000
+max_output = 8192
+cost_input = 3.0
+cost_output = 15.0
+cost_cache_read = 0.3
+cost_cache_write = 3.75
+capabilities = ["text", "tools", "vision"]
+`;
+
+  const parsed = parseTomlSubset(input);
+  assert.equal(parsed.schema_version, 1);
+  assert.equal(parsed.persona, 'You are a helpful "agent".\nBe concise.');
+  assert.equal(parsed.role, "coder-role");
+  assert.equal(parsed.active, true);
+  assert.equal(parsed.disabled, false);
+  assert.equal(parsed.max_retries, 3);
+  assert.equal(parsed.ratio, 0.45);
+  assert.equal(parsed.big, 128000);
+  assert.deepEqual(parsed.fallback, ["gpt-4.1", "claude-haiku-4-5"]);
+  assert.deepEqual(parsed.toolsets, ["files", "shell"]);
+  assert.deepEqual(parsed.caps, {
+    turns: 25,
+    tool_calls: 100,
+    input_tokens: 200000,
+    wall_s: 300.5,
+  });
+
+  const models = parsed.model as Record<string, Record<string, unknown>>;
+  assert.equal(models["claude-sonnet-4-6"].provider, "anthropic");
+  assert.deepEqual(models["claude-sonnet-4-6"].capabilities, ["text", "tools", "vision"]);
+});
+
+test("parseTomlSubset supports multiline strings and rejects malformed TOML", () => {
+  const doc = parseTomlSubset(`
+persona = """
+Line 1
+Line 2"""
+notes = '''literal \\n stays'''
+`);
+  assert.equal(doc.persona, "Line 1\nLine 2");
+  assert.equal(doc.notes, "literal \\n stays");
+
+  assert.throws(() => parseTomlSubset(`broken = "unterminated`));
+  assert.throws(() => parseTomlSubset(`[unclosed`));
+  assert.throws(() => parseTomlSubset(`arr = ["a", 123`));
+});
+
+test("loadModelsCatalog and loadAgentProfile / listAgentProfiles read config directory", () => {
+  const dir = makeTempDir();
+  try {
+    fs.mkdirSync(path.join(dir, "agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "models.toml"),
+      `
+[model.claude-sonnet-4-6]
+provider = "anthropic"
+api = "anthropic-messages"
+egress_profile = "anthropic"
+context_window = 200000
+max_output = 8192
+cost_input = 3.0
+cost_output = 15.0
+cost_cache_read = 0.3
+cost_cache_write = 3.75
+capabilities = ["text", "tools"]
+
+[model."openai/gpt-4.1"]
+provider = "openai"
+api = "openai-completions"
+egress_profile = "openai"
+base_url = "https://api.openai.com/v1"
+context_window = 128000
+max_output = 4096
+cost_input = 2.0
+cost_output = 8.0
+cost_cache_read = 0.5
+cost_cache_write = 0.0
+capabilities = ["text", "tools"]
+`,
+      "utf8",
+    );
+
+    fs.writeFileSync(
+      path.join(dir, "agents", "coder.toml"),
+      `
+persona = "Senior engineer"
+role = "coder"
+model = "claude-sonnet-4-6"
+fallback = ["openai/gpt-4.1"]
+toolsets = ["files", "shell"]
+
+[caps]
+turns = 20
+tool_calls = 50
+input_tokens = 100000
+wall_s = 120
+`,
+      "utf8",
+    );
+
+    const models = loadModelsCatalog(dir);
+    assert.equal(models.length, 2);
+    assert.deepEqual(models[0], {
+      id: "claude-sonnet-4-6",
+      provider: "anthropic",
+      api: "anthropic-messages",
+      egress_profile: "anthropic",
+      context_window: 200000,
+      max_output: 8192,
+      cost: { input: 3.0, output: 15.0, cache_read: 0.3, cache_write: 3.75 },
+      capabilities: ["text", "tools"],
+    });
+    assert.equal(models[1].id, "openai/gpt-4.1");
+    assert.equal(models[1].base_url, "https://api.openai.com/v1");
+
+    const profile = loadAgentProfile(dir, "coder");
+    assert.deepEqual(profile, {
+      persona: "Senior engineer",
+      role: "coder",
+      model: "claude-sonnet-4-6",
+      fallback: ["openai/gpt-4.1"],
+      toolsets: ["files", "shell"],
+      caps: { turns: 20, tool_calls: 50, input_tokens: 100000, wall_s: 120 },
+    });
+
+    const list = listAgentProfiles(dir);
+    assert.equal(list.length, 1);
+    assert.equal(list[0].agent, "coder");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rewriteAgentModel rewrites only the model line byte-for-byte and leaves no temp files", () => {
+  const dir = makeTempDir();
+  try {
+    const agentsDir = path.join(dir, "agents");
+    fs.mkdirSync(agentsDir, { recursive: true });
+    const filePath = path.join(agentsDir, "coder.toml");
+
+    // Mix CRLF and comments to verify byte-for-byte preservation of everything else.
+    const original =
+      "# Header comment\r\n" +
+      "schema_version = 1\r\n" +
+      'persona = "Keep me intact"\r\n' +
+      'model = "claude-sonnet-4-6" # inline comment\r\n' +
+      'fallback = ["gpt-4.1"]\r\n' +
+      "\r\n" +
+      "[caps]\r\n" +
+      "turns = 12\r\n";
+    fs.writeFileSync(filePath, original, "utf8");
+
+    rewriteAgentModel(dir, "coder", "openai/gpt-4.1");
+
+    const updated = fs.readFileSync(filePath, "utf8");
+    const expected =
+      "# Header comment\r\n" +
+      "schema_version = 1\r\n" +
+      'persona = "Keep me intact"\r\n' +
+      'model = "openai/gpt-4.1" # inline comment\r\n' +
+      'fallback = ["gpt-4.1"]\r\n' +
+      "\r\n" +
+      "[caps]\r\n" +
+      "turns = 12\r\n";
+    assert.equal(updated, expected);
+    assert.deepEqual(fs.readdirSync(agentsDir), ["coder.toml"]);
+
+    assert.throws(
+      () => rewriteAgentModel(dir, "missing-agent", "x"),
+      (err: unknown) => err instanceof CoreError && err.code === "E_NOT_FOUND",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveAuxConfigDir honors env override and platform defaults", () => {
+  const prev = process.env.TRELLIS_AUX_CONFIG;
+  try {
+    delete process.env.TRELLIS_AUX_CONFIG;
+    if (process.platform === "win32") {
+      assert.ok(resolveAuxConfigDir().toLowerCase().endsWith("\\trellis\\config\\aux"));
+    } else {
+      assert.equal(resolveAuxConfigDir(), "/etc/trellis/aux");
+    }
+    process.env.TRELLIS_AUX_CONFIG = "/custom/aux/cfg";
+    assert.equal(resolveAuxConfigDir(), "/custom/aux/cfg");
+  } finally {
+    if (prev === undefined) delete process.env.TRELLIS_AUX_CONFIG;
+    else process.env.TRELLIS_AUX_CONFIG = prev;
+  }
+});
