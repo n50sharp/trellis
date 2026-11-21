@@ -494,3 +494,67 @@ func TestDefaultClientRefusesLoopback(t *testing.T) {
 		t.Fatalf("DefaultClient dialed loopback: %v", err)
 	}
 }
+
+type trailingReadGateBody struct {
+	io.ReadCloser
+	reads     atomic.Int32
+	allowTail <-chan struct{}
+	tailDone  chan struct{}
+	tailOnce  sync.Once
+}
+
+func (b *trailingReadGateBody) Read(p []byte) (int, error) {
+	if b.reads.Add(1) > 1 {
+		<-b.allowTail
+		n, err := b.ReadCloser.Read(p)
+		b.tailOnce.Do(func() { close(b.tailDone) })
+		return n, err
+	}
+	return b.ReadCloser.Read(p)
+}
+
+// TestStreamingResponseKeepsRequestBodyOpenForUpstream pins the T054 race: when upstream sends
+// response headers before net/http's transport finishes its trailing body Read/Close, WriteHeader
+// on the proxy must not close r.Body under it (requires ResponseController.EnableFullDuplex).
+func TestStreamingResponseKeepsRequestBodyOpenForUpstream(t *testing.T) {
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	e := newEnv(t, "agent:coder", anthropicProfile, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = io.WriteString(w, "ok")
+	})
+
+	allowTail := make(chan struct{})
+	tailDone := make(chan struct{})
+	orig := e.proxy.Config.Handler
+	e.proxy.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &trailingReadGateBody{ReadCloser: r.Body, allowTail: allowTail, tailDone: tailDone}
+		orig.ServeHTTP(w, r)
+	})
+
+	resp := e.do("POST", "/egress/anthropic/v1/messages", nil, "{}")
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	// Let the upstream transport perform its trailing EOF check on r.Body after response headers arrived.
+	close(allowTail)
+	select {
+	case <-tailDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream transport did not perform trailing body read")
+	}
+	close(release)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("body %q err=%v rec=%v", body, err, e.rec.Snapshot())
+	}
+}

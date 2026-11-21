@@ -243,8 +243,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		}
 		w.Header()[k] = vs
 	}
-	w.WriteHeader(resp.StatusCode)
 	rc := http.NewResponseController(w)
+	// Keep r.Body open while streaming the response: the upstream transport may still be
+	// finishing its trailing body Read/Close after response headers arrive, and closing
+	// r.Body inside WriteHeader would abort the upstream connection mid-stream.
+	_ = rc.EnableFullDuplex()
+	w.WriteHeader(resp.StatusCode)
 	_ = rc.Flush()
 	s := stream{rules: h.redact.snapshot()}
 	buf := make([]byte, 32*1024)
