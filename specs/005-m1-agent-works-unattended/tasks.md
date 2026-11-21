@@ -29,7 +29,7 @@
 - [x] T044 [agy] aux-node scheduler wiring: `cron.*` on aux.v1, projection into `node.db`, dispatch `turn.run`
   with job prompt/model/skills, run history and output, handover timer moved onto the scheduler (E06-S02,
   E06-S05 rest, E08-S05 rest)
-- [ ] T045 [claude] agent-runtime: `escalate` tool and approval wait, provenance and untrusted rule at the
+- [x] T045 [claude] agent-runtime: `escalate` tool and approval wait, provenance and untrusted rule at the
   approval boundary, checkpoints taken in the tool path (E05-S06 agent side, E10-S06 rest, E04-S05 wiring)
 
 ## Wave 3

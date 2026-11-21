@@ -2,6 +2,8 @@
 // session rebuild from ledger.read, caps, retry/fallback error handling, usage/cost, and model.set.
 // Spec: docs/spec/03-architecture.md section 5.2 A3, docs/spec/05-design.md sections 2.2, 5.1, 6.1,
 // schema/v1/aux-api.json, schema/v1/events.json, stories E04-S03, E04-S04, E06-S05, E06-S06, E20-S01, E20-S03, E20-S04.
+// T045 (spec 005 plan decisions 8, 9): escalation tools with runtime-built provenance (escalate.ts, untrusted.ts),
+// and checkpoints before the first write of each turn (checkpoint-wiring.ts), stories E05-S06, E10-S06, E04-S05.
 
 import os from "node:os";
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
@@ -41,6 +43,8 @@ import {
 import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
 import { createDefaultRegistry, isClarifyResult, type GuardNotice, type Registry, type ToolContext } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
+import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
+import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
 import type { JsonRpcPeer } from "./bus.ts";
 import {
   classifyProviderError,
@@ -53,7 +57,7 @@ import { makeLaneSummarize } from "./lane.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
-import { fenceToolContent, UNTRUSTED_TOOLS } from "./untrusted.ts";
+import { buildProvenance, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
   resolveCatalogModel,
   toPiModel,
@@ -78,6 +82,10 @@ export interface AgentRuntimeOptions {
   profile: AgentProfile;
   catalog: CatalogModel[];
   retryBackoffsMs?: readonly number[];
+  /** Core broker calls (escalate, escalation.status, blob.get). Defaults to the core client. */
+  broker?: BrokerCore;
+  /** Checkpoint hook per session. Defaults to a Checkpointer under `<home>/checkpoints`. */
+  checkpointHook?: (sessionId: string) => BeforeWriteHook;
 }
 
 const TOOL_USE_FRAME =
@@ -224,6 +232,9 @@ export class AgentRuntime {
   private readonly retryBackoffsMs: readonly number[];
   private defaultModel: CatalogModel;
   private readonly sessions = new Map<string, SessionEntry>();
+  private readonly provenanceTables = new Map<string, ProvenanceTable>();
+  private readonly checkpointers = new Map<string, BeforeWriteHook>();
+  private readonly checkpointHook?: (sessionId: string) => BeforeWriteHook;
 
   constructor(opts: AgentRuntimeOptions) {
     this.agentId = opts.agentId;
@@ -235,7 +246,8 @@ export class AgentRuntime {
     this.profile = opts.profile;
     this.resolved = resolveProfile(opts.profile);
     this.catalog = opts.catalog;
-    this.registry = createDefaultRegistry();
+    this.checkpointHook = opts.checkpointHook;
+    this.registry = checkpointedRegistry(createDefaultRegistry(), (ctx) => this.checkpointerFor(ctx.sessionId));
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
 
     const initialModel = resolveCatalogModel(this.catalog, this.profile.model) ?? this.catalog[0];
@@ -274,6 +286,10 @@ export class AgentRuntime {
         currentUserMsgId: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.userMsgEventId,
       }),
       ...files.tools,
+      ...escalationTools({
+        core: opts.broker ?? brokerCoreFrom(this.core),
+        provenance: (sessionId) => this.provenanceFor(sessionId),
+      }),
     ]) {
       this.registry.register(tool);
     }
@@ -290,6 +306,54 @@ export class AgentRuntime {
     this.bus.onRequest((method, params) => this.handleBusRequest(method, params));
   }
 
+  /** The session's untrusted-source table (filled by the fence wrapper at ingest). */
+  private provenanceTable(sessionId: string): ProvenanceTable {
+    let t = this.provenanceTables.get(sessionId);
+    if (!t) {
+      t = new ProvenanceTable();
+      this.provenanceTables.set(sessionId, t);
+    }
+    return t;
+  }
+
+  /** Provenance for an escalation: untrusted sources in the context window, user messages as trusted. */
+  private provenanceFor(sessionId: string): ProvenanceEntry[] {
+    const s = this.sessions.get(sessionId);
+    if (!s) return [];
+    const items = s.ctxState.items;
+    const windowIds = new Set(items.map((i) => i.event_id));
+    const userIds = items.filter((i) => i.kind === "user_msg").map((i) => i.event_id);
+    if (s.activeTurn?.userMsgEventId) userIds.push(s.activeTurn.userMsgEventId);
+    return buildProvenance(this.provenanceTable(sessionId), windowIds, userIds);
+  }
+
+  /** One checkpointer per session; its ledger events carry the session id. */
+  private checkpointerFor(sessionId: string): BeforeWriteHook {
+    let c = this.checkpointers.get(sessionId);
+    if (!c) {
+      c =
+        this.checkpointHook?.(sessionId) ??
+        sessionCheckpointer({
+          agentHome: this.home,
+          workspace: this.workspace,
+          append: async (ev) => {
+            await this.core.ledgerAppend([
+              {
+                kind: ev.kind,
+                agent_id: this.agentId,
+                session_id: sessionId,
+                turn_id: ev.turn_id ?? null,
+                sensitivity: ev.sensitivity,
+                payload: ev.payload,
+              },
+            ]);
+          },
+        });
+      this.checkpointers.set(sessionId, c);
+    }
+    return c;
+  }
+
   async close(): Promise<void> {
     for (const session of this.sessions.values()) {
       session.activeTurn?.abortController.abort();
@@ -298,6 +362,8 @@ export class AgentRuntime {
       await this.registry.endSession(session.sessionId);
     }
     this.sessions.clear();
+    this.provenanceTables.clear();
+    this.checkpointers.clear();
   }
 
   private async handleBusRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -370,7 +436,10 @@ export class AgentRuntime {
     const item = await this.compiler.ingest(ctxState, ev);
     if (item && item.kind === "tool_result" && item.toolName && UNTRUSTED_TOOLS.has(item.toolName)) {
       const msg = item.message as ToolResultMessage;
-      const fenced = fenceToolContent(item.toolName, msg.content as Array<{ type: string; text?: string }>);
+      const fenced = fenceToolContent(item.toolName, msg.content as Array<{ type: string; text?: string }>, {
+        table: this.provenanceTable(ctxState.session_id),
+        id: item.event_id,
+      });
       item.message = { ...msg, content: fenced } as Message;
       const txt = fenced
         .filter((b): b is { type: "text"; text: string } => b.type === "text" && typeof b.text === "string")
@@ -424,7 +493,7 @@ export class AgentRuntime {
       pendingGuardPromises: [],
     };
 
-    const toolsets = this.resolved.toolsets;
+    const toolsets = this.resolved.toolsets.includes(ESCALATION_TOOLSET) ? this.resolved.toolsets : [...this.resolved.toolsets, ESCALATION_TOOLSET];
     const hasWebToolset = toolsets.includes("web");
     const toolCtx: ToolContext = {
       agentId: this.agentId,

@@ -29,7 +29,21 @@ export type { LaneConfig, ResolvedProfile } from "./profile.ts";
 
 export { REDACTED, redactSecrets } from "./redact.ts";
 export { isTrivialPrompt } from "./retrieval.ts";
-export { fenceToolContent, fenceUntrusted, isFenced, UNTRUSTED_TOOLS } from "./untrusted.ts";
+export { buildProvenance, fenceToolContent, fenceUntrusted, isFenced, ProvenanceTable, UNTRUSTED_TOOLS } from "./untrusted.ts";
+export type { ProvenanceEntry } from "./untrusted.ts";
+export {
+  brokerCoreFrom,
+  capOutput,
+  capProvenance,
+  ESCALATE_DESCRIPTION,
+  ESCALATION_OPS,
+  ESCALATION_TOOLSET,
+  escalationTools,
+  formatTicket,
+} from "./escalate.ts";
+export type { BrokerCore, EscalateDeps, Ticket, TicketState } from "./escalate.ts";
+export { checkpointedRegistry, FILE_MUTATING_TOOLS, sessionCheckpointer, withCheckpoint } from "./checkpoint-wiring.ts";
+export type { BeforeWriteHook } from "./checkpoint-wiring.ts";
 
 export { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
 export type { UsageEventPayload } from "./usage.ts";

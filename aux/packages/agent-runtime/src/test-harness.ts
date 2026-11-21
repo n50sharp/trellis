@@ -96,6 +96,9 @@ export type UpstreamScriptStep =
       chunks: string[];
     };
 
+/** Returned by a setRpcHandler handler to fall through to the built-in methods. */
+export const RPC_UNHANDLED: unique symbol = Symbol("rpc-unhandled");
+
 export function testEndpoint(prefix = "trellis-test-rt"): { endpoint: string; cleanup: () => void } {
   if (process.platform === "win32") {
     return {
@@ -138,6 +141,10 @@ export interface FakeCoreAndUpstream {
   setStopped(stopped: boolean): void;
   setEgressError(status: number, body: unknown): void;
   setWebHandler(handler: ((path: string) => { status: number; headers?: Record<string, string>; body: string }) | undefined): void;
+  /** Every core JSON-RPC method call received, in order (T045: assert no approvals.* call). */
+  coreCalls: Array<{ method: string; params: Record<string, unknown> }>;
+  /** Handles extra core methods (escalate, escalation.status, blob.get). Throw {code,message} for an error. */
+  setRpcHandler(handler: ((method: string, params: Record<string, unknown>) => unknown | Promise<unknown> | typeof RPC_UNHANDLED) | undefined): void;
   /** Opens a bus peer connection via bus.attach (just like aux-node). */
   attachBus(agent: string, launchId: string): Promise<FakeBusPeer>;
   close(): Promise<void>;
@@ -318,6 +325,8 @@ export async function startFakeCoreAndUpstream(opts?: {
   let stopped = false;
   let egressOverrideError: { status: number; body: unknown } | undefined;
   let webHandler: ((path: string) => { status: number; headers?: Record<string, string>; body: string }) | undefined;
+  const coreCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  let rpcHandler: ((method: string, params: Record<string, unknown>) => unknown | Promise<unknown> | typeof RPC_UNHANDLED) | undefined;
 
   // Fake upstream server (separate socket, only reached by core's /egress/ proxy)
   const upstreamServer = http.createServer({ keepAlive: false }, (req: IncomingMessage, res: ServerResponse) => {
@@ -525,6 +534,22 @@ export async function startFakeCoreAndUpstream(opts?: {
           }) + "\n",
         );
       };
+
+      coreCalls.push({ method: req.method, params: req.params ?? {} });
+      if (rpcHandler && req.method !== "core.hello" && req.method !== "ledger.append" && req.method !== "ledger.read") {
+        const h = rpcHandler;
+        void (async () => {
+          try {
+            const r = await h(req.method, req.params ?? {});
+            if (r === RPC_UNHANDLED) sendErr("E_NOT_FOUND", `unknown method ${req.method}`);
+            else sendOk(r);
+          } catch (e) {
+            const err = e as { code?: string; message?: string };
+            sendErr(err.code ?? "E_INTERNAL", err.message ?? String(e));
+          }
+        })();
+        return false;
+      }
 
       if (stopped && req.method !== "core.hello" && req.method !== "ledger.read") {
         sendErr("E_STOPPED", "emergency stop active");
@@ -845,6 +870,10 @@ export async function startFakeCoreAndUpstream(opts?: {
     timeline,
     upstreamRequests,
     egressRequests,
+    coreCalls,
+    setRpcHandler(handler) {
+      rpcHandler = handler;
+    },
     enqueueStep(step) {
       steps.push(step);
     },

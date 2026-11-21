@@ -1,5 +1,7 @@
 // Untrusted tagging (E10-S06; card T034 step 6): tool results from web tools and from recall/history tools reach
 // the model inside one fence. The ledger keeps the raw result; only the model's view is wrapped.
+// Provenance (card T045 step 1, E10-S06 rest): the same wrapper registers each fenced result in the session's
+// ProvenanceTable; the escalate tool sends every untrusted source still in the context window as provenance.
 
 /** Tools whose results are untrusted data, by tool name. */
 export const UNTRUSTED_TOOLS: ReadonlySet<string> = new Set([
@@ -32,8 +34,54 @@ export function isFenced(text: string): boolean {
   return text.startsWith("<untrusted source=");
 }
 
-/** Wraps the text blocks of a tool result for an untrusted tool; other tools pass through unchanged. */
-export function fenceToolContent<T extends { type: string; text?: string }>(toolName: string, content: readonly T[]): T[] {
+export interface ProvenanceEntry {
+  id: string;
+  trust: "trusted" | "untrusted";
+}
+
+/** Per-session table of untrusted sources (ledger event ids of fenced tool results) the model has seen. */
+export class ProvenanceTable {
+  private readonly sources = new Map<string, string>();
+
+  /** Records an untrusted source by its ledger event id and the tool that produced it. */
+  register(id: string, toolName: string): void {
+    if (id && !this.sources.has(id)) this.sources.set(id, toolName);
+  }
+
+  has(id: string): boolean {
+    return this.sources.has(id);
+  }
+
+  /** Untrusted ids in registration order, optionally only those still in the context window. */
+  untrustedIds(inWindow?: (id: string) => boolean): string[] {
+    return [...this.sources.keys()].filter((id) => !inWindow || inWindow(id));
+  }
+
+  get size(): number {
+    return this.sources.size;
+  }
+}
+
+/**
+ * Provenance for an escalation: every untrusted source in the context window as `untrusted` and every user
+ * message id as `trusted`. Built only by the runtime; the model never supplies it.
+ */
+export function buildProvenance(table: ProvenanceTable, windowIds: ReadonlySet<string>, userMsgIds: readonly string[]): ProvenanceEntry[] {
+  const out: ProvenanceEntry[] = table.untrustedIds((id) => windowIds.has(id)).map((id) => ({ id, trust: "untrusted" as const }));
+  for (const id of new Set(userMsgIds)) if (id) out.push({ id, trust: "trusted" });
+  return out;
+}
+
+/**
+ * Wraps the text blocks of a tool result for an untrusted tool; other tools pass through unchanged. With
+ * `register`, an untrusted result is recorded in the session's provenance table under its ledger event id.
+ */
+export function fenceToolContent<T extends { type: string; text?: string }>(
+  toolName: string,
+  content: readonly T[],
+  register?: { table: ProvenanceTable; id: string },
+): T[] {
   if (!UNTRUSTED_TOOLS.has(toolName)) return [...content];
+  register?.table.register(register.id, toolName);
   return content.map((b) => (b.type === "text" && typeof b.text === "string" && !isFenced(b.text) ? { ...b, text: fenceUntrusted(toolName, b.text) } : b));
 }
