@@ -106,17 +106,22 @@
       }
     },
     "blob.get": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "X",
         "G",
         "P",
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "BlobGetParams",
+      "result_type": "BlobGetResult",
+      "params": {
+        "ref": "string"
+      },
+      "result": {
+        "data": "string",
+        "size": "int"
+      }
     },
     "blob.put": {
       "implemented": false,
@@ -781,6 +786,13 @@
       "count": "int",
       "data": "string",
       "format": "string"
+    },
+    "BlobGetParams": {
+      "ref": "string"
+    },
+    "BlobGetResult": {
+      "data": "string",
+      "size": "int"
     },
     "BudgetStatusParams": {
       "agent_id": "string"

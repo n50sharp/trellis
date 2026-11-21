@@ -85,6 +85,8 @@ Permission column: **X** = aux, **G** = agent (own resources only), **P** = plug
 | `live.subscribe` (R2) | `kinds[]` from `watch`, `lease`, `input` (pane node) or `frame`, `overlay`, `withheld` (overlord) | stream of verified live messages | X | E16-S15 |
 | `live.reply` (R2) | `corr_id`, `payload` | `ok` | X | E16-S09 |
 
+Note: `blob.get` is served over JSON-RPC (`{ref}` -> `{size, data}` base64) up to 8 MiB for now; HTTP streaming is deferred.
+
 **Overlord-only methods** (aux on the overlord):
 
 | Method | Params | Result | Stories |

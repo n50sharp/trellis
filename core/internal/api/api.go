@@ -857,6 +857,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleLedgerQuery(ctx, principal, params)
 	case "audit.export":
 		return s.handleAuditExport(ctx, params)
+	case "blob.get":
+		return s.handleBlobGet(ctx, principal, params)
 	case "ledger.head":
 		return s.handleLedgerHead()
 	case "ledger.verify":

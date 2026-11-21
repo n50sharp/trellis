@@ -43,6 +43,7 @@ var implementedMethods = map[string]methodBinding{
 	"ledger.read":   {params: api.LedgerReadParams{}, result: api.LedgerReadResult{}},
 	"ledger.query":  {params: api.LedgerQueryParams{}, result: api.LedgerQueryResult{}},
 	"audit.export":  {params: api.AuditExportParams{}, result: api.AuditExportResult{}},
+	"blob.get":      {params: api.BlobGetParams{}, result: api.BlobGetResult{}},
 	"ledger.head":   {params: nil, result: api.LedgerHeadResult{}},
 	"ledger.verify": {params: api.LedgerVerifyParams{}, result: api.LedgerVerifyResult{}},
 	"policy.decide": {params: policy.Request{}, result: api.PolicyDecideResult{}},
