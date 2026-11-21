@@ -59,3 +59,69 @@ In `"json"` (JSON lines) format, each line also includes `payload` as a JSON val
 
 - **Redaction**: `ledger.query` and `audit.export` pass payloads, summaries, and serialized output through `Server.Redact` (vault secret filter), keeping secret values redacted as `[redacted:<name>]`. Encrypted payloads (`key_id` set) are never emitted as plaintext.
 - **Filter Index**: Queries use a rebuildable sidecar SQLite index (`<ledger>.index.db`) indexed by `(kind, principal, seq)`, `(kind, seq)`, `(principal, seq)`, `(ts_ns, seq)`, `(agent_id, seq)`, and `(session_id, seq)`. If the index file is missing, stale, or corrupt, it is automatically rebuilt from `ledger.db` without modifying `ledger.db` or affecting `ledger.verify`.
+
+## Escalations and budgets
+
+Spec: `specs/005-m1-agent-works-unattended/plan.md` decisions 2 to 4 and 6; architecture K5 and K6.
+
+### Escalations (`escalate`, `approvals.*`)
+
+An agent asks for one of four typed operations; it never sends a shell string.
+
+| op | what the helper runs (Linux) | risk |
+|----|------------------------------|------|
+| `fs.write_outside` | built-in: writes `content` to the absolute `path` (temp file + atomic rename, mode 0600). Refused under the agent homes (`--homes-dir`) and workspaces (`--workspaces-dir`), through any symlink, or onto a non-regular file. | medium |
+| `service.restart` | `/usr/bin/systemctl restart <name>` | medium |
+| `pkg.install` | `/usr/bin/apt-get install -y --no-install-recommends -- <name>[=<version>]` with `DEBIAN_FRONTEND=noninteractive` | high |
+| `exec.raw` | `argv` as given; `argv[0]` must be an absolute path (no PATH search) | critical |
+
+Policy decides each request: `forbid` refuses it, `permit` runs it at once, `ask` parks it for the owner.
+`exec.raw` **always asks**: the broker never self-approves it, whatever the policy says, because an arbitrary
+binary cannot be bounded by a pattern. Parked requests expire after `ttl_s` (default 15 minutes, max 24 hours);
+silence never approves.
+
+Approved actions run in `trellisd helper`, a child process the core starts from its own executable (root on
+Linux; LocalSystem on Windows once T043b lands, until then every op on Windows fails with `E_UNAVAILABLE`). The
+helper reads the grant over stdin, re-verifies its signature, node, expiry and single use against the trust
+store, re-resolves and re-hashes the binary, recomputes the action digest and only then runs argv with a fixed
+environment (`PATH`, `LANG=C`, `LC_ALL=C`; nothing inherited), a timeout (60 s by default, 90 s for
+`service.restart`, 300 s for `pkg.install`) and stdout and stderr capped at 64 KiB each (a truncated stream
+ends with `[trellis: output truncated at 65536 bytes]`). The transcript (OS user, pid, exe, exit code, output)
+is stored as blobs and recorded in `grant_used`.
+
+State (all under `--state-dir`, default the directory holding the ledger):
+
+| path | contents |
+|------|----------|
+| `approval.key` | node approval key (Ed25519 seed; vault directory permissions, owner only) |
+| `broker/requests.json` | parked and finished requests (survive a restart; a run cut by a crash is marked failed) |
+| `broker/used_grants.json` | grants the broker consumed (replays refused after restart) |
+| `broker/trust.json` | public approver keys the helper verifies grants with (rewritten at start) |
+| `broker/helper_used_grants.json` | the helper's own single-use table |
+
+Approving: the owner calls `approvals.list`, `approvals.show <id>` and `approvals.decide {id, decision:
+approve|deny, reason}` on the admin endpoint. Once the T047 CLI exists this is `trellis approvals list` /
+`trellis approvals approve <id>` / `trellis approvals deny <id> --reason ...`; until then use the core API
+directly. Agents can neither decide nor see other agents' requests.
+
+### Budgets
+
+`trellisd serve --core-config <file>` (default `/etc/trellis/core.toml`, Windows
+`C:\ProgramData\Trellis\config\core.toml`; a missing file means no limits, a malformed `[budget]` table stops
+the core from starting):
+
+```toml
+[budget]
+timezone = "Europe/Paris"   # IANA name; default UTC
+agent_daily_usd = 5.0       # default daily limit per agent; 0 or absent = unlimited
+node_monthly_usd = 100.0    # node limit per local month; 0 or absent = unlimited
+
+[budget.agents]             # per-agent daily limits
+coder = 2.5
+```
+
+Totals are summed from `usage` events in the ledger. At 80 percent the core records `budget_state warning`
+once; at 100 percent it records `stopped` and the egress proxy answers new model `net.request` calls with
+`E_CAP_REACHED`. In-flight calls, parked approvals and the helper are never cancelled by a budget. Limits
+changed with `budget.set` are kept in `<state-dir>/budget.json` and win over the config file; `budget.status`
+shows the totals and states.

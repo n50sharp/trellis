@@ -22,7 +22,7 @@
   (CSV, JSON), index for the filters, 100k-record timing test (E22-S02)
 
 ## Wave 2
-- [ ] T043 [claude] privileged helper (Linux part, runner, helper subcommand, wiring of broker and budget into trellisd): `trellisd helper` runner for the four ops on Linux (root) and Windows
+- [x] T043 [claude] privileged helper (Linux part, runner, helper subcommand, wiring of broker and budget into trellisd): `trellisd helper` runner for the four ops on Linux (root) and Windows
   (LocalSystem), broker channel as Windows named pipe with agent-SID DACL and client SID/pid verification, replay,
   alter, expire and parked-restart privileged tests (E05-S07 rest, E05-S10 rest)
 - [ ] T043b [agy] Windows side of the helper: runner commands, LocalSystem helper start, broker pipe SID/pid checks (E05-S07 Windows, E05-S10 rest)

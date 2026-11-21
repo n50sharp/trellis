@@ -20,6 +20,7 @@ import (
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/blob"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
@@ -37,7 +38,8 @@ Commands:
   serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir> [--node <path>])
   ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
   doctor        check sandbox and network fence availability (prints JSON)
-  sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)`
+  sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
+  helper        privileged escalation helper (started by the core; one JSON request on stdin)`
 
 	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
@@ -85,6 +87,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return runDoctor(ctx, args[1:], stdout, stderr)
 	case "sandbox-exec":
 		return runSandboxExec(args[1:], stdout, stderr)
+	case "helper":
+		return runHelper(ctx, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, usageText)
 		return 2
@@ -394,6 +398,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.StringVar(&nodeID, "node-id", "n-local", "local node identifier")
 	fs.StringVar(&role, "role", "minion", "node role (minion|overlord)")
 	egressPath := egressFlag(fs)
+	coreConfig := fs.String("core-config", budget.DefaultConfigPath(), "core config file ([budget] keys; missing file = no limits)")
 	procOpts := addProcFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
@@ -526,6 +531,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := setupProc(ctx, fs, procOpts, srv, launcher, w, stopStore, stateDir, stderr); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: proc methods: %v\n", err)
 		return 1
+	}
+	if _, err := serveBudget(srv, w, *coreConfig, stateDir); err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: budget: %v\n", err)
+		return 1
+	}
+	if _, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
+		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}}); err != nil {
+		srv.Logf("broker unavailable: %v", err)
 	}
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
