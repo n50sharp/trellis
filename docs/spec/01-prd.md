@@ -13,6 +13,7 @@
 
 | Version | Date | Change |
 |---|---|---|
+| v0.4 | 2026-11-21 | **Desktop app now in scope**, per Cheng ("would like it to have desktop version included"). The web dashboard stays the primary UI and the only one the node serves; a desktop shell (Tauri, wrapping the same dashboard over the tailnet) is added as an owner-side client, planned for R2 with App Canvas. Shell scope: native window and tray, approval and takeover notifications, pairing to the overlord, and opening local files and folders for the owner; agent-driven apps still run on the node and are shown on the App Canvas. Epic and stories (E35) are not yet written or sized: to be done in R2 planning; totals below are unchanged until then. Replaces the "no desktop app" default. |
 | v0.3 | 2026-11-20 | **App Canvas** for E16, per Cheng ("canvas to show the apps running in the browser and the actions on it"). The pane is viewed and driven on an HTML canvas fed by browser screencast frames, with an action overlay, step timeline, replay, takeover on the same canvas, a fleet canvas board, and a virtual-desktop source for the fallback (architecture ADR-007, flow 6.7, A10; design section 10). E16-S03, S04, S06, S08 refined (IDs and points kept). New stories E16-S09 to E16-S16, all "(new, CE estimate)": 7 in R2 (36 points), 1 in R3 (8 points). E16 stays in R2/R3: the canvas has nothing to show until E16-S01 and S02 exist, and those need the MVP sandbox, vault, ledger and policy first. Totals recomputed by `scripts/prd_totals.py`: 216 stories, 1069 points (MVP 629, R2 333, R3 107); about 14, 7 and 3 sprints at 48 points. |
 | v0.2 | 2026-11-20 | Cheng's changes applied. (1) **Linux and Windows both in MVP**; a Windows overlord must be possible. E05-S03 and E24-S03 moved R2 to MVP; new MVP stories E05-S10 (Windows helper channel, containment and network fence, 8) and E24-S08 (Windows overlord, 5), both "(new, CE estimate)". (2) **macOS moved to R3 "Could"** (E05-S04, E24-S04), not a non-goal: the stories keep their IDs and points so the work is not lost. (3) **New requirement 4.7**: implementation languages are decided from the capabilities in ADR-001 (`03-architecture.md`); Cheng accepted Go core + TypeScript aux on 2026-11-20. (4) Open questions Q1-Q8 are now **decisions** (section 6): Q4 answered by change 1, the others as recommended. Section 5 totals recomputed by `scripts/prd_totals.py`: 208 stories, 1025 points (MVP 629, R2 297, R3 99). Story IDs unchanged. |
 | v0.1 | 2026-11-20 | First draft, 34 epics, 206 stories, calibrated by dev3 (commit `76b2bd6`, points merged in `7703a8a`). |
@@ -70,7 +71,7 @@ The fleet today runs on Hermes profiles on one host plus the Squads bolt-on for 
 
 - Multi-tenant SaaS, billing, or accounts for outside customers. One owner, one private network.
 - More than one overlord per network, or automatic overlord election (a false failover is worse than a short outage [N§3]).
-- A native desktop app shell. The web dashboard is the UI; a desktop wrapper is out of scope [M§7 Q5].
+- A desktop app that replaces the web dashboard, or runs the agents on the owner's PC. A desktop shell around the dashboard is IN scope from v0.4 (R2, epic E35 to be written); the node still serves the web UI.
 - macOS before R3. macOS stories (E05-S04, E24-S04) are R3 "Could" by owner decision (2026-11-20).
 - Supporting every chat platform Hermes supports. CLI, web, and one messenger first [H§8].
 - Reimplementing Hermes or Pi in full, or depending on Pi Gen 2 (Chord/Durable) code, which is experimental [P§0, P§7].
@@ -690,7 +691,7 @@ Note: E16 (embedded web app, Cheng's capability 16) is wholly in R2 because it d
 
 ## 6. Decisions (formerly open questions)
 
-Cheng decided on 2026-11-20: Q4 by his change 1 (Linux and Windows in MVP), every other question as recommended below. Defaults taken without asking, still standing: no hardware attestation before R3; web dashboard only, no desktop app; embedding model licence checked in architecture; Trellis' own code licence stays private.
+Cheng decided on 2026-11-20: Q4 by his change 1 (Linux and Windows in MVP), every other question as recommended below. Defaults taken without asking, still standing: no hardware attestation before R3; web dashboard first, desktop shell added by Cheng 2026-11-21 (v0.4, R2); embedding model licence checked in architecture; Trellis' own code licence stays private.
 
 | # | Question | Decision (2026-11-20) |
 |---|---|---|
