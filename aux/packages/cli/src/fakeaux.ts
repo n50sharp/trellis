@@ -57,7 +57,7 @@ export async function startFakeAux(): Promise<FakeAux> {
     peer.onAnyRequest((method, raw) => {
       const params = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       calls.push({ method, params });
-      const agent = String(params.agent ?? "");
+      const agent = String(params.agent ?? params.agent_id ?? "");
       if (agent === "ghost") {
         throw new CoreError({ code: "E_NOT_FOUND", message: `agent profile "ghost" not found` });
       }
@@ -124,6 +124,284 @@ export async function startFakeAux(): Promise<FakeAux> {
         }
         case "chat.send":
           return chatSend(peer, params);
+        case "approvals.list": {
+          const all = [
+            {
+              id: "esc-1",
+              state: "pending",
+              op: "fs.write_outside",
+              risk: "medium",
+              agent: "coder",
+              digest: "sha256:abc123",
+              expires: "2026-11-21T12:15:00Z",
+              justification: "need hosts entry",
+              justification_marked: '<<untrusted "need hosts entry">>',
+              untrusted_fields: ["justification", "provenance"],
+              args: { path: "/etc/hosts", content: "127.0.0.1 test\n" },
+            },
+            {
+              id: "esc-2",
+              state: "done",
+              op: "service.restart",
+              risk: "medium",
+              agent: "coder",
+              digest: "sha256:def456",
+              expires: "2026-11-21T11:15:00Z",
+              justification: "reload nginx",
+              justification_marked: '<<untrusted "reload nginx">>',
+              untrusted_fields: ["justification", "provenance"],
+              args: { name: "nginx" },
+            },
+          ];
+          const state = typeof params.state === "string" ? params.state : "";
+          return { approvals: state ? all.filter((a) => a.state === state) : all };
+        }
+        case "approvals.show": {
+          const id = String(params.id ?? "");
+          if (id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `approval "${id}" not found` });
+          }
+          return {
+            id,
+            state: "pending",
+            op: "fs.write_outside",
+            risk: "medium",
+            agent: "coder",
+            principal: "agent:coder",
+            session: "S-1",
+            digest: "sha256:abc123",
+            binary: "/usr/bin/install",
+            binary_sha256: "sha256:bin123",
+            cwd: "/srv/trellis/ws/coder",
+            args: { path: "/etc/hosts", content: "127.0.0.1 test\n" },
+            justification: "need hosts entry",
+            justification_marked: '<<untrusted "need hosts entry">>',
+            untrusted_fields: ["justification", "provenance"],
+            provenance: [{ id: "tool-1", trust: "trusted" }],
+            created: "2026-11-21T12:00:00Z",
+            expires: "2026-11-21T12:15:00Z",
+          };
+        }
+        case "approvals.decide": {
+          const id = String(params.id ?? "");
+          if (id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `approval "${id}" not found` });
+          }
+          const approve = params.decision === "approve";
+          return {
+            escalation_id: id,
+            request_id: id,
+            state: approve ? "done" : "denied",
+            op: "fs.write_outside",
+            digest: "sha256:abc123",
+            reason: params.reason ?? (approve ? "approved" : "denied"),
+            grant_id: approve ? "g-1" : "",
+          };
+        }
+        case "audit.query":
+          return {
+            events: [
+              {
+                seq: 10,
+                event_id: "ev-10",
+                ts: "2026-11-21T10:00:00Z",
+                kind: "escalation",
+                agent_id: params.agent_id ?? "coder",
+                principal: params.actor ?? "agent:coder",
+                payload: { op: "fs.write_outside", state: "pending" },
+              },
+            ],
+            next_after_seq: 10,
+            has_more: params.limit === 1,
+          };
+        case "audit.export": {
+          const format = String(params.format ?? "json");
+          return {
+            format,
+            count: 1,
+            data:
+              format === "csv"
+                ? "seq,ts,kind,actor,os_user,agent_id,session_id,digest,summary\n10,2026-11-21T10:00:00Z,escalation,agent:coder,,coder,S-1,sha256:abc123,op=fs.write_outside\n"
+                : '{"seq":10,"ts":"2026-11-21T10:00:00Z","kind":"escalation","agent_id":"coder"}\n',
+          };
+        }
+        case "cron.list":
+          return {
+            jobs: [
+              {
+                job_id: "daily-notes",
+                name: "daily-notes",
+                agent_id: params.agent_id ?? "coder",
+                spec: "every 5m",
+                tz: "UTC",
+                enabled: true,
+                one_shot: false,
+                next_run_at: "2026-11-21T12:05:00Z",
+                last_outcome: "ok",
+                prompt: "check notes",
+                skills: [],
+                grace_s: 600,
+                catch_up: true,
+                overlap: "skip",
+              },
+            ],
+          };
+        case "cron.get": {
+          const id = String(params.job_id ?? "");
+          if (id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron job "${id}" not found` });
+          }
+          return {
+            job: {
+              job_id: id,
+              name: id,
+              agent_id: "coder",
+              spec: "every 5m",
+              tz: "UTC",
+              enabled: true,
+              one_shot: false,
+              next_run_at: "2026-11-21T12:05:00Z",
+              grace_s: 600,
+              catch_up: true,
+              overlap: "skip",
+              prompt: "check notes",
+              skills: [],
+            },
+          };
+        }
+        case "cron.create":
+          return {
+            job: {
+              job_id: params.name,
+              name: params.name,
+              agent_id: params.agent_id,
+              spec: params.spec,
+              tz: params.tz ?? "UTC",
+              model: params.model,
+              prompt: params.prompt,
+              enabled: true,
+              one_shot: false,
+              next_run_at: "2026-11-21T12:05:00Z",
+              skills: [],
+            },
+          };
+        case "cron.pause":
+          if (params.job_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron job "missing" not found` });
+          }
+          return { job: { job_id: params.job_id, enabled: false } };
+        case "cron.resume":
+          if (params.job_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron job "missing" not found` });
+          }
+          return { job: { job_id: params.job_id, enabled: true, next_run_at: "2026-11-21T12:05:00Z" } };
+        case "cron.delete":
+          if (params.job_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron job "missing" not found` });
+          }
+          return { ok: true, job_id: params.job_id };
+        case "cron.run_now":
+          if (params.job_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron job "missing" not found` });
+          }
+          return {
+            run: {
+              run_id: "run-1",
+              job_id: params.job_id,
+              trigger: "manual",
+              outcome: "ok",
+              started_at: "2026-11-21T12:00:00Z",
+              finished_at: "2026-11-21T12:00:02Z",
+            },
+          };
+        case "cron.runs":
+          if (params.job_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron job "missing" not found` });
+          }
+          return {
+            runs: [
+              {
+                run_id: "run-1",
+                job_id: params.job_id,
+                trigger: "manual",
+                outcome: "ok",
+                started_at: "2026-11-21T12:00:00Z",
+                finished_at: "2026-11-21T12:00:02Z",
+                model: "claude-test",
+              },
+            ],
+          };
+        case "cron.run_output":
+          if (params.run_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `cron run "missing" not found` });
+          }
+          return { run_id: params.run_id, output_ref: "sha256:00", output: "cron job finished\n" };
+        case "checkpoints.list":
+          return {
+            checkpoints: [
+              {
+                id: "cp_01",
+                turn_id: "turn-1",
+                created: "2026-11-21T12:00:00Z",
+                fileCount: 2,
+                bytes: 42,
+                files: [
+                  { path: "/srv/trellis/ws/coder/a.txt", existed: true, size: 42 },
+                  { path: "/srv/trellis/ws/coder/b.txt", existed: false, size: 0 },
+                ],
+              },
+            ],
+          };
+        case "checkpoints.roll":
+          if (params.checkpoint_id === "missing") {
+            throw new CoreError({ code: "E_NOT_FOUND", message: `checkpoint "missing" not found` });
+          }
+          return {
+            checkpointId: params.checkpoint_id,
+            turnId: "turn-1",
+            restored: ["/srv/trellis/ws/coder/a.txt"],
+            deleted: ["/srv/trellis/ws/coder/b.txt"],
+            skipped: [],
+            bytes: 42,
+          };
+        case "budget.status":
+          return {
+            timezone: "UTC",
+            node: { id: "node", period: "month", spent_usd: 1.25, limit_usd: 100, state: "ok" },
+            agents: [
+              {
+                agent_id: params.agent_id ?? "coder",
+                day: { id: params.agent_id ?? "coder", period: "day", spent_usd: 0.25, limit_usd: 5, state: "ok" },
+                month_spent_usd: 1.25,
+              },
+            ],
+          };
+        case "budget.set":
+          return {
+            timezone: "UTC",
+            node: {
+              id: "node",
+              period: "month",
+              spent_usd: 1.25,
+              limit_usd: params.period === "month" ? params.limit_usd : 100,
+              state: "ok",
+            },
+            agents: params.agent_id
+              ? [
+                  {
+                    agent_id: params.agent_id,
+                    day: {
+                      id: params.agent_id,
+                      period: "day",
+                      spent_usd: 0.25,
+                      limit_usd: params.limit_usd,
+                      state: "ok",
+                    },
+                    month_spent_usd: 1.25,
+                  },
+                ]
+              : [],
+          };
         default:
           throw new CoreError({ code: "E_NOT_FOUND", message: `method "${method}" not found` });
       }

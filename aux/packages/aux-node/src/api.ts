@@ -24,6 +24,7 @@ import {
 } from "./config.ts";
 import { registerHandoverJobs, type HandoverClock } from "./handover.ts";
 import { CronService } from "./cron.ts";
+import { PassthroughService, type AgentDirs } from "./passthrough.ts";
 import type { SchedulerClock } from "../../scheduler/src/index.ts";
 import { coreAppendFn, coreReadFn, MemoryService, resolveAuxStateDir } from "./memory.ts";
 import type { MemLog } from "./memory.ts";
@@ -109,6 +110,9 @@ export interface AuxApiServerOptions {
   socketPath?: string;
   configDir?: string;
   stateDir?: string;
+  agentHomesDir?: string;
+  agentWorkspacesDir?: string;
+  resolveAgentDirs?: (agentId: string) => Promise<AgentDirs> | AgentDirs;
   agentEntrypoint?: string;
   busAttachTimeoutMs?: number;
   helloTimeoutMs?: number;
@@ -214,6 +218,14 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     stateDir,
     clock: opts.schedulerClock ?? opts.handoverClock,
     log: memLog,
+  });
+
+  const passthrough = new PassthroughService({
+    core: opts.core,
+    agents,
+    agentHomesDir: opts.agentHomesDir,
+    agentWorkspacesDir: opts.agentWorkspacesDir,
+    resolveAgentDirs: opts.resolveAgentDirs,
   });
 
   if (!isWindowsPipe(socketPath)) {
@@ -446,6 +458,16 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     peer.handle("cron.run_now", (rawParams) => cron.runNow(rawParams));
     peer.handle("cron.runs", (rawParams) => cron.runs(rawParams));
     peer.handle("cron.run_output", (rawParams) => cron.runOutput(rawParams));
+
+    peer.handle("approvals.list", (rawParams) => passthrough.approvalsList(rawParams));
+    peer.handle("approvals.show", (rawParams) => passthrough.approvalsShow(rawParams));
+    peer.handle("approvals.decide", (rawParams) => passthrough.approvalsDecide(rawParams));
+    peer.handle("audit.query", (rawParams) => passthrough.auditQuery(rawParams));
+    peer.handle("audit.export", (rawParams) => passthrough.auditExport(rawParams));
+    peer.handle("budget.status", (rawParams) => passthrough.budgetStatus(rawParams));
+    peer.handle("budget.set", (rawParams) => passthrough.budgetSet(rawParams));
+    peer.handle("checkpoints.list", (rawParams) => passthrough.checkpointsList(rawParams));
+    peer.handle("checkpoints.roll", (rawParams) => passthrough.checkpointsRoll(rawParams));
 
     peer.handle("skills.list", async (rawParams) => {
       const p = asObj(rawParams);

@@ -35,7 +35,7 @@
 ## Wave 3
 - [ ] T046 [claude] agent-runtime: fallback chain from the profile, credential-cooldown handling, budget stop
   handling, cron job run mode, per-job model (E20-S02, E20-S05 agent side, E06-S05 rest)
-- [ ] T047 [agy] CLI verbs `approvals`, `audit`, `cron`, `checkpoints`, `budget` with `--json` (E17-S06 part)
+- [x] T047 [agy] CLI verbs `approvals`, `audit`, `cron`, `checkpoints`, `budget` with `--json` (E17-S06 part)
 
 ## Wave 4
 - [ ] T048 [agy] end-to-end acceptance: scenarios 1 to 8 as one privileged suite on Linux and Windows

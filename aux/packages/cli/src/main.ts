@@ -26,8 +26,24 @@ import {
 } from "./chat.ts";
 import type { CliIO, Out } from "./chat.ts";
 import { AuxConnectError, EXIT_CONNECT, connectAux, resolveAuxSocket } from "./client.ts";
+import {
+  EXIT_USAGE,
+  UsageError,
+  allowOnly,
+  need,
+  noExtra,
+  pad,
+  planApprovals,
+  planAudit,
+  planBudget,
+  planCheckpoints,
+  planCron,
+  printResult,
+  s,
+  type ParsedFlags,
+} from "./verbs.ts";
 
-export const EXIT_USAGE = 2;
+export { EXIT_USAGE };
 
 export const USAGE = `usage: trellis <command> [options]
 
@@ -41,6 +57,31 @@ export const USAGE = `usage: trellis <command> [options]
                                  set the agent's model (or only this session's)
   agent list                     agents and their state
   agent start|pause|resume|stop|kill <agent>
+  approvals list [--state pending|all]
+                                 approval requests (default pending)
+  approvals show <id>            details of an approval request
+  approvals approve <id> [--ttl s] [--note t] [--yes]
+                                 show digest/args and approve (--yes in non-interactive mode)
+  approvals deny <id> [--note t] deny an approval request
+  audit [--agent a] [--actor a] [--kind k] [--since t] [--until t] [--limit n] [--cursor c]
+                                 query audit events
+  audit export --format csv|json [--out file] [--agent a] [--actor a] [--kind k] [--since t] [--until t] [--limit n] [--cursor c]
+                                 export audit events as CSV or JSON lines
+  cron list [--agent a]          scheduled cron jobs
+  cron show <id>                 details of a cron job
+  cron add <name> --every 5m|--cron "<expr>"|--at <iso> --agent a --prompt "<text>" [--model m] [--tz z]
+                                 create a cron job
+  cron pause|resume|delete|run <id>
+                                 manage or trigger a cron job
+  cron runs <id> [--limit n]     run history of a cron job
+  cron output <run>              output of a cron run
+  checkpoints list <agent> [--limit n]
+                                 checkpoints of an agent
+  checkpoints roll <agent> <id> [--yes]
+                                 roll back workspace files to a checkpoint (--yes required)
+  budget status [--agent a]      daily agent and monthly node spend
+  budget set --agent a|--node [--day usd] [--month usd]
+                                 set daily or monthly budget limit
 
   every command takes --json (raw result on stdout; for chat, one JSON event per line)
 
@@ -61,56 +102,38 @@ export interface Runtime {
   exit?: (code: number) => void;
 }
 
-class UsageError extends Error {}
-
 const OPTIONS = {
   json: { type: "boolean" },
   session: { type: "string" },
   resume: { type: "string" },
   model: { type: "string" },
   limit: { type: "string" },
+  state: { type: "string" },
+  ttl: { type: "string" },
+  note: { type: "string" },
+  yes: { type: "boolean" },
+  agent: { type: "string" },
+  actor: { type: "string" },
+  kind: { type: "string", multiple: true },
+  since: { type: "string" },
+  until: { type: "string" },
+  cursor: { type: "string" },
+  format: { type: "string" },
+  out: { type: "string" },
+  every: { type: "string" },
+  cron: { type: "string" },
+  at: { type: "string" },
+  prompt: { type: "string" },
+  tz: { type: "string" },
+  node: { type: "boolean" },
+  day: { type: "string" },
+  month: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 
-type Parsed = {
-  json?: boolean;
-  session?: string;
-  resume?: string;
-  model?: string;
-  limit?: string;
-  help?: boolean;
-};
+type Parsed = ParsedFlags;
 
 const SIGNALS = new Set(["pause", "resume", "stop", "kill"]);
-
-function allowOnly(values: Parsed, allowed: string[], cmd: string): void {
-  for (const [k, v] of Object.entries(values)) {
-    if (v === undefined || k === "json" || k === "help") continue;
-    if (!allowed.includes(k)) throw new UsageError(`${cmd} does not take --${k}`);
-  }
-}
-
-function need(positionals: string[], count: number, what: string): void {
-  if (positionals.length < count) throw new UsageError(`missing ${what}`);
-}
-
-function noExtra(positionals: string[], count: number): void {
-  if (positionals.length > count) {
-    throw new UsageError(`unexpected argument ${JSON.stringify(positionals[count])}`);
-  }
-}
-
-function pad(rows: string[][]): string {
-  const widths: number[] = [];
-  for (const r of rows) r.forEach((c, i) => (widths[i] = Math.max(widths[i] ?? 0, c.length)));
-  return rows
-    .map((r) => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(widths[i]!))).join("  ").trimEnd())
-    .join("\n") + "\n";
-}
-
-function s(v: unknown): string {
-  return v === undefined || v === null ? "" : String(v);
-}
 
 function blockText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -202,10 +225,6 @@ export async function run(argv: string[], rt: Runtime): Promise<number> {
   }
 }
 
-function printResult(io: CliIO, result: unknown, text: () => string): void {
-  io.stdout.write(io.json ? JSON.stringify(result) + "\n" : text());
-}
-
 function plan(
   positionals: string[],
   values: Parsed,
@@ -218,6 +237,21 @@ function plan(
   switch (cmd) {
     case "chat":
       return planChat(positionals.slice(1), values, io, rt);
+
+    case "approvals":
+      return planApprovals(positionals, values, io, rt);
+
+    case "audit":
+      return planAudit(positionals, values, io);
+
+    case "cron":
+      return planCron(positionals, values, io);
+
+    case "checkpoints":
+      return planCheckpoints(positionals, values, io, rt);
+
+    case "budget":
+      return planBudget(positionals, values, io);
 
     case "session": {
       if (sub === "list") {
