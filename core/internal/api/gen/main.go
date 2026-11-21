@@ -46,6 +46,12 @@ var implementedMethods = map[string]methodBinding{
 	"ledger.verify": {params: api.LedgerVerifyParams{}, result: api.LedgerVerifyResult{}},
 	"policy.decide": {params: policy.Request{}, result: api.PolicyDecideResult{}},
 	"policy.status": {params: nil, result: api.PolicyStatusResult{}},
+	// Broker (T038, internal/api/broker.go).
+	"escalate":          {params: api.EscalateParams{}, result: api.EscalateResult{}},
+	"escalation.status": {params: api.EscalationStatusParams{}, result: api.EscalateResult{}},
+	"approvals.list":    {params: api.ApprovalsListParams{}, result: api.ApprovalsListResult{}},
+	"approvals.show":    {params: api.ApprovalsShowParams{}, result: api.ApprovalView{}},
+	"approvals.decide":  {params: api.ApprovalsDecideParams{}, result: api.EscalateResult{}},
 }
 
 type coreAPISchema struct {

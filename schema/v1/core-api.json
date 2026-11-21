@@ -6,6 +6,80 @@
   "schema_version": 1,
   "api_version": "core.v1",
   "methods": {
+    "approvals.decide": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "ApprovalsDecideParams",
+      "result_type": "broker.Ticket",
+      "params": {
+        "decision": "string",
+        "id": "string",
+        "reason": "string"
+      },
+      "result": {
+        "digest": "string",
+        "escalation_id": "string",
+        "expires_at": "string",
+        "grant_id": "string",
+        "op": "broker.Op",
+        "reason": "string",
+        "request_id": "string",
+        "result": "*broker.Result",
+        "state": "string"
+      }
+    },
+    "approvals.list": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "ApprovalsListParams",
+      "result_type": "ApprovalsListResult",
+      "params": {
+        "state": "string"
+      },
+      "result": {
+        "approvals": "[]broker.View"
+      }
+    },
+    "approvals.show": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "ApprovalsShowParams",
+      "result_type": "broker.View",
+      "params": {
+        "id": "string"
+      },
+      "result": {
+        "agent": "string",
+        "approver": "string",
+        "args": "encoding/json/jsontext.Value",
+        "binary": "string",
+        "binary_sha256": "string",
+        "created": "time.Time",
+        "cwd": "string",
+        "decided_at": "*time.Time",
+        "digest": "string",
+        "expires": "time.Time",
+        "grant_id": "string",
+        "id": "string",
+        "justification": "string",
+        "justification_marked": "string",
+        "op": "broker.Op",
+        "principal": "string",
+        "provenance": "[]broker.Provenance",
+        "reason": "string",
+        "result": "*broker.Result",
+        "risk": "string",
+        "session": "string",
+        "state": "string",
+        "untrusted_fields": "[]string"
+      }
+    },
     "audit.export": {
       "implemented": true,
       "permissions": [
@@ -98,25 +172,58 @@
       }
     },
     "escalate": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "G"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "broker.EscalateParams",
+      "result_type": "broker.Ticket",
+      "params": {
+        "args": "encoding/json/jsontext.Value",
+        "cwd": "string",
+        "justification": "string",
+        "op": "broker.Op",
+        "provenance": "[]broker.Provenance",
+        "session_id": "string",
+        "ttl_s": "int",
+        "wait_ms": "*int"
+      },
+      "result": {
+        "digest": "string",
+        "escalation_id": "string",
+        "expires_at": "string",
+        "grant_id": "string",
+        "op": "broker.Op",
+        "reason": "string",
+        "request_id": "string",
+        "result": "*broker.Result",
+        "state": "string"
+      }
     },
     "escalation.status": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "X",
-        "G"
+        "G",
+        "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "EscalationStatusParams",
+      "result_type": "broker.Ticket",
+      "params": {
+        "escalation_id": "string",
+        "wait_ms": "int"
+      },
+      "result": {
+        "digest": "string",
+        "escalation_id": "string",
+        "expires_at": "string",
+        "grant_id": "string",
+        "op": "broker.Op",
+        "reason": "string",
+        "request_id": "string",
+        "result": "*broker.Result",
+        "state": "string"
+      }
     },
     "fleet.request": {
       "implemented": false,
@@ -608,6 +715,20 @@
       "session_id": "string",
       "turn_id": "string"
     },
+    "ApprovalsDecideParams": {
+      "decision": "string",
+      "id": "string",
+      "reason": "string"
+    },
+    "ApprovalsListParams": {
+      "state": "string"
+    },
+    "ApprovalsListResult": {
+      "approvals": "[]broker.View"
+    },
+    "ApprovalsShowParams": {
+      "id": "string"
+    },
     "AuditExportParams": {
       "actor": "string",
       "after_seq": "int64",
@@ -624,6 +745,10 @@
       "count": "int",
       "data": "string",
       "format": "string"
+    },
+    "EscalationStatusParams": {
+      "escalation_id": "string",
+      "wait_ms": "int"
     },
     "EventRecord": {
       "agent_id": "string",
@@ -717,6 +842,63 @@
       "bundle_version": "string",
       "overrides": "int",
       "source": "string"
+    },
+    "broker.EscalateParams": {
+      "args": "encoding/json/jsontext.Value",
+      "cwd": "string",
+      "justification": "string",
+      "op": "broker.Op",
+      "provenance": "[]broker.Provenance",
+      "session_id": "string",
+      "ttl_s": "int",
+      "wait_ms": "*int"
+    },
+    "broker.Provenance": {
+      "id": "string",
+      "trust": "string"
+    },
+    "broker.Result": {
+      "error": "string",
+      "exit_code": "int",
+      "stderr_ref": "string",
+      "stdout_ref": "string",
+      "transcript_ref": "string"
+    },
+    "broker.Ticket": {
+      "digest": "string",
+      "escalation_id": "string",
+      "expires_at": "string",
+      "grant_id": "string",
+      "op": "broker.Op",
+      "reason": "string",
+      "request_id": "string",
+      "result": "*broker.Result",
+      "state": "string"
+    },
+    "broker.View": {
+      "agent": "string",
+      "approver": "string",
+      "args": "encoding/json/jsontext.Value",
+      "binary": "string",
+      "binary_sha256": "string",
+      "created": "time.Time",
+      "cwd": "string",
+      "decided_at": "*time.Time",
+      "digest": "string",
+      "expires": "time.Time",
+      "grant_id": "string",
+      "id": "string",
+      "justification": "string",
+      "justification_marked": "string",
+      "op": "broker.Op",
+      "principal": "string",
+      "provenance": "[]broker.Provenance",
+      "reason": "string",
+      "result": "*broker.Result",
+      "risk": "string",
+      "session": "string",
+      "state": "string",
+      "untrusted_fields": "[]string"
     },
     "ledger.Receipt": {
       "event_id": "string",

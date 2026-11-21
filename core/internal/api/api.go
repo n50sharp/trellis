@@ -125,7 +125,10 @@ var MethodPermissions = map[string][]PrincipalType{
 	"policy.decide":             {PermAux, PermAgent},
 	"policy.status":             {PermAux, PermAgent, PermAdmin},
 	"escalate":                  {PermAgent},
-	"escalation.status":         {PermAgent, PermAux},
+	"escalation.status":         {PermAgent, PermAux, PermAdmin},
+	"approvals.list":            {PermAdmin},
+	"approvals.show":            {PermAdmin},
+	"approvals.decide":          {PermAdmin},
 	"net.request":               {PermAgent, PermPlugin, PermAux},
 	"secret.list":               {PermAux, PermAgent, PermAdmin},
 	"secret.put":                {PermAdmin},
@@ -850,6 +853,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handlePolicyDecide(principal, params)
 	case "policy.status":
 		return s.handlePolicyStatus()
+	case "escalate", "escalation.status", "approvals.list", "approvals.show", "approvals.decide":
+		return s.dispatchBroker(ctx, principal, method, params) // broker.go (T038)
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
 			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go

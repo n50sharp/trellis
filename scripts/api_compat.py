@@ -9,7 +9,8 @@ Breaking changes that fail:
   - removing a method
   - removing a param or result field
   - changing a method's params_type, result_type, param type, or result field type
-  - changing a method's permissions
+  - changing a method's permissions (exception: a method still "implemented": false in the baseline may
+    gain principals when it is implemented, since no client can depend on it yet; removing one fails)
   - removing or breaking a field in a documented type under "types"
 
 Additive changes (new methods, new params, new result fields, new types) pass.
@@ -44,7 +45,12 @@ def check_compatibility(baseline: dict, current: dict) -> list[str]:
 
         old_perms = _canonical_perms(old_spec.get("permissions", []))
         new_perms = _canonical_perms(new_spec.get("permissions", []))
-        if old_perms != new_perms:
+        widened_declared = (
+            not old_spec.get("implemented", True)
+            and new_spec.get("implemented", False)
+            and set(old_perms) <= set(new_perms)
+        )
+        if old_perms != new_perms and not widened_declared:
             errors.append(
                 f"permissions changed for {method}: {old_perms} -> {new_perms}"
             )

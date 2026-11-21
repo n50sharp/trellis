@@ -5,7 +5,7 @@
   (schema, Go events package and its conformance test); spec, plan, tasks 005.
 
 ## Wave 1 (parallel, disjoint files)
-- [ ] T038 [claude] core `broker`: typed escalations (`fs.write_outside`, `service.restart`, `pkg.install`,
+- [x] T038 [claude] core `broker`: typed escalations (`fs.write_outside`, `service.restart`, `pkg.install`,
   `exec.raw`), argument validation, action digest, node approval key, signed single-use time-boxed grants, durable
   parked requests with TTL, `escalate`, `escalation.status`, `approvals.list|show|decide` on the core API, audit
   records through `audit.Recorder`; runner behind an interface with a fake runner in tests (E05-S06, E05-S07 core
