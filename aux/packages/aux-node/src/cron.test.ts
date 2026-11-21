@@ -267,10 +267,19 @@ test("interval job fires, stores output blob via core, records cron_run transiti
     assert.equal(receivedTurns[0]!.text, "Generate status report");
     assert.deepEqual(receivedTurns[0]!.skills, ["reporting", "metrics"]);
 
+    // The projection is a view over the ledger: wait for the ledger event AND the projected
+    // row, otherwise a loaded machine reads the row while it still says "running".
     await waitFor(() => {
       const evs = core.ledger.filter((e) => e.kind === "cron_run");
       return evs.some((e) => (e.payload as { outcome?: string }).outcome === "ok");
     }, 2000, "cron_run ok event");
+    await waitFor(async () => {
+      const res = await cli.call<{ runs: Array<{ outcome: string }> }>("cron.runs", {
+        job_id: "interval-report",
+        limit: 10,
+      });
+      return res.runs.length === 1 && res.runs[0]!.outcome === "ok";
+    }, 5000, "cron.runs projected ok");
 
     const runsRes = await cli.call<{
       runs: Array<{
