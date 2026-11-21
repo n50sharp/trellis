@@ -141,3 +141,7 @@ Run by the orchestrator on Ryzen (AMD Ryzen 9 5900X, 24 threads, Windows, Node v
 Recall is identical to Linux in every column. `onnxruntime.dll` was present and loaded with Trend Micro Maximum
 Security and Bitdefender active (Defender real-time off); nothing quarantined or blocked. **Status: PASS on Linux
 and Windows.**
+
+## Owner decision (2026-11-21)
+Cheng chose all-MiniLM-L6-v2 (Apache-2.0) as the shipped default, with EmbeddingGemma-300M as an optional
+extra later (opt-in download after the owner accepts the Gemma terms). T035 is cleared to start on that basis.
