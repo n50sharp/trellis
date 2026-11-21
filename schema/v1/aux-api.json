@@ -24,6 +24,17 @@
       "linux": "/etc/trellis/aux/ (owner trellis-svc): models.toml, agents/<agent>.toml",
       "windows": "C:\\ProgramData\\Trellis\\config\\aux\\",
       "override": "env TRELLIS_AUX_CONFIG (tests)"
+    },
+    "aux_state": {
+      "linux": "/var/lib/trellis/aux/state/ (owner trellis-svc, 0700): node.db (spec 004, design 3.4)",
+      "windows": "C:\\ProgramData\\Trellis\\aux\\state\\ (DACL: trellis-svc, Administrators, SYSTEM)",
+      "override": "env TRELLIS_AUX_STATE (tests)",
+      "rule": "node.db is a projection of the ledger: deleting it and restarting trellis-aux rebuilds the same content from ledger.read (spec 004 scenario 3)"
+    },
+    "agent_files": {
+      "skills": "$HOME/skills/<name>/SKILL.md (+ scripts/, references/, templates/; Hermes and Agent Skills layout); archive: $HOME/skills/.archive/<name>-<ts>/; backups before bulk change: $HOME/skills/.backup/<ts>/",
+      "notes": "$HOME/notes/MEMORY.md (agent notes) and $HOME/notes/USER.md (owner profile); character budget per file from the profile",
+      "rule": "HOME is the agent home set by the core (sprint 2); outside the workspace, so workspace file tools cannot reach it; only the skill and notes tools write there and every write is a ledger event first"
     }
   },
   "methods": {
@@ -149,6 +160,36 @@
         "ok": "bool"
       },
       "notes": "then event notifications until the connection closes"
+    },
+    "memory.list": {
+      "by": "cli",
+      "params": {
+        "agent": "string",
+        "query": "string?",
+        "scope": "node|project|fleet?",
+        "include_closed": "bool?",
+        "limit": "int?"
+      },
+      "result": {
+        "items": "[{item_id, scope, project?, sensitivity, text, importance, valid_from, valid_to?, supersedes?, source_event_ids[], provider}]"
+      },
+      "stories": [
+        "E03-S03"
+      ],
+      "notes": "admin view of the built-in store; query uses the same hybrid recall as the agent (no automatic-retrieval budget)"
+    },
+    "skills.list": {
+      "by": "cli",
+      "params": {
+        "agent": "string"
+      },
+      "result": {
+        "skills": "[{name, description, version, pinned, state: active|archived, path}]"
+      },
+      "stories": [
+        "E02-S02"
+      ],
+      "notes": "aux forwards to the running agent over the bus (skills.list from aux); E_UNAVAILABLE when the agent is not running"
     }
   },
   "bus": {
@@ -160,7 +201,7 @@
         "version": "string"
       },
       "result": {
-        "profile": "object: agents/<agent>.toml as JSON {persona, role, model, fallback[], toolsets[], caps {turns, tool_calls, input_tokens, wall_s}}",
+        "profile": "object: agents/<agent>.toml as JSON {persona, role, model, fallback[], toolsets[], skills[] (enabled skill names; empty = all), caps {turns, tool_calls, input_tokens, wall_s}, notes {memory_chars (default 2200), user_chars (default 1375)}, context {budget_ratio 0.45, budget_cap 120000, tail_floor 20000, retrieval {k 5, max_tokens 3000}, tool_result_blob_tokens 8000} from context.toml, lanes {compaction|curation|search: {model, fallback[]}} from aux.toml lanes.<name>} (sprint 4 adds skills, notes, context, lanes; design section 8 defaults apply when a file or key is absent; a lane without a model uses the agent model)",
         "catalog": "model.list result models[]"
       },
       "notes": "first message; aux refuses any other first message. The agent gets its profile and the model catalog here (it cannot read aux config files)."
@@ -197,6 +238,92 @@
       },
       "result": {
         "ok": "bool"
+      }
+    },
+    "memory.recall": {
+      "from": "agent",
+      "params": {
+        "query": "string",
+        "k": "int? (default 5)",
+        "scopes": "[node|project|fleet]?",
+        "max_tokens": "int?",
+        "session_id": "string"
+      },
+      "result": {
+        "hits": "[{ref, text, provider, score, scope, sensitivity, valid_from, valid_to?, source_event_ids[]}]"
+      },
+      "notes": "merged over every active provider by reciprocal rank (E02-S09); closed items (valid_to set) are not returned; sensitivity secret is returned only to the agent that owns it on this node. The agent fences hits as untrusted context (E10-S06)."
+    },
+    "memory.remember": {
+      "from": "agent",
+      "params": {
+        "text": "string",
+        "scope": "node|project|fleet (default node)",
+        "project": "string?",
+        "sensitivity": "public|internal|secret (default internal)",
+        "importance": "number? 0..1",
+        "supersedes": "item_id?",
+        "source_event_ids": "[string] (at least one)",
+        "session_id": "string"
+      },
+      "result": {
+        "item_id": "string",
+        "event_id": "string (the memory_write ledger event)",
+        "closed": "item_id?"
+      },
+      "notes": "aux scans the text (injection and exfiltration patterns, E10-S06) and refuses with E_POLICY_FORBID and a reason; otherwise appends memory_write op add (and op close for the superseded item, which sets valid_to) to the ledger first, then indexes. Recall sees the item as soon as the call returns."
+    },
+    "history.search": {
+      "from": "agent",
+      "params": {
+        "query": "string",
+        "session_id": "string? (default all sessions of this agent)",
+        "limit": "int? (default 20)"
+      },
+      "result": {
+        "groups": "[{capsule_id?, session_id, origin: human|automation, hits: [{event_id, seq, kind, ts, snippet}]}]"
+      },
+      "notes": "no model call (FTS over projected events and capsules); human sessions rank above automation sessions (E08-S04)"
+    },
+    "history.grep": {
+      "from": "agent",
+      "params": {
+        "pattern": "string (regular expression)",
+        "session_id": "string?",
+        "kinds": "[string]?",
+        "limit": "int?"
+      },
+      "result": {
+        "matches": "[{event_id, seq, session_id, kind, ts, line}]"
+      }
+    },
+    "history.expand": {
+      "from": "agent",
+      "params": {
+        "capsule_id": "string",
+        "limit": "int?"
+      },
+      "result": {
+        "events": "[EventRecord] (the raw ledger events the capsule covers, in seq order)"
+      }
+    },
+    "context.handover": {
+      "from": "aux",
+      "params": {
+        "level": "day|week",
+        "until": "RFC 3339 timestamp"
+      },
+      "result": {
+        "capsule_id": "string?",
+        "skipped": "string? (nothing new since the last capsule)"
+      },
+      "notes": "aux sends it on its own timer (context.toml handover.daily, default 03:00 local; the week capsule on Mondays) to running agents; the agent writes the capsule on its compaction lane and appends capsule_created. Cron proper arrives in sprint 5."
+    },
+    "skills.list": {
+      "from": "aux",
+      "params": {},
+      "result": {
+        "skills": "same as aux.v1 skills.list"
       }
     }
   },
@@ -244,6 +371,12 @@
       "turn_end": {
         "stop_reason": "string",
         "usage": "object"
+      },
+      "compaction": {
+        "capsule_id": "string",
+        "covers": "[first_event_id, last_event_id]",
+        "tokens_before": "int",
+        "tokens_after": "int"
       }
     },
     "rule": "Pi agent event names (pi-agent-core) are kept; anything that is also a ledger event is appended to the ledger before it is sent, and carries ledger_event_id."

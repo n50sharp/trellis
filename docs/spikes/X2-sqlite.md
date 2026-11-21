@@ -5,7 +5,7 @@
 | Spike | X2 (`docs/spec/03-architecture.md` §14, ADR-004 §12) |
 | Gates | E03-S01 (`docs/spec/01-prd.md`), `A5` Memory service (`docs/spec/05-design.md` §3.4, §6.1) |
 | Date | 2026-11-20 |
-| Status | **PASS on Linux (`linux-x64`)**; Windows **`[UNVERIFIED]`** |
+| Status | **PASS on Linux (`linux-x64`) and Windows (`win32-x64`, Ryzen, 2026-11-21)** |
 | Code & Tests | `aux/spikes/x2-sqlite/src/spike.ts`, `aux/spikes/x2-sqlite/src/spike.test.ts` |
 | Reproduce | `cd aux/spikes/x2-sqlite && npm ci && npm test` |
 
@@ -86,3 +86,18 @@ Windows behavior remains **`[UNVERIFIED]`** until executed on a real Windows hos
 1. **Prebuilt DLL loading (`sqlite-vec-windows-x64@0.1.9`):** The npm package includes optional dependency `sqlite-vec-windows-x64@0.1.9` containing `vec0.dll`. Loading `vec0.dll` via `DatabaseSync.prototype.loadExtension` on Windows with default Defender / Bitdefender policies is **`[UNVERIFIED]`**. In production, native addons and loadable extensions ship in the owner-signed platform pack and must be Authenticode-signed (`docs/spec/05-design.md` §9).
 2. **MSVC runtime dependency:** Whether `sqlite-vec-windows-x64/vec0.dll` links the C runtime statically or requires `vcruntime140.dll` on a clean Windows Server / Windows 11 minion install is **`[UNVERIFIED]`**.
 3. **WAL file locking on Windows:** Calling `db.close()` before removing temporary test directories (`fs.rmSync`) is required on Windows because open `-wal` / `-shm` handles block directory deletion (`EBUSY` / `EPERM`); verified in code structure by closing `DatabaseSync` in `finally` blocks, but real Windows filesystem run is **`[UNVERIFIED]`**.
+
+---
+
+## Windows result (orchestrator, 2026-11-21, sprint 4 wave 0)
+
+Host Ryzen, Windows 11, Bitdefender and Trend Micro on, Node `v26.13.0`, bundled SQLite `3.54.0`, `vec0.dll` from the
+vendored `aux/vendor/sqlite-vec/sqlite-vec-windows-x64-0.1.9.tgz` (`vec_version()` -> `v0.1.9`). Probe on an on-disk
+WAL database (`synchronous=FULL`):
+
+- `loadExtension` with `{ allowExtension: true }`, then `enableLoadExtension(false)`: a second load is refused.
+- FTS5 `porter unicode61` (`match 'rotate'` finds "rotated", `bm25()` negative) and `trigram` (`match '4471'`).
+- `vec0` with `int8[8]` and `vec_int8(?)` from an `Int8Array`, `generation` bound as `BigInt`: KNN `k = 2` returns the
+  nearest row first.
+
+Output ended `X2_WINDOWS_OK`. No fallback to `better-sqlite3` is needed on either OS.

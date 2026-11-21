@@ -1,0 +1,17 @@
+{
+  "name": "@trellis/memory",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@trellis/aux-sdk": "workspace:*",
+    "sqlite-vec": "file:../../vendor/sqlite-vec/sqlite-vec-0.1.9.tgz"
+  }
+}

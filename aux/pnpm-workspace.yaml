@@ -4,3 +4,14 @@ packages:
 allowBuilds:
   "@google/genai": false
   protobufjs: false
+overrides:
+  "@earendil-works/pi-ai": "file:vendor/pi/earendil-works-pi-ai-1.5.2.tgz"
+  "@earendil-works/pi-agent-core": "file:vendor/pi/earendil-works-pi-agent-core-1.5.2.tgz"
+  "@earendil-works/pi-schema": "file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz"
+  "@earendil-works/pi-telemetry": "file:vendor/pi/earendil-works-pi-telemetry-1.5.2.tgz"
+  sqlite-vec: "file:vendor/sqlite-vec/sqlite-vec-0.1.9.tgz"
+  sqlite-vec-linux-x64: "file:vendor/sqlite-vec/sqlite-vec-linux-x64-0.1.9.tgz"
+  sqlite-vec-linux-arm64: "file:vendor/sqlite-vec/sqlite-vec-linux-arm64-0.1.9.tgz"
+  sqlite-vec-windows-x64: "file:vendor/sqlite-vec/sqlite-vec-windows-x64-0.1.9.tgz"
+  sqlite-vec-darwin-x64: "-"
+  sqlite-vec-darwin-arm64: "-"

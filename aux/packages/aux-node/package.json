@@ -10,6 +10,8 @@
     "test": "node --test src/*.test.ts"
   },
   "dependencies": {
-    "@trellis/aux-sdk": "workspace:*"
+    "@trellis/aux-sdk": "workspace:*",
+    "@trellis/memory": "workspace:*",
+    "@trellis/skills": "workspace:*"
   }
 }

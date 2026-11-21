@@ -19,7 +19,7 @@
 
 ## Wave 3
 - [x] T028 `@trellis/cli` (`trellis`): chat, sessions, models, agent control, `--json` (E06-S01, E06-S05, E27-S01)
-- [ ] T029 End-to-end acceptance: the eight spec-003 scenarios on Linux and Windows
+- [x] T029 End-to-end acceptance: the eight spec-003 scenarios on Linux and Windows
 
 ## Carried from sprint 2
 - The real aux bundle packager must ship `@trellis/aux-sdk` (and any `.ts` dependency under `node_modules`) as JS:
