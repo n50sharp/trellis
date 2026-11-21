@@ -48,7 +48,7 @@ loopback egress (golden cases 41-43).
 - **Wave 3:** T028 `trellis` CLI. T029 end-to-end acceptance suite (the eight scenarios) on Linux and Windows.
 
 ## Builder and review
-Factory: Claude builds (owner 2026-11-21: all coming factory work goes to Claude, not agy), reach reviews, orchestrator merges after
+Factory: wave 1 on Claude, T026 and T027 on agy (owner 2026-11-21, spreading token use), reach reviews, orchestrator merges after
 `scripts/ci.sh` and, for cards with OS code, after the real-host runs. Every card with Windows code gets a Ryzen
 LocalSystem run while it is in review.
 
