@@ -10,7 +10,7 @@
 - [x] T022 `core/internal/vault` + `trellisd ctl secret put/list/rotate/revoke` + `secret.list` API (E19-S01, S03)
 - [ ] T023 `core/internal/egress` + `net.request` over HTTP on the core endpoint, `egress.toml`, policy, injection, streaming, redaction (E19-S02, S04)
 - [ ] T024 `proc.launch` / `proc.signal` / `proc.list` for `kind: agent` with the agent bus binding (E05-S01, E27-S01)
-- [ ] T025 `@trellis/tools`: registry, built-in tools, workspace containment, loop guard (E04-S01, S02, S04)
+- [x] T025 `@trellis/tools`: registry, built-in tools, workspace containment, loop guard (E04-S01, S02, S04)
 
 ## Wave 2
 - [ ] T026 `@trellis/agent-runtime` (`trellis-agent`): pi-agent-core loop, models via core socket, tools, ledger first, caps, error classes, usage/cost, model catalog (E06-S05, S06, E04-S03, E20-S01, S03, S04)

@@ -1,5 +1,34 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PACKAGE } from "./index.ts";
+import { PACKAGE, builtinTools, createDefaultRegistry } from "./index.ts";
+import { harness, text } from "./testutil.ts";
 
-test("placeholder", () => assert.equal(PACKAGE, "@trellis/tools"));
+test("package exports every built-in with its toolset", () => {
+  assert.equal(PACKAGE, "@trellis/tools");
+  assert.deepEqual(
+    builtinTools().map((t) => `${t.toolset}/${t.name}`),
+    [
+      "files/read_file", "files/write_file", "files/edit_file", "files/list_dir", "files/search_files",
+      "terminal/shell", "terminal/process", "web/web_fetch", "planning/todo", "interaction/clarify",
+    ],
+  );
+  const r = createDefaultRegistry();
+  assert.deepEqual(r.forAgent(["planning", "interaction"]).map((t) => t.name), ["todo", "clarify"]);
+});
+
+test("one turn: write, read, edit, search through pi-agent-core tool objects; parallel-safe tools marked", async () => {
+  const h = harness();
+  try {
+    const tools = await h.reg.toAgentTools(h.ctx, ["files", "terminal"]);
+    const by = Object.fromEntries(tools.map((t) => [t.name, t]));
+    assert.deepEqual(Object.keys(by).sort(), ["edit_file", "list_dir", "process", "read_file", "search_files", "shell", "write_file"]);
+    assert.equal(by.read_file!.executionMode, "parallel");
+    assert.equal(by.write_file!.executionMode, "sequential");
+    await by.write_file!.execute("1", { path: "notes/plan.md", content: "step one\nstep two\n" });
+    assert.match(text(await by.read_file!.execute("2", { path: "notes/plan.md" })), /step two/);
+    await by.edit_file!.execute("3", { path: "notes/plan.md", old_string: "step two", new_string: "step 2" });
+    assert.equal(text(await by.search_files!.execute("4", { pattern: "step 2" })), "notes/plan.md:2:step 2");
+  } finally {
+    await h.done();
+  }
+});

@@ -1,2 +1,31 @@
-// @trellis/tools: placeholder until its sprint-3 card lands (specs/003-m1-agent-thinks/tasks.md).
+// @trellis/tools: tool registry, built-in tools, workspace containment and loop guard.
+// Specification: docs/spec/05-design.md section 6.1 (`ToolSpec`), docs/spec/01-prd.md stories E04-S01, E04-S02,
+// E04-S04; card T025 in specs/003-m1-agent-thinks/tasks.md.
+
+import { Registry, type ToolSpec } from "./registry.ts";
+import { fileTools } from "./files.ts";
+import { terminalTools } from "./terminal.ts";
+import { webTools } from "./web.ts";
+import { planningTools } from "./planning.ts";
+
 export const PACKAGE = "@trellis/tools";
+
+export * from "./registry.ts";
+export { LoopGuard, canonicalJson, type GuardNotice, type GuardVerdict } from "./guard.ts";
+export { resolveInWorkspace, mustResolve, forbiddenMessage, isInside, type Resolved, type ResolveOptions } from "./workspace.ts";
+export { readFile, writeFile, editFile, listDir, searchFiles, fileTools, smallDiff, isBinary } from "./files.ts";
+export { shell, processTool, terminalTools } from "./terminal.ts";
+export { webFetch, webTools, htmlToText } from "./web.ts";
+export { todo, clarify, planningTools, isClarifyResult, CLARIFY_KIND, type ClarifyData } from "./planning.ts";
+
+/** All built-in tools in a stable order. */
+export function builtinTools(): ToolSpec[] {
+  return [...fileTools, ...terminalTools, ...webTools, ...planningTools];
+}
+
+/** A registry with every built-in registered. */
+export function createDefaultRegistry(): Registry {
+  const r = new Registry();
+  for (const t of builtinTools()) r.register(t);
+  return r;
+}

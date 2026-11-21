@@ -1,0 +1,350 @@
+// @trellis/tools tool registry.
+// Implements docs/spec/05-design.md section 6.1 (`ToolSpec`, `ToolCtx`) as narrowed by card T025
+// (specs/003-m1-agent-thinks/tasks.md), stories E04-S01 (registry, availability, result cap, timeout),
+// E04-S02 (result over the cap stored as a blob, model sees head + tail + handle) and E04-S03
+// (per-tool execution mode). Section 5.2 rule 4: errors to the model are short and carry one next step.
+//
+// Every run goes through `runTool`: arguments are validated, the loop guard is consulted, a timeout aborts the
+// tool's signal, exceptions become error results, and oversized text is cut. Nothing is ever thrown into the
+// agent loop.
+
+import { createHash } from "node:crypto";
+import { compile, type Validator } from "@earendil-works/pi-schema";
+import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { LoopGuard, type GuardNotice } from "./guard.ts";
+
+export type JsonSchema = Record<string, unknown>;
+
+/** The subset of a WHATWG `Response` that web tools read. */
+export interface FetchResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}
+export type AgentFetch = (
+  url: string,
+  init: { method: string; headers?: Record<string, string>; signal?: AbortSignal },
+) => Promise<FetchResponse>;
+
+/** The core client surface tools may use. `blobPut` lands with a later card; tools cope without it. */
+export interface ToolCore {
+  blobPut?(data: string | Uint8Array, opts?: { mediaType?: string }): Promise<unknown>;
+}
+
+export interface ToolContext {
+  agentId: string;
+  sessionId: string;
+  turnId?: string;
+  /** Absolute path of the agent workspace; file tools never leave it. */
+  workspace: string;
+  /** Home used to expand `~` (defaults to os.homedir()). */
+  home?: string;
+  /** Environment for shell and process tools (defaults to process.env). */
+  env?: Record<string, string | undefined>;
+  /** The agent's socket fetch (spike X1). web_fetch is hidden without it; global fetch is never used. */
+  fetch?: AgentFetch;
+  core?: ToolCore;
+  /** Called with a `guard_notice` payload (schema/v1/events.json) when the loop guard refuses a call. */
+  onGuardNotice?(n: GuardNotice): void;
+  emit?(e: { type: string; [k: string]: unknown }): void;
+}
+
+/** Per-session mutable state shared by tools of one session (todo list, background processes, loop guard). */
+export interface SessionState {
+  readonly sessionId: string;
+  readonly guard: LoopGuard;
+  todos: TodoItem[];
+  processes: Map<string, unknown>;
+  nextProcessId: number;
+  /** Cleanup hooks run by `Registry.endSession`. */
+  cleanups: Array<() => Promise<void> | void>;
+}
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "done";
+}
+
+export interface RunContext extends ToolContext {
+  toolCallId: string;
+  state: SessionState;
+}
+
+/** What a tool's `run` returns: plain text, or text with details and flags. */
+export type ToolOutput =
+  | string
+  | { text: string; details?: unknown; isError?: boolean; terminate?: boolean };
+
+export interface ToolSpec<A = any> {
+  name: string; // [a-z0-9_]{1,64}
+  description: string; // never names tools of other toolsets [H§2]
+  schema: JsonSchema; // pi-schema builder output
+  toolset: string;
+  /** true = offered; false or a reason string = hidden from the model. */
+  available(ctx: ToolContext): boolean | string | Promise<boolean | string>;
+  timeoutMs: number;
+  maxResultBytes: number;
+  parallelSafe: boolean;
+  replay?: "safe" | "unsafe";
+  run(args: A, ctx: RunContext, signal: AbortSignal): Promise<ToolOutput>;
+}
+
+/** Thrown by tools for an expected failure; becomes an error result `<code> <message>`. */
+export class ToolError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ToolError";
+    this.code = code;
+  }
+}
+
+export interface ToolResultDetails {
+  tool: string;
+  isError: boolean;
+  cut?: { totalBytes: number; cutBytes: number; blob?: string };
+  data?: unknown;
+}
+
+export const DEFAULT_TIMEOUT_MS = 60_000;
+/** About 8k tokens (E04-S02). */
+export const DEFAULT_MAX_RESULT_BYTES = 32_000;
+const NAME_RE = /^[a-z0-9_]{1,64}$/;
+
+export class Registry {
+  private readonly tools = new Map<string, ToolSpec>();
+  private readonly validators = new Map<string, Validator>();
+  private readonly sessions = new Map<string, SessionState>();
+
+  register(spec: ToolSpec): this {
+    if (!NAME_RE.test(spec.name)) throw new Error(`tool name ${JSON.stringify(spec.name)} must match [a-z0-9_]{1,64}`);
+    if (this.tools.has(spec.name)) throw new Error(`tool ${spec.name} already registered`);
+    if (!spec.toolset) throw new Error(`tool ${spec.name} has no toolset`);
+    this.validators.set(spec.name, compile(spec.schema));
+    this.tools.set(spec.name, spec);
+    return this;
+  }
+
+  get(name: string): ToolSpec | undefined {
+    return this.tools.get(name);
+  }
+
+  list(): ToolSpec[] {
+    return [...this.tools.values()];
+  }
+
+  /** Tools whose toolset is in `toolsets`, in registration order. */
+  forAgent(toolsets: readonly string[]): ToolSpec[] {
+    const want = new Set(toolsets);
+    return this.list().filter((t) => want.has(t.toolset));
+  }
+
+  /** Tools available in `ctx` with the reason each hidden one is hidden. */
+  async availability(ctx: ToolContext, toolsets?: readonly string[]): Promise<{ available: ToolSpec[]; hidden: { name: string; reason: string }[] }> {
+    const candidates = toolsets ? this.forAgent(toolsets) : this.list();
+    const available: ToolSpec[] = [];
+    const hidden: { name: string; reason: string }[] = [];
+    for (const t of candidates) {
+      let a: boolean | string;
+      try {
+        a = await t.available(ctx);
+      } catch (err) {
+        a = `availability check failed: ${errText(err)}`;
+      }
+      if (a === true) available.push(t);
+      else hidden.push({ name: t.name, reason: typeof a === "string" ? a : "not available" });
+    }
+    return { available, hidden };
+  }
+
+  /** pi-agent-core tools for one agent session. Unavailable tools are left out. */
+  async toAgentTools(ctx: ToolContext, toolsets?: readonly string[]): Promise<AgentTool<any, ToolResultDetails>[]> {
+    const { available } = await this.availability(ctx, toolsets);
+    return available.map((spec) => ({
+      name: spec.name,
+      label: spec.name,
+      description: spec.description,
+      parameters: spec.schema,
+      executionMode: spec.parallelSafe ? "parallel" : "sequential",
+      replay: spec.replay === "safe" ? "safe" : "never",
+      execute: (toolCallId: string, params: unknown, signal?: AbortSignal) =>
+        this.runTool(spec.name, params, { ...ctx, toolCallId }, signal),
+    }));
+  }
+
+  /** Session state, created on first use. */
+  session(sessionId: string): SessionState {
+    let s = this.sessions.get(sessionId);
+    if (!s) {
+      s = { sessionId, guard: new LoopGuard(), todos: [], processes: new Map(), nextProcessId: 1, cleanups: [] };
+      this.sessions.set(sessionId, s);
+    }
+    return s;
+  }
+
+  /** Runs cleanups (kills background processes) and forgets the session. */
+  async endSession(sessionId: string): Promise<void> {
+    const s = this.sessions.get(sessionId);
+    if (!s) return;
+    this.sessions.delete(sessionId);
+    for (const c of s.cleanups.splice(0)) {
+      try {
+        await c();
+      } catch {
+        // best effort
+      }
+    }
+  }
+
+  /** Runs one tool call. Never throws. */
+  async runTool(name: string, args: unknown, ctx: ToolContext & { toolCallId: string }, signal?: AbortSignal): Promise<AgentToolResult<ToolResultDetails>> {
+    const spec = this.tools.get(name);
+    if (!spec) return errorResult(name, `E_NOT_FOUND unknown tool ${name}`);
+    const state = this.session(ctx.sessionId);
+
+    const verdict = state.guard.check(name, args);
+    if (verdict.refuse) {
+      try {
+        ctx.onGuardNotice?.(verdict.notice);
+      } catch {
+        // a broken observer must not break the loop
+      }
+      return errorResult(name, `E_CAP_REACHED ${verdict.notice.detail}. Change the arguments or try another approach.`);
+    }
+
+    const validator = this.validators.get(name)!;
+    if (!validator.check(args)) {
+      const errs = validator.errors(args).slice(0, 5).map((e: any) => `${e.path || e.instancePath || "/"} ${e.message ?? ""}`.trim());
+      return errorResult(name, `E_BAD_REQUEST invalid arguments for ${name}: ${errs.join("; ") || "schema mismatch"}`);
+    }
+
+    const ac = new AbortController();
+    const onOuterAbort = () => ac.abort(signal?.reason ?? new Error("aborted"));
+    if (signal?.aborted) return errorResult(name, "E_STOPPED aborted before start");
+    signal?.addEventListener("abort", onOuterAbort, { once: true });
+
+    const timeoutMs = spec.timeoutMs > 0 ? spec.timeoutMs : DEFAULT_TIMEOUT_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const TIMEOUT = Symbol("timeout");
+    const ABORT = Symbol("abort");
+    const timeout = new Promise<typeof TIMEOUT>((resolve) => {
+      timer = setTimeout(() => resolve(TIMEOUT), timeoutMs);
+    });
+    const aborted = new Promise<typeof ABORT>((resolve) => {
+      if (signal) signal.addEventListener("abort", () => resolve(ABORT), { once: true });
+    });
+
+    const runCtx: RunContext = { ...ctx, state };
+    let out: ToolOutput | typeof TIMEOUT | typeof ABORT;
+    try {
+      const running = Promise.resolve().then(() => spec.run(args, runCtx, ac.signal));
+      running.catch(() => {}); // a late rejection after timeout must not be unhandled
+      out = await Promise.race([running, timeout, aborted]);
+    } catch (err) {
+      const msg = err instanceof ToolError ? `${err.code} ${err.message}` : `E_INTERNAL ${name} failed: ${errText(err)}`;
+      return capResult(spec, name, msg, true, undefined, ctx);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onOuterAbort);
+    }
+    if (out === TIMEOUT) {
+      ac.abort(new Error("timeout"));
+      return errorResult(name, `E_TIMEOUT ${name} timed out after ${fmtSeconds(timeoutMs)}`);
+    }
+    if (out === ABORT) return errorResult(name, "E_STOPPED aborted");
+    if (typeof out === "string") return capResult(spec, name, out, false, undefined, ctx);
+    return capResult(spec, name, out.text, out.isError === true, out.details, ctx, out.terminate);
+  }
+}
+
+export function fmtSeconds(ms: number): string {
+  const s = ms / 1000;
+  return `${Number.isInteger(s) ? s : Number(s.toFixed(1))}s`;
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function errorResult(tool: string, text: string): AgentToolResult<ToolResultDetails> {
+  return { content: [{ type: "text", text }], details: { tool, isError: true }, isError: true };
+}
+
+async function capResult(
+  spec: ToolSpec,
+  tool: string,
+  text: string,
+  isError: boolean,
+  data: unknown,
+  ctx: ToolContext,
+  terminate?: boolean,
+): Promise<AgentToolResult<ToolResultDetails>> {
+  const max = spec.maxResultBytes > 0 ? spec.maxResultBytes : DEFAULT_MAX_RESULT_BYTES;
+  const details: ToolResultDetails = { tool, isError };
+  if (data !== undefined) details.data = data;
+  const capped = await capText(text, max, ctx.core);
+  if (capped.cut) details.cut = capped.cut;
+  const r: AgentToolResult<ToolResultDetails> = { content: [{ type: "text", text: capped.text }], details };
+  if (isError) r.isError = true;
+  if (terminate) r.terminate = true;
+  return r;
+}
+
+/**
+ * Cuts `text` to at most about `maxBytes` UTF-8 bytes: head (2/3) and tail (1/3) around a note
+ * `[cut: N bytes, full result in blob <sha>]`. The full text is stored with `core.blobPut` when available,
+ * otherwise the note says "full result not stored".
+ */
+export async function capText(
+  text: string,
+  maxBytes: number,
+  core?: ToolCore,
+): Promise<{ text: string; cut?: { totalBytes: number; cutBytes: number; blob?: string } }> {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return { text };
+  const headLen = Math.floor((maxBytes * 2) / 3);
+  const tailLen = maxBytes - headLen;
+  const headEnd = utf8Boundary(buf, headLen);
+  const tailStart = utf8Boundary(buf, buf.length - tailLen);
+  const cutBytes = tailStart - headEnd;
+  let blob: string | undefined;
+  if (core?.blobPut) {
+    try {
+      const r = await core.blobPut(text, { mediaType: "text/plain; charset=utf-8" });
+      blob = blobId(r) ?? createHash("sha256").update(buf).digest("hex");
+    } catch {
+      blob = undefined;
+    }
+  }
+  const note = blob ? `[cut: ${cutBytes} bytes, full result in blob ${blob}]` : `[cut: ${cutBytes} bytes, full result not stored]`;
+  const out = `${buf.subarray(0, headEnd).toString("utf8")}\n${note}\n${buf.subarray(tailStart).toString("utf8")}`;
+  return { text: out, cut: { totalBytes: buf.length, cutBytes, ...(blob ? { blob } : {}) } };
+}
+
+function blobId(r: unknown): string | undefined {
+  if (typeof r === "string" && r) return r;
+  if (r && typeof r === "object") {
+    const o = r as Record<string, unknown>;
+    for (const k of ["sha256", "sha", "hash", "id"]) if (typeof o[k] === "string" && o[k]) return o[k] as string;
+  }
+  return undefined;
+}
+
+/** Largest index <= i that does not split a UTF-8 sequence. */
+function utf8Boundary(buf: Buffer, i: number): number {
+  let j = Math.max(0, Math.min(i, buf.length));
+  while (j > 0 && j < buf.length && (buf[j]! & 0xc0) === 0x80) j--;
+  return j;
+}
+
+/** Names of tools from other toolsets that a tool's description or schema text mentions (E04-S01 rule). */
+export function crossToolsetMentions(tools: readonly ToolSpec[]): { tool: string; mentions: string }[] {
+  const out: { tool: string; mentions: string }[] = [];
+  for (const t of tools) {
+    const text = `${t.description}\n${JSON.stringify(t.schema)}`;
+    for (const o of tools) {
+      if (o.toolset === t.toolset) continue;
+      if (new RegExp(`(^|[^a-z0-9_])${o.name}([^a-z0-9_]|$)`, "i").test(text)) out.push({ tool: t.name, mentions: o.name });
+    }
+  }
+  return out;
+}
