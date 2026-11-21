@@ -1,0 +1,137 @@
+// Types and model catalog helpers for @trellis/agent-runtime.
+// Spec: schema/v1/aux-api.json, docs/spec/05-design.md section 6.1, docs/spikes/X1-pi-socket.md.
+
+import type { Model } from "@earendil-works/pi-ai";
+
+export type SupportedApi = "anthropic-messages" | "openai-completions";
+
+export interface AgentCaps {
+  turns?: number;
+  tool_calls?: number;
+  input_tokens?: number;
+  wall_s?: number;
+}
+
+export interface AgentProfile {
+  persona?: string;
+  role?: string;
+  model: string;
+  fallback?: string[];
+  toolsets?: string[];
+  caps?: AgentCaps;
+}
+
+export interface CatalogModelCost {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+export interface CatalogModel {
+  id: string;
+  provider: string;
+  api: SupportedApi;
+  egress_profile: string;
+  context_window: number;
+  max_output: number;
+  cost: CatalogModelCost;
+  capabilities?: string[];
+  name?: string;
+  base_url?: string;
+  baseUrl?: string;
+}
+
+export interface BusHelloParams {
+  agent: string;
+  launch_id: string;
+  version: string;
+}
+
+export interface BusHelloResult {
+  profile: AgentProfile;
+  catalog: CatalogModel[];
+}
+
+export interface TurnRunParams {
+  session_id: string;
+  turn_id: string;
+  text: string;
+  model?: string;
+}
+
+export interface TurnUsageSummary {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  cost: number;
+}
+
+export type TurnStopReason =
+  | "end"
+  | "tool_cap"
+  | "turn_cap"
+  | "token_cap"
+  | "wall_cap"
+  | "cancelled"
+  | "error"
+  | "clarify";
+
+export interface TurnRunResult {
+  stop_reason: TurnStopReason;
+  usage: TurnUsageSummary;
+}
+
+export interface TurnCancelParams {
+  session_id: string;
+}
+
+export interface ModelSetParams {
+  scope: "agent" | "session";
+  session_id?: string;
+  model: string;
+}
+
+export interface BusEventNotification {
+  agent: string;
+  session_id: string;
+  turn_id: string;
+  type: string;
+  ledger_event_id?: string;
+  data: Record<string, unknown>;
+}
+
+const DEFAULT_BASE_URLS: Record<SupportedApi, string> = {
+  "anthropic-messages": "https://api.anthropic.com",
+  "openai-completions": "https://api.openai.com/v1",
+};
+
+/** Converts a catalog model from bus.hello into a pi-ai Model with its real baseUrl. */
+export function toPiModel(entry: CatalogModel): Model<SupportedApi> {
+  const caps = entry.capabilities ?? [];
+  const hasImage = caps.includes("image") || caps.includes("vision");
+  const hasReasoning = caps.includes("reasoning") || caps.includes("thinking");
+  return {
+    id: entry.id,
+    name: entry.name ?? entry.id,
+    api: entry.api,
+    provider: entry.provider,
+    baseUrl: entry.baseUrl ?? entry.base_url ?? DEFAULT_BASE_URLS[entry.api],
+    input: hasImage ? ["text", "image"] : ["text"],
+    cost: {
+      input: entry.cost.input,
+      output: entry.cost.output,
+      cacheRead: entry.cost.cache_read,
+      cacheWrite: entry.cost.cache_write,
+    },
+    reasoning: hasReasoning,
+    contextWindow: entry.context_window,
+    maxTokens: entry.max_output,
+  };
+}
+
+/** Finds a catalog model by id or "<provider>/<id>". */
+export function resolveCatalogModel(catalog: readonly CatalogModel[], ref: string): CatalogModel | undefined {
+  return catalog.find((m) => m.id === ref || `${m.provider}/${m.id}` === ref);
+}
