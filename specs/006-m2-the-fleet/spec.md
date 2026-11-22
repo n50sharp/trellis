@@ -89,5 +89,5 @@ Carried: the sprint-4 and sprint-5 suites (`scripts/ci.sh`, `scripts/e2e004*`, `
    Open item: the probe needs an overlord-to-overlord grant on tcp 4443 that the current tailnet policy does not
    have; requested from the owner with the sprint-6 test credentials.
 9. **Core size.** Third-party modules are pinned in `core/internal/deps` (wave 0) and not counted. First-party
-   sprint-6 code is expected at about 4,000 to 5,000 lines; the budget raise is an owner decision (plan decision 1,
-   asked 2026-11-22 when T063 took trellisd to 26,017); until decided, ci.sh fails only on the size gate.
+   sprint-6 code is expected at about 4,000 to 5,000 lines; the budget was raised to 35,000 by the owner on 2026-11-22
+   (plan decision 1; trellisd was 28,616 after T061). Ceiling stays 40,000.

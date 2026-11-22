@@ -41,7 +41,7 @@ worktree per card, orchestrator verifies by merging into a scratch checkout and 
 ratchet and `api_compat.py` stay in force. Each sprint ends with its own privileged acceptance run, like e2e004/e2e005.
 
 ## Decisions needed from the owner
-1. **Core size budget.** Raise the 26,000-line budget (ceiling stays 40,000) once the spike reports? Recommended: yes,
+1. **Core size budget. DECIDED (owner 2026-11-22): raised to 35,000, ceiling stays 40,000.** Raise the 26,000-line budget (ceiling stays 40,000) once the spike reports? Recommended: yes,
    to the measured need plus 10 percent, recorded in `scripts/core_size_budget.json` with the reason.
 2. **Test tailnet. DECIDED (owner 2026-11-22): use the current Tailscale tailnet, no separate one; the Windows PC
    `ryzen` is the minion machine.** Test nodes join with a dedicated tag and ephemeral auth keys so they can be told
