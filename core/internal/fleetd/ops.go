@@ -35,8 +35,8 @@ type Status struct {
 func (r *Runtime) Status(ctx context.Context) (Status, error) {
 	rs := r.RealmStatus()
 	st := Status{Role: rs.Role, RealmID: rs.RealmID, Epoch: rs.Epoch, State: rs.State, NodeKey: rs.NodeKey, Link: "down"}
-	if r.link != nil {
-		st.Rejected = r.link.Checker().Counters()
+	if r.Link() != nil {
+		st.Rejected = r.Link().Checker().Counters()
 	}
 	if r.cfg.Role == realm.RoleOverlord {
 		if r.ovd != nil && r.ovd.srv != nil {
@@ -107,7 +107,7 @@ func (r *Runtime) checkSend(principal string, p SendParams) (fleet.KindSpec, err
 	if principal != "admin" && spec.Origin != fleet.OriginX {
 		return spec, errs.New(errs.EForbidden, "fleetd: kind "+p.Kind+" is core-only (origin C)")
 	}
-	if r.link == nil {
+	if r.Link() == nil {
 		return spec, errs.New(errs.EUnavailable, "fleetd: link not ready")
 	}
 	if r.ov != nil && !r.ov.Active() {
@@ -126,7 +126,7 @@ func (r *Runtime) Send(ctx context.Context, principal string, p SendParams) (Sen
 		if spec.Direction != fleet.DirM2O {
 			return SendResult{}, errs.New(errs.EForbidden, "fleetd: a minion sends only M2O kinds")
 		}
-		seq, err := r.link.Queue(r.outbox, p.Kind, p.Payload)
+		seq, err := r.Link().Queue(r.outbox, p.Kind, p.Payload)
 		if err != nil {
 			return SendResult{}, errs.New(errs.EBadRequest, err.Error())
 		}
@@ -140,7 +140,7 @@ func (r *Runtime) Send(ctx context.Context, principal string, p SendParams) (Sen
 	switch spec.Direction {
 	case fleet.DirO2M:
 		if p.To == "" {
-			subject, err = r.link.BroadcastSubject(p.Kind)
+			subject, err = r.Link().BroadcastSubject(p.Kind)
 		} else {
 			if err := r.ensureNode(ctx, p.To); err != nil {
 				return SendResult{}, err
@@ -148,18 +148,18 @@ func (r *Runtime) Send(ctx context.Context, principal string, p SendParams) (Sen
 			subject, err = fleet.DefaultKinds().SubjectFor(p.Kind, p.To)
 		}
 	case fleet.DirO2ALL, fleet.DirSYS:
-		subject, err = r.link.BroadcastSubject(p.Kind)
+		subject, err = r.Link().BroadcastSubject(p.Kind)
 	default:
 		err = errs.New(errs.EForbidden, "fleetd: the overlord does not send "+spec.Direction+" kinds")
 	}
 	if err != nil {
 		return SendResult{}, err
 	}
-	env, err := r.link.Seal(p.Kind, p.Payload, "")
+	env, err := r.Link().Seal(p.Kind, p.Payload, "")
 	if err != nil {
 		return SendResult{}, errs.New(errs.EBadRequest, err.Error())
 	}
-	if err := r.link.PublishEnvelope(subject, env); err != nil {
+	if err := r.Link().PublishEnvelope(subject, env); err != nil {
 		return SendResult{}, errs.New(errs.EUnavailable, err.Error())
 	}
 	return SendResult{MsgID: env.MsgID}, nil
@@ -178,7 +178,7 @@ func (r *Runtime) Request(_ context.Context, principal string, p SendParams) (Re
 	if timeout <= 0 || timeout > time.Minute {
 		timeout = 5 * time.Second
 	}
-	rep, err := r.link.Request(p.Kind, to, p.Payload, timeout)
+	rep, err := r.Link().Request(p.Kind, to, p.Payload, timeout)
 	if err != nil {
 		code := errs.EUnavailable
 		if err == fleet.ErrTimeout {

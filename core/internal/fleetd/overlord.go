@@ -112,17 +112,18 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		}
 		return ""
 	}}
-	r.link, err = fleet.NewLink(fleet.Config{
+	link, err := fleet.NewLink(fleet.Config{
 		Transport: tr, Sealer: sealFunc(id.Sealer()), NodeID: id.SenderID(), Realm: id.RealmID(),
 		Epoch: id.Epoch, Pins: r.overlordPins, Dedupe: r.dedupe, Rejector: r.rejected,
 	})
 	if err != nil {
 		return err
 	}
-	if err := r.attach(r.link, nil); err != nil {
+	r.linkp.Store(link)
+	if err := r.attach(r.Link(), nil); err != nil {
 		return err
 	}
-	if _, err := r.link.Listen("trellis.v1.m.*.req.>"); err != nil {
+	if _, err := r.Link().Listen("trellis.v1.m.*.req.>"); err != nil {
 		return err
 	}
 	r.syncNodes(ctx)
@@ -215,7 +216,7 @@ func (r *Runtime) ensureNode(ctx context.Context, id string) error {
 		return err
 	}
 	tr := &natsTransport{js: js, durable: func(string) (jetstream.Consumer, string) { return cons, id }}
-	sub, err := tr.Subscribe(natsx.EvtSubject(id, ">"), r.link.Deliver)
+	sub, err := tr.Subscribe(natsx.EvtSubject(id, ">"), r.Link().Deliver)
 	if err != nil {
 		return err
 	}
@@ -349,8 +350,8 @@ func (r *Runtime) Promote(ctx context.Context) (RealmStatus, error) {
 	if err != nil {
 		return RealmStatus{}, err
 	}
-	if r.link != nil {
-		if err := r.link.Broadcast("realm.announce", map[string]any{"realm_id": r.ident.RealmID(), "epoch": epoch,
+	if r.Link() != nil {
+		if err := r.Link().Broadcast("realm.announce", map[string]any{"realm_id": r.ident.RealmID(), "epoch": epoch,
 			"node_key": r.node.Self().NodeKey, "ts": time.Now().UTC().Format(time.RFC3339)}); err != nil {
 			r.cfg.Logf("fleetd: announce epoch %d: %v", epoch, err)
 		}

@@ -79,9 +79,9 @@ type Config struct {
 
 // Runtime is one core's fleet runtime.
 type Runtime struct {
-	cfg  Config
-	node tailnet.Node
-	link *fleet.Link
+	cfg   Config
+	node  tailnet.Node
+	linkp atomic.Pointer[fleet.Link]
 
 	// overlord
 	ident *realm.Identity
@@ -90,16 +90,16 @@ type Runtime struct {
 	ovd   *overlordSide
 
 	// minion
-	pins   atomic.Pointer[realm.PinStore]
-	signer *realm.TwoSigners
-	key    ed25519.PrivateKey
-	selfID atomic.Value // fleet node id (string)
-	swap   *swapTransport
-	outbox *fleet.Outbox
-	kick   chan struct{}
-	peer   atomic.Value // tailnet.Peer of the overlord
-	up     atomic.Bool
-	ro     atomic.Uint64 // commands refused while read-only
+	pins    atomic.Pointer[realm.PinStore]
+	signerp atomic.Pointer[realm.TwoSigners]
+	key     ed25519.PrivateKey
+	selfID  atomic.Value // fleet node id (string)
+	swap    *swapTransport
+	outbox  *fleet.Outbox
+	kick    chan struct{}
+	peer    atomic.Value // tailnet.Peer of the overlord
+	up      atomic.Bool
+	ro      atomic.Uint64 // commands refused while read-only
 
 	dedupe *fleet.Dedupe
 
@@ -220,7 +220,7 @@ func (r *Runtime) onClose(f func()) {
 func (r *Runtime) Node() tailnet.Node { return r.node }
 
 // Link returns the fleet link (nil on a minion before its first contact).
-func (r *Runtime) Link() *fleet.Link { return r.link }
+func (r *Runtime) Link() *fleet.Link { return r.linkp.Load() }
 
 // Registry returns the overlord's node registry (nil on a minion).
 func (r *Runtime) Registry() *registry.Registry { return r.reg }

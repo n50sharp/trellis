@@ -95,7 +95,7 @@ func (r *Runtime) newMinionLink(id string) error {
 		return err
 	}
 	r.selfID.Store(id)
-	r.link = l
+	r.linkp.Store(l)
 	return nil
 }
 
@@ -115,15 +115,15 @@ func (r *Runtime) fenceOverlord(env envelope.Envelope) bool {
 		r.cfg.Logf("fleetd: persist epoch %d: %v", env.Epoch, err)
 	}
 	peer, _ := r.peer.Load().(tailnet.Peer)
-	if r.signer != nil {
-		if ev := r.signer.Record(peer.NodeKey, env.Epoch, time.Now()); ev != nil {
+	if r.signerp.Load() != nil {
+		if ev := r.signerp.Load().Record(peer.NodeKey, env.Epoch, time.Now()); ev != nil {
 			if _, err := r.cfg.Ledger.Append(context.Background(), []ledger.Event{*ev}); err != nil {
 				r.cfg.Logf("fleetd: append realm_conflict: %v", err)
 			}
 		}
-		if r.signer.ReadOnly() {
+		if r.signerp.Load().ReadOnly() {
 			r.ro.Add(1)
-			r.cfg.Logf("fleetd: read-only (two signers %v): refused %s %s", r.signer.Signers(), env.Kind, env.MsgID)
+			r.cfg.Logf("fleetd: read-only (two signers %v): refused %s %s", r.signerp.Load().Signers(), env.Kind, env.MsgID)
 			return false
 		}
 	}
@@ -137,8 +137,8 @@ func (r *Runtime) session(ctx context.Context) error {
 		return err // E_NOT_FOUND until `trellisd realm pin` installs one
 	}
 	r.pins.Store(ps)
-	if r.signer == nil {
-		r.signer = realm.NewTwoSigners(ps.Pin().RealmID, 0)
+	if r.signerp.Load() == nil {
+		r.signerp.Store(realm.NewTwoSigners(ps.Pin().RealmID, 0))
 	}
 	conn, peer, err := r.findOverlord(ctx, ps)
 	if err != nil {
@@ -197,7 +197,7 @@ func (r *Runtime) session(ctx context.Context) error {
 	}})
 	defer r.swap.set(nil)
 	for _, s := range []string{cmdSubj, fleet.BroadcastPrefix + ">", "trellis.v1.sys.>"} {
-		sub, err := r.link.Listen(s)
+		sub, err := r.Link().Listen(s)
 		if err != nil {
 			return err
 		}
@@ -211,12 +211,12 @@ func (r *Runtime) session(ctx context.Context) error {
 	if r.cfg.Heartbeat != nil {
 		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
 	}
-	if _, err := r.link.Queue(r.outbox, "hello", map[string]any{"node_id": id, "os": r.cfg.OS,
+	if _, err := r.Link().Queue(r.outbox, "hello", map[string]any{"node_id": id, "os": r.cfg.OS,
 		"versions": map[string]any{"core": r.cfg.CoreVersion}}); err != nil {
 		r.cfg.Logf("fleetd: queue hello: %v", err)
 	}
 	for {
-		if _, err := r.link.DrainOutbox(sctx, r.outbox); err != nil && sctx.Err() == nil {
+		if _, err := r.Link().DrainOutbox(sctx, r.outbox); err != nil && sctx.Err() == nil {
 			r.cfg.Logf("fleetd: drain outbox: %v", err)
 		}
 		select {
@@ -290,7 +290,7 @@ func (r *Runtime) minionState() string {
 	switch {
 	case r.pins.Load() == nil:
 		return StateUnpinned
-	case r.signer != nil && r.signer.ReadOnly():
+	case r.signerp.Load() != nil && r.signerp.Load().ReadOnly():
 		return StateReadOnly
 	case r.up.Load():
 		return StateConnected
