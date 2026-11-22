@@ -545,7 +545,7 @@ func TestS08_MinionNeverListens(t *testing.T) {
 	ovSt := ov.fleetStatus(t)
 	mnSt := mn.fleetStatus(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	res, err := scanMinionFromTailnet(ctx, env.memberKeyFile, env.overlordKeyFile, ovSt.NodeKey, mnSt.NodeKey)
 	if err != nil {

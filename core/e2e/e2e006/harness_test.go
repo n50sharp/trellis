@@ -1329,9 +1329,10 @@ func scanTCPPorts(ctx context.Context, dialer dialFunc, targetIP string, workers
 	}
 	ports := make(chan int, 1024)
 	var (
-		mu  sync.Mutex
-		res portScanResult
-		wg  sync.WaitGroup
+		mu       sync.Mutex
+		res      portScanResult
+		wg       sync.WaitGroup
+		timedOut []int
 	)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -1354,6 +1355,7 @@ func scanTCPPorts(ctx context.Context, dialer dialFunc, targetIP string, workers
 					res.Refused++
 				case isTimeoutErr(err):
 					res.Timeouts++
+					timedOut = append(timedOut, port)
 				default:
 					res.OtherErr++
 				}
@@ -1373,6 +1375,57 @@ dispatch:
 		}
 	}
 	close(ports)
+	wg.Wait()
+	return retryTimedOut(ctx, dialer, targetIP, res, timedOut)
+}
+
+// retryTimedOut re-dials every port that timed out in the fast pass, with fewer workers and a
+// longer timeout. A remote minion (Windows over the tailnet) answers a burst of 512 parallel
+// SYNs with refusals more slowly than the 250 ms fast-pass timeout, so a timeout there is not
+// yet proof of a policy drop. A port only stays "timeout" when it also times out here.
+func retryTimedOut(ctx context.Context, dialer dialFunc, targetIP string, res portScanResult, timedOut []int) portScanResult {
+	if len(timedOut) == 0 || ctx.Err() != nil {
+		return res
+	}
+	work := make(chan int, len(timedOut))
+	for _, p := range timedOut {
+		work <- p
+	}
+	close(work)
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for port := range work {
+				if ctx.Err() != nil {
+					return
+				}
+				dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				conn, err := dialer(dctx, "tcp", net.JoinHostPort(targetIP, strconv.Itoa(port)))
+				cancel()
+				mu.Lock()
+				switch {
+				case err == nil:
+					_ = conn.Close()
+					res.Timeouts--
+					res.Open = append(res.Open, port)
+				case isConnRefusedErr(err):
+					res.Timeouts--
+					res.Refused++
+				case isTimeoutErr(err):
+					// still a timeout: keep it counted as one
+				default:
+					res.Timeouts--
+					res.OtherErr++
+				}
+				mu.Unlock()
+			}
+		}()
+	}
 	wg.Wait()
 	return res
 }

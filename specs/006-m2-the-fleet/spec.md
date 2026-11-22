@@ -65,4 +65,9 @@ Carried: the sprint-4 and sprint-5 suites (`scripts/ci.sh`, `scripts/e2e004*`, `
 (`-tags ts_omit_peerapiserver`): all 11 scenarios pass (`docs/e2e006-linux.txt`). Fixes found by the real run:
 S05 test sealed its replay at the current epoch (T071); S06 minion attached to a stood-down cached overlord and
 logged outages as impostors (T072); S08 Tailscale's own peer API port was open on every node (T073); S11 doctor
-misread tsnet's refusal wording (beda8e4). The Windows (ryzen) minion half runs next.
+misread tsnet's refusal wording (beda8e4). Windows half (2026-11-22, `docs/e2e006-windows.txt`): the Windows PC `ngom-ryzen5800x` as a LocalSystem minion
+against the Linux overlord: scenarios 1, 2, 3, 4, 5, 7, 8, 9, 10, 11 pass; 6 is overlord-side only (needs two
+overlord-tagged nodes) and is covered by the Linux run. The coordinator needs root for the admin endpoint, so it
+ran in a throwaway LXD container with a proxy device (`TRELLIS_E2E_COORD_URL`); S08 now re-dials timed-out ports
+(64 workers, 3 s) because a remote Windows minion answers a 512-way SYN burst slower than 250 ms.
+**Sprint 6 acceptance: met.**

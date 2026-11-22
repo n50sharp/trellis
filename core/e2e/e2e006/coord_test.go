@@ -39,7 +39,7 @@ func newCoordClient(baseURL, token string) *coordClient {
 	return &coordClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
-		hc:      &http.Client{Timeout: 120 * time.Second},
+		hc:      &http.Client{Timeout: 7 * time.Minute},
 	}
 }
 
@@ -465,9 +465,16 @@ func (n *coordNode) start(trellisdExe, policyDir string) error {
 			return fmt.Errorf("trellisd exited: %v\n%s", err, p.stderrString())
 		}
 		if time.Now().After(deadline) {
+			lastErr := ""
+			if _, err := callJSONRPC(n.adminEP, true, "core.hello", map[string]any{
+				"client_version": "0.1.0", "api": []string{"core.v1"},
+			}); err != nil {
+				lastErr = err.Error()
+			}
 			p.stop()
 			n.proc = nil
-			return errors.New("timeout waiting for READY")
+			return fmt.Errorf("timeout waiting for READY (last admin core.hello error: %s)\nstdout:\n%s\nstderr:\n%s",
+				lastErr, p.stdoutString(), p.stderrString())
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
@@ -796,7 +803,7 @@ func (cs *coordServer) handleScanPorts(w http.ResponseWriter, r *http.Request) {
 	overlordKey := cs.overlordKey
 	cs.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
 	defer cancel()
 	res, err := scanMinionFromTailnet(ctx, memberKey, overlordKey, ovNodeKey, req.NodeKey)
 	if err != nil {

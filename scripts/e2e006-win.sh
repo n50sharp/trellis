@@ -75,49 +75,63 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Generate per-run random bearer token for the Linux overlord coordinator.
-python3 -c 'import secrets; print(secrets.token_hex(32))' > "${K}/coord.token"
-chmod 600 "${K}/coord.token"
+# The coordinator drives trellisd's admin endpoint, which only root may use. When this script runs as a normal
+# user, start the coordinator as root elsewhere (for example inside a throwaway LXD container with a proxy device
+# forwarding its port) and pass TRELLIS_E2E_COORD_URL (reachable from the Windows host) plus
+# TRELLIS_E2E_COORD_TOKEN_FILE; the script then skips launching its own coordinator.
+if [[ -n "${TRELLIS_E2E_COORD_URL:-}" ]]; then
+  if [[ ! -s "${TRELLIS_E2E_COORD_TOKEN_FILE:-}" ]]; then
+    echo "TRELLIS_E2E_COORD_URL set but TRELLIS_E2E_COORD_TOKEN_FILE missing or empty" >&2
+    exit 1
+  fi
+  cp "${TRELLIS_E2E_COORD_TOKEN_FILE}" "${K}/coord.token"
+  chmod 600 "${K}/coord.token"
+  COORD_URL="${TRELLIS_E2E_COORD_URL}"
+else
+  # Generate per-run random bearer token for the Linux overlord coordinator.
+  python3 -c 'import secrets; print(secrets.token_hex(32))' > "${K}/coord.token"
+  chmod 600 "${K}/coord.token"
 
-# Determine Linux host IP reachable by ryzen.
-COORD_HOST="${TRELLIS_E2E_COORD_HOST:-}"
-if [[ -z "${COORD_HOST}" ]]; then
-  WIN_IP="$(ssh -G "${WIN_HOST}" | awk '/^hostname / {print $2; exit}')"
-  COORD_HOST="$(ip route get "${WIN_IP}" | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')"
-fi
-if [[ -z "${COORD_HOST}" ]]; then
-  echo "could not determine local IP reachable from ${WIN_HOST}; set TRELLIS_E2E_COORD_HOST" >&2
-  exit 1
-fi
+  # Determine Linux host IP reachable by ryzen.
+  COORD_HOST="${TRELLIS_E2E_COORD_HOST:-}"
+  if [[ -z "${COORD_HOST}" ]]; then
+    WIN_IP="$(ssh -G "${WIN_HOST}" | awk '/^hostname / {print $2; exit}')"
+    COORD_HOST="$(ip route get "${WIN_IP}" | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')"
+  fi
+  if [[ -z "${COORD_HOST}" ]]; then
+    echo "could not determine local IP reachable from ${WIN_HOST}; set TRELLIS_E2E_COORD_HOST" >&2
+    exit 1
+  fi
 
-TRELLIS_E2E_COORDINATOR=1 \
-TRELLIS_E2E_COORD_LISTEN="0.0.0.0:0" \
-TRELLIS_E2E_COORD_TOKEN_FILE="${K}/coord.token" \
-TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${OVERLORD_KEY_FILE}" \
-TRELLIS_E2E_TRELLISD_BIN="${LINUX_BIN_DIR}/trellisd" \
-TRELLIS_E2E_REPO_ROOT="${ROOT}" \
-  "${LINUX_BIN_DIR}/e2e006.test" > "${K}/coord.log" 2>&1 &
-COORD_PID=$!
+  TRELLIS_E2E_COORDINATOR=1 \
+  TRELLIS_E2E_COORD_LISTEN="0.0.0.0:0" \
+  TRELLIS_E2E_COORD_TOKEN_FILE="${K}/coord.token" \
+  TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${OVERLORD_KEY_FILE}" \
+  TRELLIS_E2E_TRELLISD_BIN="${LINUX_BIN_DIR}/trellisd" \
+  TRELLIS_E2E_REPO_ROOT="${ROOT}" \
+    "${LINUX_BIN_DIR}/e2e006.test" > "${K}/coord.log" 2>&1 &
+  COORD_PID=$!
 
-COORD_ADDR=""
-for _ in $(seq 1 60); do
-  if ! kill -0 "${COORD_PID}" 2>/dev/null; then
+  COORD_ADDR=""
+  for _ in $(seq 1 60); do
+    if ! kill -0 "${COORD_PID}" 2>/dev/null; then
+      cat "${K}/coord.log" >&2
+      exit 1
+    fi
+    if grep -q '^READY ' "${K}/coord.log" 2>/dev/null; then
+      COORD_ADDR="$(awk '/^READY / {print $2; exit}' "${K}/coord.log")"
+      break
+    fi
+    sleep 0.25
+  done
+  if [[ -z "${COORD_ADDR}" ]]; then
+    echo "timed out waiting for Linux coordinator READY" >&2
     cat "${K}/coord.log" >&2
     exit 1
   fi
-  if grep -q '^READY ' "${K}/coord.log" 2>/dev/null; then
-    COORD_ADDR="$(awk '/^READY / {print $2; exit}' "${K}/coord.log")"
-    break
-  fi
-  sleep 0.25
-done
-if [[ -z "${COORD_ADDR}" ]]; then
-  echo "timed out waiting for Linux coordinator READY" >&2
-  cat "${K}/coord.log" >&2
-  exit 1
+  COORD_PORT="${COORD_ADDR##*:}"
+  COORD_URL="http://${COORD_HOST}:${COORD_PORT}"
 fi
-COORD_PORT="${COORD_ADDR##*:}"
-COORD_URL="http://${COORD_HOST}:${COORD_PORT}"
 
 tar -C "${ROOT}" -czf "${K}/e2e006-win.tar.gz" \
   bin/windows-amd64 policy scripts schema

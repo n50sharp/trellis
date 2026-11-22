@@ -1,0 +1,28 @@
+=== RUN   TestS01_FindByTag
+--- PASS: TestS01_FindByTag (8.18s)
+=== RUN   TestS02_Impostor
+--- PASS: TestS02_Impostor (11.13s)
+=== RUN   TestS03_DiscoveryFailure
+--- PASS: TestS03_DiscoveryFailure (20.83s)
+=== RUN   TestS04_RealmOnce
+--- PASS: TestS04_RealmOnce (0.21s)
+=== RUN   TestS05_SignedAndFenced
+    s01_s05_test.go:495: published bad-frame msg_ids: [01M80Y582HBTVN5YJQ1YQM8RQ8 01M80Y5DN8GG2QKP76R46GP6SZ 01M80Y5DN8GG2QKP76R46GP6T0 01M80Y5DN8GG2QKP76R46GP6T1]
+    s01_s05_test.go:495: received bad-frame msg_ids: [01M80Y582HBTVN5YJQ1YQM8RQ8 01M80Y5DN8GG2QKP76R46GP6SZ 01M80Y5DN8GG2QKP76R46GP6T0 01M80Y5DN8GG2QKP76R46GP6T1]
+--- PASS: TestS05_SignedAndFenced (13.58s)
+=== RUN   TestS06_SecondOverlord
+    s06_s11_test.go:38: Scenario 6 requires TRELLIS_E2E_OVERLORD_AUTHKEY_FILE (multiple overlord-tagged nodes)
+--- SKIP: TestS06_SecondOverlord (0.00s)
+=== RUN   TestS07_NoLostCommand
+--- PASS: TestS07_NoLostCommand (11.71s)
+=== RUN   TestS08_MinionNeverListens
+--- PASS: TestS08_MinionNeverListens (86.78s)
+=== RUN   TestS09_OfflineOutbox
+--- PASS: TestS09_OfflineOutbox (12.98s)
+=== RUN   TestS10_Heartbeat
+--- PASS: TestS10_Heartbeat (70.66s)
+=== RUN   TestS11_PolicyCheck
+--- PASS: TestS11_PolicyCheck (36.26s)
+PASS
+e2e006 exit 0 (output in C:\ProgramData\trellis-e2e006-run\docs\e2e006-windows.txt)
+E2E006_WIN_EXIT 0 
