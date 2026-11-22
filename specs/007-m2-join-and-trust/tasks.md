@@ -34,23 +34,23 @@ trellisd (estimate / hard cap). Totals come from `scripts/s7_cards_draft.py --to
   `s7w<N>_cards.py` per wave.
 
 ## Wave 1 (parallel, disjoint files; no fleetd, trellisd or API edits)
-- [ ] T074 [claude] 5 pts, ~230 core lines: core registry v2 (states pending/active/quarantined/revoked, scopes,
+- [x] T074 [claude] 5 pts, ~230 core lines: core registry v2 (states pending/active/quarantined/revoked, scopes,
   invites, join nonces, key history, migration) and `core/internal/join` (signature, freshness, WhoIs identity,
   duplicate host, Cedar join decision: permit approve, forbid deny, ask quarantine) (E12-S01 3, E12-S02 1, E12-S04 1)
-- [ ] T075 [claude] 2 pts, ~150: `core/internal/cred`: realm-signed 1 h channel credential, rotation proof (new key
+- [x] T075 [claude] 2 pts, ~150: `core/internal/cred`: realm-signed 1 h channel credential, rotation proof (new key
   signed, carried under the old key), atomic key swap, root-only storage (E12-S03 2)
-- [ ] T076 [claude] 4 pts, ~70: core policy: embedded hard-line set evaluated before the bundle (`E_HARDLINE`),
+- [x] T076 [claude] 4 pts, ~70: core policy: embedded hard-line set evaluated before the bundle (`E_HARDLINE`),
   built-in no-bundle set, `node:` principal, p99 test, hard-line and no-bundle golden cases (E10-S01 1, E10-S05 1,
   E26-S02 2)
-- [ ] T077 [claude] 2 pts, ~130: `core/internal/fleetobj`: 128 KiB chunks, assembler with whole-object SHA-256
+- [x] T077 [claude] 2 pts, ~130: `core/internal/fleetobj`: 128 KiB chunks, assembler with whole-object SHA-256
   check, 64 MiB cap (E12-S07 2)
 - [ ] T078 [claude] 5 pts, 0 core: aux: policy check on every tool call, 3-denial circuit breaker, guard kind
   `unavailable` for the old misuse, untrusted shell/process/fleet text, `trellis status` degraded banner (E10-S01 2,
   E10-S05 1, E10-S06 1, E26-S03 1)
-- [ ] T079 [claude] 4 pts, 0 core: `scripts/release.sh` (build once per target, version baked, SHA256SUMS, 7.1
+- [x] T079 [claude] 4 pts, 0 core: `scripts/release.sh` (build once per target, version baked, SHA256SUMS, 7.1
   signatures), `aux/scripts/sign-artifact.mts` with a Go interop test, `.deb` build with the boot unit, no-git
   startup version test (E24-S06 2, E24-S02 2)
-- [ ] T080 [claude] 3 pts, 0 core: `packaging/get/install.sh` and `install.ps1` (one argument, checksums first,
+- [x] T080 [claude] 3 pts, 0 core: `packaging/get/install.sh` and `install.ps1` (one argument, checksums first,
   pin, config, service or boot task, wait for the join, `--uninstall`/`--purge`, `--from`), the exact pasted-line
   format, no-root tests (E24-S01 3)
 
