@@ -1,4 +1,4 @@
-# Plan 006-010: MVP-M2, the fleet (DRAFT for owner approval, 2026-11-22)
+# Plan 006-010: MVP-M2, the fleet (APPROVED by owner 2026-11-22; decisions 2 and 3 answered the same day)
 
 One-line goal: one overlord and two minions (one Linux, one Windows) join with no click, run work from a shared
 queue, and a skill learned on one minion is approved and used by the other.
@@ -43,12 +43,11 @@ ratchet and `api_compat.py` stay in force. Each sprint ends with its own privile
 ## Decisions needed from the owner
 1. **Core size budget.** Raise the 26,000-line budget (ceiling stays 40,000) once the spike reports? Recommended: yes,
    to the measured need plus 10 percent, recorded in `scripts/core_size_budget.json` with the reason.
-2. **Test tailnet.** A dedicated Tailscale tailnet (or a tagged slice of yours) with an OAuth client scoped to auth
-   keys, for the privileged join tests. Needed before sprint 7, not sprint 6. Credentials go to the vault, never into
-   a card.
-3. **7-day M1 soak.** It is a calendar wait, not work. Recommended: start it at the end of sprint 6 on the Linux
-   node and the Windows PC, so it runs under M2 development and closes M1 for free. Owner postponed it on 2026-11-21;
-   this is a re-ask, not an assumption.
+2. **Test tailnet. DECIDED (owner 2026-11-22): use the current Tailscale tailnet, no separate one; the Windows PC
+   `ryzen` is the minion machine.** Test nodes join with a dedicated tag and ephemeral auth keys so they can be told
+   apart from the fleet's own nodes and clean themselves up; the key or OAuth client goes to the vault, never into a
+   card. The Linux box is the overlord; a Linux minion, when a scenario needs two, is an LXD container on it.
+3. **7-day M1 soak. DECIDED (owner 2026-11-22): delayed until everything (M2) is complete.** Not part of sprints 6-10.
 4. **Windows overlord timing.** PRD requires it in MVP. Plan keeps it in sprint 9 so the Linux overlord proves the
    protocol first. Pull earlier only if you want the Windows PC to be the main overlord.
 
