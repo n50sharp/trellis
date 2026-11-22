@@ -25,6 +25,7 @@ import (
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/budget"
+	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 )
@@ -56,6 +57,13 @@ var implementedMethods = map[string]methodBinding{
 	"approvals.decide":  {params: api.ApprovalsDecideParams{}, result: api.EscalateResult{}},
 	"budget.status":     {params: api.BudgetStatusParams{}, result: budget.Status{}},
 	"budget.set":        {params: budget.SetParams{}, result: budget.Status{}},
+	// Fleet (T067, internal/api/fleet.go).
+	"fleet.status":    {params: nil, result: fleetd.Status{}},
+	"fleet.send":      {params: fleetd.SendParams{}, result: fleetd.SendResult{}},
+	"fleet.request":   {params: fleetd.SendParams{}, result: fleetd.RequestResult{}},
+	"fleet.subscribe": {params: api.FleetSubscribeParams{}, result: api.FleetSubscribeResult{}},
+	"realm.status":    {params: nil, result: fleetd.RealmStatus{}},
+	"realm.promote":   {params: nil, result: fleetd.RealmStatus{}},
 }
 
 type coreAPISchema struct {

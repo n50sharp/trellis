@@ -142,10 +142,12 @@ var MethodPermissions = map[string][]PrincipalType{
 	"bus.connect":               {PermAgent},
 	"profile.create":            {PermAux},
 	"profile.delete":            {PermAux},
-	"fleet.send":                {PermAux},
-	"fleet.request":             {PermAux},
-	"fleet.subscribe":           {PermAux},
+	"fleet.send":                {PermAux, PermAdmin},
+	"fleet.request":             {PermAux, PermAdmin},
+	"fleet.subscribe":           {PermAux, PermAdmin},
 	"fleet.status":              {PermAux, PermAgent, PermAdmin},
+	"realm.status":              {PermAux, PermAdmin},
+	"realm.promote":             {PermAdmin},
 	"release.status":            {PermAux, PermAdmin},
 	"release.stage":             {PermAdmin},
 	"release.activate":          {PermAdmin},
@@ -209,6 +211,7 @@ type Server struct {
 	OnStop    func(stop.Status)
 	Principal func(Peer) (string, error)
 	Budget    *budget.Budget // T041 budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
+	Fleet     Fleet          // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
 
 	// Optional metadata returned by core.hello and policy.status.
 	NodeID       string
@@ -873,6 +876,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleBudgetStatus(ctx, principal, params)
 	case "budget.set":
 		return s.handleBudgetSet(ctx, params)
+	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote":
+		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
 			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go
