@@ -198,3 +198,57 @@ func TestRejectionFields(t *testing.T) {
 		t.Error("empty sender must map to unknown")
 	}
 }
+
+func TestCheckReplayedEpoch1FrameFromPeer(t *testing.T) {
+	k := newKeys(t)
+	ep1Env := envelope.Envelope{
+		V:       envelope.CurrentVersion,
+		Realm:   "r1",
+		Epoch:   1,
+		MsgID:   envelope.NewULID(),
+		Sender:  "overlord",
+		Seq:     1,
+		TS:      testNow.Format(time.RFC3339Nano),
+		Kind:    "node.ping",
+		Origin:  envelope.OriginCore,
+		Payload: json.RawMessage(`{"nonce":"ep1"}`),
+	}
+	sealed, err := envelope.Seal(ep1Env, k.realm)
+	if err != nil {
+		t.Fatalf("seal epoch-1 frame: %v", err)
+	}
+	raw, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatalf("marshal epoch-1 frame: %v", err)
+	}
+
+	// Sanity check: the raw bytes are genuinely valid under the real overlord key at MinEpoch 1.
+	pinsEp1 := k.pins()
+	pinsEp1.MinEpoch = 1
+	pinsEp1.KnownKinds = DefaultKinds().Known()
+	if _, err := envelope.Open(raw, pinsEp1, testNow); err != nil {
+		t.Fatalf("epoch-1 frame failed Open at MinEpoch=1: %v", err)
+	}
+
+	// Once minion pins advance to MinEpoch 2, replaying the exact epoch-1 bytes from a peer address must fail loudly.
+	c := NewChecker(nil, func() time.Time { return testNow })
+	const peerAddr = "100.64.0.10"
+	_, err = c.Check(raw, k.pins(), peerAddr)
+	var rej *Rejection
+	if !errors.As(err, &rej) {
+		t.Fatalf("Check err = %v, want *Rejection", err)
+	}
+	if rej.Reason != ReasonStaleEpoch {
+		t.Fatalf("reason = %q, want %q (%v)", rej.Reason, ReasonStaleEpoch, rej)
+	}
+	if rej.PeerAddr != peerAddr || rej.Epoch != 1 || rej.Realm != "r1" || rej.MsgID != ep1Env.MsgID || rej.Sender != "overlord" {
+		t.Fatalf("unexpected rejection metadata: %+v", rej)
+	}
+	if got := c.Counters()[ReasonStaleEpoch]; got != 1 {
+		t.Fatalf("stale_epoch counter = %d, want 1", got)
+	}
+	fields := rej.Fields()
+	if fields["reason"] != ReasonStaleEpoch || fields["peer_addr"] != peerAddr || fields["epoch"] != int64(1) {
+		t.Fatalf("unexpected rejection fields: %+v", fields)
+	}
+}

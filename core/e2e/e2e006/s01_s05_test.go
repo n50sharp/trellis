@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleet"
@@ -450,11 +452,13 @@ func TestS05_SignedAndFenced(t *testing.T) {
 	} else {
 		t.Skip("Scenario 5 requires overlord control (TRELLIS_E2E_COORD_URL or TRELLIS_E2E_ROLE=overlord)")
 	}
+	var ep1Env envelope.Envelope
 	select {
 	case d := <-ch:
 		if d.Envelope.Epoch != 1 || d.Envelope.Realm != ovRealmID || d.Envelope.Sig == "" {
 			t.Fatalf("unexpected epoch-1 ping: %+v", d.Envelope)
 		}
+		ep1Env = d.Envelope
 	case <-time.After(15 * time.Second):
 		t.Fatal("timed out waiting for epoch-1 node.ping")
 	}
@@ -488,25 +492,18 @@ func TestS05_SignedAndFenced(t *testing.T) {
 	}
 
 	// 2. Verify minion refuses stale_epoch, foreign_realm, unknown_kind, and unsigned loudly (event + counter).
-	verifyMinionRefusesBadFrames(t, env, ov, mn)
+	verifyMinionRefusesBadFrames(t, env, mn, ep1Env)
 }
 
-func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
+func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, mn *fleetNode, ep1Env envelope.Envelope) {
 	t.Helper()
 	ps, err := realm.OpenPinStore(mn.stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ovIdent *realm.Identity
-	if ov != nil {
-		ovIdent, err = realm.LoadIdentity(ov.stateDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	// Build an isolated test minion runtime using the real fleet.Link, real natsx.Server, and real SQLite ledger
-	// seeded with the minion's PinStore (highest epoch = 2). When overlord auth key is present, run over real
+	// seeded with the minion's PinStore (highest epoch >= 2). When both auth keys are present, run over real
 	// tailnet.TSNetNode; otherwise use tailnet.FakeNet.
 	var (
 		ovNet tailnet.Node
@@ -521,6 +518,29 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 		fn := tailnet.NewFakeNet()
 		ovNet = fn.AddNode(tailnet.Peer{Host: testHostname("s05ov"), Tags: []string{tailnet.TagOverlord}, Online: true})
 		mnNet = fn.AddNode(tailnet.Peer{Host: testHostname("s05mn"), Tags: []string{tailnet.TagMinion}, Online: true})
+	}
+	verifyBadFramesViaJetStream(t, ps, ovNet, mnNet, ep1Env)
+}
+
+func verifyBadFramesViaJetStream(t *testing.T, ps *realm.PinStore, ovNet, mnNet tailnet.Node, ep1Env envelope.Envelope) {
+	t.Helper()
+	if ps.Highest() < 2 {
+		t.Fatalf("pin highest epoch = %d, want >= 2", ps.Highest())
+	}
+	if ep1Env.Epoch != 1 || ep1Env.Realm != ps.Pin().RealmID || ep1Env.Sig == "" || ep1Env.MsgID == "" {
+		t.Fatalf("invalid replayed epoch-1 envelope: %+v", ep1Env)
+	}
+	staleRaw, err := json.Marshal(ep1Env)
+	if err != nil {
+		t.Fatalf("marshal epoch-1 envelope: %v", err)
+	}
+	// Confirm the replayed epoch-1 frame carries a valid signature from the real overlord key before testing MinEpoch >= 2.
+	pinsEp1 := ps.Pins()
+	pinsEp1.MinEpoch = 1
+	pinsEp1.KnownKinds = fleet.DefaultKinds().Known()
+	pinsEp1.PrivilegedKinds = nil
+	if _, err := envelope.Open(staleRaw, pinsEp1, time.Now()); err != nil {
+		t.Fatalf("replayed epoch-1 frame failed signature verification at MinEpoch=1: %v", err)
 	}
 
 	srvDir := makeTempRoot(t, "trellis-test-e6-s05nats-")
@@ -550,14 +570,17 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 	}
 	defer ns.Shutdown()
 
-	if _, err := ns.EnsureMinionStream(context.Background(), nodeID); err != nil {
-		t.Fatal(err)
-	}
-	ncOv, err := ns.Connect()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cons, err := ns.EnsureMinionStream(ctx, nodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ncOv.Close()
+	js, err := ns.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	ledDir := makeTempRoot(t, "trellis-test-e6-s05led-")
 	w, err := ledger.Open(filepath.Join(ledDir, "ledger.db"), nodeID)
@@ -572,7 +595,7 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 	}
 	defer dedupe.Close()
 
-	// Connect minion NATS client over mnNet -> ovNet.
+	// Verify minion -> overlord NATS port reachability over ovNet/mnNet.
 	addr, ok := ovNet.Self().Addr()
 	if !ok {
 		t.Fatal("test overlord has no address")
@@ -583,8 +606,6 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 	}
 	defer mnConn.Close()
 
-	// Use fleet.NewLink + natsx directly to feed raw frames through Checker + PinStore.Fence + ledger.
-	_ = mnConn
 	link, err := fleet.NewLink(fleet.Config{
 		Transport: fleet.NewMemHub().Client(nodeID),
 		Sealer:    fleet.KeySealer(mustGenKey(t)),
@@ -608,33 +629,7 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 	}
 
 	// Build the 4 bad frames:
-	// (a) stale epoch (epoch 1 when pin highest >= 2)
-	var staleRaw []byte
-	if ovIdent != nil {
-		envStale, err := ovIdent.Sealer()(envelope.Envelope{
-			V: envelope.CurrentVersion, Realm: ovIdent.RealmID(), Epoch: 1,
-			MsgID: envelope.NewULID(), Sender: ovIdent.SenderID(), Seq: 1,
-			TS: time.Now().UTC().Format(time.RFC3339Nano), Kind: "node.ping",
-			Origin: envelope.OriginCore, Payload: json.RawMessage(`{"nonce":"stale"}`),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		staleRaw, _ = json.Marshal(envStale)
-	} else {
-		// Construct a lower-epoch frame with PinStore.Fence verification.
-		envStale := envelope.Envelope{
-			V: envelope.CurrentVersion, Realm: ps.Pin().RealmID, Epoch: 1,
-			MsgID: envelope.NewULID(), Sender: ps.SenderID(), Seq: 1,
-			TS: time.Now().UTC().Format(time.RFC3339Nano), Kind: "node.ping",
-			Origin: envelope.OriginCore, Payload: json.RawMessage(`{"nonce":"stale"}`),
-		}
-		if reason := ps.Fence(envStale); reason != realm.ReasonStaleEpoch {
-			t.Fatalf("Fence(epoch 1) = %q, want stale_epoch", reason)
-		}
-		staleRaw, _ = json.Marshal(envStale)
-	}
-
+	// (a) replayed epoch-1 frame from the real overlord key (staleRaw above)
 	// (b) foreign realm
 	foreignKey := mustGenKey(t)
 	foreignEnv, err := envelope.Seal(envelope.Envelope{
@@ -649,62 +644,120 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 	foreignRaw, _ := json.Marshal(foreignEnv)
 
 	// (c) unknown kind
-	unknownRaw, _ := json.Marshal(envelope.Envelope{
+	unknownEnv := envelope.Envelope{
 		V: envelope.CurrentVersion, Realm: ps.Pin().RealmID, Epoch: ps.Highest(),
 		MsgID: envelope.NewULID(), Sender: ps.SenderID(), Seq: 2,
 		TS: time.Now().UTC().Format(time.RFC3339Nano), Kind: "evil.unknown",
 		Origin: envelope.OriginCore, Payload: json.RawMessage(`{}`),
-	})
+	}
+	unknownRaw, _ := json.Marshal(unknownEnv)
 
 	// (d) unsigned
-	unsignedRaw, _ := json.Marshal(envelope.Envelope{
+	unsignedEnv := envelope.Envelope{
 		V: envelope.CurrentVersion, Realm: ps.Pin().RealmID, Epoch: ps.Highest(),
 		MsgID: envelope.NewULID(), Sender: ps.SenderID(), Seq: 3,
 		TS: time.Now().UTC().Format(time.RFC3339Nano), Kind: "node.ping",
 		Origin: envelope.OriginCore, Payload: json.RawMessage(`{"nonce":"nosig"}`),
-	})
+	}
+	unsignedRaw, _ := json.Marshal(unsignedEnv)
 
-	// Deliver through NATS server -> verify JetStream roundtrip AND Deliver validation.
-	sub, err := ncOv.SubscribeSync(natsx.CmdSubject(nodeID, ">"))
-	if err != nil {
-		t.Fatal(err)
+	type badFrame struct {
+		label string
+		kind  string
+		msgID string
+		raw   []byte
 	}
-	_ = ncOv.Flush()
-	frames := [][]byte{foreignRaw, unknownRaw, unsignedRaw}
-	if ovIdent != nil {
-		frames = append([][]byte{staleRaw}, frames...)
+	frames := []badFrame{
+		{label: fleet.ReasonStaleEpoch, kind: "node.ping", msgID: ep1Env.MsgID, raw: staleRaw},
+		{label: fleet.ReasonForeignRealm, kind: "node.ping", msgID: foreignEnv.MsgID, raw: foreignRaw},
+		{label: fleet.ReasonUnknownKind, kind: "evil.unknown", msgID: unknownEnv.MsgID, raw: unknownRaw},
+		{label: fleet.ReasonUnsigned, kind: "node.ping", msgID: unsignedEnv.MsgID, raw: unsignedRaw},
 	}
-	for _, raw := range frames {
-		if err := ncOv.Publish(natsx.CmdSubject(nodeID, "node.ping"), raw); err != nil {
-			t.Fatal(err)
+
+	publishedIDs := make([]string, 0, len(frames))
+	publishedSet := make(map[string]bool, len(frames))
+	for _, f := range frames {
+		if _, err := js.Publish(ctx, natsx.CmdSubject(nodeID, f.kind), f.raw, jetstream.WithMsgID(f.msgID)); err != nil {
+			t.Fatalf("jetstream publish %s (%s): %v", f.label, f.msgID, err)
 		}
+		publishedIDs = append(publishedIDs, f.msgID)
+		publishedSet[f.msgID] = true
 	}
-	_ = ncOv.Flush()
-	for range frames {
-		m, err := sub.NextMsg(5 * time.Second)
+	t.Logf("published bad-frame msg_ids: %v", publishedIDs)
+	if len(publishedSet) != len(frames) || !publishedSet[ep1Env.MsgID] {
+		t.Fatalf("published msg_ids invalid: ids=%v set=%v stale=%s", publishedIDs, publishedSet, ep1Env.MsgID)
+	}
+
+	type receivedMsg struct {
+		subject string
+		msgID   string
+		data    []byte
+	}
+	var received []receivedMsg
+	receivedIDs := make([]string, 0, len(frames))
+	receivedSet := make(map[string]bool, len(frames))
+	for len(received) < len(frames) {
+		batch, err := cons.Fetch(len(frames)-len(received), jetstream.FetchMaxWait(5*time.Second))
 		if err != nil {
-			t.Fatalf("nats nextMsg: %v", err)
+			t.Fatalf("jetstream fetch: %v (got %v, want %v)", err, receivedIDs, publishedIDs)
 		}
-		_ = link.Deliver(fleet.Msg{Subject: m.Subject, Data: m.Data})
+		n := 0
+		for jm := range batch.Messages() {
+			n++
+			var hdr struct {
+				MsgID string `json:"msg_id"`
+			}
+			_ = json.Unmarshal(jm.Data(), &hdr)
+			natsID := ""
+			if h := jm.Headers(); h != nil {
+				natsID = h.Get("Nats-Msg-Id")
+			}
+			if natsID != "" && hdr.MsgID != "" && natsID != hdr.MsgID {
+				t.Fatalf("jetstream Nats-Msg-Id %q != envelope msg_id %q", natsID, hdr.MsgID)
+			}
+			mid := natsID
+			if mid == "" {
+				mid = hdr.MsgID
+			}
+			if err := jm.DoubleAck(ctx); err != nil {
+				t.Fatalf("jetstream ack %s: %v", mid, err)
+			}
+			received = append(received, receivedMsg{subject: jm.Subject(), msgID: mid, data: jm.Data()})
+			receivedIDs = append(receivedIDs, mid)
+			receivedSet[mid] = true
+		}
+		if err := batch.Error(); err != nil {
+			t.Fatalf("jetstream batch error: %v", err)
+		}
+		if n == 0 {
+			break
+		}
 	}
-	if ovIdent == nil {
-		// Without real realm key, record the stale_epoch refusal via PinStore.Fence directly.
-		var envStale envelope.Envelope
-		_ = json.Unmarshal(staleRaw, &envStale)
-		if r := ps.Fence(envStale); r == realm.ReasonStaleEpoch {
-			ev, _ := realm.PeerRejectedEvent(r, envStale, "", "replayed epoch 1")
-			_, _ = w.Append(context.Background(), []ledger.Event{ev})
+	t.Logf("received bad-frame msg_ids: %v", receivedIDs)
+	if len(received) != len(frames) || len(receivedSet) != len(publishedSet) {
+		t.Fatalf("received %d messages (%v), want %d (%v)", len(received), receivedIDs, len(frames), publishedIDs)
+	}
+	for id := range publishedSet {
+		if !receivedSet[id] {
+			t.Fatalf("missing published msg_id %s from JetStream (published=%v received=%v)", id, publishedIDs, receivedIDs)
 		}
+	}
+
+	for _, r := range received {
+		if err := link.Deliver(fleet.Msg{Subject: r.subject, Data: r.data, MsgID: r.msgID}); err != nil {
+			t.Fatalf("link.Deliver(%s): %v", r.msgID, err)
+		}
+	}
+
+	if got := link.Unhandled(); got != 0 {
+		t.Fatalf("link.Unhandled = %d, want 0 (bad frames must all be refused)", got)
 	}
 
 	counters := link.Checker().Counters()
-	wantReasons := []string{fleet.ReasonForeignRealm, fleet.ReasonUnknownKind, fleet.ReasonUnsigned}
-	if ovIdent != nil {
-		wantReasons = append(wantReasons, fleet.ReasonStaleEpoch)
-	}
+	wantReasons := []string{fleet.ReasonStaleEpoch, fleet.ReasonForeignRealm, fleet.ReasonUnknownKind, fleet.ReasonUnsigned}
 	for _, r := range wantReasons {
-		if counters[r] == 0 {
-			t.Fatalf("checker counter for %q is 0 (counters=%+v)", r, counters)
+		if counters[r] != 1 {
+			t.Fatalf("checker counter for %q = %d, want 1 (counters=%+v)", r, counters[r], counters)
 		}
 	}
 
@@ -722,7 +775,7 @@ func verifyMinionRefusesBadFrames(t *testing.T, env e6Env, ov, mn *fleetNode) {
 			}
 		}
 	}
-	for _, r := range []string{fleet.ReasonStaleEpoch, fleet.ReasonForeignRealm, fleet.ReasonUnknownKind, fleet.ReasonUnsigned} {
+	for _, r := range wantReasons {
 		if !seenReasons[r] {
 			t.Fatalf("missing peer_rejected event for %q (seen=%v)", r, seenReasons)
 		}
