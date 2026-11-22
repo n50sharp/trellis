@@ -1,0 +1,240 @@
+package fleetd
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/realm"
+	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/tailnet"
+)
+
+// Status is fleet.status.
+type Status struct {
+	Role        string            `json:"role"`
+	RealmID     string            `json:"realm_id,omitempty"`
+	Epoch       int64             `json:"epoch"`
+	State       string            `json:"state"` // active|standby|refused|demoted (overlord); unpinned|connecting|connected|read-only (minion)
+	NodeID      string            `json:"node_id,omitempty"`
+	NodeKey     string            `json:"node_key,omitempty"` // own tailnet node key
+	NodePub     string            `json:"node_pub,omitempty"` // minion: give to `trellisd node add`
+	Overlord    string            `json:"overlord,omitempty"` // minion: the overlord peer (node key)
+	Link        string            `json:"link"`               // up|down
+	OutboxDepth int               `json:"outbox_depth"`
+	ReadOnly    uint64            `json:"read_only_refused,omitempty"`
+	Rejected    map[string]uint64 `json:"rejected,omitempty"`
+	Peers       []RealmStatus     `json:"overlord_peers,omitempty"` // overlord: last probe
+	Nodes       []registry.Node   `json:"nodes,omitempty"`          // overlord: registry
+}
+
+// Status returns fleet.status.
+func (r *Runtime) Status(ctx context.Context) (Status, error) {
+	rs := r.RealmStatus()
+	st := Status{Role: rs.Role, RealmID: rs.RealmID, Epoch: rs.Epoch, State: rs.State, NodeKey: rs.NodeKey, Link: "down"}
+	if r.link != nil {
+		st.Rejected = r.link.Checker().Counters()
+	}
+	if r.cfg.Role == realm.RoleOverlord {
+		if r.ovd != nil && r.ovd.srv != nil {
+			st.Link = "up"
+		}
+		if r.reg != nil {
+			nodes, err := r.reg.List(ctx)
+			if err != nil {
+				return st, err
+			}
+			st.Nodes = nodes
+		}
+		if r.ovd != nil {
+			r.ovd.mu.Lock()
+			for _, p := range r.ovd.peers {
+				st.Peers = append(st.Peers, p)
+			}
+			r.ovd.mu.Unlock()
+		}
+		return st, nil
+	}
+	st.NodeID, _ = r.selfID.Load().(string)
+	st.NodePub = r.NodePubHex()
+	if p, ok := r.peer.Load().(tailnet.Peer); ok {
+		st.Overlord = p.NodeKey
+	}
+	if r.up.Load() {
+		st.Link = "up"
+	}
+	st.ReadOnly = r.ro.Load()
+	if r.outbox != nil {
+		d, err := r.outbox.Depth()
+		if err != nil {
+			return st, err
+		}
+		st.OutboxDepth = d
+	}
+	return st, nil
+}
+
+// SendParams are fleet.send / fleet.request parameters. To is the node id (overlord) and is
+// ignored on a minion (its own subject).
+type SendParams struct {
+	Kind      string          `json:"kind"`
+	To        string          `json:"to,omitempty"`
+	Payload   json.RawMessage `json:"payload"`
+	TimeoutMS int             `json:"timeout_ms,omitempty"`
+}
+
+// SendResult is the fleet.send result: msg_id when the bus acked it (overlord), outbox_seq when
+// it was queued durably (minion; drained in order on (re)connect).
+type SendResult struct {
+	MsgID     string `json:"msg_id,omitempty"`
+	OutboxSeq int64  `json:"outbox_seq,omitempty"`
+}
+
+// RequestResult is the fleet.request result: the verified reply envelope.
+type RequestResult struct {
+	Reply envelope.Envelope `json:"reply"`
+}
+
+// checkSend enforces origin: the aux may send only origin X kinds; admin (console) any kind.
+func (r *Runtime) checkSend(principal string, p SendParams) (fleet.KindSpec, error) {
+	spec, ok := fleet.DefaultKinds().Lookup(p.Kind)
+	if !ok {
+		return spec, errs.New(errs.EBadRequest, "fleetd: unknown kind "+p.Kind)
+	}
+	if principal != "admin" && spec.Origin != fleet.OriginX {
+		return spec, errs.New(errs.EForbidden, "fleetd: kind "+p.Kind+" is core-only (origin C)")
+	}
+	if r.link == nil {
+		return spec, errs.New(errs.EUnavailable, "fleetd: link not ready")
+	}
+	if r.ov != nil && !r.ov.Active() {
+		return spec, errs.New(errs.EConflict, errNotActive.Error())
+	}
+	return spec, nil
+}
+
+// Send is fleet.send.
+func (r *Runtime) Send(ctx context.Context, principal string, p SendParams) (SendResult, error) {
+	spec, err := r.checkSend(principal, p)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if r.ov == nil {
+		if spec.Direction != fleet.DirM2O {
+			return SendResult{}, errs.New(errs.EForbidden, "fleetd: a minion sends only M2O kinds")
+		}
+		seq, err := r.link.Queue(r.outbox, p.Kind, p.Payload)
+		if err != nil {
+			return SendResult{}, errs.New(errs.EBadRequest, err.Error())
+		}
+		select {
+		case r.kick <- struct{}{}:
+		default:
+		}
+		return SendResult{OutboxSeq: seq}, nil
+	}
+	var subject string
+	switch spec.Direction {
+	case fleet.DirO2M:
+		if p.To == "" {
+			subject, err = r.link.BroadcastSubject(p.Kind)
+		} else {
+			if err := r.ensureNode(ctx, p.To); err != nil {
+				return SendResult{}, err
+			}
+			subject, err = fleet.DefaultKinds().SubjectFor(p.Kind, p.To)
+		}
+	case fleet.DirO2ALL, fleet.DirSYS:
+		subject, err = r.link.BroadcastSubject(p.Kind)
+	default:
+		err = errs.New(errs.EForbidden, "fleetd: the overlord does not send "+spec.Direction+" kinds")
+	}
+	if err != nil {
+		return SendResult{}, err
+	}
+	env, err := r.link.Seal(p.Kind, p.Payload, "")
+	if err != nil {
+		return SendResult{}, errs.New(errs.EBadRequest, err.Error())
+	}
+	if err := r.link.PublishEnvelope(subject, env); err != nil {
+		return SendResult{}, errs.New(errs.EUnavailable, err.Error())
+	}
+	return SendResult{MsgID: env.MsgID}, nil
+}
+
+// Request is fleet.request (request-reply; the reply is verified like any received message).
+func (r *Runtime) Request(_ context.Context, principal string, p SendParams) (RequestResult, error) {
+	if _, err := r.checkSend(principal, p); err != nil {
+		return RequestResult{}, err
+	}
+	to := p.To
+	if r.ov == nil {
+		to, _ = r.selfID.Load().(string)
+	}
+	timeout := time.Duration(p.TimeoutMS) * time.Millisecond
+	if timeout <= 0 || timeout > time.Minute {
+		timeout = 5 * time.Second
+	}
+	rep, err := r.link.Request(p.Kind, to, p.Payload, timeout)
+	if err != nil {
+		code := errs.EUnavailable
+		if err == fleet.ErrTimeout {
+			code = errs.ETimeout
+		}
+		return RequestResult{}, errs.New(code, err.Error())
+	}
+	return RequestResult{Reply: rep}, nil
+}
+
+// Delivery is one verified fleet message for fleet.subscribe.
+type Delivery struct {
+	Subject  string            `json:"subject"`
+	From     string            `json:"from,omitempty"`
+	Envelope envelope.Envelope `json:"envelope"`
+}
+
+// Subscribe is fleet.subscribe: verified messages of the given kinds (all when empty) until
+// cancel is called. A subscriber that falls 256 messages behind loses the newest ones.
+func (r *Runtime) Subscribe(kinds []string) (<-chan Delivery, func()) {
+	want := map[string]bool{}
+	for _, k := range kinds {
+		want[k] = true
+	}
+	in := make(chan Delivery, 256)
+	out := make(chan Delivery, 256)
+	r.mu.Lock()
+	id := r.nextSub
+	r.nextSub++
+	r.subs[id] = in
+	r.mu.Unlock()
+	stop := make(chan struct{})
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-stop:
+				return
+			case d := <-in:
+				if len(want) == 0 || want[d.Envelope.Kind] {
+					select {
+					case out <- d:
+					default:
+					}
+				}
+			}
+		}
+	}()
+	var once bool
+	return out, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !once {
+			once = true
+			delete(r.subs, id)
+			close(stop)
+		}
+	}
+}
