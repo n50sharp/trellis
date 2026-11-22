@@ -2,12 +2,16 @@ package heartbeat
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/ledger"
@@ -340,5 +344,124 @@ func TestTrackerRunCallsCheckEveryThirdInterval(t *testing.T) {
 	}
 	if evs := readHealthEvents(t, w); len(evs) != 1 {
 		t.Fatalf("expected 1 unhealthy event, got %d", len(evs))
+	}
+}
+
+func TestTrackerKnownRecoveryMultiNodeAndErrors(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	clk := newFakeClock(start)
+	rig := newTestRig(t, clk)
+	w := openTestLedger(t)
+
+	// Add second minion m2 with its own Ed25519 key on the same MemHub.
+	m2Pub, m2Key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := func() envelope.Pins {
+		return envelope.Pins{
+			Realm:    "realm-1",
+			MinEpoch: 1,
+			Senders: map[string]ed25519.PublicKey{
+				"overlord": rig.realmPub,
+				"m1":       rig.nodePub,
+				"m2":       m2Pub,
+			},
+		}
+	}
+	epoch := func() int64 { return 1 }
+
+	ovLink, err := fleet.NewLink(fleet.Config{
+		Transport: rig.hub.Client("overlord"),
+		Sealer:    fleet.KeySealer(rig.realmKey),
+		NodeID:    "overlord",
+		Realm:     "realm-1",
+		Epoch:     epoch,
+		Pins:      pins,
+		Now:       clk.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2Link, err := fleet.NewLink(fleet.Config{
+		Transport: rig.hub.Client("m2"),
+		Sealer:    fleet.KeySealer(m2Key),
+		NodeID:    "m2",
+		Realm:     "realm-1",
+		Epoch:     epoch,
+		Pins:      pins,
+		Now:       clk.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tr := NewTracker(TrackerConfig{
+		Link:     ovLink,
+		Appender: w,
+		Now:      clk.Now,
+		Known:    func(context.Context) ([]string, error) { return []string{"m1", "m2"}, nil },
+		Lease:    func() Lease { return Lease{Realm: "realm-1", Epoch: 1, Until: clk.Now().Add(90 * time.Second)} },
+	})
+	if err := ovLink.OnKind("heartbeat", tr.Handler()); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := ovLink.Listen("trellis.v1.m.*.evt.heartbeat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+
+	// m1 sends a non-request heartbeat (Send without Reply subject); m2 stays silent.
+	if err := rig.mnLink.Send("heartbeat", beatPayload{
+		NodeID: "m1", CoreVersion: "0.6.0", AuxVersion: "", TS: clk.Now().Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance 45s: m1 also misses 3 intervals and m2 never beat -> both become unhealthy.
+	clk.Advance(45 * time.Second)
+	if err := tr.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if evs := readHealthEvents(t, w); len(evs) != 2 {
+		t.Fatalf("expected 2 unhealthy events, got %d: %v", len(evs), evs)
+	}
+
+	// m2 sends its first beat now -> recovers from unhealthy -> healthy event appended.
+	s2, err := NewSender(SenderConfig{Link: m2Link, NodeID: "m2", Now: clk.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.SendOnce(); err != nil {
+		t.Fatalf("m2 SendOnce: %v", err)
+	}
+	evs := readHealthEvents(t, w)
+	if len(evs) != 3 || evs[2]["node_id"] != "m2" || evs[2]["state"] != StateHealthy {
+		t.Fatalf("expected m2 recovery event, got %v", evs)
+	}
+
+	// Known error is returned by Check.
+	wantErr := errors.New("registry down")
+	errTracker := NewTracker(TrackerConfig{
+		Known: func(context.Context) ([]string, error) { return nil, wantErr },
+		Now:   clk.Now,
+	})
+	if err := errTracker.Check(ctx); !errors.Is(err, wantErr) {
+		t.Fatalf("Check err = %v, want %v", err, wantErr)
+	}
+
+	// Nil Appender fails cleanly on state transition without flipping state.
+	noApp := NewTracker(TrackerConfig{
+		Known: func(context.Context) ([]string, error) { return []string{"m1"}, nil },
+		Now:   clk.Now,
+	})
+	clk.Advance(45 * time.Second)
+	if err := noApp.Check(ctx); err == nil {
+		t.Fatal("expected error when Appender is nil on state change")
+	}
+	if st, ok := noApp.State("m1"); !ok || st.State != StateHealthy {
+		t.Fatalf("state should remain healthy when append fails, got %+v (ok=%v)", st, ok)
 	}
 }
