@@ -41,3 +41,4 @@
 - [x] T071 [claude] e2e006 S05: replayed epoch-1 frame is never refused (stale_epoch counter 0)
 - [x] T072 [agy] e2e006 S06: second-overlord scenario minion link never comes up (60 s timeout)
 - [x] S11 probe: tsnet's "connection was refused" is allowed-by-policy (fixed on main, beda8e4)
+- [ ] T073 [claude] build trellisd with -tags ts_omit_peerapiserver everywhere (S08: Tailscale peer API was the minion's only open port; S08 passes with the tag on the real tailnet)
