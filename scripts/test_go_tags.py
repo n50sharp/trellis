@@ -4,9 +4,11 @@
 Every trellisd build and e2e test binary must carry ts_omit_peerapiserver so tsnet does not start
 Tailscale's PeerAPI server (a random tailnet listener on every minion)."""
 
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -43,6 +45,47 @@ class GoTagsScriptTests(unittest.TestCase):
                 check=True,
             )
             self.assertEqual(res.stdout.strip(), go_tags(*extra))
+
+
+@unittest.skipUnless(shutil.which("go"), "go not installed")
+class CheckGoTagsTests(unittest.TestCase):
+    """scripts/check-go-tags.sh is the CI guard: it reads `go version -m` build settings."""
+
+    def build(self, tmp, tags):
+        mod = Path(tmp) / "m"
+        mod.mkdir(exist_ok=True)
+        (mod / "go.mod").write_text("module example.test/m\n\ngo 1.21\n", encoding="utf-8")
+        (mod / "main.go").write_text("package main\n\nfunc main() {}\n", encoding="utf-8")
+        out = Path(tmp) / ("tagged" if tags else "plain")
+        cmd = ["go", "build", "-o", str(out)]
+        if tags:
+            cmd[2:2] = ["-tags", tags]
+        env = dict(os.environ, GOFLAGS="", CGO_ENABLED="0", GOWORK="off")
+        subprocess.run(cmd, cwd=mod, check=True, capture_output=True, env=env)
+        return out
+
+    def check(self, *bins):
+        return subprocess.run(
+            ["bash", str(SCRIPTS_DIR / "check-go-tags.sh"), *map(str, bins)], capture_output=True, text=True
+        )
+
+    def test_accepts_binary_with_default_tags_among_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res = self.check(self.build(tmp, go_tags("e2e")))
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("ok", res.stdout)
+
+    def test_rejects_binary_without_the_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res = self.check(self.build(tmp, ""))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("built without -tags ts_omit_peerapiserver", res.stderr)
+            res = self.check(self.build(tmp, "e2e,privileged"))
+            self.assertNotEqual(res.returncode, 0)
+
+    def test_rejects_missing_binary(self):
+        res = self.check("/nonexistent/trellisd")
+        self.assertNotEqual(res.returncode, 0)
 
 
 class ScriptsUseGoTagsTests(unittest.TestCase):

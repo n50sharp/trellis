@@ -41,6 +41,12 @@ for target in "${targets[@]}"; do
   )
 done
 
+# T073 (spec 006 scenario 8): a release trellisd must be built without Tailscale's PeerAPI server, or every
+# minion opens a random tailnet port. Fail if the build settings do not record the tag.
+for bin in "${ROOT}/bin/linux-amd64/trellisd" "${ROOT}/bin/linux-arm64/trellisd" "${ROOT}/bin/windows-amd64/trellisd.exe"; do
+  bash "${ROOT}/scripts/check-go-tags.sh" "${bin}"
+done
+
 ver_out="$("${ROOT}/bin/linux-amd64/trellisd" version)"
 want_out="trellisd ${VERSION} (${COMMIT}) linux/amd64"
 if [[ "${ver_out}" != "${want_out}" ]]; then
