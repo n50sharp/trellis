@@ -16,6 +16,11 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/realm"
+	"trellis.dev/core/internal/tailnet"
 )
 
 func TestUnit_ScanTCPPortsCancel(t *testing.T) {
@@ -248,4 +253,64 @@ func TestUnit_OverlordHostMatches(t *testing.T) {
 			t.Fatalf("overlordHostMatches(%q, %q) = %v, want %v", tc.got, tc.want, got, tc.ok)
 		}
 	}
+}
+
+func TestUnit_S05_RefusesBadFrames(t *testing.T) {
+	ovState := t.TempDir()
+	ovLedDir := t.TempDir()
+	w, err := ledger.Open(filepath.Join(ovLedDir, "ledger.db"), "n_ov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	ovIdent, err := realm.CreateOnce(context.Background(), ovState, "n_ov", w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Capture a real epoch-1 frame sealed with the real overlord key before promoting to epoch 2.
+	ep1Env, err := ovIdent.Sealer()(envelope.Envelope{
+		Kind:    "node.ping",
+		Seq:     1,
+		Payload: []byte(`{"nonce":"ep1"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep1Env.Epoch != 1 {
+		t.Fatalf("epoch-1 frame got epoch %d, want 1", ep1Env.Epoch)
+	}
+
+	if next, err := ovIdent.Bump(); err != nil || next != 2 {
+		t.Fatalf("Bump = (%d, %v), want (2, nil)", next, err)
+	}
+
+	fn := tailnet.NewFakeNet()
+	ovNet := fn.AddNode(tailnet.Peer{Host: testHostname("u-s05ov"), Tags: []string{tailnet.TagOverlord}, Online: true})
+	mnNet := fn.AddNode(tailnet.Peer{Host: testHostname("u-s05mn"), Tags: []string{tailnet.TagMinion}, Online: true})
+	addr, _ := ovNet.Self().Addr()
+
+	pinFile := filepath.Join(t.TempDir(), "pin.json")
+	if err := realm.Export(pinFile, ovIdent, ovNet.Self().NodeKey, addr.String(), ovNet.Self().Host); err != nil {
+		t.Fatal(err)
+	}
+
+	mnState := t.TempDir()
+	if _, err := realm.Install(mnState, pinFile, false); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := realm.OpenPinStore(mnState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if highest, err := ps.Observe(2); err != nil || highest != 2 {
+		t.Fatalf("Observe(2) = (%d, %v), want (2, nil)", highest, err)
+	}
+	// Re-open from disk to confirm highest epoch >= 2 persisted before verifying bad frames.
+	ps, err = realm.OpenPinStore(mnState)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verifyBadFramesViaJetStream(t, ps, ovNet, mnNet, ep1Env)
 }
