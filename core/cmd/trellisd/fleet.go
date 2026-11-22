@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"text/tabwriter"
@@ -21,6 +22,7 @@ import (
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
@@ -288,4 +290,53 @@ func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName string, 
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n.NodeID, n.State, n.Host, n.OS, n.TailnetNodeKey)
 	}
 	return tw.Flush()
+}
+
+// doctorFleet is the fleet section of `trellisd doctor` (scenario 11).
+type doctorFleet struct {
+	Enabled  bool                `json:"enabled"`
+	Probe    string              `json:"probe"` // ran|skipped: <why>
+	Findings []netpolicy.Finding `json:"findings"`
+}
+
+// runDoctorFleet runs netpolicy.Check on policyFile (when given) and, on a fleet-enabled node,
+// the live netpolicy.Probe in the running core (fleet.doctor). Every Finding is printed with its
+// exact Fix on stderr.
+func runDoctorFleet(configPath, policyFile, adminSock, adminPipe string, stderr io.Writer) (*doctorFleet, error) {
+	fc, err := budget.LoadFleetConfig(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if !fc.Enabled && policyFile == "" {
+		return nil, nil
+	}
+	rep := &doctorFleet{Enabled: fc.Enabled, Probe: "skipped: fleet disabled", Findings: []netpolicy.Finding{}}
+	if policyFile != "" {
+		b, err := os.ReadFile(policyFile)
+		if err != nil {
+			return nil, err
+		}
+		f, err := netpolicy.Check(b)
+		if err != nil {
+			return nil, err
+		}
+		rep.Findings = append(rep.Findings, f...)
+	}
+	if fc.Enabled {
+		c := &fleetCmd{admin: adminFlags{socket: &adminSock, pipe: &adminPipe}}
+		var res api.FleetDoctorResult
+		switch up, err := c.rpc("fleet.doctor", &res); {
+		case err != nil:
+			rep.Probe = "skipped: " + err.Error()
+		case !up:
+			rep.Probe = "skipped: trellisd serve is not running"
+		default:
+			rep.Probe = "ran"
+			rep.Findings = append(rep.Findings, res.Findings...)
+		}
+	}
+	for _, f := range rep.Findings {
+		fmt.Fprintf(stderr, "tailnet policy: %s: %s\n  fix: %s\n", f.Code, f.Message, f.Fix)
+	}
+	return rep, nil
 }
