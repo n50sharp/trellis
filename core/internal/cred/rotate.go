@@ -3,7 +3,6 @@ package cred
 import (
 	"crypto/ed25519"
 	"encoding/hex"
-	"encoding/json"
 	"time"
 
 	"trellis.dev/core/internal/envelope"
@@ -22,12 +21,19 @@ type RotationRequest struct {
 }
 
 func proofBytes(r RotationRequest) ([]byte, error) {
-	b, _ := json.Marshal(map[string]string{"node_id": r.NodeID, "old_pub": r.OldPub, "new_pub": r.NewPub, "ts": r.TS})
-	return envelope.Canonical(b)
+	return envelope.Canonical(map[string]string{
+		"node_id": r.NodeID, "old_pub": r.OldPub, "new_pub": r.NewPub, "ts": r.TS,
+	})
 }
 
 // NewRotation builds the request for nodeID moving from oldPub to newKey at now.
 func NewRotation(nodeID string, oldPub ed25519.PublicKey, newKey ed25519.PrivateKey, now time.Time) (RotationRequest, error) {
+	if len(newKey) != ed25519.PrivateKeySize {
+		return RotationRequest{}, bad(errs.E_BAD_REQUEST, "invalid new key")
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
 	r := RotationRequest{NodeID: nodeID, OldPub: hex.EncodeToString(oldPub),
 		NewPub: hex.EncodeToString(newKey.Public().(ed25519.PublicKey)), TS: now.UTC().Format(time.RFC3339)}
 	b, err := proofBytes(r)

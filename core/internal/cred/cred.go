@@ -40,19 +40,25 @@ func bad(code, msg string) error { return errs.New(code, "cred: "+msg) }
 // signed returns the JCS bytes the signature covers (all fields but sig).
 func signed(c Credential) ([]byte, error) {
 	c.Sig = nil
-	b, err := json.Marshal(c)
+	b, err := envelope.Canonical(c)
 	if err != nil {
 		return nil, bad(errs.E_BAD_REQUEST, err.Error())
 	}
-	return envelope.Canonical(b)
+	return b, nil
 }
 
 // Issue signs f with the realm key (for example realm key material behind a crypto.Signer) for ttl. It sets
 // v 1, issued_at (now when zero, whole seconds UTC) and expires, and returns the credential and its token
 // "tc1.<b64url JCS json>.<b64url sig>".
 func Issue(signer crypto.Signer, f Credential, ttl time.Duration) (Credential, string, error) {
+	if signer == nil {
+		return Credential{}, "", bad(errs.E_BAD_REQUEST, "signer required")
+	}
 	if ttl <= 0 {
 		return Credential{}, "", bad(errs.E_BAD_REQUEST, "ttl must be positive")
+	}
+	if f.Scopes == nil {
+		f.Scopes = []string{}
 	}
 	if f.IssuedAt.IsZero() {
 		f.IssuedAt = time.Now()

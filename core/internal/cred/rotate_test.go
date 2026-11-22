@@ -65,6 +65,9 @@ func TestRotationProof(t *testing.T) {
 	if err := VerifyRotation(forged, t0); codeOf(err) != errs.E_BAD_SIGNATURE {
 		t.Fatalf("old-key proof: %v", err)
 	}
+	if _, err := NewRotation("m_1", oldK.Public().(ed25519.PublicKey), nil, t0); codeOf(err) != errs.E_BAD_REQUEST {
+		t.Fatalf("nil newKey: %v", err)
+	}
 }
 
 func TestDue(t *testing.T) {

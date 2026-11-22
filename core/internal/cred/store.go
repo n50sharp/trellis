@@ -68,7 +68,7 @@ func KeyCreated(state string) (time.Time, error) {
 		Pub     string    `json:"pub"`
 		Created time.Time `json:"created"`
 	}
-	if mb, err := os.ReadFile(path(state, MetaFile)); err == nil && json.Unmarshal(mb, &m) == nil && m.Pub == pub {
+	if mb, err := os.ReadFile(path(state, MetaFile)); err == nil && json.Unmarshal(mb, &m) == nil && m.Pub == pub && !m.Created.IsZero() {
 		return m.Created, nil
 	}
 	fi, err := os.Stat(path(state, KeyFile))
@@ -106,6 +106,9 @@ func LoadCred(state string) (Credential, error) {
 // renamed to node.key. The old key stays until CommitKey (the overlord confirmed) or RollbackKey.
 // E_CONFLICT while a previous swap is still uncommitted.
 func WriteKeyAtomic(state string, newKey ed25519.PrivateKey) error {
+	if len(newKey) != ed25519.PrivateKeySize {
+		return bad(errs.E_BAD_REQUEST, "invalid private key")
+	}
 	if _, err := RecoverKey(state); err != nil {
 		return err
 	}
@@ -113,10 +116,13 @@ func WriteKeyAtomic(state string, newKey ed25519.PrivateKey) error {
 	if exists(kp + ".old") {
 		return bad(errs.E_CONFLICT, "a key rotation is pending")
 	}
+	if err := os.MkdirAll(filepath.Dir(kp), 0o700); err != nil {
+		return err
+	}
 	if err := syncWrite(kp+".new", []byte(hex.EncodeToString(newKey.Seed()))); err != nil {
 		return err
 	}
-	if err := os.Rename(kp, kp+".old"); err != nil {
+	if err := os.Rename(kp, kp+".old"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(err, os.Remove(kp+".new"))
 	}
 	if err := os.Rename(kp+".new", kp); err != nil {

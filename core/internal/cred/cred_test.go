@@ -153,13 +153,17 @@ func TestExpirySkewAndRenew(t *testing.T) {
 	if got := RenewAt(c); !got.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("renew at %v", got)
 	}
+	if _, _, err := Issue(nil, fields(), time.Hour); codeOf(err) != errs.E_BAD_REQUEST {
+		t.Fatalf("nil signer: %v", err)
+	}
 	if _, _, err := Issue(k, fields(), 0); codeOf(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("zero ttl: %v", err)
 	}
 	f := fields()
 	f.IssuedAt = time.Time{}
+	f.Scopes = nil
 	c2, _, err := Issue(k, f, time.Hour)
-	if err != nil || time.Since(c2.IssuedAt) > time.Minute || c2.IssuedAt.Nanosecond() != 0 {
-		t.Fatalf("default issued_at %v %v", c2.IssuedAt, err)
+	if err != nil || time.Since(c2.IssuedAt) > time.Minute || c2.IssuedAt.Nanosecond() != 0 || c2.Scopes == nil {
+		t.Fatalf("default issued_at/scopes %v %v %v", c2.IssuedAt, c2.Scopes, err)
 	}
 }
