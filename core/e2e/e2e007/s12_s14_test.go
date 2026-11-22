@@ -180,11 +180,11 @@ when {
 
 	// 4. p99 of 10,000 policy decisions is <= 5 ms on this host (Linux or ryzen) and on LXD minion when enabled.
 	measurePolicyDecideP99(t, env.policyDir)
-	if runtime.GOOS == "linux" && lxdEnabled() && os.Getenv("TRELLIS_E2E_LXD") == "1" && len(env.images) > 0 {
+	if runtime.GOOS == "linux" && lxdEnabled() && len(env.images) > 0 {
 		if selfExe, err := os.Executable(); err == nil {
 			ctrName := "trellis-test-e7-s12-p99-" + randHex(2)
 			box := launchLXDBox(t, env.images[0], ctrName)
-			box.mustExec(t, "mkdir", "-p", "/tmp/p99check/policy")
+			box.mustExec(t, "mkdir", "-p", "/tmp/p99check")
 			if out, err := exec.Command("lxc", "file", "push", "-q", selfExe, ctrName+"/tmp/p99check/e2e007.test").CombinedOutput(); err != nil {
 				t.Fatalf("push test binary to LXD: %v\n%s", err, out)
 			}

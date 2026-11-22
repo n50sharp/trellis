@@ -33,7 +33,7 @@ if [[ "${DRY}" -eq 1 ]]; then
   echo "  go_tags:   ${GO_TAGS}"
   echo "  pattern:   ${PATTERN}"
   echo "  would build/stage: TRELLIS_E2E_RELEASE_DIR via scripts/release.sh"
-  echo "  would run: (cd ${REPO_ROOT}/core && go test -v -tags \"${GO_TAGS}\" -timeout 30m -count=1 -run \"${PATTERN}\" ${PKGS}) | tee ${LOG_OUT}"
+  echo "  would run: (cd ${REPO_ROOT}/core && CGO_ENABLED=0 go test -v -tags \"${GO_TAGS}\" -timeout 30m -count=1 -run \"${PATTERN}\" ${PKGS}) | tee ${LOG_OUT}"
   (cd "${REPO_ROOT}/core" && gofmt -l ./e2e/e2e007/ | (! grep .))
   (cd "${REPO_ROOT}/core" && go vet -tags "${GO_TAGS}" "${PKGS}")
   (cd "${REPO_ROOT}/core" && go test -tags "${GO_TAGS}" -run '^TestUnit_' "${PKGS}")
@@ -87,7 +87,7 @@ fi
 mkdir -p "$(dirname "${LOG_OUT}")"
 cd "${REPO_ROOT}/core"
 set +e
-go test -v -tags "${GO_TAGS}" -timeout 30m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee "${LOG_OUT}"
+CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 30m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee "${LOG_OUT}"
 rc=${PIPESTATUS[0]}
 set -e
 exit "${rc}"
