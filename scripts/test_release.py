@@ -68,7 +68,8 @@ class ReleaseTests(unittest.TestCase):
     def test_layout_and_key_not_printed(self):
         files = self.files()
         for want in ("VERSION", "SHA256SUMS", "SHA256SUMS.sig.json", "linux-amd64/trellisd", "linux-amd64/trellisd.sig.json",
-                     "linux-amd64/trellis-boot", "linux-amd64/trellis-boot.sig.json", "policy/default.cedar"):
+                     "linux-amd64/trellis-boot", "linux-amd64/trellis-boot.sig.json", "policy/default.cedar",
+                     f"trellis_{VERSION}_amd64.deb"):
             self.assertIn(want, files)
         self.assertEqual((self.out / "VERSION").read_text().strip(), VERSION)
         key_text = self.key.read_text()
@@ -86,6 +87,8 @@ class ReleaseTests(unittest.TestCase):
             listed.append(m.group(2))
         expect = [f for f in self.files() if f not in ("SHA256SUMS", "SHA256SUMS.sig.json")]
         self.assertEqual(sorted(listed), expect)
+        # The installable .deb is inside the pinned, signed checksum chain (spec 007 decision 4, scenario 1).
+        self.assertIn(f"trellis_{VERSION}_amd64.deb", listed)
         res = subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd=self.out,
                              capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -144,8 +147,21 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(os.access(ctrl / name, os.X_OK), name)
         unit = self.tmp / "root"
         run(["dpkg-deb", "--extract", deb, unit])
-        self.assertEqual((unit / "lib/systemd/system/trellis-boot.service").read_bytes(),
-                         (REPO_ROOT / "packaging/linux/trellis-boot.service").read_bytes())
+        unit_text = (unit / "lib/systemd/system/trellis-boot.service").read_text()
+        self.assertEqual(unit_text, (REPO_ROOT / "packaging/linux/trellis-boot.service").read_text())
+        # core.toml gates only the postinst start, never the unit: a reboot must bring the core back.
+        self.assertNotIn("Condition", unit_text)
+        self.assertRegex(unit_text, r"(?m)^WantedBy=multi-user\.target$")
+        # The .deb release.sh put under SHA256SUMS is the same package build-deb.sh makes from that release.
+        released = run(["dpkg-deb", "--contents", self.out / f"trellis_{VERSION}_amd64.deb"]).stdout
+        self.assertEqual(released, contents)
+
+    def test_no_deb_flag(self):
+        out = self.tmp / "nodeb"
+        env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_KEY_ID=KEY_ID)
+        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-deb"], env=env)
+        self.assertEqual(list(out.glob("*.deb")), [])
+        self.assertNotIn(".deb", (out / "SHA256SUMS").read_text())
 
 
 @unittest.skipIf(tools_missing(), f"missing tools: {tools_missing()}")
@@ -159,7 +175,9 @@ class ReleaseRefusalTests(unittest.TestCase):
         run(["git", "-C", self.clone, "checkout", "--quiet", "HEAD"])
         # The clone carries this script as it is on disk now, so the test sees uncommitted edits too.
         shutil.copy2(RELEASE_SH, self.clone / "scripts" / "release.sh")
-        run(["git", "-C", self.clone, "update-index", "--assume-unchanged", "scripts/release.sh"])
+        shutil.copytree(REPO_ROOT / "packaging" / "linux", self.clone / "packaging" / "linux", dirs_exist_ok=True)
+        tracked = run(["git", "-C", self.clone, "ls-files", "scripts/release.sh", "packaging/linux"]).stdout.split()
+        run(["git", "-C", self.clone, "update-index", "--assume-unchanged", *tracked])
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -192,6 +210,7 @@ class ReleaseRefusalTests(unittest.TestCase):
         self.assertEqual(list(out.rglob("*.sig.json")), [])
         self.assertTrue((out / "SHA256SUMS").is_file())
         self.assertTrue((out / "linux-amd64" / "trellisd").is_file())
+        self.assertIn(f"trellis_{VERSION}_amd64.deb", (out / "SHA256SUMS").read_text())
 
     def test_rejects_bad_version(self):
         res = run(["bash", self.clone / "scripts" / "release.sh", "not-a-version", "--unsigned"], env=clean_env(), check=False)

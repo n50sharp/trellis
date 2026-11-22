@@ -3,7 +3,7 @@
 # signature format docs/spec/05-design.md section 7.1.
 #
 #   scripts/release.sh <version> [--out dir] [--targets linux/amd64,linux/arm64,windows/amd64]
-#                      [--unsigned] [--allow-dirty] [--expires RFC3339]
+#                      [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb]
 #
 # Builds trellisd and trellis-boot once per target with the shared go tags, CGO_ENABLED=0, -trimpath and the
 # version and commit baked in through -ldflags (as scripts/ci.sh does), so nothing calls git or the network at
@@ -13,7 +13,9 @@
 #   <os>-<arch>/trellis-boot[.exe]+ .sig.json (kind core), name trellis-boot-<os>-<arch>
 #   policy/...                    the policy bundle (policy/)
 #   get/...                       packaging/get, when present
-#   SHA256SUMS                    sha256sum format over every other file (signature files included)
+#   trellis_<version>_<arch>.deb  per linux target (packaging/linux/build-deb.sh), unless --no-deb
+#   SHA256SUMS                    sha256sum format over every other file (signature files and .debs included),
+#                                 so the installer checks the .deb against the pinned, signed list (decision 4)
 #   SHA256SUMS.sig.json           kind metadata
 # The signing key is the file named by TRELLIS_RELEASE_KEY_FILE (read by path, never printed); its key id is
 # TRELLIS_RELEASE_KEY_ID (default owner-release-dev-2026). Without a key the run fails unless --unsigned.
@@ -22,7 +24,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIGNER="${ROOT}/aux/scripts/sign-artifact.mts"
 
-usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339]" >&2; exit 2; }
+usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb]" >&2; exit 2; }
 die() { echo "release: $*" >&2; exit 1; }
 
 VERSION=""
@@ -31,6 +33,7 @@ TARGETS="linux/amd64,linux/arm64,windows/amd64"
 UNSIGNED=0
 ALLOW_DIRTY=0
 EXPIRES=""
+NO_DEB=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) [[ $# -ge 2 ]] || usage; OUT="$2"; shift 2 ;;
@@ -38,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --expires) [[ $# -ge 2 ]] || usage; EXPIRES="$2"; shift 2 ;;
     --unsigned) UNSIGNED=1; shift ;;
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    --no-deb) NO_DEB=1; shift ;;
     -h|--help) usage ;;
     -*) echo "release: unknown flag $1" >&2; usage ;;
     *) [[ -z "${VERSION}" ]] || usage; VERSION="$1"; shift ;;
@@ -59,6 +63,9 @@ if [[ "${UNSIGNED}" == "0" ]]; then
   [[ -n "${KEY_FILE}" ]] || die "TRELLIS_RELEASE_KEY_FILE is not set (pass --unsigned for an unsigned build)"
   [[ -r "${KEY_FILE}" ]] || die "TRELLIS_RELEASE_KEY_FILE does not name a readable file"
   command -v node >/dev/null || die "node is required to sign (aux/scripts/sign-artifact.mts)"
+fi
+if [[ "${NO_DEB}" == "0" && ",${TARGETS}," == *",linux/"* ]]; then
+  command -v dpkg-deb >/dev/null || die "dpkg-deb is required for the linux .deb (pass --no-deb to skip it)"
 fi
 
 mkdir -p "${OUT}"
@@ -109,6 +116,14 @@ sign() { # <relative file> <kind> <name>
 if [[ "${UNSIGNED}" == "0" ]]; then
   for entry in "${binaries[@]}"; do
     sign "${entry%%|*}" core "${entry#*|}"
+  done
+fi
+
+# The .deb carries the signed binaries, so it is built after they are signed and before SHA256SUMS.
+if [[ "${NO_DEB}" == "0" ]]; then
+  for target in "${targets[@]}"; do
+    [[ "${target%/*}" == "linux" ]] || continue
+    bash "${ROOT}/packaging/linux/build-deb.sh" "${OUT}" "${target#*/}" --out "${OUT}" >/dev/null
   done
 fi
 
