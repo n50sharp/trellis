@@ -119,3 +119,4 @@ trellisd (estimate / hard cap). Totals come from `scripts/s7_cards_draft.py --to
 - Sprint-4, -5 and -6 suites stay green (`scripts/ci.sh`, `scripts/e2e004*`, `scripts/e2e005*`, `scripts/e2e006*`).
 - After wave 2, the orchestrator runs `bash scripts/core_size.sh`. Above 35,000 it applies plan decision F (the
   conditional raise or the cut list) before wave 3.
+- [ ] flake: core/internal/boot TestRestartHealthyCrashWithBackoff fails under load (readiness timeout, failed_starts=1); 5/5 pass unloaded; seen 2026-11-22 at load ~15
