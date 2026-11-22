@@ -43,7 +43,7 @@ func TestHeartbeatTrackerHealth(t *testing.T) {
 	}
 	// The beat is a live request answered by the tracker: no JetStream PubAck reaches the sender.
 	waitFor(t, "lease", func() bool { return mn.rt.leasep.Load() != nil })
-	if l := mn.rt.leasep.Load(); l.Realm != ov.rt.ident.RealmID() || !l.Until.Equal(clk.Now().Add(45*time.Second)) {
+	if l := mn.rt.leasep.Load(); l.Realm != ov.rt.ident.RealmID() || !l.Until.Equal(clk.Now().Add(time.Duration(ov.rt.cfg.LeaseS)*time.Second)) {
 		t.Fatalf("lease %+v", l)
 	}
 	if ms, _ := mn.rt.Status(ctx); len(ms.Rejected) != 0 {
