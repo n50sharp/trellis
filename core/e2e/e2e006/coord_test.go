@@ -78,10 +78,13 @@ func (c *coordClient) call(t *testing.T, path string, reqBody, out any) {
 	}
 }
 
-func (c *coordClient) ensureOverlord(t *testing.T, heartbeatS int) fleetd.RealmStatus {
+func (c *coordClient) ensureOverlord(t *testing.T, heartbeatS int, overlordHost string) fleetd.RealmStatus {
 	t.Helper()
 	var st fleetd.RealmStatus
-	c.call(t, "/v1/ensure-overlord", map[string]any{"heartbeat_s": heartbeatS}, &st)
+	c.call(t, "/v1/ensure-overlord", map[string]any{
+		"heartbeat_s":   heartbeatS,
+		"overlord_host": overlordHost,
+	}, &st)
 	return st
 }
 
@@ -504,19 +507,31 @@ func (cs *coordServer) handleReset(w http.ResponseWriter, _ *http.Request) {
 
 func (cs *coordServer) handleEnsureOverlord(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		HeartbeatS int `json:"heartbeat_s"`
+		HeartbeatS   int    `json:"heartbeat_s"`
+		OverlordHost string `json:"overlord_host"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	desiredHost := ""
+	if h := strings.TrimSpace(req.OverlordHost); h != "" {
+		desiredHost = strings.TrimPrefix(strings.ToLower(h), "trellis-overlord-")
+		if !strings.HasPrefix(desiredHost, e6HostPrefix) {
+			desiredHost = e6HostPrefix + desiredHost
+		}
+	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if cs.ov != nil && cs.ov.heartbeatS != req.HeartbeatS && req.HeartbeatS > 0 {
+	if cs.ov != nil && ((req.HeartbeatS > 0 && cs.ov.heartbeatS != req.HeartbeatS) || (desiredHost != "" && cs.ov.hostname != desiredHost)) {
 		cs.ov.stop()
 		logoutTSNetRaw(cs.ov.stateDir, cs.ov.hostname)
 		_ = os.RemoveAll(cs.ov.root)
 		cs.ov = nil
 	}
 	if cs.ov == nil {
-		n, err := cs.newCoordNode("ov", testHostname("winov"), req.HeartbeatS, false)
+		host := testHostname("winov")
+		if desiredHost != "" {
+			host = desiredHost
+		}
+		n, err := cs.newCoordNode("ov", host, req.HeartbeatS, false)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -545,6 +560,10 @@ func (cs *coordServer) handleEnsureOverlord(w http.ResponseWriter, r *http.Reque
 func (cs *coordServer) handleStopOverlord(w http.ResponseWriter, _ *http.Request) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	if cs.ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	if cs.helloCancel != nil {
 		cs.helloCancel()
 		cs.helloCancel = nil
@@ -560,6 +579,10 @@ func (cs *coordServer) handleStopOverlord(w http.ResponseWriter, _ *http.Request
 func (cs *coordServer) handleKill9Overlord(w http.ResponseWriter, _ *http.Request) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	if cs.ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	cs.ov.kill9()
 	writeHTTPJSON(w, map[string]bool{"ok": true})
 }
@@ -638,6 +661,10 @@ func (cs *coordServer) handlePromote(w http.ResponseWriter, _ *http.Request) {
 	cs.mu.Lock()
 	ov := cs.ov
 	cs.mu.Unlock()
+	if ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	out, err := exec.Command(cs.trellisdExe, "realm", "promote",
 		"--state-dir", ov.stateDir, adminEndpointFlag(), ov.adminEP).CombinedOutput()
 	if err != nil {
@@ -657,6 +684,10 @@ func (cs *coordServer) handleSendPing(w http.ResponseWriter, r *http.Request) {
 	cs.mu.Lock()
 	ov := cs.ov
 	cs.mu.Unlock()
+	if ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	raw, err := callJSONRPC(ov.adminEP, true, "fleet.send", map[string]any{
 		"kind": "node.ping", "to": req.To, "payload": map[string]string{"nonce": req.Nonce},
 	})
@@ -677,6 +708,10 @@ func (cs *coordServer) handleSendManyPings(w http.ResponseWriter, r *http.Reques
 	cs.mu.Lock()
 	ov := cs.ov
 	cs.mu.Unlock()
+	if ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	ids := make([]string, 0, req.Count)
 	for i := 0; i < req.Count; i++ {
 		raw, err := callJSONRPC(ov.adminEP, true, "fleet.send", map[string]any{
@@ -790,6 +825,10 @@ func (cs *coordServer) handleLedger(w http.ResponseWriter, _ *http.Request) {
 	cs.mu.Lock()
 	ov := cs.ov
 	cs.mu.Unlock()
+	if ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	var out []api.EventRecord
 	from := int64(1)
 	for {
@@ -815,6 +854,10 @@ func (cs *coordServer) handleLedger(w http.ResponseWriter, _ *http.Request) {
 func (cs *coordServer) handleSubHelloStart(w http.ResponseWriter, _ *http.Request) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	if cs.ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	if cs.helloCancel != nil {
 		cs.helloCancel()
 	}
@@ -868,6 +911,10 @@ func (cs *coordServer) handleSubHelloCollect(w http.ResponseWriter, r *http.Requ
 func (cs *coordServer) handleSubHBStart(w http.ResponseWriter, _ *http.Request) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	if cs.ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
 	if cs.hbCancel != nil {
 		cs.hbCancel()
 	}

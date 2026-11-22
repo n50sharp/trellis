@@ -638,9 +638,9 @@ func TestS10_Heartbeat(t *testing.T) {
 	env := resolveE6Env(t)
 
 	// Note: heartbeat wiring into trellisd is in card T069; this test exercises the real
-	// contract (core-only heartbeat while aux is stopped, 3 missed intervals -> node_health
+	// contract (core-only 15 s heartbeat while aux is stopped, 3 missed intervals -> node_health
 	// unhealthy, return -> node_health healthy) with no stubbing.
-	const hbSec = 5
+	const hbSec = 15
 	var (
 		ov        *fleetNode
 		mn        *fleetNode
@@ -664,12 +664,12 @@ func TestS10_Heartbeat(t *testing.T) {
 		select {
 		case d := <-ch:
 			rawHB = d.Envelope.Payload
-		case <-time.After(20 * time.Second):
+		case <-time.After(25 * time.Second):
 			t.Fatal("timed out waiting for core heartbeat on overlord")
 		}
 	} else {
 		env.coord.startHeartbeatSubscribe(t)
-		rawHB = env.coord.waitHeartbeat(t, mnID, 20*time.Second)
+		rawHB = env.coord.waitHeartbeat(t, mnID, 25*time.Second)
 	}
 
 	var hb struct {
@@ -703,7 +703,7 @@ func TestS10_Heartbeat(t *testing.T) {
 		t.Fatalf("unexpected heartbeat.reply: %+v", rep.Reply)
 	}
 
-	// Stop minion; after 3 missed intervals (15 s) overlord appends node_health {unhealthy}.
+	// Stop minion; after 3 missed intervals (45 s) overlord appends node_health {unhealthy}.
 	mn.stop()
 	getOverlordLedger := func() []apiEvent {
 		if ov != nil {
@@ -711,7 +711,7 @@ func TestS10_Heartbeat(t *testing.T) {
 		}
 		return env.coord.overlordLedger(t)
 	}
-	waitUntil(t, 30*time.Second, "node_health unhealthy", func() bool {
+	waitUntil(t, 65*time.Second, "node_health unhealthy", func() bool {
 		for _, ev := range ofKind(getOverlordLedger(), events.KindNodeHealth) {
 			p := payloadOf(ev)
 			if p["node_id"] == mnID && p["state"] == "unhealthy" {

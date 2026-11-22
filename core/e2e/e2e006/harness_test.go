@@ -42,6 +42,7 @@ import (
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/tailnet"
 )
 
@@ -905,7 +906,23 @@ func pairMinionWithExternalOverlord(t *testing.T, env e6Env, heartbeatS int) (mn
 	t.Helper()
 	if env.coord == nil {
 		if env.pinFile == "" {
+			if env.overlordHost != "" {
+				t.Skipf("requires TRELLIS_E2E_PIN_FILE (exported from overlord %q) or TRELLIS_E2E_COORD_URL when TRELLIS_E2E_ROLE=minion", env.overlordHost)
+			}
 			t.Skip("requires TRELLIS_E2E_COORD_URL or TRELLIS_E2E_PIN_FILE when TRELLIS_E2E_ROLE=minion")
+		}
+		if env.overlordHost != "" {
+			pinRaw, err := os.ReadFile(env.pinFile)
+			if err != nil {
+				t.Fatalf("read TRELLIS_E2E_PIN_FILE %q: %v", env.pinFile, err)
+			}
+			var pin realm.Pin
+			if err := json.Unmarshal(pinRaw, &pin); err != nil {
+				t.Fatalf("decode TRELLIS_E2E_PIN_FILE %q: %v", env.pinFile, err)
+			}
+			if pin.OverlordHost != "" && !overlordHostMatches(pin.OverlordHost, env.overlordHost) {
+				t.Fatalf("pin overlord_host %q does not match TRELLIS_E2E_OVERLORD_HOST %q", pin.OverlordHost, env.overlordHost)
+			}
 		}
 		mn = newFleetNode(t, env, nodeSpec{
 			name:        "mn",
@@ -917,10 +934,13 @@ func pairMinionWithExternalOverlord(t *testing.T, env e6Env, heartbeatS int) (mn
 		mn.pinRealm(t, env.pinFile, false)
 		mn.start(t)
 		st := waitMinionLinkUp(t, mn, 60*time.Second)
+		if env.overlordHost != "" {
+			verifyMinionOverlordHost(t, mn, env.overlordHost)
+		}
 		return mn, st.RealmID, st.Overlord
 	}
 
-	ovInfo := env.coord.ensureOverlord(t, heartbeatS)
+	ovInfo := env.coord.ensureOverlord(t, heartbeatS, env.overlordHost)
 	pinBytes := env.coord.exportPin(t)
 	mn = newFleetNode(t, env, nodeSpec{
 		name:        "mn",
@@ -936,7 +956,53 @@ func pairMinionWithExternalOverlord(t *testing.T, env e6Env, heartbeatS int) (mn
 	nk, pub := waitMinionNodeKey(t, mn, 60*time.Second)
 	env.coord.registerMinion(t, nk, pub, mn.spec.hostname, runtime.GOOS)
 	waitMinionLinkUp(t, mn, 45*time.Second)
+	if env.overlordHost != "" {
+		verifyMinionOverlordHost(t, mn, env.overlordHost)
+	}
 	return mn, ovInfo.RealmID, ovInfo.NodeKey
+}
+
+func overlordHostMatches(got, want string) bool {
+	g := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(got)), ".")
+	w := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(want)), ".")
+	if g == "" || w == "" {
+		return false
+	}
+	candidates := []string{
+		w,
+		fleetd.Hostname(realm.RoleOverlord, w),
+	}
+	trimmed := strings.TrimPrefix(w, "trellis-overlord-")
+	if trimmed != w {
+		candidates = append(candidates, fleetd.Hostname(realm.RoleOverlord, trimmed))
+	}
+	if !strings.HasPrefix(trimmed, e6HostPrefix) {
+		candidates = append(candidates, fleetd.Hostname(realm.RoleOverlord, e6HostPrefix+trimmed))
+	}
+	for _, cand := range candidates {
+		if g == cand || strings.HasPrefix(g, cand+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyMinionOverlordHost(t *testing.T, mn *fleetNode, wantHost string) {
+	t.Helper()
+	var gotHost string
+	if cache, err := tailnet.NewOverlordCache(mn.stateDir); err == nil {
+		if cached, ok, err := cache.Load(); err == nil && ok {
+			gotHost = cached.Host
+		}
+	}
+	if gotHost == "" {
+		if ps, err := realm.OpenPinStore(mn.stateDir); err == nil {
+			gotHost = ps.Pin().OverlordHost
+		}
+	}
+	if !overlordHostMatches(gotHost, wantHost) {
+		t.Fatalf("connected overlord host %q does not match TRELLIS_E2E_OVERLORD_HOST %q", gotHost, wantHost)
+	}
 }
 
 func payloadOf(ev api.EventRecord) map[string]any {
@@ -996,10 +1062,14 @@ func scanTCPPorts(ctx context.Context, dialer func(context.Context, string, stri
 			}
 		}()
 	}
+dispatch:
 	for p := 1; p <= 65535; p++ {
+		if ctx.Err() != nil {
+			break dispatch
+		}
 		select {
 		case <-ctx.Done():
-			break
+			break dispatch
 		case ports <- p:
 		}
 	}
