@@ -330,6 +330,9 @@ func (cs *coordServer) cleanupAll() {
 		if n != nil {
 			n.stop()
 			logoutTSNetRaw(n.stateDir, n.hostname)
+			if sd := filepath.Dir(n.auxEP); sd != "" && sd != n.root {
+				_ = os.RemoveAll(sd)
+			}
 			_ = os.RemoveAll(n.root)
 		}
 	}
@@ -385,6 +388,12 @@ func (cs *coordServer) newCoordNode(name, hostname string, heartbeatS int, force
 	if err != nil {
 		return nil, err
 	}
+	sockDir := root
+	if runtime.GOOS != "windows" {
+		if sd, err := os.MkdirTemp("/tmp", "trellis-e6cep-*"); err == nil {
+			sockDir = sd
+		}
+	}
 	if heartbeatS <= 0 {
 		heartbeatS = 15
 	}
@@ -399,8 +408,8 @@ func (cs *coordServer) newCoordNode(name, hostname string, heartbeatS int, force
 		homesDir:   filepath.Join(root, "homes"),
 		wsDir:      filepath.Join(root, "ws"),
 		relDir:     filepath.Join(root, "rel"),
-		auxEP:      filepath.Join(root, "aux.sock"),
-		adminEP:    filepath.Join(root, "admin.sock"),
+		auxEP:      filepath.Join(sockDir, "aux.sock"),
+		adminEP:    filepath.Join(sockDir, "admin.sock"),
 		hostname:   hostname,
 		keyFile:    cs.overlordKey,
 		heartbeatS: heartbeatS,
