@@ -196,6 +196,13 @@ func (r *Runtime) session(ctx context.Context) error {
 		return nil, ""
 	}})
 	defer r.swap.set(nil)
+	// Handlers (heartbeat card) are registered before the consumers start, so no redelivered
+	// command reaches the link without its handler.
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if r.cfg.Heartbeat != nil {
+		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
+	}
 	for _, s := range []string{cmdSubj, fleet.BroadcastPrefix + ">", "trellis.v1.sys.>"} {
 		sub, err := r.Link().Listen(s)
 		if err != nil {
@@ -206,11 +213,6 @@ func (r *Runtime) session(ctx context.Context) error {
 	r.up.Store(true)
 	defer r.up.Store(false)
 	r.cfg.Logf("fleetd: linked to overlord %s as %s", peer.Host, id)
-	sctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if r.cfg.Heartbeat != nil {
-		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
-	}
 	if _, err := r.Link().Queue(r.outbox, "hello", map[string]any{"node_id": id, "os": r.cfg.OS,
 		"versions": map[string]any{"core": r.cfg.CoreVersion}}); err != nil {
 		r.cfg.Logf("fleetd: queue hello: %v", err)

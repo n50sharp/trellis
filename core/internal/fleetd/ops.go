@@ -40,7 +40,7 @@ func (r *Runtime) Status(ctx context.Context) (Status, error) {
 		st.Rejected = r.Link().Checker().Counters()
 	}
 	if r.cfg.Role == realm.RoleOverlord {
-		if r.ovd != nil && r.ovd.srv != nil {
+		if r.ovd != nil && r.ovd.ready.Load() {
 			st.Link = "up"
 		}
 		if r.reg != nil {

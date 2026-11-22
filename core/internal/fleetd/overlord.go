@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -41,6 +42,7 @@ type overlordSide struct {
 	srv *natsx.Server
 	js  jetstream.JetStream
 
+	ready    atomic.Bool // NATS, link and handlers are up: the front door may ensure streams
 	ensureMu sync.Mutex
 	mu       sync.Mutex
 	streams  map[string]bool // node id -> CMD/EVT streams ensured and EVT consumed
@@ -124,13 +126,14 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	if err := r.attach(r.Link(), nil); err != nil {
 		return err
 	}
+	if r.cfg.Heartbeat != nil { // before any consumer starts
+		r.cfg.Heartbeat(ctx, r, realm.RoleOverlord)
+	}
 	if _, err := r.Link().Listen("trellis.v1.m.*.req.>"); err != nil {
 		return err
 	}
 	r.syncNodes(ctx)
-	if r.cfg.Heartbeat != nil {
-		r.cfg.Heartbeat(ctx, r, realm.RoleOverlord)
-	}
+	r.ovd.ready.Store(true)
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
@@ -246,7 +249,11 @@ func (r *Runtime) frontDoor() http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": errs.ENotFound})
 			return
 		}
-		if r.ovd.srv != nil {
+		if !r.ovd.ready.Load() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.EUnavailable})
+			return
+		}
+		{
 			if err := r.ensureNode(q.Context(), n.NodeID); err != nil {
 				r.cfg.Logf("fleetd: streams for %s: %v", n.NodeID, err)
 			}
