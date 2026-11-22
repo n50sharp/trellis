@@ -919,6 +919,13 @@ Format: context, options, decision, consequences. Status is Proposed unless mark
 
 ---
 
+### ADR-009 addendum: measured footprint (spike T060, 2026-11-22)
+tsnet (v1.104.7) plus in-process nats-server (v2.15.3) add about 25.6 MiB (Linux) and 22.9 MiB (Windows) to a
+stripped binary, putting `trellisd` at about 39 MiB, under the 80 MB target. Start: NATS ready in 30 ms, tsnet
+backend up in about 175 ms; idle RSS with both about 38 MiB. Using the host's own `tailscaled` through LocalAPI was
+checked (8.2 MiB) and rejected: it shares the machine's node key and depends on the host's Tailscale setup. Both
+ADRs stand. Detail: `specs/006-m2-the-fleet/spike-t060.md`.
+
 ## 13. Traceability: epics to components
 
 | Epic | Core | Aux | Flows |
