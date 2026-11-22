@@ -319,15 +319,23 @@
       }
     },
     "fleet.send_object": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "X",
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "FleetSendObjectParams",
+      "result_type": "fleetobj.Manifest",
+      "params": {
+        "ref": "string",
+        "to": "string"
+      },
+      "result": {
+        "chunk_size": "int",
+        "chunks": "int",
+        "ref": "blob.Hash",
+        "size": "int64"
+      }
     },
     "fleet.status": {
       "implemented": true,
@@ -572,44 +580,62 @@
       "result": {}
     },
     "node.approve": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "NodeApproveParams",
+      "result_type": "OKResult",
+      "params": {
+        "node_id": "string"
+      },
+      "result": {
+        "ok": "bool"
+      }
     },
     "node.list": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "NodeListParams",
+      "result_type": "NodeListResult",
+      "params": {
+        "state": "string"
+      },
+      "result": {
+        "nodes": "[]registry.Node"
+      }
     },
     "node.revoke": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "NodeRevokeParams",
+      "result_type": "OKResult",
+      "params": {
+        "node_id": "string",
+        "reason": "string"
+      },
+      "result": {
+        "ok": "bool"
+      }
     },
     "node.scope_set": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "NodeScopeSetParams",
+      "result_type": "OKResult",
+      "params": {
+        "node_id": "string",
+        "scopes": "[]string"
+      },
+      "result": {
+        "ok": "bool"
+      }
     },
     "policy.decide": {
       "implemented": true,
@@ -974,6 +1000,10 @@
     "FleetDoctorResult": {
       "findings": "[]netpolicy.Finding"
     },
+    "FleetSendObjectParams": {
+      "ref": "string",
+      "to": "string"
+    },
     "FleetSubscribeParams": {
       "kinds": "[]string"
     },
@@ -1032,6 +1062,26 @@
     },
     "LedgerVerifyResult": {
       "first_bad_seq": "*int64",
+      "ok": "bool"
+    },
+    "NodeApproveParams": {
+      "node_id": "string"
+    },
+    "NodeListParams": {
+      "state": "string"
+    },
+    "NodeListResult": {
+      "nodes": "[]registry.Node"
+    },
+    "NodeRevokeParams": {
+      "node_id": "string",
+      "reason": "string"
+    },
+    "NodeScopeSetParams": {
+      "node_id": "string",
+      "scopes": "[]string"
+    },
+    "OKResult": {
       "ok": "bool"
     },
     "PingParams": {
@@ -1203,6 +1253,12 @@
       "rejected": "map[string]uint64",
       "role": "string",
       "state": "string"
+    },
+    "fleetobj.Manifest": {
+      "chunk_size": "int",
+      "chunks": "int",
+      "ref": "blob.Hash",
+      "size": "int64"
     },
     "heartbeat.Info": {
       "aux_version": "string",

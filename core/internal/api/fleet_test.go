@@ -7,12 +7,19 @@ import (
 	"net"
 	"testing"
 
+	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/fleetobj"
 	"trellis.dev/core/internal/netpolicy"
+	"trellis.dev/core/internal/registry"
 )
 
-type fakeFleet struct{ principal string }
+type fakeFleet struct {
+	principal string
+	reg       *registry.Registry
+	rotated   bool
+}
 
 func (f *fakeFleet) Status(context.Context) (fleetd.Status, error) {
 	return fleetd.Status{Role: "overlord", State: "active", Link: "up"}, nil
@@ -36,16 +43,70 @@ func (f *fakeFleet) Request(context.Context, string, fleetd.SendParams) (fleetd.
 func (f *fakeFleet) Subscribe([]string) (<-chan fleetd.Delivery, func()) {
 	return make(chan fleetd.Delivery), func() {}
 }
-
 func (f *fakeFleet) Doctor(context.Context) ([]netpolicy.Finding, error) { return nil, nil }
+func (f *fakeFleet) Registry() *registry.Registry                        { return f.reg }
+func (f *fakeFleet) Approve(context.Context, string, string) error       { return nil }
+func (f *fakeFleet) Revoke(context.Context, string, string, string) error {
+	return nil
+}
+func (f *fakeFleet) SetScopes(context.Context, string, []string, string) error { return nil }
+func (f *fakeFleet) SendObject(_ context.Context, _ string, ref blob.Hash) (fleetobj.Manifest, error) {
+	return fleetobj.Manifest{Ref: ref, Size: 3, Chunks: 1, ChunkSize: fleetobj.ChunkSize}, nil
+}
+func (f *fakeFleet) RotateKey(context.Context) error { f.rotated = true; return nil }
 
 func TestFleetMethodsDisabled(t *testing.T) {
 	s := &Server{}
-	for _, m := range []string{"fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor"} {
+	for _, m := range []string{"fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
+		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object"} {
 		_, _, e := s.dispatch(context.Background(), "admin", m, nil)
 		if e == nil || e.Code != errs.EUnavailable {
 			t.Fatalf("%s: %v", m, e)
 		}
+	}
+}
+
+func TestNodeAndSendObjectMethods(t *testing.T) {
+	reg, err := registry.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	f := &fakeFleet{reg: reg}
+	s := &Server{Fleet: f}
+
+	if _, _, e := s.dispatch(context.Background(), "admin", "node.list", nil); e != nil {
+		t.Fatalf("node.list: %v", e)
+	}
+	// On a minion (Registry == nil), node.list returns E_CONFLICT.
+	f.reg = nil
+	if _, _, e := s.dispatch(context.Background(), "admin", "node.list", nil); e == nil || e.Code != errs.EConflict {
+		t.Fatalf("minion node.list: %v", e)
+	}
+	f.reg = reg
+
+	for _, tc := range []struct {
+		m, p string
+	}{
+		{"node.approve", `{"node_id":"n_1"}`},
+		{"node.revoke", `{"node_id":"n_1","reason":"lost"}`},
+		{"node.scope_set", `{"node_id":"n_1","scopes":["view","work"]}`},
+		{"fleet.send_object", `{"to":"n_1","ref":"sha256:` + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + `"}`},
+	} {
+		if _, _, e := s.dispatch(context.Background(), "admin", tc.m, json.RawMessage(tc.p)); e != nil {
+			t.Fatalf("%s: %v", tc.m, e)
+		}
+	}
+	for _, m := range []string{"node.list", "node.approve", "node.revoke", "node.scope_set"} {
+		if IsMethodAllowed(m, "aux") || !IsMethodAllowed(m, "admin") {
+			t.Fatalf("permissions %s", m)
+		}
+	}
+	if !IsMethodAllowed("fleet.send_object", "aux") || !IsMethodAllowed("fleet.send_object", "admin") || IsMethodAllowed("fleet.send_object", "agent:coder") {
+		t.Fatal("permissions fleet.send_object")
+	}
+	if _, _, e := s.dispatch(context.Background(), "admin", "fleet.request", json.RawMessage(`{"kind":"key.rotate","payload":{}}`)); e != nil || !f.rotated {
+		t.Fatalf("rotate-key via fleet.request: %v rotated=%v", e, f.rotated)
 	}
 }
 

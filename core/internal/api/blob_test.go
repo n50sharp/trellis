@@ -148,6 +148,46 @@ func TestBlobGet(t *testing.T) {
 		t.Fatalf("oversize message %q should mention streaming transport", overResp.Error.Data.Message)
 	}
 
+	// 4b. Ranged blob.get reads > 8 MiB in chunks using offset and length.
+	var reassembled []byte
+	for off := int64(0); off < int64(len(overPayload)); {
+		resp := sendOpsRPC(t, conn, r, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      41,
+			"method":  "blob.get",
+			"params":  map[string]any{"ref": overHash.String(), "offset": off, "length": api.MaxBlobGetBytes},
+		})
+		if resp.Error != nil {
+			t.Fatalf("ranged blob.get offset=%d: %+v", off, resp.Error)
+		}
+		var res api.BlobGetResult
+		if err := json.Unmarshal(resp.Result, &res); err != nil {
+			t.Fatal(err)
+		}
+		got, err := base64.StdEncoding.DecodeString(res.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Size != len(got) || res.Size == 0 {
+			t.Fatalf("ranged size=%d decoded=%d", res.Size, len(got))
+		}
+		reassembled = append(reassembled, got...)
+		off += int64(res.Size)
+	}
+	if !bytes.Equal(reassembled, overPayload) {
+		t.Fatalf("reassembled len=%d, want %d", len(reassembled), len(overPayload))
+	}
+	for _, bad := range []map[string]any{
+		{"ref": overHash.String(), "offset": -1},
+		{"ref": overHash.String(), "length": api.MaxBlobGetBytes + 1},
+		{"ref": overHash.String(), "offset": len(overPayload) + 1},
+	} {
+		resp := sendOpsRPC(t, conn, r, map[string]any{"jsonrpc": "2.0", "id": 42, "method": "blob.get", "params": bad})
+		if resp.Error == nil || resp.Error.Data.Code != api.CodeInvalid {
+			t.Fatalf("bad range %v: got (%s, %+v)", bad, resp.Result, resp.Error)
+		}
+	}
+
 	// 5. Permission row (X G P A): aux, agent, plugin/mcp, admin succeed; unknown/gate fails with E_FORBIDDEN.
 	permPayload := []byte("shared-perm-check-blob")
 	permHash, err := bs.Put(bytes.NewReader(permPayload))

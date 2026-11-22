@@ -11,11 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 
+	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/fleetobj"
 	"trellis.dev/core/internal/netpolicy"
+	"trellis.dev/core/internal/registry"
 )
 
 // Fleet is the fleet runtime behind the API (*fleetd.Runtime).
@@ -27,6 +31,45 @@ type Fleet interface {
 	Request(ctx context.Context, principal string, p fleetd.SendParams) (fleetd.RequestResult, error)
 	Subscribe(kinds []string) (<-chan fleetd.Delivery, func())
 	Doctor(ctx context.Context) ([]netpolicy.Finding, error)
+	Registry() *registry.Registry
+	Approve(ctx context.Context, id, by string) error
+	Revoke(ctx context.Context, id, reason, by string) error
+	SetScopes(ctx context.Context, id string, scopes []string, by string) error
+	SendObject(ctx context.Context, to string, ref blob.Hash) (fleetobj.Manifest, error)
+	RotateKey(ctx context.Context) error
+}
+
+// NodeListParams filter node.list by state (optional).
+type NodeListParams struct {
+	State string `json:"state,omitempty"`
+}
+
+// NodeListResult is node.list.
+type NodeListResult struct {
+	Nodes []registry.Node `json:"nodes"`
+}
+
+// NodeApproveParams are the parameters of node.approve.
+type NodeApproveParams struct {
+	NodeID string `json:"node_id"`
+}
+
+// NodeRevokeParams are the parameters of node.revoke.
+type NodeRevokeParams struct {
+	NodeID string `json:"node_id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// NodeScopeSetParams are the parameters of node.scope_set.
+type NodeScopeSetParams struct {
+	NodeID string   `json:"node_id"`
+	Scopes []string `json:"scopes"`
+}
+
+// FleetSendObjectParams are the parameters of fleet.send_object.
+type FleetSendObjectParams struct {
+	To  string `json:"to,omitempty"`
+	Ref string `json:"ref"`
 }
 
 // FleetDoctorResult is fleet.doctor: live tailnet policy findings with their exact fixes.
@@ -71,8 +114,67 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 		}
 		if method == "fleet.send" {
 			out, err = s.Fleet.Send(ctx, principal, p)
+		} else if principal == "admin" && p.Kind == "key.rotate" && (len(p.Payload) == 0 || string(p.Payload) == "null" || string(p.Payload) == "{}") {
+			if err = s.Fleet.RotateKey(ctx); err == nil {
+				out = fleetd.RequestResult{}
+			}
 		} else {
 			out, err = s.Fleet.Request(ctx, principal, p)
+		}
+	case "node.list":
+		var p NodeListParams
+		if e := decodeBudgetParams(raw, &p); e != nil {
+			return nil, rpcCodeInvalidParams, e
+		}
+		reg := s.Fleet.Registry()
+		if reg == nil {
+			return nil, rpcCodeServerError, errs.New(errs.EConflict, "fleetd: node commands run on a running overlord")
+		}
+		var nodes []registry.Node
+		if nodes, err = reg.List(ctx); err == nil {
+			filtered := make([]registry.Node, 0, len(nodes))
+			for _, n := range nodes {
+				if p.State == "" || n.State == p.State {
+					filtered = append(filtered, n)
+				}
+			}
+			out = NodeListResult{Nodes: filtered}
+		}
+	case "node.approve", "node.revoke", "node.scope_set":
+		var p struct {
+			NodeID string   `json:"node_id"`
+			Reason string   `json:"reason"`
+			Scopes []string `json:"scopes"`
+		}
+		if e := decodeBudgetParams(raw, &p); e != nil {
+			return nil, rpcCodeInvalidParams, e
+		}
+		if strings.TrimSpace(p.NodeID) == "" || (method == "node.scope_set" && p.Scopes == nil) {
+			return nil, rpcCodeInvalidParams, errs.New(errs.EBadRequest, "node_id (and scopes for scope_set) required")
+		}
+		switch method {
+		case "node.approve":
+			err = s.Fleet.Approve(ctx, p.NodeID, principal)
+		case "node.revoke":
+			err = s.Fleet.Revoke(ctx, p.NodeID, p.Reason, principal)
+		case "node.scope_set":
+			err = s.Fleet.SetScopes(ctx, p.NodeID, p.Scopes, principal)
+		}
+		if err == nil {
+			out = OKResult{OK: true}
+		}
+	case "fleet.send_object":
+		var p FleetSendObjectParams
+		if e := decodeBudgetParams(raw, &p); e != nil {
+			return nil, rpcCodeInvalidParams, e
+		}
+		h, herr := parseBlobRef(p.Ref)
+		if herr != nil {
+			return nil, rpcCodeInvalidParams, errs.New(errs.EBadRequest, "invalid ref: "+herr.Error())
+		}
+		out, err = s.Fleet.SendObject(ctx, p.To, h)
+		if errors.Is(err, os.ErrNotExist) {
+			err = errs.New(errs.ENotFound, err.Error())
 		}
 	case "fleet.subscribe":
 		var p FleetSubscribeParams
