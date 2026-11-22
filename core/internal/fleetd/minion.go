@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"trellis.dev/core/internal/cred"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/ledger"
@@ -29,19 +31,37 @@ const (
 	StateConnecting = "connecting"
 	StateConnected  = "connected"
 	StateReadOnly   = "read-only"
+	// spec 007 (T082): join outcomes and revoke
+	StateQuarantined = "quarantined"
+	StateDenied      = "denied"
+	StateRevoked     = "revoked"
 )
 
 func (r *Runtime) startMinion(ctx context.Context) error {
 	var err error
+	if _, err = cred.RecoverKey(r.cfg.StateDir); err != nil {
+		return err
+	}
 	if r.key, err = loadNodeKey(r.cfg.StateDir); err != nil {
 		return err
 	}
+	r.mnx.key.Store(&r.key)
+	r.removeAuthKey()
+	r.loadScopes()
+	if c, err := cred.LoadCred(r.cfg.StateDir); err == nil {
+		r.mnx.cred.Store(&c)
+	}
+	r.minionHandlers()
 	if r.outbox, err = fleet.OpenOutbox(r.cfg.StateDir); err != nil {
 		return err
 	}
 	r.onClose(func() { _ = r.outbox.Close() })
 	r.swap = &swapTransport{}
 	r.kick = make(chan struct{}, 1)
+	if b, err := os.ReadFile(r.fpath(revokedFile)); err == nil {
+		r.setMState(StateRevoked, strings.TrimSpace(string(b)))
+		return nil // no reconnect until the state is wiped
+	}
 	if id := readSelfID(r.cfg.StateDir); id != "" {
 		if err := r.newMinionLink(id); err != nil {
 			return err
@@ -51,7 +71,10 @@ func (r *Runtime) startMinion(ctx context.Context) error {
 	go func() {
 		defer r.wg.Done()
 		for ctx.Err() == nil {
-			if err := r.session(ctx); err != nil && ctx.Err() == nil {
+			if err := r.session(ctx); errors.Is(err, errStopped) {
+				r.cfg.Logf("fleetd: minion stopped: %v", err)
+				return
+			} else if err != nil && ctx.Err() == nil {
 				r.cfg.Logf("fleetd: minion session: %v", err)
 			}
 			select {
@@ -81,7 +104,8 @@ func (r *Runtime) newMinionLink(id string) error {
 		realmID = p.Pin().RealmID
 	}
 	l, err := fleet.NewLink(fleet.Config{
-		Transport: r.swap, Sealer: fleet.KeySealer(r.key), NodeID: id, Realm: realmID,
+		Transport: r.swap, NodeID: id, Realm: realmID,
+		Sealer: sealFunc(func(e envelope.Envelope) (envelope.Envelope, error) { return fleet.KeySealer(r.nodeKey()).Seal(e) }),
 		Epoch: func() int64 {
 			if p := r.pins.Load(); p != nil {
 				return p.Highest()
@@ -93,7 +117,7 @@ func (r *Runtime) newMinionLink(id string) error {
 	if err != nil {
 		return err
 	}
-	if err := r.attach(l, r.fenceOverlord); err != nil {
+	if err := r.attach(l, r.minionGate); err != nil {
 		return err
 	}
 	r.selfID.Store(id)
@@ -147,36 +171,33 @@ func (r *Runtime) session(ctx context.Context) error {
 		return err
 	}
 	r.peer.Store(peer)
-	var who struct {
-		NodeID string `json:"node_id"`
+	id, err := r.joinIfNeeded(ctx, peer)
+	if err == nil && id != r.selfIDStr() {
+		if err = writeSelfID(r.cfg.StateDir, id); err == nil {
+			err = r.newMinionLink(id)
+		}
 	}
-	if err := r.getJSON(ctx, peer, "/v1/node", &who); err != nil || !natsx.ValidNodeID(who.NodeID) {
+	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("fleetd: overlord does not know this node (run trellisd node add on the overlord): %v", err)
-	}
-	if cur, _ := r.selfID.Load().(string); cur != who.NodeID {
-		if err := writeSelfID(r.cfg.StateDir, who.NodeID); err != nil {
-			_ = conn.Close()
-			return err
+		if errors.Is(err, errQuarantined) {
+			return r.awaitActive(ctx, peer)
 		}
-		if err := r.newMinionLink(who.NodeID); err != nil {
-			_ = conn.Close()
-			return err
-		}
+		return err
 	}
-	id := who.NodeID
 	done := make(chan struct{})
 	first := conn
-	nc, err := nats.Connect("nats://"+net.JoinHostPort(addrOf(peer), PortNATS),
-		nats.SetCustomDialer(dialOnce(func() (net.Conn, error) {
-			if c := first; c != nil {
-				first = nil
-				return c, nil
-			}
-			return nil, errLinkDown
-		})),
-		nats.CustomInboxPrefix(natsx.InboxPrefix(id)), nats.NoReconnect(), nats.Name(id),
-		nats.ClosedHandler(func(*nats.Conn) { close(done) }))
+	opts := []nats.Option{nats.SetCustomDialer(dialOnce(func() (net.Conn, error) {
+		if c := first; c != nil {
+			first = nil
+			return c, nil
+		}
+		return nil, errLinkDown
+	})), nats.CustomInboxPrefix(natsx.InboxPrefix(id)), nats.NoReconnect(), nats.Name(id),
+		nats.ClosedHandler(func(*nats.Conn) { close(done) })}
+	if c := r.mnx.cred.Load(); r.cfg.RequireCred && c != nil {
+		opts = append(opts, nats.Token(cred.Token(*c)))
+	}
+	nc, err := nats.Connect("nats://"+net.JoinHostPort(addrOf(peer), PortNATS), opts...)
 	if err != nil {
 		_ = conn.Close()
 		return err
@@ -204,9 +225,6 @@ func (r *Runtime) session(ctx context.Context) error {
 	// command reaches the link without its handler.
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if r.cfg.Heartbeat != nil {
-		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
-	}
 	for _, s := range []string{cmdSubj, fleet.BroadcastPrefix + ">", "trellis.v1.sys.>"} {
 		sub, err := r.Link().Listen(s)
 		if err != nil {
@@ -216,11 +234,17 @@ func (r *Runtime) session(ctx context.Context) error {
 	}
 	r.up.Store(true)
 	defer r.up.Store(false)
+	r.recoverPendingKey(sctx, id)
+	prevLease := r.leasep.Load()
+	if r.cfg.Heartbeat != nil {
+		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
+	}
 	r.cfg.Logf("fleetd: linked to overlord %s as %s", peer.Host, id)
 	if _, err := r.Link().Queue(r.outbox, "hello", map[string]any{"node_id": id, "os": r.cfg.OS,
 		"versions": map[string]any{"core": r.cfg.CoreVersion}}); err != nil {
 		r.cfg.Logf("fleetd: queue hello: %v", err)
 	}
+	credDrop := r.keepFresh(sctx, id, prevLease)
 	checkEvery := r.cfg.ProbeEvery
 	if checkEvery <= 0 || checkEvery > 5*time.Second {
 		checkEvery = 5 * time.Second
@@ -236,6 +260,10 @@ func (r *Runtime) session(ctx context.Context) error {
 			return nil
 		case <-done:
 			return errLinkDown
+		case <-credDrop:
+			return errLinkDown
+		case <-r.mnx.revoked:
+			return errStopped
 		case <-checkTick.C:
 			// If our connected overlord is no longer active (standby, demoted, or refused) while
 			// keeping NATS open, drop the session so discovery can attach to the active overlord.
@@ -464,6 +492,8 @@ func (r *Runtime) findOverlord(ctx context.Context, ps *realm.PinStore) (net.Con
 
 func (r *Runtime) minionState() string {
 	switch {
+	case r.mnx.st.Load() != nil && r.mnx.st.Load()[0] != "":
+		return r.mnx.st.Load()[0]
 	case r.pins.Load() == nil:
 		return StateUnpinned
 	case r.signerp.Load() != nil && r.signerp.Load().ReadOnly():
@@ -476,8 +506,8 @@ func (r *Runtime) minionState() string {
 
 // NodePubHex is this minion's public node key.
 func (r *Runtime) NodePubHex() string {
-	if r.key == nil {
+	if r.nodeKey() == nil {
 		return ""
 	}
-	return hex.EncodeToString(r.key.Public().(ed25519.PublicKey))
+	return hex.EncodeToString(r.nodeKey().Public().(ed25519.PublicKey))
 }
