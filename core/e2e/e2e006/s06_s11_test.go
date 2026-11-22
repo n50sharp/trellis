@@ -93,7 +93,7 @@ func TestS06_SecondOverlord(t *testing.T) {
 	if got := len(ofKind(ovC.ledgerAll(t), events.KindRealmConflict)); got == 0 {
 		t.Fatal("expected realm_conflict {forced} on overlord C")
 	}
-	ovC.stop()
+	ovC.stopAndLogout(t)
 
 	// 4. Promote standby B -> A demotes within 60 s (probe every 30 s).
 	promoted := ovB.promote(t)
@@ -106,8 +106,8 @@ func TestS06_SecondOverlord(t *testing.T) {
 	})
 
 	// 5. Two signers at the same epoch on a minion -> minion goes read-only + realm_conflict{two_signers}.
-	ovB.stop()
-	ovA.stop()
+	ovB.stopAndLogout(t)
+	ovA.stopAndLogout(t)
 	twoSignerA := newFleetNode(t, env, nodeSpec{
 		name: "s06tsa", role: "overlord", hostname: testHostname("s06tsa"), authKeyFile: env.overlordKeyFile,
 	})
@@ -126,7 +126,7 @@ func TestS06_SecondOverlord(t *testing.T) {
 	mn.start(t)
 	nk, pub := waitMinionNodeKey(t, mn, 60*time.Second)
 	mnID := twoSignerA.nodeAdd(t, nk, pub, mn.spec.hostname, runtime.GOOS)
-	waitMinionLinkUp(t, mn, 45*time.Second)
+	waitMinionLinkUpWithOverlord(t, mn, twoSignerA, 45*time.Second)
 
 	ch, cancel := mn.subscribe(t, "node.ping")
 	defer cancel()
@@ -154,9 +154,9 @@ func TestS06_SecondOverlord(t *testing.T) {
 	twoSignerA.stop()
 	twoSignerB.start(t)
 	tsBStatus := twoSignerB.realmStatus(t)
-	twoSignerB.nodeAdd(t, nk, pub, mn.spec.hostname, runtime.GOOS)
-	waitMinionLinkUp(t, mn, 60*time.Second)
-	twoSignerB.send(t, "node.ping", mnID, map[string]string{"nonce": "signer2"})
+	mnIDB := twoSignerB.nodeAdd(t, nk, pub, mn.spec.hostname, runtime.GOOS)
+	waitMinionLinkUpWithOverlord(t, mn, twoSignerB, 60*time.Second)
+	twoSignerB.send(t, "node.ping", mnIDB, map[string]string{"nonce": "signer2"})
 
 	waitUntil(t, 20*time.Second, "minion read-only on two_signers", func() bool {
 		st := mn.fleetStatus(t)

@@ -42,6 +42,7 @@ import (
 	"tailscale.com/tsnet"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/tailnet"
@@ -394,6 +395,11 @@ func (n *fleetNode) stop() {
 	if p != nil {
 		p.stop()
 	}
+}
+
+func (n *fleetNode) stopAndLogout(t *testing.T) {
+	n.stop()
+	logoutTailnetState(t, n.stateDir, n.spec.hostname)
 }
 
 func (n *fleetNode) kill9() {
@@ -843,18 +849,109 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, pred func() boo
 
 func waitMinionLinkUp(t *testing.T, mn *fleetNode, timeout time.Duration) fleetd.Status {
 	t.Helper()
+	return waitMinionLinkUpWithOverlord(t, mn, nil, timeout)
+}
+
+func waitMinionLinkUpWithOverlord(t *testing.T, mn, ov *fleetNode, timeout time.Duration) fleetd.Status {
+	t.Helper()
 	var st fleetd.Status
-	waitUntil(t, timeout, mn.spec.name+" link up", func() bool {
-		raw, err := mn.adminCall("fleet.status", nil)
+	deadline := time.Now().Add(timeout)
+	for {
+		if raw, err := mn.adminCall("fleet.status", nil); err == nil {
+			if json.Unmarshal(raw, &st) == nil && st.Link == "up" && st.NodeID != "" {
+				return st
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for: %s link up\n%s", timeout, mn.spec.name, formatLinkUpDiagnostics(mn, ov))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func fetchNodeDiag(n *fleetNode) (st *fleetd.Status, stErr error, evs []api.EventRecord, ledErr error) {
+	if raw, err := n.adminCall("fleet.status", nil); err != nil {
+		stErr = err
+	} else {
+		var parsed fleetd.Status
+		if uerr := json.Unmarshal(raw, &parsed); uerr != nil {
+			stErr = uerr
+		} else {
+			st = &parsed
+		}
+	}
+	from := int64(1)
+	for {
+		raw, err := n.adminCall("ledger.read", map[string]any{"from_seq": from, "limit": 500})
 		if err != nil {
-			return false
+			ledErr = err
+			break
 		}
-		if json.Unmarshal(raw, &st) != nil {
-			return false
+		var res api.LedgerReadResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			ledErr = err
+			break
 		}
-		return st.Link == "up" && st.NodeID != ""
-	})
-	return st
+		evs = append(evs, res.Events...)
+		if len(res.Events) < 500 {
+			break
+		}
+		from = res.Events[len(res.Events)-1].Seq + 1
+	}
+	return st, stErr, evs, ledErr
+}
+
+func formatLinkUpDiagnostics(mn, ov *fleetNode) string {
+	var b strings.Builder
+	for _, n := range []*fleetNode{mn, ov} {
+		if n == nil {
+			continue
+		}
+		st, stErr, evs, ledErr := fetchNodeDiag(n)
+		b.WriteString(summarizeNodeDiag(n.spec.name, st, stErr, evs, ledErr))
+	}
+	return b.String()
+}
+
+func summarizeNodeDiag(name string, st *fleetd.Status, stErr error, evs []api.EventRecord, ledErr error) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "--- diagnostics[%s] ---\n", name)
+	if stErr != nil {
+		fmt.Fprintf(&b, "fleet.status error: %v\n", stErr)
+	} else if st != nil {
+		raw, _ := json.Marshal(st)
+		fmt.Fprintf(&b, "fleet.status: %s\n", string(raw))
+		if len(st.Rejected) > 0 {
+			fmt.Fprintf(&b, "reject_counters: %v\n", st.Rejected)
+		}
+	}
+	if ledErr != nil {
+		fmt.Fprintf(&b, "ledger.read error: %v\n", ledErr)
+		return b.String()
+	}
+	var rejects []string
+	for _, ev := range evs {
+		if ev.Kind == events.KindPeerRejected || ev.Kind == events.KindRealmConflict {
+			rejects = append(rejects, fmt.Sprintf("seq=%d %s %s", ev.Seq, ev.Kind, string(ev.Payload)))
+		}
+	}
+	if len(rejects) > 0 {
+		fmt.Fprintf(&b, "reject_events (%d):\n", len(rejects))
+		for _, r := range rejects {
+			fmt.Fprintf(&b, "  %s\n", r)
+		}
+	} else {
+		fmt.Fprintf(&b, "reject_events: none\n")
+	}
+	start := 0
+	if len(evs) > 15 {
+		start = len(evs) - 15
+	}
+	fmt.Fprintf(&b, "ledger_tail (last %d of %d):\n", len(evs)-start, len(evs))
+	for _, ev := range evs[start:] {
+		fmt.Fprintf(&b, "  seq=%d kind=%s payload=%s\n", ev.Seq, ev.Kind, string(ev.Payload))
+	}
+	return b.String()
 }
 
 func waitMinionNodeKey(t *testing.T, mn *fleetNode, timeout time.Duration) (nodeKey, nodePub string) {
