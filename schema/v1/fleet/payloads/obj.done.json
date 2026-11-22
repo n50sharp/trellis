@@ -1,0 +1,26 @@
+{
+  "title": "obj.done",
+  "description": "End of an object transfer; the receiver checks the SHA-256 of the whole object against ref. Used by obj.done and obj.up.done.",
+  "type": "object",
+  "required": [
+    "ref",
+    "size",
+    "chunks",
+    "chunk_size"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ref": {
+      "type": "string"
+    },
+    "size": {
+      "type": "integer"
+    },
+    "chunks": {
+      "type": "integer"
+    },
+    "chunk_size": {
+      "type": "integer"
+    }
+  }
+}

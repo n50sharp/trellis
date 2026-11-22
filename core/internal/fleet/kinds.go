@@ -6,7 +6,7 @@
 // Spec: specs/006-m2-the-fleet/spec.md scenarios 5, 7, 9 and design decisions 4, 5, 6;
 // docs/spec/03-architecture.md sections 8.3 (Envelope), 8.4 (dedupe) and 8.5 (outbox);
 // docs/spec/05-design.md section 4 (fleet message types). Stories E12-S05 (client half),
-// E12-S06, E12-S08.
+// E12-S06, E12-S08. Sprint 7 kinds and scopes: specs/007-m2-join-and-trust design decisions 6 to 10.
 package fleet
 
 import (
@@ -26,6 +26,15 @@ const (
 	DirM2O   = "M2O"   // minion to overlord
 	DirO2ALL = "O2ALL" // overlord to all minions
 	DirSYS   = "SYS"   // system channel
+	DirLocal = "LOCAL" // delivered inside one core to fleet.subscribe only, never on the wire
+)
+
+// Scopes a kind needs (spec 007 design decision 6); ScopeNone marks core system kinds.
+const (
+	ScopeView      = "view"
+	ScopePauseKill = "pause_kill"
+	ScopeWork      = "work"
+	ScopeNone      = "none"
 )
 
 // Origins of a kind: C core only (privileged), X aux through fleet.send.
@@ -48,6 +57,7 @@ type KindSpec struct {
 	Subject   string `json:"subject"`
 	Direction string `json:"direction"`
 	Origin    string `json:"origin"`
+	Scope     string `json:"scope"`
 	Payload   string `json:"payload"`
 
 	schema *schemaNode
@@ -73,12 +83,17 @@ func LoadKinds(table []byte, read func(name string) ([]byte, error)) (*Kinds, er
 			return nil, fmt.Errorf("fleet: kind table row %d: kind and subject are required", i)
 		}
 		switch s.Direction {
-		case DirO2M, DirM2O, DirO2ALL, DirSYS:
+		case DirO2M, DirM2O, DirO2ALL, DirSYS, DirLocal:
 		default:
 			return nil, fmt.Errorf("fleet: kind %q: bad direction %q", s.Kind, s.Direction)
 		}
 		if s.Origin != OriginC && s.Origin != OriginX {
 			return nil, fmt.Errorf("fleet: kind %q: bad origin %q", s.Kind, s.Origin)
+		}
+		switch s.Scope {
+		case ScopeView, ScopePauseKill, ScopeWork, ScopeNone:
+		default:
+			return nil, fmt.Errorf("fleet: kind %q: bad scope %q", s.Kind, s.Scope)
 		}
 		if _, dup := k.byKind[s.Kind]; dup {
 			return nil, fmt.Errorf("fleet: kind %q listed twice", s.Kind)
@@ -111,7 +126,7 @@ var defaultKinds = func() *Kinds {
 	return k
 }()
 
-// DefaultKinds returns the embedded sprint-6 kind table.
+// DefaultKinds returns the embedded kind table (sprint 6 kinds plus the sprint-7 kinds of spec 007).
 func DefaultKinds() *Kinds { return defaultKinds }
 
 // Lookup returns the spec of kind.

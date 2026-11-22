@@ -1,0 +1,26 @@
+{
+  "title": "scope.set",
+  "description": "The node's full scope set after a console scope change (spec 007 design decision 6).",
+  "type": "object",
+  "required": [
+    "scopes",
+    "ts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "view",
+          "pause_kill",
+          "work"
+        ]
+      }
+    },
+    "ts": {
+      "type": "string"
+    }
+  }
+}

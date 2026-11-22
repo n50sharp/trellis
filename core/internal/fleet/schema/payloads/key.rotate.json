@@ -1,0 +1,29 @@
+{
+  "title": "key.rotate",
+  "description": "Node key rotation, sealed by the old key and proven by the new one (spec 007 design decision 8).",
+  "type": "object",
+  "required": [
+    "old_pub",
+    "new_pub",
+    "proof",
+    "ts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "old_pub": {
+      "type": "string",
+      "description": "Hex Ed25519 key that seals this message."
+    },
+    "new_pub": {
+      "type": "string",
+      "description": "Hex Ed25519 replacement key."
+    },
+    "proof": {
+      "type": "string",
+      "description": "Base64 Ed25519 signature by the new key over the JCS form of {node_id, old_pub, new_pub, ts}."
+    },
+    "ts": {
+      "type": "string"
+    }
+  }
+}

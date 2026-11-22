@@ -1,0 +1,22 @@
+{
+  "title": "cred.renew",
+  "description": "Minion asks for a fresh channel credential at half life (spec 007 design decision 7).",
+  "type": "object",
+  "required": [
+    "nonce",
+    "ts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "nonce": {
+      "type": "string"
+    },
+    "ts": {
+      "type": "string"
+    },
+    "expires": {
+      "type": "string",
+      "description": "Expiry of the credential being renewed."
+    }
+  }
+}

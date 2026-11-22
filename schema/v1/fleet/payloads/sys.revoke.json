@@ -1,0 +1,22 @@
+{
+  "title": "sys.revoke",
+  "description": "Realm-signed revoke of one node (spec 007 design decision 9).",
+  "type": "object",
+  "required": [
+    "node_id",
+    "reason",
+    "ts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "ts": {
+      "type": "string"
+    }
+  }
+}

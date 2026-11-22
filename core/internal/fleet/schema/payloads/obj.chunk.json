@@ -1,0 +1,25 @@
+{
+  "title": "obj.chunk",
+  "description": "One chunk of an object transfer (spec 007 design decision 10); used by obj.chunk and obj.up.chunk.",
+  "type": "object",
+  "required": [
+    "ref",
+    "index",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ref": {
+      "type": "string",
+      "description": "Blob ref sha256:<hex> of the whole object."
+    },
+    "index": {
+      "type": "integer",
+      "description": "0-based chunk index."
+    },
+    "data": {
+      "type": "string",
+      "description": "Base64 of at most chunk_size (128 KiB) raw bytes."
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "obj.ready",
+  "description": "Local delivery to fleet.subscribe once an object is committed to the blob store.",
+  "type": "object",
+  "required": [
+    "ref",
+    "from",
+    "size"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ref": {
+      "type": "string"
+    },
+    "from": {
+      "type": "string",
+      "description": "Sender node id."
+    },
+    "size": {
+      "type": "integer"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "title": "node.kill",
+  "description": "Kill one agent, or every agent when agent_id is absent.",
+  "type": "object",
+  "required": [
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "agent_id": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    }
+  }
+}
