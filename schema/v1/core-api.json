@@ -340,13 +340,16 @@
       "result_type": "fleetd.Status",
       "params": {},
       "result": {
+        "degraded": "[]audit.Health",
         "epoch": "int64",
         "health": "[]heartbeat.NodeState",
+        "lease_expires": "time.Time",
         "link": "string",
         "node_id": "string",
         "node_key": "string",
         "node_pub": "string",
         "nodes": "[]registry.Node",
+        "orphan": "bool",
         "outbox_depth": "int",
         "overlord": "string",
         "overlord_peers": "[]fleetd.RealmStatus",
@@ -1051,6 +1054,11 @@
       "overrides": "int",
       "source": "string"
     },
+    "audit.Health": {
+      "detail": "string",
+      "since": "string",
+      "what": "string"
+    },
     "broker.EscalateParams": {
       "args": "encoding/json/jsontext.Value",
       "cwd": "string",
@@ -1177,13 +1185,16 @@
       "outbox_seq": "int64"
     },
     "fleetd.Status": {
+      "degraded": "[]audit.Health",
       "epoch": "int64",
       "health": "[]heartbeat.NodeState",
+      "lease_expires": "time.Time",
       "link": "string",
       "node_id": "string",
       "node_key": "string",
       "node_pub": "string",
       "nodes": "[]registry.Node",
+      "orphan": "bool",
       "outbox_depth": "int",
       "overlord": "string",
       "overlord_peers": "[]fleetd.RealmStatus",
@@ -1237,12 +1248,15 @@
     },
     "registry.Node": {
       "added_at": "time.Time",
+      "duplicate_of": "string",
       "host": "string",
       "last_seen": "time.Time",
       "node_id": "string",
       "node_pub": "string",
       "os": "string",
+      "scopes": "[]string",
       "state": "string",
+      "state_reason": "string",
       "tailnet_node_key": "string"
     }
   }

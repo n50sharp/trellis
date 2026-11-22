@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -69,14 +70,14 @@ func TestAddGetListReopen(t *testing.T) {
 	}
 
 	got, err := r.Get(ctx, "nodekey:aaaa")
-	if err != nil || got != a {
+	if err != nil || !reflect.DeepEqual(got, a) {
 		t.Fatalf("Get = %+v, %v; want %+v", got, err, a)
 	}
 	if _, err := r.Get(ctx, "nodekey:none"); code(err) != errs.ENotFound {
 		t.Fatalf("Get missing: %v", err)
 	}
 	byID, err := r.GetByID(ctx, b.NodeID)
-	if err != nil || byID != b {
+	if err != nil || !reflect.DeepEqual(byID, b) {
 		t.Fatalf("GetByID = %+v, %v", byID, err)
 	}
 
