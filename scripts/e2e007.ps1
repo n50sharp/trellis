@@ -1,0 +1,53 @@
+# Invoked as SYSTEM on Windows test host (`ryzen`) by scripts/e2e007-win.sh.
+param(
+    [Parameter(Mandatory = $true)][string]$StageDir,
+    [Parameter(Mandatory = $true)][string]$CoordURL,
+    [string]$Pattern = '^TestS(0[2-9]|1[0-4])_'
+)
+
+$ErrorActionPreference = 'Stop'
+$logPath = Join-Path $StageDir 'e2e007-windows.txt'
+$exitPath = Join-Path $StageDir 'exit.code'
+$donePath = Join-Path $StageDir 'done.flag'
+$code = 1
+
+try {
+    foreach ($nodeDir in @('D:\Program Files\nodejs', 'C:\Program Files\nodejs')) {
+        if ((Test-Path $nodeDir) -and ($env:PATH -notlike "*$nodeDir*")) {
+            $env:PATH = "$nodeDir;$env:PATH"
+        }
+    }
+
+    $env:TRELLIS_E2E_ROLE = 'minion'
+    $env:TRELLIS_E2E_AUTHKEY_FILE = Join-Path $StageDir 'authkey'
+    $env:TRELLIS_E2E_COORD_URL = $CoordURL
+    $env:TRELLIS_E2E_COORD_TOKEN_FILE = Join-Path $StageDir 'coord-token'
+    $env:TRELLIS_E2E_BIN_DIR = Join-Path $StageDir 'bin\windows-amd64'
+    $env:TRELLIS_E2E_TRELLISD = Join-Path $StageDir 'bin\windows-amd64\trellisd.exe'
+    $env:TRELLIS_E2E_BOOT = Join-Path $StageDir 'bin\windows-amd64\trellis-boot.exe'
+    $env:TRELLIS_E2E_POLICY_DIR = Join-Path $StageDir 'policy'
+    $env:TRELLIS_E2E_AUX_DIR = Join-Path $StageDir 'aux'
+    $env:TRELLIS_E2E_REPO_ROOT = $StageDir
+
+    $releaseDir = Join-Path $StageDir 'release'
+    if (Test-Path $releaseDir) {
+        $env:TRELLIS_E2E_RELEASE_DIR = $releaseDir
+    }
+    $pubKeyFile = Join-Path $StageDir 'release-pubkey.txt'
+    if (Test-Path $pubKeyFile) {
+        $env:TRELLIS_RELEASE_PUBKEY_FILE = $pubKeyFile
+    }
+
+    $exe = Join-Path $StageDir 'e2e007.test.exe'
+    & $exe '-test.v' '-test.count=1' '-test.timeout=30m' "-test.run=$Pattern" *> $logPath
+    $code = $LASTEXITCODE
+}
+catch {
+    $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
+    $code = 1
+}
+finally {
+    Set-Content -Path $exitPath -Value ([string]$code) -NoNewline -Encoding ascii
+    Set-Content -Path $donePath -Value 'done' -NoNewline -Encoding ascii
+}
+exit $code
