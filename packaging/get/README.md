@@ -1,0 +1,71 @@
+# packaging/get: the install line (T080)
+
+Spec 007 design decisions 4, 5 and 15; scenarios 1 and 2; story E24-S01; docs/spec/03-architecture.md 6.1.
+
+The overlord serves this directory's `install.sh` and `install.ps1`, plus the release files (`SHA256SUMS`, the
+`.deb`, `windows-amd64/*.exe`, `policy/*`), at `<get_url>` = `http://<overlord>:4443/get` (tsnet, plain HTTP inside
+WireGuard). `trellisd node invite --os linux|windows` prints one of the lines below with the placeholders filled.
+These formats are binding: the invite command prints exactly them.
+
+## Trust chain
+
+1. The pasted line pins `<sha256>`, the SHA-256 of `install.sh` or `install.ps1`, and refuses to run a script with
+   another hash.
+2. The join argument pins `sums_sha256`, the SHA-256 of `SHA256SUMS`. The script checks it before it reads
+   `SHA256SUMS`.
+3. Every downloaded file is checked against `SHA256SUMS` before anything is installed. On any mismatch nothing
+   outside a private temp dir has been written.
+
+## Join argument
+
+`t7.<base64url(JSON)>` (unpadded base64url of compact JSON) with the keys
+`v` (1), `get_url`, `overlord_host`, `overlord_node_key`, `realm_id`, `realm_pub` (hex Ed25519), `epoch`,
+`sums_sha256`, `invite`, `authkey`, `os` (`linux` or `windows`). An unknown prefix or `v` is refused (exit 2).
+The installer writes the `[fleet]` table of the core config, `<state>/fleetd/authkey`, `<state>/fleetd/invite` and
+`<state>/fleetd/pin.json` (0600 root, or the vault DACL on Windows), runs `trellisd realm pin`, starts the core and
+waits up to 60 s for the link. It never prints the auth key or the invite.
+
+## Linux (root, Debian or Ubuntu, amd64 or arm64)
+
+```sh
+curl -fsSL <get_url>/install.sh -o /tmp/trellis-install.sh && echo "<sha256>  /tmp/trellis-install.sh" | sha256sum -c - && sudo sh /tmp/trellis-install.sh <join-arg>
+```
+
+`<sha256>` is the lowercase hex SHA-256 of `install.sh`; two spaces separate it from the path (sha256sum format).
+On a host without `sudo` (a fresh container as root) the same line works with `sudo ` removed.
+
+Uninstall: `sudo sh /tmp/trellis-install.sh --uninstall` removes the service and binaries and keeps
+`/var/lib/trellis/core`; add `--purge` to remove the state and `/etc/trellis` too.
+Offline: `sudo sh install.sh --from <dir> <join-arg>`, where `<dir>` holds `SHA256SUMS` and the `.deb`; same checks.
+
+## Windows (PowerShell as Administrator, Windows PowerShell 5.1 or pwsh)
+
+```powershell
+$f = "$env:TEMP\trellis-install.ps1"; Invoke-WebRequest -UseBasicParsing -Uri '<get_url>/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash -ne '<SHA256>') { Remove-Item -LiteralPath $f; throw 'trellis: install.ps1 checksum mismatch' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f '<join-arg>'
+```
+
+`<SHA256>` is the SHA-256 of `install.ps1` (the comparison ignores case). `-ExecutionPolicy Bypass` applies to that
+one `powershell` process only; the machine policy is unchanged.
+
+Uninstall: `powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\trellis-install.ps1 -Uninstall`
+(add `-Purge` to remove `%ProgramData%\Trellis`). Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\` and
+`policy\`. `-WhatIf` parses the argument and checks every checksum without changing anything.
+
+## Exit codes (both scripts)
+
+| Code | Meaning |
+|---|---|
+| 0 | joined (link up), uninstall done, or `-WhatIf` checks passed |
+| 2 | bad, missing or unknown-version join argument |
+| 3 | not root or Administrator, unsupported OS or architecture, missing tool |
+| 4 | download failed |
+| 5 | checksum mismatch (`SHA256SUMS` or an artifact); nothing installed |
+| 6 | install failed (package or files, config, key files, `trellisd realm pin`, unit or boot task) |
+| 7 | the link was not up within 60 s |
+| 8 | quarantined: running, waiting for `trellisd node approve <id>` on the overlord (printed with the reason) |
+
+## Test-only hooks of install.sh
+
+`TRELLIS_ROOT=<dir>` (path prefix; skips the root check), `TRELLIS_DPKG=<cmd>` (package command) and
+`--no-service` (no systemctl). They exist for `scripts/test_install.py`; never set them on a real install.
+`packaging/get/test-install.ps1` tests `install.ps1` with `-WhatIf` and needs no Administrator.

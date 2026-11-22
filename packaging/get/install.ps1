@@ -1,0 +1,294 @@
+<#
+Trellis minion installer for Windows (Windows PowerShell 5.1 and pwsh 7, run as Administrator). T080, spec 007:
+design decisions 4 (where the line comes from), 5 (join argument), 15 (packaging); scenario 2; story E24-S01;
+docs/spec/03-architecture.md 6.1 (Minion join).
+
+Usage:
+  install.ps1 <join-arg>                  install, configure, pin the realm, start, wait for the join
+  install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
+  install.ps1 -Uninstall [-Purge]         remove the boot task and binaries; -Purge removes the state too
+  -WhatIf                                 parse the argument and check every checksum; change nothing
+
+<join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os windows`, JSON keys:
+  v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
+Trust: the pasted line pins the SHA-256 of this script; the join argument pins the SHA-256 of SHA256SUMS, which
+pins windows-amd64/trellisd.exe, windows-amd64/trellis-boot.exe and policy/*. Nothing outside a private temp dir
+is written before every check passes. The auth key and the invite are never printed.
+
+Layout: binaries in C:\Program Files\Trellis\bin; state in %ProgramData%\Trellis\core with the vault DACL
+(protected, SYSTEM and Administrators only, inherited); config %ProgramData%\Trellis\config\core.toml; policy
+%ProgramData%\Trellis\policy. The scheduled task TrellisBoot runs trellis-boot as SYSTEM at startup and restarts
+on failure (until the SCM service of E24-S03).
+
+Exit codes (same as install.sh):
+  0  joined (link up), uninstall done, or -WhatIf checks passed
+  2  usage: bad, missing or unknown-version join argument
+  3  environment: not Administrator, not Windows, unsupported architecture
+  4  download failed
+  5  checksum mismatch (SHA256SUMS against sums_sha256, or a file against SHA256SUMS)
+  6  install failed (files, config, key files, `trellisd realm pin` or the boot task)
+  7  the core did not report the link up within 60 s
+  8  quarantined: installed and running, waiting for `trellisd node approve <id>` on the overlord
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [Parameter(Position = 0)][string]$JoinArg = '',
+    [string]$From = '',
+    [switch]$Uninstall,
+    [switch]$Purge
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+# Join-Path needs the drive to exist; Combine does not (pwsh on Linux runs the -WhatIf test).
+function Join-TrellisPath([string]$A, [string]$B) { [System.IO.Path]::Combine($A, $B) }
+
+$TaskName = 'TrellisBoot'
+$WaitS = 60
+$ProgramFilesDir = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
+$ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
+$TrellisPF = Join-TrellisPath $ProgramFilesDir 'Trellis'
+$Bin = Join-TrellisPath $TrellisPF 'bin'
+$DataDir = Join-TrellisPath $ProgramDataDir 'Trellis'
+$State = Join-TrellisPath $DataDir 'core'
+$Fleetd = Join-TrellisPath $State 'fleetd'
+$ConfigDir = Join-TrellisPath $DataDir 'config'
+$ConfigFile = Join-TrellisPath $ConfigDir 'core.toml'
+$PolicyDir = Join-TrellisPath $DataDir 'policy'
+$Utf8 = New-Object System.Text.UTF8Encoding $false
+
+# Fail <code> <message>: thrown as "E<code>: <message>" and turned into the exit code by the main block.
+function Fail([int]$Code, [string]$Message) { throw "E${Code}: $Message" }
+
+function ConvertFrom-TrellisJoinArg([string]$Arg) {
+    if ($Arg -notmatch '^t7\.') {
+        if ($Arg -match '^(t[0-9]+)\.') { Fail 2 "unknown join argument version '$($Matches[1])' (this installer reads t7)" }
+        Fail 2 'the join argument must start with t7.'
+    }
+    $b = $Arg.Substring(3).Replace('-', '+').Replace('_', '/')
+    if ($b -notmatch '^[A-Za-z0-9+/]+=*$') { Fail 2 'join argument is not base64url' }
+    switch ($b.Length % 4) { 1 { Fail 2 'join argument is not base64url' } 2 { $b += '==' } 3 { $b += '=' } }
+    try { $o = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) | ConvertFrom-Json }
+    catch { Fail 2 'join argument is not base64url JSON' }
+    if ($null -eq $o -or $o -isnot [System.Management.Automation.PSCustomObject]){ Fail 2 'join argument is not a JSON object' }
+    $j = @{}
+    foreach ($k in 'v', 'get_url', 'overlord_host', 'overlord_node_key', 'realm_id', 'realm_pub', 'epoch',
+        'sums_sha256', 'invite', 'authkey', 'os') {
+        $p = $o.PSObject.Properties[$k]
+        $j[$k] = if ($null -eq $p -or $null -eq $p.Value) { '' } else { [string]$p.Value }
+    }
+    if ($j.v -ne '1') { Fail 2 "unknown join argument version v=$($j.v) (this installer reads v 1)" }
+    $j.get_url = $j.get_url.TrimEnd('/')
+    $j.sums_sha256 = $j.sums_sha256.ToLowerInvariant()
+    $rules = [ordered]@{
+        get_url = '^https?://[A-Za-z0-9._:/-]+$'; overlord_host = '^[A-Za-z0-9._-]+$'
+        overlord_node_key = '^[A-Za-z0-9:._-]+$'; realm_id = '^[A-Za-z0-9._:-]+$'; realm_pub = '^[0-9a-fA-F]{64}$'
+        epoch = '^[1-9][0-9]*$'; sums_sha256 = '^[0-9a-f]{64}$'; authkey = '^[A-Za-z0-9_-]+$'
+    }
+    foreach ($k in $rules.Keys) { if ($j[$k] -cnotmatch $rules[$k]) { Fail 2 "join argument: bad $k" } }
+    if ($j.invite -ne '' -and $j.invite -cnotmatch '^[A-Za-z0-9_=-]+$') { Fail 2 'join argument: bad invite' }
+    if ($j.os -ne 'windows') { Fail 2 "join argument is for os '$($j.os)'; use install.sh on Linux" }
+    return $j
+}
+
+function Get-TrellisSha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+
+# Read-TrellisSums: SHA256SUMS (sha256sum format) as name -> hash, after checking its own hash.
+function Read-TrellisSums([string]$Path, [string]$Want) {
+    $got = Get-TrellisSha256 $Path
+    if ($got -ne $Want.ToLowerInvariant()) { Fail 5 "SHA256SUMS does not match the join argument (got $got); nothing installed" }
+    $sums = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        if ($line.Trim() -eq '') { continue }
+        if ($line -notmatch '^([0-9a-fA-F]{64}) [ *]?(\S+)$') { Fail 5 "SHA256SUMS has a bad line" }
+        $name = $Matches[2]
+        if ($name -match '(^/|\\|(^|/)\.\.(/|$))') { Fail 5 "SHA256SUMS names an unsafe path $name" }
+        $sums[$name] = $Matches[1].ToLowerInvariant()
+    }
+    return $sums
+}
+
+# Test-TrellisFile: a fetched file must hash to its SHA256SUMS entry.
+function Test-TrellisFile([hashtable]$Sums, [string]$Name, [string]$Path) {
+    if (-not $Sums.ContainsKey($Name)) { Fail 5 "SHA256SUMS does not list $Name" }
+    $got = Get-TrellisSha256 $Path
+    if ($got -ne $Sums[$Name]) { Fail 5 "$Name does not match SHA256SUMS (got $got); nothing installed" }
+}
+
+function Get-TrellisFile([hashtable]$J, [string]$Name, [string]$Dest) {
+    [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $Dest))
+    if ($From -ne '') {
+        $src = Join-TrellisPath $From ($Name -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+        try { [System.IO.File]::Copy($src, $Dest, $true) } catch { Fail 4 "cannot read $Name from $From" }
+    } else {
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$($J.get_url)/$Name" -OutFile $Dest }
+        catch { Fail 4 "cannot download $($J.get_url)/$Name" }
+    }
+}
+
+# Set-VaultAcl: the vault DACL (internal/vault/vault_windows.go): protected, SYSTEM and Administrators, inherited.
+function Set-VaultAcl([string]$Path) {
+    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /setowner '*S-1-5-18' /T /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail 6 "cannot set the vault DACL on $Path" }
+}
+
+function Write-TrellisFile([string]$Path, [string]$Text) {
+    $tmp = "$Path.new"
+    [System.IO.File]::WriteAllText($tmp, $Text, $Utf8)
+    Move-Item -LiteralPath $tmp -Destination $Path -Force -WhatIf:$false
+}
+
+# Get-FleetConfig: the [fleet] table replaced, other tables of an existing core.toml kept.
+function Get-FleetConfig([string]$Existing, [string]$AuthKeyFile) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $skip = $false
+    foreach ($line in ($Existing -split "`r?`n")) {
+        if ($line -match '^\s*\[') { $skip = $line -match '^\s*\[fleet\]\s*(#.*)?$' }
+        if (-not $skip) { $out.Add($line) }
+    }
+    while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
+    if ($out.Count -gt 0) { $out.Add('') }
+    $out.Add('[fleet]'); $out.Add('enabled = true')
+    $out.Add('authkey_file = "' + $AuthKeyFile.Replace('\', '\\') + '"')
+    return ($out -join "`n") + "`n"
+}
+
+function Test-Admin {
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { return $false }
+    $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-Trellisd { & (Join-TrellisPath $Bin 'trellisd.exe') @args }
+
+function Install-Trellis {
+    if ($JoinArg -eq '') { Fail 2 'usage: install.ps1 [-From <dir>] <join-arg> | -Uninstall [-Purge]' }
+    $j = ConvertFrom-TrellisJoinArg $JoinArg
+    if ($From -ne '' -and -not (Test-Path -LiteralPath $From -PathType Container)) { Fail 2 "-From $From is not a directory" }
+    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if (-not $WhatIfPreference) {
+        if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { Fail 3 'install.ps1 is for Windows; use install.sh on Linux' }
+        if ($arch -ne 'AMD64') { Fail 3 "unsupported architecture $arch (amd64 only)" }
+        if (-not (Test-Admin)) { Fail 3 'run as Administrator' }
+    }
+    $work = Join-TrellisPath ([System.IO.Path]::GetTempPath()) ('trellis-install-' + [guid]::NewGuid().ToString('N'))
+    [void][System.IO.Directory]::CreateDirectory($work)
+    try {
+        # 1. SHA256SUMS against the join argument, then every file against SHA256SUMS, all before installing.
+        Get-TrellisFile $j 'SHA256SUMS' (Join-TrellisPath $work 'SHA256SUMS')
+        $sums = Read-TrellisSums (Join-TrellisPath $work 'SHA256SUMS') $j.sums_sha256
+        $names = @('windows-amd64/trellisd.exe', 'windows-amd64/trellis-boot.exe') +
+            @($sums.Keys | Where-Object { $_ -like 'policy/*' -and $_ -notlike '*.sig.json' } | Sort-Object)
+        foreach ($n in $names) {
+            $dest = Join-TrellisPath $work ($n -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+            Get-TrellisFile $j $n $dest
+            Test-TrellisFile $sums $n $dest
+        }
+        Write-Host "trellis install: checksums ok: SHA256SUMS and $($names.Count) files"
+        if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, 'install Trellis, write config and key files, pin the realm, register and start TrellisBoot')) { return 0 }
+
+        # 2. Binaries and policy.
+        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $TaskName }
+        Get-Process trellis-boot, trellisd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        foreach ($d in $Bin, $State, $Fleetd, $ConfigDir, $PolicyDir) { [void][System.IO.Directory]::CreateDirectory($d) }
+        Set-VaultAcl $State
+        Set-VaultAcl $ConfigDir
+        foreach ($n in $names) {
+            $src = Join-TrellisPath $work ($n -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+            if ($n -like 'policy/*') { $dst = Join-TrellisPath $PolicyDir ($n.Substring(7) -replace '/', '\') } else { $dst = Join-TrellisPath $Bin (Split-Path -Leaf $src) }
+            [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+            [System.IO.File]::Copy($src, $dst, $true)
+        }
+
+        # 3. Config, auth key, invite, pin (vault DACL), then `trellisd realm pin`.
+        $existing = if (Test-Path -LiteralPath $ConfigFile) { [System.IO.File]::ReadAllText($ConfigFile) } else { '' }
+        if ($existing -ne '') { [System.IO.File]::Copy($ConfigFile, "$ConfigFile.bak-$(Get-Date -Format yyyyMMdd-HHmmss)", $true) }
+        Write-TrellisFile $ConfigFile (Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey'))
+        Write-TrellisFile (Join-TrellisPath $Fleetd 'authkey') ($j.authkey + "`n")
+        if ($j.invite -ne '') { Write-TrellisFile (Join-TrellisPath $Fleetd 'invite') ($j.invite + "`n") }
+        $pin = '{"realm_id":"' + $j.realm_id + '","realm_pub":"' + $j.realm_pub + '","epoch":' + $j.epoch +
+            ',"overlord_node_key":"' + $j.overlord_node_key + '","overlord_host":"' + $j.overlord_host + '"}' + "`n"
+        $pinFile = Join-TrellisPath $Fleetd 'pin.json'
+        Write-TrellisFile $pinFile $pin
+        Set-VaultAcl $State
+        Invoke-Trellisd realm pin $pinFile --state-dir $State | Out-Host
+        if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd realm pin failed (pinned to another realm? run -Uninstall -Purge first)' }
+
+        # 4. Boot task as SYSTEM at startup, restart on failure, no time limit; start it.
+        $boot = Join-TrellisPath $Bin 'trellis-boot.exe'
+        $argline = "run --bin-dir `"$Bin`" --state-dir `"$State`" -- --ledger `"$(Join-TrellisPath $State 'ledger.db')`" --policy `"$PolicyDir`""
+        $action = New-ScheduledTaskAction -Execute $boot -Argument $argline
+        $trigger = New-ScheduledTaskTrigger -AtStartup
+        $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+            -MultipleInstances IgnoreNew
+        try {
+            Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+            Start-ScheduledTask -TaskName $TaskName
+        } catch { Fail 6 "cannot register or start the $TaskName task: $($_.Exception.Message)" }
+
+        # 5. Wait for the join.
+        Write-Host "trellis install: installed; waiting up to ${WaitS}s for the link to $($j.overlord_host)"
+        $st = $null
+        for ($i = 0; $i -lt $WaitS; $i++) {
+            $st = $null
+            try { $st = (Invoke-Trellisd realm status --state-dir $State 2>$null | Out-String) | ConvertFrom-Json } catch { }
+            if ($null -ne $st -and $st.state -eq 'connected') {
+                $node = if ($st.node_id) { $st.node_id } else { (Invoke-Trellisd node pubkey --state-dir $State 2>$null | Out-String).Trim() }
+                Write-Host "trellis install: joined realm $($j.realm_id): link up, node $node"
+                return 0
+            }
+            if ($null -ne $st -and $st.state -eq 'quarantined') {
+                $node = if ($st.node_id) { $st.node_id } else { '<node-id>' }
+                Write-Host "trellis install: quarantined: $($st.reason)"
+                Write-Host "trellis install: approve on the overlord console ($($j.overlord_host)): sudo trellisd node approve $node"
+                return 8
+            }
+            Start-Sleep -Seconds 1
+        }
+        $last = if ($null -ne $st) { $st.state } else { 'unknown' }
+        Fail 7 "the link is not up after ${WaitS}s (last state $last); see Get-ScheduledTaskInfo $TaskName"
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false
+    }
+}
+
+function Uninstall-Trellis {
+    if (-not $WhatIfPreference -and -not (Test-Admin)) { Fail 3 'run as Administrator' }
+    $what = if ($Purge) { 'remove the TrellisBoot task, binaries, config and state' } else { 'remove the TrellisBoot task and binaries; keep the state' }
+    if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, $what)) { return 0 }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    }
+    Get-Process trellis-boot, trellisd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $TrellisPF -Recurse -Force -ErrorAction SilentlyContinue
+    if ($Purge) {
+        Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host 'trellis install: removed the boot task, binaries, config and state'
+    } else {
+        Remove-Item -LiteralPath $ConfigFile, $PolicyDir -Recurse -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $ConfigDir -Filter 'core.toml.bak-*' -ErrorAction SilentlyContinue | Remove-Item -Force
+        Write-Host "trellis install: removed the boot task and binaries; state kept in $State (-Purge removes it)"
+    }
+    return 0
+}
+
+# Dot-sourced (the test) only defines the functions.
+if ($MyInvocation.InvocationName -ne '.') {
+    try {
+        if ($Purge -and -not $Uninstall) { Fail 2 '-Purge goes with -Uninstall' }
+        if ($Uninstall) { $code = @(Uninstall-Trellis)[-1] } else { $code = @(Install-Trellis)[-1] }
+        exit ([int]$code)
+    } catch {
+        $m = $_.Exception.Message
+        if ($m -match '^E(\d+): (.*)$') {
+            [Console]::Error.WriteLine("trellis install: $($Matches[2])")
+            exit ([int]$Matches[1])
+        }
+        [Console]::Error.WriteLine("trellis install: $m")
+        exit 6
+    }
+}
