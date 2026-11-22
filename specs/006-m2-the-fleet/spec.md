@@ -45,7 +45,10 @@ dashboard pages. Sprint 6 registers a minion by an explicit admin command instea
    refuses to start unless `--force-realm` is typed at the console; a clone with a lower epoch demotes itself within
    60 s of the owner running `trellisd realm promote` on the other (spike N S6). Minions that see two signers with
    the same epoch go read-only and the overlord appends `realm_conflict {two_signers}` naming both nodes. (E11-S03,
-   E11-S04)
+   E11-S04) Clarified 2026-11-22: refusal is a start-time decision. A running overlord that later sees a
+   foreign-realm overlord keeps its state and records `realm_conflict {foreign_overlord}` once per realm; otherwise
+   any foreign overlord-tagged node would knock the real overlord out, and minions (which skip non-active overlords
+   since T072) would lose their link, breaking scenario 2. Found as a load flake of TestImpostorRejectedLinkStaysUp.
 7. **No lost command.** 100 commands acknowledged by the overlord, then the overlord process is killed hard
    (`kill -9`, and once a VM power cut on the LXD side); after restart the minion receives all 100, each exactly once
    by `msg_id` (spike N S8). Request-reply and broadcast both work. (E12-S05)
