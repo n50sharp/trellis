@@ -22,9 +22,12 @@ export const UNTRUSTED_TOOLS: ReadonlySet<string> = new Set([
 /** `turn.run` trigger for text delivered by another agent or node; that text is fenced, never trusted. */
 export const FLEET_TRIGGER = "fleet";
 
-/** Fences text from another agent or node (a fleet delivery) shown to the model. Idempotent. */
+/**
+ * Fences text from another agent or node (a fleet delivery) shown to the model. Always wraps: the sender controls
+ * the text, so a prefix that looks like a fence is data too (escapeFence neutralises any inner tag).
+ */
 export function fenceFleetText(text: string): string {
-  return isFenced(text) ? text : fenceUntrusted(FLEET_TRIGGER, text);
+  return fenceUntrusted(FLEET_TRIGGER, text);
 }
 
 function escapeAttr(s: string): string {
@@ -44,6 +47,7 @@ export function fenceUntrusted(source: string, text: string): string {
   );
 }
 
+/** True when the text starts with a fence tag. A display check for tests only: never trust it on outside text. */
 export function isFenced(text: string): boolean {
   return text.startsWith("<untrusted source=");
 }
@@ -98,5 +102,5 @@ export function fenceToolContent<T extends { type: string; text?: string }>(
 ): T[] {
   if (!UNTRUSTED_TOOLS.has(toolName)) return [...content];
   register?.table.register(register.id, toolName);
-  return content.map((b) => (b.type === "text" && typeof b.text === "string" && !isFenced(b.text) ? { ...b, text: fenceUntrusted(toolName, b.text) } : b));
+  return content.map((b) => (b.type === "text" && typeof b.text === "string" ? { ...b, text: fenceUntrusted(toolName, b.text) } : b));
 }

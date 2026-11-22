@@ -64,7 +64,7 @@ import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
 import { DenialBreaker, DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
-import { buildProvenance, fenceFleetText, fenceToolContent, FLEET_TRIGGER, isFenced, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
+import { buildProvenance, fenceFleetText, fenceToolContent, FLEET_TRIGGER, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
   resolveCatalogModel,
   toPiModel,
@@ -1046,9 +1046,8 @@ export class AgentRuntime {
             : [{ type: "text" as const, text: String(payload.content ?? "") }];
           const userMsg: Message = { role: "user", content, timestamp: ts };
           messages.push(userMsg);
-          // T078: a fenced user message is a fleet delivery; it stays untrusted after a rebuild
-          const first = content[0];
-          if (first && first.type === "text" && isFenced(first.text)) this.provenanceTable(sessionId).register(ev.event_id, FLEET_TRIGGER);
+          // T078: a fleet delivery (ledger marks trigger "fleet"; its text is stored fenced) stays untrusted after a rebuild
+          if (payload.trigger === FLEET_TRIGGER) this.provenanceTable(sessionId).register(ev.event_id, FLEET_TRIGGER);
           await this.compiler.ingest(ctxState, {
             event_id: ev.event_id,
             seq: ev.seq,
@@ -1251,6 +1250,7 @@ export class AgentRuntime {
           content: [{ type: "text", text: promptText }],
           model: turn.effectiveModel.id,
           ...(slash ? { skill: slash.skill } : {}),
+          ...(fromFleet ? { trigger: FLEET_TRIGGER } : {}),
         },
         turn.sessionId,
         turn.turnId,

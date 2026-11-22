@@ -76,7 +76,10 @@ describe("untrusted fencing (step 6)", () => {
     assert.equal(f.match(/<\/untrusted>/g)!.length, 1, "inner closing tag escaped");
     const wrapped = fenceToolContent("recall", [{ type: "text", text: "a" }]);
     assert.ok(wrapped[0]!.text!.startsWith('<untrusted source="recall">'));
-    assert.equal(fenceToolContent("recall", wrapped)[0]!.text, wrapped[0]!.text, "idempotent");
+    // T078 rework: a result that already looks fenced is outside data too; it is wrapped again with its tags escaped
+    const twice = fenceToolContent("recall", wrapped)[0]!.text!;
+    assert.ok(twice.startsWith('<untrusted source="recall">'));
+    assert.equal(twice.match(/<\/?untrusted/g)!.length, 2, "exactly one live fence");
     assert.deepEqual(fenceToolContent("read_file", [{ type: "text", text: "a" }]), [{ type: "text", text: "a" }]);
   });
 });
