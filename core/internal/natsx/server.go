@@ -288,6 +288,20 @@ func (s *Server) Disconnect(match func(Client) bool) int {
 	return n
 }
 
+// ExtendCred updates the recorded credential expiry for every live client of nodeID (after cred.renew).
+func (s *Server) ExtendCred(nodeID string, expires time.Time) {
+	if !s.auth.reqCred {
+		return
+	}
+	if cz, err := s.ns.Connz(&server.ConnzOptions{Username: true, Limit: 1 << 20}); err == nil {
+		for _, ci := range cz.Conns {
+			if ci.AuthorizedUser == nodeID {
+				s.splice.setExp(net.JoinHostPort(ci.IP, strconv.Itoa(ci.Port)), expires)
+			}
+		}
+	}
+}
+
 // spliceTable maps the loopback source address of a spliced connection to the original remote
 // and to the expiry of the credential it was admitted with.
 type spliceTable struct {

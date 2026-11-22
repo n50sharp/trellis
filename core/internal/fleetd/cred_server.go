@@ -39,6 +39,7 @@ func (r *Runtime) onCredRenew(env envelope.Envelope, m fleet.Msg) error {
 		if c, err := r.issueCred(n); err != nil {
 			reply["reason"] = errs.EInternal
 		} else {
+			r.ovd.srv.ExtendCred(n.NodeID, c.Expires)
 			reply = map[string]any{"ok": true, "credential": c}
 		}
 	}

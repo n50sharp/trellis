@@ -326,6 +326,64 @@ func TestS7CredentialRequiredAtNATS(t *testing.T) {
 	waitFor(t, "sweep closes the expired credential", nc.IsClosed)
 }
 
+// Scenario 5: cred.renew refreshes the live RequireCred expiry so the 15 s sweep keeps the link open.
+func TestS7RenewExtendsLiveNATSExpiry(t *testing.T) {
+	fastSweep(t)
+	ctx := context.Background()
+	fn := tailnet.NewFakeNet()
+	ov := s7Overlord(t, fn, func(c *Config) { c.RequireCred = true; c.CredTTLS = 3; c.ProbeEvery = time.Minute })
+	inv, err := ov.rt.reg.MintInvite(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1, k1 := pendingNode(fn, "trellis-m-one"), newKey(t)
+	code, r1 := doJoin(t, m1, ov, k1, "", inv)
+	if code != http.StatusOK {
+		t.Fatalf("join: %d %+v", code, r1)
+	}
+	c1, id := toCred(t, r1.Credential), r1.NodeID
+	nc, err := natsConnect(t, m1, ov, id, cred.Token(c1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Until(c1.IssuedAt.Add(1500 * time.Millisecond)); d > 0 {
+		time.Sleep(d)
+	}
+	env, err := envelope.Seal(envelope.Envelope{
+		V: envelope.CurrentVersion, MsgID: envelope.NewULID(), Realm: ov.rt.ident.RealmID(),
+		Epoch: ov.rt.ident.Epoch(), Sender: id, TS: time.Now().UTC().Format(time.RFC3339Nano),
+		Kind: "cred.renew", Origin: envelope.OriginCore,
+		Payload: json.RawMessage(`{"nonce":"` + envelope.NewULID() + `","ts":"` + time.Now().UTC().Format(time.RFC3339) + `"}`),
+	}, k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(env)
+	rep, err := nc.Request("trellis.v1.m."+id+".req.cred.renew", raw, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := defaultPins(envelope.Pins{Realm: ov.rt.ident.RealmID(), Senders: map[string]ed25519.PublicKey{ov.rt.ident.SenderID(): ov.rt.ident.PublicKey()}})
+	renv, err := envelope.Open(rep.Data, pins, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		OK         bool            `json:"ok"`
+		Credential cred.Credential `json:"credential"`
+	}
+	if err := json.Unmarshal(renv.Payload, &p); err != nil || !p.OK || !p.Credential.Expires.After(c1.Expires) {
+		t.Fatalf("cred.renew reply %s: %v (c1.Expires=%v)", renv.Payload, err, c1.Expires)
+	}
+	for time.Now().Before(c1.Expires.Add(500 * time.Millisecond)) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if nc.IsClosed() || nc.Flush() != nil {
+		t.Fatal("sweep closed live client after cred.renew extended its expiry")
+	}
+	waitFor(t, "sweep closes renewed client after new expiry", nc.IsClosed)
+}
+
 // Scenario 5 and 6: cred.renew over the channel; key.rotate with a 10-minute grace for the old key.
 func TestS7RenewAndRotateWithGrace(t *testing.T) {
 	ctx := context.Background()

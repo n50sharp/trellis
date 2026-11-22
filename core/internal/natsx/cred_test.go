@@ -70,15 +70,29 @@ func TestCredAdmissionAndDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	aExt, err := connect("nk-a", "n_a", issue(key, "n_a", "nk-a", now, 2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ExtendCred("n_a", now.Add(time.Hour))
 	internal, err := s.Connect()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer internal.Close()
-	if n := s.Disconnect(func(c Client) bool { return c.NodeID == "n_a" }); n != 1 {
-		t.Fatalf("disconnected %d clients of n_a", n)
+	if n := s.Disconnect(func(c Client) bool { return c.NodeID == "n_a" && c.Expires.Before(now.Add(30*time.Minute)) }); n != 0 {
+		t.Fatalf("disconnected %d extended clients of n_a", n)
+	}
+	if n := s.Disconnect(func(c Client) bool { return c.NodeID == "n_a" }); n != 2 {
+		t.Fatalf("disconnected %d clients of n_a, want 2", n)
 	}
 	waitClosed(t, a)
+	waitClosed(t, aExt)
+	aExt2, err := connect("nk-a", "n_a", issue(key, "n_a", "nk-a", now, 2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ExtendCred("n_a", now.Add(time.Hour))
 	expired := func(c Client) bool { return !c.Expires.IsZero() && time.Now().After(c.Expires) }
 	deadline := time.Now().Add(10 * time.Second)
 	for s.Disconnect(expired) == 0 {
@@ -88,6 +102,9 @@ func TestCredAdmissionAndDisconnect(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	waitClosed(t, b)
+	if aExt2.IsClosed() {
+		t.Fatal("extended client was closed by expiry sweep")
+	}
 	if !internal.IsConnected() {
 		t.Fatal("internal overlord client was disconnected")
 	}
