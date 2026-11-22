@@ -1,0 +1,22 @@
+{
+  "name": "join_no_invite_ask",
+  "description": "A pending-tagged node with no invite matches no rule: ask, which the join service maps to quarantine.",
+  "request": {
+    "principal": "node:ngom-ryzen5800x",
+    "action": "node.join",
+    "resource": {
+      "attrs": {
+        "tag": "tag:trellis-pending",
+        "invite": "none",
+        "duplicate_host": "false"
+      }
+    },
+    "context": {
+      "risk": 2
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

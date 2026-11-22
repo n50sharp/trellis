@@ -1,0 +1,24 @@
+{
+  "title": "key.rotate.reply",
+  "type": "object",
+  "required": [
+    "ok",
+    "ts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ok": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "grace_until": {
+      "type": "string",
+      "description": "Old key stays valid until this time (10 minutes)."
+    },
+    "ts": {
+      "type": "string"
+    }
+  }
+}

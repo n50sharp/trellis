@@ -162,3 +162,30 @@ forbid (
 when {
 	context.risk < 1 || context.risk >= 5
 };
+
+// Fleet join (specs/007-m2-join-and-trust design decision 2): permit = approve, forbid = deny,
+// no matching rule (ask) = quarantine. A pending or minion tag with a valid invite is approved.
+@id("permit-node-join-invited")
+permit (
+	principal is Node,
+	action == Action::"node.join",
+	resource is Resource
+)
+when {
+	resource has tag &&
+	resource has invite &&
+	(resource.tag == "tag:trellis-pending" || resource.tag == "tag:trellis-minion") &&
+	resource.invite == "valid"
+};
+
+// A join with an already-used invite is denied, whatever its tag.
+@id("forbid-node-join-used-invite")
+forbid (
+	principal,
+	action == Action::"node.join",
+	resource is Resource
+)
+when {
+	resource has invite &&
+	resource.invite == "used"
+};

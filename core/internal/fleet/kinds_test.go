@@ -54,12 +54,25 @@ func normalizeEOL(b []byte) []byte { return bytes.ReplaceAll(b, []byte("\r\n"), 
 
 func TestKindTable(t *testing.T) {
 	k := DefaultKinds()
-	want := map[string]struct{ dir, origin, subject string }{
-		"hello":           {DirM2O, OriginC, "trellis.v1.m.<id>.evt.hello"},
-		"heartbeat":       {DirM2O, OriginC, "trellis.v1.m.<id>.evt.heartbeat"},
-		"heartbeat.reply": {DirO2M, OriginC, "_INBOX.<id>"},
-		"realm.announce":  {DirSYS, OriginC, "trellis.v1.sys.realm"},
-		"node.ping":       {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.ping"},
+	want := map[string]struct{ dir, origin, subject, scope, payload string }{
+		"hello":            {DirM2O, OriginC, "trellis.v1.m.<id>.evt.hello", "none", "payloads/hello.json"},
+		"heartbeat":        {DirM2O, OriginC, "trellis.v1.m.<id>.evt.heartbeat", "none", "payloads/heartbeat.json"},
+		"heartbeat.reply":  {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/heartbeat.reply.json"},
+		"realm.announce":   {DirSYS, OriginC, "trellis.v1.sys.realm", "none", "payloads/realm.announce.json"},
+		"node.ping":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.ping", "view", "payloads/node.ping.json"},
+		"scope.set":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.scope.set", "none", "payloads/scope.set.json"},
+		"cred.renew":       {DirM2O, OriginC, "trellis.v1.m.<id>.req.cred.renew", "none", "payloads/cred.renew.json"},
+		"cred.renew.reply": {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/cred.renew.reply.json"},
+		"key.rotate":       {DirM2O, OriginC, "trellis.v1.m.<id>.req.key.rotate", "none", "payloads/key.rotate.json"},
+		"key.rotate.reply": {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/key.rotate.reply.json"},
+		"sys.revoke":       {DirO2ALL, OriginC, "trellis.v1.all.sys.revoke", "none", "payloads/sys.revoke.json"},
+		"node.pause":       {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.pause", "pause_kill", "payloads/node.pause.json"},
+		"node.kill":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.kill", "pause_kill", "payloads/node.kill.json"},
+		"obj.chunk":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.chunk", "work", "payloads/obj.chunk.json"},
+		"obj.done":         {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.done", "work", "payloads/obj.done.json"},
+		"obj.up.chunk":     {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.chunk", "work", "payloads/obj.chunk.json"},
+		"obj.up.done":      {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.done", "work", "payloads/obj.done.json"},
+		"obj.ready":        {DirLocal, OriginC, "local.obj.ready", "none", "payloads/obj.ready.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))
@@ -69,7 +82,8 @@ func TestKindTable(t *testing.T) {
 		if !ok {
 			t.Fatalf("kind %q missing", name)
 		}
-		if spec.Direction != w.dir || spec.Origin != w.origin || spec.Subject != w.subject {
+		if spec.Direction != w.dir || spec.Origin != w.origin || spec.Subject != w.subject ||
+			spec.Scope != w.scope || spec.Payload != w.payload {
 			t.Errorf("%s = %+v, want %+v", name, spec, w)
 		}
 		if spec.schema == nil {
@@ -77,7 +91,7 @@ func TestKindTable(t *testing.T) {
 		}
 	}
 	if _, ok := k.Lookup("task.assign"); ok {
-		t.Error("task.assign must not be in the sprint-6 table")
+		t.Error("task.assign must not be in the sprint-7 table")
 	}
 	s, err := k.SubjectFor("heartbeat", "m1")
 	if err != nil || s != "trellis.v1.m.m1.evt.heartbeat" {
@@ -99,10 +113,12 @@ func TestKindTable(t *testing.T) {
 
 func TestLoadKindsRejectsBadTable(t *testing.T) {
 	cases := map[string]string{
-		"bad direction": `{"kinds":[{"kind":"a","subject":"s","direction":"UP","origin":"C","payload":"p.json"}]}`,
-		"bad origin":    `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"Z","payload":"p.json"}]}`,
-		"duplicate":     `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"C","payload":"p.json"},{"kind":"a","subject":"s","direction":"M2O","origin":"C","payload":"p.json"}]}`,
-		"no schema":     `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"C","payload":"missing.json"}]}`,
+		"bad direction": `{"kinds":[{"kind":"a","subject":"s","direction":"UP","origin":"C","scope":"none","payload":"p.json"}]}`,
+		"bad origin":    `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"Z","scope":"none","payload":"p.json"}]}`,
+		"duplicate":     `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"C","scope":"none","payload":"p.json"},{"kind":"a","subject":"s","direction":"M2O","origin":"C","scope":"none","payload":"p.json"}]}`,
+		"bad scope":     `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"C","scope":"admin","payload":"p.json"}]}`,
+		"no scope":      `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"C","payload":"p.json"}]}`,
+		"no schema":     `{"kinds":[{"kind":"a","subject":"s","direction":"M2O","origin":"C","scope":"none","payload":"missing.json"}]}`,
 	}
 	read := func(name string) ([]byte, error) {
 		if name == "p.json" {

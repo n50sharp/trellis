@@ -1,0 +1,83 @@
+{
+  "title": "cred.renew.reply",
+  "description": "Fresh credential on ok, reason otherwise.",
+  "type": "object",
+  "required": [
+    "ok",
+    "ts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ok": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "credential": {
+      "title": "credential",
+      "description": "Realm-signed channel credential (spec 007 design decision 7), presented as the NATS connect token.",
+      "type": "object",
+      "required": [
+        "v",
+        "node_id",
+        "tailnet_key",
+        "node_pub",
+        "scopes",
+        "realm",
+        "epoch",
+        "issued_at",
+        "expires",
+        "sig"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "type": "integer"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "tailnet_key": {
+          "type": "string"
+        },
+        "node_pub": {
+          "type": "string",
+          "description": "Hex Ed25519 node key."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "view",
+              "pause_kill",
+              "work"
+            ]
+          }
+        },
+        "realm": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "issued_at": {
+          "type": "string",
+          "description": "RFC 3339 UTC."
+        },
+        "expires": {
+          "type": "string",
+          "description": "RFC 3339 UTC; about 1 h after issued_at (cred_ttl_s)."
+        },
+        "sig": {
+          "type": "string",
+          "description": "Base64 Ed25519 realm-key signature over the RFC 8785 JCS form of all other fields."
+        }
+      }
+    },
+    "ts": {
+      "type": "string"
+    }
+  }
+}

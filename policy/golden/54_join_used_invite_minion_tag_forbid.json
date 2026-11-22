@@ -1,0 +1,24 @@
+{
+  "name": "join_used_invite_minion_tag_forbid",
+  "description": "A used invite is denied whatever the tag, also for a minion-tagged duplicate host.",
+  "request": {
+    "principal": "node:ngom-ryzen5800x",
+    "action": "node.join",
+    "resource": {
+      "attrs": {
+        "tag": "tag:trellis-minion",
+        "invite": "used",
+        "duplicate_host": "true"
+      }
+    },
+    "context": {
+      "risk": 2
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-node-join-used-invite"
+    ]
+  }
+}

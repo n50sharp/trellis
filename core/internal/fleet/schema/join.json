@@ -1,0 +1,259 @@
+{
+  "title": "join",
+  "description": "Join wire format, POST /v1/join on the overlord tsnet :4443 (specs/007-m2-join-and-trust design decision 2). Each entry of $defs uses the fleet payload schema subset (type, required, properties, additionalProperties false, enum, items).",
+  "$defs": {
+    "request": {
+      "title": "join.request",
+      "description": "POST /v1/join body.",
+      "type": "object",
+      "required": [
+        "v",
+        "node_pub",
+        "hostname",
+        "os",
+        "arch",
+        "versions",
+        "nonce",
+        "ts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "type": "integer",
+          "enum": [
+            1
+          ]
+        },
+        "node_pub": {
+          "type": "string",
+          "description": "Hex Ed25519 node key; must verify the signature header."
+        },
+        "hostname": {
+          "type": "string",
+          "description": "Informational only; the overlord takes host, node key and tags from WhoIs."
+        },
+        "os": {
+          "type": "string",
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "arch": {
+          "type": "string"
+        },
+        "versions": {
+          "type": "object",
+          "required": [
+            "core"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "core": {
+              "type": "string"
+            },
+            "aux": {
+              "type": "string"
+            }
+          }
+        },
+        "nonce": {
+          "type": "string",
+          "description": "Random, unseen for 10 minutes."
+        },
+        "ts": {
+          "type": "string",
+          "description": "RFC 3339 UTC; within 60 s of the overlord clock."
+        },
+        "invite": {
+          "type": "string",
+          "description": "Invite token from the join argument; absent when there is none."
+        }
+      }
+    },
+    "signature_header": {
+      "title": "signature_header",
+      "description": "HTTP header carrying the request signature.",
+      "type": "object",
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "Trellis-Signature"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "description": "Base64 Ed25519 node-key signature over the RFC 8785 JCS form of the request body."
+        }
+      }
+    },
+    "response": {
+      "title": "join.response",
+      "description": "Join decision. HTTP 200 on approve and quarantine (credential only on approve), 403 on deny.",
+      "type": "object",
+      "required": [
+        "outcome",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "quarantine",
+            "deny"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string",
+          "description": "Set on approve and quarantine."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "view",
+              "pause_kill",
+              "work"
+            ]
+          }
+        },
+        "credential": {
+          "title": "credential",
+          "description": "Realm-signed channel credential (spec 007 design decision 7), presented as the NATS connect token.",
+          "type": "object",
+          "required": [
+            "v",
+            "node_id",
+            "tailnet_key",
+            "node_pub",
+            "scopes",
+            "realm",
+            "epoch",
+            "issued_at",
+            "expires",
+            "sig"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "v": {
+              "type": "integer"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "tailnet_key": {
+              "type": "string"
+            },
+            "node_pub": {
+              "type": "string",
+              "description": "Hex Ed25519 node key."
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "view",
+                  "pause_kill",
+                  "work"
+                ]
+              }
+            },
+            "realm": {
+              "type": "string"
+            },
+            "epoch": {
+              "type": "integer"
+            },
+            "issued_at": {
+              "type": "string",
+              "description": "RFC 3339 UTC."
+            },
+            "expires": {
+              "type": "string",
+              "description": "RFC 3339 UTC; about 1 h after issued_at (cred_ttl_s)."
+            },
+            "sig": {
+              "type": "string",
+              "description": "Base64 Ed25519 realm-key signature over the RFC 8785 JCS form of all other fields."
+            }
+          }
+        }
+      }
+    },
+    "credential": {
+      "title": "credential",
+      "description": "Realm-signed channel credential (spec 007 design decision 7), presented as the NATS connect token.",
+      "type": "object",
+      "required": [
+        "v",
+        "node_id",
+        "tailnet_key",
+        "node_pub",
+        "scopes",
+        "realm",
+        "epoch",
+        "issued_at",
+        "expires",
+        "sig"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "type": "integer"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "tailnet_key": {
+          "type": "string"
+        },
+        "node_pub": {
+          "type": "string",
+          "description": "Hex Ed25519 node key."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "view",
+              "pause_kill",
+              "work"
+            ]
+          }
+        },
+        "realm": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "issued_at": {
+          "type": "string",
+          "description": "RFC 3339 UTC."
+        },
+        "expires": {
+          "type": "string",
+          "description": "RFC 3339 UTC; about 1 h after issued_at (cred_ttl_s)."
+        },
+        "sig": {
+          "type": "string",
+          "description": "Base64 Ed25519 realm-key signature over the RFC 8785 JCS form of all other fields."
+        }
+      }
+    }
+  }
+}

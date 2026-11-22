@@ -28,6 +28,7 @@ const (
 	KindJoin               = "join"
 	KindRevoke             = "revoke"
 	KindScopeChange        = "scope_change"
+	KindKeyRotated         = "key_rotated"
 	KindPolicyPublished    = "policy_published"
 	KindPolicyApplied      = "policy_applied"
 	KindChangeProposed     = "change_proposed"
@@ -103,6 +104,7 @@ const (
 	Join               = KindJoin
 	Revoke             = KindRevoke
 	ScopeChange        = KindScopeChange
+	KeyRotated         = KindKeyRotated
 	PolicyPublished    = KindPolicyPublished
 	PolicyApplied      = KindPolicyApplied
 	ChangeProposed     = KindChangeProposed
@@ -177,6 +179,7 @@ var orderedKinds = []string{
 	KindJoin,
 	KindRevoke,
 	KindScopeChange,
+	KindKeyRotated,
 	KindPolicyPublished,
 	KindPolicyApplied,
 	KindChangeProposed,
@@ -251,6 +254,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindJoin:               {"node_id", "outcome", "reason", "by"},
 	KindRevoke:             {"node_id", "outcome", "reason", "by"},
 	KindScopeChange:        {"node_id", "outcome", "reason", "by"},
+	KindKeyRotated:         {"node_id", "old_pub", "new_pub", "grace_until"},
 	KindPolicyPublished:    {"version", "hash", "by", "parent"},
 	KindPolicyApplied:      {"version", "hash", "by", "parent"},
 	KindChangeProposed:     {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},

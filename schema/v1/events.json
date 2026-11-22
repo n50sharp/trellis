@@ -130,6 +130,7 @@
         "join",
         "revoke",
         "scope_change",
+        "key_rotated",
         "policy_published",
         "policy_applied",
         "change_proposed",
@@ -245,6 +246,7 @@
     "join",
     "revoke",
     "scope_change",
+    "key_rotated",
     "policy_published",
     "policy_applied",
     "change_proposed",
@@ -992,6 +994,34 @@
           "type": "string"
         },
         "by": {
+          "type": "string"
+        }
+      }
+    },
+    "key_rotated": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K13",
+      "stories": [
+        "E12-S03"
+      ],
+      "required": [
+        "node_id",
+        "old_pub",
+        "new_pub",
+        "grace_until"
+      ],
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "old_pub": {
+          "type": "string"
+        },
+        "new_pub": {
+          "type": "string"
+        },
+        "grace_until": {
           "type": "string"
         }
       }
@@ -1910,7 +1940,8 @@
             "loop",
             "cap",
             "budget",
-            "denial_breaker"
+            "denial_breaker",
+            "unavailable"
           ]
         },
         "detail": {

@@ -115,6 +115,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindJoin,
 		KindRevoke,
 		KindScopeChange,
+		KindKeyRotated,
 		KindPolicyPublished,
 		KindPolicyApplied,
 		KindChangeProposed,

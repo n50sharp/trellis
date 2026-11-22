@@ -428,6 +428,8 @@ func mapPrincipalEntityType(kind string) cedar.EntityType {
 		return cedar.EntityType("Plugin")
 	case "human", "owner", "admin":
 		return cedar.EntityType("Human")
+	case "node": // fleet join principal node:<host> (spec 007 design decision 2)
+		return cedar.EntityType("Node")
 	default:
 		return cedar.EntityType("Unknown")
 	}

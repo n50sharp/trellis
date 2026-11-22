@@ -30,6 +30,7 @@ export type EventKind =
   | "join"
   | "revoke"
   | "scope_change"
+  | "key_rotated"
   | "policy_published"
   | "policy_applied"
   | "change_proposed"

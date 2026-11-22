@@ -1,0 +1,24 @@
+{
+  "name": "join_invited_permit",
+  "description": "A pending-tagged node with a valid invite is approved (join context risk 2).",
+  "request": {
+    "principal": "node:ngom-ryzen5800x",
+    "action": "node.join",
+    "resource": {
+      "attrs": {
+        "tag": "tag:trellis-pending",
+        "invite": "valid",
+        "duplicate_host": "false"
+      }
+    },
+    "context": {
+      "risk": 2
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-node-join-invited"
+    ]
+  }
+}

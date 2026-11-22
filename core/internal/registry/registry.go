@@ -55,6 +55,9 @@ type Node struct {
 	State          string    `json:"state"`
 	AddedAt        time.Time `json:"added_at"`
 	LastSeen       time.Time `json:"last_seen"`
+	Scopes         []string  `json:"scopes,omitempty"`       // spec 007: view|pause_kill|work granted to the node (T074)
+	StateReason    string    `json:"state_reason,omitempty"` // why the row is in its state, e.g. revoked by whom
+	DuplicateOf    string    `json:"duplicate_of,omitempty"` // node id of an older row with the same WhoIs host
 }
 
 // Registry is the node registry. Now may be replaced for tests.
