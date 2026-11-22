@@ -54,14 +54,27 @@ func activeAuxSlot(root string) string {
 	return filepath.Join(filepath.Clean(root), "aux", st.Current)
 }
 
+// resolveReleaseRoot resolves the aux release root from --release-root and --state-dir flags,
+// matching the flag precedence used by both setupProc and serveFleet.
+func resolveReleaseRoot(fs *flag.FlagSet, pf *procFlags, stateDir string) string {
+	releaseRoot := ""
+	if pf != nil {
+		releaseRoot = pf.releaseRoot
+	}
+	if fs != nil && !flagVisited(fs, "release-root") && flagVisited(fs, "state-dir") {
+		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
+	}
+	if strings.TrimSpace(releaseRoot) == "" {
+		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
+	}
+	return releaseRoot
+}
+
 // setupProc registers proc.launch, proc.signal, proc.list, bus.attach and bus.connect on
 // srv. It runs before any endpoint opens, so per-agent endpoints serve bus.connect too.
 func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Server, launcher *supervisor.Launcher,
 	w *ledger.Writer, stopStore *stop.Store, stateDir string, stderr io.Writer) error {
-	releaseRoot := pf.releaseRoot
-	if !flagVisited(fs, "release-root") && flagVisited(fs, "state-dir") {
-		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
-	}
+	releaseRoot := resolveReleaseRoot(fs, pf, stateDir)
 	mgr, err := accounts.NewManager(accounts.Config{
 		HomesDir:      pf.homesDir,
 		WorkspacesDir: pf.workspacesDir,

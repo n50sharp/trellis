@@ -233,10 +233,42 @@ type Server struct {
 	// Redact, if set, filters secret values out of log lines and flight recorder snapshots (E19-S04).
 	Redact func([]byte) []byte
 
-	mu       sync.Mutex
-	methods  map[string]MethodFunc // see Handle (hooks.go)
-	cache    *idempotencyLRU
-	inflight map[string]*inflightCall
+	mu             sync.Mutex
+	methods        map[string]MethodFunc // see Handle (hooks.go)
+	cache          *idempotencyLRU
+	inflight       map[string]*inflightCall
+	auxMu          sync.Mutex
+	auxActiveConns int
+	auxSeen        bool
+	auxRestarts    int
+}
+
+type auxConnKey struct{}
+
+// AuxStatus reports whether an aux heartbeat session is currently active on this server and
+// how many times aux has reconnected after a previous session ended.
+func (s *Server) AuxStatus() (running bool, restarts int) {
+	s.auxMu.Lock()
+	defer s.auxMu.Unlock()
+	return s.auxActiveConns > 0, s.auxRestarts
+}
+
+func (s *Server) auxConnOpened() {
+	s.auxMu.Lock()
+	if s.auxSeen && s.auxActiveConns == 0 {
+		s.auxRestarts++
+	}
+	s.auxSeen = true
+	s.auxActiveConns++
+	s.auxMu.Unlock()
+}
+
+func (s *Server) auxConnClosed() {
+	s.auxMu.Lock()
+	if s.auxActiveConns > 0 {
+		s.auxActiveConns--
+	}
+	s.auxMu.Unlock()
 }
 
 // inflightCall lets concurrent requests that share a request_id wait for the first
@@ -485,6 +517,14 @@ type rpcResponse struct {
 
 // ServeConn reads LF-delimited JSON-RPC 2.0 requests from conn and writes one LF-delimited response per request.
 func (s *Server) ServeConn(ctx context.Context, conn Conn) {
+	var auxConn bool
+	ctx = context.WithValue(ctx, auxConnKey{}, &auxConn)
+	defer func() {
+		if auxConn {
+			s.auxConnClosed()
+		}
+	}()
+
 	peer := conn.Peer()
 	resolver, pending := conn.(peerResolver)
 	br := bufio.NewReaderSize(conn, 64*1024)
@@ -852,7 +892,7 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "core.hello":
 		return s.handleHello(principal, params)
 	case "health.ping":
-		return s.handleHealthPing(params)
+		return s.handleHealthPing(ctx, principal, params)
 	case "ledger.append":
 		return s.handleLedgerAppend(ctx, principal, params)
 	case "ledger.read":
@@ -946,11 +986,24 @@ type PingResult struct {
 	OK bool `json:"ok"`
 }
 
-func (s *Server) handleHealthPing(rawParams json.RawMessage) (any, int, *errs.Error) {
+func (s *Server) handleHealthPing(ctx context.Context, principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	var params PingParams
 	if len(rawParams) > 0 {
 		if err := json.Unmarshal(rawParams, &params); err != nil {
 			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid health.ping params: %v", err))
+		}
+	}
+	if principal == "aux" {
+		if flag, ok := ctx.Value(auxConnKey{}).(*bool); ok {
+			if params.Status == "stopping" {
+				if *flag {
+					*flag = false
+					s.auxConnClosed()
+				}
+			} else if !*flag {
+				*flag = true
+				s.auxConnOpened()
+			}
 		}
 	}
 	return PingResult{OK: true}, 0, nil
