@@ -109,7 +109,8 @@ type RequestResult struct {
 	Reply envelope.Envelope `json:"reply"`
 }
 
-// checkSend enforces origin: the aux may send only origin X kinds; admin (console) any kind.
+// checkSend enforces origin (the aux may send only origin X kinds; admin any kind) and, on the
+// overlord, the target node's scopes for every principal (spec 007 design decision 6).
 func (r *Runtime) checkSend(principal string, p SendParams) (fleet.KindSpec, error) {
 	spec, ok := fleet.DefaultKinds().Lookup(p.Kind)
 	if !ok {
@@ -124,7 +125,7 @@ func (r *Runtime) checkSend(principal string, p SendParams) (fleet.KindSpec, err
 	if r.ov != nil && !r.ov.Active() {
 		return spec, errs.New(errs.EConflict, errNotActive.Error())
 	}
-	return spec, nil
+	return spec, r.checkScope(p.To, spec.Scope)
 }
 
 // Send is fleet.send.
