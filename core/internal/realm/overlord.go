@@ -37,18 +37,19 @@ type Overlord struct {
 	id *Identity
 	l  Appender
 
-	mu       sync.Mutex
-	state    State // "" until Start or a same-realm observation decides
-	started  bool
-	force    bool
-	foreign  []PeerStatus // foreign peers seen before Start
-	forced   map[string]bool
-	maxEpoch int64 // highest same-realm peer epoch seen
+	mu          sync.Mutex
+	state       State // "" until Start or a same-realm observation decides
+	started     bool
+	force       bool
+	foreign     []PeerStatus // foreign peers seen before Start
+	forced      map[string]bool
+	seenForeign map[string]bool
+	maxEpoch    int64 // highest same-realm peer epoch seen
 }
 
 // NewOverlord returns the state machine for identity id, appending events to l.
 func NewOverlord(id *Identity, l Appender) *Overlord {
-	return &Overlord{id: id, l: l, forced: map[string]bool{}}
+	return &Overlord{id: id, l: l, forced: map[string]bool{}, seenForeign: map[string]bool{}}
 }
 
 // State returns the current state ("" before Start when no peer decided it yet).
@@ -125,6 +126,16 @@ func (o *Overlord) foreignLocked(ctx context.Context, p PeerStatus) error {
 	}
 	if o.state == StateRefused {
 		return nil
+	}
+	// Refusal is a start-time decision (spec 006 scenario 6: the NEW overlord of a foreign realm refuses to start).
+	// An overlord that is already running keeps its state when a foreign-realm overlord appears later: that peer is
+	// the one that refuses, and minions reject it by pin. Record it once per foreign realm.
+	if o.state != "" {
+		if o.seenForeign[p.RealmID] {
+			return nil
+		}
+		o.seenForeign[p.RealmID] = true
+		return o.eventLocked(ctx, "foreign_overlord", p, "foreign realm overlord appeared while this overlord runs")
 	}
 	return o.transitionLocked(ctx, StateRefused, "refused", p, "foreign realm overlord on the tailnet")
 }

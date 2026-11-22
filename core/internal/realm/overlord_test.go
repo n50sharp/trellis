@@ -55,12 +55,14 @@ func TestOverlordTransitions(t *testing.T) {
 			{peer: peer("r_FOREIGN", 2, true), want: StateActive},
 			{peer: peer("r_OTHER", 1, true), want: StateActive},
 		}, []string{"forced", "forced"}},
-		{"foreign realm after start without force: refused", []step{
+		// A running overlord is not knocked out by a foreign-realm overlord that appears later (that peer refuses
+		// to start; minions reject it by pin): it stays active and records foreign_overlord once per realm.
+		{"foreign realm after start without force: stays active", []step{
 			{start: no(), want: StateActive},
-			{peer: peer("r_FOREIGN", 1, true), want: StateRefused},
-			{peer: peer("r_FOREIGN", 1, true), want: StateRefused},
-			{promote: true, want: StateRefused, wantCode: errs.EConflict},
-		}, []string{"refused"}},
+			{peer: peer("r_FOREIGN", 1, true), want: StateActive},
+			{peer: peer("r_FOREIGN", 1, true), want: StateActive},
+			{peer: peer("r_OTHER", 1, true), want: StateActive},
+		}, []string{"foreign_overlord", "foreign_overlord"}},
 		{"higher epoch demotes active", []step{
 			{start: no(), want: StateActive},
 			{peer: peer(own, 2, true), want: StateDemoted},
