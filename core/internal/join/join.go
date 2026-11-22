@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,7 +181,7 @@ func Evaluate(ctx context.Context, d Deps, peer tailnet.Peer, sig string, req Re
 		if err != nil {
 			return deny(row.NodeID, ReasonInternal)
 		}
-		if !contains(keys, pub) {
+		if !slices.Contains(keys, pub) {
 			return deny(row.NodeID, ReasonTailnetKeyBound)
 		}
 	}
@@ -238,13 +239,4 @@ func Evaluate(ctx context.Context, d Deps, peer tailnet.Peer, sig string, req Re
 		out.Scopes = n.Scopes
 	}
 	return out, audit.Membership{NodeID: n.NodeID, Outcome: outcome, Reason: reason, By: "policy"}
-}
-
-func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
