@@ -267,47 +267,96 @@
         "state": "string"
       }
     },
-    "fleet.request": {
-      "implemented": false,
+    "fleet.doctor": {
+      "implemented": true,
       "permissions": [
-        "X"
+        "A"
       ],
       "params_type": "",
-      "result_type": "",
+      "result_type": "FleetDoctorResult",
       "params": {},
-      "result": {}
+      "result": {
+        "findings": "[]netpolicy.Finding"
+      }
+    },
+    "fleet.request": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "fleetd.SendParams",
+      "result_type": "fleetd.RequestResult",
+      "params": {
+        "kind": "string",
+        "payload": "encoding/json/jsontext.Value",
+        "timeout_ms": "int",
+        "to": "string"
+      },
+      "result": {
+        "reply": "envelope.Envelope"
+      }
     },
     "fleet.send": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
-        "X"
+        "X",
+        "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "fleetd.SendParams",
+      "result_type": "fleetd.SendResult",
+      "params": {
+        "kind": "string",
+        "payload": "encoding/json/jsontext.Value",
+        "timeout_ms": "int",
+        "to": "string"
+      },
+      "result": {
+        "msg_id": "string",
+        "outbox_seq": "int64"
+      }
     },
     "fleet.status": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "X",
         "G",
         "A"
       ],
       "params_type": "",
-      "result_type": "",
+      "result_type": "fleetd.Status",
       "params": {},
-      "result": {}
+      "result": {
+        "epoch": "int64",
+        "link": "string",
+        "node_id": "string",
+        "node_key": "string",
+        "node_pub": "string",
+        "nodes": "[]registry.Node",
+        "outbox_depth": "int",
+        "overlord": "string",
+        "overlord_peers": "[]fleetd.RealmStatus",
+        "read_only_refused": "uint64",
+        "realm_id": "string",
+        "rejected": "map[string]uint64",
+        "role": "string",
+        "state": "string"
+      }
     },
     "fleet.subscribe": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
-        "X"
+        "X",
+        "A"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "FleetSubscribeParams",
+      "result_type": "FleetSubscribeResult",
+      "params": {
+        "kinds": "[]string"
+      },
+      "result": {
+        "subscribed": "bool"
+      }
     },
     "gate.report": {
       "implemented": false,
@@ -595,6 +644,45 @@
       "params": {},
       "result": {}
     },
+    "realm.promote": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "fleetd.RealmStatus",
+      "params": {},
+      "result": {
+        "addr": "string",
+        "epoch": "int64",
+        "host": "string",
+        "node_key": "string",
+        "realm_id": "string",
+        "realm_pub": "string",
+        "role": "string",
+        "state": "string"
+      }
+    },
+    "realm.status": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "fleetd.RealmStatus",
+      "params": {},
+      "result": {
+        "addr": "string",
+        "epoch": "int64",
+        "host": "string",
+        "node_key": "string",
+        "realm_id": "string",
+        "realm_pub": "string",
+        "role": "string",
+        "state": "string"
+      }
+    },
     "release.activate": {
       "implemented": false,
       "permissions": [
@@ -823,6 +911,15 @@
       "ts": "string",
       "turn_id": "string"
     },
+    "FleetDoctorResult": {
+      "findings": "[]netpolicy.Finding"
+    },
+    "FleetSubscribeParams": {
+      "kinds": "[]string"
+    },
+    "FleetSubscribeResult": {
+      "subscribed": "bool"
+    },
     "HelloParams": {
       "api": "[]string",
       "client_version": "string"
@@ -977,12 +1074,77 @@
       "node": "budget.PeriodStatus",
       "timezone": "string"
     },
+    "envelope.Envelope": {
+      "corr_id": "string",
+      "epoch": "int64",
+      "kind": "string",
+      "msg_id": "string",
+      "origin": "string",
+      "payload": "encoding/json/jsontext.Value",
+      "payload_ref": "*envelope.PayloadRef",
+      "realm": "string",
+      "sender": "string",
+      "seq": "int64",
+      "sig": "string",
+      "ts": "string",
+      "ttl_s": "int64",
+      "v": "int"
+    },
+    "envelope.PayloadRef": {
+      "obj": "string",
+      "sha256": "string",
+      "size": "int64"
+    },
+    "fleetd.RealmStatus": {
+      "addr": "string",
+      "epoch": "int64",
+      "host": "string",
+      "node_key": "string",
+      "realm_id": "string",
+      "realm_pub": "string",
+      "role": "string",
+      "state": "string"
+    },
+    "fleetd.RequestResult": {
+      "reply": "envelope.Envelope"
+    },
+    "fleetd.SendParams": {
+      "kind": "string",
+      "payload": "encoding/json/jsontext.Value",
+      "timeout_ms": "int",
+      "to": "string"
+    },
+    "fleetd.SendResult": {
+      "msg_id": "string",
+      "outbox_seq": "int64"
+    },
+    "fleetd.Status": {
+      "epoch": "int64",
+      "link": "string",
+      "node_id": "string",
+      "node_key": "string",
+      "node_pub": "string",
+      "nodes": "[]registry.Node",
+      "outbox_depth": "int",
+      "overlord": "string",
+      "overlord_peers": "[]fleetd.RealmStatus",
+      "read_only_refused": "uint64",
+      "realm_id": "string",
+      "rejected": "map[string]uint64",
+      "role": "string",
+      "state": "string"
+    },
     "ledger.Receipt": {
       "event_id": "string",
       "hash": "string",
       "prev_hash": "string",
       "seq": "int64",
       "ts": "string"
+    },
+    "netpolicy.Finding": {
+      "code": "string",
+      "fix": "string",
+      "message": "string"
     },
     "policy.Context": {
       "risk": "int",
@@ -1000,6 +1162,16 @@
       "id": "string",
       "path": "string",
       "type": "string"
+    },
+    "registry.Node": {
+      "added_at": "time.Time",
+      "host": "string",
+      "last_seen": "time.Time",
+      "node_id": "string",
+      "node_pub": "string",
+      "os": "string",
+      "state": "string",
+      "tailnet_node_key": "string"
     }
   }
 }

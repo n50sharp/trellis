@@ -39,7 +39,10 @@ Commands:
   ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
   doctor        check sandbox and network fence availability (prints JSON)
   sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
-  helper        privileged escalation helper (started by the core; one JSON request on stdin)`
+  helper        privileged escalation helper (started by the core; one JSON request on stdin)
+  role          role set <overlord|minion> (admin; appends role_change)
+  realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
+  node          node add <tailnet-node-key> <node-pubkey> | list | revoke <id> | pubkey (admin)`
 
 	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
@@ -89,6 +92,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return runSandboxExec(args[1:], stdout, stderr)
 	case "helper":
 		return runHelper(ctx, args[1:], stdout, stderr)
+	case "role", "realm", "node":
+		return runFleetCmd(ctx, args[0], args[1:], stdout, stderr) // fleet.go (T067)
 	default:
 		fmt.Fprintln(stderr, usageText)
 		return 2
@@ -401,6 +406,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	coreConfig := fs.String("core-config", budget.DefaultConfigPath(), "core config file ([budget] keys; missing file = no limits)")
 	procOpts := addProcFlags(fs)
 	adminOpts := addAdminFlags(fs)
+	forceRealm := fs.Bool("force-realm", false, "start an overlord although another realm's overlord exists (audited)")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -541,6 +547,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if _, err := serveBudget(srv, w, *coreConfig, stateDir); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: budget: %v\n", err)
 		return 1
+	}
+	fleetRT, err := serveFleet(ctx, srv, w, *coreConfig, stateDir, nodeID, role, *forceRealm)
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
+		return 1
+	}
+	if fleetRT != nil {
+		defer fleetRT.Close()
 	}
 	if _, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
 		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}}); err != nil {

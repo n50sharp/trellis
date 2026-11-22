@@ -12,6 +12,7 @@ import (
 	"sort"
 
 	"trellis.dev/core/internal/accounts"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/fence"
 	"trellis.dev/core/internal/sandbox"
 )
@@ -20,6 +21,7 @@ import (
 type DoctorReport struct {
 	Sandbox doctorSandbox `json:"sandbox"`
 	Fence   fence.Status  `json:"fence"`
+	Fleet   *doctorFleet  `json:"fleet,omitempty"` // T067 scenario 11 (fleet.go)
 }
 
 type doctorSandbox struct {
@@ -54,6 +56,9 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs.StringVar(&homesDir, "homes-dir", defAcc.HomesDir, "parent directory for agent homes")
 	fs.StringVar(&workspacesDir, "workspaces-dir", defAcc.WorkspacesDir, "parent directory for agent workspaces")
 	fs.StringVar(&archiveDir, "archive-dir", defAcc.ArchiveDir, "directory for archived agent homes")
+	coreConfig := fs.String("core-config", budget.DefaultConfigPath(), "core config file ([fleet] enabled runs the tailnet probe)")
+	policyFile := fs.String("tailnet-policy", "", "tailnet policy file (HuJSON) to check against the Trellis rules")
+	adminOpts := addAdminFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -175,6 +180,8 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 		},
 		Fence: fenceStatus,
 	}
+	fleetRep, fleetErr := runDoctorFleet(*coreConfig, *policyFile, *adminOpts.socket, *adminOpts.pipe, stderr)
+	rep.Fleet = fleetRep
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(rep); err != nil {
@@ -184,6 +191,13 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 
 	if agentsErr != nil {
 		fmt.Fprintf(stderr, "trellisd doctor: list agents: %v\n", agentsErr)
+		return 1
+	}
+	if fleetErr != nil {
+		fmt.Fprintf(stderr, "trellisd doctor: fleet: %v\n", fleetErr)
+		return 1
+	}
+	if fleetRep != nil && len(fleetRep.Findings) > 0 {
 		return 1
 	}
 	if mech.Name == "" || mech.Name == sandbox.ModeNone {
