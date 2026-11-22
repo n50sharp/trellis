@@ -21,10 +21,17 @@ func TestFleetConfigParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Enabled || c.HeartbeatS != 5 || c.Hostname != "box1" || c.AuthKeyFile != "/k" {
+	if !c.Enabled || c.HeartbeatS != 5 || c.Hostname != "box1" || c.AuthKeyFile != "/k" || !c.RequireCred || c.LeaseS != 90 || c.CredTTLS != 3600 || c.KeyRotateDays != 90 || c.MaxObjectMB != 64 {
 		t.Fatalf("got %+v", c)
 	}
-	for _, bad := range []string{"[fleet]\nenabled = maybe\n", "[fleet]\nheartbeat_s = 0\n", "[fleet]\nnope = 1\n", "[fleet]\nhostname = box\n"} {
+	c, err = ParseFleetConfig([]byte("[fleet]\nenabled = true\nget_dir = \"/srv/get\"\nlease_s = 10\ncred_ttl_s = 120\nkey_rotate_days = 7\nmax_object_mb = 32\nrequire_cred = false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GetDir != "/srv/get" || c.LeaseS != 10 || c.CredTTLS != 120 || c.KeyRotateDays != 7 || c.MaxObjectMB != 32 || c.RequireCred {
+		t.Fatalf("s7 keys got %+v", c)
+	}
+	for _, bad := range []string{"[fleet]\nenabled = maybe\n", "[fleet]\nheartbeat_s = 0\n", "[fleet]\nlease_s = 0\n", "[fleet]\ncred_ttl_s = 0\n", "[fleet]\nkey_rotate_days = 0\n", "[fleet]\nmax_object_mb = 0\n", "[fleet]\nrequire_cred = nope\n", "[fleet]\nnope = 1\n", "[fleet]\nhostname = box\n"} {
 		if _, err := ParseFleetConfig([]byte(bad)); err == nil {
 			t.Fatalf("%q: want error", bad)
 		}
