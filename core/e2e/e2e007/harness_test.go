@@ -523,6 +523,13 @@ func newFleetNode(t *testing.T, env e7Env, spec nodeSpec) *fleetNode {
 			t.Fatal(err)
 		}
 	}
+	// Agent OS users must traverse the homes and workspaces roots (accounts refuses a 0700 parent), so these two
+	// stay world-traversable; state stays 0700.
+	for _, d := range []string{n.homesDir, n.wsDir} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A minion needs its tailnet auth key where the core reads it (<state>/fleetd/authkey) unless the caller
 	// already placed one (the join scenarios stage their own copy plus the invite).
 	if spec.role == "minion" && n.spec.authKeyFile == "" && env.minionAuthFile != "" {
@@ -802,7 +809,7 @@ func (n *fleetNode) pinRealm(t *testing.T, file string, force bool) {
 func (n *fleetNode) ctlStatus(t *testing.T) string {
 	t.Helper()
 	args := []string{
-		"ctl", "status",
+		"ctl", "status", "--text",
 		"--state-dir", n.stateDir,
 		"--release-root", n.releaseRoot,
 		"--homes-dir", n.homesDir,

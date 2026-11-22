@@ -189,9 +189,17 @@ func assertAgentCannotReadSecrets(t *testing.T, env e7Env, mn *fleetNode) {
 		"--archive-dir", mn.archiveDir,
 	}
 	t.Cleanup(func() {
+		// ctl needs the ledger exclusively, so the serving node is stopped first.
+		mn.stop()
 		_, _, _ = mn.cli(append(append([]string{"ctl", "agent", "remove", "--no-archive"}, common...), agName)...)
 	})
+	// `trellisd ctl` refuses a ledger that a running serve holds: stop the node, create the agent, bring it back.
+	mn.stop()
 	mn.mustCLI(t, append(append([]string{"ctl", "agent", "create"}, common...), agName)...)
+	mn.start(t)
+	waitUntil(t, 60*time.Second, "minion link back up after agent create", func() bool {
+		return mn.fleetStatus(t).Link == "up"
+	})
 	u, err := user.Lookup(accounts.OSUserName(agName))
 	if err != nil {
 		t.Fatalf("lookup agent OS user: %v", err)
@@ -418,4 +426,16 @@ func (b *lxdBox) mustExec(t *testing.T, args ...string) string {
 
 func extractTar(tarPath, dstDir string) error {
 	return exec.Command("tar", "-C", dstDir, "-xf", tarPath).Run()
+}
+
+// osProcPaused reports whether pid is job-control stopped (SIGSTOP): proc.signal pause has no separate launch
+// state (the launch stays "running"), so the OS process state is the observable effect.
+func osProcPaused(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	return i >= 0 && i+2 < len(s) && s[i+2] == 'T'
 }

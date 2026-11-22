@@ -361,6 +361,9 @@ func TestS03_JoinOutcomesAndIdentity(t *testing.T) {
 		authKeyFile: env.overlordKeyFile,
 		requireCred: true,
 	})
+	if err := stageGetDir(env.releaseDir, env.repoRoot, ov.getDir); err != nil {
+		t.Fatalf("stage get_dir: %v", err)
+	}
 	ov.start(t)
 	waitUntil(t, 30*time.Second, "overlord active", func() bool {
 		return ov.realmStatus(t).State == "active"

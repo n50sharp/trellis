@@ -394,3 +394,11 @@ func (*lxdBox) pullFile(t *testing.T, _, _ string)          { t.Helper() }
 func (*lxdBox) exec(...string) (string, error)              { return "", fmt.Errorf("lxd unsupported on windows") }
 func (*lxdBox) mustExec(t *testing.T, _ ...string) string   { t.Helper(); return "" }
 func extractTar(_, _ string) error                          { return fmt.Errorf("tar unsupported") }
+
+// osProcPaused reports whether every thread of pid is suspended: proc.signal pause has no separate launch state
+// (the launch stays "running"), so the OS process state is the observable effect.
+func osProcPaused(pid int) bool {
+	out, err := exec.Command("powershell", "-NoProfile", "-Command",
+		fmt.Sprintf("$t=(Get-Process -Id %d -ErrorAction Stop).Threads; if(($t | Where-Object {$_.WaitReason -ne 'Suspended'}).Count -eq 0){'yes'}", pid)).Output()
+	return err == nil && strings.TrimSpace(string(out)) == "yes"
+}

@@ -38,7 +38,12 @@ export function bannerLines(r: StatusReport): string[] {
       out.push(`DEGRADED: ${s(e.what) || "unknown"} since ${s(e.since) || "unknown"}${detail ? ` (${detail})` : ""}`);
     }
   }
-  if (!failed(r.policy) && (r.policy as { source?: unknown }).source === "none") out.push("policy: none");
+  if (!failed(r.policy) && (r.policy as { source?: unknown }).source === "none") {
+    // fleet.status carries no degraded list on a node without [fleet]; the policy source still marks the condition,
+    // the same way `trellisd ctl status` does (spec 007 scenario 11: the first line is DEGRADED, works with aux down).
+    if (!out.some((l) => l.startsWith("DEGRADED: policy "))) out.unshift("DEGRADED: policy since start (source none)");
+    out.push("policy: none");
+  }
   return out;
 }
 

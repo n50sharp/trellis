@@ -68,7 +68,7 @@ func (t *natsTransport) Subscribe(subject string, h fleet.Handler) (fleet.Subscr
 				} else {
 					_ = m.NakWithDelay(time.Second)
 				}
-			})
+			}, jetstream.PullMaxMessages(16)) // each chunk is ~170 KiB: the default 500 would buffer ~85 MiB and the server closes a slow client
 			if err != nil {
 				return nil, err
 			}

@@ -304,6 +304,7 @@ func TestS07_RevokeAndReinstall(t *testing.T) {
 	// Within 60 s, minion reports revoked and stops reconnecting.
 	waitUntil(t, 60*time.Second, "minion reports revoked", func() bool {
 		st := mn.fleetStatus(t)
+		t.Logf("minion after revoke: state=%q link=%q", st.State, st.Link)
 		return st.State == fleetd.StateRevoked && st.Link == "down"
 	})
 	if _, err := os.Stat(filepath.Join(mn.stateDir, "fleetd", "revoked")); err != nil {
@@ -334,7 +335,7 @@ func TestS07_RevokeAndReinstall(t *testing.T) {
 	}
 	mn.stop()
 	// Start raw tsnet using the revoked minion's tailnet state to test NATS connect refusal.
-	revNode := startRawTSNet(t, filepath.Join(mn.stateDir, "tailnet"), mn.spec.hostname, "")
+	revNode := startRawTSNet(t, mn.stateDir, mn.spec.hostname, "") // NewTSNet appends /tailnet itself
 	if nc, err := nats.Connect("nats://"+net.JoinHostPort(ovAddr, fleetd.PortNATS),
 		nats.SetCustomDialer(tsnetDialer{revNode}),
 		nats.CustomInboxPrefix(natsx.InboxPrefix(oldID)),

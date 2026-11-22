@@ -28,6 +28,9 @@ func (r *Runtime) consoleRow(ctx context.Context, id string) (registry.Node, err
 	return r.reg.GetByID(ctx, id)
 }
 
+// revokeGrace is how long the revoke broadcast gets to reach the minion before its connection is closed.
+const revokeGrace = 400 * time.Millisecond
+
 // Revoke is node.revoke: registry revoked, revoke event, sender keys synced, a realm-signed sys.revoke,
 // then every NATS client of the node closed. The broadcast goes first so the minion still hears it.
 func (r *Runtime) Revoke(ctx context.Context, id, reason, by string) error {
@@ -40,6 +43,9 @@ func (r *Runtime) Revoke(ctx context.Context, id, reason, by string) error {
 	r.record(ctx, (*audit.Recorder).Revoke, audit.Membership{NodeID: id, Outcome: registry.StateRevoked, Reason: reason, By: by})
 	r.syncNodes(ctx)
 	err := r.Link().Broadcast("sys.revoke", withStamp(map[string]any{"node_id": id, "reason": reason}))
+	// Publish returns once the server has queued the message; closing the client at once can drop it before
+	// the minion reads it, and the minion would then only see a refused reconnect ("denied", not "revoked").
+	time.Sleep(revokeGrace)
 	r.ovd.srv.Disconnect(func(c natsx.Client) bool { return c.NodeID == id })
 	return err
 }
