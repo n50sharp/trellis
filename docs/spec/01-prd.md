@@ -342,6 +342,8 @@ An external web app runs inside the harness in a browser on the node, shown live
 | E16-S15 | As the owner I want to watch and take over a pane on any minion from the overlord dashboard so that the canvas works fleet-wide while minions still have no listeners [N§5] | • Frames travel minion to overlord on non-durable live subjects of the fleet channel, signed, never through the durable streams or the outbox<br>• Human input and lease changes travel overlord to minion as core-signed messages bound to the lease<br>• Watching needs the viewer role; taking over needs approver or owner (E30) | Must | R2 | 8 (new, CE estimate) |
 | E16-S16 | As an agent I want the virtual-desktop fallback on Windows (a separate non-admin desktop for the agent user) shown on the same canvas so that non-web apps work on Windows minions too | • Spike B3 picks the mechanism and passes with Defender and Bitdefender on `[UNVERIFIED approach]`<br>• Same tools, lease, masking and audit as E16-S08 | Could | R3 | 8 (new, CE estimate) |
 
+Design input (2026-11-22): `docs/spec/notes/e16-from-hermes-browser-extension.md` (action vocabulary, stale-proof refs, snapshot budgets, SAFE/APPROVAL/BLOCKED classifier, single-use control tickets; MIT pieces may be ported with attribution).
+
 ### E17 [OWNER 17] Good UI and UX for all of the above
 
 A dashboard and CLI that follow the owner's known preferences: one-line setup, cards not tables, short text, no drag-and-drop for state, one state map behind every count [F§2, F§4]. The UX spec (`ux.md`) is written after this PRD, per spec-to-ship.
