@@ -29,8 +29,8 @@
   core API; doctor check (all sprint-6 stories, wiring)
 
 ## Wave 3
-- [ ] T069 [claude] plug heartbeat into trellisd (fleetd.Config.Heartbeat hook; node health in fleet.status)
-- [ ] T068 [agy] `e2e006` privileged suite: scenarios 1 to 11 with the overlord on Linux and minions on Windows
+- [x] T069 [claude] plug heartbeat into trellisd (fleetd.Config.Heartbeat hook; node health in fleet.status)
+- [x] T068 [agy] `e2e006` privileged suite: scenarios 1 to 11 with the overlord on Linux and minions on Windows
   (ryzen, LocalSystem) and Linux (LXD), real tailnet; orchestrator runs it
 
 ## Carried
