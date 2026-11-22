@@ -73,7 +73,11 @@ func (n *sniffNode) Dial(ctx context.Context, network, addr string) (net.Conn, e
 	return &sniffConn{Conn: c, n: n}, nil
 }
 
-func (n *sniffNode) connects() []string { n.mu.Lock(); defer n.mu.Unlock(); return slices.Clone(n.tokens) }
+func (n *sniffNode) connects() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.tokens)
+}
 
 type sniffConn struct {
 	net.Conn
@@ -165,7 +169,9 @@ func newS7(t *testing.T, outcome string, ttl time.Duration) *s7 {
 	mux.Handle("POST /v1/join", s.js)
 	mux.HandleFunc("/", func(w http.ResponseWriter, q *http.Request) { s.js.rt.Load().frontDoor().ServeHTTP(w, q) })
 	if err := s.ov.start(t, realm.RoleOverlord, func(c *Config) {
-		c.NewNode = func(tailnet.Config) (tailnet.Node, error) { return &fdNode{reNode: &reNode{FakeNode: s.ov.node}, h: mux}, nil }
+		c.NewNode = func(tailnet.Config) (tailnet.Node, error) {
+			return &fdNode{reNode: &reNode{FakeNode: s.ov.node}, h: mux}, nil
+		}
 	}); err != nil {
 		t.Fatal(err)
 	}
