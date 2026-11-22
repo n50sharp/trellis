@@ -36,3 +36,8 @@
 ## Carried
 - Sprint-4 and sprint-5 suites stay green (`scripts/ci.sh`, `scripts/e2e004*`, `scripts/e2e005*`).
 - [x] Owner: overlord-to-overlord grant on tcp 4443 and overlord test key (done and verified 2026-11-22).
+
+## Wave 4 (follow-ups from the first real-tailnet run, docs/e2e006-linux.txt)
+- [ ] T071 [claude] e2e006 S05: replayed epoch-1 frame is never refused (stale_epoch counter 0)
+- [ ] T072 [agy] e2e006 S06: second-overlord scenario minion link never comes up (60 s timeout)
+- [x] S11 probe: tsnet's "connection was refused" is allowed-by-policy (fixed on main, beda8e4)
