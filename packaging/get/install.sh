@@ -158,17 +158,18 @@ install_main() {
 	[ "$got" = "$SUMS_SHA" ] || die 5 "SHA256SUMS does not match the join argument (got $got); nothing installed"
 
 	# 2. The .deb must hash to its SHA256SUMS line.
-	debs=$(awk -v a="$ARCH" '{ n = $2; sub(/^\*/, "", n); if (n ~ ("^trellis_[A-Za-z0-9.+~-]+_" a "\\.deb$")) print n }' "$WORK/SHA256SUMS")
+	debs=$(awk -v a="$ARCH" '{ n = $2; sub(/^\*/, "", n); if (n ~ ("^([A-Za-z0-9._-]+/)?trellis_[A-Za-z0-9.+~-]+_" a "\\.deb$")) print n }' "$WORK/SHA256SUMS")
 	[ -n "$debs" ] || die 5 "SHA256SUMS lists no trellis .deb for $ARCH"
 	[ "$(printf '%s\n' "$debs" | wc -l)" -eq 1 ] || die 5 "SHA256SUMS lists more than one trellis .deb for $ARCH"
 	want=$(awk -v f="$debs" '{ n = $2; sub(/^\*/, "", n); if (n == f) print tolower($1) }' "$WORK/SHA256SUMS")
-	fetch "$debs" "$WORK/$debs"
-	got=$(sha256_of "$WORK/$debs")
+	deb="$WORK/${debs##*/}"
+	fetch "$debs" "$deb"
+	got=$(sha256_of "$deb")
 	[ "$got" = "$want" ] || die 5 "$debs does not match SHA256SUMS (got $got); nothing installed"
 	say "checksums ok: SHA256SUMS and $debs"
 
 	# 3. Install the package (postinst enables the unit; it starts only once core.toml exists).
-	${TRELLIS_DPKG:-dpkg -i} "$WORK/$debs" || die 6 "package install failed"
+	${TRELLIS_DPKG:-dpkg -i} "$deb" || die 6 "package install failed"
 	[ -x "$BIN/trellisd" ] || die 6 "package did not install $BIN/trellisd"
 
 	# 4. Config, auth key, invite, pin (0600, root), then `trellisd realm pin`.

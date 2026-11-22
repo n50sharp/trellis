@@ -88,6 +88,7 @@ class InstallShTest(unittest.TestCase):
                        check=True, capture_output=True)
         (cls.get / "SHA256SUMS").write_text(f"{sha256(cls.get / cls.deb_name)}  {cls.deb_name}\n")
         cls.sums_sha = sha256(cls.get / "SHA256SUMS")
+        shutil.copy(INSTALL_SH, cls.get / "install.sh")
         cls.dpkg_stub = cls.tmp / "dpkg-stub.sh"
         cls.dpkg_stub.write_text(STUB_DPKG)
         handler = functools.partial(QuietHandler, directory=str(cls.tmp))
@@ -226,6 +227,39 @@ class InstallShTest(unittest.TestCase):
             self.assertIn(why, r.stderr)
         self.assertEqual(self.run_sh().returncode, 2)
         self.assertEqual(files_under(self.root), [])
+
+
+    def test_readme_linux_line_runs_and_pins_the_script_hash(self):
+        text = (REPO / "packaging/get/README.md").read_text()
+        line = text.split("## Linux", 1)[1].split("```sh\n", 1)[1].split("\n```", 1)[0]
+        self.assertTrue(line.startswith("curl -fsSL <get_url>/install.sh -o /tmp/trellis-install.sh && echo "
+                                        '"<sha256>  /tmp/trellis-install.sh" | sha256sum -c - && sudo sh '
+                                        "/tmp/trellis-install.sh <join-arg>"), line)
+        script = str(self.work / "trellis-install.sh")
+        env = dict(os.environ, TRELLIS_ROOT=str(self.root), TRELLIS_DPKG=f"sh {self.dpkg_stub}",
+                   TMPDIR=str(self.work), TRELLIS_STUB_LOG=str(self.log))
+
+        def run(pinned):
+            cmd = (line.replace("<get_url>", f"{self.base}/get").replace("<sha256>", pinned)
+                   .replace("/tmp/trellis-install.sh", script).replace("sudo sh", "sh")
+                   .replace("<join-arg>", self.good_arg() + " --no-service"))
+            return subprocess.run(["sh", "-c", cmd], env=env, capture_output=True, text=True, timeout=30)
+
+        r = run("0" * 64)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(files_under(self.root), [])
+        r = run(sha256(INSTALL_SH))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("link up", r.stdout)
+
+    def test_deb_in_a_subdir_of_sums(self):
+        d = self.tmp / "get-subdir"
+        if not d.exists():
+            (d / "linux-pkg").mkdir(parents=True)
+            shutil.copy(self.get / self.deb_name, d / "linux-pkg" / self.deb_name)
+            (d / "SHA256SUMS").write_text(f"{sha256(self.get / self.deb_name)} *linux-pkg/{self.deb_name}\n")
+        r = self.run_sh(join_arg(get_url=f"{self.base}/get-subdir", sums_sha256=sha256(d / "SHA256SUMS")))
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
