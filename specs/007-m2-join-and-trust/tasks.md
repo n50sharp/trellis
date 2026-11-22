@@ -67,10 +67,10 @@ trellisd (estimate / hard cap). Totals come from `scripts/s7_cards_draft.py --to
   (E26-S01 3, E12-S07 1)
 
 ## Wave 3
-- [ ] T084 [claude] 3 pts, ~215: trellisd `node invite|approve|revoke|scope|list|rotate-key`, core API methods of
+- [x] T084 [claude] 3 pts, ~215: trellisd `node invite|approve|revoke|scope|list|rotate-key`, core API methods of
   O7c implemented, `[fleet]` keys, no-bundle start instead of exit, broker orphan gate, `ctl status` degraded
   banner, one FakeNet integration test of the whole join-to-revoke path (E24-S01 1, E26-S01 1, E26-S02 1)
-- [ ] T085 [claude] 1 pt, 0 core: `e2e007` privileged suite, scenarios 1 to 14 (overlord Linux in LXD, LXD minions
+- [x] T085 [claude] 1 pt, 0 core: `e2e007` privileged suite, scenarios 1 to 14 (overlord Linux in LXD, LXD minions
   on Ubuntu LTS and Debian stable, Windows ryzen as LocalSystem), scripts with `--dry`, `docs/e2e007.md`; the
   orchestrator runs it (E24-S02 1)
 
