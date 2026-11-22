@@ -99,6 +99,9 @@ export type UpstreamScriptStep =
 /** Returned by a setRpcHandler handler to fall through to the built-in methods. */
 export const RPC_UNHANDLED: unique symbol = Symbol("rpc-unhandled");
 
+/** The fake core's default policy.decide answer. */
+export const PERMIT_ALL = { decision: "permit", policy_ids: ["test-permit-all"], bundle_version: "test", hardline: false };
+
 export function testEndpoint(prefix = "trellis-test-rt"): { endpoint: string; cleanup: () => void } {
   if (process.platform === "win32") {
     return {
@@ -541,7 +544,8 @@ export async function startFakeCoreAndUpstream(opts?: {
         void (async () => {
           try {
             const r = await h(req.method, req.params ?? {});
-            if (r === RPC_UNHANDLED) sendErr("E_NOT_FOUND", `unknown method ${req.method}`);
+            if (r === RPC_UNHANDLED && req.method === "policy.decide") sendOk(PERMIT_ALL);
+            else if (r === RPC_UNHANDLED) sendErr("E_NOT_FOUND", `unknown method ${req.method}`);
             else sendOk(r);
           } catch (e) {
             const err = e as { code?: string; message?: string };
@@ -624,6 +628,12 @@ export async function startFakeCoreAndUpstream(opts?: {
           return true;
         });
         sendOk({ events: matched.slice(0, limit) });
+        return false;
+      }
+
+      if (req.method === "policy.decide") {
+        // T078: tools ask policy.decide before running; the fake core permits unless a test's handler answers.
+        sendOk(PERMIT_ALL);
         return false;
       }
 

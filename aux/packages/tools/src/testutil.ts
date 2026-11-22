@@ -4,7 +4,19 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { createDefaultRegistry } from "./index.ts";
-import type { Registry, ToolContext, ToolResultDetails } from "./registry.ts";
+import type { Registry, ToolContext, ToolCore, ToolResultDetails } from "./registry.ts";
+import type { PolicyAnswer, PolicyRequest } from "./policy.ts";
+
+/** A core edge that permits every policy question and records it (process-edge fake, not the thing under test). */
+export function permitCore(seen: PolicyRequest[] = []): ToolCore & { seen: PolicyRequest[] } {
+  return {
+    seen,
+    async policyDecide(req: PolicyRequest): Promise<PolicyAnswer> {
+      seen.push(req);
+      return { decision: "permit", policy_ids: ["test-permit"] };
+    },
+  };
+}
 
 export function tempDir(prefix = "trellis-tools-"): string {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -16,7 +28,7 @@ export function rmrf(p: string): void {
 
 let n = 0;
 export function makeCtx(workspace: string, extra: Partial<ToolContext> = {}): ToolContext & { toolCallId: string } {
-  return { agentId: "agent-test", sessionId: `s-${process.pid}-${++n}`, workspace, home: path.join(workspace, "..", "home-not-ws"), toolCallId: "tc-1", ...extra };
+  return { agentId: "agent-test", sessionId: `s-${process.pid}-${++n}`, workspace, home: path.join(workspace, "..", "home-not-ws"), toolCallId: "tc-1", ...extra, core: { ...permitCore(), ...(extra.core ?? {}) } };
 }
 
 export function text(r: AgentToolResult<ToolResultDetails>): string {

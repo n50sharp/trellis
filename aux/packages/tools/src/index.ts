@@ -11,6 +11,7 @@ import { planningTools } from "./planning.ts";
 export const PACKAGE = "@trellis/tools";
 
 export * from "./registry.ts";
+export { decideToolCall, fsPolicy, execPolicy, netPolicy, policyPath, POLICY_DENIAL_CODES, RISK, type ToolPolicy, type PolicyAnswer, type PolicyRequest } from "./policy.ts";
 export { LoopGuard, canonicalJson, type GuardNotice, type GuardVerdict } from "./guard.ts";
 export { resolveInWorkspace, mustResolve, forbiddenMessage, isInside, type Resolved, type ResolveOptions } from "./workspace.ts";
 export { readFile, writeFile, editFile, listDir, searchFiles, fileTools, smallDiff, isBinary } from "./files.ts";

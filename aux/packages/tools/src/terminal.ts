@@ -2,6 +2,7 @@
 // shell with the workspace as cwd; `process` starts background commands, polls their output and kills them,
 // tracked per session. Timeouts and kills take the whole process tree (proc.ts).
 
+import { execPolicy } from "./policy.ts";
 import { obj, str, int, opt, oneOf } from "@earendil-works/pi-schema";
 import { ToolError, fmtSeconds, type RunContext, type ToolSpec } from "./registry.ts";
 import { killTree, OutputBuffer, RollingLog, spawnShell, type ShellChild } from "./proc.ts";
@@ -35,6 +36,7 @@ async function closedOrGrace(sc: ShellChild): Promise<{ code: number | null; sig
 
 export const shell: ToolSpec<{ command: string; timeout_ms?: number }> = {
   name: "shell",
+  policy: (args, ctx) => execPolicy(args.command, ctx),
   description:
     "Run a command in the platform shell (/bin/sh on Linux, cmd.exe on Windows) with the workspace as working directory. Returns the exit code and combined stdout and stderr. On timeout the whole process tree is killed.",
   schema: obj({
@@ -123,6 +125,7 @@ function statusLine(p: BgProc): string {
 
 export const processTool: ToolSpec<{ action: "start" | "poll" | "kill" | "list"; command?: string; id?: string; wait_ms?: number }> = {
   name: "process",
+  policy: (args, ctx) => (args.action === "start" && args.command ? execPolicy(args.command, ctx) : null),
   description:
     "Manage background commands in the workspace. action=start with command returns an id; action=poll with id returns new output and status (wait_ms waits up to that long for exit); action=kill stops the whole tree; action=list shows all.",
   schema: obj({

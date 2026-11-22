@@ -289,7 +289,9 @@ describe("@trellis/agent-runtime sprint 5 (T045) units", () => {
         },
       };
       const r = checkpointedRegistry(createDefaultRegistry(), () => hook);
-      const ctx = { agentId: "a", sessionId: "s", turnId: "t-1", workspace: ws, toolCallId: "tc" };
+      // T078: file tools ask policy.decide first; this core permits.
+      const core = { policyDecide: async () => ({ decision: "permit" as const }) };
+      const ctx = { agentId: "a", sessionId: "s", turnId: "t-1", workspace: ws, toolCallId: "tc", core };
       await r.runTool("write_file", { path: "a.txt", content: "new" }, ctx);
       log.push(`after ${readFileSync(join(ws, "a.txt"), "utf8")}`);
       await r.runTool("write_file", { path: "sub/b.txt", content: "b" }, ctx);

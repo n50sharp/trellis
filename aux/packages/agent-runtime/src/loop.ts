@@ -45,7 +45,7 @@ import {
   type ViewItem,
 } from "@trellis/context";
 import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, isClarifyResult, type GuardNotice, type Registry, type ToolContext } from "@trellis/tools";
+import { createDefaultRegistry, isClarifyResult, type GuardNotice, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
@@ -539,6 +539,8 @@ export class AgentRuntime {
       workspace: this.workspace,
       home: this.home,
       ...(hasWebToolset ? { fetch: makeCoreFetch(this.coreEndpoint, "web", "tool") as ToolContext["fetch"] } : {}),
+      // T078: every tool with a policy asks the core's policy.decide before it runs.
+      core: { policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>> },
       onGuardNotice(notice) {
         if (toolCtxState.onGuardNotice) {
           toolCtxState.onGuardNotice(notice);

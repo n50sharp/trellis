@@ -1,6 +1,7 @@
 // File tools, toolset "files" (story E04-S02; card T025 item 3): read_file, write_file, edit_file, list_dir,
 // search_files. Every path goes through resolveInWorkspace first (workspace.ts); nothing outside is touched.
 
+import { fsPolicy, RISK } from "./policy.ts";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -59,6 +60,7 @@ export async function atomicWrite(abs: string, data: string | Buffer): Promise<v
 
 export const readFile: ToolSpec<{ path: string; offset?: number; limit?: number }> = {
   name: "read_file",
+  policy: fsPolicy("fs.read", RISK.read),
   description:
     "Read a text file in the workspace. Lines are numbered from 1. Use offset (first line) and limit (line count) for large files. Binary files are reported, not shown.",
   schema: obj({
@@ -95,6 +97,7 @@ export const readFile: ToolSpec<{ path: string; offset?: number; limit?: number 
 
 export const writeFile: ToolSpec<{ path: string; content: string }> = {
   name: "write_file",
+  policy: fsPolicy("fs.write", RISK.write),
   description: "Create or replace a file in the workspace with the given content. Parent directories are created. The write is atomic.",
   schema: obj({
     path: str({ description: "File path, relative to the workspace or absolute inside it" }),
@@ -149,6 +152,7 @@ export function smallDiff(before: string, after: string, maxLines = 40): string 
 
 export const editFile: ToolSpec<{ path: string; old_string: string; new_string: string; replace_all?: boolean }> = {
   name: "edit_file",
+  policy: fsPolicy("fs.write", RISK.write),
   description:
     "Replace exact text in a workspace file. old_string must match exactly once unless replace_all is true. Returns a small diff.",
   schema: obj({
@@ -184,6 +188,7 @@ export const editFile: ToolSpec<{ path: string; old_string: string; new_string: 
 
 export const listDir: ToolSpec<{ path?: string; max_entries?: number }> = {
   name: "list_dir",
+  policy: fsPolicy("fs.read", RISK.read),
   description: "List a workspace directory. Directories end with /, symlinks with @; files show their size in bytes.",
   schema: obj({
     path: opt(str({ description: "Directory, default the workspace root" })),
@@ -237,6 +242,7 @@ export const searchFiles: ToolSpec<{
   max_matches?: number;
 }> = {
   name: "search_files",
+  policy: fsPolicy("fs.read", RISK.read),
   description:
     "Search the workspace. mode=content (default): regex over file lines, optionally limited by a glob over file names. mode=name: pattern is a glob over paths (for example **/*.ts). Skips .git and node_modules.",
   schema: obj({
