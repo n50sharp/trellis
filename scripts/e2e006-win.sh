@@ -26,7 +26,7 @@ E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
 WIN_HOST="${TRELLIS_WIN_HOST:-ryzen}"
 BIN_DIR="${ROOT}/bin/windows-amd64"
 AUTHKEY_FILE="${TRELLIS_E2E_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey}"
-OVERLORD_KEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/overlord-authkey}"
+OVERLORD_KEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey-overlord}"
 
 ARCH="$(uname -m)"
 case "${ARCH}" in
