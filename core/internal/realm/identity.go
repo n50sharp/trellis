@@ -186,11 +186,14 @@ func (i *Identity) Epoch() int64 {
 
 // Bump raises the epoch by one, persists it atomically and returns the new epoch. It starts from the larger
 // of the in-memory and on-disk epoch so a bump never goes backwards.
-func (i *Identity) Bump() (int64, error) {
+func (i *Identity) Bump() (int64, error) { return i.bumpPast(0) }
+
+// bumpPast sets the epoch to max(current, seen) + 1 and persists it atomically.
+func (i *Identity) bumpPast(seen int64) (int64, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	path := filepath.Join(i.dir, EpochFile)
-	cur := i.epoch
+	cur := max(i.epoch, seen)
 	if disk, err := readEpoch(path); err == nil && disk > cur {
 		cur = disk
 	}
