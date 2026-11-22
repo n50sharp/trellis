@@ -35,4 +35,4 @@
 
 ## Carried
 - Sprint-4 and sprint-5 suites stay green (`scripts/ci.sh`, `scripts/e2e004*`, `scripts/e2e005*`).
-- Owner: overlord-to-overlord grant on tcp 4443 and test credentials for overlord-tagged nodes (needed by T068).
+- [x] Owner: overlord-to-overlord grant on tcp 4443 and overlord test key (done and verified 2026-11-22).

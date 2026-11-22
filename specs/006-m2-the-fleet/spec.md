@@ -20,7 +20,11 @@ dashboard pages. Sprint 6 registers a minion by an explicit admin command instea
 - Overlord: this Linux box. Minions: the Windows PC `ngom-ryzen5800x` (LocalSystem) and an LXD container on the
   Linux box. Every Trellis core is its own tsnet node, never the host's Tailscale.
 - Test auth key: `~/.config/trellis-e2e/authkey` (reusable, ephemeral, pre-approved, `tag:trellis-pending`).
-  Verified: a node joins with that tag and cannot dial the owner's PC. Builders never see or use it; only the
+  Verified: a node joins with that tag and cannot dial the owner's PC.
+- Overlord test key: `~/.config/trellis-e2e/authkey-overlord` (reusable, ephemeral, pre-approved,
+  `tag:trellis-overlord`) and the overlord-to-overlord grant on tcp 4443 (owner, 2026-11-22). Verified 2026-11-22
+  with three ephemeral nodes: overlord to overlord 4443 reached, 4222 blocked; pending to overlord 4443 and 4222
+  reached; overlord to pending blocked. Builders never see or use it; only the
   orchestrator's privileged suite does.
 
 ## Scenarios (acceptance, suite `e2e006`, privileged, orchestrator-run)
@@ -86,8 +90,7 @@ Carried: the sprint-4 and sprint-5 suites (`scripts/ci.sh`, `scripts/e2e004*`, `
    4443, `realm.status`), and listen to `sys.realm` announcements. Same realm, other node holds the lease: standby.
    Foreign realm: refuse unless `--force-realm` at the console (audited `realm_conflict {forced}`). Higher epoch
    seen: demote to standby. `trellisd realm promote` bumps the epoch by one and announces it.
-   Open item: the probe needs an overlord-to-overlord grant on tcp 4443 that the current tailnet policy does not
-   have; requested from the owner with the sprint-6 test credentials.
+   The overlord-to-overlord grant on tcp 4443 is in place (owner, 2026-11-22).
 9. **Core size.** Third-party modules are pinned in `core/internal/deps` (wave 0) and not counted. First-party
    sprint-6 code is expected at about 4,000 to 5,000 lines; the budget was raised to 35,000 by the owner on 2026-11-22
    (plan decision 1; trellisd was 28,616 after T061). Ceiling stays 40,000.
