@@ -55,14 +55,14 @@ trellisd (estimate / hard cap). Totals come from `scripts/s7_cards_draft.py --to
   format, no-root tests (E24-S01 3)
 
 ## Wave 2 (parallel; fleetd split by file through the wave-0 extension points)
-- [ ] T081 [claude] 7 pts, ~260: fleetd overlord: `POST /v1/join`, `/get/` on :4443, credential admission in natsx
+- [x] T081 [claude] 7 pts, ~260: fleetd overlord: `POST /v1/join`, `/get/` on :4443, credential admission in natsx
   (behind `RequireCred`), `cred.renew` and `key.rotate` handlers, revoke with client disconnect, 15 s sweep and
   signed `sys.revoke`, scope enforcement and `scope.set`, approve (E12-S01 2, E12-S02 1, E12-S03 1, E12-S04 2,
   E24-S01 1)
-- [ ] T082 [claude] 5 pts, ~170: fleetd minion: join client (invite, idempotent re-join for a credential), auth key
+- [x] T082 [claude] 5 pts, ~170: fleetd minion: join client (invite, idempotent re-join for a credential), auth key
   file removed after login, credential as NATS token and renewal, key rotation with rollback, `sys.revoke` stop,
   scope store, `node.pause`/`node.kill` to the local stop (E12-S01 2, E12-S02 1, E12-S03 1, E12-S04 1)
-- [ ] T083 [claude] 4 pts, ~150: fleetd lease of `lease_s`, orphan watchdog with `degraded`/`recovered`,
+- [x] T083 [claude] 4 pts, ~150: fleetd lease of `lease_s`, orphan watchdog with `degraded`/`recovered`,
   `fleet.status` fields, `DegradedErr` for the broker, object send and receive over the link with `obj.ready`
   (E26-S01 3, E12-S07 1)
 
