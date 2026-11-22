@@ -1,0 +1,19 @@
+{
+  "title": "hello",
+  "type": "object",
+  "required": ["node_id", "versions", "os"],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": {"type": "string"},
+    "versions": {
+      "type": "object",
+      "required": ["core"],
+      "additionalProperties": false,
+      "properties": {
+        "core": {"type": "string"},
+        "aux": {"type": "string"}
+      }
+    },
+    "os": {"type": "string", "enum": ["linux", "windows"]}
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "title": "heartbeat",
+  "type": "object",
+  "required": ["node_id", "core_version", "aux_version", "restarts", "probation", "uptime_s", "ts"],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": {"type": "string"},
+    "core_version": {"type": "string"},
+    "aux_version": {"type": "string"},
+    "restarts": {"type": "integer"},
+    "probation": {"type": "boolean"},
+    "uptime_s": {"type": "integer"},
+    "ts": {"type": "string"}
+  }
+}

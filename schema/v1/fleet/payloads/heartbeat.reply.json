@@ -1,0 +1,19 @@
+{
+  "title": "heartbeat.reply",
+  "type": "object",
+  "required": ["lease", "ts"],
+  "additionalProperties": false,
+  "properties": {
+    "lease": {
+      "type": "object",
+      "required": ["realm", "epoch", "until"],
+      "additionalProperties": false,
+      "properties": {
+        "realm": {"type": "string"},
+        "epoch": {"type": "integer"},
+        "until": {"type": "string"}
+      }
+    },
+    "ts": {"type": "string"}
+  }
+}
