@@ -6,6 +6,7 @@
 # Usage: scripts/priv-linux.sh [pkg ...]   (default: every package with a privileged test)
 set -euo pipefail
 cd "$(dirname "$0")/../core"
+PRIV_TAGS="$(bash ../scripts/go-tags.sh privileged)"
 NAME="trellis-test-priv-$$"
 OUT="$(mktemp -d)"
 trap 'lxc delete -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$OUT"' EXIT
@@ -28,7 +29,7 @@ fi
 rc=0
 for p in "${PKGS[@]}"; do
   n="$(echo "${p#./}" | tr / _)"
-  go test -tags privileged -c -o "$OUT/$n.test" "$p"
+  go test -tags "${PRIV_TAGS}" -c -o "$OUT/$n.test" "$p"
   lxc exec "$NAME" -- mkdir -p "/root/$n"
   lxc file push -q "$OUT/$n.test" "$NAME/root/$n/"
   if [ -d "$p/testdata" ]; then

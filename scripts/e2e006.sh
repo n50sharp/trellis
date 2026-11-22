@@ -13,7 +13,7 @@
 #   TRELLIS_E2E_MEMBER_AUTHKEY_FILE    Ordinary-device (no tag) auth key file, used only by scenario 8's port scan
 #                                      (default: ~/.config/trellis-e2e/authkey-member)
 #   TRELLIS_E2E_LXD                    1 to run LXD minion and LXD overlord power-cut (default: 1 when lxc is present)
-#   TRELLIS_E2E_TEST_BIN               Prebuilt test binary (go test -c -tags 'e2e privileged' ./e2e/e2e006)
+#   TRELLIS_E2E_TEST_BIN               Prebuilt test binary (go test -c -tags "$(bash scripts/go-tags.sh e2e privileged)" ./e2e/e2e006)
 #   TRELLIS_E2E_BIN_DIR                Prebuilt trellisd directory (default: <repo>/bin/linux-<arch>)
 set -euo pipefail
 
@@ -33,6 +33,10 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
+E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
+# The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
+export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-tags=${GO_TAGS}"
 OUT="${TRELLIS_E2E_OUT:-${ROOT}/docs/e2e006-linux.txt}"
 AUTHKEY_FILE="${TRELLIS_E2E_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey}"
 OVERLORD_KEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey-overlord}"
@@ -68,7 +72,7 @@ if [[ "${DRY}" == "1" ]]; then
   if [[ -n "${TRELLIS_E2E_TEST_BIN:-}" ]]; then
     echo "[dry-run] cmd: ${TRELLIS_E2E_TEST_BIN} -test.v -test.count=1 -test.timeout 30m -test.run ${RUN}"
   else
-    echo "[dry-run] cmd: (cd ${ROOT}/core && go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run ${RUN} ./e2e/e2e006)"
+    echo "[dry-run] cmd: (cd ${ROOT}/core && go test -v -count=1 -timeout 30m -tags ${E2E_TAGS} -run ${RUN} ./e2e/e2e006)"
   fi
   exit 0
 fi
@@ -92,7 +96,7 @@ mkdir -p "$(dirname "${OUT}")"
 if [[ ! -x "${BIN_DIR}/trellisd" ]]; then
   if command -v go >/dev/null 2>&1; then
     mkdir -p "${BIN_DIR}"
-    (cd "${ROOT}/core" && CGO_ENABLED=0 go build -o "${BIN_DIR}/" ./cmd/trellisd)
+    (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd)
   else
     echo "trellisd missing in ${BIN_DIR} and go is not on PATH" >&2
     exit 1
@@ -112,7 +116,7 @@ if [[ -n "${TRELLIS_E2E_TEST_BIN:-}" ]]; then
   (cd "${ROOT}" && "${TRELLIS_E2E_TEST_BIN}" -test.v -test.count=1 -test.timeout 30m -test.run "${RUN}") 2>&1 | tee "${OUT}"
   rc=${PIPESTATUS[0]}
 else
-  (cd "${ROOT}/core" && go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run "${RUN}" ./e2e/e2e006) 2>&1 | tee "${OUT}"
+  (cd "${ROOT}/core" && go test -v -count=1 -timeout 30m -tags "${E2E_TAGS}" -run "${RUN}" ./e2e/e2e006) 2>&1 | tee "${OUT}"
   rc=${PIPESTATUS[0]}
 fi
 set -e

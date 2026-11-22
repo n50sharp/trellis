@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
 cd "${ROOT}"
 
 unformatted="$(gofmt -l core)"
@@ -14,9 +15,9 @@ fi
 
 (
   cd "${ROOT}/core"
-  go vet ./...
-  go test ./...
-  GOOS=windows GOARCH=amd64 go vet ./...
+  go vet -tags "${GO_TAGS}" ./...
+  go test -tags "${GO_TAGS}" ./...
+  GOOS=windows GOARCH=amd64 go vet -tags "${GO_TAGS}" ./...
 )
 
 VERSION="$(git describe --always --dirty)"
@@ -36,8 +37,14 @@ for target in "${targets[@]}"; do
   mkdir -p "${out_dir}"
   (
     cd "${ROOT}/core"
-    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -tags "${GO_TAGS}" -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot
   )
+done
+
+# T073 (spec 006 scenario 8): a release trellisd must be built without Tailscale's PeerAPI server, or every
+# minion opens a random tailnet port. Fail if the build settings do not record the tag.
+for bin in "${ROOT}/bin/linux-amd64/trellisd" "${ROOT}/bin/linux-arm64/trellisd" "${ROOT}/bin/windows-amd64/trellisd.exe"; do
+  bash "${ROOT}/scripts/check-go-tags.sh" "${bin}"
 done
 
 ver_out="$("${ROOT}/bin/linux-amd64/trellisd" version)"

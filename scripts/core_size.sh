@@ -7,6 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
 BUDGET_FILE="${CORE_SIZE_BUDGET_FILE:-${ROOT}/scripts/core_size_budget.json}"
 
 if [[ ! -f "${BUDGET_FILE}" ]]; then
@@ -108,8 +109,8 @@ else
   mkdir -p "${linux_dir}" "${win_dir}"
   (
     cd "${ROOT}/core"
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "${linux_dir}/" ./cmd/trellisd ./cmd/trellis-boot
-    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "${win_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${linux_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${win_dir}/" ./cmd/trellisd ./cmd/trellis-boot
   )
 fi
 

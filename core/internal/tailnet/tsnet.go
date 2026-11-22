@@ -158,9 +158,14 @@ func (n *TSNetNode) Start(ctx context.Context) error {
 		n.mu.Unlock()
 		return nil
 	}
+	firstAttempt := !n.upAttempted
 	n.upAttempted = true
 	backend := n.backend
 	n.mu.Unlock()
+
+	if firstAttempt && peerAPICompiled() {
+		warnPeerAPI(n.log)
+	}
 
 	st, err := backend.Up(ctx)
 	if err != nil {

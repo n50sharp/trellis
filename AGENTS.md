@@ -7,5 +7,6 @@
    formats, tables, interfaces). Cite the section you implement in a comment at the top of the main file.
 4. Test first. Real SQLite in temp dirs, real sockets, real crypto. No network in tests.
 5. Go: module `trellis.dev/core` in `core/`, Go 1.27, `CGO_ENABLED=0`. Must pass `GOOS=windows go vet` too.
+   Build and test trellisd with `-tags "$(bash scripts/go-tags.sh)"` (`ts_omit_peerapiserver`: no Tailscale PeerAPI listener).
    TypeScript: pnpm workspace in `aux/`, Node 26, strict TS, tests with `node --test`.
 6. Commit with `<area>: <what>`. Do not push. Do not touch `docs/spec/` unless the card says so.

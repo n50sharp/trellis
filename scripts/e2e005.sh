@@ -8,7 +8,7 @@
 #
 # Env:
 #   TRELLIS_E2E_OUT       Output log path (default: <repo>/docs/e2e005-linux.txt)
-#   TRELLIS_E2E_TEST_BIN  Prebuilt test binary (go test -c -tags 'e2e privileged' ./e2e/e2e005)
+#   TRELLIS_E2E_TEST_BIN  Prebuilt test binary (go test -c -tags "$(bash scripts/go-tags.sh e2e privileged)" ./e2e/e2e005)
 #   TRELLIS_E2E_BIN_DIR   Prebuilt trellisd + trellis-boot (default: <repo>/bin/linux-<arch>)
 #   TRELLIS_E2E_AUX_DIR   Aux workspace with node_modules (default: <repo>/aux)
 set -euo pipefail
@@ -29,6 +29,10 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
+E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
+# The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
+export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-tags=${GO_TAGS}"
 OUT="${TRELLIS_E2E_OUT:-${ROOT}/docs/e2e005-linux.txt}"
 AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/aux}"
 
@@ -49,7 +53,7 @@ if [[ "${DRY}" == "1" ]]; then
   if [[ -n "${TRELLIS_E2E_TEST_BIN:-}" ]]; then
     echo "[dry-run] cmd: ${TRELLIS_E2E_TEST_BIN} -test.v -test.count=1 -test.timeout 30m -test.run ${RUN}"
   else
-    echo "[dry-run] cmd: (cd ${ROOT}/core && go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run ${RUN} ./e2e/e2e005)"
+    echo "[dry-run] cmd: (cd ${ROOT}/core && go test -v -count=1 -timeout 30m -tags ${E2E_TAGS} -run ${RUN} ./e2e/e2e005)"
   fi
   exit 0
 fi
@@ -77,7 +81,7 @@ fi
 if [[ ! -x "${BIN_DIR}/trellisd" || ! -x "${BIN_DIR}/trellis-boot" ]]; then
   if command -v go >/dev/null 2>&1; then
     mkdir -p "${BIN_DIR}"
-    (cd "${ROOT}/core" && CGO_ENABLED=0 go build -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
+    (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
   else
     echo "trellisd/trellis-boot missing in ${BIN_DIR} and go is not on PATH" >&2
     exit 1
@@ -91,7 +95,7 @@ if [[ -n "${TRELLIS_E2E_TEST_BIN:-}" ]]; then
   (cd "${ROOT}" && "${TRELLIS_E2E_TEST_BIN}" -test.v -test.count=1 -test.timeout 30m -test.run "${RUN}") 2>&1 | tee "${OUT}"
   rc=${PIPESTATUS[0]}
 else
-  (cd "${ROOT}/core" && go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run "${RUN}" ./e2e/e2e005) 2>&1 | tee "${OUT}"
+  (cd "${ROOT}/core" && go test -v -count=1 -timeout 30m -tags "${E2E_TAGS}" -run "${RUN}" ./e2e/e2e005) 2>&1 | tee "${OUT}"
   rc=${PIPESTATUS[0]}
 fi
 set -e

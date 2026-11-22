@@ -21,6 +21,8 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
+E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
 WIN_HOST="${TRELLIS_WIN_HOST:-ryzen}"
 BIN_DIR="${ROOT}/bin/windows-amd64"
 AUTHKEY_FILE="${TRELLIS_E2E_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey}"
@@ -38,8 +40,8 @@ if [[ "${DRY}" == "1" ]]; then
   echo "[dry-run] win_host=${WIN_HOST}"
   echo "[dry-run] authkey_file=${AUTHKEY_FILE}"
   echo "[dry-run] overlord_authkey_file=${OVERLORD_KEY_FILE}"
-  echo "[dry-run] build_linux: (cd ${ROOT}/core && CGO_ENABLED=0 go build -o ${LINUX_BIN_DIR}/ ./cmd/trellisd && CGO_ENABLED=0 go test -c -tags 'e2e privileged' -o ${LINUX_BIN_DIR}/e2e006.test ./e2e/e2e006)"
-  echo "[dry-run] build_windows: (cd ${ROOT}/core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o ${BIN_DIR}/ ./cmd/trellisd && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags 'e2e privileged' -o ${BIN_DIR}/e2e006.test.exe ./e2e/e2e006)"
+  echo "[dry-run] build_linux: (cd ${ROOT}/core && CGO_ENABLED=0 go build -tags ${GO_TAGS} -o ${LINUX_BIN_DIR}/ ./cmd/trellisd && CGO_ENABLED=0 go test -c -tags ${E2E_TAGS} -o ${LINUX_BIN_DIR}/e2e006.test ./e2e/e2e006)"
+  echo "[dry-run] build_windows: (cd ${ROOT}/core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags ${GO_TAGS} -o ${BIN_DIR}/ ./cmd/trellisd && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags ${E2E_TAGS} -o ${BIN_DIR}/e2e006.test.exe ./e2e/e2e006)"
   echo "[dry-run] start Linux overlord coordinator (TRELLIS_E2E_COORDINATOR=1)"
   echo "[dry-run] stage bin/windows-amd64 policy scripts schema + authkey_file + coord token -> ${WIN_HOST}:C:\\ProgramData\\trellis-e2e006-run"
   echo "[dry-run] run scripts\\e2e006.ps1 as SYSTEM with TRELLIS_E2E_ROLE=minion and TRELLIS_E2E_TEST_EXE=C:\\ProgramData\\trellis-e2e006-run\\bin\\windows-amd64\\e2e006.test.exe"
@@ -57,10 +59,10 @@ for kv in "TRELLIS_E2E_AUTHKEY_FILE:${AUTHKEY_FILE}" "TRELLIS_E2E_OVERLORD_AUTHK
 done
 
 mkdir -p "${BIN_DIR}" "${LINUX_BIN_DIR}"
-(cd "${ROOT}/core" && CGO_ENABLED=0 go build -o "${LINUX_BIN_DIR}/" ./cmd/trellisd)
-(cd "${ROOT}/core" && CGO_ENABLED=0 go test -c -tags 'e2e privileged' -o "${LINUX_BIN_DIR}/e2e006.test" ./e2e/e2e006)
-(cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "${BIN_DIR}/" ./cmd/trellisd)
-(cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags 'e2e privileged' -o "${BIN_DIR}/e2e006.test.exe" ./e2e/e2e006)
+(cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${LINUX_BIN_DIR}/" ./cmd/trellisd)
+(cd "${ROOT}/core" && CGO_ENABLED=0 go test -c -tags "${E2E_TAGS}" -o "${LINUX_BIN_DIR}/e2e006.test" ./e2e/e2e006)
+(cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd)
+(cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags "${E2E_TAGS}" -o "${BIN_DIR}/e2e006.test.exe" ./e2e/e2e006)
 
 K="$(mktemp -d)"
 COORD_PID=""

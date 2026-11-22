@@ -14,6 +14,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
 OUT="${TRELLIS_E2E_OUT:-${ROOT}/docs/e2e004-linux.txt}"
 AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/aux}"
 mkdir -p "$(dirname "${OUT}")"
@@ -42,7 +43,7 @@ BIN_DIR="${TRELLIS_E2E_BIN_DIR:-${ROOT}/bin/linux-${GOARCH}}"
 if [[ ! -x "${BIN_DIR}/trellisd" || ! -x "${BIN_DIR}/trellis-boot" ]]; then
   if command -v go >/dev/null 2>&1; then
     mkdir -p "${BIN_DIR}"
-    (cd "${ROOT}/core" && CGO_ENABLED=0 go build -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
+    (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
   else
     echo "trellisd/trellis-boot missing in ${BIN_DIR} and go is not on PATH" >&2
     exit 1

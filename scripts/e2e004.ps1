@@ -7,6 +7,7 @@
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
+$GoTags = & "$PSScriptRoot\go-tags.ps1"
 $OutFile = if ($env:TRELLIS_E2E_OUT) { $env:TRELLIS_E2E_OUT } else { Join-Path $Root 'docs\e2e004-windows.txt' }
 $Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'aux' }
 $BinDir = if ($env:TRELLIS_E2E_BIN_DIR) { $env:TRELLIS_E2E_BIN_DIR } else { Join-Path $Root 'bin\windows-amd64' }
@@ -32,7 +33,7 @@ if (-not (Test-Path (Join-Path $BinDir 'trellisd.exe')) -or -not (Test-Path (Joi
     Push-Location (Join-Path $Root 'core')
     try {
       $env:CGO_ENABLED = '0'
-      & go build -o "$BinDir\" ./cmd/trellisd ./cmd/trellis-boot
+      & go build -tags $GoTags -o "$BinDir\" ./cmd/trellisd ./cmd/trellis-boot
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally { Pop-Location }
   } else {

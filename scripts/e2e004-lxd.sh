@@ -4,6 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
 NAME="trellis-e2e004-$$"
 trap 'lxc delete -f "$NAME" >/dev/null 2>&1 || true' EXIT
 
@@ -15,7 +16,7 @@ case "${ARCH}" in
 esac
 
 if [[ ! -x "${ROOT}/bin/linux-${GOARCH}/trellisd" || ! -x "${ROOT}/bin/linux-${GOARCH}/trellis-boot" ]]; then
-  (cd "${ROOT}/core" && CGO_ENABLED=0 go build -o "${ROOT}/bin/linux-${GOARCH}/" ./cmd/trellisd ./cmd/trellis-boot)
+  (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${ROOT}/bin/linux-${GOARCH}/" ./cmd/trellisd ./cmd/trellis-boot)
 fi
 if [[ ! -d "${ROOT}/aux/node_modules/.pnpm" ]]; then
   (cd "${ROOT}/aux" && pnpm install --frozen-lockfile --offline)

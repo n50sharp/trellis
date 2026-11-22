@@ -5,12 +5,16 @@
 # Needs: Node 26 on PATH, the aux workspace installed (aux\node_modules; installed offline from the lockfile
 # if missing and pnpm is present).
 # Env:
-#   TRELLIS_E2E_TEST_EXE  prebuilt test exe (GOOS=windows go test -c -tags 'e2e privileged' ./e2e/); default: go test
+#   TRELLIS_E2E_TEST_EXE  prebuilt test exe (GOOS=windows go test -c -tags (scripts\go-tags.ps1 e2e privileged) ./e2e/); default: go test
 #   TRELLIS_E2E_BIN_DIR   prebuilt trellisd.exe / trellis-boot.exe (needed when there is no Go toolchain)
 #   TRELLIS_E2E_AUX_DIR   aux workspace with node_modules (default <repo>\aux)
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
+$GoTags = & "$PSScriptRoot\go-tags.ps1"
+$E2ETags = & "$PSScriptRoot\go-tags.ps1" e2e privileged
+# The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
+$env:GOFLAGS = (@($env:GOFLAGS, "-tags=$GoTags") | Where-Object { $_ }) -join ' '
 $CoreDir = Join-Path $Root 'core'
 $OutFile = Join-Path $Root 'specs\003-m1-agent-thinks\e2e-windows.txt'
 $Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'aux' }
@@ -42,7 +46,7 @@ if ($env:TRELLIS_E2E_TEST_EXE) {
 } else {
   Push-Location $CoreDir
   try {
-    & go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run $Run ./e2e/ 2>&1 | Tee-Object -FilePath $OutFile
+    & go test -v -count=1 -timeout 30m -tags $E2ETags -run $Run ./e2e/ 2>&1 | Tee-Object -FilePath $OutFile
     $rc = $LASTEXITCODE
   } finally { Pop-Location }
 }
