@@ -1,0 +1,29 @@
+e2e007 Linux run 2026-11-22/23: overlord in an LXD container (Ubuntu 24.04) on the owner's real tailnet (taile6e66b.ts.net), release 0.7.0-e2e signed with a dev release key; scenarios 3-14, one go:
+
+=== RUN   TestS03_JoinOutcomesAndIdentity
+--- PASS: TestS03_JoinOutcomesAndIdentity (21.11s)
+=== RUN   TestS04_LeastScope
+--- PASS: TestS04_LeastScope (30.38s)
+=== RUN   TestS05_ShortLivedCredential
+--- PASS: TestS05_ShortLivedCredential (149.11s)
+=== RUN   TestS06_KeyRotation
+--- PASS: TestS06_KeyRotation (22.42s)
+=== RUN   TestS07_RevokeAndReinstall
+--- PASS: TestS07_RevokeAndReinstall (31.60s)
+=== RUN   TestS08_LargeObject
+--- PASS: TestS08_LargeObject (100.31s)
+=== RUN   TestS09_OrphanMode
+--- PASS: TestS09_OrphanMode (63.45s)
+=== RUN   TestS10_NoPolicyBundle
+=== RUN   TestS10_NoPolicyBundle/without_policy_flag
+=== RUN   TestS10_NoPolicyBundle/broken_policy_bundle
+--- PASS: TestS10_NoPolicyBundle (6.73s)
+=== RUN   TestS11_DegradedViewOfflineControl
+--- PASS: TestS11_DegradedViewOfflineControl (58.24s)
+=== RUN   TestS12_PolicyHardLineBreaker
+--- PASS: TestS12_PolicyHardLineBreaker (50.44s)
+=== RUN   TestS13_UntrustedContent
+--- PASS: TestS13_UntrustedContent (35.59s)
+=== RUN   TestS14_ArtifactsAndVersion
+--- PASS: TestS14_ArtifactsAndVersion (23.40s)
+PASS
