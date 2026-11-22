@@ -60,6 +60,11 @@ dashboard pages. Sprint 6 registers a minion by an explicit admin command instea
 
 Carried: the sprint-4 and sprint-5 suites (`scripts/ci.sh`, `scripts/e2e004*`, `scripts/e2e005*`) stay green.
 
+## Result (2026-11-22)
+`e2e006` was run on the owner's real tailnet from a throwaway LXD container as the overlord side
+(`docs/e2e006-linux.txt`): scenarios 1, 2, 3, 4, 5, 6, 7, 9, 10, 11 all pass. Scenario 8 needs the
+ordinary-device (no-tag) auth key; the Windows (ryzen) minion half has not been run yet.
+
 ## Design decisions
 1. **Tailnet access is one interface.** `core/internal/tailnet`: `Start`, `Self`, `Peers()` (with tags and node
    keys), `WhoIs(addr)`, `Dial`, `Listen`; a tsnet implementation and a fake. Every other package uses the
