@@ -15,6 +15,7 @@ import (
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/natsx"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/tailnet"
 	"trellis.dev/core/internal/vault"
@@ -267,6 +268,16 @@ func TestHundredCommandsSurviveOverlordRestart(t *testing.T) {
 	ov, mn := fleetPair(t, fn)
 	id := selfID(mn)
 	mn.stop()
+	// Wait until the server dropped the stopped minion's pull requests; a command sent into a
+	// stale pull is only redelivered after AckWait (30 s), which is correct but slow for a test.
+	waitFor(t, "no waiting pulls", func() bool {
+		c, err := ov.rt.ovd.js.Consumer(context.Background(), natsx.StreamName(id), natsx.ConsumerName(id))
+		if err != nil {
+			return false
+		}
+		info, err := c.Info(context.Background())
+		return err == nil && info.NumWaiting == 0
+	})
 	for i := 0; i < 100; i++ {
 		if _, err := ov.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: id,
 			Payload: json.RawMessage(fmt.Sprintf(`{"nonce":"%d"}`, i))}); err != nil {
@@ -292,6 +303,9 @@ func TestHundredCommandsSurviveOverlordRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "100 commands", func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 100 })
+	if n := mn.rt.Link().Unhandled(); n != 0 {
+		t.Fatalf("%d commands reached no handler", n)
+	}
 	time.Sleep(300 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
