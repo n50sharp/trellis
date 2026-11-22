@@ -44,7 +44,7 @@ trellisd (estimate / hard cap). Totals come from `scripts/s7_cards_draft.py --to
   E26-S02 2)
 - [x] T077 [claude] 2 pts, ~130: `core/internal/fleetobj`: 128 KiB chunks, assembler with whole-object SHA-256
   check, 64 MiB cap (E12-S07 2)
-- [ ] T078 [claude] 5 pts, 0 core: aux: policy check on every tool call, 3-denial circuit breaker, guard kind
+- [x] T078 [claude] 5 pts, 0 core: aux: policy check on every tool call, 3-denial circuit breaker, guard kind
   `unavailable` for the old misuse, untrusted shell/process/fleet text, `trellis status` degraded banner (E10-S01 2,
   E10-S05 1, E10-S06 1, E26-S03 1)
 - [x] T079 [claude] 4 pts, 0 core: `scripts/release.sh` (build once per target, version baked, SHA256SUMS, 7.1
