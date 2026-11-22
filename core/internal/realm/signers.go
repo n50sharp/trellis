@@ -54,11 +54,12 @@ func (d *TwoSigners) Record(node string, epoch int64, at time.Time) *ledger.Even
 	cut := at.Add(-d.window)
 	kept := d.recs[:0]
 	for _, r := range d.recs {
-		if r.at.After(cut) && r.node != node {
+		// Keep every message in the window, one record per (node, epoch) with its latest time: a stale or
+		// reordered message at a lower epoch must not evict that node's record of a higher epoch.
+		if r.at.After(cut) && (r.node != node || r.epoch != epoch) {
 			kept = append(kept, r)
 		}
 	}
-	// One record per node: the latest message of that node.
 	d.recs = append(kept, signRec{node: node, epoch: epoch, at: at})
 
 	var top int64

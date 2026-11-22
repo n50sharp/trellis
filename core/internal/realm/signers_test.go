@@ -83,3 +83,27 @@ func TestTwoSignersWindowSlides(t *testing.T) {
 		t.Fatal("after the window only one signer remains")
 	}
 }
+
+// A stale, reordered message from a signer must not evict its record of the highest epoch: two signers on
+// the same highest epoch keep the minion read-only (spec 006 scenario 6).
+func TestTwoSignersStaleMessageKeepsReadOnly(t *testing.T) {
+	d := NewTwoSigners("r_test", 0)
+	t0 := time.Unix(1_700_000_000, 0)
+	d.Record("a", 2, t0)
+	if ev := d.Record("b", 2, t0.Add(time.Second)); ev == nil || !d.ReadOnly() {
+		t.Fatalf("two signers on epoch 2: ev=%v readOnly=%v", ev, d.ReadOnly())
+	}
+	if ev := d.Record("a", 1, t0.Add(2*time.Second)); ev != nil || !d.ReadOnly() {
+		t.Fatalf("stale epoch-1 message from a un-fenced the minion: ev=%v readOnly=%v", ev, d.ReadOnly())
+	}
+	if ev := d.Record("b", 1, t0.Add(3*time.Second)); ev != nil || !d.ReadOnly() {
+		t.Fatalf("stale epoch-1 message from b un-fenced the minion: ev=%v readOnly=%v", ev, d.ReadOnly())
+	}
+	if got := d.Signers(); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("signers = %v, want [a b]", got)
+	}
+	// A single signer on a higher epoch (after realm promote) clears read-only.
+	if ev := d.Record("c", 3, t0.Add(90*time.Second)); ev != nil || d.ReadOnly() {
+		t.Fatalf("single signer on epoch 3 should clear read-only: ev=%v readOnly=%v", ev, d.ReadOnly())
+	}
+}
