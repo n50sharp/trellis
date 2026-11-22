@@ -328,6 +328,7 @@
       "params": {},
       "result": {
         "epoch": "int64",
+        "health": "[]heartbeat.NodeState",
         "link": "string",
         "node_id": "string",
         "node_key": "string",
@@ -1120,6 +1121,7 @@
     },
     "fleetd.Status": {
       "epoch": "int64",
+      "health": "[]heartbeat.NodeState",
       "link": "string",
       "node_id": "string",
       "node_key": "string",
@@ -1132,6 +1134,19 @@
       "realm_id": "string",
       "rejected": "map[string]uint64",
       "role": "string",
+      "state": "string"
+    },
+    "heartbeat.Info": {
+      "aux_version": "string",
+      "core_version": "string",
+      "probation": "bool",
+      "restarts": "int"
+    },
+    "heartbeat.NodeState": {
+      "info": "heartbeat.Info",
+      "last_seen": "time.Time",
+      "missed": "int",
+      "node_id": "string",
       "state": "string"
     },
     "ledger.Receipt": {
