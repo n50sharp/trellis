@@ -4,6 +4,8 @@
 Description=Trellis Harness Boot Shim
 After=network-online.target
 Wants=network-online.target
+# T079 (spec 007 decision 15): the .deb enables the unit; it runs only once the installer wrote core.toml.
+ConditionPathExists=/etc/trellis/core.toml
 
 [Service]
 Type=notify
