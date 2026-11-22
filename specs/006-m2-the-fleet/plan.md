@@ -36,7 +36,7 @@ Sprint 6 first card (T060): spike: tsnet + embedded NATS in `trellisd`, measured
 addendum. Nothing else in sprint 6 starts before the owner has seen the numbers.
 
 ## Method (same as M1)
-Spec-kit per sprint (`specs/006..010`), cards on board `trellis-harness`, two lanes (agy primary, t3-claude fallback),
+Spec-kit per sprint (`specs/006..010`), cards on board `trellis-harness`; builder from sprint 7: t3-claude only (owner 2026-11-22, "use Claude Code for the factory"),
 worktree per card, orchestrator verifies by merging into a scratch checkout and runs the privileged suites. Core size
 ratchet and `api_compat.py` stay in force. Each sprint ends with its own privileged acceptance run, like e2e004/e2e005.
 
