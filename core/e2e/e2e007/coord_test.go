@@ -146,6 +146,28 @@ func (c *coordClient) startOverlord(t *testing.T) fleetd.RealmStatus {
 	return st
 }
 
+func (c *coordClient) startOverlordSub(t *testing.T, kinds ...string) fleetd.RealmStatus {
+	t.Helper()
+	var st fleetd.RealmStatus
+	c.call(t, "/v1/start-overlord", map[string]any{"sub_kinds": kinds}, &st)
+	return st
+}
+
+func (c *coordClient) approvalsList(t *testing.T, state string) []map[string]any {
+	t.Helper()
+	var out struct {
+		Approvals []map[string]any `json:"approvals"`
+	}
+	c.call(t, "/v1/approvals-list", map[string]string{"state": state}, &out)
+	return out.Approvals
+}
+
+func (c *coordClient) approvalsDecide(id, decision, reason string) error {
+	return c.callErr("/v1/approvals-decide", map[string]string{
+		"id": id, "decision": decision, "reason": reason,
+	}, nil)
+}
+
 func (c *coordClient) nodeInvite(t *testing.T, osName string) string {
 	t.Helper()
 	var out struct {
@@ -288,16 +310,19 @@ type coordServer struct {
 func runCoordinatorMain() error {
 	listenAddr := strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_LISTEN"))
 	if listenAddr == "" {
-		listenAddr = "0.0.0.0:0"
+		listenAddr = "127.0.0.1:0"
 	}
 	tokenFile := strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_TOKEN_FILE"))
-	var token string
-	if tokenFile != "" {
-		b, err := os.ReadFile(tokenFile)
-		if err != nil {
-			return err
-		}
-		token = strings.TrimSpace(string(b))
+	if tokenFile == "" {
+		return errors.New("TRELLIS_E2E_COORD_TOKEN_FILE is required")
+	}
+	b, err := os.ReadFile(tokenFile)
+	if err != nil {
+		return err
+	}
+	token := strings.TrimSpace(string(b))
+	if token == "" {
+		return errors.New("TRELLIS_E2E_COORD_TOKEN_FILE is empty")
 	}
 	overlordKey := strings.TrimSpace(os.Getenv("TRELLIS_E2E_OVERLORD_AUTHKEY_FILE"))
 	if overlordKey == "" {
@@ -310,16 +335,23 @@ func runCoordinatorMain() error {
 	}
 	trellisdExe := strings.TrimSpace(os.Getenv("TRELLIS_E2E_TRELLISD_BIN"))
 	if trellisdExe == "" {
+		trellisdExe = strings.TrimSpace(os.Getenv("TRELLIS_E2E_TRELLISD"))
+	}
+	if trellisdExe == "" {
 		arch := "amd64"
 		if runtime.GOARCH == "arm64" {
 			arch = "arm64"
 		}
 		trellisdExe = filepath.Join(repoRoot, "bin", runtime.GOOS+"-"+arch, "trellisd"+exeSuffix())
 	}
+	policyDir := strings.TrimSpace(os.Getenv("TRELLIS_E2E_POLICY_DIR"))
+	if policyDir == "" {
+		policyDir = filepath.Join(repoRoot, "policy")
+	}
 
 	cs := &coordServer{
 		trellisdExe: trellisdExe,
-		policyDir:   filepath.Join(repoRoot, "policy"),
+		policyDir:   policyDir,
 		repoRoot:    repoRoot,
 		releaseDir:  strings.TrimSpace(os.Getenv("TRELLIS_E2E_RELEASE_DIR")),
 		overlordKey: overlordKey,
@@ -373,22 +405,30 @@ func (cs *coordServer) cleanupAll() {
 
 func (cs *coordServer) handler() http.Handler {
 	mux := http.NewServeMux()
-	auth := func(next http.HandlerFunc) http.HandlerFunc {
+	authMethod := func(method string, next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost {
+			if r.Method != method {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
 			}
-			if cs.token != "" {
-				got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-				if subtle.ConstantTimeCompare([]byte(got), []byte(cs.token)) != 1 {
-					http.Error(w, "unauthorized", http.StatusUnauthorized)
-					return
-				}
+			if cs.token == "" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(cs.token)) != 1 {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
 			}
 			next(w, r)
 		}
 	}
+	auth := func(next http.HandlerFunc) http.HandlerFunc {
+		return authMethod(http.MethodPost, next)
+	}
+	mux.HandleFunc("/healthz", authMethod(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		writeHTTPJSON(w, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("/v1/reset", auth(cs.handleReset))
 	mux.HandleFunc("/v1/ensure-overlord", auth(cs.handleEnsureOverlord))
 	mux.HandleFunc("/v1/stop-overlord", auth(cs.handleStopOverlord))
@@ -408,6 +448,8 @@ func (cs *coordServer) handler() http.Handler {
 	mux.HandleFunc("/v1/sub-start", auth(cs.handleSubStart))
 	mux.HandleFunc("/v1/sub-wait", auth(cs.handleSubWait))
 	mux.HandleFunc("/v1/sub-hello-collect", auth(cs.handleSubHelloCollect))
+	mux.HandleFunc("/v1/approvals-list", auth(cs.handleApprovalsList))
+	mux.HandleFunc("/v1/approvals-decide", auth(cs.handleApprovalsDecide))
 	return mux
 }
 
@@ -633,7 +675,13 @@ func (cs *coordServer) handleKill9Overlord(w http.ResponseWriter, _ *http.Reques
 	writeHTTPJSON(w, map[string]bool{"ok": true})
 }
 
-func (cs *coordServer) handleStartOverlord(w http.ResponseWriter, _ *http.Request) {
+func (cs *coordServer) handleStartOverlord(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SubKinds []string `json:"sub_kinds"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if cs.ov == nil {
@@ -644,12 +692,63 @@ func (cs *coordServer) handleStartOverlord(w http.ResponseWriter, _ *http.Reques
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	if len(req.SubKinds) > 0 {
+		if cs.subCancel != nil {
+			cs.subCancel()
+			cs.subCancel = nil
+		}
+		if ch, cancel, err := subscribeStream(cs.ov.adminEP, req.SubKinds); err == nil {
+			cs.subCh, cs.subCancel = ch, cancel
+		}
+	}
 	st, err := cs.ov.realmStatus()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	writeHTTPJSON(w, st)
+}
+
+func (cs *coordServer) handleApprovalsList(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		State string `json:"state"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	ov := cs.getOverlord()
+	if ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
+	raw, err := callJSONRPC(ov.adminEP, true, "approvals.list", map[string]any{"state": req.State})
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
+}
+
+func (cs *coordServer) handleApprovalsDecide(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID       string `json:"id"`
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	ov := cs.getOverlord()
+	if ov == nil {
+		http.Error(w, "no overlord", 400)
+		return
+	}
+	raw, err := callJSONRPC(ov.adminEP, true, "approvals.decide", map[string]any{
+		"id": req.ID, "decision": req.Decision, "reason": req.Reason,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
 }
 
 func (cs *coordServer) handleNodeInvite(w http.ResponseWriter, r *http.Request) {

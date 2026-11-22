@@ -3,8 +3,14 @@
 package e2e007_test
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -147,5 +153,83 @@ func TestUnit_SummarizeNodeDiagIncludesStatusAndEvents(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("diagnostics missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestUnit_CoordAuthFailClosedAndHealthz(t *testing.T) {
+	// Empty token must fail closed (401) rather than bypassing auth.
+	srvEmpty := httptest.NewServer((&coordServer{}).handler())
+	defer srvEmpty.Close()
+	for _, m := range []string{http.MethodGet, http.MethodPost} {
+		req, _ := http.NewRequest(m, srvEmpty.URL+"/v1/reset", nil)
+		resp, err := srvEmpty.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		want := http.StatusUnauthorized
+		if m == http.MethodGet {
+			want = http.StatusMethodNotAllowed
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("empty-token %s /v1/reset status=%d, want %d", m, resp.StatusCode, want)
+		}
+	}
+
+	srv := httptest.NewServer((&coordServer{token: "secret-tok"}).handler())
+	defer srv.Close()
+
+	respNoTok, err := srv.Client().Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respNoTok.Body.Close()
+	if respNoTok.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /healthz status=%d, want 401", respNoTok.StatusCode)
+	}
+
+	reqOK, _ := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
+	reqOK.Header.Set("Authorization", "Bearer secret-tok")
+	respOK, err := srv.Client().Do(reqOK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respOK.Body.Close()
+	if respOK.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated GET /healthz status=%d, want 200", respOK.StatusCode)
+	}
+}
+
+func TestUnit_PolicyDecideP99(t *testing.T) {
+	repo := findRepoRoot(t)
+	measurePolicyDecideP99(t, filepath.Join(repo, "policy"))
+}
+
+func TestUnit_ParseReleaseKeys(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+
+	for name, raw := range map[string][]byte{
+		"pem":        pemBytes,
+		"hex_seed":   []byte(hex.EncodeToString(priv.Seed())),
+		"b64_seed":   []byte(base64.StdEncoding.EncodeToString(priv.Seed())),
+		"b64_priv64": []byte(base64.StdEncoding.EncodeToString(priv)),
+	} {
+		got, err := parseReleasePrivateKeyPub(raw)
+		if err != nil || !bytes.Equal(got, pub) {
+			t.Fatalf("%s: got=%x err=%v", name, got, err)
+		}
+	}
+
+	gotPub, err := parseReleasePublicKey([]byte(base64.StdEncoding.EncodeToString(pub)))
+	if err != nil || !bytes.Equal(gotPub, pub) {
+		t.Fatalf("pub b64: got=%x err=%v", gotPub, err)
 	}
 }

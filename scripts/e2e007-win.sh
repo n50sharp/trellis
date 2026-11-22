@@ -15,24 +15,33 @@ COORD_TMP=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --dry) DRY=1; shift ;;
+    --dry|--dry-run) DRY=1; shift ;;
     --ryzen) RYZEN_HOST="$2"; shift 2 ;;
     --run) PATTERN="$2"; shift 2 ;;
     *) echo "usage: $0 [--dry] [--ryzen host] [--run <go-test-regex>]" >&2; exit 2 ;;
   esac
 done
 
+BUILD_TAGS="$(bash "${REPO_ROOT}/scripts/go-tags.sh")"
 GO_TAGS="$(bash "${REPO_ROOT}/scripts/go-tags.sh" e2e privileged)"
+
+ARCH="$(uname -m)"
+case "${ARCH}" in
+  x86_64|amd64) LINUX_GOARCH="amd64" ;;
+  aarch64|arm64) LINUX_GOARCH="arm64" ;;
+  *) echo "unsupported arch ${ARCH}" >&2; exit 1 ;;
+esac
 
 if [[ "${DRY}" -eq 1 ]]; then
   echo "[e2e007-win] DRY RUN (zero ssh, zero keys, zero network):"
   echo "  repo_root:  ${REPO_ROOT}"
   echo "  ryzen_host: ${RYZEN_HOST}"
   echo "  stage_dir:  ${STAGE_WIN}"
+  echo "  log_out:    ${LOG_OUT}"
   echo "  go_tags:    ${GO_TAGS}"
   echo "  pattern:    ${PATTERN}"
-  echo "  would build: GOOS=windows GOARCH=amd64 trellisd.exe, trellis-boot.exe, e2e007.test.exe"
-  echo "  would stage: bin/windows-amd64, policy, schema, aux (via untar.mjs), scripts/e2e007.ps1"
+  echo "  would build: TRELLIS_E2E_RELEASE_DIR via scripts/release.sh + e2e007-linux.test + e2e007.test.exe"
+  echo "  would stage: release/, bin/windows-amd64, policy, schema, aux (via untar.mjs), scripts/e2e007.ps1, release-pubkey.txt"
   (cd "${REPO_ROOT}/core" && GOOS=windows go vet -tags "${GO_TAGS}" ./e2e/e2e007/)
   echo "[e2e007-win] dry check ok"
   exit 0
@@ -41,6 +50,7 @@ fi
 cleanup() {
   if [[ -n "${COORD_PID}" ]]; then
     kill "${COORD_PID}" >/dev/null 2>&1 || true
+    wait "${COORD_PID}" >/dev/null 2>&1 || true
   fi
   if [[ -n "${COORD_TMP}" ]]; then
     rm -rf "${COORD_TMP}"
@@ -49,8 +59,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-export TRELLIS_E2E_AUTHKEY_FILE="${TRELLIS_E2E_AUTHKEY_FILE:-/etc/trellis/e2e-authkey}"
-export TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-${TRELLIS_E2E_AUTHKEY_FILE}}"
+if [[ -z "${TRELLIS_E2E_AUTHKEY_FILE:-}" ]]; then
+  if [[ -s "${HOME}/.config/trellis-e2e/authkey" ]]; then
+    TRELLIS_E2E_AUTHKEY_FILE="${HOME}/.config/trellis-e2e/authkey"
+  else
+    TRELLIS_E2E_AUTHKEY_FILE="/etc/trellis/e2e-authkey"
+  fi
+fi
+if [[ -z "${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-}" ]]; then
+  if [[ -s "${HOME}/.config/trellis-e2e/authkey-overlord" ]]; then
+    TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${HOME}/.config/trellis-e2e/authkey-overlord"
+  else
+    TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${TRELLIS_E2E_AUTHKEY_FILE}"
+  fi
+fi
+export TRELLIS_E2E_AUTHKEY_FILE
+export TRELLIS_E2E_OVERLORD_AUTHKEY_FILE
 if [[ ! -s "${TRELLIS_E2E_AUTHKEY_FILE}" ]]; then
   echo "missing or empty TRELLIS_E2E_AUTHKEY_FILE=${TRELLIS_E2E_AUTHKEY_FILE}" >&2
   exit 1
@@ -60,12 +84,25 @@ COORD_TMP="$(mktemp -d)"
 STAGE_LOCAL="${COORD_TMP}/stage"
 mkdir -p "${STAGE_LOCAL}/bin/windows-amd64" "${STAGE_LOCAL}/scripts"
 
+if [[ -z "${TRELLIS_E2E_RELEASE_DIR:-}" ]]; then
+  REL_TMP="${COORD_TMP}/release"
+  mkdir -p "${REL_TMP}"
+  rel_args=("0.7.0-e2e" --out "${REL_TMP}" --allow-dirty)
+  if [[ -z "${TRELLIS_RELEASE_KEY_FILE:-}" ]]; then
+    rel_args+=(--unsigned)
+  fi
+  bash "${REPO_ROOT}/scripts/release.sh" "${rel_args[@]}"
+  export TRELLIS_E2E_RELEASE_DIR="${REL_TMP}"
+fi
+
+cp -R "${TRELLIS_E2E_RELEASE_DIR}" "${STAGE_LOCAL}/release"
+cp "${TRELLIS_E2E_RELEASE_DIR}/linux-${LINUX_GOARCH}/trellisd" "${COORD_TMP}/trellisd"
+cp "${TRELLIS_E2E_RELEASE_DIR}/windows-amd64/trellisd.exe" "${STAGE_LOCAL}/bin/windows-amd64/trellisd.exe"
+cp "${TRELLIS_E2E_RELEASE_DIR}/windows-amd64/trellis-boot.exe" "${STAGE_LOCAL}/bin/windows-amd64/trellis-boot.exe"
+
 (
   cd "${REPO_ROOT}/core"
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${COORD_TMP}/trellisd" ./cmd/trellisd
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags "${GO_TAGS}" -o "${COORD_TMP}/e2e007-linux.test" ./e2e/e2e007
-  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${STAGE_LOCAL}/bin/windows-amd64/trellisd.exe" ./cmd/trellisd
-  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${STAGE_LOCAL}/bin/windows-amd64/trellis-boot.exe" ./cmd/trellis-boot
+  CGO_ENABLED=0 GOOS=linux GOARCH="${LINUX_GOARCH}" go test -c -tags "${GO_TAGS}" -o "${COORD_TMP}/e2e007-linux.test" ./e2e/e2e007
   CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags "${GO_TAGS}" -o "${STAGE_LOCAL}/e2e007.test.exe" ./e2e/e2e007
 )
 
@@ -73,6 +110,10 @@ cp -R "${REPO_ROOT}/policy" "${STAGE_LOCAL}/policy"
 cp -R "${REPO_ROOT}/schema" "${STAGE_LOCAL}/schema"
 cp "${REPO_ROOT}/scripts/e2e007.ps1" "${STAGE_LOCAL}/scripts/e2e007.ps1"
 cp "${TRELLIS_E2E_AUTHKEY_FILE}" "${STAGE_LOCAL}/authkey"
+
+if [[ -n "${TRELLIS_RELEASE_KEY_FILE:-}" && -r "${TRELLIS_RELEASE_KEY_FILE}" ]]; then
+  node "${REPO_ROOT}/aux/scripts/sign-artifact.mts" pubkey --key-file "${TRELLIS_RELEASE_KEY_FILE}" > "${STAGE_LOCAL}/release-pubkey.txt"
+fi
 
 # Stage aux (without node_modules) using tar+untar.mjs on Windows so `aux` path is preserved cleanly.
 tar --exclude='node_modules' --exclude='.git' -C "${REPO_ROOT}" -czf "${STAGE_LOCAL}/aux.tgz" aux
@@ -103,7 +144,21 @@ for (let off = 0; off + 512 <= tar.length; ) {
 }
 EOF
 
-HOST_IP="${TRELLIS_E2E_COORD_HOST:-$(hostname -I | awk '{print $1}')}"
+HOST_IP="${TRELLIS_E2E_COORD_HOST:-}"
+if [[ -z "${HOST_IP}" ]]; then
+  WIN_IP="$(ssh -G "${RYZEN_HOST}" | awk '/^hostname / {print $2; exit}' || true)"
+  if [[ -n "${WIN_IP}" ]]; then
+    HOST_IP="$(ip route get "${WIN_IP}" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+  fi
+fi
+if [[ -z "${HOST_IP}" ]]; then
+  HOST_IP="$(hostname -I | awk '{print $1}')"
+fi
+if [[ -z "${HOST_IP}" ]]; then
+  echo "could not determine coordinator IP reachable from ${RYZEN_HOST}; set TRELLIS_E2E_COORD_HOST" >&2
+  exit 1
+fi
+
 COORD_PORT="${TRELLIS_E2E_COORD_PORT:-41997}"
 COORD_TOK="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 printf '%s\n' "${COORD_TOK}" > "${COORD_TMP}/coord-token"
@@ -113,31 +168,46 @@ TRELLIS_E2E_COORDINATOR=1 \
 TRELLIS_E2E_COORD_LISTEN="${HOST_IP}:${COORD_PORT}" \
 TRELLIS_E2E_COORD_TOKEN_FILE="${COORD_TMP}/coord-token" \
 TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE}" \
-TRELLIS_E2E_TRELLISD="${COORD_TMP}/trellisd" \
+TRELLIS_E2E_REPO_ROOT="${REPO_ROOT}" \
+TRELLIS_E2E_TRELLISD_BIN="${COORD_TMP}/trellisd" \
 TRELLIS_E2E_POLICY_DIR="${REPO_ROOT}/policy" \
+TRELLIS_E2E_RELEASE_DIR="${TRELLIS_E2E_RELEASE_DIR}" \
   "${COORD_TMP}/e2e007-linux.test" > "${COORD_TMP}/coord.log" 2>&1 &
 COORD_PID=$!
 
-for _ in $(seq 1 30); do
-  if curl -fsS "http://${HOST_IP}:${COORD_PORT}/healthz" >/dev/null 2>&1; then
+READY=0
+for _ in $(seq 1 40); do
+  if ! kill -0 "${COORD_PID}" 2>/dev/null; then
+    echo "coordinator exited prematurely:" >&2
+    cat "${COORD_TMP}/coord.log" >&2
+    exit 1
+  fi
+  if curl -fsS -H "Authorization: Bearer ${COORD_TOK}" "http://${HOST_IP}:${COORD_PORT}/healthz" >/dev/null 2>&1; then
+    READY=1
     break
   fi
-  sleep 0.5
+  sleep 0.25
 done
+if [[ "${READY}" -ne 1 ]]; then
+  echo "timed out waiting for coordinator /healthz at ${HOST_IP}:${COORD_PORT}:" >&2
+  cat "${COORD_TMP}/coord.log" >&2
+  exit 1
+fi
 
 ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\" rmdir /S /Q \"${STAGE_WIN}\" & mkdir \"${STAGE_WIN}\""
 scp -r "${STAGE_LOCAL}/." "${RYZEN_HOST}:${STAGE_SCP}"
-ssh "${RYZEN_HOST}" "cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\aux\" && pnpm install --offline || pnpm install"
+ssh "${RYZEN_HOST}" "set \"PATH=D:\\Program Files\\nodejs;C:\\Program Files\\nodejs;%PATH%\" && cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\aux\" && (pnpm install --offline || pnpm install)"
 
 ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E007 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e007.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}'\" && schtasks /Run /TN TrellisE2E007"
 
-for _ in $(seq 1 360); do
+for _ in $(seq 1 450); do
   if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" exit 0 else exit 1" >/dev/null 2>&1; then
     break
   fi
   sleep 2
 done
 
+mkdir -p "$(dirname "${LOG_OUT}")"
 scp "${RYZEN_HOST}:${STAGE_SCP}/e2e007-windows.txt" "${LOG_OUT}"
 cat "${LOG_OUT}"
 RC="$(ssh "${RYZEN_HOST}" "type \"${STAGE_WIN}\\exit.code\"" | tr -d '\r\n')"

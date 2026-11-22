@@ -27,9 +27,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -39,6 +41,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,6 +52,7 @@ import (
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
 )
@@ -89,21 +93,22 @@ func (b *syncBuf) String() string {
 }
 
 type e7Env struct {
-	repoRoot        string
-	policyDir       string
-	auxDir          string
-	trellisdExe     string
-	bootExe         string
-	nodeExe         string
-	role            string // "overlord" or "minion"
-	minionAuthFile  string
-	overlordKeyFile string
-	overlordHost    string
-	releaseDir      string
-	releaseKeyFile  string
-	images          []string
-	pinFile         string
-	coord           *coordClient
+	repoRoot          string
+	policyDir         string
+	auxDir            string
+	trellisdExe       string
+	bootExe           string
+	nodeExe           string
+	role              string // "overlord" or "minion"
+	minionAuthFile    string
+	overlordKeyFile   string
+	overlordHost      string
+	releaseDir        string
+	releaseKeyFile    string
+	releasePubKeyFile string
+	images            []string
+	pinFile           string
+	coord             *coordClient
 }
 
 func resolveE7Env(t *testing.T) e7Env {
@@ -214,21 +219,22 @@ func resolveE7Env(t *testing.T) e7Env {
 	}
 
 	return e7Env{
-		repoRoot:        repoRoot,
-		policyDir:       filepath.Join(repoRoot, "policy"),
-		auxDir:          auxDir,
-		trellisdExe:     trellisdExe,
-		bootExe:         bootExe,
-		nodeExe:         nodeExe,
-		role:            role,
-		minionAuthFile:  minionKey,
-		overlordKeyFile: overlordKey,
-		overlordHost:    strings.TrimSpace(os.Getenv("TRELLIS_E2E_OVERLORD_HOST")),
-		releaseDir:      strings.TrimSpace(os.Getenv("TRELLIS_E2E_RELEASE_DIR")),
-		releaseKeyFile:  strings.TrimSpace(os.Getenv("TRELLIS_RELEASE_KEY_FILE")),
-		images:          resolveLXDImages(),
-		pinFile:         strings.TrimSpace(os.Getenv("TRELLIS_E2E_PIN_FILE")),
-		coord:           cc,
+		repoRoot:          repoRoot,
+		policyDir:         filepath.Join(repoRoot, "policy"),
+		auxDir:            auxDir,
+		trellisdExe:       trellisdExe,
+		bootExe:           bootExe,
+		nodeExe:           nodeExe,
+		role:              role,
+		minionAuthFile:    minionKey,
+		overlordKeyFile:   overlordKey,
+		overlordHost:      strings.TrimSpace(os.Getenv("TRELLIS_E2E_OVERLORD_HOST")),
+		releaseDir:        strings.TrimSpace(os.Getenv("TRELLIS_E2E_RELEASE_DIR")),
+		releaseKeyFile:    strings.TrimSpace(os.Getenv("TRELLIS_RELEASE_KEY_FILE")),
+		releasePubKeyFile: strings.TrimSpace(os.Getenv("TRELLIS_RELEASE_PUBKEY_FILE")),
+		images:            resolveLXDImages(),
+		pinFile:           strings.TrimSpace(os.Getenv("TRELLIS_E2E_PIN_FILE")),
+		coord:             cc,
 	}
 }
 
@@ -441,6 +447,7 @@ type nodeSpec struct {
 	noPolicy        bool
 	customPolicyDir string
 	fleetDisabled   bool
+	nodeExe         string
 }
 
 type fleetNode struct {
@@ -588,6 +595,9 @@ func (n *fleetNode) startErr(t *testing.T) error {
 			pdir = n.spec.customPolicyDir
 		}
 		args = append(args, "--policy", pdir)
+	}
+	if n.spec.nodeExe != "" {
+		args = append(args, "--node", n.spec.nodeExe)
 	}
 	if n.spec.forceRealm {
 		args = append(args, "--force-realm")
@@ -1402,4 +1412,118 @@ func containsAllStrings(s string, subs ...string) bool {
 		}
 	}
 	return true
+}
+
+func measurePolicyDecideP99(t *testing.T, policyDir string) time.Duration {
+	t.Helper()
+	b, err := policy.LoadBundleFromDir(policyDir)
+	if err != nil {
+		t.Fatalf("LoadBundleFromDir(%s): %v", policyDir, err)
+	}
+	eng, err := policy.NewEngine(b)
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	var reqs []policy.Request
+	files, _ := filepath.Glob(filepath.Join(policyDir, "golden", "*.json"))
+	for _, f := range files {
+		raw, rerr := os.ReadFile(f)
+		if rerr != nil {
+			continue
+		}
+		var tc struct {
+			Bundle  string         `json:"bundle"`
+			Request policy.Request `json:"request"`
+		}
+		if json.Unmarshal(raw, &tc) == nil && tc.Bundle == "" && tc.Request.Action != "" {
+			reqs = append(reqs, tc.Request)
+		}
+	}
+	if len(reqs) == 0 {
+		reqs = []policy.Request{
+			{Principal: "agent:coder", Action: "fs.write", Resource: policy.Resource{Type: "path", ID: "/ws/a.txt", Path: "/ws/a.txt"}, Context: policy.Context{Risk: 1, WorkspaceRoot: "/ws"}},
+			{Principal: "agent:coder", Action: "fs.write", Resource: policy.Resource{Type: "path", ID: "/etc/passwd", Path: "/etc/passwd"}, Context: policy.Context{Risk: 2, WorkspaceRoot: "/ws"}},
+			{Principal: "agent:coder", Action: "exec.run", Resource: policy.Resource{Type: "command", ID: "mkfs.ext4", Attrs: map[string]string{"argv": "mkfs.ext4 /dev/sdb"}}, Context: policy.Context{Risk: 1, WorkspaceRoot: "/ws"}},
+			{Principal: "agent:coder", Action: "net.request", Resource: policy.Resource{Type: "host", ID: "127.0.0.1", Host: "127.0.0.1"}, Context: policy.Context{Risk: 2, WorkspaceRoot: "/ws"}},
+		}
+	}
+	const n = 10000
+	lat := make([]time.Duration, n)
+	for i := range n {
+		start := time.Now()
+		_ = eng.Decide(reqs[i%len(reqs)])
+		lat[i] = time.Since(start)
+	}
+	slices.Sort(lat)
+	p50, p99, maxLat := lat[n/2], lat[n*99/100], lat[n-1]
+	t.Logf("policy.Decide(%s) over %d requests (n=%d): p50=%v p99=%v max=%v", runtime.GOOS+"/"+runtime.GOARCH, len(reqs), n, p50, p99, maxLat)
+	if p99 > 5*time.Millisecond {
+		t.Fatalf("policy.Decide p99 = %v > 5ms (p50=%v max=%v)", p99, p50, maxLat)
+	}
+	return p99
+}
+
+func parseReleasePublicKey(raw []byte) (ed25519.PublicKey, error) {
+	txt := strings.TrimSpace(string(raw))
+	if txt == "" {
+		return nil, errors.New("empty key")
+	}
+	if strings.Contains(txt, "-----BEGIN") {
+		block, _ := pem.Decode([]byte(txt))
+		if block == nil {
+			return nil, errors.New("invalid PEM key")
+		}
+		if k, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
+			if pk, ok := k.(ed25519.PublicKey); ok {
+				return pk, nil
+			}
+		}
+		return parseReleasePrivateKeyPub(raw)
+	}
+	if b, err := hex.DecodeString(txt); err == nil && len(b) == ed25519.PublicKeySize {
+		return ed25519.PublicKey(b), nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(txt); err == nil && len(b) == ed25519.PublicKeySize {
+		return ed25519.PublicKey(b), nil
+	}
+	return nil, errors.New("unrecognized Ed25519 public key format")
+}
+
+func parseReleasePrivateKeyPub(raw []byte) (ed25519.PublicKey, error) {
+	txt := strings.TrimSpace(string(raw))
+	if txt == "" {
+		return nil, errors.New("empty key")
+	}
+	if strings.Contains(txt, "-----BEGIN") {
+		block, _ := pem.Decode([]byte(txt))
+		if block == nil {
+			return nil, errors.New("invalid PEM key")
+		}
+		k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		ek, ok := k.(ed25519.PrivateKey)
+		if !ok {
+			return nil, errors.New("PEM key is not Ed25519")
+		}
+		return ek.Public().(ed25519.PublicKey), nil
+	}
+	if b, err := hex.DecodeString(txt); err == nil {
+		switch len(b) {
+		case ed25519.SeedSize:
+			return ed25519.NewKeyFromSeed(b).Public().(ed25519.PublicKey), nil
+		case ed25519.PrivateKeySize:
+			return ed25519.PrivateKey(b).Public().(ed25519.PublicKey), nil
+		}
+	}
+	if b, err := base64.StdEncoding.DecodeString(txt); err == nil {
+		switch len(b) {
+		case ed25519.SeedSize:
+			return ed25519.NewKeyFromSeed(b).Public().(ed25519.PublicKey), nil
+		case ed25519.PrivateKeySize:
+			return ed25519.PrivateKey(b).Public().(ed25519.PublicKey), nil
+		}
+	}
+	return nil, errors.New("unrecognized Ed25519 private key format")
 }

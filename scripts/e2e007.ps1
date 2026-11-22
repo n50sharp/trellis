@@ -12,10 +12,17 @@ $donePath = Join-Path $StageDir 'done.flag'
 $code = 1
 
 try {
+    foreach ($nodeDir in @('D:\Program Files\nodejs', 'C:\Program Files\nodejs')) {
+        if ((Test-Path $nodeDir) -and ($env:PATH -notlike "*$nodeDir*")) {
+            $env:PATH = "$nodeDir;$env:PATH"
+        }
+    }
+
     $env:TRELLIS_E2E_ROLE = 'minion'
     $env:TRELLIS_E2E_AUTHKEY_FILE = Join-Path $StageDir 'authkey'
     $env:TRELLIS_E2E_COORD_URL = $CoordURL
     $env:TRELLIS_E2E_COORD_TOKEN_FILE = Join-Path $StageDir 'coord-token'
+    $env:TRELLIS_E2E_BIN_DIR = Join-Path $StageDir 'bin\windows-amd64'
     $env:TRELLIS_E2E_TRELLISD = Join-Path $StageDir 'bin\windows-amd64\trellisd.exe'
     $env:TRELLIS_E2E_BOOT = Join-Path $StageDir 'bin\windows-amd64\trellis-boot.exe'
     $env:TRELLIS_E2E_POLICY_DIR = Join-Path $StageDir 'policy'
@@ -25,6 +32,10 @@ try {
     $releaseDir = Join-Path $StageDir 'release'
     if (Test-Path $releaseDir) {
         $env:TRELLIS_E2E_RELEASE_DIR = $releaseDir
+    }
+    $pubKeyFile = Join-Path $StageDir 'release-pubkey.txt'
+    if (Test-Path $pubKeyFile) {
+        $env:TRELLIS_RELEASE_PUBKEY_FILE = $pubKeyFile
     }
 
     $exe = Join-Path $StageDir 'e2e007.test.exe'

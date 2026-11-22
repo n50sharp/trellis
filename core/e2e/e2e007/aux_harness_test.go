@@ -467,17 +467,21 @@ func parseCLIJsonEvents(r e7CLIResult) []e7Event {
 }
 
 // runBusTriggerTurn launches the staged unmodified trellis-agent via proc.launch, completes bus.attach +
-// bus.hello over coreEP, and drives one real turn.run with trigger="fleet".
+// bus.hello over coreEP, and drives one real turn.run with trigger="fleet" (or any trigger).
 func (h *e7AuxHarness) runBusTriggerTurn(t *testing.T, markerText, trigger string) (map[string]any, error) {
 	t.Helper()
 	h.stopAux()
 	h.killRunningAgents(t)
+	return runBusTurnOn(t, h.coreEP, h.slot, h.nodeExe, h.agent, markerText, trigger)
+}
 
-	mainScript := filepath.Join(h.slot, "packages", "agent-runtime", "src", "main.ts")
-	raw, err := h.coreCall("proc.launch", map[string]any{
+func runBusTurnOn(t *testing.T, coreEP, slotDir, nodeExe, agent, markerText, trigger string) (map[string]any, error) {
+	t.Helper()
+	mainScript := filepath.Join(slotDir, "packages", "agent-runtime", "src", "main.ts")
+	raw, err := callJSONRPC(coreEP, true, "proc.launch", map[string]any{
 		"kind":        "agent",
-		"owner_agent": h.agent,
-		"argv":        []string{h.nodeExe, mainScript},
+		"owner_agent": agent,
+		"argv":        []string{nodeExe, mainScript},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("proc.launch: %w", err)
@@ -487,12 +491,12 @@ func (h *e7AuxHarness) runBusTriggerTurn(t *testing.T, markerText, trigger strin
 		return nil, err
 	}
 	t.Cleanup(func() {
-		_, _ = h.coreCall("proc.signal", map[string]any{"launch_id": launched.LaunchID, "signal": "kill"})
+		_, _ = callJSONRPC(coreEP, true, "proc.signal", map[string]any{"launch_id": launched.LaunchID, "signal": "kill"})
 	})
 
-	conn, err := dialEndpoint(h.coreEP)
+	conn, err := dialEndpoint(coreEP)
 	if err != nil {
-		return nil, fmt.Errorf("dial %s: %w", h.coreEP, err)
+		return nil, fmt.Errorf("dial %s: %w", coreEP, err)
 	}
 	defer conn.Close()
 
@@ -520,7 +524,7 @@ func (h *e7AuxHarness) runBusTriggerTurn(t *testing.T, markerText, trigger strin
 	if _, err := readLine(); err != nil {
 		return nil, fmt.Errorf("core.hello resp: %w", err)
 	}
-	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "bus.attach", "params": map[string]any{"agent": h.agent, "launch_id": launched.LaunchID}}); err != nil {
+	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "bus.attach", "params": map[string]any{"agent": agent, "launch_id": launched.LaunchID}}); err != nil {
 		return nil, err
 	}
 	resp, err := readLine()
