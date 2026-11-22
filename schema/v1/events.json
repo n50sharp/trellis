@@ -174,7 +174,12 @@
         "proc.signaled",
         "checkpoint",
         "budget_state",
-        "fallback"
+        "fallback",
+        "realm_created",
+        "role_change",
+        "realm_conflict",
+        "peer_rejected",
+        "node_health"
       ]
     },
     "Point": {
@@ -284,7 +289,12 @@
     "proc.signaled",
     "checkpoint",
     "budget_state",
-    "fallback"
+    "fallback",
+    "realm_created",
+    "role_change",
+    "realm_conflict",
+    "peer_rejected",
+    "node_health"
   ],
   "kinds": {
     "user_msg": {
@@ -2579,6 +2589,189 @@
           "type": "string"
         },
         "until": {
+          "type": "string"
+        }
+      }
+    },
+    "realm_created": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K12",
+      "stories": [
+        "E11-S01"
+      ],
+      "required": [
+        "realm_id",
+        "epoch",
+        "pubkey_fp"
+      ],
+      "properties": {
+        "realm_id": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "pubkey_fp": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        }
+      }
+    },
+    "role_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K12",
+      "stories": [
+        "E11-S01"
+      ],
+      "required": [
+        "from",
+        "to",
+        "by"
+      ],
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "realm_conflict": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K8, K12",
+      "stories": [
+        "E11-S03",
+        "E11-S04"
+      ],
+      "required": [
+        "what",
+        "realm_id",
+        "epoch"
+      ],
+      "properties": {
+        "what": {
+          "type": "string",
+          "enum": [
+            "standby",
+            "refused",
+            "demoted",
+            "two_signers",
+            "foreign_overlord",
+            "forced"
+          ]
+        },
+        "realm_id": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "other_node": {
+          "type": "string"
+        },
+        "other_realm": {
+          "type": "string"
+        },
+        "other_epoch": {
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "peer_rejected": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K8",
+      "stories": [
+        "E09-S01",
+        "E11-S02",
+        "E12-S06"
+      ],
+      "required": [
+        "reason",
+        "sender"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "foreign_realm",
+            "stale_epoch",
+            "bad_signature",
+            "unsigned",
+            "unknown_kind",
+            "origin_mismatch",
+            "bad_schema",
+            "impostor",
+            "duplicate"
+          ]
+        },
+        "sender": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "msg_id": {
+          "type": "string"
+        },
+        "realm_id": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "integer"
+        },
+        "peer_addr": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "node_health": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K13",
+      "stories": [
+        "E18-S02"
+      ],
+      "required": [
+        "node_id",
+        "state"
+      ],
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "healthy",
+            "unhealthy"
+          ]
+        },
+        "missed": {
+          "type": "integer"
+        },
+        "last_seen": {
+          "type": "string"
+        },
+        "detail": {
           "type": "string"
         }
       }

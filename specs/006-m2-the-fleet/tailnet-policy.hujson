@@ -1,0 +1,36 @@
+// Tailnet policy with Trellis test tags (2026-11-22). Your devices keep full access to each other.
+{
+  // Who may put the Trellis labels on a device.
+  "tagOwners": {
+    "tag:trellis-overlord": ["autogroup:admin"],
+    "tag:trellis-minion":   ["autogroup:admin", "tag:trellis-overlord"],
+    "tag:trellis-pending":  ["autogroup:admin"],
+  },
+
+  "grants": [
+    // Your own devices: same as before, they can reach everything.
+    {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+
+    // Trellis helpers (new or joined) may reach ONLY the main Trellis node, on its three ports.
+    // They cannot reach each other or any of your own devices.
+    {"src": ["tag:trellis-pending", "tag:trellis-minion"], "dst": ["tag:trellis-overlord"], "ip": ["tcp:443", "tcp:4443", "tcp:4222"]},
+  ],
+
+  // Define users and devices that can use Tailscale SSH.
+  "ssh": [
+    {
+      "action": "check",
+      "src":    ["autogroup:member"],
+      "dst":    ["autogroup:self"],
+      "users":  ["autogroup:nonroot", "root"],
+    },
+  ],
+
+  "nodeAttrs": [
+    {
+      // Funnel policy, which lets tailnet members control Funnel for their own devices.
+      "target": ["autogroup:member"],
+      "attr":   ["funnel"],
+    },
+  ],
+}

@@ -73,6 +73,11 @@ const (
 	KindCheckpoint         = "checkpoint"
 	KindBudgetState        = "budget_state"
 	KindFallback           = "fallback"
+	KindRealmCreated       = "realm_created"
+	KindRoleChange         = "role_change"
+	KindRealmConflict      = "realm_conflict"
+	KindPeerRejected       = "peer_rejected"
+	KindNodeHealth         = "node_health"
 )
 
 // Unprefixed aliases for convenience.
@@ -143,6 +148,11 @@ const (
 	Checkpoint         = KindCheckpoint
 	BudgetState        = KindBudgetState
 	Fallback           = KindFallback
+	RealmCreated       = KindRealmCreated
+	RoleChange         = KindRoleChange
+	RealmConflict      = KindRealmConflict
+	PeerRejected       = KindPeerRejected
+	NodeHealth         = KindNodeHealth
 )
 
 var orderedKinds = []string{
@@ -212,6 +222,11 @@ var orderedKinds = []string{
 	KindCheckpoint,
 	KindBudgetState,
 	KindFallback,
+	KindRealmCreated,
+	KindRoleChange,
+	KindRealmConflict,
+	KindPeerRejected,
+	KindNodeHealth,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -281,6 +296,11 @@ var payloadFieldsByKind = map[string][]string{
 	KindCheckpoint:         {"checkpoint_id", "op", "files", "turn_id", "bytes"},
 	KindBudgetState:        {"agent_id", "period", "spent_usd", "limit_usd", "state"},
 	KindFallback:           {"lane", "from", "to", "class", "credential", "reason", "until"},
+	KindRealmCreated:       {"realm_id", "epoch", "pubkey_fp", "node_id"},
+	KindRoleChange:         {"from", "to", "by", "reason"},
+	KindRealmConflict:      {"what", "realm_id", "epoch", "other_node", "other_realm", "other_epoch", "detail"},
+	KindPeerRejected:       {"reason", "sender", "kind", "msg_id", "realm_id", "epoch", "peer_addr", "detail"},
+	KindNodeHealth:         {"node_id", "state", "missed", "last_seen", "detail"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.
