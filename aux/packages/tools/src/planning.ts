@@ -16,6 +16,7 @@ export function renderTodos(items: readonly TodoItem[]): string {
 
 export const todo: ToolSpec<{ todos?: TodoItem[] }> = {
   name: "todo",
+  policy: () => null,
   description:
     "Keep a todo list for this session. Pass todos to replace the whole list (each with content and status pending, in_progress or done); omit it to read the list.",
   schema: obj({
@@ -56,6 +57,7 @@ export interface ClarifyData {
 
 export const clarify: ToolSpec<{ question: string; options?: string[] }> = {
   name: "clarify",
+  policy: () => null,
   description: "Ask the user a question and end the turn. Use only when you cannot continue without their answer. Options are optional choices.",
   schema: obj({
     question: str({ minLength: 1, maxLength: 2000 }),

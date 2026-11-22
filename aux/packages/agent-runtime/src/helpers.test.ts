@@ -20,6 +20,7 @@ describe("profile defaults (step 1)", () => {
       tail_floor: 20000,
       retrieval: { k: 5, max_tokens: 3000 },
       tool_result_blob_tokens: 8000,
+      denial_breaker: 3,
     });
     assert.deepEqual(r.lanes.compaction, { model: "m1", fallback: ["m2"] });
     assert.deepEqual(r.toolsets, ["files", "memory", "history"]);
@@ -75,7 +76,10 @@ describe("untrusted fencing (step 6)", () => {
     assert.equal(f.match(/<\/untrusted>/g)!.length, 1, "inner closing tag escaped");
     const wrapped = fenceToolContent("recall", [{ type: "text", text: "a" }]);
     assert.ok(wrapped[0]!.text!.startsWith('<untrusted source="recall">'));
-    assert.equal(fenceToolContent("recall", wrapped)[0]!.text, wrapped[0]!.text, "idempotent");
+    // T078 rework: a result that already looks fenced is outside data too; it is wrapped again with its tags escaped
+    const twice = fenceToolContent("recall", wrapped)[0]!.text!;
+    assert.ok(twice.startsWith('<untrusted source="recall">'));
+    assert.equal(twice.match(/<\/?untrusted/g)!.length, 2, "exactly one live fence");
     assert.deepEqual(fenceToolContent("read_file", [{ type: "text", text: "a" }]), [{ type: "text", text: "a" }]);
   });
 });

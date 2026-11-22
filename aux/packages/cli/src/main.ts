@@ -5,6 +5,7 @@
 // - schema/v1/core-api.json (admin endpoint methods approvals.*, ledger.query, audit.export, blob.get, budget.*)
 // - docs/spec/01-prd.md stories E06-S01 (chat, sessions, resume), E06-S05 (model list/set), E27-S01 (agent control)
 // - specs/003-m1-agent-thinks/spec.md acceptance scenarios 4 (chat), 7 (model selection), 8 (control, E_STOPPED)
+// - specs/007-m2-join-and-trust/spec.md scenario 11, E26-S03: `trellis status` (status.ts) on the core admin endpoint
 // - docs/spec/05-design.md section 2.1 (admin endpoint) and section 5.1 (error enum; `error: <code>: <message>`, exit 1)
 //
 // Exit codes: 0 ok; 1 error (any errors.json code, or admin endpoint E_FORBIDDEN); 2 usage error, or a chat turn
@@ -52,6 +53,7 @@ import {
   s,
   type ParsedFlags,
 } from "./verbs.ts";
+import { planStatus } from "./status.ts";
 
 export { EXIT_USAGE };
 
@@ -92,9 +94,10 @@ export const USAGE = `usage: trellis <command> [options]
   budget status [--agent a]      daily agent and monthly node spend
   budget set --agent a|--node [--day usd] [--month usd]
                                  set daily or monthly budget limit
+  status                         node, lease, policy and stop state; DEGRADED lines first (core only, works with aux down)
 
   every command takes --json (raw result on stdout; for chat, one JSON event per line)
-  approvals, audit, and budget connect to the core admin endpoint (root / Administrator required; e.g. sudo trellis ...)
+  approvals, audit, budget, and status connect to the core admin endpoint (root / Administrator required; e.g. sudo trellis ...)
 
 exit: 0 ok, 1 error, 2 usage or the agent is asking (cap/clarify), 3 endpoint unreachable, 130 cancelled
 env: TRELLIS_AUX_SOCKET overrides the aux socket / pipe
@@ -292,6 +295,9 @@ function plan(
 
     case "budget":
       return { target: "admin", action: planBudget(positionals, values, io) };
+
+    case "status":
+      return { target: "admin", action: planStatus(positionals, values, io) };
 
     case "session": {
       if (sub === "list") {

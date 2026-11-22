@@ -2,6 +2,7 @@
 // agent's socket fetch from spike X1 that goes through the core egress proxy. The global fetch is never used;
 // without ctx.fetch the tool is hidden. HTML is reduced to text.
 
+import { netPolicy } from "./policy.ts";
 import { obj, str, int, opt } from "@earendil-works/pi-schema";
 import { ToolError, type ToolSpec } from "./registry.ts";
 
@@ -38,6 +39,7 @@ export function htmlToText(html: string): string {
 
 export const webFetch: ToolSpec<{ url: string; max_chars?: number }> = {
   name: "web_fetch",
+  policy: (args) => netPolicy(args.url),
   description: "Fetch a web page or text resource with HTTP GET and return its text. HTML is converted to plain text.",
   schema: obj({
     url: str({ minLength: 1, description: "http or https URL" }),

@@ -1,6 +1,7 @@
 // Test helper: a fake core.v1 admin endpoint on a temp Unix socket or Windows named pipe.
 // Implements the core.v1 admin methods used by the `trellis` CLI (schema/v1/core-api.json):
-// approvals.list, approvals.show, approvals.decide, ledger.query, audit.export, blob.get, budget.status, budget.set.
+// approvals.list, approvals.show, approvals.decide, ledger.query, audit.export, blob.get, budget.status, budget.set,
+// and (T078) fleet.status, policy.status, stop.status.
 // Not a test file itself (the runner globs src/*.test.ts).
 
 import { randomBytes } from "node:crypto";
@@ -22,10 +23,20 @@ export interface FakeAdmin {
   readonly blobs: Map<string, { data: string; encoding?: "base64" | "utf8" }>;
   setNextAuditExport(res: Record<string, unknown> | undefined): void;
   setNextBlobError(code: string, message: string): void;
+  /** Replaces the answer of fleet.status, policy.status or stop.status; an `{error}` value is thrown as that error. */
+  setStatus(method: StatusMethod, res: Record<string, unknown> | { error: { code: string; message: string } }): void;
   close(): Promise<void>;
 }
 
 let seq = 0;
+
+export type StatusMethod = "fleet.status" | "policy.status" | "stop.status";
+
+export const DEFAULT_STATUS: Record<StatusMethod, Record<string, unknown>> = {
+  "fleet.status": { node_id: "n-test", role: "minion", state: "joined", realm_id: "r-1", orphan: false, lease_expires: "2026-11-22T12:01:30Z", outbox_depth: 0, degraded: [] },
+  "policy.status": { bundle_version: "7", bundle_hash: "sha256:pol", source: "fleet", overrides: 0 },
+  "stop.status": { local: false, fleet: false, kill_inflight: false },
+};
 
 export function tempAdminEndpoint(): { endpoint: string; cleanup: () => void } {
   if (process.platform === "win32") {
@@ -48,6 +59,7 @@ export async function startFakeAdmin(): Promise<FakeAdmin> {
   const blobs = new Map<string, { data: string; encoding?: "base64" | "utf8" }>();
   let nextAuditExport: Record<string, unknown> | undefined;
   let nextBlobError: { code: string; message: string } | undefined;
+  const status = new Map<StatusMethod, Record<string, unknown>>(Object.entries(DEFAULT_STATUS) as Array<[StatusMethod, Record<string, unknown>]>);
 
   const server = net.createServer((socket) => {
     const peer = new JsonRpcPeer(socket);
@@ -227,6 +239,14 @@ export async function startFakeAdmin(): Promise<FakeAdmin> {
                 ]
               : [],
           };
+        case "fleet.status":
+        case "policy.status":
+        case "stop.status": {
+          const res = status.get(method)!;
+          const err = (res as { error?: { code: string; message: string } }).error;
+          if (err) throw new CoreError({ code: err.code, message: err.message });
+          return res;
+        }
         default:
           throw new CoreError({ code: "E_NOT_FOUND", message: `method "${method}" not found` });
       }
@@ -250,6 +270,9 @@ export async function startFakeAdmin(): Promise<FakeAdmin> {
     },
     setNextBlobError(code, message) {
       nextBlobError = { code, message };
+    },
+    setStatus(method, res) {
+      status.set(method, res as Record<string, unknown>);
     },
     close: async () => {
       for (const p of Array.from(peers)) p.close();

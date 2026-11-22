@@ -116,7 +116,7 @@ test("configureEmbedder emits guard_notice and degrades cleanly when model files
   assert.equal(res.embedder, null);
   assert.ok(res.error && res.error.includes("missing"));
   assert.equal(notices.length, 1);
-  assert.equal(notices[0]!.kind, "denial_breaker");
+  assert.equal(notices[0]!.kind, "unavailable");
   assert.match(notices[0]!.detail, /all-MiniLM-L6-v2@onnx-int8/);
   assert.ok(logs.some((l) => l.level === "error" && l.msg.includes("failed to load local ONNX embedder")));
 });
@@ -204,7 +204,7 @@ test("generation switch on config edit: queries never read a partial generation,
   await f.db.embeddings.whenIdle();
   assert.equal(f.db.embeddings.queryGeneration()?.generation, 2, "failed gen 3 never replaces complete gen 2");
   assert.equal(notices.length, 1);
-  assert.equal(notices[0]!.kind, "denial_breaker");
+  assert.equal(notices[0]!.kind, "unavailable");
   assert.match(notices[0]!.detail, /onnx session failed/);
   assert.ok(logs.some((l) => l.level === "error" && l.msg === "re-embed failed"));
 });

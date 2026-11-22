@@ -2,6 +2,10 @@
 // the model inside one fence. The ledger keeps the raw result; only the model's view is wrapped.
 // Provenance (card T045 step 1, E10-S06 rest): the same wrapper registers each fenced result in the session's
 // ProvenanceTable; the escalate tool sends every untrusted source still in the context window as provenance.
+// Card T078 step 3 (specs/007-m2-join-and-trust/spec.md design decision 14, scenario 13): shell and process output
+// and any text from another agent or node (a turn with trigger "fleet") join the fence. Sources that reach the
+// model fenced: web, recall, history, retrieval (context/src/view.ts), shell, process, fleet. Output of trusted
+// tools (todo, write_file and other workspace tools) is not fenced.
 
 /** Tools whose results are untrusted data, by tool name. */
 export const UNTRUSTED_TOOLS: ReadonlySet<string> = new Set([
@@ -11,7 +15,20 @@ export const UNTRUSTED_TOOLS: ReadonlySet<string> = new Set([
   "history_search",
   "history_grep",
   "history_expand",
+  "shell",
+  "process",
 ]);
+
+/** `turn.run` trigger for text delivered by another agent or node; that text is fenced, never trusted. */
+export const FLEET_TRIGGER = "fleet";
+
+/**
+ * Fences text from another agent or node (a fleet delivery) shown to the model. Always wraps: the sender controls
+ * the text, so a prefix that looks like a fence is data too (escapeFence neutralises any inner tag).
+ */
+export function fenceFleetText(text: string): string {
+  return fenceUntrusted(FLEET_TRIGGER, text);
+}
 
 function escapeAttr(s: string): string {
   return s.replace(/[&"<>]/g, (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c]!);
@@ -30,6 +47,7 @@ export function fenceUntrusted(source: string, text: string): string {
   );
 }
 
+/** True when the text starts with a fence tag. A display check for tests only: never trust it on outside text. */
 export function isFenced(text: string): boolean {
   return text.startsWith("<untrusted source=");
 }
@@ -68,7 +86,8 @@ export class ProvenanceTable {
  */
 export function buildProvenance(table: ProvenanceTable, windowIds: ReadonlySet<string>, userMsgIds: readonly string[]): ProvenanceEntry[] {
   const out: ProvenanceEntry[] = table.untrustedIds((id) => windowIds.has(id)).map((id) => ({ id, trust: "untrusted" as const }));
-  for (const id of new Set(userMsgIds)) if (id) out.push({ id, trust: "trusted" });
+  // a fleet-delivered message is registered as untrusted and is never also a trusted user message
+  for (const id of new Set(userMsgIds)) if (id && !table.has(id)) out.push({ id, trust: "trusted" });
   return out;
 }
 
@@ -83,5 +102,5 @@ export function fenceToolContent<T extends { type: string; text?: string }>(
 ): T[] {
   if (!UNTRUSTED_TOOLS.has(toolName)) return [...content];
   register?.table.register(register.id, toolName);
-  return content.map((b) => (b.type === "text" && typeof b.text === "string" && !isFenced(b.text) ? { ...b, text: fenceUntrusted(toolName, b.text) } : b));
+  return content.map((b) => (b.type === "text" && typeof b.text === "string" ? { ...b, text: fenceUntrusted(toolName, b.text) } : b));
 }

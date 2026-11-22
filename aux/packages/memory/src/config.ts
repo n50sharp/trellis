@@ -177,7 +177,7 @@ export async function configureEmbedder(
       error: message,
     });
     await onGuardNotice({
-      kind: "denial_breaker",
+      kind: "unavailable",
       detail: `local embedder (${config.modelId}) unavailable: ${message}`,
     });
     return { config, embedder: null, generation: null, fallbackUsed: true, error: message };

@@ -45,7 +45,7 @@ import {
   type ViewItem,
 } from "@trellis/context";
 import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, isClarifyResult, type GuardNotice, type Registry, type ToolContext } from "@trellis/tools";
+import { createDefaultRegistry, isClarifyResult, type GuardNotice, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
@@ -63,7 +63,8 @@ import { makeLaneSummarize } from "./lane.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
-import { buildProvenance, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
+import { DenialBreaker, DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
+import { buildProvenance, fenceFleetText, fenceToolContent, FLEET_TRIGGER, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
   resolveCatalogModel,
   toPiModel,
@@ -146,6 +147,9 @@ interface ActiveTurnState {
   lastEstimatedInputChars: number;
   userMsgEventId?: string;
   currentTurnInput?: TurnInput;
+  /** T078: consecutive policy denials in this turn; when it trips, `denialBreakerDetail` is set and the turn ends. */
+  denials: DenialBreaker;
+  denialBreakerDetail?: string;
   toolReceipts: Map<string, { event_id: string; seq: number; toolName: string; content: unknown; isError: boolean; details?: unknown }>;
 }
 
@@ -341,6 +345,23 @@ export class AgentRuntime {
     this.bus.onRequest((method, params) => this.handleBusRequest(method, params));
   }
 
+  /**
+   * Denial breaker (T078 step 2): counts the result; on the tripping one appends guard_notice {denial_breaker},
+   * adds the fixed stop-and-ask text for the model and marks the result terminating so the turn ends.
+   */
+  private applyDenialBreaker<R extends { content: Array<{ type: string; text?: string } | Record<string, unknown>>; terminate?: boolean }>(
+    session: SessionEntry,
+    toolName: string,
+    r: R,
+  ): R {
+    const turn = session.activeTurn;
+    if (!turn || !turn.denials.record(isDenial(toolName, r as never))) return r;
+    const detail = `${turn.denials.limit} denied tool calls in a row; last ${toolName} ${resultCode(r as never) ?? "denied"}`;
+    turn.denialBreakerDetail = detail;
+    session.toolCtxState.onGuardNotice?.({ kind: "denial_breaker", detail });
+    return { ...r, content: [...r.content, { type: "text", text: DENIAL_BREAKER_TEXT }], terminate: true };
+  }
+
   /** The session's untrusted-source table (filled by the fence wrapper at ingest). */
   private provenanceTable(sessionId: string): ProvenanceTable {
     let t = this.provenanceTables.get(sessionId);
@@ -467,9 +488,10 @@ export class AgentRuntime {
     return r.event_id;
   }
 
-  private async ingestContextEvent(ctxState: ContextState, ev: ContextEvent): Promise<ViewItem | null> {
+  /** `registryText`: the result text came from the tool registry (a refusal), not the tool, so it is not fenced. */
+  private async ingestContextEvent(ctxState: ContextState, ev: ContextEvent, registryText = false): Promise<ViewItem | null> {
     const item = await this.compiler.ingest(ctxState, ev);
-    if (item && item.kind === "tool_result" && item.toolName && UNTRUSTED_TOOLS.has(item.toolName)) {
+    if (!registryText && item && item.kind === "tool_result" && item.toolName && UNTRUSTED_TOOLS.has(item.toolName)) {
       const msg = item.message as ToolResultMessage;
       const fenced = fenceToolContent(item.toolName, msg.content as Array<{ type: string; text?: string }>, {
         table: this.provenanceTable(ctxState.session_id),
@@ -539,6 +561,8 @@ export class AgentRuntime {
       workspace: this.workspace,
       home: this.home,
       ...(hasWebToolset ? { fetch: makeCoreFetch(this.coreEndpoint, "web", "tool") as ToolContext["fetch"] } : {}),
+      // T078: every tool with a policy asks the core's policy.decide before it runs.
+      core: { policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>> },
       onGuardNotice(notice) {
         if (toolCtxState.onGuardNotice) {
           toolCtxState.onGuardNotice(notice);
@@ -546,7 +570,11 @@ export class AgentRuntime {
       },
     };
 
-    const tools: AgentTool[] = await this.registry.toAgentTools(toolCtx, toolsets);
+    // T078: every tool result passes the denial breaker (entry is assigned below, before any tool runs).
+    const tools: AgentTool[] = (await this.registry.toAgentTools(toolCtx, toolsets)).map((t) => ({
+      ...t,
+      execute: async (...a: Parameters<typeof t.execute>) => this.applyDenialBreaker(entry, t.name, await t.execute(...a)),
+    }));
     const toolDeclarations = tools.map(toToolDeclaration);
 
     let entry!: SessionEntry;
@@ -661,7 +689,7 @@ export class AgentRuntime {
       finishTurn: async (turnCtx) => {
         const turn = entry.activeTurn;
         if (!turn) return undefined;
-        if (turn.capHit || turn.clarifyText !== undefined) {
+        if (turn.capHit || turn.clarifyText !== undefined || turn.denialBreakerDetail !== undefined) {
           return { action: "end" };
         }
         const caps = this.profile.caps;
@@ -748,7 +776,7 @@ export class AgentRuntime {
                 ok: !rec.isError,
                 content: rec.content,
               },
-            });
+            }, (rec.details as { byRegistry?: boolean } | undefined)?.byRegistry === true);
             if (!rec.isError && rec.toolName === "skill_manage") {
               const currentSkillIdx = skillIndex(await this.skills.list());
               if (currentSkillIdx !== session.lastKnownSkillIndex) {
@@ -1018,6 +1046,8 @@ export class AgentRuntime {
             : [{ type: "text" as const, text: String(payload.content ?? "") }];
           const userMsg: Message = { role: "user", content, timestamp: ts };
           messages.push(userMsg);
+          // T078: a fleet delivery (ledger marks trigger "fleet"; its text is stored fenced) stays untrusted after a rebuild
+          if (payload.trigger === FLEET_TRIGGER) this.provenanceTable(sessionId).register(ev.event_id, FLEET_TRIGGER);
           await this.compiler.ingest(ctxState, {
             event_id: ev.event_id,
             seq: ev.seq,
@@ -1160,6 +1190,7 @@ export class AgentRuntime {
       lastEstimatedInputChars: 0,
       toolReceipts: new Map(),
       unattended,
+      denials: new DenialBreaker(this.resolved.context.denial_breaker),
     };
 
     session.activeTurn = turn;
@@ -1207,8 +1238,10 @@ export class AgentRuntime {
         );
       }
 
-      const slash = await slashSkill(params.text, activeSkills);
-      const promptText = slash ? slash.text : params.text;
+      // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
+      const fromFleet = params.trigger === FLEET_TRIGGER;
+      const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
+      const promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
 
       // Ledger first: user_msg before any bus event or model call
       const userReceipt = await this.appendLedgerReceipt(
@@ -1217,11 +1250,13 @@ export class AgentRuntime {
           content: [{ type: "text", text: promptText }],
           model: turn.effectiveModel.id,
           ...(slash ? { skill: slash.skill } : {}),
+          ...(fromFleet ? { trigger: FLEET_TRIGGER } : {}),
         },
         turn.sessionId,
         turn.turnId,
       );
       turn.userMsgEventId = userReceipt.event_id;
+      if (fromFleet) this.provenanceTable(turn.sessionId).register(userReceipt.event_id, FLEET_TRIGGER);
       session.lastTurnId = turn.turnId;
       session.viewSeq = Math.max(session.viewSeq + 1, userReceipt.seq);
       await this.compiler.ingest(session.ctxState, {
@@ -1269,7 +1304,7 @@ export class AgentRuntime {
           if (!session.retrievalGuardEmitted) {
             session.retrievalGuardEmitted = true;
             const detail = `memory.recall unavailable (${err instanceof Error ? err.message : String(err)}); proceeding without automatic retrieval`;
-            const guardPayload = { kind: "denial_breaker", detail };
+            const guardPayload = { kind: "unavailable", detail };
             const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
             this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
           }
@@ -1659,6 +1694,9 @@ export class AgentRuntime {
 
       const capMessage = `Stopped: reached ${turn.capHit.reason} (${turn.capHit.detail}). Send a follow-up message to continue or raise the cap in the agent profile.`;
       await this.emitSyntheticAssistantMessage(session, turn, capMessage);
+    } else if (turn.denialBreakerDetail !== undefined) {
+      stopReason = "end";
+      await this.emitSyntheticAssistantMessage(session, turn, denialBreakerMessage(turn.denials.limit));
     } else if (turn.errorResult) {
       stopReason = "error";
       this.emitBusEvent(turn.sessionId, turn.turnId, "error", turn.errorResult);

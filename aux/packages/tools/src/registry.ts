@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { compile, type Validator } from "@earendil-works/pi-schema";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { LoopGuard, type GuardNotice } from "./guard.ts";
+import { decideToolCall, type PolicyAnswer, type PolicyRequest, type ToolPolicy } from "./policy.ts";
 
 export type JsonSchema = Record<string, unknown>;
 
@@ -26,9 +27,13 @@ export type AgentFetch = (
   init: { method: string; headers?: Record<string, string>; signal?: AbortSignal },
 ) => Promise<FetchResponse>;
 
-/** The core client surface tools may use. `blobPut` lands with a later card; tools cope without it. */
+/**
+ * The core client surface tools may use. `blobPut` lands with a later card; tools cope without it.
+ * `policyDecide` (core `policy.decide`) gates every tool with a `policy`; without it such tools refuse (T078).
+ */
 export interface ToolCore {
   blobPut?(data: string | Uint8Array, opts?: { mediaType?: string }): Promise<unknown>;
+  policyDecide?(req: PolicyRequest): Promise<PolicyAnswer>;
 }
 
 export interface ToolContext {
@@ -85,6 +90,8 @@ export interface ToolSpec<A = any> {
   maxResultBytes: number;
   parallelSafe: boolean;
   replay?: "safe" | "unsafe";
+  /** What the core is asked before the call runs (T078); null or absent = no policy check for this call. */
+  policy?(args: A, ctx: ToolContext): ToolPolicy | null;
   run(args: A, ctx: RunContext, signal: AbortSignal): Promise<ToolOutput>;
 }
 
@@ -101,6 +108,8 @@ export class ToolError extends Error {
 export interface ToolResultDetails {
   tool: string;
   isError: boolean;
+  /** The text was written by the registry (a refusal before the run, a timeout), not by the tool: never tool output. */
+  byRegistry?: true;
   cut?: { totalBytes: number; cutBytes: number; blob?: string };
   data?: unknown;
 }
@@ -217,6 +226,18 @@ export class Registry {
       return errorResult(name, `E_BAD_REQUEST invalid arguments for ${name}: ${errs.join("; ") || "schema mismatch"}`);
     }
 
+    let pol: ToolPolicy | null = null;
+    try {
+      pol = spec.policy?.(args, ctx) ?? null;
+    } catch (err) {
+      return errorResult(name, `E_INTERNAL ${name} policy mapping failed: ${errText(err)}`);
+    }
+    if (pol) {
+      if (signal?.aborted) return errorResult(name, "E_STOPPED aborted before start");
+      const refused = await decideToolCall(name, pol, ctx);
+      if (refused) return errorResult(name, refused);
+    }
+
     const ac = new AbortController();
     const onOuterAbort = () => ac.abort(signal?.reason ?? new Error("aborted"));
     if (signal?.aborted) return errorResult(name, "E_STOPPED aborted before start");
@@ -266,7 +287,7 @@ function errText(err: unknown): string {
 }
 
 function errorResult(tool: string, text: string): AgentToolResult<ToolResultDetails> {
-  return { content: [{ type: "text", text }], details: { tool, isError: true }, isError: true };
+  return { content: [{ type: "text", text }], details: { tool, isError: true, byRegistry: true }, isError: true };
 }
 
 async function capResult(
