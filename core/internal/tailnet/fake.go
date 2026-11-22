@@ -22,26 +22,21 @@ type FakeNet struct {
 	mu            sync.Mutex
 	cond          *sync.Cond
 	nextID        int
-	nodes         map[string]*FakeNode // keyed by NodeKey
-	loopbackPeers map[string]*FakeNode // real loopback client addr -> dialing FakeNode
+	nodes         map[string]*FakeNode
+	loopbackPeers map[string]*FakeNode
 }
 
 // NewFakeNet constructs an empty in-memory tailnet.
 func NewFakeNet() *FakeNet {
-	fn := &FakeNet{
-		nodes:         make(map[string]*FakeNode),
-		loopbackPeers: make(map[string]*FakeNode),
-	}
+	fn := &FakeNet{nodes: make(map[string]*FakeNode), loopbackPeers: make(map[string]*FakeNode)}
 	fn.cond = sync.NewCond(&fn.mu)
 	return fn
 }
 
-// AddNode registers a new FakeNode on the FakeNet. Missing NodeKey, Host,
-// Addrs, and OS fields are assigned deterministic defaults.
+// AddNode registers a new FakeNode on the FakeNet, assigning defaults to empty fields.
 func (fn *FakeNet) AddNode(p Peer) *FakeNode {
 	fn.mu.Lock()
 	defer fn.mu.Unlock()
-
 	fn.nextID++
 	id := fn.nextID
 	cp := p.Clone()
@@ -52,24 +47,17 @@ func (fn *FakeNet) AddNode(p Peer) *FakeNode {
 		cp.Host = fmt.Sprintf("fake-%d", id)
 	}
 	if len(cp.Addrs) == 0 {
-		hi := byte((id >> 8) & 0xff)
-		lo := byte(id & 0xff)
-		cp.Addrs = []netip.Addr{netip.AddrFrom4([4]byte{100, 64, hi, lo})}
+		cp.Addrs = []netip.Addr{netip.AddrFrom4([4]byte{100, 64, byte((id >> 8) & 0xff), byte(id & 0xff)})}
 	}
 	if cp.OS == "" {
 		cp.OS = "linux"
 	}
-
-	n := &FakeNode{
-		net:       fn,
-		peer:      cp,
-		listeners: make(map[int]*fakeListener),
-	}
+	n := &FakeNode{net: fn, peer: cp, listeners: make(map[int]*fakeListener)}
 	fn.nodes[cp.NodeKey] = n
 	return n
 }
 
-// RemoveNode unregisters a node by NodeKey.
+// RemoveNode unregisters a node by NodeKey and closes its listeners.
 func (fn *FakeNet) RemoveNode(nodeKey string) {
 	fn.mu.Lock()
 	n := fn.nodes[nodeKey]
@@ -83,10 +71,8 @@ func (fn *FakeNet) RemoveNode(nodeKey string) {
 func (fn *FakeNet) findByAddrOrHostLocked(host string) (*FakeNode, netip.Addr, bool) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		for _, n := range fn.nodes {
-			for _, a := range n.peer.Addrs {
-				if a == ip {
-					return n, a, true
-				}
+			if n.hasAddrLocked(ip) {
+				return n, ip, true
 			}
 		}
 		return nil, netip.Addr{}, false
@@ -118,7 +104,6 @@ func (fn *FakeNet) lookupLoopbackDialer(loopbackAddr string, wait time.Duration)
 		if time.Now().After(deadline) {
 			return nil
 		}
-		// Wake promptly on recordLoopbackDialer or retry on a short timer.
 		go func() {
 			time.Sleep(2 * time.Millisecond)
 			fn.mu.Lock()
@@ -131,14 +116,23 @@ func (fn *FakeNet) lookupLoopbackDialer(loopbackAddr string, wait time.Duration)
 
 // FakeNode is an in-memory Node attached to a FakeNet.
 type FakeNode struct {
-	net *FakeNet
-
-	peer      Peer // protected by net.mu
-	closed    bool // protected by net.mu
+	net       *FakeNet
+	peer      Peer
+	closed    bool
 	peersErr  error
 	whoIsErr  error
 	dialErr   error
 	listeners map[int]*fakeListener
+}
+
+func (n *FakeNode) checkReadyLocked() error {
+	if n.closed {
+		return errs.New(errs.EStopped, "tailnet: fake node is closed")
+	}
+	if !n.peer.Online {
+		return errs.New(errs.EUnavailable, "tailnet: fake node is offline")
+	}
+	return nil
 }
 
 // Start marks the fake node online.
@@ -153,53 +147,37 @@ func (n *FakeNode) Start(_ context.Context) error {
 }
 
 // Self returns a snapshot of this node's Peer state.
-func (n *FakeNode) Self() Peer {
-	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
-	return n.peer.Clone()
-}
+func (n *FakeNode) Self() Peer { n.net.mu.Lock(); defer n.net.mu.Unlock(); return n.peer.Clone() }
 
 // SetOnline toggles whether this node is online on the FakeNet.
 func (n *FakeNode) SetOnline(online bool) {
 	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
 	n.peer.Online = online
+	n.net.mu.Unlock()
 }
 
 // SetTags replaces this node's ACL tags.
 func (n *FakeNode) SetTags(tags ...string) {
 	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
 	n.peer.Tags = append([]string(nil), tags...)
+	n.net.mu.Unlock()
 }
 
 // SetAddrs replaces this node's tailnet IP addresses.
 func (n *FakeNode) SetAddrs(addrs ...netip.Addr) {
 	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
 	n.peer.Addrs = append([]netip.Addr(nil), addrs...)
+	n.net.mu.Unlock()
 }
 
-// SetPeersErr configures an error to be returned by subsequent Peers calls.
-func (n *FakeNode) SetPeersErr(err error) {
-	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
-	n.peersErr = err
-}
+// SetPeersErr injects an error returned by subsequent Peers calls.
+func (n *FakeNode) SetPeersErr(err error) { n.net.mu.Lock(); n.peersErr = err; n.net.mu.Unlock() }
 
-// SetWhoIsErr configures an error to be returned by subsequent WhoIs calls.
-func (n *FakeNode) SetWhoIsErr(err error) {
-	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
-	n.whoIsErr = err
-}
+// SetWhoIsErr injects an error returned by subsequent WhoIs calls.
+func (n *FakeNode) SetWhoIsErr(err error) { n.net.mu.Lock(); n.whoIsErr = err; n.net.mu.Unlock() }
 
-// SetDialErr configures an error to be returned by subsequent Dial calls.
-func (n *FakeNode) SetDialErr(err error) {
-	n.net.mu.Lock()
-	defer n.net.mu.Unlock()
-	n.dialErr = err
-}
+// SetDialErr injects an error returned by subsequent Dial calls.
+func (n *FakeNode) SetDialErr(err error) { n.net.mu.Lock(); n.dialErr = err; n.net.mu.Unlock() }
 
 // Peers returns all other nodes registered on the FakeNet.
 func (n *FakeNode) Peers(ctx context.Context) ([]Peer, error) {
@@ -208,25 +186,19 @@ func (n *FakeNode) Peers(ctx context.Context) ([]Peer, error) {
 	}
 	n.net.mu.Lock()
 	defer n.net.mu.Unlock()
-	if n.closed {
-		return nil, errs.New(errs.EStopped, "tailnet: fake node is closed")
-	}
-	if !n.peer.Online {
-		return nil, errs.New(errs.EUnavailable, "tailnet: fake node is offline")
+	if err := n.checkReadyLocked(); err != nil {
+		return nil, err
 	}
 	if n.peersErr != nil {
 		return nil, n.peersErr
 	}
 	peers := make([]Peer, 0, len(n.net.nodes))
 	for _, other := range n.net.nodes {
-		if other == n {
-			continue
+		if other != n {
+			peers = append(peers, other.peer.Clone())
 		}
-		peers = append(peers, other.peer.Clone())
 	}
-	sort.Slice(peers, func(i, j int) bool {
-		return peers[i].NodeKey < peers[j].NodeKey
-	})
+	sort.Slice(peers, func(i, j int) bool { return peers[i].NodeKey < peers[j].NodeKey })
 	return peers, nil
 }
 
@@ -237,16 +209,12 @@ func (n *FakeNode) WhoIs(ctx context.Context, remoteAddr string) (Peer, error) {
 	}
 	n.net.mu.Lock()
 	defer n.net.mu.Unlock()
-	if n.closed {
-		return Peer{}, errs.New(errs.EStopped, "tailnet: fake node is closed")
-	}
-	if !n.peer.Online {
-		return Peer{}, errs.New(errs.EUnavailable, "tailnet: fake node is offline")
+	if err := n.checkReadyLocked(); err != nil {
+		return Peer{}, err
 	}
 	if n.whoIsErr != nil {
 		return Peer{}, n.whoIsErr
 	}
-
 	host := strings.TrimSpace(remoteAddr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -262,32 +230,14 @@ func (n *FakeNode) WhoIs(ctx context.Context, remoteAddr string) (Peer, error) {
 
 // Listen opens a virtual tailnet listener backed by an ephemeral loopback TCP socket.
 func (n *FakeNode) Listen(network, addr string) (net.Listener, error) {
-	if network == "" {
-		network = "tcp"
-	}
-	switch network {
-	case "tcp", "tcp4", "tcp6":
-	default:
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: unsupported network %q", network))
-	}
-
-	host, portStr, err := net.SplitHostPort(addr)
+	host, port, err := parseFakeTCPAddr(network, addr, true)
 	if err != nil {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid listen addr %q: %v", addr, err))
+		return nil, err
 	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 0 || port > 65535 {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid listen port %q", portStr))
-	}
-
 	n.net.mu.Lock()
-	if n.closed {
+	if err := n.checkReadyLocked(); err != nil {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.EStopped, "tailnet: fake node is closed")
-	}
-	if !n.peer.Online {
-		n.net.mu.Unlock()
-		return nil, errs.New(errs.EUnavailable, "tailnet: fake node is offline")
+		return nil, err
 	}
 	listenIP, ok := n.peer.Addr()
 	if !ok {
@@ -302,11 +252,9 @@ func (n *FakeNode) Listen(network, addr string) (net.Listener, error) {
 		}
 		listenIP = ip
 	}
-	if port != 0 {
-		if _, exists := n.listeners[port]; exists {
-			n.net.mu.Unlock()
-			return nil, errs.New(errs.EConflict, fmt.Sprintf("tailnet: port %d already listening", port))
-		}
+	if port != 0 && n.listeners[port] != nil {
+		n.net.mu.Unlock()
+		return nil, errs.New(errs.EConflict, fmt.Sprintf("tailnet: port %d already listening", port))
 	}
 	n.net.mu.Unlock()
 
@@ -317,24 +265,16 @@ func (n *FakeNode) Listen(network, addr string) (net.Listener, error) {
 	if port == 0 {
 		port = raw.Addr().(*net.TCPAddr).Port
 	}
-
-	fl := &fakeListener{
-		node:         n,
-		raw:          raw,
-		loopbackAddr: raw.Addr().String(),
-		virtualAddr:  &net.TCPAddr{IP: listenIP.AsSlice(), Port: port},
-		port:         port,
-	}
+	fl := &fakeListener{node: n, raw: raw, loopbackAddr: raw.Addr().String(), virtualAddr: &net.TCPAddr{IP: listenIP.AsSlice(), Port: port}, port: port}
 
 	n.net.mu.Lock()
-	if n.closed {
+	if n.closed || n.listeners[port] != nil {
+		closed := n.closed
 		n.net.mu.Unlock()
 		_ = raw.Close()
-		return nil, errs.New(errs.EStopped, "tailnet: fake node is closed")
-	}
-	if _, exists := n.listeners[port]; exists {
-		n.net.mu.Unlock()
-		_ = raw.Close()
+		if closed {
+			return nil, errs.New(errs.EStopped, "tailnet: fake node is closed")
+		}
 		return nil, errs.New(errs.EConflict, fmt.Sprintf("tailnet: port %d already listening", port))
 	}
 	n.listeners[port] = fl
@@ -347,32 +287,14 @@ func (n *FakeNode) Dial(ctx context.Context, network, addr string) (net.Conn, er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if network == "" {
-		network = "tcp"
-	}
-	switch network {
-	case "tcp", "tcp4", "tcp6":
-	default:
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: unsupported network %q", network))
-	}
-
-	host, portStr, err := net.SplitHostPort(addr)
+	host, port, err := parseFakeTCPAddr(network, addr, false)
 	if err != nil {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid dial addr %q: %v", addr, err))
+		return nil, err
 	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port <= 0 || port > 65535 {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid dial port %q", portStr))
-	}
-
 	n.net.mu.Lock()
-	if n.closed {
+	if err := n.checkReadyLocked(); err != nil {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.EStopped, "tailnet: fake node is closed")
-	}
-	if !n.peer.Online {
-		n.net.mu.Unlock()
-		return nil, errs.New(errs.EUnavailable, "tailnet: fake node is offline")
+		return nil, err
 	}
 	if n.dialErr != nil {
 		err := n.dialErr
@@ -395,9 +317,6 @@ func (n *FakeNode) Dial(ctx context.Context, network, addr string) (net.Conn, er
 		return nil, errs.New(errs.EUnavailable, fmt.Sprintf("tailnet: peer %q not listening on port %d", host, port))
 	}
 	loopbackAddr := fl.loopbackAddr
-	if !targetIP.IsValid() {
-		targetIP, _ = target.peer.Addr()
-	}
 	n.net.mu.Unlock()
 
 	rawConn, err := (&net.Dialer{}).DialContext(ctx, "tcp", loopbackAddr)
@@ -405,7 +324,6 @@ func (n *FakeNode) Dial(ctx context.Context, network, addr string) (net.Conn, er
 		return nil, err
 	}
 	n.net.recordLoopbackDialer(rawConn.LocalAddr().String(), n)
-
 	clientPort := rawConn.LocalAddr().(*net.TCPAddr).Port
 	return &fakeConn{
 		Conn:       rawConn,
@@ -421,8 +339,7 @@ func (n *FakeNode) Close() error {
 		n.net.mu.Unlock()
 		return nil
 	}
-	n.closed = true
-	n.peer.Online = false
+	n.closed, n.peer.Online = true, false
 	lns := make([]*fakeListener, 0, len(n.listeners))
 	for _, fl := range n.listeners {
 		lns = append(lns, fl)
@@ -448,6 +365,27 @@ func (n *FakeNode) hasAddrLocked(ip netip.Addr) bool {
 	return false
 }
 
+func parseFakeTCPAddr(network, addr string, allowZeroPort bool) (string, int, error) {
+	switch network {
+	case "", "tcp", "tcp4", "tcp6":
+	default:
+		return "", 0, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: unsupported network %q", network))
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", 0, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid addr %q: %v", addr, err))
+	}
+	port, err := strconv.Atoi(portStr)
+	minPort := 1
+	if allowZeroPort {
+		minPort = 0
+	}
+	if err != nil || port < minPort || port > 65535 {
+		return "", 0, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid port %q", portStr))
+	}
+	return host, port, nil
+}
+
 type fakeListener struct {
 	node         *FakeNode
 	raw          net.Listener
@@ -469,11 +407,7 @@ func (l *fakeListener) Accept() (net.Conn, error) {
 	dialerIP, _ := dialer.peer.Addr()
 	l.node.net.mu.Unlock()
 	clientPort := rawConn.RemoteAddr().(*net.TCPAddr).Port
-	return &fakeConn{
-		Conn:       rawConn,
-		localAddr:  l.virtualAddr,
-		remoteAddr: &net.TCPAddr{IP: dialerIP.AsSlice(), Port: clientPort},
-	}, nil
+	return &fakeConn{Conn: rawConn, localAddr: l.virtualAddr, remoteAddr: &net.TCPAddr{IP: dialerIP.AsSlice(), Port: clientPort}}, nil
 }
 
 func (l *fakeListener) Close() error {
@@ -485,14 +419,11 @@ func (l *fakeListener) Close() error {
 	return l.raw.Close()
 }
 
-func (l *fakeListener) Addr() net.Addr {
-	return l.virtualAddr
-}
+func (l *fakeListener) Addr() net.Addr { return l.virtualAddr }
 
 type fakeConn struct {
 	net.Conn
-	localAddr  net.Addr
-	remoteAddr net.Addr
+	localAddr, remoteAddr net.Addr
 }
 
 func (c *fakeConn) LocalAddr() net.Addr  { return c.localAddr }

@@ -42,22 +42,16 @@ func NewOverlordCache(stateDir string) (*OverlordCache, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &OverlordCache{
-		dir:  dir,
-		path: filepath.Join(dir, OverlordCacheFile),
-	}, nil
+	return &OverlordCache{dir: dir, path: filepath.Join(dir, OverlordCacheFile)}, nil
 }
 
 // Path returns the full path to overlord.json.
-func (c *OverlordCache) Path() string {
-	return c.path
-}
+func (c *OverlordCache) Path() string { return c.path }
 
 // Load reads overlord.json. When the file does not exist, ok is false and err is nil.
 func (c *OverlordCache) Load() (CachedOverlord, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	raw, err := os.ReadFile(c.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -76,7 +70,6 @@ func (c *OverlordCache) Load() (CachedOverlord, bool, error) {
 func (c *OverlordCache) Save(entry CachedOverlord) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
 		return fmt.Errorf("tailnet: create cache dir %q: %w", c.dir, err)
 	}
@@ -84,37 +77,26 @@ func (c *OverlordCache) Save(entry CachedOverlord) error {
 	if err != nil {
 		return fmt.Errorf("tailnet: encode overlord cache: %w", err)
 	}
-	data = append(data, '\n')
-
 	tmp, err := os.CreateTemp(c.dir, "overlord-*.json.tmp")
 	if err != nil {
 		return fmt.Errorf("tailnet: create temp cache file: %w", err)
 	}
 	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
+	if _, err := tmp.Write(append(data, '\n')); err == nil {
+		err = tmp.Sync()
+	}
+	if err == nil {
+		err = tmp.Chmod(0o600)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmpName, c.path)
+	}
+	if err != nil {
 		_ = os.Remove(tmpName)
-	}
-
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return fmt.Errorf("tailnet: write temp cache file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return fmt.Errorf("tailnet: sync temp cache file: %w", err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		cleanup()
-		return fmt.Errorf("tailnet: chmod temp cache file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("tailnet: close temp cache file: %w", err)
-	}
-	if err := os.Rename(tmpName, c.path); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("tailnet: rename cache file: %w", err)
+		return fmt.Errorf("tailnet: write overlord cache: %w", err)
 	}
 	return nil
 }
@@ -148,13 +130,8 @@ type ReconnectResult struct {
 	Rejected []Rejected
 }
 
-// Reconnect connects to the overlord in strict preference order:
-//  1. cached address (from overlord.json or pin.LastAddr),
-//  2. pinned/cached node key in the peer list,
-//  3. tag:trellis-overlord discovery via FindOverlord.
-//
-// When Cache is provided, a successful peer-list or discovery connection
-// persists the updated overlord coordinates atomically.
+// Reconnect connects to the overlord in order: cached address, pinned/cached
+// node key in the peer list, then tag:trellis-overlord discovery.
 func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, error) {
 	if req.Node == nil {
 		return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: node is required")
@@ -188,12 +165,7 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 			if ip, perr := netip.ParseAddr(cachedAddr); perr == nil {
 				peer.Addrs = []netip.Addr{ip}
 			}
-			return ReconnectResult{
-				Conn:   conn,
-				Peer:   peer,
-				Addr:   cachedAddr,
-				Source: SourceCachedAddr,
-			}, nil
+			return ReconnectResult{Conn: conn, Peer: peer, Addr: cachedAddr, Source: SourceCachedAddr}, nil
 		}
 	}
 
@@ -204,35 +176,19 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 
 	// 2. By node key in the peer list.
 	targetKey := firstNonEmpty(req.Pin.OverlordNodeKey, cached.NodeKey)
-	var rejected []Rejected
 	if targetKey != "" {
 		for _, p := range peers {
 			if !p.Online || p.NodeKey != targetKey {
 				continue
 			}
-			if req.Pin.Verify != nil {
-				if verr := req.Pin.Verify(ctx, p); verr != nil {
-					if p.HasTag(TagOverlord) {
-						rejected = append(rejected, Rejected{
-							Peer:   p.Clone(),
-							Reason: classifyVerifyErr(verr, p, req.Pin),
-							Detail: verr.Error(),
-						})
-					}
-					break
-				}
+			if req.Pin.Verify != nil && req.Pin.Verify(ctx, p) != nil {
+				break
 			}
 			if addr, ok := p.Addr(); ok {
 				if conn, derr := dialFn(ctx, addr.String()); derr == nil {
-					rejected = append(rejected, collectRejectedOverlords(ctx, peers, req.Pin, p.NodeKey)...)
+					rej := collectRejectedOverlords(ctx, peers, req.Pin, p.NodeKey)
 					saveOverlordCache(req.Cache, p, addr.String(), req.Pin, cached, req.Epoch)
-					return ReconnectResult{
-						Conn:     conn,
-						Peer:     p.Clone(),
-						Addr:     addr.String(),
-						Source:   SourceNodeKey,
-						Rejected: rejected,
-					}, nil
+					return ReconnectResult{Conn: conn, Peer: p.Clone(), Addr: addr.String(), Source: SourceNodeKey, Rejected: rej}, nil
 				}
 			}
 			break
@@ -247,7 +203,6 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 	if discPin.OverlordNodeKey == "" && discPin.Verify == nil {
 		return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: overlord pin requires OverlordNodeKey or Verify")
 	}
-
 	ov, discRejected, err := findOverlordInPeers(ctx, peers, discPin)
 	if err != nil {
 		return ReconnectResult{Rejected: discRejected}, err
@@ -261,13 +216,7 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 		return ReconnectResult{Rejected: discRejected}, err
 	}
 	saveOverlordCache(req.Cache, ov, addr.String(), req.Pin, cached, req.Epoch)
-	return ReconnectResult{
-		Conn:     conn,
-		Peer:     ov,
-		Addr:     addr.String(),
-		Source:   SourceDiscovery,
-		Rejected: discRejected,
-	}, nil
+	return ReconnectResult{Conn: conn, Peer: ov, Addr: addr.String(), Source: SourceDiscovery, Rejected: discRejected}, nil
 }
 
 func collectRejectedOverlords(ctx context.Context, peers []Peer, pin OverlordPin, acceptedKey string) []Rejected {
@@ -287,14 +236,13 @@ func saveOverlordCache(cache *OverlordCache, p Peer, addr string, pin OverlordPi
 	if cache == nil {
 		return
 	}
-	ep := prev.Epoch
-	if epoch > ep {
-		ep = epoch
+	if prev.Epoch > epoch {
+		epoch = prev.Epoch
 	}
 	_ = cache.Save(CachedOverlord{
 		NodeKey:  p.NodeKey,
 		RealmID:  firstNonEmpty(pin.RealmID, prev.RealmID),
-		Epoch:    ep,
+		Epoch:    epoch,
 		LastAddr: addr,
 		Host:     p.Host,
 	})

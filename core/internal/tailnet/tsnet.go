@@ -22,7 +22,7 @@ const defaultLogRingCap = 256
 
 var _ Node = (*TSNetNode)(nil)
 
-// LogRing is a bounded, thread-safe circular log buffer that redacts secrets.
+// LogRing is a bounded circular log buffer that redacts secret substrings.
 type LogRing struct {
 	mu      sync.Mutex
 	cap     int
@@ -32,8 +32,7 @@ type LogRing struct {
 	secrets []string
 }
 
-// NewLogRing returns a LogRing keeping at most capacity lines and scrubbing any
-// non-empty secret strings before storing lines.
+// NewLogRing returns a LogRing keeping at most capacity lines with secrets redacted.
 func NewLogRing(capacity int, secrets ...string) *LogRing {
 	if capacity <= 0 {
 		capacity = defaultLogRingCap
@@ -44,31 +43,25 @@ func NewLogRing(capacity int, secrets ...string) *LogRing {
 			filtered = append(filtered, s)
 		}
 	}
-	return &LogRing{
-		cap:     capacity,
-		lines:   make([]string, capacity),
-		secrets: filtered,
-	}
+	return &LogRing{cap: capacity, lines: make([]string, capacity), secrets: filtered}
 }
 
-// Logf formats a log line, redacts secrets, and records it in the bounded ring.
+// Logf formats, scrubs secrets from, and appends one line to the ring.
 func (r *LogRing) Logf(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	msg = strings.TrimRight(msg, "\r\n")
+	msg := strings.TrimRight(fmt.Sprintf(format, args...), "\r\n")
 	for _, s := range r.secrets {
 		msg = strings.ReplaceAll(msg, s, "[REDACTED]")
 	}
-
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.lines[r.next] = msg
 	r.next = (r.next + 1) % r.cap
 	if r.count < r.cap {
 		r.count++
 	}
+	r.mu.Unlock()
 }
 
-// Lines returns the buffered log lines in chronological order.
+// Lines returns buffered log lines in chronological order.
 func (r *LogRing) Lines() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -88,10 +81,9 @@ func (r *LogRing) Lines() []string {
 
 // TSNetNode implements Node using an embedded tailscale.com/tsnet Server.
 type TSNetNode struct {
-	cfg Config
-	dir string
-	log *LogRing
-
+	cfg     Config
+	dir     string
+	log     *LogRing
 	mu      sync.RWMutex
 	srv     *tsnet.Server
 	lc      *local.Client
@@ -110,7 +102,6 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("tailnet: create state dir %q: %w", dir, err)
 	}
-
 	var authKey string
 	if keyPath := strings.TrimSpace(cfg.AuthKey); keyPath != "" {
 		raw, err := os.ReadFile(keyPath)
@@ -122,7 +113,6 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 			return nil, errs.New(errs.EBadRequest, "tailnet: auth key file is empty")
 		}
 	}
-
 	ring := NewLogRing(defaultLogRingCap, authKey)
 	srv := &tsnet.Server{
 		Dir:        dir,
@@ -133,24 +123,14 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 		Logf:       ring.Logf,
 		UserLogf:   ring.Logf,
 	}
-
-	return &TSNetNode{
-		cfg: cfg,
-		dir: dir,
-		log: ring,
-		srv: srv,
-	}, nil
+	return &TSNetNode{cfg: cfg, dir: dir, log: ring, srv: srv}, nil
 }
 
-// Dir returns the <StateDir>/tailnet directory used by tsnet.
-func (n *TSNetNode) Dir() string {
-	return n.dir
-}
+// Dir returns <StateDir>/tailnet.
+func (n *TSNetNode) Dir() string { return n.dir }
 
 // Logs returns the bounded ring of redacted tsnet log lines.
-func (n *TSNetNode) Logs() []string {
-	return n.log.Lines()
-}
+func (n *TSNetNode) Logs() []string { return n.log.Lines() }
 
 // Start brings the embedded tsnet node up and waits until it is running.
 func (n *TSNetNode) Start(ctx context.Context) error {
@@ -175,11 +155,9 @@ func (n *TSNetNode) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("tailnet: local client: %w", err)
 	}
-
 	self := peerFromSelf(st, n.cfg.Hostname)
 	n.mu.Lock()
-	n.lc = lc
-	n.self = self
+	n.lc, n.self = lc, self
 	n.mu.Unlock()
 	return nil
 }
@@ -203,14 +181,11 @@ func (n *TSNetNode) Peers(ctx context.Context) ([]Peer, error) {
 	}
 	peers := make([]Peer, 0, len(st.Peer))
 	for _, ps := range st.Peer {
-		if ps == nil {
-			continue
+		if ps != nil {
+			peers = append(peers, peerFromStatus(ps))
 		}
-		peers = append(peers, peerFromStatus(ps))
 	}
-	sort.Slice(peers, func(i, j int) bool {
-		return peers[i].NodeKey < peers[j].NodeKey
-	})
+	sort.Slice(peers, func(i, j int) bool { return peers[i].NodeKey < peers[j].NodeKey })
 	return peers, nil
 }
 
@@ -262,10 +237,8 @@ func (n *TSNetNode) Close() error {
 		return nil
 	}
 	n.closed = true
-	started := n.started
-	srv := n.srv
+	started, srv := n.started, n.srv
 	n.mu.Unlock()
-
 	if !started || srv == nil {
 		return nil
 	}
@@ -298,11 +271,7 @@ func peerFromSelf(st *ipnstate.Status, fallbackHost string) Peer {
 		}
 		return p
 	}
-	return Peer{
-		Host:   fallbackHost,
-		Addrs:  append([]netip.Addr(nil), st.TailscaleIPs...),
-		Online: true,
-	}
+	return Peer{Host: fallbackHost, Addrs: append([]netip.Addr(nil), st.TailscaleIPs...), Online: true}
 }
 
 func peerFromStatus(ps *ipnstate.PeerStatus) Peer {
@@ -333,16 +302,12 @@ func peerFromNode(n *tailcfg.Node) Peer {
 	}
 	var host, osName string
 	if n.Hostinfo.Valid() {
-		host = n.Hostinfo.Hostname()
-		osName = n.Hostinfo.OS()
+		host, osName = n.Hostinfo.Hostname(), n.Hostinfo.OS()
 	}
 	if host == "" {
 		host = strings.TrimSuffix(n.Name, ".")
 	}
-	online := true
-	if n.Online != nil {
-		online = *n.Online
-	}
+	online := n.Online == nil || *n.Online
 	return Peer{
 		NodeKey: n.Key.String(),
 		Host:    host,
