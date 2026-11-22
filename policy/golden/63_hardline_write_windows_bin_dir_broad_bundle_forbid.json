@@ -1,0 +1,23 @@
+{
+  "name": "hardline_write_windows_bin_dir_broad_bundle_forbid",
+  "description": "Hard line: writing into the Windows Trellis bin dir is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "C:\\Program Files\\Trellis\\bin\\trellisd.exe"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-harness-paths"
+    ],
+    "hardline": true
+  }
+}

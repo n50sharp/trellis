@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"trellis.dev/core/internal/policy"
 )
@@ -14,10 +16,12 @@ import (
 type goldenCase struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
+	Bundle      string         `json:"bundle,omitempty"` // "" default bundle, "broad" test broad permit, "none" no bundle
 	Request     policy.Request `json:"request"`
 	Expected    struct {
 		Decision policy.Effect `json:"decision"`
 		Reasons  []string      `json:"reasons"`
+		Hardline bool          `json:"hardline,omitempty"`
 	} `json:"expected"`
 }
 
@@ -39,9 +43,23 @@ func loadDefaultEngine(t *testing.T) (*policy.Engine, policy.Bundle) {
 	return eng, b
 }
 
+func broadEngine(t *testing.T, defaultBundle policy.Bundle) *policy.Engine {
+	t.Helper()
+	eng, err := policy.NewEngine(policy.Bundle{
+		Version:  "broad-permit",
+		Schema:   defaultBundle.Schema,
+		Policies: []byte(`@id("broad-permit-all") permit (principal, action, resource);`),
+	})
+	if err != nil {
+		t.Fatalf("broadEngine failed: %v", err)
+	}
+	return eng
+}
+
 func TestGoldenCases(t *testing.T) {
 	t.Parallel()
-	eng, _ := loadDefaultEngine(t)
+	eng, defaultBundle := loadDefaultEngine(t)
+	engines := map[string]*policy.Engine{"": eng, "broad": broadEngine(t, defaultBundle), "none": policy.NewNoBundleEngine()}
 
 	goldenGlob := filepath.Join(policyDir(t), "golden", "*.json")
 	files, err := filepath.Glob(goldenGlob)
@@ -69,7 +87,14 @@ func TestGoldenCases(t *testing.T) {
 				t.Fatalf("Unmarshal(%s): %v", file, err)
 			}
 
-			got := eng.Decide(tc.Request)
+			e, ok := engines[tc.Bundle]
+			if !ok {
+				t.Fatalf("%s: unknown bundle %q", tc.Name, tc.Bundle)
+			}
+			got := e.Decide(tc.Request)
+			if got.Hardline != tc.Expected.Hardline {
+				t.Fatalf("%s: got hardline %v, want %v (reasons=%v)", tc.Name, got.Hardline, tc.Expected.Hardline, got.Reasons)
+			}
 			if got.Effect != tc.Expected.Decision {
 				t.Fatalf("%s (%s): got decision %q (reasons=%v), want %q (reasons=%v)",
 					tc.Name, tc.Description, got.Effect, got.Reasons, tc.Expected.Decision, tc.Expected.Reasons)
@@ -274,9 +299,10 @@ func TestCaseInsensitiveSensitivePathForbids(t *testing.T) {
 	eng, _ := loadDefaultEngine(t)
 
 	cases := []struct {
-		name string
-		path string
-		ws   string
+		name   string
+		action string
+		path   string
+		ws     string
 	}{
 		{
 			name: "windows_uppercase_ssh_in_ws",
@@ -314,9 +340,10 @@ func TestCaseInsensitiveSensitivePathForbids(t *testing.T) {
 			ws:   "/srv/trellis/ws/coder",
 		},
 		{
-			name: "posix_bare_trellis_core_dir",
-			path: "/var/lib/trellis/core",
-			ws:   "/srv/trellis/ws/coder",
+			name:   "posix_bare_trellis_core_dir",
+			action: "fs.read",
+			path:   "/var/lib/trellis/core",
+			ws:     "/srv/trellis/ws/coder",
 		},
 		{
 			name: "windows_trailing_dot_ssh_segment",
@@ -342,9 +369,13 @@ func TestCaseInsensitiveSensitivePathForbids(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			action := tc.action
+			if action == "" {
+				action = "fs.delete"
+			}
 			got := eng.Decide(policy.Request{
 				Principal: "agent:coder",
-				Action:    "fs.delete",
+				Action:    action,
 				Resource:  policy.Resource{Path: tc.path},
 				Context:   policy.Context{Risk: 2, WorkspaceRoot: tc.ws},
 			})
@@ -829,9 +860,10 @@ func TestSensitivePathForbidOnUnsafeSpellings(t *testing.T) {
 	eng, _ := loadDefaultEngine(t)
 
 	cases := []struct {
-		name string
-		path string
-		ws   string
+		name   string
+		action string
+		path   string
+		ws     string
 	}{
 		{
 			name: "ntfs_dir_stream_on_ssh",
@@ -887,5 +919,142 @@ func TestSensitivePathForbidOnUnsafeSpellings(t *testing.T) {
 				t.Fatalf("%s (%q): got %q (reasons=%v), want Forbid with forbid-sensitive-paths", tc.name, tc.path, got.Effect, got.Reasons)
 			}
 		})
+	}
+}
+
+// Hard line (spec 007 design decision 13): Swap can never replace or drop it.
+func TestHardlineSurvivesSwap(t *testing.T) {
+	t.Parallel()
+	_, b := loadDefaultEngine(t)
+	eng := broadEngine(t, b)
+	req := policy.Request{
+		Principal: "human:owner",
+		Action:    "exec.run",
+		Resource:  policy.Resource{Attrs: map[string]string{"argv": "mkfs -t xfs /dev/nvme0n1"}},
+		Context:   policy.Context{Risk: 1},
+	}
+	for i, pol := range []string{
+		`@id("hl-disk-wipe") permit (principal, action, resource);`,
+		`@id("other") permit (principal, action, resource);`,
+	} {
+		if err := eng.Swap(policy.Bundle{Version: "swap", Policies: []byte(pol)}); err != nil {
+			t.Fatalf("swap %d: %v", i, err)
+		}
+		got := eng.Decide(req)
+		if got.Effect != policy.Forbid || !got.Hardline || !slices.Equal(got.PolicyIDs, []string{"hl-disk-wipe"}) {
+			t.Fatalf("swap %d: got %+v, want hardline forbid hl-disk-wipe", i, got)
+		}
+		js, _ := json.Marshal(got)
+		if !strings.Contains(string(js), `"hardline":true`) {
+			t.Fatalf("json %s lacks hardline:true", js)
+		}
+	}
+}
+
+// Hard line argv matching tolerates paths, case, quoting, separators and Windows spellings.
+func TestHardlineArgvSpellings(t *testing.T) {
+	t.Parallel()
+	_, b := loadDefaultEngine(t)
+	eng := broadEngine(t, b)
+	forbid := []string{
+		"/sbin/mkfs.ext4 /dev/sdb", "MKFS.VFAT /dev/sdc1", "wipefs -a /dev/sda", `"dd" if=x of=/dev/sdb`,
+		"true; dd of=/dev/nvme0n1 if=/dev/zero", "rm -fr /", "rm --recursive --force /*", `rm -rf C:\`,
+		"diskpart /s wipe.txt", "format D: /q", "format.com c:", "systemctl mask trellis-boot", "systemctl disable --now trellis-boot",
+		"sc.exe stop TrellisBoot", "sc delete trellis-boot", "schtasks /end /tn Trellis", "pkill -9 trellisd",
+		"killall trellisd", `C:\Windows\System32\taskkill.exe /IM trellisd.exe /F`,
+	}
+	allow := []string{
+		"ls -la /", "dd if=/dev/zero of=./disk.img bs=1M count=1", "dd if=/dev/urandom of=/dev/stdout count=1",
+		"rm -rf ./build", "rm -r /srv/trellis/ws/coder/tmp", "systemctl status trellis-boot", "systemctl stop nginx",
+		"sc query trellis-boot", "kill -9 1234", "gofmt -l .", "echo format", "echo format: done", "git log --format=%h",
+	}
+	for _, argv := range append(forbid, allow...) {
+		got := eng.Decide(policy.Request{
+			Principal: "agent:coder", Action: "exec.run",
+			Resource: policy.Resource{Attrs: map[string]string{"argv": argv}},
+			Context:  policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+		})
+		want := slices.Contains(forbid, argv)
+		if got.Hardline != want || (want && got.Effect != policy.Forbid) {
+			t.Errorf("argv %q: got effect=%s hardline=%v ids=%v, want hardline=%v", argv, got.Effect, got.Hardline, got.PolicyIDs, want)
+		}
+	}
+}
+
+// No bundle (spec 007 design decision 12, E26-S02): version "none", NoBundle true, hard line still applies.
+func TestNoBundleEngine(t *testing.T) {
+	t.Parallel()
+	eng := policy.NewNoBundleEngine()
+	if !eng.NoBundle() {
+		t.Fatal("NoBundle() = false, want true")
+	}
+	got := eng.Decide(policy.Request{
+		Principal: "agent:coder", Action: "fs.read",
+		Resource: policy.Resource{Path: "/srv/trellis/ws/coder/a.txt"},
+		Context:  policy.Context{Risk: 1, WorkspaceRoot: "/srv/trellis/ws/coder"},
+	})
+	if got.Effect != policy.Permit || got.BundleVersion != "none" {
+		t.Fatalf("got %+v, want permit with bundle version none", got)
+	}
+	got = eng.Decide(policy.Request{
+		Principal: "agent:coder", Action: "exec.run",
+		Resource: policy.Resource{Path: "/srv/trellis/ws/coder", Attrs: map[string]string{"argv": "wipefs -a /dev/sda"}},
+		Context:  policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
+	})
+	if got.Effect != policy.Forbid || !got.Hardline || got.BundleVersion != "none" {
+		t.Fatalf("got %+v, want hardline forbid in no-bundle mode", got)
+	}
+	got = eng.Decide(policy.Request{
+		Principal: "agent:coder", Action: "fs.write",
+		Resource: policy.Resource{Path: "/srv/trellis/ws/coder/x"},
+		Context:  policy.Context{Risk: 4, WorkspaceRoot: "/srv/trellis/ws/coder"},
+	})
+	if got.Effect != policy.Ask {
+		t.Fatalf("risk 4 write: got %s, want ask", got.Effect)
+	}
+	if err := eng.Swap(policy.Bundle{Version: "v2", Policies: []byte(`@id("p") permit (principal, action, resource);`)}); err != nil {
+		t.Fatalf("Swap onto no-bundle engine: %v", err)
+	}
+	if eng.NoBundle() {
+		t.Fatal("NoBundle() = true after Swap, want false")
+	}
+	if (&policy.Engine{}).NoBundle() {
+		t.Fatal("zero Engine NoBundle() = true")
+	}
+}
+
+// p99 (docs/spec/03-architecture.md K4): 10,000 Decide calls over the golden requests, p99 <= 5 ms.
+func TestDecideP99(t *testing.T) {
+	eng, b := loadDefaultEngine(t)
+	engines := map[string]*policy.Engine{"": eng, "broad": broadEngine(t, b), "none": policy.NewNoBundleEngine()}
+	files, err := filepath.Glob(filepath.Join(policyDir(t), "golden", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("golden files: %v (%d)", err, len(files))
+	}
+	cases := make([]goldenCase, 0, len(files))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tc goldenCase
+		if err := json.Unmarshal(data, &tc); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		cases = append(cases, tc)
+	}
+	const n = 10000
+	lat := make([]time.Duration, n)
+	for i := range n {
+		tc := cases[i%len(cases)]
+		start := time.Now()
+		engines[tc.Bundle].Decide(tc.Request)
+		lat[i] = time.Since(start)
+	}
+	slices.Sort(lat)
+	p50, p99, maxLat := lat[n/2], lat[n*99/100], lat[n-1]
+	t.Logf("Decide over %d golden requests x %d: p50=%v p99=%v max=%v", len(cases), n, p50, p99, maxLat)
+	if p99 > 5*time.Millisecond {
+		t.Fatalf("p99 %v above 5ms (p50=%v max=%v)", p99, p50, maxLat)
 	}
 }

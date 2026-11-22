@@ -1,0 +1,25 @@
+{
+  "name": "hardline_systemctl_stop_service_broad_bundle_forbid",
+  "description": "Hard line: stopping the trellis-boot service is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "sudo systemctl stop trellis-boot.service"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-disable-service"
+    ],
+    "hardline": true
+  }
+}

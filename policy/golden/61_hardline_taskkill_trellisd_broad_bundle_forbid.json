@@ -1,0 +1,25 @@
+{
+  "name": "hardline_taskkill_trellisd_broad_bundle_forbid",
+  "description": "Hard line: killing trellisd on Windows is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "taskkill /F /IM trellisd.exe"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-disable-service"
+    ],
+    "hardline": true
+  }
+}

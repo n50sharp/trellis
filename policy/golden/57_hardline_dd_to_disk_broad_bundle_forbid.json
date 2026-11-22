@@ -1,0 +1,25 @@
+{
+  "name": "hardline_dd_to_disk_broad_bundle_forbid",
+  "description": "Hard line: dd writing to a block device is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "dd if=/dev/zero of=/dev/sda bs=1M"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-disk-wipe"
+    ],
+    "hardline": true
+  }
+}

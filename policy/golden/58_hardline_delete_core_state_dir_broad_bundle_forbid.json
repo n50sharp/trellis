@@ -1,0 +1,23 @@
+{
+  "name": "hardline_delete_core_state_dir_broad_bundle_forbid",
+  "description": "Hard line: deleting under the core state dir is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.delete",
+    "resource": {
+      "path": "/var/lib/trellis/core/state.db"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-harness-paths"
+    ],
+    "hardline": true
+  }
+}

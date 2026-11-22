@@ -1,0 +1,24 @@
+{
+  "name": "hardline_dd_to_dev_null_broad_bundle_permit",
+  "description": "Not hard line: dd writing to /dev/null falls through to the bundle",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "dd if=/dev/zero of=/dev/null count=1"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "broad-permit-all"
+    ]
+  }
+}
