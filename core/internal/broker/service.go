@@ -62,6 +62,7 @@ type Config struct {
 	Runner   Runner
 	Resolver Resolver         // nil: FileResolver{DefaultCommands()}
 	Now      func() time.Time // nil: time.Now
+	Degraded func() error     // optional; when returning E_DEGRADED, escalations park as orphan and none run
 }
 
 // Service is the broker.
@@ -228,7 +229,9 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		return Ticket{}, err
 	}
 	now := s.cfg.Now()
-	risk, riskN := p.Op.Risk()
+	_, riskN := p.Op.Risk()
+	_ = riskN
+	risk, _ := p.Op.Risk()
 	r := Request{ID: envelope.NewULID(), Op: p.Op, Args: canon, Cwd: p.Cwd, Binary: bin, BinarySHA256: sha, Risk: risk,
 		Justification: p.Justification, Provenance: p.Provenance, Principal: principal, Agent: agentOf(principal),
 		Session: p.SessionID, Created: now, Expires: now.Add(ttl)}
@@ -248,18 +251,13 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		return Ticket{}, errs.New(errs.EForbidden, "broker: "+r.Reason+"; request "+r.ID+" not parked")
 	}
 
-	path, attrs := targetOf(p.Op, typed, bin)
-	preq := policy.Request{Principal: principal, Action: string(p.Op),
-		Resource: policy.Resource{Type: "escalation", ID: string(p.Op), Path: path, Attrs: attrs},
-		Context:  policy.Context{Risk: riskN}}
-	d := policy.Decision{Effect: policy.Ask, Reasons: []string{}, PolicyIDs: []string{}}
-	if s.cfg.Policy != nil {
-		d = s.cfg.Policy.Decide(preq)
-	}
+	preq := policyReq(principal, p.Op, typed, bin)
+	d := s.decidePolicy(preq)
 	if _, _, err := s.cfg.Recorder.RecordDecision(ctx, meta, preq, d); err != nil {
 		return Ticket{}, unavailable(err)
 	}
 
+	orphaned := s.isOrphaned()
 	switch {
 	case d.Effect == policy.Forbid:
 		reason := strings.Join(append(append([]string{}, d.Reasons...), d.Errors...), "; ")
@@ -274,7 +272,7 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 			return Ticket{}, unavailable(err)
 		}
 		return Ticket{}, errs.New(errs.EPolicyForbid, "broker: "+reason)
-	case d.Effect == policy.Permit && p.Op != OpExecRaw:
+	case d.Effect == policy.Permit && p.Op != OpExecRaw && !orphaned:
 		r.State, r.Approver, r.Reason = StateApproved, "policy:"+d.BundleVersion, "permitted by policy"
 		if err := s.store.Put(r, now); err != nil {
 			return Ticket{}, err
@@ -293,6 +291,9 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		return ticketOf(out), nil
 	}
 
+	if orphaned {
+		r.Reason = "orphan"
+	}
 	if err := s.store.Park(r); err != nil {
 		return Ticket{}, err
 	}
@@ -402,6 +403,9 @@ func (s *Service) Decide(ctx context.Context, approver, id string, approve bool,
 	if strings.HasPrefix(approver, "agent:") || approver == "" {
 		return Ticket{}, errs.New(errs.EForbidden, "broker: an agent cannot decide approvals")
 	}
+	if approve && s.isOrphaned() {
+		return Ticket{}, s.cfg.Degraded()
+	}
 	if reason == "" {
 		reason = map[bool]string{true: "approved", false: "denied"}[approve]
 	}
@@ -457,7 +461,64 @@ func (s *Service) ExpireDue(ctx context.Context) ([]Request, error) {
 			return ex, unavailable(err)
 		}
 	}
+	s.resumeOrphaned(ctx)
 	return ex, nil
+}
+
+func policyReq(principal string, op Op, typed any, bin string) policy.Request {
+	path, attrs := targetOf(op, typed, bin)
+	_, riskN := op.Risk()
+	return policy.Request{Principal: principal, Action: string(op),
+		Resource: policy.Resource{Type: "escalation", ID: string(op), Path: path, Attrs: attrs},
+		Context:  policy.Context{Risk: riskN}}
+}
+
+func (s *Service) isOrphaned() bool {
+	var e *errs.Error
+	return s.cfg.Degraded != nil && errors.As(s.cfg.Degraded(), &e) && e.Code == errs.EDegraded
+}
+
+func (s *Service) decidePolicy(preq policy.Request) policy.Decision {
+	if s.cfg.Policy == nil {
+		return policy.Decision{Effect: policy.Ask, Reasons: []string{}, PolicyIDs: []string{}}
+	}
+	if nb, ok := s.cfg.Policy.(interface{ NoBundle() bool }); ok && nb.NoBundle() {
+		preq.Action = "os.escalate"
+	}
+	return s.cfg.Policy.Decide(preq)
+}
+
+func (s *Service) resumeOrphaned(ctx context.Context) {
+	if s.isOrphaned() || s.cfg.Policy == nil {
+		return
+	}
+	for _, r := range s.store.List(StatePending) {
+		if r.Reason != "orphan" || r.Op == OpExecRaw {
+			continue
+		}
+		typed, err := ParseArgs(r.Op, r.Args)
+		if err != nil {
+			continue
+		}
+		d := s.decidePolicy(policyReq(r.Principal, r.Op, typed, r.Binary))
+		if d.Effect != policy.Permit {
+			continue
+		}
+		dr, err := s.store.Decide(r.ID, true, "policy:"+d.BundleVersion, "permitted by policy", s.cfg.Now())
+		if err != nil {
+			continue
+		}
+		meta := s.metaFor(dr, "core")
+		if _, err := s.cfg.Recorder.ApprovalDecided(ctx, meta, s.approvalPayload(dr)); err != nil {
+			continue
+		}
+		if err := s.recordEscalation(ctx, meta, dr); err != nil {
+			continue
+		}
+		if g, err := s.issue(dr); err == nil {
+			_, _ = s.execute(context.WithoutCancel(ctx), dr, g)
+		}
+	}
 }
 
 // Run expires parked requests every interval until ctx ends.
@@ -487,6 +548,9 @@ func (s *Service) issue(r Request) (Grant, error) {
 // ApplyGrant runs the request a grant names, after full verification (M2: a grant signed by another
 // trusted approver key; tests: replay, altered and expired grants). Nothing runs unless every check passes.
 func (s *Service) ApplyGrant(ctx context.Context, g Grant) (Ticket, error) {
+	if s.isOrphaned() {
+		return Ticket{}, s.cfg.Degraded()
+	}
 	r, ok := s.store.Get(g.RequestID)
 	if !ok {
 		return Ticket{}, errs.New(errs.ENotFound, "broker: no request "+g.RequestID)
@@ -521,6 +585,9 @@ func (s *Service) ApplyGrant(ctx context.Context, g Grant) (Ticket, error) {
 // execute verifies g for r, re-resolves the binary, durably consumes g, runs the action, stores the
 // transcript and records grant_used and the final escalation state.
 func (s *Service) execute(ctx context.Context, r Request, g Grant) (Request, error) {
+	if s.isOrphaned() {
+		return Request{}, s.cfg.Degraded()
+	}
 	if r.State != StateApproved {
 		return Request{}, errs.New(errs.EConflict, "broker: request "+r.ID+" is "+r.State+", not approved")
 	}
