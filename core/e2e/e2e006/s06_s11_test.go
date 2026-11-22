@@ -137,7 +137,7 @@ func TestS06_SecondOverlord(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for s06mn1 to switch to promoted overlord B (%s)\n%s",
-				promoted.NodeKey, formatLinkUpDiagnostics(mn1, ovB))
+				promoted.NodeKey, formatLinkUpDiagnostics(mn1, ovB, ovA))
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

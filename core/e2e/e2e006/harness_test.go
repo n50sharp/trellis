@@ -901,9 +901,9 @@ func fetchNodeDiag(n *fleetNode) (st *fleetd.Status, stErr error, evs []api.Even
 	return st, stErr, evs, ledErr
 }
 
-func formatLinkUpDiagnostics(mn, ov *fleetNode) string {
+func formatLinkUpDiagnostics(nodes ...*fleetNode) string {
 	var b strings.Builder
-	for _, n := range []*fleetNode{mn, ov} {
+	for _, n := range nodes {
 		if n == nil {
 			continue
 		}

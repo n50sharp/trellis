@@ -237,10 +237,10 @@ func (r *Runtime) session(ctx context.Context) error {
 		case <-done:
 			return errLinkDown
 		case <-checkTick.C:
-			// If our connected overlord demoted or turned standby while keeping NATS open,
-			// drop the session so discovery can attach to the active overlord.
+			// If our connected overlord is no longer active (standby, demoted, or refused) while
+			// keeping NATS open, drop the session so discovery can attach to the active overlord.
 			if st, err := r.fetchRealm(sctx, peer); err == nil &&
-				(st.RealmID != ps.Pin().RealmID || st.RealmPub != ps.Pin().RealmPub || isStandbyOrDemoted(st.State)) {
+				(st.RealmID != ps.Pin().RealmID || st.RealmPub != ps.Pin().RealmPub || st.State != string(realm.StateActive)) {
 				r.cfg.Logf("fleetd: connected overlord %s is %s (not active); reconnecting", peer.Host, st.State)
 				return errLinkDown
 			}
@@ -267,10 +267,6 @@ var (
 	errOverlordUnreachable = errors.New("fleetd: overlord probe unreachable")
 	errOverlordNotActive   = errors.New("fleetd: overlord is not active")
 )
-
-func isStandbyOrDemoted(state string) bool {
-	return state == string(realm.StateStandby) || state == string(realm.StateDemoted)
-}
 
 type probeOutcome struct {
 	st  RealmStatus
@@ -326,14 +322,9 @@ func (n *probeCacheNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
 	}
 	wg.Wait()
 
-	hasActive := false
 	byKey := make(map[string]probeOutcome, len(cands))
 	for i, p := range cands {
-		out := outcomes[i]
-		byKey[p.NodeKey] = out
-		if out.err == nil && out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex && out.st.State == string(realm.StateActive) {
-			hasActive = true
-		}
+		byKey[p.NodeKey] = outcomes[i]
 	}
 	n.mu.Lock()
 	for k, v := range byKey {
@@ -349,8 +340,7 @@ func (n *probeCacheNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
 					n.rt.cfg.Logf("fleetd: overlord candidate %s (%s) unreachable: %v", p.Host, p.NodeKey, out.err)
 					continue
 				}
-				if out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex &&
-					(isStandbyOrDemoted(out.st.State) || (hasActive && out.st.State != string(realm.StateActive))) {
+				if out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex && out.st.State != string(realm.StateActive) {
 					n.rt.cfg.Logf("fleetd: skipping same-realm overlord %s (%s) in state %q", p.Host, p.NodeKey, out.st.State)
 					continue
 				}
@@ -389,7 +379,7 @@ func (n *probeCacheNode) verify(ctx context.Context, p tailnet.Peer) error {
 	case out.st.RealmID != n.realmID || out.st.RealmPub != n.pubHex:
 		n.setSkipReject(p.NodeKey, "")
 		return tailnet.ErrForeignRealm
-	case isStandbyOrDemoted(out.st.State):
+	case out.st.State != string(realm.StateActive):
 		n.setSkipReject(p.NodeKey, "not active (state="+out.st.State+")")
 		return fmt.Errorf("%w: state=%s", errOverlordNotActive, out.st.State)
 	}
