@@ -62,7 +62,7 @@ card or a repo; builders use throwaway keys made inside tests. The real owner ro
 release metadata (sprint 9); the dev key is then removed from the trust store. Checksums alone would leave
 trellis-boot's existing signature check (`core/internal/boot/boot.go:147-169`) with nothing to verify.
 
-**F. Core size budget. DECIDED (owner 2026-11-22): default (keep 35,000; conditional raise to 36,500 only if the size gate fails after wave 2).** Headroom is 2,015 lines (32,985 of 35,000; ceiling 40,000). Estimate 1,415 first-party lines,
+**F. Core size budget. DECIDED (owner 2026-11-22): first the default (35,000, conditional 36,500); then the owner approved ahead a raise to 40,000 (equal to the ceiling) the same evening.** Headroom is 2,015 lines (32,985 of 35,000; ceiling 40,000). Estimate 1,415 first-party lines,
 or 1,760 at the per-card caps. Sprint 6 came out at about 1.8 times its estimate (planned 4,000 to 5,000, measured
 about 8,000), which would put sprint 7 near 2,550, over the budget by about 535 lines. *Recommended:* keep 35,000 as
 the target. Each card carries a hard cap (estimate plus 25 percent) and stops and reports before passing it. The
