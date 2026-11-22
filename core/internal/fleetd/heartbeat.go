@@ -28,9 +28,15 @@ func Heartbeats(info func() heartbeat.Info, now func() time.Time) HeartbeatHook 
 	}
 	return func(ctx context.Context, r *Runtime, role realm.Role) {
 		iv := time.Duration(r.cfg.HeartbeatS) * time.Second
+		r.ext.mu.Lock()
+		r.ext.clock = now // the lease watchdog (orphan.go) runs on the heartbeat clock
+		r.ext.mu.Unlock()
+		if err := r.objHandlers(role); err != nil { // before any consumer starts, so no redelivered chunk is lost
+			r.cfg.Logf("fleetd: objects: %v", err)
+		}
 		if role == realm.RoleOverlord {
 			tr := heartbeat.NewTracker(heartbeat.TrackerConfig{Link: r.Link(), Interval: iv, Missed: HeartbeatMissed,
-				Appender: r.cfg.Ledger, Lease: func() heartbeat.Lease { return r.lease(now(), iv) },
+				Appender: r.cfg.Ledger, Lease: func() heartbeat.Lease { return r.lease(now()) },
 				Known: r.activeNodes, Now: now})
 			r.tracker.Store(tr)
 			r.OnKind("heartbeat", tr.Handler())
@@ -42,7 +48,7 @@ func Heartbeats(info func() heartbeat.Info, now func() time.Time) HeartbeatHook 
 		}
 		id, _ := r.selfID.Load().(string)
 		s, err := heartbeat.NewSender(heartbeat.SenderConfig{Link: r.Link(), NodeID: id, Interval: iv, Info: info, Now: now,
-			OnReply: func(l heartbeat.Lease) { r.leasep.Store(&l) }})
+			OnReply: func(l heartbeat.Lease) { r.leasep.Store(&l); r.onLease(l, now()) }})
 		if err != nil {
 			r.cfg.Logf("fleetd: heartbeat: %v", err)
 			return
@@ -69,12 +75,13 @@ func (r *Runtime) goRun(ctx context.Context, f func(context.Context)) {
 	go func() { defer r.wg.Done(); f(ctx) }()
 }
 
-// lease is the realm lease of heartbeat.reply: valid for Missed intervals while this overlord is active.
-func (r *Runtime) lease(now time.Time, iv time.Duration) heartbeat.Lease {
+// lease is the realm lease of heartbeat.reply: valid for lease_s while this overlord is active (spec 007
+// design decision 11; sprint 6 used Missed intervals).
+func (r *Runtime) lease(now time.Time) heartbeat.Lease {
 	rs := r.RealmStatus()
 	l := heartbeat.Lease{Realm: rs.RealmID, Epoch: rs.Epoch}
 	if rs.State == string(realm.StateActive) {
-		l.Until = now.Add(HeartbeatMissed * iv).UTC()
+		l.Until = now.Add(time.Duration(r.cfg.LeaseS) * time.Second).UTC()
 	}
 	return l
 }
