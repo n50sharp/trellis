@@ -68,11 +68,12 @@ func TestKindTable(t *testing.T) {
 		"sys.revoke":       {DirO2ALL, OriginC, "trellis.v1.all.sys.revoke", "none", "payloads/sys.revoke.json"},
 		"node.pause":       {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.pause", "pause_kill", "payloads/node.pause.json"},
 		"node.kill":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.kill", "pause_kill", "payloads/node.kill.json"},
-		"obj.chunk":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.chunk", "work", "payloads/obj.chunk.json"},
-		"obj.done":         {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.done", "work", "payloads/obj.done.json"},
-		"obj.up.chunk":     {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.chunk", "work", "payloads/obj.chunk.json"},
-		"obj.up.done":      {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.done", "work", "payloads/obj.done.json"},
-		"obj.ready":        {DirLocal, OriginC, "local.obj.ready", "none", "payloads/obj.ready.json"},
+		// a delivery TO the node needs no work scope (a view-only minion must still receive it)
+		"obj.chunk":    {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.chunk", "none", "payloads/obj.chunk.json"},
+		"obj.done":     {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.done", "none", "payloads/obj.done.json"},
+		"obj.up.chunk": {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.chunk", "work", "payloads/obj.chunk.json"},
+		"obj.up.done":  {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.done", "work", "payloads/obj.done.json"},
+		"obj.ready":    {DirLocal, OriginC, "local.obj.ready", "none", "payloads/obj.ready.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))

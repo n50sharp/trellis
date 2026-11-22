@@ -533,8 +533,10 @@ func TestS7ScopesAndStop(t *testing.T) {
 		}
 		return n
 	}
-	obj := map[string]any{"ref": "x", "size": 1, "chunks": 1, "chunk_size": 1}
-	if err := ov.rt.Link().SendTo("obj.done", id, obj); err != nil {
+	// Narrow this node to no scopes, then a view-scoped command must be refused (obj.* needs no scope: a
+	// delivery to a view-only node must arrive, spec 007 decision 6).
+	mn.rt.saveScopes([]string{})
+	if err := ov.rt.Link().SendTo("node.ping", id, map[string]string{"nonce": "s7"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "out_of_scope refusal", func() bool { return outOfScope() == 1 })
@@ -553,11 +555,11 @@ func TestS7ScopesAndStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "kill reaches the local stop", func() bool { st, _ := mn.rt.cfg.Stop.Status(); return st.Local && st.KillInflight })
-	if err := ov.rt.Link().SendTo("obj.done", id, obj); err != nil {
+	if err := ov.rt.Link().SendTo("node.ping", id, map[string]string{"nonce": "s7b"}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if n := outOfScope(); n != 1 {
-		t.Fatalf("work kind refused after scope.set: %d", n)
+		t.Fatalf("view kind still refused after scope.set: %d", n)
 	}
 }
