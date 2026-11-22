@@ -1,0 +1,12 @@
+{
+  "title": "realm.announce",
+  "type": "object",
+  "required": ["realm_id", "epoch", "node_key", "ts"],
+  "additionalProperties": false,
+  "properties": {
+    "realm_id": {"type": "string"},
+    "epoch": {"type": "integer"},
+    "node_key": {"type": "string"},
+    "ts": {"type": "string"}
+  }
+}

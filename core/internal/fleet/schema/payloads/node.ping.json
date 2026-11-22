@@ -1,0 +1,9 @@
+{
+  "title": "node.ping",
+  "type": "object",
+  "required": ["nonce"],
+  "additionalProperties": false,
+  "properties": {
+    "nonce": {"type": "string"}
+  }
+}
