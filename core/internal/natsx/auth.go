@@ -131,7 +131,7 @@ func (a *authenticator) Check(c server.ClientAuthentication) bool {
 		if errors.As(err, &e) && e.Code == errs.EExpired {
 			return a.reject(orig, RejectCredExpired)
 		}
-		if err != nil || cr.NodeID != id || (cr.TailnetKey != "" && cr.TailnetKey != key) {
+		if err != nil || cr.NodeID != id || cr.TailnetKey != key {
 			return a.reject(orig, RejectCredInvalid)
 		}
 		a.splice.setExp(seen, cr.Expires)

@@ -330,7 +330,7 @@ func TestS7CredentialRequiredAtNATS(t *testing.T) {
 func TestS7RenewAndRotateWithGrace(t *testing.T) {
 	ctx := context.Background()
 	fn := tailnet.NewFakeNet()
-	ov := s7Overlord(t, fn, nil)
+	ov := s7Overlord(t, fn, func(c *Config) { c.ProbeEvery = time.Minute })
 	mn := s7Minion(t, fn, ov, "a")
 	id := selfID(mn)
 	now := func() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -361,6 +361,7 @@ func TestS7RenewAndRotateWithGrace(t *testing.T) {
 	if err := ov.rt.reg.SetState(ctx, id, registry.StateActive, ""); err != nil {
 		t.Fatal(err)
 	}
+	ov.rt.syncNodes(ctx)
 	oldKey, nk := mn.rt.key, newKey(t)
 	rq, err := cred.NewRotation(id, oldKey.Public().(ed25519.PublicKey), nk, time.Now())
 	if err != nil {
@@ -485,6 +486,21 @@ func TestS7ScopesRefuseAndWiden(t *testing.T) {
 	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "node.ping", To: id, Payload: json.RawMessage(`{"nonce":"x"}`)}); err != nil {
 		t.Fatalf("view kind refused: %v", err)
 	}
+	sub, cancel := ov.rt.Subscribe([]string{"obj.up.done"})
+	defer cancel()
+	gotUp := make(chan envelope.Envelope, 2)
+	ov.rt.OnKind("obj.up.done", func(env envelope.Envelope, _ fleet.Msg) error { gotUp <- env; return nil })
+	if err := mn.rt.Link().Send("obj.up.done", done); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "inbound obj.up.done rejected without work scope", func() bool { return ov.count(t, events.KindPeerRejected) == 1 })
+	select {
+	case env := <-gotUp:
+		t.Fatalf("inbound obj.up.done delivered without work scope: %+v", env)
+	case d := <-sub:
+		t.Fatalf("inbound obj.up.done subscribed without work scope: %+v", d)
+	default:
+	}
 	got := make(chan envelope.Envelope, 2)
 	mn.rt.OnKind("scope.set", func(env envelope.Envelope, _ fleet.Msg) error { got <- env; return nil })
 	if err := ov.rt.SetScopes(ctx, id, []string{"view", "pause_kill", "work"}, "human:test"); err != nil {
@@ -503,6 +519,19 @@ func TestS7ScopesRefuseAndWiden(t *testing.T) {
 	}
 	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "obj.done", To: id, Payload: done}); codeOf(err) == errs.EForbidden {
 		t.Fatalf("obj.done after work granted: %v", err)
+	}
+	if err := mn.rt.Link().Send("obj.up.done", done); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gotUp:
+	case <-time.After(5 * time.Second):
+		t.Fatal("inbound obj.up.done not delivered after work granted")
+	}
+	select {
+	case <-sub:
+	case <-time.After(5 * time.Second):
+		t.Fatal("inbound obj.up.done not delivered to subscribe after work granted")
 	}
 }
 

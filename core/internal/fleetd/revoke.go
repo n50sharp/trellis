@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/audit"
+	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/join"
 	"trellis.dev/core/internal/natsx"
 	"trellis.dev/core/internal/registry"
@@ -107,4 +109,21 @@ func (r *Runtime) checkScope(to, scope string) error {
 		return errs.New(errs.EForbidden, "fleetd: node "+to+" lacks scope "+scope)
 	}
 	return nil
+}
+
+// overlordGate enforces the sender node's scopes on inbound minion messages (design decision 6).
+func (r *Runtime) overlordGate(env envelope.Envelope) bool {
+	if env.Sender == r.ident.SenderID() {
+		return true
+	}
+	spec, ok := fleet.DefaultKinds().Lookup(env.Kind)
+	if !ok {
+		return false
+	}
+	if err := r.checkScope(env.Sender, spec.Scope); err != nil {
+		r.rejected(&fleet.Rejection{Reason: fleet.ReasonImpostor, Sender: env.Sender, Kind: env.Kind,
+			MsgID: env.MsgID, Realm: env.Realm, Epoch: env.Epoch, Detail: err.Error()})
+		return false
+	}
+	return true
 }

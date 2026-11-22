@@ -52,6 +52,7 @@ func TestCredAdmissionAndDisconnect(t *testing.T) {
 		{"no token", "", RejectCredMissing},
 		{"wrong signer", issue(other, "n_a", "nk-a", now, time.Hour), RejectCredInvalid},
 		{"another node's credential", issue(key, "n_b", "nk-b", now, time.Hour), RejectCredInvalid},
+		{"empty tailnet_key", issue(key, "n_a", "", now, time.Hour), RejectCredInvalid},
 		{"expired", issue(key, "n_a", "nk-a", now.Add(-2*time.Hour), time.Hour), RejectCredExpired},
 	} {
 		if _, err := connect("nk-a", "n_a", c.tok); err == nil {

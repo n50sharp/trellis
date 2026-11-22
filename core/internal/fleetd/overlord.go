@@ -44,6 +44,7 @@ type overlordSide struct {
 
 	ready    atomic.Bool // NATS, link and handlers are up: the front door may ensure streams
 	ensureMu sync.Mutex
+	syncMu   sync.Mutex
 	mu       sync.Mutex
 	streams  map[string]bool                // node id -> CMD/EVT streams ensured and EVT consumed
 	senders  map[string][]ed25519.PublicKey // node id -> keys valid now (current first, then in grace)
@@ -127,7 +128,7 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		return err
 	}
 	r.linkp.Store(link)
-	if err := r.attach(r.Link(), nil); err != nil {
+	if err := r.attach(r.Link(), r.overlordGate); err != nil {
 		return err
 	}
 	r.OnKind("cred.renew", r.onCredRenew)
@@ -178,6 +179,8 @@ func (r *Runtime) overlordPins() envelope.Pins {
 // syncNodes refreshes the sender keys from the registry and ensures CMD_<id> and EVT_<id> (with
 // a consumer feeding the link) for every active node.
 func (r *Runtime) syncNodes(ctx context.Context) {
+	r.ovd.syncMu.Lock()
+	defer r.ovd.syncMu.Unlock()
 	nodes, err := r.reg.List(ctx)
 	if err != nil {
 		r.cfg.Logf("fleetd: registry list: %v", err)
@@ -270,12 +273,10 @@ func (r *Runtime) frontDoor() http.Handler {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.EUnavailable})
 			return
 		}
-		{
-			if err := r.ensureNode(q.Context(), n.NodeID); err != nil {
-				r.cfg.Logf("fleetd: streams for %s: %v", n.NodeID, err)
-			}
-			r.syncNodes(q.Context())
+		if err := r.ensureNode(q.Context(), n.NodeID); err != nil {
+			r.cfg.Logf("fleetd: streams for %s: %v", n.NodeID, err)
 		}
+		r.syncNodes(q.Context())
 		writeJSON(w, http.StatusOK, map[string]any{"node_id": n.NodeID, "state": n.State, "scopes": n.Scopes})
 	})
 	mux.HandleFunc("POST /v1/join", r.handleJoin)
