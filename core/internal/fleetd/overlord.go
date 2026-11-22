@@ -219,9 +219,7 @@ func (r *Runtime) ensureNode(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	r.mu.Lock()
 	r.onClose(func() { _ = sub.Unsubscribe() })
-	r.mu.Unlock()
 	r.ovd.mu.Lock()
 	r.ovd.streams[id] = true
 	r.ovd.mu.Unlock()

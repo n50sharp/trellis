@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -146,6 +147,12 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	if cfg.HeartbeatS <= 0 {
 		cfg.HeartbeatS = 15
+	}
+	if cfg.OS == "" {
+		cfg.OS = runtime.GOOS
+	}
+	if cfg.CoreVersion == "" {
+		cfg.CoreVersion = "dev"
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
