@@ -61,41 +61,8 @@ dashboard pages. Sprint 6 registers a minion by an explicit admin command instea
 Carried: the sprint-4 and sprint-5 suites (`scripts/ci.sh`, `scripts/e2e004*`, `scripts/e2e005*`) stay green.
 
 ## Result (2026-11-22)
-`e2e006` was run on the owner's real tailnet from a throwaway LXD container as the overlord side
-(`docs/e2e006-linux.txt`): scenarios 1, 2, 3, 4, 5, 6, 7, 9, 10, 11 all pass. Scenario 8 needs the
-ordinary-device (no-tag) auth key; the Windows (ryzen) minion half has not been run yet.
-
-## Design decisions
-1. **Tailnet access is one interface.** `core/internal/tailnet`: `Start`, `Self`, `Peers()` (with tags and node
-   keys), `WhoIs(addr)`, `Dial`, `Listen`; a tsnet implementation and a fake. Every other package uses the
-   interface, so all unit tests run without a network. Hostnames: `trellis-overlord-<host>`, `trellis-m-<host>`.
-2. **Minion registration in sprint 6 is manual.** The overlord exports a pin file (`trellisd realm export-pin`:
-   realm id, realm public key, epoch, overlord node key); the admin installs it on a minion (`trellisd realm pin
-   <file>`) and registers the minion on the overlord (`trellisd node add <tailnet-node-key> <node-pubkey>`). Join in
-   sprint 7 automates both and keeps these as recovery commands.
-3. **NATS authentication by tailnet identity.** The overlord's NATS server listens only on its tsnet listener on
-   4222. A custom authenticator resolves the client address with `WhoIs`, requires `tag:trellis-minion` or
-   `tag:trellis-pending`, and admits only node keys present and active in the registry. Each node gets subject
-   permissions for its own subjects only: publish `trellis.v1.m.<id>.evt.>` and `.req.>`, subscribe
-   `trellis.v1.m.<id>.cmd.>`, `trellis.v1.all.>`, `trellis.v1.sys.>` and its own inbox `_INBOX.<id>.>`.
-4. **Durable per-minion command streams.** JetStream file store, one stream per minion for O to M commands, write
-   sync on every message, duplicate window 2 minutes keyed by the envelope `msg_id`; the minion also keeps a
-   received-`msg_id` table (24 h) so a redelivery after the window is still dropped.
-5. **One envelope for everything.** Every fleet message is an `envelope.Envelope` sealed with the sender's key:
-   realm key for overlord privileged kinds, the minion's node key for minion messages. Kind table (kind, subject,
-   direction, origin C or X, payload schema) lives in `schema/v1/fleet/kinds.json` with one payload schema per kind
-   for the sprint-6 kinds (`hello`, `heartbeat`, `heartbeat.reply`, `realm.announce`, `node.ping`); unknown kinds,
-   unsigned messages, wrong origin and bad schema are refused with `peer_rejected` and a counter.
-6. **Outbox is core state.** Minion outgoing messages go through an SQLite outbox in the core state dir; drained in
-   order, removed only after the overlord's JetStream ack; survives restart.
-7. **Heartbeat is core-only.** Sent by the minion core every 15 s (config `fleet.heartbeat_s`), independent of
-   aux; the overlord tracker marks a node unhealthy after 3 missed intervals and appends `node_health` only on a
-   state change.
-8. **Two overlords.** Overlords probe other `tag:trellis-overlord` peers on start and every 30 s (front door port
-   4443, `realm.status`), and listen to `sys.realm` announcements. Same realm, other node holds the lease: standby.
-   Foreign realm: refuse unless `--force-realm` at the console (audited `realm_conflict {forced}`). Higher epoch
-   seen: demote to standby. `trellisd realm promote` bumps the epoch by one and announces it.
-   The overlord-to-overlord grant on tcp 4443 is in place (owner, 2026-11-22).
-9. **Core size.** Third-party modules are pinned in `core/internal/deps` (wave 0) and not counted. First-party
-   sprint-6 code is expected at about 4,000 to 5,000 lines; the budget was raised to 35,000 by the owner on 2026-11-22
-   (plan decision 1; trellisd was 28,616 after T061). Ceiling stays 40,000.
+`e2e006` on the owner's real tailnet, overlord side in a throwaway LXD container, final build
+(`-tags ts_omit_peerapiserver`): all 11 scenarios pass (`docs/e2e006-linux.txt`). Fixes found by the real run:
+S05 test sealed its replay at the current epoch (T071); S06 minion attached to a stood-down cached overlord and
+logged outages as impostors (T072); S08 Tailscale's own peer API port was open on every node (T073); S11 doctor
+misread tsnet's refusal wording (beda8e4). The Windows (ryzen) minion half runs next.

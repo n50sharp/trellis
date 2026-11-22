@@ -1,23 +1,25 @@
 === RUN   TestS01_FindByTag
---- PASS: TestS01_FindByTag (8.33s)
+--- PASS: TestS01_FindByTag (7.87s)
 === RUN   TestS02_Impostor
---- PASS: TestS02_Impostor (31.14s)
+--- PASS: TestS02_Impostor (30.47s)
 === RUN   TestS03_DiscoveryFailure
---- PASS: TestS03_DiscoveryFailure (24.40s)
+--- PASS: TestS03_DiscoveryFailure (25.23s)
 === RUN   TestS04_RealmOnce
---- PASS: TestS04_RealmOnce (39.64s)
+--- PASS: TestS04_RealmOnce (39.70s)
 === RUN   TestS05_SignedAndFenced
-    s01_s05_test.go:495: published bad-frame msg_ids: [01M80QCNBERABQHD6B847Y574K 01M80QCW17B4P9SCK1R22KDN8D 01M80QCW18ACJ25FQ98QXRV1HS 01M80QCW18ACJ25FQ98QXRV1HT]
-    s01_s05_test.go:495: received bad-frame msg_ids: [01M80QCNBERABQHD6B847Y574K 01M80QCW17B4P9SCK1R22KDN8D 01M80QCW18ACJ25FQ98QXRV1HS 01M80QCW18ACJ25FQ98QXRV1HT]
---- PASS: TestS05_SignedAndFenced (12.20s)
+    s01_s05_test.go:495: published bad-frame msg_ids: [01M80VV0PDAQDFY2WTRFRWM9SP 01M80VV70KKWJVFS0NVT7CAQVV 01M80VV70KKWJVFS0NVT7CAQVW 01M80VV70KKWJVFS0NVT7CAQVX]
+    s01_s05_test.go:495: received bad-frame msg_ids: [01M80VV0PDAQDFY2WTRFRWM9SP 01M80VV70KKWJVFS0NVT7CAQVV 01M80VV70KKWJVFS0NVT7CAQVW 01M80VV70KKWJVFS0NVT7CAQVX]
+--- PASS: TestS05_SignedAndFenced (13.61s)
 === RUN   TestS06_SecondOverlord
---- PASS: TestS06_SecondOverlord (94.62s)
+--- PASS: TestS06_SecondOverlord (93.93s)
 === RUN   TestS07_NoLostCommand
---- PASS: TestS07_NoLostCommand (25.99s)
+--- PASS: TestS07_NoLostCommand (27.73s)
+=== RUN   TestS08_MinionNeverListens
+--- PASS: TestS08_MinionNeverListens (10.30s)
 === RUN   TestS09_OfflineOutbox
---- PASS: TestS09_OfflineOutbox (15.44s)
+--- PASS: TestS09_OfflineOutbox (32.64s)
 === RUN   TestS10_Heartbeat
---- PASS: TestS10_Heartbeat (80.33s)
+--- PASS: TestS10_Heartbeat (80.40s)
 === RUN   TestS11_PolicyCheck
---- PASS: TestS11_PolicyCheck (60.84s)
+--- PASS: TestS11_PolicyCheck (49.15s)
 PASS
