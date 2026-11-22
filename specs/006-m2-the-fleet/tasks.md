@@ -23,12 +23,13 @@
   E12-S06, E12-S08)
 
 ## Wave 2
-- [ ] T066 [agy] heartbeat: minion sender (core-only, 15 s), overlord tracker, `node_health` (E18-S02)
-- [ ] T067 [claude] trellisd wiring: role config, tsnet start, realm, NATS on the overlord, fleet link and discovery
+- [x] T066 [agy] heartbeat: minion sender (core-only, 15 s), overlord tracker, `node_health` (E18-S02)
+- [x] T067 [claude] trellisd wiring: role config, tsnet start, realm, NATS on the overlord, fleet link and discovery
   loop on the minion, overlord probe loop; `trellisd role|realm|node` commands; `fleet.*`, `realm.status` on the
   core API; doctor check (all sprint-6 stories, wiring)
 
 ## Wave 3
+- [ ] T069 [claude] plug heartbeat into trellisd (fleetd.Config.Heartbeat hook; node health in fleet.status)
 - [ ] T068 [agy] `e2e006` privileged suite: scenarios 1 to 11 with the overlord on Linux and minions on Windows
   (ryzen, LocalSystem) and Linux (LXD), real tailnet; orchestrator runs it
 
