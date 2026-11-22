@@ -130,7 +130,8 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	if err := r.attach(r.Link(), nil); err != nil {
 		return err
 	}
-	r.registerCredHandlers()
+	r.OnKind("cred.renew", r.onCredRenew)
+	r.OnKind("key.rotate", r.onKeyRotate)
 	if r.cfg.Heartbeat != nil { // before any consumer starts
 		r.cfg.Heartbeat(ctx, r, realm.RoleOverlord)
 	}

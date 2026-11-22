@@ -1,9 +1,7 @@
 package fleetd
 
-// Overlord join service on tsnet :4443 (T081): specs/007-m2-join-and-trust design decisions 2 to 4
-// and 7, scenarios 1 and 3; docs/spec/03-architecture.md K13. POST /v1/join decides with
-// join.Evaluate (identity from WhoIs, never the body) and issues the channel credential on approve;
-// GET /get/<file> serves the install files of Config.GetDir.
+// Overlord join service on tsnet :4443 (T081): specs/007-m2-join-and-trust design decisions 2 to 4 and 7,
+// scenarios 1 and 3; docs/spec/03-architecture.md K13. Identity comes from WhoIs, never from the body.
 
 import (
 	"context"
@@ -21,8 +19,8 @@ import (
 	"trellis.dev/core/internal/audit"
 	"trellis.dev/core/internal/cred"
 	"trellis.dev/core/internal/errs"
-	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/join"
+	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 )
@@ -52,27 +50,18 @@ func (r *Runtime) issueCred(n registry.Node) (cred.Credential, error) {
 	return c, err
 }
 
-// record appends a join, revoke or scope_change event through Config.Recorder.
-func (r *Runtime) record(ctx context.Context, kind string, m audit.Membership) {
-	rec, meta := r.cfg.Recorder, audit.Meta{Actor: Principal}
-	if rec == nil {
-		r.cfg.Logf("fleetd: no recorder for %s %+v", kind, m)
-		return
-	}
+type recordFunc func(*audit.Recorder, context.Context, audit.Meta, audit.Membership) (ledger.Receipt, error)
+
+// record appends a join, revoke or scope_change event (f is (*audit.Recorder).Join and so on).
+func (r *Runtime) record(ctx context.Context, f recordFunc, m audit.Membership) {
+	meta := audit.Meta{Actor: Principal}
 	if strings.Contains(m.By, ":") {
 		meta.Actor = m.By
 	}
-	var err error
-	switch kind {
-	case events.KindJoin:
-		_, err = rec.Join(ctx, meta, m)
-	case events.KindRevoke:
-		_, err = rec.Revoke(ctx, meta, m)
-	default:
-		_, err = rec.ScopeChange(ctx, meta, m)
-	}
-	if err != nil {
-		r.cfg.Logf("fleetd: record %s: %v", kind, err)
+	if r.cfg.Recorder == nil {
+		r.cfg.Logf("fleetd: no recorder for %+v", m)
+	} else if _, err := f(r.cfg.Recorder, ctx, meta, m); err != nil {
+		r.cfg.Logf("fleetd: record %+v: %v", m, err)
 	}
 }
 
@@ -97,7 +86,7 @@ func (r *Runtime) handleJoin(w http.ResponseWriter, q *http.Request) {
 	}
 	resp, m := join.Evaluate(ctx, join.Deps{Registry: r.reg, Policy: r.cfg.Policy}, p, q.Header.Get(join.SignatureHeader), req)
 	if m.Outcome != "" {
-		r.record(ctx, events.KindJoin, m)
+		r.record(ctx, (*audit.Recorder).Join, m)
 	}
 	switch resp.Outcome {
 	case join.Approve:
@@ -124,25 +113,22 @@ func (r *Runtime) handleJoin(w http.ResponseWriter, q *http.Request) {
 
 // handleGet is GET /get/<file>: one plain file of GetDir, ETag its SHA-256; no listing, no paths.
 func (r *Runtime) handleGet(w http.ResponseWriter, q *http.Request) {
-	name := q.PathValue("file")
-	if r.cfg.GetDir == "" || strings.ContainsAny(name, `/\:`) || strings.Contains(name, "..") || !filepath.IsLocal(name) {
-		http.NotFound(w, q)
-		return
+	name, h := q.PathValue("file"), sha256.New()
+	var f *os.File
+	var st os.FileInfo
+	var err error = errs.New(errs.ENotFound, name)
+	if r.cfg.GetDir != "" && !strings.ContainsAny(name, `/\:`) && !strings.Contains(name, "..") && filepath.IsLocal(name) {
+		if f, err = os.Open(filepath.Join(r.cfg.GetDir, name)); err == nil {
+			defer f.Close()
+			if st, err = f.Stat(); err == nil && st.Mode().IsRegular() {
+				_, err = io.Copy(h, f)
+			} else if err == nil {
+				err = errs.New(errs.ENotFound, name)
+			}
+		}
 	}
-	f, err := os.Open(filepath.Join(r.cfg.GetDir, name))
 	if err != nil {
 		http.NotFound(w, q)
-		return
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	h := sha256.New()
-	if err != nil || !st.Mode().IsRegular() {
-		http.NotFound(w, q)
-		return
-	}
-	if _, err := io.Copy(h, f); err != nil {
-		http.Error(w, errs.EInternal, http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("ETag", `"`+hex.EncodeToString(h.Sum(nil))+`"`)

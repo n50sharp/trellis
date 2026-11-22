@@ -1,8 +1,7 @@
 package fleetd
 
-// Overlord console acts on the running core (T081): revoke with client kick and signed sys.revoke, the
-// 15 s sweep, console approve and scope change. specs/007-m2-join-and-trust design decisions 6, 7 and 9,
-// scenarios 3, 4, 5 and 7.
+// Overlord console acts on the running core (T081): revoke, the 15 s sweep, approve, scopes.
+// specs/007-m2-join-and-trust design decisions 6, 7 and 9, scenarios 3, 4, 5 and 7.
 
 import (
 	"context"
@@ -12,7 +11,6 @@ import (
 
 	"trellis.dev/core/internal/audit"
 	"trellis.dev/core/internal/errs"
-	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/join"
 	"trellis.dev/core/internal/natsx"
 	"trellis.dev/core/internal/registry"
@@ -37,7 +35,7 @@ func (r *Runtime) Revoke(ctx context.Context, id, reason, by string) error {
 	if err := r.reg.SetState(ctx, id, registry.StateRevoked, reason); err != nil {
 		return err
 	}
-	r.record(ctx, events.KindRevoke, audit.Membership{NodeID: id, Outcome: registry.StateRevoked, Reason: reason, By: by})
+	r.record(ctx, (*audit.Recorder).Revoke, audit.Membership{NodeID: id, Outcome: registry.StateRevoked, Reason: reason, By: by})
 	r.syncNodes(ctx)
 	err := r.Link().Broadcast("sys.revoke", stamp(map[string]any{"node_id": id, "reason": reason}))
 	r.ovd.srv.Disconnect(func(c natsx.Client) bool { return c.NodeID == id })
@@ -75,7 +73,7 @@ func (r *Runtime) Approve(ctx context.Context, id, by string) error {
 	if err := r.reg.SetState(ctx, id, registry.StateActive, "approved by "+by); err != nil {
 		return err
 	}
-	r.record(ctx, events.KindJoin, audit.Membership{NodeID: id, Outcome: join.Approve, Reason: "console", By: by})
+	r.record(ctx, (*audit.Recorder).Join, audit.Membership{NodeID: id, Outcome: join.Approve, Reason: "console", By: by})
 	r.syncNodes(ctx)
 	return nil
 }
@@ -89,7 +87,7 @@ func (r *Runtime) SetScopes(ctx context.Context, id string, scopes []string, by 
 	if err := r.reg.SetScopes(ctx, id, scopes); err != nil {
 		return err
 	}
-	r.record(ctx, events.KindScopeChange, audit.Membership{NodeID: id, Outcome: "set", Reason: strings.Join(scopes, ","), By: by})
+	r.record(ctx, (*audit.Recorder).ScopeChange, audit.Membership{NodeID: id, Outcome: "set", Reason: strings.Join(scopes, ","), By: by})
 	if err := r.ensureNode(ctx, id); err != nil {
 		return err
 	}
@@ -101,14 +99,11 @@ func (r *Runtime) checkScope(to, scope string) error {
 	if r.ov == nil || scope == "" || scope == "none" || (to == "" && scope == "view") {
 		return nil
 	}
-	if to == "" {
-		return errs.New(errs.EForbidden, "fleetd: a "+scope+" kind goes to one node, not a broadcast")
-	}
 	n, err := r.reg.GetByID(context.Background(), to)
-	if err != nil {
+	if to != "" && err != nil {
 		return err
 	}
-	if !slices.Contains(n.Scopes, scope) {
+	if !slices.Contains(n.Scopes, scope) { // a broadcast (no node) of a scoped kind is refused too
 		return errs.New(errs.EForbidden, "fleetd: node "+to+" lacks scope "+scope)
 	}
 	return nil

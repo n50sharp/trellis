@@ -21,11 +21,6 @@ import (
 // KeyGrace is how long a rotated-out node key stays valid (design decision 8).
 const KeyGrace = 10 * time.Minute
 
-func (r *Runtime) registerCredHandlers() {
-	r.OnKind("cred.renew", r.onCredRenew)
-	r.OnKind("key.rotate", r.onKeyRotate)
-}
-
 // activeSender returns the registry row of a core-origin message's sender, active only.
 func (r *Runtime) activeSender(env envelope.Envelope) (registry.Node, bool) {
 	n, err := r.reg.GetByID(context.Background(), env.Sender)
