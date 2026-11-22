@@ -1,5 +1,5 @@
-// Fleet wiring and commands of trellisd (T067; specs/006-m2-the-fleet/spec.md scenarios 1 to 9 and 11,
-// design decisions 1, 2, 7, 8; docs/spec/03-architecture.md K12, K13). The runtime itself lives in
+// Fleet wiring and commands of trellisd (T067, T069 heartbeat; specs/006-m2-the-fleet/spec.md
+// scenarios 1 to 11, design decisions 1, 2, 7, 8; docs/spec/03-architecture.md K12, K13). The runtime itself lives in
 // core/internal/fleetd; this file starts it from `trellisd serve` when [fleet] enabled = true and
 // implements the admin commands `trellisd role|realm|node`.
 package main
@@ -14,17 +14,22 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/release"
+	"trellis.dev/core/internal/supervisor"
 	"trellis.dev/core/internal/tailnet"
 	"trellis.dev/core/internal/version"
 )
@@ -34,8 +39,8 @@ var newFleetNode func(tailnet.Config) (tailnet.Node, error)
 
 // serveFleet starts the fleet runtime when the core config enables it. It returns nil, nil when
 // the fleet is off, so no fleet code runs (sprint-4/5 behaviour).
-func serveFleet(ctx context.Context, srv *api.Server, w *ledger.Writer, configPath, stateDir, nodeID, roleFlag string,
-	forceRealm bool) (*fleetd.Runtime, error) {
+func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launcher, w *ledger.Writer,
+	configPath, stateDir, releaseRoot, nodeID, roleFlag string, forceRealm bool) (*fleetd.Runtime, error) {
 	fc, err := budget.LoadFleetConfig(configPath)
 	if err != nil || !fc.Enabled {
 		return nil, err
@@ -49,12 +54,16 @@ func serveFleet(ctx context.Context, srv *api.Server, w *ledger.Writer, configPa
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(releaseRoot) == "" {
+		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
+	}
 	srv.Role = string(role)
 	rt, err := fleetd.New(fleetd.Config{
 		StateDir: stateDir, LedgerNode: nodeID, Role: role, Host: fc.Hostname, Ledger: w,
 		Tailnet: tailnet.Config{AuthKey: fc.AuthKeyFile, ControlURL: fc.ControlURL},
 		NewNode: newFleetNode, ForceRealm: forceRealm, HeartbeatS: fc.HeartbeatS,
 		CoreVersion: version.Version, OS: runtime.GOOS, Logf: srv.Logf,
+		Heartbeat: fleetd.Heartbeats(heartbeatInfo(releaseRoot, launcher, srv), nil),
 	})
 	if err != nil {
 		return nil, err
@@ -64,6 +73,54 @@ func serveFleet(ctx context.Context, srv *api.Server, w *ledger.Writer, configPa
 	}
 	srv.Fleet = rt
 	return rt, nil
+}
+
+// auxSupervisorState returns whether aux is currently running and its restart count.
+// When the process launcher tracks KindAux launches, it is authoritative; otherwise aux's
+// live health.ping connection state on the core API server is used.
+func auxSupervisorState(launcher *supervisor.Launcher, srv *api.Server) (running bool, restarts int) {
+	if launcher != nil {
+		auxTotal := 0
+		for _, l := range launcher.List() {
+			if l.Kind == supervisor.KindAux {
+				auxTotal++
+				if l.State == supervisor.StateRunning {
+					running = true
+				}
+			}
+		}
+		if auxTotal > 0 {
+			return running, auxTotal - 1
+		}
+	}
+	if srv != nil {
+		return srv.AuxStatus()
+	}
+	return false, 0
+}
+
+// heartbeatInfo reports the minion heartbeat Info from the supervisor (launcher or API server)
+// and release state under releaseRoot: core_version, aux_version ("" when aux is stopped),
+// restarts, and probation.
+func heartbeatInfo(releaseRoot string, launcher *supervisor.Launcher, srv *api.Server) func() heartbeat.Info {
+	return func() heartbeat.Info {
+		running, restarts := auxSupervisorState(launcher, srv)
+		in := heartbeat.Info{CoreVersion: version.Version, Restarts: restarts}
+		st, err := release.ReadStatus(releaseRoot)
+		if err != nil {
+			return in
+		}
+		if running {
+			switch st.Current {
+			case "a":
+				in.AuxVersion = st.Slots.A.Version
+			case "b":
+				in.AuxVersion = st.Slots.B.Version
+			}
+		}
+		in.Probation = st.ProbationUntil != nil && time.Now().Before(*st.ProbationUntil)
+		return in
+	}
 }
 
 const fleetUsage = `usage: trellisd role set <overlord|minion> [--reason r]

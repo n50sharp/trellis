@@ -548,7 +548,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: budget: %v\n", err)
 		return 1
 	}
-	fleetRT, err := serveFleet(ctx, srv, w, *coreConfig, stateDir, nodeID, role, *forceRealm)
+	releaseRoot := resolveReleaseRoot(fs, procOpts, stateDir)
+	fleetRT, err := serveFleet(ctx, srv, launcher, w, *coreConfig, stateDir, releaseRoot, nodeID, role, *forceRealm)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
 		return 1

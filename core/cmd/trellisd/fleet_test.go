@@ -1,21 +1,30 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
+	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/events"
+	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/release"
+	"trellis.dev/core/internal/supervisor"
 	"trellis.dev/core/internal/tailnet"
 	"trellis.dev/core/internal/vault"
+	"trellis.dev/core/internal/version"
 )
 
 func fleetLedger(t *testing.T, dir string) *ledger.Writer {
@@ -43,7 +52,7 @@ func TestServeFleetDisabledRunsNothing(t *testing.T) {
 	newFleetNode = func(tailnet.Config) (tailnet.Node, error) { called = true; return nil, nil }
 	defer func() { newFleetNode = nil }()
 	for _, c := range []string{cfg, filepath.Join(dir, "missing.toml")} {
-		rt, err := serveFleet(context.Background(), srv, w, c, dir, "n-local", "minion", false)
+		rt, err := serveFleet(context.Background(), srv, nil, w, c, dir, "", "n-local", "minion", false)
 		if err != nil || rt != nil || srv.Fleet != nil || called {
 			t.Fatalf("fleet ran: %v %v %v", rt, err, called)
 		}
@@ -69,7 +78,7 @@ func TestServeFleetOverlordOnFakeNet(t *testing.T) {
 	}
 	defer func() { newFleetNode = nil }()
 	srv := &api.Server{}
-	rt, err := serveFleet(context.Background(), srv, w, cfg, dir, "n-local", "overlord", false)
+	rt, err := serveFleet(context.Background(), srv, nil, w, cfg, dir, "", "n-local", "overlord", false)
 	if err != nil || rt == nil {
 		t.Fatal(err)
 	}
@@ -171,5 +180,227 @@ func TestFleetCommands(t *testing.T) {
 	currentIsAdmin = func() bool { return false }
 	if code, _, _ := runCmd(t, "node", "list", "--state-dir", dir); code != 1 {
 		t.Fatal("non-admin ran node list")
+	}
+}
+
+type testPipeConn struct {
+	net.Conn
+}
+
+func (testPipeConn) Peer() api.Peer { return api.Peer{PID: 1} }
+
+func connectAuxPing(t *testing.T, srv *api.Server) func() {
+	t.Helper()
+	srvSide, cliSide := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.ServeConn(context.Background(), testPipeConn{Conn: srvSide})
+	}()
+	if _, err := cliSide.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"health.ping","params":{"loop_seq":1,"status":"ok"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(cliSide).ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		_ = cliSide.Close()
+		<-done
+	}
+}
+
+func writeTestReleaseState(t *testing.T, releaseRoot, current, verA, verB string, probation *time.Time) {
+	t.Helper()
+	st := release.State{Current: current, ProbationUntil: probation}
+	st.Slots.A.Version, st.Slots.B.Version = verA, verB
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(releaseRoot, "aux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(releaseRoot, "aux", "state.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// T069: the minion heartbeat reports the core version, aux version (empty when aux is stopped),
+// restart count from the supervisor/API server, and probation from the release state.
+func TestHeartbeatInfo(t *testing.T) {
+	root := t.TempDir()
+	srv := &api.Server{Principal: func(api.Peer) (string, error) { return "aux", nil }}
+	info := heartbeatInfo(root, nil, srv)
+	if in := info(); in.CoreVersion != version.Version || in.AuxVersion != "" || in.Restarts != 0 || in.Probation {
+		t.Fatalf("no release: %+v", in)
+	}
+
+	until := time.Now().Add(time.Hour)
+	writeTestReleaseState(t, root, "b", "1.0.0", "1.1.0", &until)
+
+	// With release state present on disk, aux stopped still reports aux_version="".
+	if in := info(); in.AuxVersion != "" || in.Restarts != 0 || !in.Probation {
+		t.Fatalf("aux stopped: %+v", in)
+	}
+
+	// Aux running (first session): reports slot b version, restarts=0, probation=true.
+	close1 := connectAuxPing(t, srv)
+	if in := info(); in.AuxVersion != "1.1.0" || in.Restarts != 0 || !in.Probation {
+		t.Fatalf("aux running #1: %+v", in)
+	}
+
+	// Aux stops/crashes: aux_version clears back to "".
+	close1()
+	if in := info(); in.AuxVersion != "" || in.Restarts != 0 || !in.Probation {
+		t.Fatalf("aux stopped after #1: %+v", in)
+	}
+
+	// Aux restarts: aux_version returns and restarts increments.
+	close2 := connectAuxPing(t, srv)
+	if in := info(); in.AuxVersion != "1.1.0" || in.Restarts != 1 || !in.Probation {
+		t.Fatalf("aux restarted #2: %+v", in)
+	}
+	close2()
+
+	// When the supervisor launcher tracks KindAux launches, it drives running and restarts.
+	u, err := user.Current()
+	if err == nil {
+		self, exeErr := os.Executable()
+		if exeErr == nil {
+			l := supervisor.NewLauncher()
+			lInfo := heartbeatInfo(root, l, srv)
+			sp := supervisor.Spec{
+				Principal: "aux", Kind: supervisor.KindAux, OSUser: u.Username,
+				Exe: self, Args: []string{"-test.run=^$"}, Dir: root,
+			}
+			if launch1, lErr := l.Launch(context.Background(), sp); lErr == nil {
+				ch, _ := l.Watch(launch1.ID)
+				<-ch
+				if in := lInfo(); in.AuxVersion != "" || in.Restarts != 0 {
+					t.Fatalf("launcher aux exited: %+v", in)
+				}
+				if launch2, lErr := l.Launch(context.Background(), sp); lErr == nil {
+					ch2, _ := l.Watch(launch2.ID)
+					<-ch2
+					if in := lInfo(); in.Restarts != 1 || in.AuxVersion != "" {
+						t.Fatalf("launcher aux restarted+exited: %+v", in)
+					}
+				}
+			}
+		}
+	}
+}
+
+// T069 rework: --release-root is honoured by both setupProc and serveFleet, and fleet.status on
+// the overlord observes empty aux_version while aux is stopped and restarts/version when aux runs.
+func TestServeFleetReleaseRootAndHeartbeat(t *testing.T) {
+	newServeFS := func() (*flag.FlagSet, *procFlags, *string) {
+		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+		sd := fs.String("state-dir", "", "core state directory")
+		return fs, addProcFlags(fs), sd
+	}
+	stateDir := filepath.Join(t.TempDir(), "state")
+	customReleaseRoot := t.TempDir()
+	fs, pf, _ := newServeFS()
+	if err := fs.Parse([]string{"--state-dir", stateDir, "--release-root", customReleaseRoot}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveReleaseRoot(fs, pf, stateDir); got != customReleaseRoot {
+		t.Fatalf("resolveReleaseRoot(--release-root) = %q, want %q", got, customReleaseRoot)
+	}
+	fsDefault, pfDefault, _ := newServeFS()
+	if err := fsDefault.Parse([]string{"--state-dir", stateDir}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := resolveReleaseRoot(fsDefault, pfDefault, stateDir), filepath.Dir(stateDir); got != want {
+		t.Fatalf("resolveReleaseRoot(default) = %q, want %q", got, want)
+	}
+
+	// Put a decoy release state in filepath.Dir(stateDir) and the real one in customReleaseRoot.
+	writeTestReleaseState(t, filepath.Dir(stateDir), "a", "9.9.9-wrong", "", nil)
+	until := time.Now().Add(time.Hour)
+	writeTestReleaseState(t, customReleaseRoot, "b", "1.0.0", "2.3.4", &until)
+
+	fn := tailnet.NewFakeNet()
+	nodes := map[string]*tailnet.FakeNode{
+		"trellis-overlord-o": fn.AddNode(tailnet.Peer{Host: "trellis-overlord-o", Tags: []string{tailnet.TagOverlord}, Online: true}),
+		"trellis-m-m1":       fn.AddNode(tailnet.Peer{Host: "trellis-m-m1", Tags: []string{tailnet.TagMinion}, Online: true}),
+	}
+	newFleetNode = func(c tailnet.Config) (tailnet.Node, error) {
+		return nodes[c.Hostname], nil
+	}
+	defer func() { newFleetNode = nil }()
+
+	ovDir := t.TempDir()
+	ovW := fleetLedger(t, ovDir)
+	ovCfg := filepath.Join(ovDir, "core.toml")
+	if err := os.WriteFile(ovCfg, []byte("[fleet]\nenabled = true\nhostname = \"o\"\nheartbeat_s = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ovSrv := &api.Server{}
+	ovRT, err := serveFleet(context.Background(), ovSrv, nil, ovW, ovCfg, ovDir, "", "n-ov", "overlord", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ovRT.Close()
+
+	// Pin and register minion.
+	mnDir := filepath.Join(t.TempDir(), "core-state")
+	mnW := fleetLedger(t, mnDir)
+	pin := filepath.Join(t.TempDir(), "pin.json")
+	ovPeer := nodes["trellis-overlord-o"].Self()
+	addr, _ := ovPeer.Addr()
+	ovID, err := realm.LoadIdentity(ovDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := realm.Export(pin, ovID, ovPeer.NodeKey, addr.String(), ovPeer.Host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realm.Install(mnDir, pin, false); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := fleetd.NodePub(mnDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mnNodeID := ""
+	if n, err := ovRT.Registry().Add(context.Background(), nodes["trellis-m-m1"].Self().NodeKey, pub, "m1", "linux"); err != nil {
+		t.Fatal(err)
+	} else {
+		mnNodeID = n.NodeID
+	}
+
+	mnCfg := filepath.Join(t.TempDir(), "minion.toml")
+	if err := os.WriteFile(mnCfg, []byte("[fleet]\nenabled = true\nhostname = \"m1\"\nheartbeat_s = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mnSrv := &api.Server{Principal: func(api.Peer) (string, error) { return "aux", nil }}
+	// Start aux session 1, close it, start session 2 so restarts=1 and aux is currently running.
+	close1 := connectAuxPing(t, mnSrv)
+	close1()
+	close2 := connectAuxPing(t, mnSrv)
+	defer close2()
+
+	mnRT, err := serveFleet(context.Background(), mnSrv, nil, mnW, mnCfg, mnDir, customReleaseRoot, "n-m1", "minion", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mnRT.Close()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := ovRT.Status(context.Background())
+		if err == nil && len(st.Health) == 1 && st.Health[0].NodeID == mnNodeID && st.Health[0].Info.AuxVersion == "2.3.4" {
+			if st.Health[0].Info.Restarts != 1 || !st.Health[0].Info.Probation {
+				t.Fatalf("unexpected health info: %+v", st.Health[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			st, _ := ovRT.Status(context.Background())
+			t.Fatalf("timed out waiting for minion health with custom release root: %+v", st.Health)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }

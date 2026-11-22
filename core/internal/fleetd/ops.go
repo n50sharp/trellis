@@ -8,6 +8,7 @@ import (
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
@@ -16,20 +17,21 @@ import (
 
 // Status is fleet.status.
 type Status struct {
-	Role        string            `json:"role"`
-	RealmID     string            `json:"realm_id,omitempty"`
-	Epoch       int64             `json:"epoch"`
-	State       string            `json:"state"` // active|standby|refused|demoted (overlord); unpinned|connecting|connected|read-only (minion)
-	NodeID      string            `json:"node_id,omitempty"`
-	NodeKey     string            `json:"node_key,omitempty"` // own tailnet node key
-	NodePub     string            `json:"node_pub,omitempty"` // minion: give to `trellisd node add`
-	Overlord    string            `json:"overlord,omitempty"` // minion: the overlord peer (node key)
-	Link        string            `json:"link"`               // up|down
-	OutboxDepth int               `json:"outbox_depth"`
-	ReadOnly    uint64            `json:"read_only_refused,omitempty"`
-	Rejected    map[string]uint64 `json:"rejected,omitempty"`
-	Peers       []RealmStatus     `json:"overlord_peers,omitempty"` // overlord: last probe
-	Nodes       []registry.Node   `json:"nodes,omitempty"`          // overlord: registry
+	Role        string                `json:"role"`
+	RealmID     string                `json:"realm_id,omitempty"`
+	Epoch       int64                 `json:"epoch"`
+	State       string                `json:"state"` // active|standby|refused|demoted (overlord); unpinned|connecting|connected|read-only (minion)
+	NodeID      string                `json:"node_id,omitempty"`
+	NodeKey     string                `json:"node_key,omitempty"` // own tailnet node key
+	NodePub     string                `json:"node_pub,omitempty"` // minion: give to `trellisd node add`
+	Overlord    string                `json:"overlord,omitempty"` // minion: the overlord peer (node key)
+	Link        string                `json:"link"`               // up|down
+	OutboxDepth int                   `json:"outbox_depth"`
+	ReadOnly    uint64                `json:"read_only_refused,omitempty"`
+	Rejected    map[string]uint64     `json:"rejected,omitempty"`
+	Peers       []RealmStatus         `json:"overlord_peers,omitempty"` // overlord: last probe
+	Nodes       []registry.Node       `json:"nodes,omitempty"`          // overlord: registry
+	Health      []heartbeat.NodeState `json:"health,omitempty"`         // overlord: heartbeat tracker (T069)
 }
 
 // Status returns fleet.status.
@@ -49,6 +51,9 @@ func (r *Runtime) Status(ctx context.Context) (Status, error) {
 				return st, err
 			}
 			st.Nodes = nodes
+		}
+		if tr := r.tracker.Load(); tr != nil {
+			st.Health = tr.Snapshot()
 		}
 		if r.ovd != nil {
 			r.ovd.mu.Lock()

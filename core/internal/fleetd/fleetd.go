@@ -38,6 +38,7 @@ import (
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
@@ -84,10 +85,11 @@ type Runtime struct {
 	linkp atomic.Pointer[fleet.Link]
 
 	// overlord
-	ident *realm.Identity
-	ov    *realm.Overlord
-	reg   *registry.Registry
-	ovd   *overlordSide
+	ident   *realm.Identity
+	ov      *realm.Overlord
+	reg     *registry.Registry
+	ovd     *overlordSide
+	tracker atomic.Pointer[heartbeat.Tracker] // set by Heartbeats (T069)
 
 	// minion
 	pins    atomic.Pointer[realm.PinStore]
@@ -95,6 +97,7 @@ type Runtime struct {
 	key     ed25519.PrivateKey
 	selfID  atomic.Value // fleet node id (string)
 	swap    *swapTransport
+	leasep  atomic.Pointer[heartbeat.Lease] // last heartbeat.reply lease (T069)
 	outbox  *fleet.Outbox
 	kick    chan struct{}
 	peer    atomic.Value // tailnet.Peer of the overlord
