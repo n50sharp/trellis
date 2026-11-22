@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,8 +20,10 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/audit"
 	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/stop"
 )
@@ -36,12 +39,22 @@ func defaultCtlEndpoints() (socketPath, pipePath string) {
 	return "/run/trellis/core/aux.sock", ""
 }
 
+type ctlDegradedReport struct {
+	Orphan      bool           `json:"orphan,omitempty"`
+	OrphanSince string         `json:"orphan_since,omitempty"`
+	Policy      string         `json:"policy,omitempty"`
+	Stop        bool           `json:"stop,omitempty"`
+	StopSince   string         `json:"stop_since,omitempty"`
+	Items       []audit.Health `json:"items,omitempty"`
+}
+
 type ctlStatusReport struct {
 	Core       string                `json:"core,omitempty"`
 	Release    release.State         `json:"release"`
 	Stop       stop.Status           `json:"stop"`
 	LedgerHead *api.LedgerHeadResult `json:"ledger_head,omitempty"`
 	Agents     []accounts.Agent      `json:"agents"`
+	Degraded   ctlDegradedReport     `json:"degraded"`
 }
 
 func runCtlStatus(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -58,6 +71,7 @@ func runCtlStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		archiveDir    string
 		socketPath    string
 		pipeName      string
+		textMode      bool
 	)
 	fs.StringVar(&releaseRoot, "release-root", defaultReleaseRoot(), "aux release root directory")
 	fs.StringVar(&stateDir, "state-dir", defAcc.StateDir, "core state directory")
@@ -66,6 +80,7 @@ func runCtlStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fs.StringVar(&archiveDir, "archive-dir", defAcc.ArchiveDir, "directory for archived agent homes")
 	fs.StringVar(&socketPath, "socket", defSock, "Unix domain socket path (Linux)")
 	fs.StringVar(&pipeName, "pipe", defPipe, "named pipe name or path (Windows)")
+	fs.BoolVar(&textMode, "text", false, "print human-readable status with degraded banner")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -112,13 +127,53 @@ func runCtlStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 
 	rep := ctlStatusReport{Release: relSt, Stop: stopSt, Agents: agents}
-	var head api.LedgerHeadResult
-	if err := callCoreRPC(socketPath, pipeName, "ledger.head", nil, &head); err != nil {
-		rep.Core = "unreachable"
-	} else {
-		rep.LedgerHead = &head
+	fillCtlDegraded(&rep, stopSt, socketPath, pipeName)
+	if textMode {
+		for _, d := range rep.Degraded.Items {
+			fmt.Fprintf(stdout, "DEGRADED: %s since %s", d.What, cmp.Or(d.Since, "start"))
+			if d.Detail != "" {
+				fmt.Fprintf(stdout, " (%s)", d.Detail)
+			}
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintf(stdout, "core: %s  agents: %d  stop: %v\n", cmp.Or(rep.Core, "ok"), len(rep.Agents), rep.Degraded.Stop)
+		return 0
 	}
 	return writeJSONOut(stdout, stderr, "ctl status", rep)
+}
+
+func fillCtlDegraded(rep *ctlStatusReport, stopSt stop.Status, socketPath, pipeName string) {
+	if stopSt.Local || stopSt.Fleet {
+		since := ""
+		if stopSt.Since != nil {
+			since = stopSt.Since.UTC().Format(time.RFC3339Nano)
+		}
+		rep.Degraded.Stop, rep.Degraded.StopSince = true, since
+		rep.Degraded.Items = append(rep.Degraded.Items, audit.Health{What: "stop", Since: since, Detail: "by " + stopSt.By})
+	}
+	var head api.LedgerHeadResult
+	if callCoreRPC(socketPath, pipeName, "ledger.head", nil, &head) != nil {
+		rep.Core = "unreachable"
+		return
+	}
+	rep.LedgerHead = &head
+	var fst fleetd.Status
+	if callCoreRPC(socketPath, pipeName, "fleet.status", nil, &fst) == nil {
+		rep.Degraded.Orphan = fst.Orphan
+		for _, d := range fst.Degraded {
+			if d.What == "lease" && rep.Degraded.OrphanSince == "" {
+				rep.Degraded.OrphanSince = d.Since
+			} else if d.What == "policy" {
+				rep.Degraded.Policy = "none"
+			}
+			rep.Degraded.Items = append(rep.Degraded.Items, d)
+		}
+	}
+	var pst api.PolicyStatusResult
+	if callCoreRPC(socketPath, pipeName, "policy.status", nil, &pst) == nil && pst.Source == "none" && rep.Degraded.Policy == "" {
+		rep.Degraded.Policy = "none"
+		rep.Degraded.Items = append(rep.Degraded.Items, audit.Health{What: "policy", Detail: "source none"})
+	}
 }
 
 func runCtlRollback(ctx context.Context, args []string, stdout, stderr io.Writer) int {

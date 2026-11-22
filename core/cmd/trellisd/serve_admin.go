@@ -58,6 +58,8 @@ func adminEndpoint(socket, pipe string) (ep string, explicit bool, err error) {
 // anyone else is refused with E_FORBIDDEN (api.ErrPeerForbidden) before any method runs.
 // Windows peers carry no uid (-1): the pipe DACL already admits only Administrators (an
 // elevated token) and SYSTEM.
+var adminPrincipalFn = adminPrincipal
+
 func adminPrincipal(p api.Peer) (string, error) {
 	if p.UID == 0 || (p.UID < 0 && runtime.GOOS == "windows") {
 		return "admin", nil
@@ -85,7 +87,7 @@ func serveAdmin(ctx context.Context, srv *api.Server, ep string, explicit bool) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := srv.ServeWith(ctx, ln, adminPrincipal); err != nil {
+		if err := srv.ServeWith(ctx, ln, adminPrincipalFn); err != nil {
 			srv.Logf("admin endpoint %q: %v", ep, err)
 		}
 	}()

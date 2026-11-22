@@ -25,6 +25,7 @@ type brokerSetup struct {
 	Policy    broker.Decider
 	DenyRoots []string // agent homes and workspaces: fs.write_outside never writes there
 	Runner    broker.Runner
+	Degraded  func() error
 }
 
 // serveBroker constructs the broker, registers escalate, escalation.status and approvals.* on srv and
@@ -40,7 +41,7 @@ func serveBroker(ctx context.Context, srv *api.Server, w *ledger.Writer, cfg bro
 		cfg.Runner, isHelper = helper, true
 	}
 	b, err := broker.New(broker.Config{StateDir: cfg.StateDir, NodeID: cfg.NodeID, Policy: cfg.Policy, Recorder: rec,
-		Blobs: srv.Blobs, Runner: cfg.Runner})
+		Blobs: srv.Blobs, Runner: cfg.Runner, Degraded: cfg.Degraded})
 	if err != nil {
 		return nil, err
 	}
