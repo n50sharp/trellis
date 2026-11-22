@@ -10,6 +10,13 @@ Trellis, and reuse its code where it fits.
 
 Third-party material. These are the author's designs; adopting one is a Trellis decision recorded here.
 
+## Owner direction (2026-11-22)
+
+Cheng likes the side-panel concept (an agent panel docked beside the web app it works on). Decision: **both,
+in order**: first the side panel inside the Trellis dashboard next to the isolated pane (E16-S17, R2), later an
+optional Trellis Chrome extension with a side panel that works on tabs the owner attaches in their own browser
+(E16-S18, R3). The extension mode reuses this note's broker, ticket, ref and safety contracts unchanged.
+
 ## Fit
 
 Trellis E16 (PRD section E16, ADR-007) runs an isolated server-side Chromium per app pane, driven over a CDP pipe
