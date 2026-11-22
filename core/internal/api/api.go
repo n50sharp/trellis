@@ -149,6 +149,11 @@ var MethodPermissions = map[string][]PrincipalType{
 	"realm.status":              {PermAux, PermAdmin},
 	"realm.promote":             {PermAdmin},
 	"fleet.doctor":              {PermAdmin},
+	"node.list":                 {PermAdmin}, // spec 007 O7c: node.* run on the overlord only
+	"node.approve":              {PermAdmin},
+	"node.revoke":               {PermAdmin},
+	"node.scope_set":            {PermAdmin},
+	"fleet.send_object":         {PermAux, PermAdmin},
 	"release.status":            {PermAux, PermAdmin},
 	"release.stage":             {PermAdmin},
 	"release.activate":          {PermAdmin},
@@ -1329,6 +1334,7 @@ type PolicyDecideResult struct {
 	PolicyIDs     []string      `json:"policy_ids"`
 	Reasons       []string      `json:"reasons,omitempty"`
 	BundleVersion string        `json:"bundle_version"`
+	Hardline      bool          `json:"hardline,omitempty"` // spec 007 design decision 13 (E_HARDLINE)
 }
 
 func (s *Server) handlePolicyDecide(callerPrincipal string, rawParams json.RawMessage) (any, int, *errs.Error) {

@@ -23,6 +23,9 @@ const MaxBlobGetBytes = 8 * 1024 * 1024
 // Ref accepts "sha256:<64 lowercase hex>" or bare 64-character lowercase hex.
 type BlobGetParams struct {
 	Ref string `json:"ref"`
+	// Offset and Length select a byte range (spec 007 design decision 10); contract only, not read yet.
+	Offset int64 `json:"offset,omitempty"`
+	Length int64 `json:"length,omitempty"`
 }
 
 // BlobGetResult is the result of blob.get (docs/spec/05-design.md section 2.2).

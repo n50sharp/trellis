@@ -116,6 +116,8 @@
       "params_type": "BlobGetParams",
       "result_type": "BlobGetResult",
       "params": {
+        "length": "int64",
+        "offset": "int64",
         "ref": "string"
       },
       "result": {
@@ -315,6 +317,17 @@
         "msg_id": "string",
         "outbox_seq": "int64"
       }
+    },
+    "fleet.send_object": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
     },
     "fleet.status": {
       "implemented": true,
@@ -555,6 +568,46 @@
       "params": {},
       "result": {}
     },
+    "node.approve": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "node.list": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "node.revoke": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "node.scope_set": {
+      "implemented": false,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
     "policy.decide": {
       "implemented": true,
       "permissions": [
@@ -572,6 +625,7 @@
       "result": {
         "bundle_version": "string",
         "decision": "policy.Effect",
+        "hardline": "bool",
         "policy_ids": "[]string",
         "reasons": "[]string"
       }
@@ -878,6 +932,8 @@
       "format": "string"
     },
     "BlobGetParams": {
+      "length": "int64",
+      "offset": "int64",
       "ref": "string"
     },
     "BlobGetResult": {
@@ -985,6 +1041,7 @@
     "PolicyDecideResult": {
       "bundle_version": "string",
       "decision": "policy.Effect",
+      "hardline": "bool",
       "policy_ids": "[]string",
       "reasons": "[]string"
     },
