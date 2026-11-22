@@ -1,0 +1,268 @@
+#!/bin/sh
+# Trellis minion installer for Linux (Debian and Ubuntu, amd64 and arm64). T080, spec 007:
+# design decisions 4 (where the line comes from), 5 (join argument), 15 (packaging); scenario 1; story E24-S01;
+# docs/spec/03-architecture.md 6.1 (Minion join).
+#
+# Usage (as root):
+#   sh install.sh <join-arg>                 install, configure, pin the realm, start, wait for the join
+#   sh install.sh --from <dir> <join-arg>    same, from an offline bundle dir (SHA256SUMS + .deb); same checks
+#   sh install.sh --uninstall [--purge]      remove the service and binaries; --purge removes the state too
+#
+# <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os linux`, JSON keys:
+#   v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
+# Trust: the pasted line pins the SHA-256 of this script; the join argument pins the SHA-256 of SHA256SUMS,
+# which pins the .deb. Nothing outside a private temp dir is written before both checks pass.
+# The auth key and the invite are never printed.
+#
+# Exit codes:
+#   0  joined (link up), or uninstall done
+#   2  usage: bad, missing or unknown-version join argument
+#   3  environment: not root, unsupported OS or architecture, a needed tool is missing
+#   4  download failed (SHA256SUMS or the .deb)
+#   5  checksum mismatch (SHA256SUMS against sums_sha256, or the .deb against SHA256SUMS)
+#   6  install failed (package, config, key files or `trellisd realm pin`)
+#   7  the core did not report the link up within 60 s
+#   8  quarantined: installed and running, waiting for `trellisd node approve <id>` on the overlord
+#
+# Test-only hooks (never set them on a real install):
+#   TRELLIS_ROOT=<dir>   prefix for every installed path; also skips the root check
+#   TRELLIS_DPKG=<cmd>   package command, called as `<cmd> <file.deb>` and `<cmd> --remove|--purge trellis`
+#   --no-service         do not call systemctl (no unit is enabled, started or stopped)
+set -eu
+umask 077
+
+ROOT="${TRELLIS_ROOT:-}"
+BIN="$ROOT/opt/trellis/bin"
+ETC="$ROOT/etc/trellis"
+STATE="$ROOT/var/lib/trellis/core"
+UNIT=trellis-boot.service
+UNIT_FILE="$ROOT/lib/systemd/system/$UNIT"
+PKG=trellis
+WAIT_S=60
+
+die() { code=$1; shift; echo "trellis install: $*" >&2; exit "$code"; }
+say() { echo "trellis install: $*"; }
+matches() { printf '%s' "$1" | grep -Eq "$2"; }
+
+sha256_of() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{print $1}'
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 -r "$1" | awk '{print $1}'
+	else
+		die 3 "need sha256sum or openssl"
+	fi
+}
+
+# fetch <name> <dest>: from --from <dir> or <get_url>/<name>.
+fetch() {
+	if [ -n "$FROM" ]; then
+		cp "$FROM/$1" "$2" 2>/dev/null || die 4 "cannot read $1 from $FROM"
+	elif command -v curl >/dev/null 2>&1; then
+		curl -fsSL --proto '=http,https' -o "$2" "$GET_URL/$1" || die 4 "cannot download $GET_URL/$1"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O "$2" "$GET_URL/$1" || die 4 "cannot download $GET_URL/$1"
+	else
+		die 3 "need curl or wget"
+	fi
+}
+
+# jget <key> <json>: a string or integer value of a flat JSON object with no escapes.
+jget() {
+	printf '%s' "$2" | sed -n \
+		-e "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" \
+		-e "t" \
+		-e "s/.*\"$1\"[[:space:]]*:[[:space:]]*\\(-\\{0,1\\}[0-9][0-9]*\\).*/\\1/p"
+}
+
+parse_join_arg() {
+	case "$1" in
+	t7.*) ;;
+	t[0-9]*.*) die 2 "unknown join argument version '${1%%.*}' (this installer reads t7)" ;;
+	*) die 2 "the join argument must start with t7." ;;
+	esac
+	b=$(printf '%s' "${1#t7.}" | tr '_-' '/+')
+	matches "$b" '^[A-Za-z0-9+/]+=*$' || die 2 "join argument is not base64url"
+	case $((${#b} % 4)) in 2) b="$b==" ;; 3) b="$b=" ;; 1) die 2 "join argument is not base64url" ;; esac
+	json=$(printf '%s' "$b" | base64 -d 2>/dev/null | tr -d '\r\n') || die 2 "join argument is not base64url"
+	case "$json" in *\\*) die 2 "join argument JSON must not contain escapes" ;; esac
+	matches "$json" '^[[:space:]]*\{.*\}[[:space:]]*$' || die 2 "join argument is not a JSON object"
+	V=$(jget v "$json")
+	[ "$V" = 1 ] || die 2 "unknown join argument version v=${V:-none} (this installer reads v 1)"
+	GET_URL=$(jget get_url "$json")
+	OV_HOST=$(jget overlord_host "$json")
+	OV_KEY=$(jget overlord_node_key "$json")
+	REALM_ID=$(jget realm_id "$json")
+	REALM_PUB=$(jget realm_pub "$json")
+	EPOCH=$(jget epoch "$json")
+	SUMS_SHA=$(jget sums_sha256 "$json" | tr 'A-F' 'a-f')
+	INVITE=$(jget invite "$json")
+	AUTHKEY=$(jget authkey "$json")
+	JOS=$(jget os "$json")
+	matches "$GET_URL" '^https?://[A-Za-z0-9._:/-]+$' || die 2 "join argument: bad get_url"
+	GET_URL=${GET_URL%/}
+	matches "$OV_HOST" '^[A-Za-z0-9._-]+$' || die 2 "join argument: bad overlord_host"
+	matches "$OV_KEY" '^[A-Za-z0-9:._-]+$' || die 2 "join argument: bad overlord_node_key"
+	matches "$REALM_ID" '^[A-Za-z0-9._:-]+$' || die 2 "join argument: bad realm_id"
+	matches "$REALM_PUB" '^[0-9a-fA-F]{64}$' || die 2 "join argument: realm_pub is not a hex Ed25519 key"
+	matches "$EPOCH" '^[1-9][0-9]*$' || die 2 "join argument: bad epoch"
+	matches "$SUMS_SHA" '^[0-9a-f]{64}$' || die 2 "join argument: sums_sha256 is not a SHA-256"
+	[ -z "$INVITE" ] || matches "$INVITE" '^[A-Za-z0-9_=-]+$' || die 2 "join argument: bad invite"
+	matches "$AUTHKEY" '^[A-Za-z0-9_-]+$' || die 2 "join argument: bad authkey"
+	[ "$JOS" = linux ] || die 2 "join argument is for os '${JOS:-none}'; use install.ps1 on Windows"
+}
+
+deb_arch() {
+	case "$(uname -m)" in
+	x86_64 | amd64) echo amd64 ;;
+	aarch64 | arm64) echo arm64 ;;
+	*) die 3 "unsupported architecture $(uname -m) (amd64 and arm64 only)" ;;
+	esac
+}
+
+systemctl_() { [ "$NO_SERVICE" = 1 ] || systemctl "$@"; }
+
+# write_config: the [fleet] table of /etc/trellis/core.toml; other tables of an existing file are kept.
+write_config() {
+	mkdir -p "$ETC"
+	new="$ETC/.core.toml.new"
+	: >"$new"
+	if [ -f "$ETC/core.toml" ]; then
+		cp -p "$ETC/core.toml" "$ETC/core.toml.bak-$(date +%Y%m%d-%H%M%S)"
+		awk '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[fleet\][[:space:]]*(#.*)?$/) } !s' "$ETC/core.toml" >"$new"
+	fi
+	printf '[fleet]\nenabled = true\nauthkey_file = "%s"\n' "$STATE/fleetd/authkey" >>"$new"
+	chmod 0600 "$new"
+	mv -f "$new" "$ETC/core.toml"
+}
+
+# write_secret <file> <value>: 0600, never echoed.
+write_secret() {
+	tmp="$1.new"
+	printf '%s\n' "$2" >"$tmp"
+	chmod 0600 "$tmp"
+	mv -f "$tmp" "$1"
+}
+
+install_main() {
+	[ -n "$JOIN_ARG" ] || die 2 "usage: sh install.sh [--from <dir>] <join-arg> | --uninstall [--purge]"
+	parse_join_arg "$JOIN_ARG"
+	ARCH=$(deb_arch)
+	command -v base64 >/dev/null 2>&1 || die 3 "need base64"
+	WORK=$(mktemp -d "${TMPDIR:-/tmp}/trellis-install.XXXXXX")
+	trap 'rm -rf "$WORK"' EXIT INT TERM
+
+	# 1. SHA256SUMS must hash to the value pinned by the join argument before it is read.
+	fetch SHA256SUMS "$WORK/SHA256SUMS"
+	got=$(sha256_of "$WORK/SHA256SUMS")
+	[ "$got" = "$SUMS_SHA" ] || die 5 "SHA256SUMS does not match the join argument (got $got); nothing installed"
+
+	# 2. The .deb must hash to its SHA256SUMS line.
+	debs=$(awk -v a="$ARCH" '{ n = $2; sub(/^\*/, "", n); if (n ~ ("^trellis_[A-Za-z0-9.+~-]+_" a "\\.deb$")) print n }' "$WORK/SHA256SUMS")
+	[ -n "$debs" ] || die 5 "SHA256SUMS lists no trellis .deb for $ARCH"
+	[ "$(printf '%s\n' "$debs" | wc -l)" -eq 1 ] || die 5 "SHA256SUMS lists more than one trellis .deb for $ARCH"
+	want=$(awk -v f="$debs" '{ n = $2; sub(/^\*/, "", n); if (n == f) print tolower($1) }' "$WORK/SHA256SUMS")
+	fetch "$debs" "$WORK/$debs"
+	got=$(sha256_of "$WORK/$debs")
+	[ "$got" = "$want" ] || die 5 "$debs does not match SHA256SUMS (got $got); nothing installed"
+	say "checksums ok: SHA256SUMS and $debs"
+
+	# 3. Install the package (postinst enables the unit; it starts only once core.toml exists).
+	${TRELLIS_DPKG:-dpkg -i} "$WORK/$debs" || die 6 "package install failed"
+	[ -x "$BIN/trellisd" ] || die 6 "package did not install $BIN/trellisd"
+
+	# 4. Config, auth key, invite, pin (0600, root), then `trellisd realm pin`.
+	mkdir -p "$STATE/fleetd"
+	chmod 0700 "$STATE" "$STATE/fleetd"
+	write_config || die 6 "cannot write $ETC/core.toml"
+	write_secret "$STATE/fleetd/authkey" "$AUTHKEY" || die 6 "cannot write the auth key file"
+	if [ -n "$INVITE" ]; then
+		write_secret "$STATE/fleetd/invite" "$INVITE" || die 6 "cannot write the invite file"
+	fi
+	printf '{"realm_id":"%s","realm_pub":"%s","epoch":%s,"overlord_node_key":"%s","overlord_host":"%s"}\n' \
+		"$REALM_ID" "$REALM_PUB" "$EPOCH" "$OV_KEY" "$OV_HOST" >"$STATE/fleetd/pin.json"
+	chmod 0600 "$STATE/fleetd/pin.json"
+	"$BIN/trellisd" realm pin "$STATE/fleetd/pin.json" --state-dir "$STATE" ||
+		die 6 "trellisd realm pin failed (pinned to another realm? run --uninstall --purge first)"
+
+	# 5. Start the unit and wait for the join.
+	systemctl_ daemon-reload || true
+	systemctl_ enable "$UNIT" || die 6 "cannot enable $UNIT"
+	systemctl_ restart "$UNIT" || die 6 "cannot start $UNIT"
+	say "installed; waiting up to ${WAIT_S}s for the link to $OV_HOST"
+	i=0
+	while :; do
+		st=$("$BIN/trellisd" realm status --state-dir "$STATE" 2>/dev/null | tr -d '\r\n') || st=
+		state=$(jget state "$st")
+		node=$(jget node_id "$st")
+		case "$state" in
+		connected)
+			say "joined realm $REALM_ID: link up, node ${node:-$("$BIN/trellisd" node pubkey --state-dir "$STATE" 2>/dev/null || echo unknown)}"
+			exit 0
+			;;
+		quarantined)
+			say "quarantined: $(jget reason "$st")"
+			say "approve on the overlord console ($OV_HOST): sudo trellisd node approve ${node:-<node-id>}"
+			exit 8
+			;;
+		esac
+		i=$((i + 1))
+		[ "$i" -lt "$WAIT_S" ] || die 7 "the link is not up after ${WAIT_S}s (last state ${state:-unknown}); see journalctl -u $UNIT"
+		sleep 1
+	done
+}
+
+uninstall_main() {
+	systemctl_ disable --now "$UNIT" >/dev/null 2>&1 || true
+	if [ "$PURGE" = 1 ]; then op=--purge; else op=--remove; fi
+	if [ -n "${TRELLIS_DPKG:-}" ]; then
+		$TRELLIS_DPKG "$op" "$PKG" || true
+	elif command -v dpkg >/dev/null 2>&1; then
+		dpkg "$op" "$PKG" >/dev/null 2>&1 || true
+	fi
+	rm -rf "$ROOT/opt/trellis"
+	rm -f "$UNIT_FILE" "$ETC/core.toml" "$ETC"/core.toml.bak-* "$ETC/.core.toml.new"
+	systemctl_ daemon-reload >/dev/null 2>&1 || true
+	if [ "$PURGE" = 1 ]; then
+		rm -rf "$STATE" "$ETC"
+		rmdir "$ROOT/var/lib/trellis" 2>/dev/null || true
+		say "removed the service, binaries, config and state"
+	else
+		rmdir "$ETC" 2>/dev/null || true
+		say "removed the service and binaries; state kept in $STATE (--purge removes it)"
+	fi
+}
+
+MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--uninstall) MODE=uninstall ;;
+	--purge) PURGE=1 ;;
+	--no-service) NO_SERVICE=1 ;;
+	--from)
+		[ $# -ge 2 ] || die 2 "--from needs a directory"
+		FROM=$2
+		shift
+		[ -d "$FROM" ] || die 2 "--from $FROM is not a directory"
+		;;
+	-h | --help)
+		sed -n '2,30p' "$0"
+		exit 0
+		;;
+	-*) die 2 "unknown option $1" ;;
+	*)
+		[ -z "$JOIN_ARG" ] || die 2 "only one join argument"
+		JOIN_ARG=$1
+		;;
+	esac
+	shift
+done
+[ "$PURGE" = 0 ] || [ "$MODE" = uninstall ] || die 2 "--purge goes with --uninstall"
+[ "$(uname -s)" = Linux ] || die 3 "install.sh is for Linux; use install.ps1 on Windows"
+[ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die 3 "run as root (sudo sh install.sh ...)"
+
+if [ "$MODE" = uninstall ]; then
+	uninstall_main
+else
+	install_main
+fi
