@@ -18,7 +18,8 @@ No story is fully done, so none closes on a test alone. Spec: `spec.md`. Tasks: 
   stable, ryzen as the Windows minion).
 
 ## Owner decisions (each with the recommended default; the sprint can start on the defaults)
-**A. Tailnet retag and OAuth client.** Retagging pending to minion needs an OAuth client with `devices:core` write,
+Owner answer 2026-11-22: "Yes to all" for A, C, E and F as put to him. B, D, G, H, I, J, K are taken at their recommended defaults by the orchestrator (B needs the owner to create the reusable non-ephemeral pending key before the first real install; the e2e suite uses the existing ephemeral test key).
+**A. Tailnet retag and OAuth client. DECIDED (owner 2026-11-22): default (no retag in sprint 7).** Retagging pending to minion needs an OAuth client with `devices:core` write,
 which does not exist. *Recommended:* do not retag in sprint 7. Approval is a Trellis registry state (`active` or
 `quarantined`), minions stay `tag:trellis-pending`, and natsx already admits that tag. The grants for pending and
 minion are identical, so nothing is lost at the network level. What this costs: at the tailnet level an approved
@@ -36,7 +37,7 @@ deletes the key file once tsnet is logged in. The ephemeral test key stays for e
 when offline, which is wrong for real minions. Accepted risk: the reusable key is on the clipboard of whoever pastes
 the line.
 
-**C. Where the install line is served, and how it is trusted.** *Recommended:* `/get/` on the overlord's existing
+**C. Where the install line is served, and how it is trusted. DECIDED (owner 2026-11-22): default (:4443 inside WireGuard, pinned hashes).** *Recommended:* `/get/` on the overlord's existing
 tsnet front door **:4443** as plain HTTP inside WireGuard, not :443. Trust comes from the pasted line: it pins the
 SHA-256 of `install.sh` or `install.ps1`, and the join argument pins the SHA-256 of `SHA256SUMS`, which pins every
 artifact. TLS adds nothing to that chain. :443 with the tailnet TLS certificate comes with the sprint-10 front door
@@ -52,7 +53,7 @@ channel, swept on revoke or expiry) covers "a stolen credential expires fast". A
 second renewal loop and core lines for no new protection. The PRD wording is a target; record this as met by an
 equivalent.
 
-**E. Artifact signing for E24-S06: real signatures or checksums, and who holds the key.** *Recommended:* real
+**E. Artifact signing for E24-S06: real signatures or checksums, and who holds the key. DECIDED (owner 2026-11-22): default (real Ed25519, development key kept on the Linux build box by the orchestrator; key ceremony before the M2 exit test).** *Recommended:* real
 Ed25519 signatures in the design 7.1 format now, with a **development release key**. The owner generates it once on
 the build box (`~/.config/trellis-release/dev-release.key`, 0600, key id `owner-release-dev-2026`); its public key goes
 into `owner-keys.json`, which trellis-boot already loads (`core/cmd/trellis-boot/main.go:19-20`). It is never in a
@@ -61,7 +62,7 @@ card or a repo; builders use throwaway keys made inside tests. The real owner ro
 release metadata (sprint 9); the dev key is then removed from the trust store. Checksums alone would leave
 trellis-boot's existing signature check (`core/internal/boot/boot.go:147-169`) with nothing to verify.
 
-**F. Core size budget.** Headroom is 2,015 lines (32,985 of 35,000; ceiling 40,000). Estimate 1,415 first-party lines,
+**F. Core size budget. DECIDED (owner 2026-11-22): default (keep 35,000; conditional raise to 36,500 only if the size gate fails after wave 2).** Headroom is 2,015 lines (32,985 of 35,000; ceiling 40,000). Estimate 1,415 first-party lines,
 or 1,760 at the per-card caps. Sprint 6 came out at about 1.8 times its estimate (planned 4,000 to 5,000, measured
 about 8,000), which would put sprint 7 near 2,550, over the budget by about 535 lines. *Recommended:* keep 35,000 as
 the target. Each card carries a hard cap (estimate plus 25 percent) and stops and reports before passing it. The

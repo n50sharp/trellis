@@ -28,7 +28,7 @@ trellisd (estimate / hard cap). Totals come from `scripts/s7_cards_draft.py --to
   `MaxObjectBytes`. Runtime fields `ovx overlordExt`, `mnx minionExt`, `ext extState`, with empty types declared in
   `join_server.go`, `join_client.go` and `hooks.go`. Empty hooks `startExtras(ctx, role)`, called at the end of both
   start paths, and `fillStatus(*Status)`, called from `Status`.
-- [ ] O7f Owner: answers to plan decisions A to K, or acceptance of the defaults. Creates the non-ephemeral reusable
+- [x] O7f Owner: answers to plan decisions A to K (2026-11-22: yes to all defaults put to him; rest at defaults). Creates the non-ephemeral reusable
   pending auth key (B) and the development release key (E). Neither goes into a card.
 - [ ] O7g spec, plan, tasks and current-state 007 committed; `s7_cards_draft.py` reviewed and renamed to
   `s7w<N>_cards.py` per wave.
