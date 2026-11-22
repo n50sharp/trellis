@@ -116,6 +116,7 @@ func (r *Runtime) joinIfNeeded(ctx context.Context, peer tailnet.Peer) (string, 
 			return "", errs.New(errs.EBadRequest, "fleetd: join approve without a node id")
 		}
 		_ = os.Remove(r.fpath(inviteFile))
+		_ = cred.CommitKey(r.cfg.StateDir)
 		if resp.Scopes != nil {
 			r.saveScopes(resp.Scopes)
 		}
@@ -127,6 +128,15 @@ func (r *Runtime) joinIfNeeded(ctx context.Context, peer tailnet.Peer) (string, 
 	case join.Quarantine:
 		r.setMState(StateQuarantined, resp.Reason)
 		return "", errQuarantined
+	}
+	if resp.Reason == join.ReasonTailnetKeyBound {
+		if _, err := os.Stat(r.fpath(cred.KeyFile + ".old")); err == nil && cred.RollbackKey(r.cfg.StateDir) == nil {
+			if k, err := loadNodeKey(r.cfg.StateDir); err == nil {
+				r.key = k
+				r.mnx.key.Store(&r.key)
+				return r.joinIfNeeded(ctx, peer)
+			}
+		}
 	}
 	_ = os.Remove(r.fpath(inviteFile))
 	r.setMState(StateDenied, resp.Reason)
@@ -145,6 +155,7 @@ func (r *Runtime) awaitActive(ctx context.Context, peer tailnet.Peer) error {
 			NodeID string `json:"node_id"`
 		}
 		if r.getJSON(ctx, peer, "/v1/node", &who) == nil && natsx.ValidNodeID(who.NodeID) {
+			_ = os.Remove(r.fpath(inviteFile))
 			r.setMState("", "")
 			return nil
 		}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -105,13 +106,14 @@ func (c *sniffConn) Write(b []byte) (int, error) {
 }
 
 type joinSrv struct {
-	ov      *side
-	rt      atomic.Pointer[Runtime]
-	key     ed25519.PrivateKey // realm key
-	ttl     time.Duration
-	outcome atomic.Value
-	joins   atomic.Int32
-	invite  atomic.Value
+	ov           *side
+	rt           atomic.Pointer[Runtime]
+	key          ed25519.PrivateKey // realm key
+	ttl          time.Duration
+	outcome      atomic.Value
+	forbidInvite atomic.Bool
+	joins        atomic.Int32
+	invite       atomic.Value
 }
 
 func (j *joinSrv) issue(id, tk, pub string) cred.Credential {
@@ -137,6 +139,8 @@ func (j *joinSrv) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	switch out, _ := j.outcome.Load().(string); {
 	case err != nil:
 		writeJSON(w, http.StatusForbidden, map[string]string{"outcome": join.Deny, "reason": "whois"})
+	case req.Invite != "" && j.forbidInvite.Load():
+		writeJSON(w, http.StatusForbidden, map[string]string{"outcome": join.Deny, "reason": "used_invite"})
 	case out == join.Approve:
 		n, err := reg.Get(q.Context(), p.NodeKey)
 		if err != nil {
@@ -304,6 +308,26 @@ func TestS7QuarantineWaitsThenActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUp(t, mn)
+	gone(t, mn.rt.fpath(inviteFile))
+}
+
+func TestS7QuarantineApproveDeletesInviteWithRequireCred(t *testing.T) {
+	s := newS7(t, join.Quarantine, time.Hour)
+	mn, _ := s.minion(t, func(c *Config) { c.RequireCred = true })
+	waitState(t, mn, StateQuarantined)
+	s.js.forbidInvite.Store(true)
+	s.js.outcome.Store(join.Approve)
+	if _, err := s.ov.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, mn.rt.NodePubHex(), "a", "linux"); err != nil {
+		t.Fatal(err)
+	}
+	waitUp(t, mn)
+	gone(t, mn.rt.fpath(inviteFile))
+	if inv, _ := s.js.invite.Load().(string); inv != "" {
+		t.Fatalf("spent invite re-sent on post-quarantine re-join: %q", inv)
+	}
+	if c, err := cred.LoadCred(mn.dir); err != nil || c.NodeID != selfID(mn) {
+		t.Fatalf("missing credential after quarantine->approve: %+v %v", c, err)
+	}
 }
 
 func TestS7DenyStops(t *testing.T) {
@@ -369,6 +393,82 @@ func TestS7KeyRotationSwitchAndRollback(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("hello sealed by the new key not accepted")
+	}
+}
+
+func TestS7CrashRecoveryKeyRotation(t *testing.T) {
+	sendHello := func(t *testing.T, ov, mn *side) {
+		t.Helper()
+		ch, cancel := ov.rt.Subscribe([]string{"hello"})
+		defer cancel()
+		if _, err := mn.rt.Send(context.Background(), "admin", SendParams{Kind: "hello",
+			Payload: json.RawMessage(`{"node_id":"x","os":"linux","versions":{"core":"t"}}`)}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case d := <-ch:
+			if d.From != selfID(mn) {
+				t.Fatalf("hello from %q", d.From)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("hello not accepted after crash recovery")
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		preRotate bool
+		ok        bool
+		wantNew   bool
+	}{
+		{name: "resends_and_commits_when_overlord_never_confirmed", ok: true, wantNew: true},
+		{name: "rolls_back_when_overlord_refuses", ok: false, wantNew: false},
+		{name: "keeps_new_key_when_overlord_already_confirmed_past_grace", preRotate: true, wantNew: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ovMod func(*Config)
+			if tc.preRotate {
+				ovMod = func(c *Config) { c.HeartbeatS = 1; c.Heartbeat = Heartbeats(nil, nil) }
+			}
+			ov, mn := fleetPair(t, tailnet.NewFakeNet(), ovMod)
+			var ok atomic.Bool
+			ok.Store(tc.ok)
+			ov.rt.OnKind("key.rotate", rotateHandler(ov, &ok))
+			oldPub := mn.rt.NodePubHex()
+			id := selfID(mn)
+			mn.stop()
+
+			_, newK, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newPub := hex.EncodeToString(newK.Public().(ed25519.PublicKey))
+			if err := cred.WriteKeyAtomic(mn.dir, newK); err != nil {
+				t.Fatal(err)
+			}
+			if tc.preRotate {
+				if err := ov.rt.reg.RotateKey(context.Background(), id, newPub, -time.Minute); err != nil {
+					t.Fatal(err)
+				}
+				ov.rt.syncNodes(context.Background())
+			}
+			if err := mn.start(t, realm.RoleMinion, ovMod); err != nil {
+				t.Fatal(err)
+			}
+			waitUp(t, mn)
+			wantPub := oldPub
+			if tc.wantNew {
+				wantPub = newPub
+			}
+			waitFor(t, "pending key resolved", func() bool {
+				_, err := os.Stat(mn.rt.fpath(cred.KeyFile + ".old"))
+				return errors.Is(err, fs.ErrNotExist)
+			})
+			pub, err := NodePub(mn.dir)
+			if err != nil || pub != wantPub || mn.rt.NodePubHex() != wantPub {
+				t.Fatalf("after recovery: file=%s mem=%s want=%s err=%v", pub, mn.rt.NodePubHex(), wantPub, err)
+			}
+			sendHello(t, ov, mn)
+		})
 	}
 }
 

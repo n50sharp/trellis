@@ -39,8 +39,8 @@ const (
 
 func (r *Runtime) startMinion(ctx context.Context) error {
 	var err error
-	if pending, _ := cred.RecoverKey(r.cfg.StateDir); pending {
-		_ = cred.RollbackKey(r.cfg.StateDir) // overlord never confirmed: keep the old key
+	if _, err = cred.RecoverKey(r.cfg.StateDir); err != nil {
+		return err
 	}
 	if r.key, err = loadNodeKey(r.cfg.StateDir); err != nil {
 		return err
@@ -225,9 +225,6 @@ func (r *Runtime) session(ctx context.Context) error {
 	// command reaches the link without its handler.
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if r.cfg.Heartbeat != nil {
-		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
-	}
 	for _, s := range []string{cmdSubj, fleet.BroadcastPrefix + ">", "trellis.v1.sys.>"} {
 		sub, err := r.Link().Listen(s)
 		if err != nil {
@@ -237,12 +234,17 @@ func (r *Runtime) session(ctx context.Context) error {
 	}
 	r.up.Store(true)
 	defer r.up.Store(false)
+	r.recoverPendingKey(sctx, id)
+	prevLease := r.leasep.Load()
+	if r.cfg.Heartbeat != nil {
+		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
+	}
 	r.cfg.Logf("fleetd: linked to overlord %s as %s", peer.Host, id)
 	if _, err := r.Link().Queue(r.outbox, "hello", map[string]any{"node_id": id, "os": r.cfg.OS,
 		"versions": map[string]any{"core": r.cfg.CoreVersion}}); err != nil {
 		r.cfg.Logf("fleetd: queue hello: %v", err)
 	}
-	credDrop := r.keepFresh(sctx, id)
+	credDrop := r.keepFresh(sctx, id, prevLease)
 	checkEvery := r.cfg.ProbeEvery
 	if checkEvery <= 0 || checkEvery > 5*time.Second {
 		checkEvery = 5 * time.Second
