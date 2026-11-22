@@ -1,5 +1,5 @@
-// Fleet wiring and commands of trellisd (T067; specs/006-m2-the-fleet/spec.md scenarios 1 to 9 and 11,
-// design decisions 1, 2, 7, 8; docs/spec/03-architecture.md K12, K13). The runtime itself lives in
+// Fleet wiring and commands of trellisd (T067, T069 heartbeat; specs/006-m2-the-fleet/spec.md
+// scenarios 1 to 11, design decisions 1, 2, 7, 8; docs/spec/03-architecture.md K12, K13). The runtime itself lives in
 // core/internal/fleetd; this file starts it from `trellisd serve` when [fleet] enabled = true and
 // implements the admin commands `trellisd role|realm|node`.
 package main
@@ -15,16 +15,19 @@ import (
 	"path/filepath"
 	"runtime"
 	"text/tabwriter"
+	"time"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/tailnet"
 	"trellis.dev/core/internal/version"
 )
@@ -55,6 +58,7 @@ func serveFleet(ctx context.Context, srv *api.Server, w *ledger.Writer, configPa
 		Tailnet: tailnet.Config{AuthKey: fc.AuthKeyFile, ControlURL: fc.ControlURL},
 		NewNode: newFleetNode, ForceRealm: forceRealm, HeartbeatS: fc.HeartbeatS,
 		CoreVersion: version.Version, OS: runtime.GOOS, Logf: srv.Logf,
+		Heartbeat: fleetd.Heartbeats(heartbeatInfo(filepath.Dir(filepath.Clean(stateDir))), nil),
 	})
 	if err != nil {
 		return nil, err
@@ -64,6 +68,28 @@ func serveFleet(ctx context.Context, srv *api.Server, w *ledger.Writer, configPa
 	}
 	srv.Fleet = rt
 	return rt, nil
+}
+
+// heartbeatInfo reports the minion heartbeat Info: the core version plus the active aux slot's
+// version and probation from the release state under releaseRoot (the serve default: the parent
+// of the state dir). aux_version is "" when no slot is active. Restarts stay 0 until serve hands
+// the fleet a supervisor restart count.
+func heartbeatInfo(releaseRoot string) func() heartbeat.Info {
+	return func() heartbeat.Info {
+		in := heartbeat.Info{CoreVersion: version.Version}
+		st, err := release.ReadStatus(releaseRoot)
+		if err != nil {
+			return in
+		}
+		switch st.Current {
+		case "a":
+			in.AuxVersion = st.Slots.A.Version
+		case "b":
+			in.AuxVersion = st.Slots.B.Version
+		}
+		in.Probation = st.ProbationUntil != nil && time.Now().Before(*st.ProbationUntil)
+		return in
+	}
 }
 
 const fleetUsage = `usage: trellisd role set <overlord|minion> [--reason r]

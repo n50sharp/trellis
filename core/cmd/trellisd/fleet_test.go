@@ -8,14 +8,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/tailnet"
 	"trellis.dev/core/internal/vault"
+	"trellis.dev/core/internal/version"
 )
 
 func fleetLedger(t *testing.T, dir string) *ledger.Writer {
@@ -171,5 +174,28 @@ func TestFleetCommands(t *testing.T) {
 	currentIsAdmin = func() bool { return false }
 	if code, _, _ := runCmd(t, "node", "list", "--state-dir", dir); code != 1 {
 		t.Fatal("non-admin ran node list")
+	}
+}
+
+// T069: the minion heartbeat reports the core version and the active aux slot's version and
+// probation from the release state; aux_version is empty when no slot is active.
+func TestHeartbeatInfo(t *testing.T) {
+	root := t.TempDir()
+	info := heartbeatInfo(root)
+	if in := info(); in.CoreVersion != version.Version || in.AuxVersion != "" || in.Probation {
+		t.Fatalf("no release: %+v", in)
+	}
+	until := time.Now().Add(time.Hour)
+	st := release.State{Current: "b", ProbationUntil: &until}
+	st.Slots.A.Version, st.Slots.B.Version = "1.0.0", "1.1.0"
+	b, _ := json.Marshal(st)
+	if err := os.MkdirAll(filepath.Join(root, "aux"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "aux", "state.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if in := info(); in.AuxVersion != "1.1.0" || !in.Probation {
+		t.Fatalf("slot b in probation: %+v", in)
 	}
 }
