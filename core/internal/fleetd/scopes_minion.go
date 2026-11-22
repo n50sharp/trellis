@@ -14,8 +14,7 @@ import (
 	"trellis.dev/core/internal/fleet"
 )
 
-// ReasonOutOfScope is the peer_rejected reason of a command kind outside this node's scopes.
-const ReasonOutOfScope = "out_of_scope"
+// ReasonOutOfScope is declared once in objects.go ("out_of_scope") and shared by the command scope gate here.
 
 // DefaultScopes are a new node's scopes (registry default).
 var DefaultScopes = []string{"view", "pause_kill"}

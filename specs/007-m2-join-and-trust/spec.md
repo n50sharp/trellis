@@ -148,8 +148,9 @@ recovery path (design decision 2).
    and the invite once a decision is made.
 6. **Scopes.** Registry column `scopes`, default `["view", "pause_kill"]`. Each fleet kind has a `scope` in
    `kinds.json` (wave 0): `node.ping` is view; `node.pause` and `node.kill` are pause_kill; `obj.chunk` and `obj.done`
-   are work, and the overlord also refuses `obj.up.*` from a minion without `work`; core system kinds (heartbeat,
-   realm, cred, revoke) have none. The overlord refuses to send a kind
+   are none (they deliver an object TO the node, so a view-only minion must still receive them; corrected 2026-11-22
+   when the two parallel cards met), and the overlord refuses `obj.up.*` from a minion without `work`; core system
+   kinds (heartbeat, realm, cred, revoke) have none. The overlord refuses to send a kind
    outside the node's scopes (`E_FORBIDDEN`), the admin console included. The minion refuses it too (defence in
    depth). Only `trellisd node scope` at the overlord console widens scopes (a human act); it appends
    `scope_change` and sends `scope.set`.

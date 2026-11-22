@@ -2,23 +2,149 @@
   "schema_version": 1,
   "description": "Fleet message kinds (docs/spec/05-design.md section 4; specs/006-m2-the-fleet design decision 5; specs/007-m2-join-and-trust design decisions 6 to 10). Subjects are absolute; <id> is the minion node id. direction: O2M overlord to one minion, M2O minion to overlord, O2ALL overlord to all, SYS system channel, LOCAL delivered inside one core to fleet.subscribe only (never on the wire). origin: C core only (privileged), X aux through fleet.send. scope: the node scope a kind needs (view, pause_kill, work), or none for core system kinds. A reply kind travels on the requester's inbox. obj.chunk/obj.done (overlord to minion, durable CMD stream) and obj.up.chunk/obj.up.done (minion to overlord, outbox and EVT stream) share the payload schemas obj.chunk.json and obj.done.json.",
   "kinds": [
-    {"kind": "hello", "subject": "trellis.v1.m.<id>.evt.hello", "direction": "M2O", "origin": "C", "scope": "none", "payload": "payloads/hello.json"},
-    {"kind": "heartbeat", "subject": "trellis.v1.m.<id>.evt.heartbeat", "direction": "M2O", "origin": "C", "scope": "none", "payload": "payloads/heartbeat.json"},
-    {"kind": "heartbeat.reply", "subject": "_INBOX.<id>", "direction": "O2M", "origin": "C", "scope": "none", "payload": "payloads/heartbeat.reply.json"},
-    {"kind": "realm.announce", "subject": "trellis.v1.sys.realm", "direction": "SYS", "origin": "C", "scope": "none", "payload": "payloads/realm.announce.json"},
-    {"kind": "node.ping", "subject": "trellis.v1.m.<id>.cmd.node.ping", "direction": "O2M", "origin": "C", "scope": "view", "payload": "payloads/node.ping.json"},
-    {"kind": "scope.set", "subject": "trellis.v1.m.<id>.cmd.scope.set", "direction": "O2M", "origin": "C", "scope": "none", "payload": "payloads/scope.set.json"},
-    {"kind": "cred.renew", "subject": "trellis.v1.m.<id>.req.cred.renew", "direction": "M2O", "origin": "C", "scope": "none", "payload": "payloads/cred.renew.json"},
-    {"kind": "cred.renew.reply", "subject": "_INBOX.<id>", "direction": "O2M", "origin": "C", "scope": "none", "payload": "payloads/cred.renew.reply.json"},
-    {"kind": "key.rotate", "subject": "trellis.v1.m.<id>.req.key.rotate", "direction": "M2O", "origin": "C", "scope": "none", "payload": "payloads/key.rotate.json"},
-    {"kind": "key.rotate.reply", "subject": "_INBOX.<id>", "direction": "O2M", "origin": "C", "scope": "none", "payload": "payloads/key.rotate.reply.json"},
-    {"kind": "sys.revoke", "subject": "trellis.v1.all.sys.revoke", "direction": "O2ALL", "origin": "C", "scope": "none", "payload": "payloads/sys.revoke.json"},
-    {"kind": "node.pause", "subject": "trellis.v1.m.<id>.cmd.node.pause", "direction": "O2M", "origin": "C", "scope": "pause_kill", "payload": "payloads/node.pause.json"},
-    {"kind": "node.kill", "subject": "trellis.v1.m.<id>.cmd.node.kill", "direction": "O2M", "origin": "C", "scope": "pause_kill", "payload": "payloads/node.kill.json"},
-    {"kind": "obj.chunk", "subject": "trellis.v1.m.<id>.cmd.obj.chunk", "direction": "O2M", "origin": "C", "scope": "work", "payload": "payloads/obj.chunk.json"},
-    {"kind": "obj.done", "subject": "trellis.v1.m.<id>.cmd.obj.done", "direction": "O2M", "origin": "C", "scope": "work", "payload": "payloads/obj.done.json"},
-    {"kind": "obj.up.chunk", "subject": "trellis.v1.m.<id>.evt.obj.chunk", "direction": "M2O", "origin": "C", "scope": "work", "payload": "payloads/obj.chunk.json"},
-    {"kind": "obj.up.done", "subject": "trellis.v1.m.<id>.evt.obj.done", "direction": "M2O", "origin": "C", "scope": "work", "payload": "payloads/obj.done.json"},
-    {"kind": "obj.ready", "subject": "local.obj.ready", "direction": "LOCAL", "origin": "C", "scope": "none", "payload": "payloads/obj.ready.json"}
+    {
+      "kind": "hello",
+      "subject": "trellis.v1.m.<id>.evt.hello",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/hello.json"
+    },
+    {
+      "kind": "heartbeat",
+      "subject": "trellis.v1.m.<id>.evt.heartbeat",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/heartbeat.json"
+    },
+    {
+      "kind": "heartbeat.reply",
+      "subject": "_INBOX.<id>",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/heartbeat.reply.json"
+    },
+    {
+      "kind": "realm.announce",
+      "subject": "trellis.v1.sys.realm",
+      "direction": "SYS",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/realm.announce.json"
+    },
+    {
+      "kind": "node.ping",
+      "subject": "trellis.v1.m.<id>.cmd.node.ping",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "view",
+      "payload": "payloads/node.ping.json"
+    },
+    {
+      "kind": "scope.set",
+      "subject": "trellis.v1.m.<id>.cmd.scope.set",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/scope.set.json"
+    },
+    {
+      "kind": "cred.renew",
+      "subject": "trellis.v1.m.<id>.req.cred.renew",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/cred.renew.json"
+    },
+    {
+      "kind": "cred.renew.reply",
+      "subject": "_INBOX.<id>",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/cred.renew.reply.json"
+    },
+    {
+      "kind": "key.rotate",
+      "subject": "trellis.v1.m.<id>.req.key.rotate",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/key.rotate.json"
+    },
+    {
+      "kind": "key.rotate.reply",
+      "subject": "_INBOX.<id>",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/key.rotate.reply.json"
+    },
+    {
+      "kind": "sys.revoke",
+      "subject": "trellis.v1.all.sys.revoke",
+      "direction": "O2ALL",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/sys.revoke.json"
+    },
+    {
+      "kind": "node.pause",
+      "subject": "trellis.v1.m.<id>.cmd.node.pause",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "pause_kill",
+      "payload": "payloads/node.pause.json"
+    },
+    {
+      "kind": "node.kill",
+      "subject": "trellis.v1.m.<id>.cmd.node.kill",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "pause_kill",
+      "payload": "payloads/node.kill.json"
+    },
+    {
+      "kind": "obj.chunk",
+      "subject": "trellis.v1.m.<id>.cmd.obj.chunk",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/obj.chunk.json"
+    },
+    {
+      "kind": "obj.done",
+      "subject": "trellis.v1.m.<id>.cmd.obj.done",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/obj.done.json"
+    },
+    {
+      "kind": "obj.up.chunk",
+      "subject": "trellis.v1.m.<id>.evt.obj.chunk",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "work",
+      "payload": "payloads/obj.chunk.json"
+    },
+    {
+      "kind": "obj.up.done",
+      "subject": "trellis.v1.m.<id>.evt.obj.done",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "work",
+      "payload": "payloads/obj.done.json"
+    },
+    {
+      "kind": "obj.ready",
+      "subject": "local.obj.ready",
+      "direction": "LOCAL",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/obj.ready.json"
+    }
   ]
 }
