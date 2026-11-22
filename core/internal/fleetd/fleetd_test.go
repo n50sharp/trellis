@@ -125,10 +125,14 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 // fleetPair starts an overlord, pins and registers a minion and waits for its link.
-func fleetPair(t *testing.T, fn *tailnet.FakeNet) (ov, mn *side) {
+func fleetPair(t *testing.T, fn *tailnet.FakeNet, mods ...func(*Config)) (ov, mn *side) {
 	t.Helper()
+	var mod func(*Config)
+	if len(mods) > 0 {
+		mod = mods[0]
+	}
 	ov = newSide(t, fn, "trellis-overlord-o", tailnet.TagOverlord)
-	if err := ov.start(t, realm.RoleOverlord, nil); err != nil {
+	if err := ov.start(t, realm.RoleOverlord, mod); err != nil {
 		t.Fatal(err)
 	}
 	mn = newSide(t, fn, "trellis-m-a", tailnet.TagMinion)
@@ -148,7 +152,7 @@ func fleetPair(t *testing.T, fn *tailnet.FakeNet) (ov, mn *side) {
 	if _, err := ov.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "a", "linux"); err != nil {
 		t.Fatal(err)
 	}
-	if err := mn.start(t, realm.RoleMinion, nil); err != nil {
+	if err := mn.start(t, realm.RoleMinion, mod); err != nil {
 		t.Fatal(err)
 	}
 	waitUp(t, mn)

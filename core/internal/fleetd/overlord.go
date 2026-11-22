@@ -208,7 +208,7 @@ func (r *Runtime) ensureNode(ctx context.Context, id string) error {
 	}
 	js := r.ovd.js
 	if _, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name: evtStream(id), Subjects: []string{natsx.EvtSubject(id, ">")}, Storage: jetstream.FileStorage,
+		Name: evtStream(id), Subjects: evtSubjects(id), Storage: jetstream.FileStorage,
 		Retention: jetstream.WorkQueuePolicy, Duplicates: natsx.DuplicateWindow, MaxAge: natsx.CmdMaxAge,
 	}); err != nil {
 		return err
