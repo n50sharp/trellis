@@ -557,7 +557,7 @@
         "duration_ms": "int"
       },
       "guard_notice": {
-        "kind": "loop|cap|budget|denial_breaker",
+        "kind": "loop|cap|budget|denial_breaker|unavailable",
         "detail": "string"
       },
       "error": {
