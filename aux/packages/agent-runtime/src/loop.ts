@@ -64,7 +64,7 @@ import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
 import { DenialBreaker, DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
-import { buildProvenance, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
+import { buildProvenance, fenceFleetText, fenceToolContent, FLEET_TRIGGER, isFenced, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
   resolveCatalogModel,
   toPiModel,
@@ -488,9 +488,10 @@ export class AgentRuntime {
     return r.event_id;
   }
 
-  private async ingestContextEvent(ctxState: ContextState, ev: ContextEvent): Promise<ViewItem | null> {
+  /** `registryText`: the result text came from the tool registry (a refusal), not the tool, so it is not fenced. */
+  private async ingestContextEvent(ctxState: ContextState, ev: ContextEvent, registryText = false): Promise<ViewItem | null> {
     const item = await this.compiler.ingest(ctxState, ev);
-    if (item && item.kind === "tool_result" && item.toolName && UNTRUSTED_TOOLS.has(item.toolName)) {
+    if (!registryText && item && item.kind === "tool_result" && item.toolName && UNTRUSTED_TOOLS.has(item.toolName)) {
       const msg = item.message as ToolResultMessage;
       const fenced = fenceToolContent(item.toolName, msg.content as Array<{ type: string; text?: string }>, {
         table: this.provenanceTable(ctxState.session_id),
@@ -775,7 +776,7 @@ export class AgentRuntime {
                 ok: !rec.isError,
                 content: rec.content,
               },
-            });
+            }, (rec.details as { byRegistry?: boolean } | undefined)?.byRegistry === true);
             if (!rec.isError && rec.toolName === "skill_manage") {
               const currentSkillIdx = skillIndex(await this.skills.list());
               if (currentSkillIdx !== session.lastKnownSkillIndex) {
@@ -1045,6 +1046,9 @@ export class AgentRuntime {
             : [{ type: "text" as const, text: String(payload.content ?? "") }];
           const userMsg: Message = { role: "user", content, timestamp: ts };
           messages.push(userMsg);
+          // T078: a fenced user message is a fleet delivery; it stays untrusted after a rebuild
+          const first = content[0];
+          if (first && first.type === "text" && isFenced(first.text)) this.provenanceTable(sessionId).register(ev.event_id, FLEET_TRIGGER);
           await this.compiler.ingest(ctxState, {
             event_id: ev.event_id,
             seq: ev.seq,
@@ -1235,8 +1239,10 @@ export class AgentRuntime {
         );
       }
 
-      const slash = await slashSkill(params.text, activeSkills);
-      const promptText = slash ? slash.text : params.text;
+      // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
+      const fromFleet = params.trigger === FLEET_TRIGGER;
+      const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
+      const promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
 
       // Ledger first: user_msg before any bus event or model call
       const userReceipt = await this.appendLedgerReceipt(
@@ -1250,6 +1256,7 @@ export class AgentRuntime {
         turn.turnId,
       );
       turn.userMsgEventId = userReceipt.event_id;
+      if (fromFleet) this.provenanceTable(turn.sessionId).register(userReceipt.event_id, FLEET_TRIGGER);
       session.lastTurnId = turn.turnId;
       session.viewSeq = Math.max(session.viewSeq + 1, userReceipt.seq);
       await this.compiler.ingest(session.ctxState, {

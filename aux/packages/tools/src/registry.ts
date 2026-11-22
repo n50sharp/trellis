@@ -108,6 +108,8 @@ export class ToolError extends Error {
 export interface ToolResultDetails {
   tool: string;
   isError: boolean;
+  /** The text was written by the registry (a refusal before the run, a timeout), not by the tool: never tool output. */
+  byRegistry?: true;
   cut?: { totalBytes: number; cutBytes: number; blob?: string };
   data?: unknown;
 }
@@ -285,7 +287,7 @@ function errText(err: unknown): string {
 }
 
 function errorResult(tool: string, text: string): AgentToolResult<ToolResultDetails> {
-  return { content: [{ type: "text", text }], details: { tool, isError: true }, isError: true };
+  return { content: [{ type: "text", text }], details: { tool, isError: true, byRegistry: true }, isError: true };
 }
 
 async function capResult(
