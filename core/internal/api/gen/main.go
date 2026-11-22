@@ -64,6 +64,7 @@ var implementedMethods = map[string]methodBinding{
 	"fleet.subscribe": {params: api.FleetSubscribeParams{}, result: api.FleetSubscribeResult{}},
 	"realm.status":    {params: nil, result: fleetd.RealmStatus{}},
 	"realm.promote":   {params: nil, result: fleetd.RealmStatus{}},
+	"fleet.doctor":    {params: nil, result: api.FleetDoctorResult{}},
 }
 
 type coreAPISchema struct {

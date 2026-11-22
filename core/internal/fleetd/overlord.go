@@ -34,6 +34,7 @@ type RealmStatus struct {
 	State    string `json:"state"`
 	NodeKey  string `json:"node_key,omitempty"`
 	Host     string `json:"host,omitempty"`
+	Addr     string `json:"addr,omitempty"`
 }
 
 type overlordSide struct {
@@ -267,7 +268,7 @@ func (r *Runtime) RealmStatus() RealmStatus {
 	st := RealmStatus{Role: string(r.cfg.Role)}
 	if r.node != nil {
 		self := r.node.Self()
-		st.NodeKey, st.Host = self.NodeKey, self.Host
+		st.NodeKey, st.Host, st.Addr = self.NodeKey, self.Host, addrOf(self)
 	}
 	if r.ident != nil {
 		st.RealmID, st.RealmPub, st.Epoch = r.ident.RealmID(), hex.EncodeToString(r.ident.PublicKey()), r.ident.Epoch()

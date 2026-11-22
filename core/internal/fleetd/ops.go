@@ -8,6 +8,7 @@ import (
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
@@ -237,4 +238,31 @@ func (r *Runtime) Subscribe(kinds []string) (<-chan Delivery, func()) {
 			close(stop)
 		}
 	}
+}
+
+// Doctor runs netpolicy.Probe from this minion through its tailnet node (scenario 11): the
+// overlord's ports 443, 4443, 4222 must answer, another overlord port and every other peer must
+// be blocked. Each Finding carries its exact Fix. On an overlord it returns no probe findings.
+func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
+	if r.cfg.Role != realm.RoleMinion || r.node == nil {
+		return nil, nil
+	}
+	peer, ok := r.peer.Load().(tailnet.Peer)
+	if !ok {
+		return nil, errs.New(errs.EUnavailable, "fleetd: no overlord found yet; nothing to probe")
+	}
+	t := netpolicy.ProbeTargets{OverlordAddr: addrOf(peer), OtherOverlordPort: 8080, DialTimeout: 2 * time.Second}
+	peers, err := r.node.Peers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range peers {
+		if p.NodeKey == peer.NodeKey || !p.Online {
+			continue
+		}
+		if a, ok := p.Addr(); ok {
+			t.OtherPeers = append(t.OtherPeers, netpolicy.PeerTarget{Name: p.Host, Addr: a.String()})
+		}
+	}
+	return netpolicy.Probe(ctx, r.node.Dial, t)
 }

@@ -267,6 +267,18 @@
         "state": "string"
       }
     },
+    "fleet.doctor": {
+      "implemented": true,
+      "permissions": [
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "FleetDoctorResult",
+      "params": {},
+      "result": {
+        "findings": "[]netpolicy.Finding"
+      }
+    },
     "fleet.request": {
       "implemented": true,
       "permissions": [
@@ -641,6 +653,7 @@
       "result_type": "fleetd.RealmStatus",
       "params": {},
       "result": {
+        "addr": "string",
         "epoch": "int64",
         "host": "string",
         "node_key": "string",
@@ -660,6 +673,7 @@
       "result_type": "fleetd.RealmStatus",
       "params": {},
       "result": {
+        "addr": "string",
         "epoch": "int64",
         "host": "string",
         "node_key": "string",
@@ -897,6 +911,9 @@
       "ts": "string",
       "turn_id": "string"
     },
+    "FleetDoctorResult": {
+      "findings": "[]netpolicy.Finding"
+    },
     "FleetSubscribeParams": {
       "kinds": "[]string"
     },
@@ -1079,6 +1096,7 @@
       "size": "int64"
     },
     "fleetd.RealmStatus": {
+      "addr": "string",
       "epoch": "int64",
       "host": "string",
       "node_key": "string",
@@ -1122,6 +1140,11 @@
       "prev_hash": "string",
       "seq": "int64",
       "ts": "string"
+    },
+    "netpolicy.Finding": {
+      "code": "string",
+      "fix": "string",
+      "message": "string"
     },
     "policy.Context": {
       "risk": "int",

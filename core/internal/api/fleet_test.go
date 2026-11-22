@@ -7,6 +7,7 @@ import (
 
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/netpolicy"
 )
 
 type fakeFleet struct{ principal string }
@@ -14,7 +15,9 @@ type fakeFleet struct{ principal string }
 func (f *fakeFleet) Status(context.Context) (fleetd.Status, error) {
 	return fleetd.Status{Role: "overlord", State: "active", Link: "up"}, nil
 }
-func (f *fakeFleet) RealmStatus() fleetd.RealmStatus { return fleetd.RealmStatus{Role: "overlord", Epoch: 1} }
+func (f *fakeFleet) RealmStatus() fleetd.RealmStatus {
+	return fleetd.RealmStatus{Role: "overlord", Epoch: 1}
+}
 func (f *fakeFleet) Promote(context.Context) (fleetd.RealmStatus, error) {
 	return fleetd.RealmStatus{Epoch: 2}, nil
 }
@@ -32,9 +35,11 @@ func (f *fakeFleet) Subscribe([]string) (<-chan fleetd.Delivery, func()) {
 	return make(chan fleetd.Delivery), func() {}
 }
 
+func (f *fakeFleet) Doctor(context.Context) ([]netpolicy.Finding, error) { return nil, nil }
+
 func TestFleetMethodsDisabled(t *testing.T) {
 	s := &Server{}
-	for _, m := range []string{"fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote"} {
+	for _, m := range []string{"fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor"} {
 		_, _, e := s.dispatch(context.Background(), "admin", m, nil)
 		if e == nil || e.Code != errs.EUnavailable {
 			t.Fatalf("%s: %v", m, e)

@@ -15,6 +15,7 @@ import (
 
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/netpolicy"
 )
 
 // Fleet is the fleet runtime behind the API (*fleetd.Runtime).
@@ -25,6 +26,12 @@ type Fleet interface {
 	Send(ctx context.Context, principal string, p fleetd.SendParams) (fleetd.SendResult, error)
 	Request(ctx context.Context, principal string, p fleetd.SendParams) (fleetd.RequestResult, error)
 	Subscribe(kinds []string) (<-chan fleetd.Delivery, func())
+	Doctor(ctx context.Context) ([]netpolicy.Finding, error)
+}
+
+// FleetDoctorResult is fleet.doctor: live tailnet policy findings with their exact fixes.
+type FleetDoctorResult struct {
+	Findings []netpolicy.Finding `json:"findings"`
 }
 
 // FleetSubscribeParams are the parameters of fleet.subscribe (kinds empty = every kind).
@@ -53,6 +60,10 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 		out = s.Fleet.RealmStatus()
 	case "realm.promote":
 		out, err = s.Fleet.Promote(ctx)
+	case "fleet.doctor":
+		var f []netpolicy.Finding
+		f, err = s.Fleet.Doctor(ctx)
+		out = FleetDoctorResult{Findings: append([]netpolicy.Finding{}, f...)}
 	case "fleet.send", "fleet.request":
 		var p fleetd.SendParams
 		if e := decodeBudgetParams(raw, &p); e != nil {

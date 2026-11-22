@@ -148,6 +148,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"fleet.status":              {PermAux, PermAgent, PermAdmin},
 	"realm.status":              {PermAux, PermAdmin},
 	"realm.promote":             {PermAdmin},
+	"fleet.doctor":              {PermAdmin},
 	"release.status":            {PermAux, PermAdmin},
 	"release.stage":             {PermAdmin},
 	"release.activate":          {PermAdmin},
@@ -876,7 +877,7 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleBudgetStatus(ctx, principal, params)
 	case "budget.set":
 		return s.handleBudgetSet(ctx, params)
-	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote":
+	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor":
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
