@@ -27,7 +27,7 @@ func (r *Runtime) activeSender(env envelope.Envelope) (registry.Node, bool) {
 	return n, err == nil && n.State == registry.StateActive && env.Origin == envelope.OriginCore
 }
 
-func stamp(p map[string]any) map[string]any {
+func withStamp(p map[string]any) map[string]any {
 	p["ts"] = time.Now().UTC().Format(time.RFC3339)
 	return p
 }
@@ -43,7 +43,7 @@ func (r *Runtime) onCredRenew(env envelope.Envelope, m fleet.Msg) error {
 			reply = map[string]any{"ok": true, "credential": c}
 		}
 	}
-	return r.Link().Reply(env, m, "cred.renew.reply", stamp(reply))
+	return r.Link().Reply(env, m, "cred.renew.reply", withStamp(reply))
 }
 
 // onKeyRotate handles key.rotate: sealed by the registered (old) key, proven by the new one; the old key
@@ -51,7 +51,7 @@ func (r *Runtime) onCredRenew(env envelope.Envelope, m fleet.Msg) error {
 func (r *Runtime) onKeyRotate(env envelope.Envelope, m fleet.Msg) error {
 	ctx := context.Background()
 	fail := func(code string) error {
-		return r.Link().Reply(env, m, "key.rotate.reply", stamp(map[string]any{"ok": false, "reason": code}))
+		return r.Link().Reply(env, m, "key.rotate.reply", withStamp(map[string]any{"ok": false, "reason": code}))
 	}
 	n, ok := r.activeSender(env)
 	var rq cred.RotationRequest
@@ -73,5 +73,5 @@ func (r *Runtime) onKeyRotate(env envelope.Envelope, m fleet.Msg) error {
 	r.syncNodes(ctx)
 	grace := time.Now().Add(KeyGrace).UTC().Format(time.RFC3339)
 	r.appendEvent(events.KindKeyRotated, map[string]any{"node_id": n.NodeID, "old_pub": rq.OldPub, "new_pub": rq.NewPub, "grace_until": grace})
-	return r.Link().Reply(env, m, "key.rotate.reply", stamp(map[string]any{"ok": true, "grace_until": grace}))
+	return r.Link().Reply(env, m, "key.rotate.reply", withStamp(map[string]any{"ok": true, "grace_until": grace}))
 }

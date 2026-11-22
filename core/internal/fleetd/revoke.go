@@ -39,7 +39,7 @@ func (r *Runtime) Revoke(ctx context.Context, id, reason, by string) error {
 	}
 	r.record(ctx, (*audit.Recorder).Revoke, audit.Membership{NodeID: id, Outcome: registry.StateRevoked, Reason: reason, By: by})
 	r.syncNodes(ctx)
-	err := r.Link().Broadcast("sys.revoke", stamp(map[string]any{"node_id": id, "reason": reason}))
+	err := r.Link().Broadcast("sys.revoke", withStamp(map[string]any{"node_id": id, "reason": reason}))
 	r.ovd.srv.Disconnect(func(c natsx.Client) bool { return c.NodeID == id })
 	return err
 }
@@ -93,7 +93,7 @@ func (r *Runtime) SetScopes(ctx context.Context, id string, scopes []string, by 
 	if err := r.ensureNode(ctx, id); err != nil {
 		return err
 	}
-	return r.Link().SendTo("scope.set", id, stamp(map[string]any{"scopes": scopes}))
+	return r.Link().SendTo("scope.set", id, withStamp(map[string]any{"scopes": scopes}))
 }
 
 // checkScope refuses an overlord send of a scoped kind to a node without that scope (design decision 6).

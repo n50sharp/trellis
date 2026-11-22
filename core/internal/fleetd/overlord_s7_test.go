@@ -535,11 +535,14 @@ func TestS7ScopesRefuseAndWiden(t *testing.T) {
 	mn := s7Minion(t, fn, ov, "a")
 	id := selfID(mn)
 	done := json.RawMessage(`{"ref":"sha256:` + strings.Repeat("0", 64) + `","size":1,"chunks":1,"chunk_size":131072}`)
-	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "obj.done", To: id, Payload: done}); codeOf(err) != errs.EForbidden {
-		t.Fatalf("obj.done without work: %v", err)
+	// obj.chunk / obj.done are deliveries TO the node: they need no work scope (spec 007 decision 6, corrected
+	// 2026-11-22), so a view-only node still receives them.
+	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "obj.done", To: id, Payload: done}); err != nil {
+		t.Fatalf("obj.done delivery to a view-only node: %v", err)
 	}
-	if _, err := ov.rt.Request(ctx, "admin", SendParams{Kind: "obj.chunk", To: id, Payload: done}); codeOf(err) != errs.EForbidden {
-		t.Fatalf("request obj.chunk without work: %v", err)
+	chunk := json.RawMessage(`{"ref":"sha256:` + strings.Repeat("0", 64) + `","index":0,"data":""}`)
+	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "obj.chunk", To: id, Payload: chunk}); err != nil {
+		t.Fatalf("obj.chunk delivery to a view-only node: %v", err)
 	}
 	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "node.ping", To: id, Payload: json.RawMessage(`{"nonce":"x"}`)}); err != nil {
 		t.Fatalf("view kind refused: %v", err)

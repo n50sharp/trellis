@@ -210,7 +210,8 @@ func TestObjectScopeLimitBadHash(t *testing.T) {
 	if _, err := mn.rt.SendObject(ctx, "", up); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "out_of_scope both ways", func() bool { return strings.Count(rejectedReasons(t, ov), ReasonOutOfScope) >= 3 })
+	// A download (obj.chunk/obj.done) needs no work scope, so only the upload direction is refused here.
+	waitFor(t, "out_of_scope for the upload", func() bool { return strings.Count(rejectedReasons(t, ov), ReasonOutOfScope) >= 1 })
 	if ov.rt.cfg.Blobs.Has(up) {
 		t.Fatal("overlord stored an object from a node without scope work")
 	}
