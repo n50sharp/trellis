@@ -9,7 +9,9 @@
 # Env:
 #   TRELLIS_E2E_OUT                    Output log path (default: <repo>/docs/e2e006-linux.txt)
 #   TRELLIS_E2E_AUTHKEY_FILE           Pending auth key file for minions (default: ~/.config/trellis-e2e/authkey)
-#   TRELLIS_E2E_OVERLORD_AUTHKEY_FILE  Overlord-tagged auth key file (default: ~/.config/trellis-e2e/overlord-authkey)
+#   TRELLIS_E2E_OVERLORD_AUTHKEY_FILE  Overlord-tagged auth key file (default: ~/.config/trellis-e2e/authkey-overlord)
+#   TRELLIS_E2E_MEMBER_AUTHKEY_FILE    Ordinary-device (no tag) auth key file, used only by scenario 8's port scan
+#                                      (default: ~/.config/trellis-e2e/authkey-member)
 #   TRELLIS_E2E_LXD                    1 to run LXD minion and LXD overlord power-cut (default: 1 when lxc is present)
 #   TRELLIS_E2E_TEST_BIN               Prebuilt test binary (go test -c -tags 'e2e privileged' ./e2e/e2e006)
 #   TRELLIS_E2E_BIN_DIR                Prebuilt trellisd directory (default: <repo>/bin/linux-<arch>)
@@ -33,7 +35,8 @@ done
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${TRELLIS_E2E_OUT:-${ROOT}/docs/e2e006-linux.txt}"
 AUTHKEY_FILE="${TRELLIS_E2E_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey}"
-OVERLORD_KEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/overlord-authkey}"
+OVERLORD_KEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey-overlord}"
+MEMBER_KEY_FILE="${TRELLIS_E2E_MEMBER_AUTHKEY_FILE:-${HOME}/.config/trellis-e2e/authkey-member}"
 
 ARCH="$(uname -m)"
 case "${ARCH}" in
@@ -61,6 +64,7 @@ if [[ "${DRY}" == "1" ]]; then
   echo "[dry-run] bin_dir=${BIN_DIR}"
   echo "[dry-run] authkey_file=${AUTHKEY_FILE}"
   echo "[dry-run] overlord_authkey_file=${OVERLORD_KEY_FILE}"
+  echo "[dry-run] member_authkey_file=${MEMBER_KEY_FILE}"
   if [[ -n "${TRELLIS_E2E_TEST_BIN:-}" ]]; then
     echo "[dry-run] cmd: ${TRELLIS_E2E_TEST_BIN} -test.v -test.count=1 -test.timeout 30m -test.run ${RUN}"
   else
@@ -74,7 +78,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
-for kv in "TRELLIS_E2E_AUTHKEY_FILE:${AUTHKEY_FILE}" "TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:${OVERLORD_KEY_FILE}"; do
+for kv in "TRELLIS_E2E_AUTHKEY_FILE:${AUTHKEY_FILE}" "TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:${OVERLORD_KEY_FILE}" "TRELLIS_E2E_MEMBER_AUTHKEY_FILE:${MEMBER_KEY_FILE}"; do
   var="${kv%%:*}"
   path="${kv#*:}"
   if [[ ! -s "${path}" ]]; then
@@ -101,6 +105,7 @@ export TRELLIS_E2E_BIN_DIR="${BIN_DIR}"
 export TRELLIS_E2E_REPO_ROOT="${ROOT}"
 export TRELLIS_E2E_AUTHKEY_FILE="${AUTHKEY_FILE}"
 export TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${OVERLORD_KEY_FILE}"
+export TRELLIS_E2E_MEMBER_AUTHKEY_FILE="${MEMBER_KEY_FILE}"
 
 set +e
 if [[ -n "${TRELLIS_E2E_TEST_BIN:-}" ]]; then
