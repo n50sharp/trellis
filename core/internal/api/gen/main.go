@@ -26,6 +26,7 @@ import (
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/fleetobj"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 )
@@ -57,14 +58,19 @@ var implementedMethods = map[string]methodBinding{
 	"approvals.decide":  {params: api.ApprovalsDecideParams{}, result: api.EscalateResult{}},
 	"budget.status":     {params: api.BudgetStatusParams{}, result: budget.Status{}},
 	"budget.set":        {params: budget.SetParams{}, result: budget.Status{}},
-	// Fleet (T067, internal/api/fleet.go).
-	"fleet.status":    {params: nil, result: fleetd.Status{}},
-	"fleet.send":      {params: fleetd.SendParams{}, result: fleetd.SendResult{}},
-	"fleet.request":   {params: fleetd.SendParams{}, result: fleetd.RequestResult{}},
-	"fleet.subscribe": {params: api.FleetSubscribeParams{}, result: api.FleetSubscribeResult{}},
-	"realm.status":    {params: nil, result: fleetd.RealmStatus{}},
-	"realm.promote":   {params: nil, result: fleetd.RealmStatus{}},
-	"fleet.doctor":    {params: nil, result: api.FleetDoctorResult{}},
+	// Fleet (T067, internal/api/fleet.go; T084 node.*, fleet.send_object).
+	"fleet.status":      {params: nil, result: fleetd.Status{}},
+	"fleet.send":        {params: fleetd.SendParams{}, result: fleetd.SendResult{}},
+	"fleet.request":     {params: fleetd.SendParams{}, result: fleetd.RequestResult{}},
+	"fleet.subscribe":   {params: api.FleetSubscribeParams{}, result: api.FleetSubscribeResult{}},
+	"realm.status":      {params: nil, result: fleetd.RealmStatus{}},
+	"realm.promote":     {params: nil, result: fleetd.RealmStatus{}},
+	"fleet.doctor":      {params: nil, result: api.FleetDoctorResult{}},
+	"node.list":         {params: api.NodeListParams{}, result: api.NodeListResult{}},
+	"node.approve":      {params: api.NodeApproveParams{}, result: api.OKResult{}},
+	"node.revoke":       {params: api.NodeRevokeParams{}, result: api.OKResult{}},
+	"node.scope_set":    {params: api.NodeScopeSetParams{}, result: api.OKResult{}},
+	"fleet.send_object": {params: api.FleetSendObjectParams{}, result: fleetobj.Manifest{}},
 }
 
 type coreAPISchema struct {

@@ -19,6 +19,7 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/audit"
 	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
@@ -35,14 +36,14 @@ const (
 
 Commands:
   version       print version and exit
-  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> --policy <dir> [--admin-socket <path>|--admin-pipe <name>])
+  serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> [--policy <dir>] [--admin-socket <path>|--admin-pipe <name>])
   ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
   doctor        check sandbox and network fence availability (prints JSON)
   sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
   helper        privileged escalation helper (started by the core; one JSON request on stdin)
   role          role set <overlord|minion> (admin; appends role_change)
   realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
-  node          node add <tailnet-node-key> <node-pubkey> | list | revoke <id> | pubkey (admin)`
+  node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)`
 
 	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
@@ -430,27 +431,37 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if endpoint == "" {
 		endpoint = pipeName
 	}
-	if strings.TrimSpace(ledgerPath) == "" || endpoint == "" || strings.TrimSpace(policyDir) == "" {
-		fmt.Fprintf(stderr, "trellisd serve: --ledger, --policy, and --socket (or --pipe) are required\n%s\n", usageText)
+	if strings.TrimSpace(ledgerPath) == "" || endpoint == "" {
+		fmt.Fprintf(stderr, "trellisd serve: --ledger and --socket (or --pipe) are required\n%s\n", usageText)
 		return 2
 	}
 
-	bundle, err := policy.LoadBundleFromDir(policyDir)
-	if err != nil {
-		fmt.Fprintf(stderr, "trellisd serve: load policy bundle: %v\n", err)
-		return 1
+	var (
+		eng          *policy.Engine
+		bundleHash   string
+		policySource string
+		policyDetail string
+	)
+	if strings.TrimSpace(policyDir) == "" {
+		eng = policy.NewNoBundleEngine()
+		policySource = "none"
+		policyDetail = "no --policy directory configured; built-in safe set in force"
+	} else if bundle, err := policy.LoadBundleFromDir(policyDir); err != nil {
+		eng = policy.NewNoBundleEngine()
+		policySource = "none"
+		policyDetail = fmt.Sprintf("load policy bundle %q failed: %v", policyDir, err)
+	} else if e, err := policy.NewEngine(bundle); err != nil {
+		eng = policy.NewNoBundleEngine()
+		policySource = "none"
+		policyDetail = fmt.Sprintf("init policy engine %q failed: %v", policyDir, err)
+	} else {
+		eng = e
+		h := sha256.New()
+		h.Write(bundle.Schema)
+		h.Write([]byte{0})
+		h.Write(bundle.Policies)
+		bundleHash = "sha256:" + hex.EncodeToString(h.Sum(nil))
 	}
-	eng, err := policy.NewEngine(bundle)
-	if err != nil {
-		fmt.Fprintf(stderr, "trellisd serve: init policy engine: %v\n", err)
-		return 1
-	}
-
-	h := sha256.New()
-	h.Write(bundle.Schema)
-	h.Write([]byte{0})
-	h.Write(bundle.Policies)
-	bundleHash := "sha256:" + hex.EncodeToString(h.Sum(nil))
 
 	if err := ensureLedgerDir(ledgerPath); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: create ledger dir: %v\n", err)
@@ -517,22 +528,33 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	go func() { _ = stopStore.WatchFrom(ctx, 200*time.Millisecond, initialStop, initialErr, onStopChange) }()
 
 	srv := &api.Server{
-		Ledger:      w,
-		Policy:      eng,
-		Stop:        stopStore,
-		Recorder:    rec,
-		Blobs:       blobs,
-		OnStop:      onStopChange,
-		NodeID:      nodeID,
-		Role:        role,
-		CoreVersion: version.Version,
-		BundleHash:  bundleHash,
-		Principal:   servePrincipal(os.Getuid()),
+		Ledger:       w,
+		Policy:       eng,
+		Stop:         stopStore,
+		Recorder:     rec,
+		Blobs:        blobs,
+		OnStop:       onStopChange,
+		NodeID:       nodeID,
+		Role:         role,
+		CoreVersion:  version.Version,
+		BundleHash:   bundleHash,
+		PolicySource: policySource,
+		Principal:    servePrincipalFn(os.Getuid()),
 		Logf: func(format string, args ...any) {
 			msg := fmt.Sprintf(format, args...)
 			rec.Record("core", msg)
 			fmt.Fprintln(stderr, msg)
 		},
+	}
+	if policySource == "none" {
+		srv.Logf("policy degraded (source=none): %s", policyDetail)
+		if auditRec, err := audit.NewRecorder(w); err == nil {
+			_, _ = auditRec.Degraded(ctx, audit.Meta{Actor: "core"}, audit.Health{
+				What:   "policy",
+				Since:  time.Now().UTC().Format(time.RFC3339Nano),
+				Detail: policyDetail,
+			})
+		}
 	}
 
 	v := serveVault(ctx, srv, stateDir, w)
@@ -554,11 +576,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
 		return 1
 	}
+	var degradedFn func() error
 	if fleetRT != nil {
 		defer fleetRT.Close()
+		degradedFn = fleetRT.DegradedErr
 	}
 	if _, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
-		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}}); err != nil {
+		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}, Degraded: degradedFn}); err != nil {
 		srv.Logf("broker unavailable: %v", err)
 	}
 
@@ -577,6 +601,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	return 0
 }
+
+var servePrincipalFn = servePrincipal
 
 // servePrincipal resolves callers of the single aux endpoint that `trellisd serve` opens
 // (docs/spec/05-design.md section 2.1). Only the daemon's own OS user is the aux; root is

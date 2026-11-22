@@ -57,6 +57,12 @@ func (s *Server) handleBlobGet(_ context.Context, _ string, rawParams json.RawMe
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "blob store is not configured")
 	}
 
+	if params.Offset < 0 || params.Length < 0 {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, "blob.get offset and length must be non-negative")
+	}
+	if params.Length > MaxBlobGetBytes {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, fmt.Sprintf("blob.get length %d exceeds %d-byte JSON-RPC cap", params.Length, MaxBlobGetBytes))
+	}
 	sz, err := s.Blobs.Size(h)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -64,30 +70,52 @@ func (s *Server) handleBlobGet(_ context.Context, _ string, rawParams json.RawMe
 		}
 		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 	}
-	if sz > MaxBlobGetBytes {
+	if params.Offset > sz {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, fmt.Sprintf("blob %s offset %d exceeds size %d", h, params.Offset, sz))
+	}
+	toRead := sz - params.Offset
+	if params.Length > 0 && params.Length < toRead {
+		toRead = params.Length
+	}
+	if toRead > MaxBlobGetBytes {
 		return nil, rpcCodeInvalidParams, errs.New(
 			CodeInvalid,
-			fmt.Sprintf("blob %s is %d bytes (exceeds %d-byte JSON-RPC cap); use the streaming transport (not yet available)", h, sz, MaxBlobGetBytes),
+			fmt.Sprintf("blob %s is %d bytes (exceeds %d-byte JSON-RPC cap); pass length <= %d or use the streaming transport", h, toRead, MaxBlobGetBytes, MaxBlobGetBytes),
 		)
 	}
 
-	rc, err := s.Blobs.Get(h)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, rpcCodeServerError, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("blob %s not found", h))
+	var data []byte
+	if params.Offset == 0 && toRead == sz {
+		rc, gerr := s.Blobs.Get(h)
+		if gerr != nil {
+			return blobOpenErr(h, gerr)
 		}
-		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+		defer rc.Close()
+		data, err = io.ReadAll(io.LimitReader(rc, MaxBlobGetBytes+1))
+	} else {
+		path, perr := s.Blobs.Path(h)
+		if perr != nil {
+			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, perr.Error())
+		}
+		f, oerr := os.Open(path)
+		if oerr != nil {
+			return blobOpenErr(h, oerr)
+		}
+		defer f.Close()
+		if params.Offset > 0 {
+			if _, err = f.Seek(params.Offset, io.SeekStart); err != nil {
+				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+			}
+		}
+		data, err = io.ReadAll(io.LimitReader(f, toRead))
 	}
-	defer rc.Close()
-
-	data, err := io.ReadAll(io.LimitReader(rc, MaxBlobGetBytes+1))
 	if err != nil {
 		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	if len(data) > MaxBlobGetBytes {
 		return nil, rpcCodeInvalidParams, errs.New(
 			CodeInvalid,
-			fmt.Sprintf("blob %s exceeds %d-byte JSON-RPC cap; use the streaming transport (not yet available)", h, MaxBlobGetBytes),
+			fmt.Sprintf("blob %s exceeds %d-byte JSON-RPC cap; use the streaming transport", h, MaxBlobGetBytes),
 		)
 	}
 
@@ -96,4 +124,11 @@ func (s *Server) handleBlobGet(_ context.Context, _ string, rawParams json.RawMe
 		Data:     base64.StdEncoding.EncodeToString(data),
 		Encoding: "base64",
 	}, 0, nil
+}
+
+func blobOpenErr(h blob.Hash, err error) (any, int, *errs.Error) {
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, rpcCodeServerError, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("blob %s not found", h))
+	}
+	return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 }

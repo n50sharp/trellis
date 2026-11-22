@@ -922,7 +922,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleBudgetStatus(ctx, principal, params)
 	case "budget.set":
 		return s.handleBudgetSet(ctx, params)
-	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor":
+	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
+		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object":
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
@@ -1377,6 +1378,7 @@ func (s *Server) handlePolicyDecide(callerPrincipal string, rawParams json.RawMe
 		PolicyIDs:     policyIDs,
 		Reasons:       dec.Reasons,
 		BundleVersion: bundleVer,
+		Hardline:      dec.Hardline,
 	}, 0, nil
 }
 
@@ -1397,7 +1399,7 @@ func (s *Server) handlePolicyStatus() (any, int, *errs.Error) {
 	source := s.PolicySource
 	bundleHash := s.BundleHash
 
-	if bundleVer == "" {
+	if bundleVer == "" || (s.Policy != nil && s.Policy.NoBundle()) {
 		bundleVer = "none"
 		if source == "" {
 			source = "none"

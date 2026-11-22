@@ -5,7 +5,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,18 +18,21 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/audit"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/netpolicy"
+	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/release"
@@ -58,12 +65,31 @@ func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launc
 		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
 	}
 	srv.Role = string(role)
+	var auditRec *audit.Recorder
+	if r, err := audit.NewRecorder(w); err == nil {
+		auditRec = r
+	}
+	pol := srv.Policy
+	if pol == nil {
+		pol = policy.NewNoBundleEngine()
+	}
 	rt, err := fleetd.New(fleetd.Config{
 		StateDir: stateDir, LedgerNode: nodeID, Role: role, Host: fc.Hostname, Ledger: w,
 		Tailnet: tailnet.Config{AuthKey: fc.AuthKeyFile, ControlURL: fc.ControlURL},
 		NewNode: newFleetNode, ForceRealm: forceRealm, HeartbeatS: fc.HeartbeatS,
 		CoreVersion: version.Version, OS: runtime.GOOS, Logf: srv.Logf,
-		Heartbeat: fleetd.Heartbeats(heartbeatInfo(releaseRoot, launcher, srv), nil),
+		Heartbeat:      fleetd.Heartbeats(heartbeatInfo(releaseRoot, launcher, srv), nil),
+		Policy:         pol,
+		Recorder:       auditRec,
+		PolicySource:   srv.PolicySource,
+		GetDir:         fc.GetDir,
+		CredTTLS:       fc.CredTTLS,
+		RequireCred:    fc.RequireCred,
+		KeyRotateDays:  fc.KeyRotateDays,
+		LeaseS:         fc.LeaseS,
+		Blobs:          srv.Blobs,
+		Stop:           srv.Stop,
+		MaxObjectBytes: int64(fc.MaxObjectMB) << 20,
 	})
 	if err != nil {
 		return nil, err
@@ -125,8 +151,9 @@ func heartbeatInfo(releaseRoot string, launcher *supervisor.Launcher, srv *api.S
 
 const fleetUsage = `usage: trellisd role set <overlord|minion> [--reason r]
        trellisd realm export-pin <file> | pin <file> [--force] | promote | status
-       trellisd node add <tailnet-node-key> <node-pubkey> [--host h] [--os o] | list | revoke <id> | pubkey
-Common flags: --state-dir, --ledger, --node-id, --admin-socket (Linux) / --admin-pipe (Windows)`
+       trellisd node invite [--os linux|windows] [--ttl 24h] [--get-url URL] [--authkey-file F]
+       trellisd node approve <id> | revoke <id> [--reason r] | scope <id> add|remove <scope> | list | add <tailnet-key> <pub> | pubkey | rotate-key
+Common flags: --state-dir, --ledger, --node-id, --core-config, --admin-socket (Linux) / --admin-pipe (Windows)`
 
 type fleetCmd struct {
 	stateDir, ledgerPath, nodeID string
@@ -134,6 +161,8 @@ type fleetCmd struct {
 	fs                           *flag.FlagSet
 	stdout, stderr               io.Writer
 	name                         string
+	ttl                          time.Duration
+	getURL, authKeyFile, cfgPath string
 }
 
 // runFleetCmd implements `trellisd role|realm|node <sub>`: admin-only, like ctl.
@@ -153,11 +182,15 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 	c.fs.StringVar(&c.stateDir, "state-dir", def, "core state directory")
 	c.fs.StringVar(&c.ledgerPath, "ledger", "", "ledger.db (default <state-dir>/ledger.db)")
 	c.fs.StringVar(&c.nodeID, "node-id", "n-local", "local node identifier")
+	c.fs.StringVar(&c.cfgPath, "core-config", budget.DefaultConfigPath(), "core config file ([fleet] get_dir)")
+	c.fs.DurationVar(&c.ttl, "ttl", 24*time.Hour, "node invite: invite TTL")
+	c.fs.StringVar(&c.getURL, "get-url", "", "node invite: /get/ base URL")
+	c.fs.StringVar(&c.authKeyFile, "authkey-file", "", "node invite: pending tailnet auth key file")
 	c.admin = addAdminFlags(c.fs)
-	reason := c.fs.String("reason", "", "role set: why")
+	reason := c.fs.String("reason", "", "role set / node revoke: why")
 	force := c.fs.Bool("force", false, "realm pin: replace a pin of another realm")
 	host := c.fs.String("host", "", "node add: host name")
-	osName := c.fs.String("os", "", "node add: linux|windows")
+	osName := c.fs.String("os", "", "node add / invite: linux|windows")
 	asJSON := c.fs.Bool("json", false, "print JSON")
 	var pos []string
 	for rest := args[1:]; ; {
@@ -173,7 +206,8 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 		c.ledgerPath = filepath.Join(c.stateDir, "ledger.db")
 	}
 	want := map[string]int{"role set": 1, "realm export-pin": 1, "realm pin": 1, "realm promote": 0, "realm status": 0,
-		"node add": 2, "node list": 0, "node revoke": 1, "node pubkey": 0}
+		"node add": 2, "node list": 0, "node revoke": 1, "node pubkey": 0,
+		"node invite": 0, "node approve": 1, "node scope": 3, "node rotate-key": 0}
 	n, ok := want[c.name]
 	if !ok || len(pos) != n {
 		fmt.Fprintln(stderr, fleetUsage)
@@ -200,7 +234,7 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 			fmt.Fprintln(stdout, pub)
 		}
 	default:
-		err = c.node(ctx, pos, *host, *osName, *asJSON)
+		err = c.node(ctx, pos, *host, *osName, *reason, *asJSON)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd %s: %v\n", c.name, err)
@@ -210,7 +244,9 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 }
 
 // rpc calls the running core's admin endpoint; ok is false when no core answers there.
-func (c *fleetCmd) rpc(method string, out any) (bool, error) {
+func (c *fleetCmd) rpc(method string, out any) (bool, error) { return c.rpcCall(method, nil, out) }
+
+func (c *fleetCmd) rpcCall(method string, params, out any) (bool, error) {
 	ep, _, err := adminEndpoint(*c.admin.socket, *c.admin.pipe)
 	if err != nil || ep == "" {
 		return false, err
@@ -222,7 +258,7 @@ func (c *fleetCmd) rpc(method string, out any) (bool, error) {
 	if _, err := dialProbe(sock, pipe); err != nil {
 		return false, nil
 	}
-	return true, callCoreRPC(sock, pipe, method, nil, out)
+	return true, callCoreRPC(sock, pipe, method, params, out)
 }
 
 func dialProbe(sock, pipe string) (bool, error) {
@@ -314,39 +350,224 @@ func (c *fleetCmd) realmStatus() error {
 	return json.NewEncoder(c.stdout).Encode(st)
 }
 
-func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName string, asJSON bool) error {
+func (c *fleetCmd) withReg(fn func(*registry.Registry) error) error {
 	reg, err := registry.Open(c.stateDir)
 	if err != nil {
 		return err
 	}
 	defer reg.Close()
+	return fn(reg)
+}
+
+func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName, reason string, asJSON bool) error {
 	switch c.name {
-	case "node add":
+	case "node invite":
+		return c.nodeInvite(ctx, osName)
+	case "node rotate-key":
+		up, err := c.rpcCall("fleet.request", fleetd.SendParams{Kind: "key.rotate", Payload: json.RawMessage("{}")}, nil)
+		if err != nil {
+			return err
+		}
+		if !up {
+			return errs.New(errs.EUnavailable, "the minion core must be running (key rotation needs the link up)")
+		}
+		fmt.Fprintln(c.stdout, "rotated node key")
+		return nil
+	case "node approve":
+		if up, err := c.rpcCall("node.approve", api.NodeApproveParams{NodeID: pos[0]}, nil); err != nil || up {
+			if err == nil {
+				fmt.Fprintf(c.stdout, "approved %s\n", pos[0])
+			}
+			return err
+		}
+		return c.withReg(func(reg *registry.Registry) error {
+			n, err := reg.GetByID(ctx, pos[0])
+			if err != nil {
+				return err
+			}
+			if n.State != registry.StateQuarantined && n.State != registry.StatePending {
+				return errs.New(errs.EConflict, "node "+pos[0]+" is "+n.State+", not quarantined")
+			}
+			if err := reg.SetState(ctx, pos[0], registry.StateActive, "approved by admin"); err != nil {
+				return err
+			}
+			fmt.Fprintf(c.stdout, "approved %s\n", pos[0])
+			return nil
+		})
+	case "node revoke":
+		if up, err := c.rpcCall("node.revoke", api.NodeRevokeParams{NodeID: pos[0], Reason: reason}, nil); err != nil || up {
+			if err == nil {
+				fmt.Fprintf(c.stdout, "revoked %s\n", pos[0])
+			}
+			return err
+		}
+		return c.withReg(func(reg *registry.Registry) error {
+			if err := reg.SetState(ctx, pos[0], registry.StateRevoked, reason); err != nil {
+				return err
+			}
+			fmt.Fprintf(c.stdout, "revoked %s\n", pos[0])
+			return nil
+		})
+	case "node scope":
+		op, sc := pos[1], pos[2]
+		if (op != "add" && op != "remove") || (sc != "view" && sc != "pause_kill" && sc != "work") {
+			return errs.New(errs.EBadRequest, "usage: node scope <id> add|remove <view|pause_kill|work>")
+		}
+		var lr api.NodeListResult
+		if up, err := c.rpcCall("node.list", nil, &lr); err != nil {
+			return err
+		} else if !up {
+			return errs.New(errs.EUnavailable, "the overlord core must be running")
+		}
+		idx := slices.IndexFunc(lr.Nodes, func(n registry.Node) bool { return n.NodeID == pos[0] })
+		if idx < 0 {
+			return errs.New(errs.ENotFound, "no such node "+pos[0])
+		}
+		cur := append([]string(nil), lr.Nodes[idx].Scopes...)
+		if op == "add" && !slices.Contains(cur, sc) {
+			cur = append(cur, sc)
+		} else if op == "remove" {
+			cur = slices.DeleteFunc(cur, func(s string) bool { return s == sc })
+		}
+		if _, err := c.rpcCall("node.scope_set", api.NodeScopeSetParams{NodeID: pos[0], Scopes: cur}, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.stdout, "scopes %s: %s\n", pos[0], strings.Join(cur, ","))
+		return nil
+	case "node list":
+		var nodes []registry.Node
+		var lr api.NodeListResult
+		if up, err := c.rpcCall("node.list", nil, &lr); err != nil {
+			return err
+		} else if up {
+			nodes = lr.Nodes
+		} else if err := c.withReg(func(reg *registry.Registry) error { nodes, err = reg.List(ctx); return err }); err != nil {
+			return err
+		}
+		if asJSON {
+			return json.NewEncoder(c.stdout).Encode(nodes)
+		}
+		tw := tabwriter.NewWriter(c.stdout, 2, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NODE\tSTATE\tSCOPES\tDUPLICATE_OF\tHOST\tOS\tTAILNET KEY")
+		for _, n := range nodes {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n.NodeID, n.State, cmp.Or(strings.Join(n.Scopes, ","), "-"),
+				cmp.Or(n.DuplicateOf, "-"), n.Host, n.OS, n.TailnetNodeKey)
+		}
+		return tw.Flush()
+	}
+	return c.withReg(func(reg *registry.Registry) error {
 		n, err := reg.Add(ctx, pos[0], pos[1], host, osName)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(c.stdout).Encode(n)
-	case "node revoke":
-		if err := reg.Revoke(ctx, pos[0]); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.stdout, "revoked %s\n", pos[0])
-		return nil
+	})
+}
+
+func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
+	targetOS := cmp.Or(strings.TrimSpace(osName), "linux")
+	if targetOS != "linux" && targetOS != "windows" {
+		return errs.New(errs.EBadRequest, "os must be linux or windows")
 	}
-	nodes, err := reg.List(ctx)
+	if c.ttl <= 0 {
+		return errs.New(errs.EBadRequest, "ttl must be positive")
+	}
+	fc, err := budget.LoadFleetConfig(c.cfgPath)
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		return json.NewEncoder(c.stdout).Encode(nodes)
+	if strings.TrimSpace(fc.GetDir) == "" {
+		return errs.New(errs.EBadRequest, "fleet.get_dir is not configured in core config")
 	}
-	tw := tabwriter.NewWriter(c.stdout, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NODE\tSTATE\tHOST\tOS\tTAILNET KEY")
-	for _, n := range nodes {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", n.NodeID, n.State, n.Host, n.OS, n.TailnetNodeKey)
+	akPath := strings.TrimSpace(c.authKeyFile)
+	if akPath == "" {
+		if runtime.GOOS == "windows" {
+			pd := cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`)
+			akPath = filepath.Join(pd, "Trellis", "config", "pending.authkey")
+		} else {
+			akPath = "/etc/trellis/pending.authkey"
+		}
 	}
-	return tw.Flush()
+	if info, err := os.Stat(akPath); err != nil {
+		return err
+	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return errs.New(errs.EForbidden, fmt.Sprintf("authkey file %q has mode %04o (must not be group- or world-readable)", akPath, info.Mode().Perm()))
+	}
+	akBytes, err := os.ReadFile(akPath)
+	if err != nil {
+		return err
+	}
+	authKey := strings.TrimSpace(string(akBytes))
+	if authKey == "" {
+		return errs.New(errs.EBadRequest, "authkey file is empty")
+	}
+	var st fleetd.RealmStatus
+	if up, err := c.rpc("realm.status", &st); err != nil {
+		return err
+	} else if !up || st.NodeKey == "" || st.Host == "" {
+		return errs.New(errs.EUnavailable, "the overlord core must be running (realm.status unavailable)")
+	}
+	if st.RealmID == "" || st.RealmPub == "" {
+		id, err := realm.LoadIdentity(c.stateDir)
+		if err != nil {
+			return err
+		}
+		st.RealmID, st.RealmPub, st.Epoch = id.RealmID(), hex.EncodeToString(id.PublicKey()), id.Epoch()
+	}
+	sumsSHA, err := fileSHA256Hex(filepath.Join(fc.GetDir, "SHA256SUMS"))
+	if err != nil {
+		return err
+	}
+	scriptName := map[string]string{"linux": "install.sh", "windows": "install.ps1"}[targetOS]
+	scriptSHA, err := fileSHA256Hex(filepath.Join(fc.GetDir, scriptName))
+	if err != nil {
+		return err
+	}
+	u := strings.TrimRight(strings.TrimSpace(c.getURL), "/")
+	if u == "" {
+		u = fmt.Sprintf("http://%s:%s/get", st.Host, fleetd.PortFrontDoor)
+	}
+	reg, err := registry.Open(c.stateDir)
+	if err != nil {
+		return err
+	}
+	defer reg.Close()
+	tok, err := reg.MintInvite(ctx, c.ttl)
+	if err != nil {
+		return err
+	}
+	argJSON, err := json.Marshal(struct {
+		V               int    `json:"v"`
+		GetURL          string `json:"get_url"`
+		OverlordHost    string `json:"overlord_host"`
+		OverlordNodeKey string `json:"overlord_node_key"`
+		RealmID         string `json:"realm_id"`
+		RealmPub        string `json:"realm_pub"`
+		Epoch           int64  `json:"epoch"`
+		SumsSHA256      string `json:"sums_sha256"`
+		Invite          string `json:"invite"`
+		AuthKey         string `json:"authkey"`
+		OS              string `json:"os"`
+	}{1, u, st.Host, st.NodeKey, st.RealmID, st.RealmPub, st.Epoch, sumsSHA, tok, authKey, targetOS})
+	if err != nil {
+		return err
+	}
+	joinArg := "t7." + base64.RawURLEncoding.EncodeToString(argJSON)
+	if targetOS == "windows" {
+		fmt.Fprintf(c.stdout, "$f = \"$env:TEMP\\trellis-install.ps1\"; Invoke-WebRequest -UseBasicParsing -Uri '%s/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash -ne '%s') { Remove-Item -LiteralPath $f; throw 'trellis: install.ps1 checksum mismatch' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f '%s'\n", u, scriptSHA, joinArg)
+		return nil
+	}
+	fmt.Fprintf(c.stdout, "curl -fsSL %s/install.sh -o /tmp/trellis-install.sh && echo \"%s  /tmp/trellis-install.sh\" | sha256sum -c - && sudo sh /tmp/trellis-install.sh %s\n", u, scriptSHA, joinArg)
+	return nil
+}
+
+func fileSHA256Hex(p string) (string, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // doctorFleet is the fleet section of `trellisd doctor` (scenario 11).
