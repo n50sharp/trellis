@@ -63,6 +63,7 @@ import { makeLaneSummarize } from "./lane.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
+import { DenialBreaker, DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
 import { buildProvenance, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import {
   resolveCatalogModel,
@@ -146,6 +147,9 @@ interface ActiveTurnState {
   lastEstimatedInputChars: number;
   userMsgEventId?: string;
   currentTurnInput?: TurnInput;
+  /** T078: consecutive policy denials in this turn; when it trips, `denialBreakerDetail` is set and the turn ends. */
+  denials: DenialBreaker;
+  denialBreakerDetail?: string;
   toolReceipts: Map<string, { event_id: string; seq: number; toolName: string; content: unknown; isError: boolean; details?: unknown }>;
 }
 
@@ -339,6 +343,23 @@ export class AgentRuntime {
     });
 
     this.bus.onRequest((method, params) => this.handleBusRequest(method, params));
+  }
+
+  /**
+   * Denial breaker (T078 step 2): counts the result; on the tripping one appends guard_notice {denial_breaker},
+   * adds the fixed stop-and-ask text for the model and marks the result terminating so the turn ends.
+   */
+  private applyDenialBreaker<R extends { content: Array<{ type: string; text?: string } | Record<string, unknown>>; terminate?: boolean }>(
+    session: SessionEntry,
+    toolName: string,
+    r: R,
+  ): R {
+    const turn = session.activeTurn;
+    if (!turn || !turn.denials.record(isDenial(toolName, r as never))) return r;
+    const detail = `${turn.denials.limit} denied tool calls in a row; last ${toolName} ${resultCode(r as never) ?? "denied"}`;
+    turn.denialBreakerDetail = detail;
+    session.toolCtxState.onGuardNotice?.({ kind: "denial_breaker", detail });
+    return { ...r, content: [...r.content, { type: "text", text: DENIAL_BREAKER_TEXT }], terminate: true };
   }
 
   /** The session's untrusted-source table (filled by the fence wrapper at ingest). */
@@ -548,7 +569,11 @@ export class AgentRuntime {
       },
     };
 
-    const tools: AgentTool[] = await this.registry.toAgentTools(toolCtx, toolsets);
+    // T078: every tool result passes the denial breaker (entry is assigned below, before any tool runs).
+    const tools: AgentTool[] = (await this.registry.toAgentTools(toolCtx, toolsets)).map((t) => ({
+      ...t,
+      execute: async (...a: Parameters<typeof t.execute>) => this.applyDenialBreaker(entry, t.name, await t.execute(...a)),
+    }));
     const toolDeclarations = tools.map(toToolDeclaration);
 
     let entry!: SessionEntry;
@@ -663,7 +688,7 @@ export class AgentRuntime {
       finishTurn: async (turnCtx) => {
         const turn = entry.activeTurn;
         if (!turn) return undefined;
-        if (turn.capHit || turn.clarifyText !== undefined) {
+        if (turn.capHit || turn.clarifyText !== undefined || turn.denialBreakerDetail !== undefined) {
           return { action: "end" };
         }
         const caps = this.profile.caps;
@@ -1162,6 +1187,7 @@ export class AgentRuntime {
       lastEstimatedInputChars: 0,
       toolReceipts: new Map(),
       unattended,
+      denials: new DenialBreaker(this.resolved.context.denial_breaker),
     };
 
     session.activeTurn = turn;
@@ -1271,7 +1297,7 @@ export class AgentRuntime {
           if (!session.retrievalGuardEmitted) {
             session.retrievalGuardEmitted = true;
             const detail = `memory.recall unavailable (${err instanceof Error ? err.message : String(err)}); proceeding without automatic retrieval`;
-            const guardPayload = { kind: "denial_breaker", detail };
+            const guardPayload = { kind: "unavailable", detail };
             const guardLedgerId = await this.appendLedger("guard_notice", guardPayload, turn.sessionId, turn.turnId);
             this.emitBusEvent(turn.sessionId, turn.turnId, "guard_notice", guardPayload, guardLedgerId);
           }
@@ -1661,6 +1687,9 @@ export class AgentRuntime {
 
       const capMessage = `Stopped: reached ${turn.capHit.reason} (${turn.capHit.detail}). Send a follow-up message to continue or raise the cap in the agent profile.`;
       await this.emitSyntheticAssistantMessage(session, turn, capMessage);
+    } else if (turn.denialBreakerDetail !== undefined) {
+      stopReason = "end";
+      await this.emitSyntheticAssistantMessage(session, turn, denialBreakerMessage(turn.denials.limit));
     } else if (turn.errorResult) {
       stopReason = "error";
       this.emitBusEvent(turn.sessionId, turn.turnId, "error", turn.errorResult);

@@ -4,7 +4,8 @@
 // (schema/v1/events.json). Any different call resets the streak.
 
 export interface GuardNotice {
-  kind: "loop";
+  /** schema/v1/events.json guard_notice kinds; the loop guard itself only emits "loop". */
+  kind: "loop" | "cap" | "budget" | "denial_breaker" | "unavailable";
   detail: string;
 }
 

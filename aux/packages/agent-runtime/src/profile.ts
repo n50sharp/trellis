@@ -17,6 +17,8 @@ export interface ResolvedProfile {
     tail_floor: number;
     retrieval: { k: number; max_tokens: number };
     tool_result_blob_tokens: number;
+    /** T078: consecutive policy denials that end the turn (E10-S05). */
+    denial_breaker: number;
   };
   lanes: { compaction: LaneConfig; curation: LaneConfig; search: LaneConfig };
   toolsets: string[];
@@ -30,6 +32,7 @@ export const PROFILE_DEFAULTS = {
     tail_floor: 20_000,
     retrieval: { k: 5, max_tokens: 3_000 },
     tool_result_blob_tokens: 8_000,
+    denial_breaker: 3,
   },
 } as const;
 
@@ -88,6 +91,7 @@ export function resolveProfile(p: AgentProfile): ResolvedProfile {
         max_tokens: num(retrieval.max_tokens, D.context.retrieval.max_tokens),
       },
       tool_result_blob_tokens: num(ctx.tool_result_blob_tokens, D.context.tool_result_blob_tokens),
+      denial_breaker: Math.max(1, Math.floor(num(ctx.denial_breaker, D.context.denial_breaker))),
     },
     lanes: {
       compaction: lane(lanes.compaction, p.model, fb),

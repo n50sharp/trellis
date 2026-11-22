@@ -20,6 +20,7 @@ describe("profile defaults (step 1)", () => {
       tail_floor: 20000,
       retrieval: { k: 5, max_tokens: 3000 },
       tool_result_blob_tokens: 8000,
+      denial_breaker: 3,
     });
     assert.deepEqual(r.lanes.compaction, { model: "m1", fallback: ["m2"] });
     assert.deepEqual(r.toolsets, ["files", "memory", "history"]);

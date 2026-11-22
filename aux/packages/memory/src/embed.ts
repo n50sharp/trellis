@@ -29,7 +29,7 @@ export type EmbedLogLevel = "info" | "warn" | "error";
 export type EmbedLogFn = (level: EmbedLogLevel, msg: string, fields?: Record<string, unknown>) => void;
 
 export interface EmbedGuardNotice {
-  kind: "loop" | "cap" | "budget" | "denial_breaker";
+  kind: "loop" | "cap" | "budget" | "denial_breaker" | "unavailable";
   detail: string;
 }
 
@@ -363,7 +363,7 @@ export class EmbeddingManager {
     if (this.#guardEmitted.has(generation)) return;
     this.#guardEmitted.add(generation);
     try {
-      await this.#onGuardNotice({ kind: "denial_breaker", detail });
+      await this.#onGuardNotice({ kind: "unavailable", detail });
     } catch {
       // Never let a guard_notice sink crash the embed manager.
     }
