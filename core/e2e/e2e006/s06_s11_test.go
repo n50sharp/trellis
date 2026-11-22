@@ -38,7 +38,7 @@ func TestS06_SecondOverlord(t *testing.T) {
 		t.Skip("Scenario 6 requires TRELLIS_E2E_OVERLORD_AUTHKEY_FILE (multiple overlord-tagged nodes)")
 	}
 
-	// 1. First overlord A starts active on realm R1 epoch 1.
+	// 1. First overlord A starts active on realm R1 epoch 1, with a minion attached.
 	ovA := newFleetNode(t, env, nodeSpec{
 		name:        "s06a",
 		role:        "overlord",
@@ -49,8 +49,26 @@ func TestS06_SecondOverlord(t *testing.T) {
 	waitUntil(t, 30*time.Second, "overlord A active", func() bool {
 		return ovA.realmStatus(t).State == string(realm.StateActive)
 	})
+	pin1Path := filepath.Join(ovA.root, "pin.json")
+	ovA.exportPin(t, pin1Path)
+	mn1 := newFleetNode(t, env, nodeSpec{
+		name: "s06mn1", role: "minion", hostname: testHostname("s06mn1"), authKeyFile: env.minionAuthFile,
+	})
+	mn1.pinRealm(t, pin1Path, false)
+	mn1.start(t)
+	nk1, pub1 := waitMinionNodeKey(t, mn1, 60*time.Second)
+	mn1IDA := ovA.nodeAdd(t, nk1, pub1, mn1.spec.hostname, runtime.GOOS)
+	waitMinionLinkUpWithOverlord(t, mn1, ovA, 45*time.Second)
+	ch1, cancel1 := mn1.subscribe(t, "node.ping")
+	defer cancel1()
+	ovA.send(t, "node.ping", mn1IDA, map[string]string{"nonce": "before-standby"})
+	select {
+	case <-ch1:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for node.ping before standby")
+	}
 
-	// 2. Clone realm R1 identity to second overlord B -> starts as standby and refuses commands.
+	// 2. Clone realm R1 identity to second overlord B -> starts as standby and refuses commands; minion keeps working.
 	ovB := newFleetNode(t, env, nodeSpec{
 		name:        "s06b",
 		role:        "overlord",
@@ -76,6 +94,13 @@ func TestS06_SecondOverlord(t *testing.T) {
 	}); err == nil {
 		t.Fatal("standby overlord B allowed fleet.send")
 	}
+	mn1IDB := ovB.nodeAdd(t, nk1, pub1, mn1.spec.hostname, runtime.GOOS)
+	ovA.send(t, "node.ping", mn1IDA, map[string]string{"nonce": "with-standby"})
+	select {
+	case <-ch1:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for node.ping while standby overlord B is up")
+	}
 
 	// 3. Foreign-realm overlord C refuses to start without --force-realm, succeeds with --force-realm.
 	ovC := newFleetNode(t, env, nodeSpec{
@@ -93,9 +118,9 @@ func TestS06_SecondOverlord(t *testing.T) {
 	if got := len(ofKind(ovC.ledgerAll(t), events.KindRealmConflict)); got == 0 {
 		t.Fatal("expected realm_conflict {forced} on overlord C")
 	}
-	ovC.stop()
+	ovC.stopAndLogout(t)
 
-	// 4. Promote standby B -> A demotes within 60 s (probe every 30 s).
+	// 4. Promote standby B -> A demotes within 60 s (probe every 30 s) and minion moves to active B.
 	promoted := ovB.promote(t)
 	if promoted.Epoch != 2 || promoted.State != string(realm.StateActive) {
 		t.Fatalf("unexpected promote result: %+v", promoted)
@@ -104,10 +129,34 @@ func TestS06_SecondOverlord(t *testing.T) {
 		st := ovA.realmStatus(t)
 		return st.State == string(realm.StateDemoted) || st.State == string(realm.StateStandby)
 	})
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		st := mn1.fleetStatus(t)
+		if st.Link == "up" && st.Overlord == promoted.NodeKey {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for s06mn1 to switch to promoted overlord B (%s)\n%s",
+				promoted.NodeKey, formatLinkUpDiagnostics(mn1, ovB, ovA))
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	ovB.send(t, "node.ping", mn1IDB, map[string]string{"nonce": "after-promote"})
+	select {
+	case <-ch1:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for node.ping from promoted overlord B")
+	}
+	for _, ev := range ofKind(mn1.ledgerAll(t), events.KindPeerRejected) {
+		if payloadOf(ev)["reason"] == "impostor" {
+			t.Fatalf("unexpected peer_rejected {impostor} on s06mn1: %s", string(ev.Payload))
+		}
+	}
 
 	// 5. Two signers at the same epoch on a minion -> minion goes read-only + realm_conflict{two_signers}.
-	ovB.stop()
-	ovA.stop()
+	mn1.stopAndLogout(t)
+	ovB.stopAndLogout(t)
+	ovA.stopAndLogout(t)
 	twoSignerA := newFleetNode(t, env, nodeSpec{
 		name: "s06tsa", role: "overlord", hostname: testHostname("s06tsa"), authKeyFile: env.overlordKeyFile,
 	})
@@ -126,7 +175,7 @@ func TestS06_SecondOverlord(t *testing.T) {
 	mn.start(t)
 	nk, pub := waitMinionNodeKey(t, mn, 60*time.Second)
 	mnID := twoSignerA.nodeAdd(t, nk, pub, mn.spec.hostname, runtime.GOOS)
-	waitMinionLinkUp(t, mn, 45*time.Second)
+	waitMinionLinkUpWithOverlord(t, mn, twoSignerA, 45*time.Second)
 
 	ch, cancel := mn.subscribe(t, "node.ping")
 	defer cancel()
@@ -154,9 +203,9 @@ func TestS06_SecondOverlord(t *testing.T) {
 	twoSignerA.stop()
 	twoSignerB.start(t)
 	tsBStatus := twoSignerB.realmStatus(t)
-	twoSignerB.nodeAdd(t, nk, pub, mn.spec.hostname, runtime.GOOS)
-	waitMinionLinkUp(t, mn, 60*time.Second)
-	twoSignerB.send(t, "node.ping", mnID, map[string]string{"nonce": "signer2"})
+	mnIDB := twoSignerB.nodeAdd(t, nk, pub, mn.spec.hostname, runtime.GOOS)
+	waitMinionLinkUpWithOverlord(t, mn, twoSignerB, 60*time.Second)
+	twoSignerB.send(t, "node.ping", mnIDB, map[string]string{"nonce": "signer2"})
 
 	waitUntil(t, 20*time.Second, "minion read-only on two_signers", func() bool {
 		st := mn.fleetStatus(t)

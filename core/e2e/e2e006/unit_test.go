@@ -4,6 +4,7 @@ package e2e006_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -17,7 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/events"
+	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/tailnet"
@@ -313,4 +317,23 @@ func TestUnit_S05_RefusesBadFrames(t *testing.T) {
 	}
 
 	verifyBadFramesViaJetStream(t, ps, ovNet, mnNet, ep1Env)
+}
+
+func TestUnit_SummarizeNodeDiagIncludesStatusLedgerTailAndRejects(t *testing.T) {
+	st := &fleetd.Status{
+		Role:     "minion",
+		State:    fleetd.StateConnecting,
+		Link:     "down",
+		Rejected: map[string]uint64{"impostor": 2},
+	}
+	evs := []api.EventRecord{
+		{Seq: 1, Kind: events.KindPeerRejected, Payload: json.RawMessage(`{"reason":"impostor","sender":"nodekey:x"}`)},
+		{Seq: 2, Kind: events.KindRealmConflict, Payload: json.RawMessage(`{"what":"standby"}`)},
+	}
+	out := summarizeNodeDiag("s06mn", st, nil, evs, nil)
+	for _, want := range []string{"diagnostics[s06mn]", "fleet.status:", `"link":"down"`, "reject_counters:", "reject_events (2):", "impostor", "realm_conflict", "ledger_tail (last 2 of 2):"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("diagnostics missing %q:\n%s", want, out)
+		}
+	}
 }
