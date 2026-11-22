@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# T079: release build, spec 007 design decision 16 (one build per OS, signed), stories E24-S02 / E24-S06,
+# signature format docs/spec/05-design.md section 7.1.
+#
+#   scripts/release.sh <version> [--out dir] [--targets linux/amd64,linux/arm64,windows/amd64]
+#                      [--unsigned] [--allow-dirty] [--expires RFC3339]
+#
+# Builds trellisd and trellis-boot once per target with the shared go tags, CGO_ENABLED=0, -trimpath and the
+# version and commit baked in through -ldflags (as scripts/ci.sh does), so nothing calls git or the network at
+# startup. Output layout (<out>, default dist/<version>):
+#   VERSION                       the version string
+#   <os>-<arch>/trellisd[.exe]    + .sig.json (kind core), name trellisd-<os>-<arch>
+#   <os>-<arch>/trellis-boot[.exe]+ .sig.json (kind core), name trellis-boot-<os>-<arch>
+#   policy/...                    the policy bundle (policy/)
+#   get/...                       packaging/get, when present
+#   SHA256SUMS                    sha256sum format over every other file (signature files included)
+#   SHA256SUMS.sig.json           kind metadata
+# The signing key is the file named by TRELLIS_RELEASE_KEY_FILE (read by path, never printed); its key id is
+# TRELLIS_RELEASE_KEY_ID (default owner-release-dev-2026). Without a key the run fails unless --unsigned.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SIGNER="${ROOT}/aux/scripts/sign-artifact.mts"
+
+usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339]" >&2; exit 2; }
+die() { echo "release: $*" >&2; exit 1; }
+
+VERSION=""
+OUT=""
+TARGETS="linux/amd64,linux/arm64,windows/amd64"
+UNSIGNED=0
+ALLOW_DIRTY=0
+EXPIRES=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) [[ $# -ge 2 ]] || usage; OUT="$2"; shift 2 ;;
+    --targets) [[ $# -ge 2 ]] || usage; TARGETS="$2"; shift 2 ;;
+    --expires) [[ $# -ge 2 ]] || usage; EXPIRES="$2"; shift 2 ;;
+    --unsigned) UNSIGNED=1; shift ;;
+    --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    -h|--help) usage ;;
+    -*) echo "release: unknown flag $1" >&2; usage ;;
+    *) [[ -z "${VERSION}" ]] || usage; VERSION="$1"; shift ;;
+  esac
+done
+[[ -n "${VERSION}" ]] || usage
+# A Debian-compatible version (build-deb.sh reuses it): digits first, an optional leading v.
+[[ "${VERSION}" =~ ^v?[0-9]+(\.[0-9]+)*([.+~-][A-Za-z0-9.+~-]+)?$ ]] || die "version '${VERSION}' is not of the form 1.2.3[-suffix]"
+OUT="${OUT:-${ROOT}/dist/${VERSION}}"
+
+cd "${ROOT}"
+if [[ "${ALLOW_DIRTY}" == "0" && -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+  die "working tree is dirty (commit first, or pass --allow-dirty)"
+fi
+
+KEY_FILE="${TRELLIS_RELEASE_KEY_FILE:-}"
+KEY_ID="${TRELLIS_RELEASE_KEY_ID:-owner-release-dev-2026}"
+if [[ "${UNSIGNED}" == "0" ]]; then
+  [[ -n "${KEY_FILE}" ]] || die "TRELLIS_RELEASE_KEY_FILE is not set (pass --unsigned for an unsigned build)"
+  [[ -r "${KEY_FILE}" ]] || die "TRELLIS_RELEASE_KEY_FILE does not name a readable file"
+  command -v node >/dev/null || die "node is required to sign (aux/scripts/sign-artifact.mts)"
+fi
+
+mkdir -p "${OUT}"
+OUT="$(cd "${OUT}" && pwd)"
+[[ -z "$(ls -A "${OUT}")" ]] || die "output directory ${OUT} is not empty"
+
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
+COMMIT="$(git rev-parse --short HEAD)"
+LDFLAGS="-X trellis.dev/core/internal/version.Version=${VERSION} -X trellis.dev/core/internal/version.Commit=${COMMIT}"
+printf '%s\n' "${VERSION}" > "${OUT}/VERSION"
+
+IFS=',' read -r -a targets <<< "${TARGETS}"
+binaries=()
+for target in "${targets[@]}"; do
+  [[ "${target}" =~ ^[a-z0-9]+/[a-z0-9]+$ ]] || die "bad target '${target}' (want os/arch)"
+  os="${target%/*}"
+  arch="${target#*/}"
+  ext=""
+  [[ "${os}" == "windows" ]] && ext=".exe"
+  out_dir="${OUT}/${os}-${arch}"
+  mkdir -p "${out_dir}"
+  echo "release: building ${os}/${arch} ${VERSION} (${COMMIT})"
+  (
+    cd "${ROOT}/core"
+    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -tags "${GO_TAGS}" -trimpath -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+  )
+  for b in trellisd trellis-boot; do
+    [[ -f "${out_dir}/${b}${ext}" ]] || die "missing ${out_dir}/${b}${ext} after build"
+    binaries+=("${os}-${arch}/${b}${ext}|${b}-${os}-${arch}")
+  done
+  # T073: a release trellisd must carry ts_omit_peerapiserver.
+  bash "${ROOT}/scripts/check-go-tags.sh" "${out_dir}/trellisd${ext}"
+done
+
+cp -R "${ROOT}/policy" "${OUT}/policy"
+if [[ -d "${ROOT}/packaging/get" ]]; then
+  cp -R "${ROOT}/packaging/get" "${OUT}/get"
+else
+  echo "release: packaging/get not present; release has no installer scripts"
+fi
+
+sign() { # <relative file> <kind> <name>
+  local args=(sign "${OUT}/$1" --kind "$2" --name "$3" --version "${VERSION}" --key-id "${KEY_ID}" --key-file "${KEY_FILE}")
+  [[ -n "${EXPIRES}" ]] && args+=(--expires "${EXPIRES}")
+  node "${SIGNER}" "${args[@]}" >/dev/null || die "signing $1 failed"
+}
+
+if [[ "${UNSIGNED}" == "0" ]]; then
+  for entry in "${binaries[@]}"; do
+    sign "${entry%%|*}" core "${entry#*|}"
+  done
+fi
+
+(
+  cd "${OUT}"
+  find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.sig.json -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS
+)
+
+if [[ "${UNSIGNED}" == "0" ]]; then
+  sign SHA256SUMS metadata "SHA256SUMS"
+  echo "release: ${VERSION} signed with key id ${KEY_ID} -> ${OUT}"
+else
+  echo "release: ${VERSION} is UNSIGNED (no .sig.json files written) -> ${OUT}"
+fi
