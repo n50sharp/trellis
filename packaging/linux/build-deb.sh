@@ -78,5 +78,12 @@ install -m 0755 "${HERE}/prerm" "${STAGE}/DEBIAN/prerm"
 install -m 0755 "${HERE}/postrm" "${STAGE}/DEBIAN/postrm"
 
 DEB="${OUT}/trellis_${DEB_VERSION}_${ARCH}.deb"
+# Reproducible package: every staged file gets the same timestamp (SOURCE_DATE_EPOCH, else the last commit time),
+# so two builds of one commit are byte-identical and their SHA-256 in SHA256SUMS does not depend on the clock.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  SOURCE_DATE_EPOCH="$(git -C "${HERE}" log -1 --format=%ct 2>/dev/null || echo 0)"
+fi
+export SOURCE_DATE_EPOCH
+find "${STAGE}" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 dpkg-deb --root-owner-group -Zxz --build "${STAGE}" "${DEB}" >/dev/null
 echo "${DEB}"
