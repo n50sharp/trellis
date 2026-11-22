@@ -44,10 +44,11 @@ type overlordSide struct {
 
 	ready    atomic.Bool // NATS, link and handlers are up: the front door may ensure streams
 	ensureMu sync.Mutex
+	syncMu   sync.Mutex
 	mu       sync.Mutex
-	streams  map[string]bool // node id -> CMD/EVT streams ensured and EVT consumed
-	senders  map[string]ed25519.PublicKey
-	peers    map[string]RealmStatus // last probe result by node key
+	streams  map[string]bool                // node id -> CMD/EVT streams ensured and EVT consumed
+	senders  map[string][]ed25519.PublicKey // node id -> keys valid now (current first, then in grace)
+	peers    map[string]RealmStatus         // last probe result by node key
 }
 
 func evtStream(id string) string { return "EVT_" + id }
@@ -58,6 +59,9 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		return err
 	}
 	r.ident, r.ov = id, realm.NewOverlord(id, r.cfg.Ledger)
+	if err := r.loadRealmKey(); err != nil {
+		return err
+	}
 	if r.reg, err = registry.Open(r.cfg.StateDir); err != nil {
 		return err
 	}
@@ -94,6 +98,7 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		OnReject: func(addr, reason string) {
 			r.rejected(&fleet.Rejection{Reason: fleet.ReasonImpostor, Sender: addr, PeerAddr: addr, Detail: "nats " + reason})
 		},
+		RequireCred: r.cfg.RequireCred, RealmPub: id.PublicKey(),
 	})
 	if err != nil {
 		return err
@@ -123,9 +128,11 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		return err
 	}
 	r.linkp.Store(link)
-	if err := r.attach(r.Link(), nil); err != nil {
+	if err := r.attach(r.Link(), r.overlordGate); err != nil {
 		return err
 	}
+	r.OnKind("cred.renew", r.onCredRenew)
+	r.OnKind("key.rotate", r.onKeyRotate)
 	if r.cfg.Heartbeat != nil { // before any consumer starts
 		r.cfg.Heartbeat(ctx, r, realm.RoleOverlord)
 	}
@@ -137,8 +144,9 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		t := time.NewTicker(r.cfg.ProbeEvery)
+		t, sw := time.NewTicker(r.cfg.ProbeEvery), time.NewTicker(sweepEvery)
 		defer t.Stop()
+		defer sw.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -146,6 +154,8 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 			case <-t.C:
 				r.probe(ctx)
 				r.syncNodes(ctx)
+			case <-sw.C:
+				r.sweep(ctx)
 			}
 		}
 	}()
@@ -160,30 +170,35 @@ func (f sealFunc) Seal(e envelope.Envelope) (envelope.Envelope, error) { return 
 // the realm key itself.
 func (r *Runtime) overlordPins() envelope.Pins {
 	r.ovd.mu.Lock()
-	senders := make(map[string]ed25519.PublicKey, len(r.ovd.senders)+1)
-	for k, v := range r.ovd.senders {
-		senders[k] = v
-	}
+	sets := r.ovd.senders // replaced whole by syncNodes, never mutated
 	r.ovd.mu.Unlock()
-	senders[r.ident.SenderID()] = r.ident.PublicKey()
-	return defaultPins(envelope.Pins{Realm: r.ident.RealmID(), Senders: senders})
+	return defaultPins(envelope.Pins{Realm: r.ident.RealmID(), SenderKeySets: sets,
+		Senders: map[string]ed25519.PublicKey{r.ident.SenderID(): r.ident.PublicKey()}})
 }
 
 // syncNodes refreshes the sender keys from the registry and ensures CMD_<id> and EVT_<id> (with
 // a consumer feeding the link) for every active node.
 func (r *Runtime) syncNodes(ctx context.Context) {
+	r.ovd.syncMu.Lock()
+	defer r.ovd.syncMu.Unlock()
 	nodes, err := r.reg.List(ctx)
 	if err != nil {
 		r.cfg.Logf("fleetd: registry list: %v", err)
 		return
 	}
-	senders := map[string]ed25519.PublicKey{}
+	senders := map[string][]ed25519.PublicKey{}
 	for _, n := range nodes {
 		if n.State != registry.StateActive {
 			continue
 		}
-		if pub, err := hex.DecodeString(n.NodePub); err == nil && len(pub) == ed25519.PublicKeySize {
-			senders[n.NodeID] = pub
+		keys, err := r.reg.ActiveKeys(ctx, n.NodeID)
+		if err != nil || len(keys) == 0 {
+			keys = []string{n.NodePub}
+		}
+		for _, k := range keys {
+			if pub, err := hex.DecodeString(k); err == nil && len(pub) == ed25519.PublicKeySize {
+				senders[n.NodeID] = append(senders[n.NodeID], pub)
+			}
 		}
 		if err := r.ensureNode(ctx, n.NodeID); err != nil {
 			r.cfg.Logf("fleetd: streams for %s: %v", n.NodeID, err)
@@ -245,22 +260,27 @@ func (r *Runtime) frontDoor() http.Handler {
 			return
 		}
 		n, err := r.reg.Get(q.Context(), p.NodeKey)
-		if err != nil || n.State != registry.StateActive {
+		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": errs.ENotFound})
+			return
+		}
+		if n.State != registry.StateActive { // quarantined, pending or revoked: tell the state and reason
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.EForbidden, "node_id": n.NodeID,
+				"state": n.State, "reason": n.StateReason})
 			return
 		}
 		if !r.ovd.ready.Load() {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.EUnavailable})
 			return
 		}
-		{
-			if err := r.ensureNode(q.Context(), n.NodeID); err != nil {
-				r.cfg.Logf("fleetd: streams for %s: %v", n.NodeID, err)
-			}
-			r.syncNodes(q.Context())
+		if err := r.ensureNode(q.Context(), n.NodeID); err != nil {
+			r.cfg.Logf("fleetd: streams for %s: %v", n.NodeID, err)
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"node_id": n.NodeID})
+		r.syncNodes(q.Context())
+		writeJSON(w, http.StatusOK, map[string]any{"node_id": n.NodeID, "state": n.State, "scopes": n.Scopes})
 	})
+	mux.HandleFunc("POST /v1/join", r.handleJoin)
+	mux.HandleFunc("GET /get/{file}", r.handleGet)
 	return mux
 }
 

@@ -3,10 +3,17 @@ package natsx
 // Tailnet-identity authentication (spec 006 design decision 3; architecture K14 and 8.2).
 
 import (
+	"crypto/ed25519"
 	"crypto/subtle"
+	"errors"
 	"regexp"
+	"strings"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"trellis.dev/core/internal/cred"
+	"trellis.dev/core/internal/errs"
 )
 
 // Tags admitted to the fleet channel.
@@ -26,7 +33,14 @@ const (
 	RejectBadNodeID   = "bad_node_id"   // registry returned an id unusable in subjects
 	RejectNotAClient  = "not_a_client"  // route, gateway or leaf connection
 	RejectNoRemoteAdr = "no_remote_addr"
+	// Credential admission (spec 007 design decision 7), only with Config.RequireCred.
+	RejectCredMissing = "cred_missing" // no tc1. connect token
+	RejectCredInvalid = "cred_invalid" // bad signature, malformed, or another node's credential
+	RejectCredExpired = "cred_expired"
 )
+
+// CredPrefix starts a channel credential connect token (cred.Token).
+const CredPrefix = "tc1."
 
 // WhoIsFunc resolves an original remote address (host:port) to a tailnet node key and tags.
 type WhoIsFunc func(remoteAddr string) (nodeKey string, tags []string, err error)
@@ -45,6 +59,8 @@ type authenticator struct {
 	lookup   LookupFunc
 	splice   *spliceTable
 	onReject func(remoteAddr, reason string)
+	reqCred  bool
+	realmPub ed25519.PublicKey
 }
 
 var _ server.Authentication = (*authenticator)(nil)
@@ -67,8 +83,12 @@ func (a *authenticator) Check(c server.ClientAuthentication) bool {
 	if c.Kind() != server.CLIENT {
 		return a.reject(seen, RejectNotAClient)
 	}
-	if o := c.GetOpts(); o != nil && o.Token != "" {
-		if subtle.ConstantTimeCompare([]byte(o.Token), []byte(a.token)) == 1 {
+	tok := ""
+	if o := c.GetOpts(); o != nil {
+		tok = o.Token
+	}
+	if tok != "" && !strings.HasPrefix(tok, CredPrefix) {
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(a.token)) == 1 {
 			c.RegisterUser(&server.User{Username: "overlord"})
 			return true
 		}
@@ -101,6 +121,20 @@ func (a *authenticator) Check(c server.ClientAuthentication) bool {
 	}
 	if !ValidNodeID(id) {
 		return a.reject(orig, RejectBadNodeID)
+	}
+	if a.reqCred { // the credential must be this node's: id from the WhoIs row, not from the token
+		if tok == "" {
+			return a.reject(orig, RejectCredMissing)
+		}
+		cr, err := cred.Verify(tok, a.realmPub, time.Now())
+		var e *errs.Error
+		if errors.As(err, &e) && e.Code == errs.EExpired {
+			return a.reject(orig, RejectCredExpired)
+		}
+		if err != nil || cr.NodeID != id || cr.TailnetKey != key {
+			return a.reject(orig, RejectCredInvalid)
+		}
+		a.splice.setExp(seen, cr.Expires)
 	}
 	c.RegisterUser(&server.User{Username: id, Permissions: NodePermissions(id)})
 	return true
