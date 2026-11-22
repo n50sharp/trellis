@@ -1,0 +1,24 @@
+{
+  "name": "join_used_invite_forbid",
+  "description": "A pending-tagged node presenting an already-used invite is denied.",
+  "request": {
+    "principal": "node:ngom-ryzen5800x",
+    "action": "node.join",
+    "resource": {
+      "attrs": {
+        "tag": "tag:trellis-pending",
+        "invite": "used",
+        "duplicate_host": "false"
+      }
+    },
+    "context": {
+      "risk": 2
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-node-join-used-invite"
+    ]
+  }
+}
