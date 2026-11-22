@@ -14,6 +14,7 @@
 package natsx
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"log/slog"
 	"net"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -47,6 +49,10 @@ type Config struct {
 	Log *slog.Logger
 	// ServerName defaults to "trellis-overlord".
 	ServerName string
+	// RequireCred makes a tailnet client present a channel credential signed by RealmPub (spec 007
+	// decision 7); the in-process overlord token path is unchanged.
+	RequireCred bool
+	RealmPub    ed25519.PublicKey
 }
 
 // Server is a running in-process NATS JetStream server.
@@ -73,17 +79,22 @@ func Start(cfg Config) (*Server, error) {
 	if cfg.StateDir == "" || cfg.Listener == nil || cfg.WhoIs == nil || cfg.Lookup == nil {
 		return nil, errors.New("natsx: StateDir, Listener, WhoIs and Lookup are required")
 	}
+	if cfg.RequireCred && len(cfg.RealmPub) != ed25519.PublicKeySize {
+		return nil, errors.New("natsx: RequireCred needs RealmPub")
+	}
 	tok := make([]byte, 32)
 	if _, err := rand.Read(tok); err != nil {
 		return nil, fmt.Errorf("natsx: token: %w", err)
 	}
-	st := &spliceTable{m: map[string]string{}}
+	st := &spliceTable{m: map[string]string{}, exp: map[string]time.Time{}}
 	auth := &authenticator{
 		token:    hex.EncodeToString(tok),
 		whois:    cfg.WhoIs,
 		lookup:   cfg.Lookup,
 		splice:   st,
 		onReject: cfg.OnReject,
+		reqCred:  cfg.RequireCred,
+		realmPub: cfg.RealmPub,
 	}
 	name := cfg.ServerName
 	if name == "" {
@@ -250,14 +261,51 @@ func (s *Server) spliceConn(outer net.Conn) {
 	<-done
 }
 
-// spliceTable maps the loopback source address of a spliced connection to the original remote.
+// Client is one admitted tailnet client: its node id and, with RequireCred, its credential expiry.
+type Client struct {
+	CID     uint64
+	NodeID  string
+	Expires time.Time
+}
+
+// Disconnect closes every tailnet client for which match is true (revoke, credential sweep) and
+// returns how many it closed. The overlord's own clients are never matched.
+func (s *Server) Disconnect(match func(Client) bool) int {
+	cz, err := s.ns.Connz(&server.ConnzOptions{Username: true, Limit: 1 << 20})
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, ci := range cz.Conns {
+		if ci.AuthorizedUser == "" || ci.AuthorizedUser == "overlord" {
+			continue
+		}
+		c := Client{CID: ci.Cid, NodeID: ci.AuthorizedUser, Expires: s.splice.getExp(net.JoinHostPort(ci.IP, strconv.Itoa(ci.Port)))}
+		if match(c) && s.ns.DisconnectClientByID(ci.Cid) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// spliceTable maps the loopback source address of a spliced connection to the original remote
+// and to the expiry of the credential it was admitted with.
 type spliceTable struct {
-	mu sync.Mutex
-	m  map[string]string
+	mu  sync.Mutex
+	m   map[string]string
+	exp map[string]time.Time
 }
 
 func (t *spliceTable) put(k, v string) { t.mu.Lock(); t.m[k] = v; t.mu.Unlock() }
-func (t *spliceTable) del(k string)    { t.mu.Lock(); delete(t.m, k); t.mu.Unlock() }
+func (t *spliceTable) del(k string)    { t.mu.Lock(); delete(t.m, k); delete(t.exp, k); t.mu.Unlock() }
+func (t *spliceTable) setExp(k string, e time.Time) {
+	t.mu.Lock()
+	if _, ok := t.m[k]; ok {
+		t.exp[k] = e
+	}
+	t.mu.Unlock()
+}
+func (t *spliceTable) getExp(k string) time.Time { t.mu.Lock(); defer t.mu.Unlock(); return t.exp[k] }
 func (t *spliceTable) get(k string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
