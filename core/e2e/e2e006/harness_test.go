@@ -35,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -85,6 +86,7 @@ type e6Env struct {
 	role            string // "overlord" or "minion"
 	minionAuthFile  string
 	overlordKeyFile string
+	memberKeyFile   string
 	overlordHost    string
 	pinFile         string
 	coord           *coordClient
@@ -140,6 +142,7 @@ func resolveE6Env(t *testing.T) e6Env {
 
 	minionKey := strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUTHKEY_FILE"))
 	overlordKey := strings.TrimSpace(os.Getenv("TRELLIS_E2E_OVERLORD_AUTHKEY_FILE"))
+	memberKey := strings.TrimSpace(os.Getenv("TRELLIS_E2E_MEMBER_AUTHKEY_FILE"))
 	if minionKey == "" {
 		t.Fatalf("TRELLIS_E2E_AUTHKEY_FILE must be set to a readable tailnet auth key file path")
 	}
@@ -151,6 +154,9 @@ func resolveE6Env(t *testing.T) e6Env {
 		requireNonEmptyFile(t, "TRELLIS_E2E_OVERLORD_AUTHKEY_FILE", overlordKey)
 	} else if overlordKey != "" {
 		requireNonEmptyFile(t, "TRELLIS_E2E_OVERLORD_AUTHKEY_FILE", overlordKey)
+	}
+	if memberKey != "" {
+		requireNonEmptyFile(t, "TRELLIS_E2E_MEMBER_AUTHKEY_FILE", memberKey)
 	}
 
 	var cc *coordClient
@@ -173,6 +179,7 @@ func resolveE6Env(t *testing.T) e6Env {
 		role:            role,
 		minionAuthFile:  minionKey,
 		overlordKeyFile: overlordKey,
+		memberKeyFile:   memberKey,
 		overlordHost:    strings.TrimSpace(os.Getenv("TRELLIS_E2E_OVERLORD_HOST")),
 		pinFile:         strings.TrimSpace(os.Getenv("TRELLIS_E2E_PIN_FILE")),
 		coord:           cc,
@@ -763,7 +770,9 @@ func subscribeStream(ep string, kinds []string) (<-chan fleetd.Delivery, func(),
 // Tailnet node helpers & cleanup (logout ephemeral nodes so they vanish)
 
 func logoutTailnetState(t *testing.T, stateDir, hostname string) {
-	t.Helper()
+	if t != nil {
+		t.Helper()
+	}
 	tsDir := filepath.Join(stateDir, "tailnet")
 	if _, err := os.Stat(filepath.Join(tsDir, "tailscaled.state")); err != nil {
 		return
@@ -1031,16 +1040,201 @@ func mustWriteFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-// scanTCPPorts scans TCP ports 1..65535 on targetIP via dialer and returns any open ports.
-func scanTCPPorts(ctx context.Context, dialer func(context.Context, string, string) (net.Conn, error), targetIP string, workers int, perPortTimeout time.Duration) []int {
+type dialFunc = func(context.Context, string, string) (net.Conn, error)
+
+type portScanResult struct {
+	Open              []int  `json:"open"`
+	Refused           int    `json:"refused"`
+	Timeouts          int    `json:"timeouts"`
+	OtherErr          int    `json:"other_err"`
+	Scanned           int    `json:"scanned"`
+	PositiveControlOK bool   `json:"positive_control_ok"`
+	ScannerMode       string `json:"scanner_mode,omitempty"`
+}
+
+func isTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+func isConnRefusedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "actively refused")
+}
+
+// verifyScannerReachability proves dialer can reach the tailnet without ACL drops before
+// scanning ports 1..65535 on mnIP:
+//   - If ovIP is non-empty, ovIP:4222 must accept TCP (positive open control).
+//   - Control ports on mnIP must actively refuse connections (not time out / ACL-drop).
+func verifyScannerReachability(ctx context.Context, dialer dialFunc, ovIP, mnIP string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	if ovIP != "" {
+		dctx, cancel := context.WithTimeout(ctx, timeout)
+		conn, err := dialer(dctx, "tcp", net.JoinHostPort(ovIP, fleetd.PortNATS))
+		cancel()
+		if err != nil {
+			return fmt.Errorf("positive control dial to overlord %s:%s failed: %w", ovIP, fleetd.PortNATS, err)
+		}
+		_ = conn.Close()
+	}
+	for _, port := range []int{22, 443, 4222, 4443} {
+		dctx, cancel := context.WithTimeout(ctx, timeout)
+		conn, err := dialer(dctx, "tcp", net.JoinHostPort(mnIP, strconv.Itoa(port)))
+		cancel()
+		if err == nil {
+			_ = conn.Close()
+			return fmt.Errorf("minion %s unexpectedly accepted TCP connection on port %d", mnIP, port)
+		}
+		if !isConnRefusedErr(err) {
+			return fmt.Errorf("control dial to minion %s:%d did not observe connection refused (got %v; likely ACL-dropped or unreachable)", mnIP, port, err)
+		}
+	}
+	return nil
+}
+
+func resolvePeerIP(ctx context.Context, node *tailnet.TSNetNode, nodeKey string) (string, error) {
+	peers, err := node.Peers(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range peers {
+		if p.NodeKey == nodeKey {
+			if a, ok := p.Addr(); ok {
+				return a.String(), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("peer %s not found on tailnet", nodeKey)
+}
+
+func assertPortScanNonVacuous(t *testing.T, target string, res portScanResult) {
+	t.Helper()
+	if !res.PositiveControlOK {
+		t.Fatalf("port scan of %s lacked positive reachability control (%+v)", target, res)
+	}
+	if res.Scanned != 65535 {
+		t.Fatalf("port scan of %s incomplete: scanned %d/65535 ports (%+v)", target, res.Scanned, res)
+	}
+	if len(res.Open) > 0 {
+		t.Fatalf("minion %s listens on open TCP ports %v, expected none", target, res.Open)
+	}
+	if res.Refused == 0 || res.Refused <= res.Timeouts {
+		t.Fatalf("port scan of %s was vacuous or ACL-blocked (refused=%d timeouts=%d other=%d mode=%s)",
+			target, res.Refused, res.Timeouts, res.OtherErr, res.ScannerMode)
+	}
+}
+
+func scanMinionFromTailnet(ctx context.Context, memberKeyFile, overlordKeyFile, ovNodeKey, mnNodeKey string) (portScanResult, error) {
+	var (
+		memberNode *tailnet.TSNetNode
+		ovIP       string
+		mnIP       string
+	)
+	if memberKeyFile != "" {
+		dir, err := os.MkdirTemp("", "trellis-test-e6-mscan-")
+		if err != nil {
+			return portScanResult{}, err
+		}
+		defer os.RemoveAll(dir)
+		host := testHostname("mscan")
+		node, err := tailnet.NewTSNet(tailnet.Config{StateDir: dir, Hostname: host, AuthKey: memberKeyFile, Ephemeral: true})
+		if err != nil {
+			return portScanResult{}, err
+		}
+		defer func() {
+			_ = node.Close()
+			logoutTailnetState(nil, dir, host)
+		}()
+		if err := node.Start(ctx); err != nil {
+			return portScanResult{}, err
+		}
+		memberNode = node
+		mnIP, err = resolvePeerIP(ctx, memberNode, mnNodeKey)
+		if err != nil {
+			return portScanResult{}, err
+		}
+		if ovNodeKey != "" {
+			ovIP, _ = resolvePeerIP(ctx, memberNode, ovNodeKey)
+		}
+		if err := verifyScannerReachability(ctx, memberNode.Dial, ovIP, mnIP, 3*time.Second); err != nil {
+			return portScanResult{}, err
+		}
+		res := scanTCPPorts(ctx, memberNode.Dial, mnIP, 512, 250*time.Millisecond)
+		res.PositiveControlOK = true
+		res.ScannerMode = "member-tsnet"
+		return res, nil
+	}
+
+	if overlordKeyFile == "" {
+		return portScanResult{}, errors.New("TRELLIS_E2E_OVERLORD_AUTHKEY_FILE or TRELLIS_E2E_MEMBER_AUTHKEY_FILE is required to resolve minion tailnet IP")
+	}
+	dir, err := os.MkdirTemp("", "trellis-test-e6-scan-")
+	if err != nil {
+		return portScanResult{}, err
+	}
+	defer os.RemoveAll(dir)
+	host := testHostname("scan")
+	ovScanner, err := tailnet.NewTSNet(tailnet.Config{StateDir: dir, Hostname: host, AuthKey: overlordKeyFile, Ephemeral: true})
+	if err != nil {
+		return portScanResult{}, err
+	}
+	defer func() {
+		_ = ovScanner.Close()
+		logoutTailnetState(nil, dir, host)
+	}()
+	if err := ovScanner.Start(ctx); err != nil {
+		return portScanResult{}, err
+	}
+	mnIP, err = resolvePeerIP(ctx, ovScanner, mnNodeKey)
+	if err != nil {
+		return portScanResult{}, err
+	}
+	if ovNodeKey != "" {
+		ovIP, _ = resolvePeerIP(ctx, ovScanner, ovNodeKey)
+	}
+
+	// Prefer the host OS dialer when running on a tailnet autogroup:member host, because
+	// tailnet-policy.hujson grants autogroup:member -> * while blocking tag:trellis-overlord -> tag:trellis-minion.
+	hostDial := (&net.Dialer{}).DialContext
+	if hostErr := verifyScannerReachability(ctx, hostDial, ovIP, mnIP, 3*time.Second); hostErr == nil {
+		res := scanTCPPorts(ctx, hostDial, mnIP, 512, 250*time.Millisecond)
+		res.PositiveControlOK = true
+		res.ScannerMode = "host-member"
+		return res, nil
+	} else if ovErr := verifyScannerReachability(ctx, ovScanner.Dial, ovIP, mnIP, 3*time.Second); ovErr == nil {
+		res := scanTCPPorts(ctx, ovScanner.Dial, mnIP, 512, 250*time.Millisecond)
+		res.PositiveControlOK = true
+		res.ScannerMode = "overlord-tsnet"
+		return res, nil
+	} else {
+		return portScanResult{}, fmt.Errorf("cannot reach minion %s without ACL drop (host dial: %v; overlord dial: %v); run on a tailnet autogroup:member host or set TRELLIS_E2E_MEMBER_AUTHKEY_FILE", mnIP, hostErr, ovErr)
+	}
+}
+
+// scanTCPPorts scans TCP ports 1..65535 on targetIP via dialer and classifies outcomes.
+func scanTCPPorts(ctx context.Context, dialer dialFunc, targetIP string, workers int, perPortTimeout time.Duration) portScanResult {
 	if workers <= 0 {
 		workers = 512
 	}
 	ports := make(chan int, 1024)
 	var (
-		mu   sync.Mutex
-		open []int
-		wg   sync.WaitGroup
+		mu  sync.Mutex
+		res portScanResult
+		wg  sync.WaitGroup
 	)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -1053,12 +1247,20 @@ func scanTCPPorts(ctx context.Context, dialer func(context.Context, string, stri
 				dctx, cancel := context.WithTimeout(ctx, perPortTimeout)
 				conn, err := dialer(dctx, "tcp", net.JoinHostPort(targetIP, strconv.Itoa(port)))
 				cancel()
-				if err == nil {
+				mu.Lock()
+				res.Scanned++
+				switch {
+				case err == nil:
 					_ = conn.Close()
-					mu.Lock()
-					open = append(open, port)
-					mu.Unlock()
+					res.Open = append(res.Open, port)
+				case isConnRefusedErr(err):
+					res.Refused++
+				case isTimeoutErr(err):
+					res.Timeouts++
+				default:
+					res.OtherErr++
 				}
+				mu.Unlock()
 			}
 		}()
 	}
@@ -1075,5 +1277,5 @@ dispatch:
 	}
 	close(ports)
 	wg.Wait()
-	return open
+	return res
 }

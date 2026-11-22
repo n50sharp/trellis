@@ -118,15 +118,16 @@ type managedProc struct {
 }
 
 func startManagedProc(t *testing.T, exe string, args []string) *managedProc {
-	t.Helper()
+	if t != nil {
+		t.Helper()
+	}
 	return startManagedCommand(t, exec.Command(exe, args...))
 }
 
-func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
-	t.Helper()
+func startManagedCommandErr(cmd *exec.Cmd) (*managedProc, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		t.Fatalf("CreateJobObject: %v", err)
+		return nil, fmt.Errorf("CreateJobObject: %w", err)
 	}
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -137,7 +138,7 @@ func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
 		uint32(unsafe.Sizeof(info)),
 	); err != nil {
 		_ = windows.CloseHandle(job)
-		t.Fatalf("SetInformationJobObject: %v", err)
+		return nil, fmt.Errorf("SetInformationJobObject: %w", err)
 	}
 
 	stdout := &syncBuf{}
@@ -147,7 +148,7 @@ func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
 	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
 	if err := cmd.Start(); err != nil {
 		_ = windows.CloseHandle(job)
-		t.Fatalf("start %s: %v", cmd.Path, err)
+		return nil, fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
 	if h, openErr := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); openErr == nil {
 		_ = windows.AssignProcessToJobObject(job, h)
@@ -157,7 +158,20 @@ func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
 	go func() {
 		done <- cmd.Wait()
 	}()
-	p := &managedProc{cmd: cmd, job: job, stdout: stdout, stderr: stderr, done: done}
+	return &managedProc{cmd: cmd, job: job, stdout: stdout, stderr: stderr, done: done}, nil
+}
+
+func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
+	if t != nil {
+		t.Helper()
+	}
+	p, err := startManagedCommandErr(cmd)
+	if err != nil {
+		if t != nil {
+			t.Fatal(err)
+		}
+		panic(err)
+	}
 	if t != nil {
 		t.Cleanup(func() { p.stop() })
 	}

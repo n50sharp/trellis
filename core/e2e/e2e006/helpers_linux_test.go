@@ -74,25 +74,39 @@ type managedProc struct {
 }
 
 func startManagedProc(t *testing.T, exe string, args []string) *managedProc {
-	t.Helper()
+	if t != nil {
+		t.Helper()
+	}
 	return startManagedCommand(t, exec.Command(exe, args...))
 }
 
-func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
-	t.Helper()
+func startManagedCommandErr(cmd *exec.Cmd) (*managedProc, error) {
 	stdout := &syncBuf{}
 	stderr := &syncBuf{}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start %s: %v", cmd.Path, err)
+		return nil, fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
 	done := make(chan error, 1)
 	go func() {
 		done <- cmd.Wait()
 	}()
-	p := &managedProc{cmd: cmd, stdout: stdout, stderr: stderr, done: done}
+	return &managedProc{cmd: cmd, stdout: stdout, stderr: stderr, done: done}, nil
+}
+
+func startManagedCommand(t *testing.T, cmd *exec.Cmd) *managedProc {
+	if t != nil {
+		t.Helper()
+	}
+	p, err := startManagedCommandErr(cmd)
+	if err != nil {
+		if t != nil {
+			t.Fatal(err)
+		}
+		panic(err)
+	}
 	if t != nil {
 		t.Cleanup(func() { p.stop() })
 	}

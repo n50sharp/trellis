@@ -487,41 +487,22 @@ func TestS08_MinionNeverListens(t *testing.T) {
 		}
 		mn, _, _ := pairMinionWithExternalOverlord(t, env, 15)
 		st := mn.fleetStatus(t)
-		open := env.coord.scanPorts(t, st.NodeKey)
-		if len(open) > 0 {
-			t.Fatalf("minion listens on tailnet TCP ports %v, expected none", open)
-		}
+		res := env.coord.scanPorts(t, st.NodeKey)
+		assertPortScanNonVacuous(t, st.NodeID, res)
 		return
 	}
 
-	_, mn := pairFleet(t, env, 15)
+	ov, mn := pairFleet(t, env, 15)
+	ovSt := ov.fleetStatus(t)
 	mnSt := mn.fleetStatus(t)
 
-	scanDir := makeTempRoot(t, "trellis-test-e6-scan-")
-	scanner := startRawTSNet(t, scanDir, testHostname("scan"), env.overlordKeyFile)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	peers, err := scanner.Peers(ctx)
+	res, err := scanMinionFromTailnet(ctx, env.memberKeyFile, env.overlordKeyFile, ovSt.NodeKey, mnSt.NodeKey)
 	if err != nil {
-		t.Fatalf("scanner Peers: %v", err)
+		t.Fatalf("scan minion %s (%s): %v", mnSt.NodeID, mnSt.NodeKey, err)
 	}
-	var targetIP string
-	for _, p := range peers {
-		if p.NodeKey == mnSt.NodeKey {
-			if a, ok := p.Addr(); ok {
-				targetIP = a.String()
-				break
-			}
-		}
-	}
-	if targetIP == "" {
-		t.Fatalf("minion peer %s not found on tailnet", mnSt.NodeKey)
-	}
-
-	open := scanTCPPorts(ctx, scanner.Dial, targetIP, 512, 150*time.Millisecond)
-	if len(open) > 0 {
-		t.Fatalf("minion %s (%s) listens on open TCP ports %v, expected none", mnSt.NodeID, targetIP, open)
-	}
+	assertPortScanNonVacuous(t, mnSt.NodeID, res)
 }
 
 func TestS09_OfflineOutbox(t *testing.T) {

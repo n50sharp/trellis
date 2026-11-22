@@ -27,7 +27,6 @@ import (
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/fleetd"
-	"trellis.dev/core/internal/tailnet"
 )
 
 type coordClient struct {
@@ -165,13 +164,11 @@ func (c *coordClient) stopImpostor(t *testing.T) {
 	c.call(t, "/v1/stop-impostor", nil, nil)
 }
 
-func (c *coordClient) scanPorts(t *testing.T, minionNodeKey string) []int {
+func (c *coordClient) scanPorts(t *testing.T, minionNodeKey string) portScanResult {
 	t.Helper()
-	var out struct {
-		Open []int `json:"open"`
-	}
+	var out portScanResult
 	c.call(t, "/v1/scan-ports", map[string]string{"node_key": minionNodeKey}, &out)
-	return out.Open
+	return out
 }
 
 func (c *coordClient) overlordLedger(t *testing.T) []api.EventRecord {
@@ -243,6 +240,7 @@ type coordServer struct {
 	trellisdExe string
 	policyDir   string
 	overlordKey string
+	memberKey   string
 	token       string
 	ov          *coordNode
 	imp         *coordNode
@@ -288,6 +286,7 @@ func runCoordinatorMain() error {
 		trellisdExe: trellisdExe,
 		policyDir:   filepath.Join(repoRoot, "policy"),
 		overlordKey: overlordKey,
+		memberKey:   strings.TrimSpace(os.Getenv("TRELLIS_E2E_MEMBER_AUTHKEY_FILE")),
 		token:       token,
 	}
 	defer cs.cleanupAll()
@@ -343,8 +342,7 @@ func (cs *coordServer) cleanupAll() {
 }
 
 func logoutTSNetRaw(stateDir, hostname string) {
-	t := &testing.T{}
-	logoutTailnetState(t, stateDir, hostname)
+	logoutTailnetState(nil, stateDir, hostname)
 }
 
 func (cs *coordServer) handler() http.Handler {
@@ -450,7 +448,10 @@ func (n *coordNode) start(trellisdExe, policyDir string) error {
 	if n.forceRealm {
 		args = append(args, "--force-realm")
 	}
-	p := startManagedCommand(nil, exec.Command(trellisdExe, args...))
+	p, err := startManagedCommandErr(exec.Command(trellisdExe, args...))
+	if err != nil {
+		return err
+	}
 	n.proc = p
 	deadline := time.Now().Add(90 * time.Second)
 	for {
@@ -776,49 +777,33 @@ func (cs *coordServer) handleScanPorts(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NodeKey string `json:"node_key"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	dir, err := os.MkdirTemp("", "trellis-test-e6-scan-")
-	if err != nil {
-		http.Error(w, err.Error(), 500)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
-	defer os.RemoveAll(dir)
-	host := testHostname("scan")
-	node, err := tailnet.NewTSNet(tailnet.Config{StateDir: dir, Hostname: host, AuthKey: cs.overlordKey, Ephemeral: true})
-	if err != nil {
-		http.Error(w, err.Error(), 500)
+	if strings.TrimSpace(req.NodeKey) == "" {
+		http.Error(w, "node_key is required", 400)
 		return
 	}
-	defer func() {
-		_ = node.Close()
-		logoutTSNetRaw(dir, host)
-	}()
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancel()
-	if err := node.Start(ctx); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	peers, err := node.Peers(ctx)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	var targetIP string
-	for _, p := range peers {
-		if p.NodeKey == req.NodeKey {
-			if a, ok := p.Addr(); ok {
-				targetIP = a.String()
-				break
-			}
+	cs.mu.Lock()
+	var ovNodeKey string
+	if cs.ov != nil && cs.ov.proc != nil {
+		if st, err := cs.ov.realmStatus(); err == nil {
+			ovNodeKey = st.NodeKey
 		}
 	}
-	if targetIP == "" {
-		http.Error(w, "minion peer IP not found on tailnet", 404)
+	memberKey := cs.memberKey
+	overlordKey := cs.overlordKey
+	cs.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	res, err := scanMinionFromTailnet(ctx, memberKey, overlordKey, ovNodeKey, req.NodeKey)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
 		return
 	}
-	open := scanTCPPorts(ctx, node.Dial, targetIP, 512, 150*time.Millisecond)
-	writeHTTPJSON(w, map[string]any{"open": open})
+	writeHTTPJSON(w, res)
 }
 
 func (cs *coordServer) handleLedger(w http.ResponseWriter, _ *http.Request) {
