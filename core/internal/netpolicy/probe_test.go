@@ -3,6 +3,7 @@ package netpolicy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -30,6 +31,10 @@ func TestProbe(t *testing.T) {
 	const peerB = "100.64.0.22"
 
 	refusedErr := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	// tsnet words a refused dial differently from the standard library; doctor must still
+	// treat it as "allowed by policy, nothing listening" rather than a blocked port
+	// (seen on the real tailnet: "connect tcp 100.90.90.51:443: connection was refused").
+	refusedWordingErr := fmt.Errorf("connect tcp %s:443: connection was refused", overlord)
 	timeoutErr := context.DeadlineExceeded
 
 	tests := []struct {
@@ -91,6 +96,20 @@ func TestProbe(t *testing.T) {
 			},
 			wantCodes: []string{CodeOverlordPortExposed},
 			wantFix:   templateMinionGrantLine,
+		},
+		{
+			name: "refused wording from tsnet is allowed by policy, not a blocked port",
+			targets: ProbeTargets{
+				OverlordAddr: overlord,
+			},
+			responses: map[string]error{
+				overlord + ":443":  refusedWordingErr,
+				overlord + ":4443": refusedWordingErr,
+				overlord + ":4222": refusedWordingErr,
+				overlord + ":22":   timeoutErr,
+				overlord + ":8080": timeoutErr,
+			},
+			wantCodes: nil,
 		},
 		{
 			name: "overlord custom other port 8080 exposed (refused proves ACL allowed packet)",

@@ -202,6 +202,9 @@ func isConnRefusedErr(err error) bool {
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return true
 	}
+	// tsnet and some platforms word this differently ("connection refused",
+	// "connection was refused", "No connection could be made because the target
+	// machine actively refused it"), so match the word rather than one phrasing.
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "actively refused")
+	return strings.Contains(msg, "refused")
 }
