@@ -20,6 +20,8 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
+E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
 NAME="trellis-e2e005-$$"
 
 ARCH="$(uname -m)"
@@ -32,7 +34,7 @@ BIN_DIR="${ROOT}/bin/linux-${GOARCH}"
 
 if [[ "${DRY}" == "1" ]]; then
   echo "[dry-run] container=${NAME} arch=${GOARCH}"
-  echo "[dry-run] build: (cd ${ROOT}/core && CGO_ENABLED=0 go build -o ${BIN_DIR}/ ./cmd/trellisd ./cmd/trellis-boot && CGO_ENABLED=0 go test -c -tags 'e2e privileged' -o ${BIN_DIR}/e2e005.test ./e2e/e2e005)"
+  echo "[dry-run] build: (cd ${ROOT}/core && CGO_ENABLED=0 go build -tags ${GO_TAGS} -o ${BIN_DIR}/ ./cmd/trellisd ./cmd/trellis-boot && CGO_ENABLED=0 go test -c -tags ${E2E_TAGS} -o ${BIN_DIR}/e2e005.test ./e2e/e2e005)"
   echo "[dry-run] lxc launch -q ubuntu:24.04 ${NAME}"
   echo "[dry-run] lxc exec ${NAME} -- env TRELLIS_E2E_TEST_BIN=/root/trellis/bin/linux-${GOARCH}/e2e005.test bash /root/trellis/scripts/e2e005.sh"
   exit 0
@@ -42,9 +44,9 @@ trap 'lxc delete -f "$NAME" >/dev/null 2>&1 || true' EXIT
 
 mkdir -p "${BIN_DIR}"
 if [[ ! -x "${BIN_DIR}/trellisd" || ! -x "${BIN_DIR}/trellis-boot" ]]; then
-  (cd "${ROOT}/core" && CGO_ENABLED=0 go build -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
+  (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
 fi
-(cd "${ROOT}/core" && CGO_ENABLED=0 go test -c -tags 'e2e privileged' -o "${BIN_DIR}/e2e005.test" ./e2e/e2e005)
+(cd "${ROOT}/core" && CGO_ENABLED=0 go test -c -tags "${E2E_TAGS}" -o "${BIN_DIR}/e2e005.test" ./e2e/e2e005)
 if [[ ! -d "${ROOT}/aux/node_modules/.pnpm" ]]; then
   (cd "${ROOT}/aux" && pnpm install --frozen-lockfile --offline)
 fi

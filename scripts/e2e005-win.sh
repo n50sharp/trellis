@@ -20,12 +20,14 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
+E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
 WIN_HOST="${TRELLIS_WIN_HOST:-ryzen}"
 BIN_DIR="${ROOT}/bin/windows-amd64"
 
 if [[ "${DRY}" == "1" ]]; then
   echo "[dry-run] win_host=${WIN_HOST}"
-  echo "[dry-run] build: (cd ${ROOT}/core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o ${BIN_DIR}/ ./cmd/trellisd ./cmd/trellis-boot && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags 'e2e privileged' -o ${BIN_DIR}/e2e005.test.exe ./e2e/e2e005)"
+  echo "[dry-run] build: (cd ${ROOT}/core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags ${GO_TAGS} -o ${BIN_DIR}/ ./cmd/trellisd ./cmd/trellis-boot && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags ${E2E_TAGS} -o ${BIN_DIR}/e2e005.test.exe ./e2e/e2e005)"
   echo "[dry-run] stage bin/windows-amd64 policy scripts aux schema -> ${WIN_HOST}:C:\\ProgramData\\trellis-e2e005-run"
   echo "[dry-run] run scripts\\e2e005.ps1 as SYSTEM with TRELLIS_E2E_TEST_EXE=C:\\ProgramData\\trellis-e2e005-run\\bin\\windows-amd64\\e2e005.test.exe"
   exit 0
@@ -33,9 +35,9 @@ fi
 
 mkdir -p "${BIN_DIR}"
 if [[ ! -f "${BIN_DIR}/trellisd.exe" || ! -f "${BIN_DIR}/trellis-boot.exe" ]]; then
-  (cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
+  (cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
 fi
-(cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags 'e2e privileged' -o "${BIN_DIR}/e2e005.test.exe" ./e2e/e2e005)
+(cd "${ROOT}/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags "${E2E_TAGS}" -o "${BIN_DIR}/e2e005.test.exe" ./e2e/e2e005)
 
 K="$(mktemp -d)"
 trap 'rm -rf "$K"' EXIT

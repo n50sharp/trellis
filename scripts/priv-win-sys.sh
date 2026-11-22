@@ -3,9 +3,11 @@
 set -euo pipefail
 WT=$1; P=$2; N=$(basename "$P")
 K=$(mktemp -d); trap 'rm -rf $K' EXIT
+GO_TAGS="$(bash "$WT/scripts/go-tags.sh")"
+PRIV_TAGS="$(bash "$WT/scripts/go-tags.sh" privileged)"
 cd "$WT/core"
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$K/unit.exe" "./$P/"
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -tags privileged -o "$K/priv.exe" "./$P/"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -tags "${GO_TAGS}" -o "$K/unit.exe" "./$P/"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -tags "${PRIV_TAGS}" -o "$K/priv.exe" "./$P/"
 [ -d "$P/testdata" ] && cp -r "$P/testdata" "$K/" || true
 cat > "$K/run.cmd" <<'C'
 @echo off

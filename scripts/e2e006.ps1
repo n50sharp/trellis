@@ -9,7 +9,7 @@
 #   TRELLIS_E2E_PIN_FILE           Optional pre-exported realm pin file
 #   TRELLIS_E2E_COORD_URL          Optional Linux overlord coordinator URL
 #   TRELLIS_E2E_COORD_TOKEN_FILE   Optional bearer token file for coordinator
-#   TRELLIS_E2E_TEST_EXE           Prebuilt test exe (GOOS=windows go test -c -tags 'e2e privileged' ./e2e/e2e006)
+#   TRELLIS_E2E_TEST_EXE           Prebuilt test exe (GOOS=windows go test -c -tags (scripts\go-tags.ps1 e2e privileged) ./e2e/e2e006)
 #   TRELLIS_E2E_BIN_DIR            Prebuilt trellisd.exe directory
 #   TRELLIS_E2E_OUT                Output log path
 param(
@@ -30,6 +30,10 @@ foreach ($a in $ExtraArgs) {
 }
 
 $Root = Split-Path -Parent $PSScriptRoot
+$GoTags = & "$PSScriptRoot\go-tags.ps1"
+$E2ETags = & "$PSScriptRoot\go-tags.ps1" e2e privileged
+# The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
+$env:GOFLAGS = (@($env:GOFLAGS, "-tags=$GoTags") | Where-Object { $_ }) -join ' '
 $OutFile = if ($env:TRELLIS_E2E_OUT) { $env:TRELLIS_E2E_OUT } else { Join-Path $Root 'docs\e2e006-windows.txt' }
 $BinDir = if ($env:TRELLIS_E2E_BIN_DIR) { $env:TRELLIS_E2E_BIN_DIR } else { Join-Path $Root 'bin\windows-amd64' }
 $Role = if ($env:TRELLIS_E2E_ROLE) { $env:TRELLIS_E2E_ROLE } else { 'minion' }
@@ -45,7 +49,7 @@ if ($isDry) {
   if ($env:TRELLIS_E2E_TEST_EXE) {
     Write-Output "[dry-run] cmd: $($env:TRELLIS_E2E_TEST_EXE) -test.v -test.count=1 -test.timeout 30m -test.run=$Run"
   } else {
-    Write-Output "[dry-run] cmd: (cd $Root\core; go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run $Run ./e2e/e2e006)"
+    Write-Output "[dry-run] cmd: (cd $Root\core; go test -v -count=1 -timeout 30m -tags $E2ETags -run $Run ./e2e/e2e006)"
   }
   exit 0
 }
@@ -63,7 +67,7 @@ if (-not (Test-Path (Join-Path $BinDir 'trellisd.exe'))) {
     Push-Location (Join-Path $Root 'core')
     try {
       $env:CGO_ENABLED = '0'
-      & go build -o "$BinDir\" ./cmd/trellisd
+      & go build -tags $GoTags -o "$BinDir\" ./cmd/trellisd
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally { Pop-Location }
   } else {
@@ -88,7 +92,7 @@ if ($env:TRELLIS_E2E_TEST_EXE) {
 } else {
   Push-Location (Join-Path $Root 'core')
   try {
-    & go test -v -count=1 -timeout 30m -tags 'e2e privileged' -run $Run ./e2e/e2e006 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } } | Tee-Object -FilePath $OutFile
+    & go test -v -count=1 -timeout 30m -tags $E2ETags -run $Run ./e2e/e2e006 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } } | Tee-Object -FilePath $OutFile
     $rc = $LASTEXITCODE
   } finally { Pop-Location }
 }
