@@ -79,17 +79,29 @@ func (r *LogRing) Lines() []string {
 	return out
 }
 
+type tsnetBackend interface {
+	Up(context.Context) (*ipnstate.Status, error)
+	LocalClient() (*local.Client, error)
+	Dial(context.Context, string, string) (net.Conn, error)
+	Listen(string, string) (net.Listener, error)
+	ListenTLS(string, string) (net.Listener, error)
+	Close() error
+}
+
 // TSNetNode implements Node using an embedded tailscale.com/tsnet Server.
 type TSNetNode struct {
-	cfg     Config
-	dir     string
-	log     *LogRing
-	mu      sync.RWMutex
-	srv     *tsnet.Server
-	lc      *local.Client
-	self    Peer
-	started bool
-	closed  bool
+	cfg         Config
+	dir         string
+	log         *LogRing
+	startMu     sync.Mutex
+	mu          sync.RWMutex
+	srv         *tsnet.Server
+	backend     tsnetBackend
+	lc          *local.Client
+	self        Peer
+	upAttempted bool
+	started     bool
+	closed      bool
 }
 
 // NewTSNet validates cfg, loads the optional AuthKey file, prepares
@@ -123,7 +135,7 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 		Logf:       ring.Logf,
 		UserLogf:   ring.Logf,
 	}
-	return &TSNetNode{cfg: cfg, dir: dir, log: ring, srv: srv}, nil
+	return &TSNetNode{cfg: cfg, dir: dir, log: ring, srv: srv, backend: srv}, nil
 }
 
 // Dir returns <StateDir>/tailnet.
@@ -134,6 +146,9 @@ func (n *TSNetNode) Logs() []string { return n.log.Lines() }
 
 // Start brings the embedded tsnet node up and waits until it is running.
 func (n *TSNetNode) Start(ctx context.Context) error {
+	n.startMu.Lock()
+	defer n.startMu.Unlock()
+
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
@@ -143,21 +158,25 @@ func (n *TSNetNode) Start(ctx context.Context) error {
 		n.mu.Unlock()
 		return nil
 	}
-	n.started = true
-	srv := n.srv
+	n.upAttempted = true
+	backend := n.backend
 	n.mu.Unlock()
 
-	st, err := srv.Up(ctx)
+	st, err := backend.Up(ctx)
 	if err != nil {
 		return fmt.Errorf("tailnet: tsnet up: %w", err)
 	}
-	lc, err := srv.LocalClient()
+	lc, err := backend.LocalClient()
 	if err != nil {
 		return fmt.Errorf("tailnet: local client: %w", err)
 	}
 	self := peerFromSelf(st, n.cfg.Hostname)
 	n.mu.Lock()
-	n.lc, n.self = lc, self
+	if n.closed {
+		n.mu.Unlock()
+		return errs.New(errs.EStopped, "tailnet: node is closed")
+	}
+	n.lc, n.self, n.started = lc, self, true
 	n.mu.Unlock()
 	return nil
 }
@@ -210,7 +229,7 @@ func (n *TSNetNode) Dial(ctx context.Context, network, addr string) (net.Conn, e
 	if _, err := n.localClient(); err != nil {
 		return nil, err
 	}
-	return n.srv.Dial(ctx, network, addr)
+	return n.backend.Dial(ctx, network, addr)
 }
 
 // Listen opens a listener on the tailnet interface only.
@@ -218,7 +237,7 @@ func (n *TSNetNode) Listen(network, addr string) (net.Listener, error) {
 	if _, err := n.localClient(); err != nil {
 		return nil, err
 	}
-	return n.srv.Listen(network, addr)
+	return n.backend.Listen(network, addr)
 }
 
 // ListenTLS opens a TLS listener on the tailnet interface using tailnet certs.
@@ -226,10 +245,10 @@ func (n *TSNetNode) ListenTLS(network, addr string) (net.Listener, error) {
 	if _, err := n.localClient(); err != nil {
 		return nil, err
 	}
-	return n.srv.ListenTLS(network, addr)
+	return n.backend.ListenTLS(network, addr)
 }
 
-// Close shuts down the tsnet server if it has been started.
+// Close shuts down the tsnet server if Start was attempted or completed.
 func (n *TSNetNode) Close() error {
 	n.mu.Lock()
 	if n.closed {
@@ -237,12 +256,12 @@ func (n *TSNetNode) Close() error {
 		return nil
 	}
 	n.closed = true
-	started, srv := n.started, n.srv
+	shouldClose, backend := (n.started || n.upAttempted) && n.backend != nil, n.backend
 	n.mu.Unlock()
-	if !started || srv == nil {
+	if !shouldClose {
 		return nil
 	}
-	return srv.Close()
+	return backend.Close()
 }
 
 func (n *TSNetNode) localClient() (*local.Client, error) {

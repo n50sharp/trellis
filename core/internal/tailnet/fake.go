@@ -16,6 +16,11 @@ import (
 
 var _ Node = (*FakeNode)(nil)
 
+type loopbackEdge struct {
+	client string
+	server string
+}
+
 // FakeNet is an in-memory tailnet connecting multiple FakeNode instances for
 // offline unit and integration tests in tailnet and downstream core packages.
 type FakeNet struct {
@@ -23,12 +28,12 @@ type FakeNet struct {
 	cond          *sync.Cond
 	nextID        int
 	nodes         map[string]*FakeNode
-	loopbackPeers map[string]*FakeNode
+	loopbackPeers map[loopbackEdge][]*FakeNode
 }
 
 // NewFakeNet constructs an empty in-memory tailnet.
 func NewFakeNet() *FakeNet {
-	fn := &FakeNet{nodes: make(map[string]*FakeNode), loopbackPeers: make(map[string]*FakeNode)}
+	fn := &FakeNet{nodes: make(map[string]*FakeNode), loopbackPeers: make(map[loopbackEdge][]*FakeNode)}
 	fn.cond = sync.NewCond(&fn.mu)
 	return fn
 }
@@ -86,20 +91,28 @@ func (fn *FakeNet) findByAddrOrHostLocked(host string) (*FakeNode, netip.Addr, b
 	return nil, netip.Addr{}, false
 }
 
-func (fn *FakeNet) recordLoopbackDialer(loopbackAddr string, dialer *FakeNode) {
+func (fn *FakeNet) recordLoopbackDialer(clientAddr, serverAddr string, dialer *FakeNode) {
 	fn.mu.Lock()
-	fn.loopbackPeers[loopbackAddr] = dialer
+	edge := loopbackEdge{client: clientAddr, server: serverAddr}
+	fn.loopbackPeers[edge] = append(fn.loopbackPeers[edge], dialer)
 	fn.cond.Broadcast()
 	fn.mu.Unlock()
 }
 
-func (fn *FakeNet) lookupLoopbackDialer(loopbackAddr string, wait time.Duration) *FakeNode {
+func (fn *FakeNet) lookupLoopbackDialer(clientAddr, serverAddr string, wait time.Duration) *FakeNode {
 	deadline := time.Now().Add(wait)
+	edge := loopbackEdge{client: clientAddr, server: serverAddr}
 	fn.mu.Lock()
 	defer fn.mu.Unlock()
 	for {
-		if n, ok := fn.loopbackPeers[loopbackAddr]; ok {
-			return n
+		if q := fn.loopbackPeers[edge]; len(q) > 0 {
+			dialer := q[0]
+			if len(q) == 1 {
+				delete(fn.loopbackPeers, edge)
+			} else {
+				fn.loopbackPeers[edge] = q[1:]
+			}
+			return dialer
 		}
 		if time.Now().After(deadline) {
 			return nil
@@ -111,6 +124,14 @@ func (fn *FakeNet) lookupLoopbackDialer(loopbackAddr string, wait time.Duration)
 			fn.mu.Unlock()
 		}()
 		fn.cond.Wait()
+	}
+}
+
+func (fn *FakeNet) pruneLoopbackListenerLocked(serverAddr string) {
+	for edge := range fn.loopbackPeers {
+		if edge.server == serverAddr {
+			delete(fn.loopbackPeers, edge)
+		}
 	}
 }
 
@@ -222,8 +243,10 @@ func (n *FakeNode) WhoIs(ctx context.Context, remoteAddr string) (Peer, error) {
 	if peerNode, _, ok := n.net.findByAddrOrHostLocked(host); ok {
 		return peerNode.peer.Clone(), nil
 	}
-	if peerNode, ok := n.net.loopbackPeers[remoteAddr]; ok {
-		return peerNode.peer.Clone(), nil
+	for edge, q := range n.net.loopbackPeers {
+		if edge.client == remoteAddr && len(q) > 0 {
+			return q[0].peer.Clone(), nil
+		}
 	}
 	return Peer{}, errs.New(errs.ENotFound, fmt.Sprintf("tailnet: whois unknown addr %q", remoteAddr))
 }
@@ -323,7 +346,7 @@ func (n *FakeNode) Dial(ctx context.Context, network, addr string) (net.Conn, er
 	if err != nil {
 		return nil, err
 	}
-	n.net.recordLoopbackDialer(rawConn.LocalAddr().String(), n)
+	n.net.recordLoopbackDialer(rawConn.LocalAddr().String(), loopbackAddr, n)
 	clientPort := rawConn.LocalAddr().(*net.TCPAddr).Port
 	return &fakeConn{
 		Conn:       rawConn,
@@ -343,6 +366,7 @@ func (n *FakeNode) Close() error {
 	lns := make([]*fakeListener, 0, len(n.listeners))
 	for _, fl := range n.listeners {
 		lns = append(lns, fl)
+		n.net.pruneLoopbackListenerLocked(fl.loopbackAddr)
 	}
 	n.listeners = nil
 	n.net.mu.Unlock()
@@ -399,7 +423,7 @@ func (l *fakeListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialer := l.node.net.lookupLoopbackDialer(rawConn.RemoteAddr().String(), 100*time.Millisecond)
+	dialer := l.node.net.lookupLoopbackDialer(rawConn.RemoteAddr().String(), l.loopbackAddr, 100*time.Millisecond)
 	if dialer == nil {
 		return rawConn, nil
 	}
@@ -415,6 +439,7 @@ func (l *fakeListener) Close() error {
 	if l.node.listeners != nil && l.node.listeners[l.port] == l {
 		delete(l.node.listeners, l.port)
 	}
+	l.node.net.pruneLoopbackListenerLocked(l.loopbackAddr)
 	l.node.net.mu.Unlock()
 	return l.raw.Close()
 }

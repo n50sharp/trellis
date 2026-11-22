@@ -166,35 +166,56 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 		}
 	}
 
-	var cached CachedOverlord
+	var (
+		cached    CachedOverlord
+		hasCached bool
+	)
 	if req.Cache != nil {
 		if loaded, ok, err := req.Cache.Load(); err == nil && ok {
-			cached = loaded
+			realmMismatch := req.Pin.RealmID != "" && loaded.RealmID != req.Pin.RealmID
+			keyMismatch := req.Pin.OverlordNodeKey != "" && loaded.NodeKey != req.Pin.OverlordNodeKey
+			if !realmMismatch && !keyMismatch {
+				cached = loaded
+				hasCached = true
+			}
 		}
 	}
 
-	// 1. Cached address first (works even when Peers(ctx) is failing).
-	if cachedAddr := firstNonEmpty(cached.LastAddr, req.Pin.LastAddr); cachedAddr != "" {
+	expectedKey := firstNonEmpty(req.Pin.OverlordNodeKey, cached.NodeKey)
+	if expectedKey == "" && req.Pin.Verify == nil {
+		return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: overlord pin requires OverlordNodeKey or Verify")
+	}
+
+	var step1Rejected []Rejected
+	// 1. Cached address first (works even when Peers(ctx) is failing),
+	// verifying the dialed peer via WhoIs and Pin (NodeKey / Verify).
+	cachedAddr := ""
+	if hasCached {
+		cachedAddr = cached.LastAddr
+	}
+	if cachedAddr == "" {
+		cachedAddr = req.Pin.LastAddr
+	}
+	if cachedAddr != "" {
 		if conn, err := dialFn(ctx, cachedAddr); err == nil {
-			peer := Peer{
-				NodeKey: firstNonEmpty(req.Pin.OverlordNodeKey, cached.NodeKey),
-				Host:    firstNonEmpty(cached.Host, req.Pin.Host),
-				Online:  true,
+			peer, rej, ok := verifyCachedConn(ctx, req.Node, conn, cachedAddr, expectedKey, req.Pin, req.DialAddr != nil)
+			if ok {
+				return ReconnectResult{Conn: conn, Peer: peer, Addr: cachedAddr, Source: SourceCachedAddr}, nil
 			}
-			if ip, perr := netip.ParseAddr(cachedAddr); perr == nil {
-				peer.Addrs = []netip.Addr{ip}
+			_ = conn.Close()
+			if rej != nil {
+				step1Rejected = append(step1Rejected, *rej)
 			}
-			return ReconnectResult{Conn: conn, Peer: peer, Addr: cachedAddr, Source: SourceCachedAddr}, nil
 		}
 	}
 
 	peers, err := req.Node.Peers(ctx)
 	if err != nil {
-		return ReconnectResult{}, err
+		return ReconnectResult{Rejected: step1Rejected}, err
 	}
 
 	// 2. By node key in the peer list.
-	targetKey := firstNonEmpty(req.Pin.OverlordNodeKey, cached.NodeKey)
+	targetKey := expectedKey
 	if targetKey != "" {
 		for _, p := range peers {
 			if !p.Online || p.NodeKey != targetKey {
@@ -205,7 +226,7 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 			}
 			if addr, ok := p.Addr(); ok {
 				if conn, derr := dialFn(ctx, addr.String()); derr == nil {
-					rej := collectRejectedOverlords(ctx, peers, req.Pin, p.NodeKey)
+					rej := mergeRejected(step1Rejected, collectRejectedOverlords(ctx, peers, req.Pin, p.NodeKey))
 					saveOverlordCache(req.Cache, p, addr.String(), req.Pin, cached, req.Epoch)
 					return ReconnectResult{Conn: conn, Peer: p.Clone(), Addr: addr.String(), Source: SourceNodeKey, Rejected: rej}, nil
 				}
@@ -219,23 +240,100 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 	if discPin.OverlordNodeKey == "" && discPin.Verify == nil && cached.NodeKey != "" {
 		discPin.OverlordNodeKey = cached.NodeKey
 	}
-	if discPin.OverlordNodeKey == "" && discPin.Verify == nil {
-		return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: overlord pin requires OverlordNodeKey or Verify")
-	}
 	ov, discRejected, err := findOverlordInPeers(ctx, peers, discPin)
+	allRejected := mergeRejected(step1Rejected, discRejected)
 	if err != nil {
-		return ReconnectResult{Rejected: discRejected}, err
+		return ReconnectResult{Rejected: allRejected}, err
 	}
 	addr, ok := ov.Addr()
 	if !ok {
-		return ReconnectResult{Rejected: discRejected}, errs.New(errs.EUnavailable, "tailnet: discovered overlord has no address")
+		return ReconnectResult{Rejected: allRejected}, errs.New(errs.EUnavailable, "tailnet: discovered overlord has no address")
 	}
 	conn, err := dialFn(ctx, addr.String())
 	if err != nil {
-		return ReconnectResult{Rejected: discRejected}, err
+		return ReconnectResult{Rejected: allRejected}, err
 	}
 	saveOverlordCache(req.Cache, ov, addr.String(), req.Pin, cached, req.Epoch)
-	return ReconnectResult{Conn: conn, Peer: ov, Addr: addr.String(), Source: SourceDiscovery, Rejected: discRejected}, nil
+	return ReconnectResult{Conn: conn, Peer: ov, Addr: addr.String(), Source: SourceDiscovery, Rejected: allRejected}, nil
+}
+
+func verifyCachedConn(ctx context.Context, node Node, conn net.Conn, cachedAddr, expectedKey string, pin OverlordPin, customDial bool) (Peer, *Rejected, bool) {
+	remotePeer, err := lookupConnPeer(ctx, node, conn, cachedAddr, customDial)
+	if err != nil {
+		return Peer{}, nil, false
+	}
+	if expectedKey != "" && remotePeer.NodeKey != expectedKey {
+		if remotePeer.HasTag(TagOverlord) {
+			return Peer{}, &Rejected{
+				Peer:   remotePeer.Clone(),
+				Reason: ReasonImpostor,
+				Detail: "node key at cached address does not match pinned overlord",
+			}, false
+		}
+		return Peer{}, nil, false
+	}
+	if pin.Verify != nil {
+		if verr := pin.Verify(ctx, remotePeer); verr != nil {
+			if remotePeer.HasTag(TagOverlord) {
+				return Peer{}, &Rejected{
+					Peer:   remotePeer.Clone(),
+					Reason: classifyVerifyErr(verr, remotePeer, pin),
+					Detail: verr.Error(),
+				}, false
+			}
+			return Peer{}, nil, false
+		}
+	}
+	return remotePeer.Clone(), nil, true
+}
+
+func lookupConnPeer(ctx context.Context, node Node, conn net.Conn, cachedAddr string, customDial bool) (Peer, error) {
+	var primary string
+	if conn != nil && conn.RemoteAddr() != nil {
+		ra := conn.RemoteAddr().String()
+		if _, err := netip.ParseAddrPort(ra); err == nil {
+			primary = ra
+		} else if _, err := netip.ParseAddr(ra); err == nil {
+			primary = ra
+		}
+	}
+	if primary != "" {
+		p, err := node.WhoIs(ctx, primary)
+		if err == nil {
+			return p, nil
+		}
+		var e *errs.Error
+		if !customDial || cachedAddr == "" || primary == cachedAddr || !errors.As(err, &e) || e.Code != errs.ENotFound {
+			return Peer{}, err
+		}
+	}
+	if cachedAddr == "" {
+		return Peer{}, errs.New(errs.ENotFound, "tailnet: cannot resolve remote peer address")
+	}
+	return node.WhoIs(ctx, cachedAddr)
+}
+
+func mergeRejected(first, second []Rejected) []Rejected {
+	if len(first) == 0 {
+		return second
+	}
+	if len(second) == 0 {
+		return first
+	}
+	seen := make(map[string]struct{}, len(first)+len(second))
+	out := make([]Rejected, 0, len(first)+len(second))
+	for _, r := range first {
+		seen[r.Peer.NodeKey] = struct{}{}
+		out = append(out, r)
+	}
+	for _, r := range second {
+		if _, ok := seen[r.Peer.NodeKey]; ok {
+			continue
+		}
+		seen[r.Peer.NodeKey] = struct{}{}
+		out = append(out, r)
+	}
+	return out
 }
 
 func collectRejectedOverlords(ctx context.Context, peers []Peer, pin OverlordPin, acceptedKey string) []Rejected {

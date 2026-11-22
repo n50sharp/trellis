@@ -290,6 +290,239 @@ func TestReconnectImpostorRejectedRealKept(t *testing.T) {
 	}
 }
 
+func TestReconnectImpostorAtCachedAddressRejected(t *testing.T) {
+	fn := NewFakeNet()
+	staleIP := netip.MustParseAddr("100.64.88.1")
+	impostor := fn.AddNode(Peer{
+		NodeKey: "nodekey:impostor-at-cached",
+		Host:    "trellis-overlord-impostor",
+		Addrs:   []netip.Addr{staleIP},
+		Tags:    []string{TagOverlord},
+		Online:  true,
+	})
+	realOv := fn.AddNode(Peer{
+		NodeKey: "nodekey:real-ov",
+		Host:    "trellis-overlord-real",
+		Addrs:   []netip.Addr{netip.MustParseAddr("100.64.88.2")},
+		Tags:    []string{TagOverlord},
+		Online:  true,
+	})
+	minion := fn.AddNode(Peer{
+		Host:   "trellis-m-1",
+		Tags:   []string{TagMinion},
+		Online: true,
+	})
+
+	impLn, err := impostor.Listen("tcp", ":4222")
+	if err != nil {
+		t.Fatalf("impostor Listen: %v", err)
+	}
+	defer impLn.Close()
+	go func() {
+		for {
+			c, err := impLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	realLn, err := realOv.Listen("tcp", ":4222")
+	if err != nil {
+		t.Fatalf("real Listen: %v", err)
+	}
+	defer realLn.Close()
+	go acceptOneAndClose(realLn)
+
+	cache, err := NewOverlordCache(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewOverlordCache: %v", err)
+	}
+	if err := cache.Save(CachedOverlord{
+		NodeKey:  realOv.Self().NodeKey,
+		RealmID:  "realm-1",
+		Epoch:    2,
+		LastAddr: staleIP.String(),
+		Host:     realOv.Self().Host,
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	res, err := Reconnect(ctx, ReconnectRequest{
+		Node:  minion,
+		Pin:   OverlordPin{RealmID: "realm-1", OverlordNodeKey: realOv.Self().NodeKey},
+		Cache: cache,
+		Port:  "4222",
+	})
+	if err != nil {
+		t.Fatalf("Reconnect: %v", err)
+	}
+	_ = res.Conn.Close()
+	if res.Source != SourceNodeKey {
+		t.Fatalf("Source = %q, want %q", res.Source, SourceNodeKey)
+	}
+	if res.Peer.NodeKey != realOv.Self().NodeKey {
+		t.Fatalf("Peer.NodeKey = %q, want %q", res.Peer.NodeKey, realOv.Self().NodeKey)
+	}
+	if len(res.Rejected) != 1 || res.Rejected[0].Peer.NodeKey != impostor.Self().NodeKey || res.Rejected[0].Reason != ReasonImpostor {
+		t.Fatalf("Rejected = %+v, want impostor", res.Rejected)
+	}
+
+	// Verify failure when Peers also fails: impostor at cached address must never be accepted.
+	minion.SetPeersErr(errors.New("peers down"))
+	res, err = Reconnect(ctx, ReconnectRequest{
+		Node: minion,
+		Pin: OverlordPin{
+			RealmID:  "realm-1",
+			LastAddr: staleIP.String(),
+			Verify: func(_ context.Context, p Peer) error {
+				if p.NodeKey == realOv.Self().NodeKey {
+					return nil
+				}
+				return ErrForeignRealm
+			},
+		},
+		Port: "4222",
+	})
+	if err == nil {
+		_ = res.Conn.Close()
+		t.Fatalf("expected Reconnect to fail when cached address fails Verify and Peers fails")
+	}
+	if len(res.Rejected) != 1 || res.Rejected[0].Reason != ReasonForeignRealm {
+		t.Fatalf("Rejected = %+v, want %q", res.Rejected, ReasonForeignRealm)
+	}
+}
+
+func TestReconnectCachedRealmOrKeyMismatchNotDialed(t *testing.T) {
+	fn := NewFakeNet()
+	otherOv := fn.AddNode(Peer{
+		NodeKey: "nodekey:other-realm-ov",
+		Host:    "trellis-overlord-other",
+		Tags:    []string{TagOverlord},
+		Online:  true,
+	})
+	realOv := fn.AddNode(Peer{
+		NodeKey: "nodekey:real-ov",
+		Host:    "trellis-overlord-real",
+		Tags:    []string{TagOverlord},
+		Online:  true,
+	})
+	minion := fn.AddNode(Peer{
+		Host:   "trellis-m-1",
+		Tags:   []string{TagMinion},
+		Online: true,
+	})
+
+	otherLn, err := otherOv.Listen("tcp", ":4222")
+	if err != nil {
+		t.Fatalf("other Listen: %v", err)
+	}
+	defer otherLn.Close()
+	otherDialed := make(chan struct{}, 2)
+	go func() {
+		for {
+			c, err := otherLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+			otherDialed <- struct{}{}
+		}
+	}()
+
+	realLn, err := realOv.Listen("tcp", ":4222")
+	if err != nil {
+		t.Fatalf("real Listen: %v", err)
+	}
+	defer realLn.Close()
+	go func() {
+		for {
+			c, err := realLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	otherAddr, _ := otherOv.Self().Addr()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	// Case 1: cached.RealmID != pin.RealmID
+	cache, err := NewOverlordCache(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewOverlordCache: %v", err)
+	}
+	if err := cache.Save(CachedOverlord{
+		NodeKey:  otherOv.Self().NodeKey,
+		RealmID:  "realm-foreign",
+		Epoch:    99,
+		LastAddr: otherAddr.String(),
+		Host:     otherOv.Self().Host,
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	res, err := Reconnect(ctx, ReconnectRequest{
+		Node:  minion,
+		Cache: cache,
+		Epoch: 1,
+		Port:  "4222",
+		Pin: OverlordPin{
+			RealmID: "realm-local",
+			Verify: func(_ context.Context, p Peer) error {
+				if p.NodeKey == realOv.Self().NodeKey {
+					return nil
+				}
+				return ErrForeignRealm
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Reconnect realm mismatch: %v", err)
+	}
+	_ = res.Conn.Close()
+	if res.Source != SourceDiscovery || res.Peer.NodeKey != realOv.Self().NodeKey {
+		t.Fatalf("got (%q, %q), want (%q, %q)", res.Source, res.Peer.NodeKey, SourceDiscovery, realOv.Self().NodeKey)
+	}
+	saved, ok, err := cache.Load()
+	if err != nil || !ok || saved.Epoch != 1 || saved.RealmID != "realm-local" {
+		t.Fatalf("saved cache = (%+v, %v, %v), want epoch=1 realm=realm-local", saved, ok, err)
+	}
+
+	// Case 2: cached.NodeKey != pin.OverlordNodeKey
+	if err := cache.Save(CachedOverlord{
+		NodeKey:  otherOv.Self().NodeKey,
+		RealmID:  "realm-local",
+		LastAddr: otherAddr.String(),
+		Host:     otherOv.Self().Host,
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	res, err = Reconnect(ctx, ReconnectRequest{
+		Node:  minion,
+		Cache: cache,
+		Port:  "4222",
+		Pin:   OverlordPin{RealmID: "realm-local", OverlordNodeKey: realOv.Self().NodeKey},
+	})
+	if err != nil {
+		t.Fatalf("Reconnect key mismatch: %v", err)
+	}
+	_ = res.Conn.Close()
+	if res.Source != SourceNodeKey || res.Peer.NodeKey != realOv.Self().NodeKey {
+		t.Fatalf("got (%q, %q), want (%q, %q)", res.Source, res.Peer.NodeKey, SourceNodeKey, realOv.Self().NodeKey)
+	}
+
+	select {
+	case <-otherDialed:
+		t.Fatalf("mismatched cached overlord address was dialed")
+	default:
+	}
+}
+
 type failingAtomicFile struct {
 	name     string
 	writeN   int

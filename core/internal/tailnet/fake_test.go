@@ -151,3 +151,76 @@ func TestFakeNetPeersListenDialWhoIsOfflineAndTags(t *testing.T) {
 	}
 	_ = c.Close()
 }
+
+func TestFakeNetLoopbackPeersPrunedAndPortReuseSafe(t *testing.T) {
+	fn := NewFakeNet()
+	server := fn.AddNode(Peer{Host: "srv", Online: true})
+	client1 := fn.AddNode(Peer{Host: "c1", Online: true})
+	client2 := fn.AddNode(Peer{Host: "c2", Online: true})
+
+	ln, err := server.Listen("tcp", ":4222")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	srvAddr, _ := server.Self().Addr()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	// Dial + Accept prunes loopbackPeers entry.
+	accepted := make(chan Peer, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		who, _ := server.WhoIs(ctx, c.RemoteAddr().String())
+		_ = c.Close()
+		accepted <- who
+	}()
+	c, err := client1.Dial(ctx, "tcp", srvAddr.String()+":4222")
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	_ = c.Close()
+	if got := <-accepted; got.NodeKey != client1.Self().NodeKey {
+		t.Fatalf("accepted peer = %q, want %q", got.NodeKey, client1.Self().NodeKey)
+	}
+	fn.mu.Lock()
+	remaining := len(fn.loopbackPeers)
+	fn.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("loopbackPeers len after Accept = %d, want 0", remaining)
+	}
+
+	// Reusing the exact same loopback tuple after consumption must wait for the new dialer, not return stale client1.
+	const clientTuple = "127.0.0.1:44444"
+	const serverTuple = "127.0.0.1:55555"
+	fn.recordLoopbackDialer(clientTuple, serverTuple, client1)
+	if got := fn.lookupLoopbackDialer(clientTuple, serverTuple, 50*time.Millisecond); got != client1 {
+		t.Fatalf("first lookup = %v, want client1", got)
+	}
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		fn.recordLoopbackDialer(clientTuple, serverTuple, client2)
+	}()
+	if got := fn.lookupLoopbackDialer(clientTuple, serverTuple, 200*time.Millisecond); got != client2 {
+		t.Fatalf("reused port lookup = %v, want client2", got)
+	}
+
+	// Unaccepted connections are pruned when listener closes.
+	c2, err := client2.Dial(ctx, "tcp", srvAddr.String()+":4222")
+	if err != nil {
+		t.Fatalf("Dial before close: %v", err)
+	}
+	_ = c2.Close()
+	if err := ln.Close(); err != nil {
+		t.Fatalf("ln.Close: %v", err)
+	}
+	fn.mu.Lock()
+	remainingAfterClose := len(fn.loopbackPeers)
+	fn.mu.Unlock()
+	if remainingAfterClose != 0 {
+		t.Fatalf("loopbackPeers len after ln.Close = %d, want 0", remainingAfterClose)
+	}
+}

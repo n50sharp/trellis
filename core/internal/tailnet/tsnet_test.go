@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"tailscale.com/client/local"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -184,4 +186,120 @@ func hasErrCode(err error, code string) bool {
 		return e.Code == code
 	}
 	return fmt.Sprint(err) == code
+}
+
+type stubTSNetBackend struct {
+	upCalls    int
+	upErrs     []error
+	lcErrs     []error
+	closeCalls int
+	status     *ipnstate.Status
+}
+
+func (s *stubTSNetBackend) Up(context.Context) (*ipnstate.Status, error) {
+	s.upCalls++
+	if len(s.upErrs) > 0 {
+		err := s.upErrs[0]
+		s.upErrs = s.upErrs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.status, nil
+}
+
+func (s *stubTSNetBackend) LocalClient() (*local.Client, error) {
+	if len(s.lcErrs) > 0 {
+		err := s.lcErrs[0]
+		s.lcErrs = s.lcErrs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &local.Client{}, nil
+}
+
+func (s *stubTSNetBackend) Dial(context.Context, string, string) (net.Conn, error) {
+	return nil, errors.New("unused")
+}
+func (s *stubTSNetBackend) Listen(string, string) (net.Listener, error) {
+	return nil, errors.New("unused")
+}
+func (s *stubTSNetBackend) ListenTLS(string, string) (net.Listener, error) {
+	return nil, errors.New("unused")
+}
+func (s *stubTSNetBackend) Close() error { s.closeCalls++; return nil }
+
+func TestTSNetStartRetryAfterFailure(t *testing.T) {
+	node, err := NewTSNet(Config{StateDir: t.TempDir(), Hostname: "trellis-retry"})
+	if err != nil {
+		t.Fatalf("NewTSNet: %v", err)
+	}
+	ip := netip.MustParseAddr("100.64.0.7")
+	stub := &stubTSNetBackend{
+		upErrs: []error{context.DeadlineExceeded, nil, nil},
+		lcErrs: []error{errors.New("local client not ready"), nil},
+		status: &ipnstate.Status{TailscaleIPs: []netip.Addr{ip}},
+	}
+	node.backend = stub
+
+	ctx := context.Background()
+	// Attempt 1: Up fails.
+	if err := node.Start(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start #1 err = %v, want DeadlineExceeded", err)
+	}
+	if _, err := node.Peers(ctx); !hasErrCode(err, errs.EUnavailable) {
+		t.Fatalf("Peers after failed Start #1 = %v, want %s", err, errs.EUnavailable)
+	}
+
+	// Attempt 2: Up succeeds, LocalClient fails.
+	if err := node.Start(ctx); err == nil {
+		t.Fatalf("expected Start #2 to fail on LocalClient")
+	}
+	if _, err := node.Peers(ctx); !hasErrCode(err, errs.EUnavailable) {
+		t.Fatalf("Peers after failed Start #2 = %v, want %s", err, errs.EUnavailable)
+	}
+
+	// Attempt 3: succeeds and populates Self.
+	if err := node.Start(ctx); err != nil {
+		t.Fatalf("Start #3 unexpected err: %v", err)
+	}
+	if stub.upCalls != 3 {
+		t.Fatalf("upCalls = %d, want 3", stub.upCalls)
+	}
+	if got := node.Self(); len(got.Addrs) != 1 || got.Addrs[0] != ip {
+		t.Fatalf("Self() = %+v, want addr %v", got, ip)
+	}
+
+	// Attempt 4: already started -> no-op.
+	if err := node.Start(ctx); err != nil {
+		t.Fatalf("Start #4 unexpected err: %v", err)
+	}
+	if stub.upCalls != 3 {
+		t.Fatalf("upCalls after idempotent Start = %d, want 3", stub.upCalls)
+	}
+
+	if err := node.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if stub.closeCalls != 1 {
+		t.Fatalf("closeCalls = %d, want 1", stub.closeCalls)
+	}
+
+	// Close after a failed Start (never reached started=true) must still close backend.
+	node2, err := NewTSNet(Config{StateDir: t.TempDir(), Hostname: "trellis-fail-close"})
+	if err != nil {
+		t.Fatalf("NewTSNet: %v", err)
+	}
+	stub2 := &stubTSNetBackend{upErrs: []error{context.Canceled}}
+	node2.backend = stub2
+	if err := node2.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("node2 Start err = %v", err)
+	}
+	if err := node2.Close(); err != nil {
+		t.Fatalf("node2 Close: %v", err)
+	}
+	if stub2.closeCalls != 1 {
+		t.Fatalf("stub2 closeCalls = %d, want 1", stub2.closeCalls)
+	}
 }
