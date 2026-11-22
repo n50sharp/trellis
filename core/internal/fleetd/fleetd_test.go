@@ -407,3 +407,308 @@ func TestSecondOverlordSameRealmIsStandby(t *testing.T) {
 	}
 	waitFor(t, "demotion", func() bool { return !ov.rt.ov.Active() })
 }
+
+func TestS06SecondOverlordAndTwoSignersRepro(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+
+	// 1. Overlords A, B, C start and stop as in TestS06_SecondOverlord.
+	ovA := newSide(t, fn, "trellis-overlord-s06a", tailnet.TagOverlord)
+	if err := ovA.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	ovB := newSide(t, fn, "trellis-overlord-s06b", tailnet.TagOverlord)
+	for _, f := range []string{realm.RealmIDFile, realm.RealmKeyFile, realm.EpochFile} {
+		b, err := os.ReadFile(filepath.Join(ovA.dir, realm.Dir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(ovB.dir, realm.Dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ovB.dir, realm.Dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ovB.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := ovB.rt.RealmStatus(); st.State != string(realm.StateStandby) {
+		t.Fatalf("ovB state = %s, want standby", st.State)
+	}
+	ovB.stop()
+	ovA.stop()
+
+	// 2. Two-signer setup: twoSignerA active, minion pinned & registered & linked.
+	tsA := newSide(t, fn, "trellis-overlord-s06tsa", tailnet.TagOverlord)
+	if err := tsA.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	mn := newSide(t, fn, "trellis-m-s06mn", tailnet.TagMinion)
+	pin := filepath.Join(t.TempDir(), "pin.json")
+	selfA := tsA.node.Self()
+	addrA, _ := selfA.Addr()
+	if err := realm.Export(pin, tsA.rt.ident, selfA.NodeKey, addrA.String(), selfA.Host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realm.Install(mn.dir, pin, false); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NodePub(mn.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recA, err := tsA.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "s06mn", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mn.start(t, realm.RoleMinion, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitUp(t, mn)
+
+	gotPing := make(chan envelope.Envelope, 4)
+	mn.rt.OnKind("node.ping", func(env envelope.Envelope, _ fleet.Msg) error { gotPing <- env; return nil })
+	if _, err := tsA.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recA.NodeID, Payload: json.RawMessage(`{"nonce":"signer1"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gotPing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for signer1 ping")
+	}
+
+	// 3. Clone realm identity to tsB, stop tsA, start tsB, register mn on tsB.
+	tsB := newSide(t, fn, "trellis-overlord-s06tsb", tailnet.TagOverlord)
+	for _, f := range []string{realm.RealmIDFile, realm.RealmKeyFile, realm.EpochFile} {
+		b, err := os.ReadFile(filepath.Join(tsA.dir, realm.Dir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(tsB.dir, realm.Dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tsB.dir, realm.Dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tsA.stop()
+	if err := tsB.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	recB, err := tsB.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "s06mn", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("recA.NodeID=%s recB.NodeID=%s", recA.NodeID, recB.NodeID)
+	waitUp(t, mn)
+
+	if _, err := tsB.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recB.NodeID, Payload: json.RawMessage(`{"nonce":"signer2"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "minion read-only on two_signers", func() bool {
+		st, _ := mn.rt.Status(context.Background())
+		return st.State == StateReadOnly && st.ReadOnly > 0
+	})
+}
+
+// blackholeNode wraps a FakeNode so that once marked blackholed (simulating a tsnet peer whose
+// process exited without Logout), Peers still sees it as Online: true while Dial to it blocks
+// until ctx expires (just like gVisor TCP SYN backoff over WireGuard/DERP).
+type blackholeNode struct {
+	tailnet.Node
+	blackholed func(addr string) bool
+}
+
+func (b *blackholeNode) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if b.blackholed(addr) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.Node.Dial(ctx, network, addr)
+}
+
+func TestS06BlackholedStoppedOverlordReconnects(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+	blackholed := map[string]bool{}
+	var bhMu sync.Mutex
+	markBlackhole := func(n *tailnet.FakeNode) {
+		a, _ := n.Self().Addr()
+		bhMu.Lock()
+		blackholed[a.String()] = true
+		bhMu.Unlock()
+	}
+	isBlackholed := func(addr string) bool {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			host = addr
+		}
+		bhMu.Lock()
+		defer bhMu.Unlock()
+		return blackholed[host]
+	}
+
+	// Start and stop 2 earlier overlords, leaving them Online: true + blackholed like tsnet without Logout.
+	ovA := newSide(t, fn, "trellis-overlord-bh-a", tailnet.TagOverlord)
+	if err := ovA.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	ovA.stop()
+	ovA.node.SetOnline(true)
+	markBlackhole(ovA.node)
+
+	ovB := newSide(t, fn, "trellis-overlord-bh-b", tailnet.TagOverlord)
+	if err := ovB.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	ovB.stop()
+	ovB.node.SetOnline(true)
+	markBlackhole(ovB.node)
+
+	tsA := newSide(t, fn, "trellis-overlord-bh-tsa", tailnet.TagOverlord)
+	if err := tsA.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	mn := newSide(t, fn, "trellis-m-bh-mn", tailnet.TagMinion)
+	pin := filepath.Join(t.TempDir(), "pin.json")
+	selfA := tsA.node.Self()
+	addrA, _ := selfA.Addr()
+	if err := realm.Export(pin, tsA.rt.ident, selfA.NodeKey, addrA.String(), selfA.Host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realm.Install(mn.dir, pin, false); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NodePub(mn.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recA, err := tsA.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "bh-mn", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mn.start(t, realm.RoleMinion, func(c *Config) {
+		c.NewNode = func(tailnet.Config) (tailnet.Node, error) {
+			return &blackholeNode{Node: &reNode{FakeNode: mn.node}, blackholed: isBlackholed}, nil
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitUp(t, mn)
+
+	gotPing := make(chan envelope.Envelope, 4)
+	mn.rt.OnKind("node.ping", func(env envelope.Envelope, _ fleet.Msg) error { gotPing <- env; return nil })
+	if _, err := tsA.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recA.NodeID, Payload: json.RawMessage(`{"nonce":"signer1"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gotPing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for signer1")
+	}
+
+	// Prepare tsB with cloned realm, stop tsA (leaving tsA Online: true + blackholed so Reconnect(cachedAddr)
+	// hits a blackholed dial while tsB is not started yet).
+	tsB := newSide(t, fn, "trellis-overlord-bh-tsb", tailnet.TagOverlord)
+	for _, f := range []string{realm.RealmIDFile, realm.RealmKeyFile, realm.EpochFile} {
+		b, err := os.ReadFile(filepath.Join(tsA.dir, realm.Dir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(tsB.dir, realm.Dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tsB.dir, realm.Dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tsA.stop()
+	tsA.node.SetOnline(true)
+	markBlackhole(tsA.node)
+
+	// Wait long enough for mn to enter findOverlord -> Reconnect(cachedAddr) while tsB is still down.
+	time.Sleep(300 * time.Millisecond)
+
+	if err := tsB.start(t, realm.RoleOverlord, func(c *Config) {
+		c.NewNode = func(tailnet.Config) (tailnet.Node, error) {
+			return &blackholeNode{Node: &reNode{FakeNode: tsB.node}, blackholed: isBlackholed}, nil
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recB, err := tsB.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "bh-mn", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Must link up well before 60s (even with 3 blackholed peers; without dial timeout this hangs forever).
+	waitFor(t, "minion link up to tsB", func() bool {
+		st, _ := mn.rt.Status(context.Background())
+		return st.Link == "up" && st.Overlord == tsB.node.Self().NodeKey
+	})
+
+	if _, err := tsB.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recB.NodeID, Payload: json.RawMessage(`{"nonce":"signer2"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "minion read-only on two_signers", func() bool {
+		st, _ := mn.rt.Status(context.Background())
+		return st.State == StateReadOnly && st.ReadOnly > 0
+	})
+}
+
+func TestSecondOverlordActivePreferredOverStandby(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+	ovA := newSide(t, fn, "trellis-overlord-active", tailnet.TagOverlord)
+	if err := ovA.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	ovB := newSide(t, fn, "trellis-overlord-standby", tailnet.TagOverlord)
+	for _, f := range []string{realm.RealmIDFile, realm.RealmKeyFile, realm.EpochFile} {
+		b, err := os.ReadFile(filepath.Join(ovA.dir, realm.Dir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(ovB.dir, realm.Dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ovB.dir, realm.Dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ovB.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := ovB.rt.RealmStatus(); st.State != string(realm.StateStandby) {
+		t.Fatalf("ovB state = %s, want standby", st.State)
+	}
+
+	// Point minion's pin at the standby overlord ovB, while minion is registered on active overlord ovA.
+	mn := newSide(t, fn, "trellis-m-prefer-active", tailnet.TagMinion)
+	pin := filepath.Join(t.TempDir(), "pin.json")
+	selfB := ovB.node.Self()
+	addrB, _ := selfB.Addr()
+	if err := realm.Export(pin, ovB.rt.ident, selfB.NodeKey, addrB.String(), selfB.Host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realm.Install(mn.dir, pin, false); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NodePub(mn.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ovA.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "m1", "linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mn.start(t, realm.RoleMinion, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitUp(t, mn)
+	ms, _ := mn.rt.Status(context.Background())
+	if ms.Overlord != ovA.node.Self().NodeKey {
+		t.Fatalf("minion connected to %s, want active overlord %s", ms.Overlord, ovA.node.Self().NodeKey)
+	}
+	if got := mn.count(t, events.KindPeerRejected); got != 0 {
+		t.Fatalf("unexpected peer_rejected events (%d) for standby same-realm overlord", got)
+	}
+}

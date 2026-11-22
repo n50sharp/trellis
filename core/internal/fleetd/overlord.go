@@ -290,8 +290,8 @@ func (r *Runtime) RealmStatus() RealmStatus {
 	return st
 }
 
-// probe asks every other tag:trellis-overlord peer for its realm status and feeds the state
-// machine (design decision 8). A peer that does not answer is skipped.
+// probe asks every other tag:trellis-overlord peer for its realm status concurrently and feeds the
+// state machine (design decision 8). A peer that does not answer is skipped.
 func (r *Runtime) probe(ctx context.Context) {
 	peers, err := r.node.Peers(ctx)
 	if err != nil {
@@ -299,14 +299,35 @@ func (r *Runtime) probe(ctx context.Context) {
 		return
 	}
 	self := r.node.Self().NodeKey
+	var cands []tailnet.Peer
 	for _, p := range peers {
-		if !p.Online || p.NodeKey == self || !p.HasTag(tailnet.TagOverlord) {
+		if p.Online && p.NodeKey != self && p.HasTag(tailnet.TagOverlord) {
+			cands = append(cands, p)
+		}
+	}
+	if len(cands) == 0 {
+		return
+	}
+	results := make([]RealmStatus, len(cands))
+	ok := make([]bool, len(cands))
+	var wg sync.WaitGroup
+	for i, p := range cands {
+		wg.Add(1)
+		go func(idx int, peer tailnet.Peer) {
+			defer wg.Done()
+			st, err := r.fetchRealm(ctx, peer)
+			if err == nil {
+				results[idx] = st
+				ok[idx] = true
+			}
+		}(i, p)
+	}
+	wg.Wait()
+	for i, p := range cands {
+		if !ok[i] {
 			continue
 		}
-		st, err := r.fetchRealm(ctx, p)
-		if err != nil {
-			continue
-		}
+		st := results[i]
 		r.ovd.mu.Lock()
 		r.ovd.peers[p.NodeKey] = st
 		r.ovd.mu.Unlock()

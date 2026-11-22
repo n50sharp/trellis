@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -184,7 +185,9 @@ func (r *Runtime) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cons, err := natsx.MinionConsumer(ctx, js, id)
+	consCtx, consCancel := context.WithTimeout(ctx, 10*time.Second)
+	cons, err := natsx.MinionConsumer(consCtx, js, id)
+	consCancel()
 	if err != nil {
 		return err
 	}
@@ -243,34 +246,135 @@ func addrOf(p tailnet.Peer) string {
 	return p.Host
 }
 
+const dialTimeout = 5 * time.Second
+
+type probeOutcome struct {
+	st  RealmStatus
+	err error
+}
+
+// probeCacheNode wraps a tailnet.Node for a single discovery/reconnect pass: Peers probes all
+// online tag:trellis-overlord candidates concurrently (bounding dead peers to one probe window)
+// and hides same-realm standby/demoted peers whenever an active overlord is present.
+type probeCacheNode struct {
+	tailnet.Node
+	rt      *Runtime
+	realmID string
+	pubHex  string
+
+	mu     sync.Mutex
+	probed map[string]probeOutcome
+}
+
+func newProbeCacheNode(rt *Runtime, pin realm.Pin) *probeCacheNode {
+	return &probeCacheNode{Node: rt.node, rt: rt, realmID: pin.RealmID, pubHex: pin.RealmPub, probed: map[string]probeOutcome{}}
+}
+
+func (n *probeCacheNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
+	peers, err := n.Node.Peers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var cands []tailnet.Peer
+	for _, p := range peers {
+		if p.Online && p.HasTag(tailnet.TagOverlord) {
+			cands = append(cands, p)
+		}
+	}
+	outcomes := make([]probeOutcome, len(cands))
+	var wg sync.WaitGroup
+	for i, p := range cands {
+		wg.Add(1)
+		go func(idx int, peer tailnet.Peer) {
+			defer wg.Done()
+			st, ferr := n.rt.fetchRealm(ctx, peer)
+			outcomes[idx] = probeOutcome{st: st, err: ferr}
+		}(i, p)
+	}
+	wg.Wait()
+
+	hasActive := false
+	byKey := make(map[string]probeOutcome, len(cands))
+	for i, p := range cands {
+		out := outcomes[i]
+		byKey[p.NodeKey] = out
+		if out.err == nil && out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex && out.st.State == string(realm.StateActive) {
+			hasActive = true
+		}
+	}
+	n.mu.Lock()
+	for k, v := range byKey {
+		n.probed[k] = v
+	}
+	n.mu.Unlock()
+
+	if !hasActive {
+		return peers, nil
+	}
+	filtered := make([]tailnet.Peer, 0, len(peers))
+	for _, p := range peers {
+		if p.Online && p.HasTag(tailnet.TagOverlord) {
+			if out, ok := byKey[p.NodeKey]; ok && out.err == nil && out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex && out.st.State != string(realm.StateActive) {
+				continue
+			}
+		}
+		filtered = append(filtered, p)
+	}
+	return filtered, nil
+}
+
+func (n *probeCacheNode) verify(ctx context.Context, p tailnet.Peer) error {
+	n.mu.Lock()
+	out, ok := n.probed[p.NodeKey]
+	n.mu.Unlock()
+	if !ok {
+		st, err := n.rt.fetchRealm(ctx, p)
+		out = probeOutcome{st: st, err: err}
+	}
+	switch {
+	case out.err != nil:
+		return tailnet.ErrImpostor
+	case out.st.RealmID != n.realmID || out.st.RealmPub != n.pubHex:
+		return tailnet.ErrForeignRealm
+	}
+	return nil
+}
+
 // findOverlord finds the overlord by tag (scenario 1), rejecting impostors loudly (scenario 2),
 // else reconnects by the verified cached overlord (scenario 3), and dials its NATS port.
 func (r *Runtime) findOverlord(ctx context.Context, ps *realm.PinStore) (net.Conn, tailnet.Peer, error) {
 	pin := ps.Pin()
+	discProbe := newProbeCacheNode(r, pin)
 	op := tailnet.OverlordPin{RealmID: pin.RealmID, OverlordNodeKey: pin.OverlordNodeKey, LastAddr: pin.OverlordAddr,
-		Host: pin.OverlordHost, Verify: func(ctx context.Context, p tailnet.Peer) error {
-			st, err := r.fetchRealm(ctx, p)
-			switch {
-			case err != nil:
-				return tailnet.ErrImpostor
-			case st.RealmID != pin.RealmID || st.RealmPub != pin.RealmPub:
-				return tailnet.ErrForeignRealm
-			}
-			return nil
-		}}
+		Host: pin.OverlordHost, Verify: discProbe.verify}
 	cache, err := tailnet.NewOverlordCache(r.cfg.StateDir)
 	if err != nil {
 		return nil, tailnet.Peer{}, err
 	}
 	var conn net.Conn
-	peer, rej, ferr := tailnet.FindOverlord(ctx, r.node, op)
+	peer, rej, ferr := tailnet.FindOverlord(ctx, discProbe, op)
 	r.rejectPeers(rej)
 	if ferr == nil {
-		conn, ferr = r.node.Dial(ctx, "tcp", net.JoinHostPort(addrOf(peer), PortNATS))
+		dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+		conn, ferr = r.node.Dial(dctx, "tcp", net.JoinHostPort(addrOf(peer), PortNATS))
+		cancel()
 	}
 	if ferr != nil {
-		res, err := tailnet.Reconnect(ctx, tailnet.ReconnectRequest{Node: r.node, Pin: op, Cache: cache,
-			Epoch: uint64(ps.Highest()), Port: PortNATS})
+		recProbe := newProbeCacheNode(r, pin)
+		recPin := op
+		recPin.Verify = recProbe.verify
+		res, err := tailnet.Reconnect(ctx, tailnet.ReconnectRequest{
+			Node:  recProbe,
+			Pin:   recPin,
+			Cache: cache,
+			Epoch: uint64(ps.Highest()),
+			Port:  PortNATS,
+			DialAddr: func(dctx context.Context, addr string) (net.Conn, error) {
+				tctx, cancel := context.WithTimeout(dctx, dialTimeout)
+				defer cancel()
+				return r.node.Dial(tctx, "tcp", net.JoinHostPort(addr, PortNATS))
+			},
+		})
 		r.rejectPeers(res.Rejected)
 		if err != nil {
 			return nil, tailnet.Peer{}, errors.Join(ferr, err)
