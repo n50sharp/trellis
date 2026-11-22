@@ -646,6 +646,9 @@ func TestS06BlackholedStoppedOverlordReconnects(t *testing.T) {
 		st, _ := mn.rt.Status(context.Background())
 		return st.Link == "up" && st.Overlord == tsB.node.Self().NodeKey
 	})
+	if got := mn.count(t, events.KindPeerRejected); got != 0 {
+		t.Fatalf("stopped/unreachable overlords produced %d peer_rejected events, want 0", got)
+	}
 
 	if _, err := tsB.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recB.NodeID, Payload: json.RawMessage(`{"nonce":"signer2"}`)}); err != nil {
 		t.Fatal(err)
@@ -711,4 +714,182 @@ func TestSecondOverlordActivePreferredOverStandby(t *testing.T) {
 	if got := mn.count(t, events.KindPeerRejected); got != 0 {
 		t.Fatalf("unexpected peer_rejected events (%d) for standby same-realm overlord", got)
 	}
+}
+
+func TestSecondOverlordDemotedCachedOverlordSwitchesToActive(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+	ovA := newSide(t, fn, "trellis-overlord-dem-a", tailnet.TagOverlord)
+	if err := ovA.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	mn := newSide(t, fn, "trellis-m-dem-switch", tailnet.TagMinion)
+	pin := filepath.Join(t.TempDir(), "pin.json")
+	selfA := ovA.node.Self()
+	addrA, _ := selfA.Addr()
+	if err := realm.Export(pin, ovA.rt.ident, selfA.NodeKey, addrA.String(), selfA.Host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realm.Install(mn.dir, pin, false); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := NodePub(mn.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recA, err := ovA.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "m1", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mn.start(t, realm.RoleMinion, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitUp(t, mn)
+
+	gotPing := make(chan envelope.Envelope, 8)
+	mn.rt.OnKind("node.ping", func(env envelope.Envelope, _ fleet.Msg) error { gotPing <- env; return nil })
+	if _, err := ovA.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recA.NodeID, Payload: json.RawMessage(`{"nonce":"before"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gotPing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for initial ping from ovA")
+	}
+
+	// Start standby ovB in the same realm and register mn on ovB too.
+	ovB := newSide(t, fn, "trellis-overlord-dem-b", tailnet.TagOverlord)
+	for _, f := range []string{realm.RealmIDFile, realm.RealmKeyFile, realm.EpochFile} {
+		b, err := os.ReadFile(filepath.Join(ovA.dir, realm.Dir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(ovB.dir, realm.Dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ovB.dir, realm.Dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ovB.start(t, realm.RoleOverlord, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := ovB.rt.RealmStatus(); st.State != string(realm.StateStandby) {
+		t.Fatalf("ovB state = %s, want standby", st.State)
+	}
+	recB, err := ovB.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "m1", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Promote ovB -> ovA demotes while still online -> mn must leave demoted ovA and attach to ovB.
+	if st, err := ovB.rt.Promote(context.Background()); err != nil || st.State != string(realm.StateActive) {
+		t.Fatalf("promote ovB: %+v %v", st, err)
+	}
+	waitFor(t, "ovA demoted", func() bool { return !ovA.rt.ov.Active() })
+	waitFor(t, "minion switched to active ovB", func() bool {
+		st, _ := mn.rt.Status(context.Background())
+		return st.Link == "up" && st.Overlord == ovB.node.Self().NodeKey
+	})
+	if _, err := ovB.rt.Send(context.Background(), "admin", SendParams{Kind: "node.ping", To: recB.NodeID, Payload: json.RawMessage(`{"nonce":"after"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gotPing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for ping from promoted ovB")
+	}
+
+	// Now force the Reconnect step-1 cached-addr path with demoted ovA in both PinStore and overlord.json
+	// while Peers fails: verifyCachedConn must refuse demoted ovA (never link up on a non-active overlord,
+	// never emit peer_rejected), and once Peers recovers, mn must switch cleanly to active ovB.
+	mn.stop()
+	ps, err := realm.OpenPinStore(mn.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.UpdateOverlord(selfA.NodeKey, addrA.String(), selfA.Host); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := tailnet.NewOverlordCache(mn.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Save(tailnet.CachedOverlord{
+		NodeKey:  selfA.NodeKey,
+		RealmID:  ovA.rt.ident.RealmID(),
+		Epoch:    1,
+		LastAddr: addrA.String(),
+		Host:     selfA.Host,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mn.node.SetPeersErr(fmt.Errorf("transient discovery outage"))
+	if err := mn.start(t, realm.RoleMinion, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	if st, _ := mn.rt.Status(context.Background()); st.Link == "up" {
+		t.Fatalf("minion linked to non-active cached overlord %s while Peers failed", st.Overlord)
+	}
+	mn.node.SetPeersErr(nil)
+	waitFor(t, "minion recovers to active ovB", func() bool {
+		st, _ := mn.rt.Status(context.Background())
+		return st.Link == "up" && st.Overlord == ovB.node.Self().NodeKey
+	})
+	if got := mn.count(t, events.KindPeerRejected); got != 0 {
+		t.Fatalf("unexpected peer_rejected events (%d) during standby/demoted failover", got)
+	}
+
+	// Also exercise Reconnect step 1 -> step 3 in a single findOverlord pass:
+	// first Peers() call (FindOverlord) fails, forcing Reconnect; step 1 dials cached demoted ovA,
+	// verify refuses it without peer_rejected, and step 3 (second Peers() call) connects to active ovB.
+	mn.stop()
+	if err := ps.UpdateOverlord(selfA.NodeKey, addrA.String(), selfA.Host); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Save(tailnet.CachedOverlord{
+		NodeKey:  selfA.NodeKey,
+		RealmID:  ovA.rt.ident.RealmID(),
+		Epoch:    1,
+		LastAddr: addrA.String(),
+		Host:     selfA.Host,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var peerCalls atomicBoolCounter
+	if err := mn.start(t, realm.RoleMinion, func(c *Config) {
+		c.NewNode = func(tailnet.Config) (tailnet.Node, error) {
+			return &failFirstPeersNode{Node: &reNode{FakeNode: mn.node}, failedOnce: &peerCalls}, nil
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "minion falls through Reconnect step 1 (demoted ovA) to active ovB", func() bool {
+		st, _ := mn.rt.Status(context.Background())
+		return st.Link == "up" && st.Overlord == ovB.node.Self().NodeKey
+	})
+	if got := mn.count(t, events.KindPeerRejected); got != 0 {
+		t.Fatalf("unexpected peer_rejected events (%d) on Reconnect fallback", got)
+	}
+}
+
+type atomicBoolCounter struct {
+	mu   sync.Mutex
+	done bool
+}
+
+type failFirstPeersNode struct {
+	tailnet.Node
+	failedOnce *atomicBoolCounter
+}
+
+func (f *failFirstPeersNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
+	f.failedOnce.mu.Lock()
+	first := !f.failedOnce.done
+	f.failedOnce.done = true
+	f.failedOnce.mu.Unlock()
+	if first {
+		return nil, fmt.Errorf("injected FindOverlord Peers failure")
+	}
+	return f.Node.Peers(ctx)
 }

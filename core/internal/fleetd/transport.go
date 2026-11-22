@@ -90,7 +90,11 @@ func (t *natsTransport) Subscribe(subject string, h fleet.Handler) (fleet.Subscr
 
 type consumeSub struct{ cc jetstream.ConsumeContext }
 
-func (c consumeSub) Unsubscribe() error { c.cc.Stop(); return nil }
+func (c consumeSub) Unsubscribe() error {
+	c.cc.Stop()
+	<-c.cc.Closed()
+	return nil
+}
 
 // swapTransport lets one long-lived Link outlive NATS sessions: the minion's Link seals and
 // queues while offline; Publish fails with errLinkDown until a session sets cur.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -220,6 +221,12 @@ func (r *Runtime) session(ctx context.Context) error {
 		"versions": map[string]any{"core": r.cfg.CoreVersion}}); err != nil {
 		r.cfg.Logf("fleetd: queue hello: %v", err)
 	}
+	checkEvery := r.cfg.ProbeEvery
+	if checkEvery <= 0 || checkEvery > 5*time.Second {
+		checkEvery = 5 * time.Second
+	}
+	checkTick := time.NewTicker(checkEvery)
+	defer checkTick.Stop()
 	for {
 		if _, err := r.Link().DrainOutbox(sctx, r.outbox); err != nil && sctx.Err() == nil {
 			r.cfg.Logf("fleetd: drain outbox: %v", err)
@@ -229,6 +236,14 @@ func (r *Runtime) session(ctx context.Context) error {
 			return nil
 		case <-done:
 			return errLinkDown
+		case <-checkTick.C:
+			// If our connected overlord demoted or turned standby while keeping NATS open,
+			// drop the session so discovery can attach to the active overlord.
+			if st, err := r.fetchRealm(sctx, peer); err == nil &&
+				(st.RealmID != ps.Pin().RealmID || st.RealmPub != ps.Pin().RealmPub || isStandbyOrDemoted(st.State)) {
+				r.cfg.Logf("fleetd: connected overlord %s is %s (not active); reconnecting", peer.Host, st.State)
+				return errLinkDown
+			}
 		case <-r.kick:
 		case <-time.After(r.cfg.RetryEvery):
 		}
@@ -248,6 +263,15 @@ func addrOf(p tailnet.Peer) string {
 
 const dialTimeout = 5 * time.Second
 
+var (
+	errOverlordUnreachable = errors.New("fleetd: overlord probe unreachable")
+	errOverlordNotActive   = errors.New("fleetd: overlord is not active")
+)
+
+func isStandbyOrDemoted(state string) bool {
+	return state == string(realm.StateStandby) || state == string(realm.StateDemoted)
+}
+
 type probeOutcome struct {
 	st  RealmStatus
 	err error
@@ -255,19 +279,28 @@ type probeOutcome struct {
 
 // probeCacheNode wraps a tailnet.Node for a single discovery/reconnect pass: Peers probes all
 // online tag:trellis-overlord candidates concurrently (bounding dead peers to one probe window)
-// and hides same-realm standby/demoted peers whenever an active overlord is present.
+// and hides unreachable or non-active same-realm peers so only active same-realm overlords (and
+// live foreign-realm overlords, for explicit peer_rejected {foreign_realm}) reach verification.
 type probeCacheNode struct {
 	tailnet.Node
 	rt      *Runtime
 	realmID string
 	pubHex  string
 
-	mu     sync.Mutex
-	probed map[string]probeOutcome
+	mu         sync.Mutex
+	probed     map[string]probeOutcome
+	skipReject map[string]string
 }
 
 func newProbeCacheNode(rt *Runtime, pin realm.Pin) *probeCacheNode {
-	return &probeCacheNode{Node: rt.node, rt: rt, realmID: pin.RealmID, pubHex: pin.RealmPub, probed: map[string]probeOutcome{}}
+	return &probeCacheNode{
+		Node:       rt.node,
+		rt:         rt,
+		realmID:    pin.RealmID,
+		pubHex:     pin.RealmPub,
+		probed:     map[string]probeOutcome{},
+		skipReject: map[string]string{},
+	}
 }
 
 func (n *probeCacheNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
@@ -308,19 +341,34 @@ func (n *probeCacheNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
 	}
 	n.mu.Unlock()
 
-	if !hasActive {
-		return peers, nil
-	}
 	filtered := make([]tailnet.Peer, 0, len(peers))
 	for _, p := range peers {
 		if p.Online && p.HasTag(tailnet.TagOverlord) {
-			if out, ok := byKey[p.NodeKey]; ok && out.err == nil && out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex && out.st.State != string(realm.StateActive) {
-				continue
+			if out, ok := byKey[p.NodeKey]; ok {
+				if out.err != nil {
+					n.rt.cfg.Logf("fleetd: overlord candidate %s (%s) unreachable: %v", p.Host, p.NodeKey, out.err)
+					continue
+				}
+				if out.st.RealmID == n.realmID && out.st.RealmPub == n.pubHex &&
+					(isStandbyOrDemoted(out.st.State) || (hasActive && out.st.State != string(realm.StateActive))) {
+					n.rt.cfg.Logf("fleetd: skipping same-realm overlord %s (%s) in state %q", p.Host, p.NodeKey, out.st.State)
+					continue
+				}
 			}
 		}
 		filtered = append(filtered, p)
 	}
 	return filtered, nil
+}
+
+func (n *probeCacheNode) setSkipReject(nodeKey, reason string) {
+	n.mu.Lock()
+	if reason == "" {
+		delete(n.skipReject, nodeKey)
+	} else {
+		n.skipReject[nodeKey] = reason
+	}
+	n.mu.Unlock()
 }
 
 func (n *probeCacheNode) verify(ctx context.Context, p tailnet.Peer) error {
@@ -330,14 +378,46 @@ func (n *probeCacheNode) verify(ctx context.Context, p tailnet.Peer) error {
 	if !ok {
 		st, err := n.rt.fetchRealm(ctx, p)
 		out = probeOutcome{st: st, err: err}
+		n.mu.Lock()
+		n.probed[p.NodeKey] = out
+		n.mu.Unlock()
 	}
 	switch {
 	case out.err != nil:
-		return tailnet.ErrImpostor
+		n.setSkipReject(p.NodeKey, "unreachable: "+out.err.Error())
+		return fmt.Errorf("%w: %v", errOverlordUnreachable, out.err)
 	case out.st.RealmID != n.realmID || out.st.RealmPub != n.pubHex:
+		n.setSkipReject(p.NodeKey, "")
 		return tailnet.ErrForeignRealm
+	case isStandbyOrDemoted(out.st.State):
+		n.setSkipReject(p.NodeKey, "not active (state="+out.st.State+")")
+		return fmt.Errorf("%w: state=%s", errOverlordNotActive, out.st.State)
 	}
+	n.setSkipReject(p.NodeKey, "")
 	return nil
+}
+
+// filterRejects drops non-impostor skips (unreachable or same-realm non-active overlords) so they
+// are logged as skip/unreachable rather than recorded as peer_rejected {reason: impostor}.
+func (n *probeCacheNode) filterRejects(rs []tailnet.Rejected) []tailnet.Rejected {
+	if len(rs) == 0 {
+		return nil
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []tailnet.Rejected
+	for _, r := range rs {
+		if strings.Contains(r.Detail, errOverlordUnreachable.Error()) || strings.Contains(r.Detail, errOverlordNotActive.Error()) {
+			n.rt.cfg.Logf("fleetd: overlord %s (%s) skipped: %s", r.Peer.Host, r.Peer.NodeKey, r.Detail)
+			continue
+		}
+		if why, ok := n.skipReject[r.Peer.NodeKey]; ok && r.Detail != "node key at cached address does not match pinned overlord" {
+			n.rt.cfg.Logf("fleetd: overlord %s (%s) skipped: %s", r.Peer.Host, r.Peer.NodeKey, why)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // findOverlord finds the overlord by tag (scenario 1), rejecting impostors loudly (scenario 2),
@@ -353,7 +433,7 @@ func (r *Runtime) findOverlord(ctx context.Context, ps *realm.PinStore) (net.Con
 	}
 	var conn net.Conn
 	peer, rej, ferr := tailnet.FindOverlord(ctx, discProbe, op)
-	r.rejectPeers(rej)
+	r.rejectPeers(discProbe.filterRejects(rej))
 	if ferr == nil {
 		dctx, cancel := context.WithTimeout(ctx, dialTimeout)
 		conn, ferr = r.node.Dial(dctx, "tcp", net.JoinHostPort(addrOf(peer), PortNATS))
@@ -375,7 +455,7 @@ func (r *Runtime) findOverlord(ctx context.Context, ps *realm.PinStore) (net.Con
 				return r.node.Dial(tctx, "tcp", net.JoinHostPort(addr, PortNATS))
 			},
 		})
-		r.rejectPeers(res.Rejected)
+		r.rejectPeers(recProbe.filterRejects(res.Rejected))
 		if err != nil {
 			return nil, tailnet.Peer{}, errors.Join(ferr, err)
 		}
