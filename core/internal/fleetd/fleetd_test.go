@@ -16,6 +16,7 @@ import (
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/natsx"
+	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/tailnet"
 	"trellis.dev/core/internal/vault"
@@ -892,4 +893,84 @@ func (f *failFirstPeersNode) Peers(ctx context.Context) ([]tailnet.Peer, error) 
 		return nil, fmt.Errorf("injected FindOverlord Peers failure")
 	}
 	return f.Node.Peers(ctx)
+}
+
+// T073: trellisd doctor reports peerapi_compiled_in (with the exact rebuild fix) when the binary still
+// has Tailscale's PeerAPI server, on either role; the flag is injected so both build settings run here.
+func TestDoctorPeerAPICompiledInFinding(t *testing.T) {
+	setCompiled := func(t *testing.T, v bool) {
+		old := peerAPICompiled
+		peerAPICompiled = func() bool { return v }
+		t.Cleanup(func() { peerAPICompiled = old })
+	}
+	hasPeerAPI := func(f []netpolicy.Finding) bool {
+		for _, x := range f {
+			if x.Code == CodePeerAPICompiledIn {
+				if x.Fix != "rebuild with -tags ts_omit_peerapiserver" {
+					t.Fatalf("peerapi finding fix = %q", x.Fix)
+				}
+				return true
+			}
+		}
+		return false
+	}
+	ctx := context.Background()
+
+	for _, compiled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("overlord_compiled_%v", compiled), func(t *testing.T) {
+			setCompiled(t, compiled)
+			r := &Runtime{cfg: Config{Role: realm.RoleOverlord}}
+			f, err := r.Doctor(ctx)
+			if err != nil {
+				t.Fatalf("Doctor: %v", err)
+			}
+			if hasPeerAPI(f) != compiled || len(f) != map[bool]int{true: 1, false: 0}[compiled] {
+				t.Fatalf("overlord findings = %+v, want peerapi finding only when compiled=%v", f, compiled)
+			}
+		})
+
+		t.Run(fmt.Sprintf("minion_compiled_%v", compiled), func(t *testing.T) {
+			setCompiled(t, compiled)
+			fn := tailnet.NewFakeNet()
+			ov := fn.AddNode(tailnet.Peer{Host: "trellis-ov", Tags: []string{"tag:trellis-overlord"}, Online: true})
+			me := fn.AddNode(tailnet.Peer{Host: "trellis-mi", Tags: []string{"tag:trellis-minion"}, Online: true})
+			for _, n := range []*tailnet.FakeNode{ov, me} {
+				if err := n.Start(ctx); err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				t.Cleanup(func() { _ = n.Close() })
+			}
+			for _, port := range []string{"443", "4443", "4222"} {
+				ln, err := ov.Listen("tcp", ":"+port)
+				if err != nil {
+					t.Fatalf("Listen %s: %v", port, err)
+				}
+				t.Cleanup(func() { _ = ln.Close() })
+				go func() {
+					for {
+						c, err := ln.Accept()
+						if err != nil {
+							return
+						}
+						_ = c.Close()
+					}
+				}()
+			}
+			r := &Runtime{cfg: Config{Role: realm.RoleMinion}, node: me}
+			r.peer.Store(ov.Self())
+			f, err := r.Doctor(ctx)
+			if err != nil {
+				t.Fatalf("Doctor: %v", err)
+			}
+			if hasPeerAPI(f) != compiled {
+				t.Fatalf("minion findings = %+v, want peerapi finding=%v", f, compiled)
+			}
+			if compiled && f[0].Code != CodePeerAPICompiledIn {
+				t.Fatalf("peerapi finding must come first, got %+v", f)
+			}
+			if want := map[bool]int{true: 1, false: 0}[compiled]; len(f) != want {
+				t.Fatalf("minion findings = %+v, want %d (policy probe clean)", f, want)
+			}
+		})
+	}
 }

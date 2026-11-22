@@ -245,12 +245,33 @@ func (r *Runtime) Subscribe(kinds []string) (<-chan Delivery, func()) {
 	}
 }
 
+// CodePeerAPICompiledIn is the doctor finding for a trellisd built with Tailscale's PeerAPI server
+// (T073, spec 006 scenario 8): tsnet then listens on a random tailnet port.
+const CodePeerAPICompiledIn = "peerapi_compiled_in"
+
+// peerAPICompiled reports whether the PeerAPI server is compiled in; tests swap it.
+var peerAPICompiled = tailnet.PeerAPIServerCompiled
+
+// buildFindings are the doctor findings about how this binary was built, for either role.
+func buildFindings() []netpolicy.Finding {
+	if !peerAPICompiled() {
+		return nil
+	}
+	return []netpolicy.Finding{{
+		Code:    CodePeerAPICompiledIn,
+		Message: "trellisd was built with Tailscale's PeerAPI server; tsnet opens a TCP listener on a random tailnet port, so this node is not listener-free",
+		Fix:     tailnet.PeerAPIFix,
+	}}
+}
+
 // Doctor runs netpolicy.Probe from this minion through its tailnet node (scenario 11): the
 // overlord's ports 443, 4443, 4222 must answer, another overlord port and every other peer must
 // be blocked. Each Finding carries its exact Fix. On an overlord it returns no probe findings.
+// On either role it first reports peerapi_compiled_in when the binary still has the PeerAPI server.
 func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
+	found := buildFindings()
 	if r.cfg.Role != realm.RoleMinion || r.node == nil {
-		return nil, nil
+		return found, nil
 	}
 	peer, ok := r.peer.Load().(tailnet.Peer)
 	if !ok {
@@ -269,5 +290,9 @@ func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
 			t.OtherPeers = append(t.OtherPeers, netpolicy.PeerTarget{Name: p.Host, Addr: a.String()})
 		}
 	}
-	return netpolicy.Probe(ctx, r.node.Dial, t)
+	probed, err := netpolicy.Probe(ctx, r.node.Dial, t)
+	if err != nil {
+		return nil, err
+	}
+	return append(found, probed...), nil
 }
