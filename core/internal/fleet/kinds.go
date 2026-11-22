@@ -29,14 +29,6 @@ const (
 	DirLocal = "LOCAL" // delivered inside one core to fleet.subscribe only, never on the wire
 )
 
-// Scopes a kind needs (spec 007 design decision 6); ScopeNone marks core system kinds.
-const (
-	ScopeView      = "view"
-	ScopePauseKill = "pause_kill"
-	ScopeWork      = "work"
-	ScopeNone      = "none"
-)
-
 // Origins of a kind: C core only (privileged), X aux through fleet.send.
 const (
 	OriginC = "C"
@@ -57,7 +49,7 @@ type KindSpec struct {
 	Subject   string `json:"subject"`
 	Direction string `json:"direction"`
 	Origin    string `json:"origin"`
-	Scope     string `json:"scope"`
+	Scope     string `json:"scope"` // view|pause_kill|work, or none for core system kinds
 	Payload   string `json:"payload"`
 
 	schema *schemaNode
@@ -91,7 +83,7 @@ func LoadKinds(table []byte, read func(name string) ([]byte, error)) (*Kinds, er
 			return nil, fmt.Errorf("fleet: kind %q: bad origin %q", s.Kind, s.Origin)
 		}
 		switch s.Scope {
-		case ScopeView, ScopePauseKill, ScopeWork, ScopeNone:
+		case "view", "pause_kill", "work", "none":
 		default:
 			return nil, fmt.Errorf("fleet: kind %q: bad scope %q", s.Kind, s.Scope)
 		}

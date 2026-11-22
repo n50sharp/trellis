@@ -20,6 +20,7 @@
 package fleetd
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -34,14 +35,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"trellis.dev/core/internal/audit"
+	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/heartbeat"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/stop"
 	"trellis.dev/core/internal/tailnet"
 )
 
@@ -61,21 +66,32 @@ type HeartbeatHook func(ctx context.Context, r *Runtime, role realm.Role)
 
 // Config configures a Runtime.
 type Config struct {
-	StateDir    string
-	LedgerNode  string // ledger node id, for realm_created
-	Role        realm.Role
-	Host        string // host part of the tsnet hostname; default os.Hostname
-	Ledger      realm.Appender
-	Tailnet     tailnet.Config // AuthKey, ControlURL, Ephemeral; StateDir and Hostname are filled in
-	NewNode     func(tailnet.Config) (tailnet.Node, error)
-	ForceRealm  bool          // --force-realm typed at the console
-	ProbeEvery  time.Duration // overlord probe and stream sync; default 30 s
-	RetryEvery  time.Duration // minion reconnect backoff; default 2 s
-	HeartbeatS  int
-	CoreVersion string
-	OS          string
-	Heartbeat   HeartbeatHook
-	Logf        func(format string, args ...any)
+	StateDir       string
+	LedgerNode     string // ledger node id, for realm_created
+	Role           realm.Role
+	Host           string // host part of the tsnet hostname; default os.Hostname
+	Ledger         realm.Appender
+	Tailnet        tailnet.Config // AuthKey, ControlURL, Ephemeral; StateDir and Hostname are filled in
+	NewNode        func(tailnet.Config) (tailnet.Node, error)
+	ForceRealm     bool          // --force-realm typed at the console
+	ProbeEvery     time.Duration // overlord probe and stream sync; default 30 s
+	RetryEvery     time.Duration // minion reconnect backoff; default 2 s
+	HeartbeatS     int
+	CoreVersion    string
+	OS             string
+	Heartbeat      HeartbeatHook
+	Logf           func(format string, args ...any)
+	Policy         *policy.Engine  // sprint 7 (spec 007 O7e), unused until wave 2: overlord node.join decisions
+	Recorder       *audit.Recorder // join, revoke, scope_change, key_rotated, degraded events
+	PolicySource   string          // as api.Server.PolicySource; "none" is the no-bundle mode
+	GetDir         string          // overlord: directory served at /get/ on :4443
+	CredTTLS       int             // channel credential lifetime; default 3600
+	RequireCred    bool            // overlord: NATS admission needs a credential; default false
+	KeyRotateDays  int             // minion: node key age before rotation; default 90
+	LeaseS         int             // lease in heartbeat.reply; default 90
+	Blobs          *blob.Store     // object transfer source and target
+	Stop           *stop.Store     // minion: local stop for node.pause and node.kill
+	MaxObjectBytes int64           // largest object over the link; default 64 MiB
 }
 
 // Runtime is one core's fleet runtime.
@@ -105,6 +121,9 @@ type Runtime struct {
 	ro      atomic.Uint64 // commands refused while read-only
 
 	dedupe *fleet.Dedupe
+	ovx    overlordExt // sprint 7 overlord state (join_server.go)
+	mnx    minionExt   // sprint 7 minion state (join_client.go)
+	ext    extState    // sprint 7 state of both roles (hooks.go)
 
 	mu       sync.Mutex
 	handlers map[string]fleet.KindHandler
@@ -160,6 +179,8 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
+	cfg.CredTTLS, cfg.KeyRotateDays = cmp.Or(cfg.CredTTLS, 3600), cmp.Or(cfg.KeyRotateDays, 90)
+	cfg.LeaseS, cfg.MaxObjectBytes = cmp.Or(cfg.LeaseS, 90), cmp.Or(cfg.MaxObjectBytes, 64<<20)
 	if cfg.NewNode == nil {
 		cfg.NewNode = func(c tailnet.Config) (tailnet.Node, error) { return tailnet.NewTSNet(c) }
 	}
@@ -191,6 +212,9 @@ func (r *Runtime) Start(ctx context.Context) error {
 		err = r.startOverlord(ctx)
 	} else {
 		err = r.startMinion(ctx)
+	}
+	if err == nil {
+		err = r.startExtras(ctx, r.cfg.Role)
 	}
 	if err != nil {
 		r.Close()
