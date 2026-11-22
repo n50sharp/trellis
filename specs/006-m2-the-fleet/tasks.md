@@ -7,18 +7,18 @@
   tailnet tags, grants and test auth key (owner, verified)
 
 ## Wave 1 (parallel, disjoint files, no API or trellisd edits)
-- [ ] T061 [claude] core `realm` and `registry`: realm identity once (id, Ed25519 realm key in the vault dir,
+- [x] T061 [claude] core `realm` and `registry`: realm identity once (id, Ed25519 realm key in the vault dir,
   epoch 1), role file and explicit role change, minion pin store with highest epoch, epoch and realm fence, second
   overlord state machine (active, standby, refused, demoted), two-signer detector; minimal node registry
   (E11-S01..S04)
-- [ ] T062 [agy] core `tailnet`: interface, tsnet implementation, fake; find overlord by tag and pin; cached
+- [x] T062 [agy] core `tailnet`: interface, tsnet implementation, fake; find overlord by tag and pin; cached
   overlord reconnect order (E09-S01, E09-S02)
-- [ ] T063 [agy] core `netpolicy`: shipped tailnet policy template with tests, policy-file checker, live
+- [x] T063 [agy] core `netpolicy`: shipped tailnet policy template with tests, policy-file checker, live
   reachability probe for doctor with exact fixes (E09-S03)
-- [ ] T064 [claude] core `natsx`: in-process JetStream server on an injected listener, tailnet-identity
+- [x] T064 [claude] core `natsx`: in-process JetStream server on an injected listener, tailnet-identity
   authenticator, per-node permissions, per-minion durable command streams with sync writes and dedupe window,
   hard-kill durability test (E12-S05 server half)
-- [ ] T065 [claude] core `fleet`: fleet kind table and payload schemas, Link (send, request-reply, broadcast,
+- [x] T065 [claude] core `fleet`: fleet kind table and payload schemas, Link (send, request-reply, broadcast,
   subscribe) with Seal/Open on every message, loud rejection, receiver dedupe, SQLite outbox (E12-S05 client half,
   E12-S06, E12-S08)
 
