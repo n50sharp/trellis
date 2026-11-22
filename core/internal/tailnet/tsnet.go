@@ -2,10 +2,12 @@ package tailnet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -118,11 +120,19 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 	if keyPath := strings.TrimSpace(cfg.AuthKey); keyPath != "" {
 		raw, err := os.ReadFile(keyPath)
 		if err != nil {
-			return nil, fmt.Errorf("tailnet: read auth key file %q: %w", keyPath, err)
+			// The installed core deletes the auth key once tsnet has logged in (spec 007 decision 5). A node that
+			// already holds its tailnet state must therefore start without the key instead of failing.
+			if errors.Is(err, os.ErrNotExist) && loggedIn(dir) {
+				raw, err = nil, nil
+			} else {
+				return nil, fmt.Errorf("tailnet: read auth key file %q: %w", keyPath, err)
+			}
 		}
-		authKey = strings.TrimSpace(string(raw))
-		if authKey == "" {
-			return nil, errs.New(errs.EBadRequest, "tailnet: auth key file is empty")
+		if len(raw) > 0 {
+			authKey = strings.TrimSpace(string(raw))
+			if authKey == "" {
+				return nil, errs.New(errs.EBadRequest, "tailnet: auth key file is empty")
+			}
 		}
 	}
 	ring := NewLogRing(defaultLogRingCap, authKey)
@@ -340,4 +350,11 @@ func peerFromNode(n *tailcfg.Node) Peer {
 		Online:  online,
 		OS:      osName,
 	}
+}
+
+// loggedIn reports whether the tsnet state dir already holds a logged-in node, so an auth key file that the
+// installer removed after login is not required again (spec 007 decision 5).
+func loggedIn(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, "tailscaled.state"))
+	return err == nil && info.Size() > 0
 }

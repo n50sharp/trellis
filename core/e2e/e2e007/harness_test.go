@@ -523,6 +523,21 @@ func newFleetNode(t *testing.T, env e7Env, spec nodeSpec) *fleetNode {
 			t.Fatal(err)
 		}
 	}
+	// A minion needs its tailnet auth key where the core reads it (<state>/fleetd/authkey) unless the caller
+	// already placed one (the join scenarios stage their own copy plus the invite).
+	if spec.role == "minion" && n.spec.authKeyFile == "" && env.minionAuthFile != "" {
+		fleetdDir := filepath.Join(n.stateDir, "fleetd")
+		if err := os.MkdirAll(fleetdDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(env.minionAuthFile)
+		if err != nil {
+			t.Fatalf("read minion authkey file: %v", err)
+		}
+		dst := filepath.Join(fleetdDir, "authkey")
+		mustWriteFile(t, dst, raw)
+		n.spec.authKeyFile = dst
+	}
 	mustWriteFile(t, n.sandboxToml, []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"))
 	n.writeCoreConfig(t)
 	t.Cleanup(func() {
@@ -662,6 +677,11 @@ func (n *fleetNode) commonCLIArgs(withAdminEP bool) []string {
 		"--ledger", n.ledgerPath,
 		"--node-id", n.spec.nodeID,
 	}
+	// `trellisd node invite` serves the install line from <release root>/get when get_dir is unset, so the CLI
+	// needs the same release root the node was started with.
+	if n.releaseRoot != "" {
+		args = append(args, "--release-root", n.releaseRoot)
+	}
 	if withAdminEP {
 		args = append(args, adminEndpointFlag(), n.adminEP)
 	}
@@ -698,6 +718,10 @@ func (n *fleetNode) mustCLI(t *testing.T, args ...string) string {
 func (n *fleetNode) nodeInvite(t *testing.T, osName string) string {
 	t.Helper()
 	args := append([]string{"node", "invite", "--os", osName}, n.commonCLIArgs(true)...)
+	// The install line embeds the pending tailnet auth key (spec 007 decision 4/5), read by path.
+	if n.env.minionAuthFile != "" {
+		args = append(args, "--authkey-file", n.env.minionAuthFile)
+	}
 	return strings.TrimSpace(n.mustCLI(t, args...))
 }
 

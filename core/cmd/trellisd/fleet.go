@@ -162,6 +162,7 @@ type fleetCmd struct {
 	stdout, stderr               io.Writer
 	name                         string
 	ttl                          time.Duration
+	releaseRoot                  string
 	getURL, authKeyFile, cfgPath string
 }
 
@@ -183,6 +184,7 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 	c.fs.StringVar(&c.ledgerPath, "ledger", "", "ledger.db (default <state-dir>/ledger.db)")
 	c.fs.StringVar(&c.nodeID, "node-id", "n-local", "local node identifier")
 	c.fs.StringVar(&c.cfgPath, "core-config", budget.DefaultConfigPath(), "core config file ([fleet] get_dir)")
+	c.fs.StringVar(&c.releaseRoot, "release-root", "", "release root (default: parent of --state-dir); get_dir defaults to <root>/get")
 	c.fs.DurationVar(&c.ttl, "ttl", 24*time.Hour, "node invite: invite TTL")
 	c.fs.StringVar(&c.getURL, "get-url", "", "node invite: /get/ base URL")
 	c.fs.StringVar(&c.authKeyFile, "authkey-file", "", "node invite: pending tailnet auth key file")
@@ -476,8 +478,22 @@ func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
 	if err != nil {
 		return err
 	}
+	// get_dir is unset by default. It is resolved without configuration (spec 007 decision 4): <release root>/get
+	// (the layout scripts/release.sh produces) or, failing that, <parent of state dir>/get.
 	if strings.TrimSpace(fc.GetDir) == "" {
-		return errs.New(errs.EBadRequest, "fleet.get_dir is not configured in core config")
+		candidates := []string{filepath.Join(filepath.Dir(filepath.Clean(c.stateDir)), "get")}
+		if root := strings.TrimSpace(c.releaseRoot); root != "" {
+			candidates = append([]string{filepath.Join(root, "get")}, candidates...)
+		}
+		for _, cand := range candidates {
+			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+				fc.GetDir = cand
+				break
+			}
+		}
+	}
+	if info, err := os.Stat(fc.GetDir); err != nil || !info.IsDir() {
+		return errs.New(errs.EBadRequest, fmt.Sprintf("fleet.get_dir %q is not a directory (build one with scripts/release.sh, or set fleet.get_dir)", fc.GetDir))
 	}
 	akPath := strings.TrimSpace(c.authKeyFile)
 	if akPath == "" {

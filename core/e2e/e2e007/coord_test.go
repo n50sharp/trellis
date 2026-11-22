@@ -300,6 +300,7 @@ type coordServer struct {
 	policyDir   string
 	repoRoot    string
 	releaseDir  string
+	minionKey   string
 	overlordKey string
 	token       string
 	ov          *coordNode
@@ -355,6 +356,7 @@ func runCoordinatorMain() error {
 		repoRoot:    repoRoot,
 		releaseDir:  strings.TrimSpace(os.Getenv("TRELLIS_E2E_RELEASE_DIR")),
 		overlordKey: overlordKey,
+		minionKey:   strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUTHKEY_FILE")),
 		token:       token,
 	}
 	defer cs.cleanupAll()
@@ -761,8 +763,15 @@ func (cs *coordServer) handleNodeInvite(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no overlord", 400)
 		return
 	}
-	out, err := exec.Command(cs.trellisdExe, "node", "invite", "--os", req.OS,
-		"--state-dir", ov.stateDir, adminEndpointFlag(), ov.adminEP).CombinedOutput()
+	inviteArgs := []string{"node", "invite", "--os", req.OS, "--state-dir", ov.stateDir,
+		adminEndpointFlag(), ov.adminEP}
+	if ov.relDir != "" {
+		inviteArgs = append(inviteArgs, "--release-root", ov.relDir)
+	}
+	if cs.minionKey != "" {
+		inviteArgs = append(inviteArgs, "--authkey-file", cs.minionKey)
+	}
+	out, err := exec.Command(cs.trellisdExe, inviteArgs...).CombinedOutput()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("%v: %s", err, out), 500)
 		return
