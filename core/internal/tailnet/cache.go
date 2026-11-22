@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -77,12 +78,30 @@ func (c *OverlordCache) Save(entry CachedOverlord) error {
 	if err != nil {
 		return fmt.Errorf("tailnet: encode overlord cache: %w", err)
 	}
-	tmp, err := os.CreateTemp(c.dir, "overlord-*.json.tmp")
+	return writeAtomicFile(c.dir, c.path, append(data, '\n'), func(dir, pattern string) (atomicFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+type atomicFile interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Chmod(os.FileMode) error
+	Close() error
+	Name() string
+}
+
+func writeAtomicFile(dir, path string, payload []byte, createTemp func(string, string) (atomicFile, error)) error {
+	tmp, err := createTemp(dir, "overlord-*.json.tmp")
 	if err != nil {
 		return fmt.Errorf("tailnet: create temp cache file: %w", err)
 	}
 	tmpName := tmp.Name()
-	if _, err := tmp.Write(append(data, '\n')); err == nil {
+	n, err := tmp.Write(payload)
+	if err == nil && n != len(payload) {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
 		err = tmp.Sync()
 	}
 	if err == nil {
@@ -92,7 +111,7 @@ func (c *OverlordCache) Save(entry CachedOverlord) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmpName, c.path)
+		err = os.Rename(tmpName, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmpName)

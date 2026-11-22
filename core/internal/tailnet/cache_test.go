@@ -3,6 +3,7 @@ package tailnet
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -286,6 +287,102 @@ func TestReconnectImpostorRejectedRealKept(t *testing.T) {
 	}
 	if saved.NodeKey != realOv.Self().NodeKey || saved.LastAddr != realAddr.String() || saved.Epoch != 5 {
 		t.Fatalf("saved cache = %+v, want real overlord at %s epoch 5", saved, realAddr)
+	}
+}
+
+type failingAtomicFile struct {
+	name     string
+	writeN   int
+	writeErr error
+	syncErr  error
+	chmodErr error
+	closeErr error
+	synced   bool
+	chmodded bool
+	closed   bool
+}
+
+func (f *failingAtomicFile) Write(p []byte) (int, error) {
+	if f.writeErr != nil {
+		return f.writeN, f.writeErr
+	}
+	if f.writeN > 0 {
+		return f.writeN, nil
+	}
+	return len(p), nil
+}
+
+func (f *failingAtomicFile) Sync() error             { f.synced = true; return f.syncErr }
+func (f *failingAtomicFile) Chmod(os.FileMode) error { f.chmodded = true; return f.chmodErr }
+func (f *failingAtomicFile) Close() error            { f.closed = true; return f.closeErr }
+func (f *failingAtomicFile) Name() string            { return f.name }
+
+func TestWriteAtomicFilePropagatesWriteAndSyncErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		file    failingAtomicFile
+		wantErr error
+		wantSyn bool
+	}{
+		{
+			name:    "write error",
+			file:    failingAtomicFile{writeN: 2, writeErr: errors.New("disk full")},
+			wantErr: errors.New("disk full"),
+		},
+		{
+			name:    "short write",
+			file:    failingAtomicFile{writeN: 2},
+			wantErr: io.ErrShortWrite,
+		},
+		{
+			name:    "sync error",
+			file:    failingAtomicFile{syncErr: errors.New("sync failed")},
+			wantErr: errors.New("sync failed"),
+			wantSyn: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, OverlordCacheFile)
+			const orig = "{\"node_key\":\"keep\"}\n"
+			if err := os.WriteFile(target, []byte(orig), 0o600); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+			tmpPath := filepath.Join(dir, "overlord-test.json.tmp")
+			if err := os.WriteFile(tmpPath, []byte("corrupt"), 0o600); err != nil {
+				t.Fatalf("WriteFile tmp: %v", err)
+			}
+			f := tc.file
+			f.name = tmpPath
+
+			err := writeAtomicFile(dir, target, []byte("{\"node_key\":\"new\"}\n"), func(string, string) (atomicFile, error) {
+				return &f, nil
+			})
+			if err == nil {
+				t.Fatalf("expected error %v, got nil", tc.wantErr)
+			}
+			if errors.Is(tc.wantErr, io.ErrShortWrite) && !errors.Is(err, io.ErrShortWrite) {
+				t.Fatalf("err = %v, want %v", err, io.ErrShortWrite)
+			}
+			if f.synced != tc.wantSyn {
+				t.Fatalf("synced = %v, want %v", f.synced, tc.wantSyn)
+			}
+			if f.chmodded {
+				t.Fatalf("chmod should not be called after write/sync failure")
+			}
+			if !f.closed {
+				t.Fatalf("temp file should be closed on failure")
+			}
+			if _, statErr := os.Stat(tmpPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("temp file %q should be removed, stat err = %v", tmpPath, statErr)
+			}
+			got, readErr := os.ReadFile(target)
+			if readErr != nil || string(got) != orig {
+				t.Fatalf("target file = %q (err=%v), want original %q", string(got), readErr, orig)
+			}
+		})
 	}
 }
 
