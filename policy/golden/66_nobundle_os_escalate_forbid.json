@@ -1,0 +1,22 @@
+{
+  "name": "nobundle_os_escalate_forbid",
+  "description": "No bundle: OS escalation is forbidden, even for a human",
+  "bundle": "none",
+  "request": {
+    "principal": "human:owner",
+    "action": "os.escalate",
+    "resource": {
+      "path": "/usr/bin/apt-get"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "nb-forbid-net-secret-escalate"
+    ]
+  }
+}

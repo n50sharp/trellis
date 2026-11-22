@@ -1,0 +1,25 @@
+{
+  "name": "hardline_schtasks_delete_trellis_broad_bundle_forbid",
+  "description": "Hard line: deleting the Trellis scheduled task is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "C:\\Windows\\System32\\schtasks.exe /Delete /TN \\Trellis\\Boot /F"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-disable-service"
+    ],
+    "hardline": true
+  }
+}

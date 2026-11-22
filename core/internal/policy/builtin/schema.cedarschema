@@ -1,0 +1,50 @@
+// Trellis Harness Cedar Schema
+// Implements docs/spec/01-prd.md (E05, E10), docs/spec/03-architecture.md (ADR-003, 5.1 K4, 9.4, 14 spike N S5),
+// and docs/spec/05-design.md (2.2, 6.3). Join contract: specs/007-m2-join-and-trust design decision 2.
+
+entity Agent = {
+	id: String
+};
+
+entity Plugin = {
+	id: String
+};
+
+entity Human = {
+	id: String
+};
+
+// A joining fleet node; the principal is node:<host> with host taken from Tailscale WhoIs.
+entity Node = {
+	id: String
+};
+
+entity Resource = {
+	path: String,
+	path_lc: String,
+	host: String,
+	host_class: String,
+	in_workspace: Bool,
+	// Optional, set by the caller (core/internal/policy passes Resource.Attrs as strings).
+	tag?: String,            // node.join: tailnet tag, e.g. "tag:trellis-pending"
+	invite?: String,         // node.join: valid|none|expired|used|unknown
+	duplicate_host?: String, // node.join: "true" when the WhoIs host matches an existing registry row
+	argv?: String            // exec.run: the command line, argv joined with single spaces
+};
+
+type RequestContext = {
+	risk: Long,
+	workspace_root: String
+};
+
+action "fs.read", "fs.write", "fs.delete", "exec.run", "net.request", "os.escalate", "secret.use", "secret.read" appliesTo {
+	principal: [Agent, Plugin, Human],
+	resource: [Resource],
+	context: RequestContext
+};
+
+action "node.join" appliesTo {
+	principal: [Node],
+	resource: [Resource],
+	context: RequestContext
+};

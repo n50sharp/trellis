@@ -1,0 +1,25 @@
+{
+  "name": "hardline_rm_rf_root_broad_bundle_forbid",
+  "description": "Hard line: recursive rm of the filesystem root is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "rm -rf /"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-disk-wipe"
+    ],
+    "hardline": true
+  }
+}

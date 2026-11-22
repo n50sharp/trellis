@@ -1,0 +1,25 @@
+{
+  "name": "hardline_mkfs_broad_bundle_forbid",
+  "description": "Hard line: mkfs is forbidden even when the bundle permits everything",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "exec.run",
+    "resource": {
+      "attrs": {
+        "argv": "mkfs.ext4 /dev/sdb1"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-disk-wipe"
+    ],
+    "hardline": true
+  }
+}

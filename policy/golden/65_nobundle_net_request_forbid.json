@@ -1,0 +1,22 @@
+{
+  "name": "nobundle_net_request_forbid",
+  "description": "No bundle: network requests are forbidden for every principal",
+  "bundle": "none",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "api.anthropic.com"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "nb-forbid-net-secret-escalate"
+    ]
+  }
+}

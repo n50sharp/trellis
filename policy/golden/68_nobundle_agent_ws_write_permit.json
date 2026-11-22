@@ -1,0 +1,22 @@
+{
+  "name": "nobundle_agent_ws_write_permit",
+  "description": "No bundle: an agent writing inside its workspace at routine risk is permitted",
+  "bundle": "none",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/srv/trellis/ws/coder/src/main.go"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "nb-permit-agent-workspace"
+    ]
+  }
+}

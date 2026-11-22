@@ -1,13 +1,15 @@
 // Package policy implements the Cedar policy decision engine for the Trellis core.
 //
 // Spec references:
-//   - docs/spec/01-prd.md: E05 (workspace boundary, escalations), E10 (E10-S01, E10-S03, E10-S05)
+//   - docs/spec/01-prd.md: E05 (workspace boundary, escalations), E10 (E10-S01, E10-S03, E10-S05), E26-S02
 //   - docs/spec/03-architecture.md: section 5.1 K4, section 9.4, section 12 ADR-003, section 14 spike N S5
 //   - docs/spec/05-design.md: section 2.2 (policy.decide), section 6.3 (Engine.Decide, Engine.Swap)
+//   - specs/007-m2-join-and-trust/spec.md: design decisions 2, 12, 13
 package policy
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,6 +127,7 @@ type Decision struct {
 	PolicyIDs     []string `json:"policy_ids"`
 	Errors        []string `json:"errors,omitempty"`
 	BundleVersion string   `json:"bundle_version,omitempty"`
+	Hardline      bool     `json:"hardline,omitempty"`
 }
 
 // IsPermit reports whether the decision is Permit.
@@ -139,11 +142,44 @@ func (d Decision) IsAsk() bool { return d.Effect == Ask }
 // String returns the string form of the decision effect ("permit", "forbid", or "ask").
 func (d Decision) String() string { return string(d.Effect) }
 
+//go:embed builtin/schema.cedarschema
+var builtinSchemaBytes []byte
+
+//go:embed builtin/hardline.cedar
+var builtinHardlineBytes []byte
+
+//go:embed builtin/nobundle.cedar
+var builtinNoBundleBytes []byte
+
+var (
+	hardlineSet      *cedar.PolicySet
+	noBundleCompiled *compiledBundle
+)
+
+func init() {
+	rs, err := compileSchema(builtinSchemaBytes)
+	if err == nil {
+		hardlineSet, err = compilePolicySet(rs, "hardline.cedar", builtinHardlineBytes)
+	}
+	var nbSet *cedar.PolicySet
+	if err == nil {
+		nbSet, err = compilePolicySet(rs, "nobundle.cedar", builtinNoBundleBytes)
+	}
+	if err != nil {
+		panic(err)
+	}
+	noBundleCompiled = &compiledBundle{
+		version: "none", schemaBytes: builtinSchemaBytes,
+		resolvedSchema: rs, policySet: nbSet, noBundle: true,
+	}
+}
+
 type compiledBundle struct {
 	version        string
 	schemaBytes    []byte
 	resolvedSchema *resolved.Schema
 	policySet      *cedar.PolicySet
+	noBundle       bool
 }
 
 // Engine evaluates Requests against an atomically swappable Cedar policy Bundle.
@@ -158,6 +194,22 @@ func NewEngine(b Bundle) (*Engine, error) {
 		return nil, err
 	}
 	return e, nil
+}
+
+// NewNoBundleEngine returns an Engine loaded with the built-in no-bundle policy set.
+func NewNoBundleEngine() *Engine {
+	e := &Engine{}
+	e.active.Store(noBundleCompiled)
+	return e
+}
+
+// NoBundle reports whether the engine is using the built-in no-bundle fallback.
+func (e *Engine) NoBundle() bool {
+	if e == nil {
+		return false
+	}
+	cur := e.active.Load()
+	return cur != nil && cur.noBundle
 }
 
 // LoadBundleFromDir loads schema.cedarschema and default.cedar from the given policy directory.
@@ -179,6 +231,58 @@ func LoadBundleFromDir(dir string) (Bundle, error) {
 	}, nil
 }
 
+func compileSchema(raw []byte) (*resolved.Schema, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, errors.New("policy: bundle contains empty schema")
+	}
+	var s schema.Schema
+	s.SetFilename("schema.cedarschema")
+	if err := s.UnmarshalCedar(raw); err != nil {
+		return nil, fmt.Errorf("policy: parse schema: %w", err)
+	}
+	rs, err := s.Resolve()
+	if err != nil {
+		return nil, fmt.Errorf("policy: resolve schema: %w", err)
+	}
+	return rs, nil
+}
+
+func compilePolicySet(rs *resolved.Schema, name string, raw []byte) (*cedar.PolicySet, error) {
+	list, err := cedar.NewPolicyListFromBytes(name, raw)
+	if err != nil {
+		return nil, fmt.Errorf("policy: parse policies: %w", err)
+	}
+	if len(list) == 0 {
+		return nil, errors.New("policy: bundle parsed zero policies")
+	}
+	ps := cedar.NewPolicySet()
+	for i, p := range list {
+		id := cedar.PolicyID(fmt.Sprintf("policy%d", i))
+		if annID, ok := p.Annotations()["id"]; ok {
+			trimmed := strings.TrimSpace(string(annID))
+			if trimmed == "" {
+				return nil, fmt.Errorf("policy: empty @id annotation on policy %d", i)
+			}
+			id = cedar.PolicyID(trimmed)
+		}
+		if ps.Get(id) != nil {
+			return nil, fmt.Errorf("policy: duplicate policy id %q", id)
+		}
+		ps.Add(id, p)
+	}
+	validator := validate.New(rs, validate.WithStrict())
+	var valErrs []error
+	for id, p := range ps.All() {
+		if err := validator.Policy(string(id), (*expast.Policy)(p.AST())); err != nil {
+			valErrs = append(valErrs, err)
+		}
+	}
+	if len(valErrs) > 0 {
+		return nil, fmt.Errorf("policy: schema validation failed: %w", errors.Join(valErrs...))
+	}
+	return ps, nil
+}
+
 // Swap validates and compiles the new bundle before performing an atomic pointer swap.
 // If validation or compilation fails, the previous bundle remains active and an error is returned.
 func (e *Engine) Swap(b Bundle) error {
@@ -189,22 +293,13 @@ func (e *Engine) Swap(b Bundle) error {
 	var (
 		rs          *resolved.Schema
 		schemaBytes []byte
+		err         error
 	)
 
 	if b.Schema != nil {
-		if len(bytes.TrimSpace(b.Schema)) == 0 {
-			return errors.New("policy: bundle contains empty schema")
+		if rs, err = compileSchema(b.Schema); err != nil {
+			return err
 		}
-		var s schema.Schema
-		s.SetFilename("schema.cedarschema")
-		if err := s.UnmarshalCedar(b.Schema); err != nil {
-			return fmt.Errorf("policy: parse schema: %w", err)
-		}
-		resolvedSchema, err := s.Resolve()
-		if err != nil {
-			return fmt.Errorf("policy: resolve schema: %w", err)
-		}
-		rs = resolvedSchema
 		schemaBytes = bytes.Clone(b.Schema)
 	} else if cur := e.active.Load(); cur != nil && cur.resolvedSchema != nil {
 		rs = cur.resolvedSchema
@@ -213,65 +308,41 @@ func (e *Engine) Swap(b Bundle) error {
 		return errors.New("policy: bundle missing schema and engine has no active schema")
 	}
 
-	list, err := cedar.NewPolicyListFromBytes("bundle.cedar", b.Policies)
+	ps, err := compilePolicySet(rs, "bundle.cedar", b.Policies)
 	if err != nil {
-		return fmt.Errorf("policy: parse policies: %w", err)
-	}
-	if len(list) == 0 {
-		return errors.New("policy: bundle parsed zero policies")
+		return err
 	}
 
-	ps := cedar.NewPolicySet()
-	for i, p := range list {
-		id := cedar.PolicyID(fmt.Sprintf("policy%d", i))
-		if annID, ok := p.Annotations()["id"]; ok {
-			trimmed := strings.TrimSpace(string(annID))
-			if trimmed == "" {
-				return fmt.Errorf("policy: empty @id annotation on policy %d", i)
-			}
-			id = cedar.PolicyID(trimmed)
-		}
-		if ps.Get(id) != nil {
-			return fmt.Errorf("policy: duplicate policy id %q", id)
-		}
-		ps.Add(id, p)
-	}
-
-	validator := validate.New(rs, validate.WithStrict())
-	var valErrs []error
-	for id, p := range ps.All() {
-		if err := validator.Policy(string(id), (*expast.Policy)(p.AST())); err != nil {
-			valErrs = append(valErrs, err)
-		}
-	}
-	if len(valErrs) > 0 {
-		return fmt.Errorf("policy: schema validation failed: %w", errors.Join(valErrs...))
-	}
-
-	compiled := &compiledBundle{
+	e.active.Store(&compiledBundle{
 		version:        b.Version,
 		schemaBytes:    schemaBytes,
 		resolvedSchema: rs,
 		policySet:      ps,
-	}
-	e.active.Store(compiled)
+	})
 	return nil
 }
 
-// Decide evaluates req against the active policy bundle and returns Permit, Forbid, or Ask
-// along with the sorted matching policy IDs.
+// Decide evaluates req against the embedded hard line first, then the active policy bundle,
+// returning Permit, Forbid, or Ask along with the sorted matching policy IDs.
 func (e *Engine) Decide(req Request) Decision {
 	cur := e.active.Load()
-	if cur == nil || cur.policySet == nil {
-		return Decision{
-			Effect:    Ask,
-			Reasons:   []string{},
-			PolicyIDs: []string{},
-		}
+	ver := ""
+	if cur != nil {
+		ver = cur.version
 	}
-
 	cedarReq, entities := buildCedarInput(req)
-	cedarDec, diag := cur.policySet.IsAuthorized(entities, cedarReq)
+	if hl := evalPolicySet(hardlineSet, entities, cedarReq, ver); hl.Effect == Forbid {
+		hl.Hardline = true
+		return hl
+	}
+	if cur == nil || cur.policySet == nil {
+		return Decision{Effect: Ask, Reasons: []string{}, PolicyIDs: []string{}}
+	}
+	return evalPolicySet(cur.policySet, entities, cedarReq, cur.version)
+}
+
+func evalPolicySet(ps *cedar.PolicySet, entities cedar.EntityMap, cedarReq cedar.Request, version string) Decision {
+	cedarDec, diag := ps.IsAuthorized(entities, cedarReq)
 
 	reasons := make([]string, 0, len(diag.Reasons)+len(diag.Errors))
 	for _, r := range diag.Reasons {
@@ -286,7 +357,7 @@ func (e *Engine) Decide(req Request) Decision {
 		diagErrs = make([]string, 0, len(diag.Errors))
 		for _, e := range diag.Errors {
 			diagErrs = append(diagErrs, fmt.Sprintf("%s: %s", e.PolicyID, e.Message))
-			p := cur.policySet.Get(e.PolicyID)
+			p := ps.Get(e.PolicyID)
 			if p == nil || p.Effect() == cedar.Forbid {
 				forbidErrored = true
 				if !slices.Contains(reasons, string(e.PolicyID)) {
@@ -318,7 +389,7 @@ func (e *Engine) Decide(req Request) Decision {
 		Reasons:       reasons,
 		PolicyIDs:     slices.Clone(reasons),
 		Errors:        diagErrs,
-		BundleVersion: cur.version,
+		BundleVersion: version,
 	}
 }
 
@@ -363,6 +434,9 @@ func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 	for k, v := range req.Resource.Attrs {
 		ck := cedar.String(k)
 		if _, exists := resAttrs[ck]; !exists {
+			if k == "argv" {
+				v = normalizeArgv(v)
+			}
 			resAttrs[ck] = cedar.String(v)
 		}
 	}
@@ -391,6 +465,16 @@ func buildCedarInput(req Request) (cedar.Request, cedar.EntityMap) {
 		Resource:  resourceUID,
 		Context:   ctxRecord,
 	}, entities
+}
+
+var argvReplacer = strings.NewReplacer(`\`, "/", `"`, "", `'`, "", "`", "", ";", " ", "&", " ", "|", " ", "(", " ", ")", " ")
+
+func normalizeArgv(raw string) string {
+	fields := strings.Fields(argvReplacer.Replace(strings.ToLower(raw)))
+	if len(fields) == 0 {
+		return ""
+	}
+	return " " + strings.Join(fields, " ") + " "
 }
 
 func parsePrincipal(raw string) (cedar.EntityType, string) {
