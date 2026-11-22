@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""T079 (spec 007 design decisions 15 and 16, scenario 14): scripts/release.sh and packaging/linux/build-deb.sh.
+
+Builds linux/amd64 once into a temp dir, signed with a throwaway Ed25519 key made here, then checks SHA256SUMS,
+every .sig.json (with aux/scripts/sign-artifact.mts) and the .deb. No network, no root."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parent
+RELEASE_SH = SCRIPTS_DIR / "release.sh"
+BUILD_DEB = REPO_ROOT / "packaging" / "linux" / "build-deb.sh"
+SIGNER = REPO_ROOT / "aux" / "scripts" / "sign-artifact.mts"
+VERSION = "0.7.9-t079"
+KEY_ID = "owner-release-test"
+
+GEN_KEY = (
+    "const {generateKeyPairSync}=require('node:crypto');"
+    "process.stdout.write(generateKeyPairSync('ed25519').privateKey.export({format:'pem',type:'pkcs8'}))"
+)
+
+
+def run(cmd, env=None, check=True):
+    res = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env=env)
+    if check and res.returncode != 0:
+        raise AssertionError(f"{cmd} failed ({res.returncode}):\n{res.stdout}\n{res.stderr}")
+    return res
+
+
+def tools_missing():
+    return [t for t in ("go", "node", "git", "sha256sum", "dpkg-deb") if shutil.which(t) is None]
+
+
+def clean_env(**extra):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TRELLIS_RELEASE_")}
+    env.update(extra)
+    return env
+
+
+@unittest.skipIf(tools_missing(), f"missing tools: {tools_missing()}")
+class ReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="test_release_"))
+        cls.key = cls.tmp / "release.pem"
+        cls.key.write_text(run(["node", "-e", GEN_KEY]).stdout)
+        cls.key.chmod(0o600)
+        cls.pub = run(["node", SIGNER, "pubkey", "--key-file", cls.key]).stdout.strip()
+        cls.out = cls.tmp / "dist"
+        env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(cls.key), TRELLIS_RELEASE_KEY_ID=KEY_ID)
+        # --allow-dirty: the suite runs from a working tree that may hold uncommitted work.
+        cls.res = run(["bash", RELEASE_SH, VERSION, "--out", cls.out, "--targets", "linux/amd64", "--allow-dirty"], env=env)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def files(self):
+        return sorted(p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file())
+
+    def test_layout_and_key_not_printed(self):
+        files = self.files()
+        for want in ("VERSION", "SHA256SUMS", "SHA256SUMS.sig.json", "linux-amd64/trellisd", "linux-amd64/trellisd.sig.json",
+                     "linux-amd64/trellis-boot", "linux-amd64/trellis-boot.sig.json", "policy/default.cedar",
+                     f"trellis_{VERSION}_amd64.deb"):
+            self.assertIn(want, files)
+        self.assertEqual((self.out / "VERSION").read_text().strip(), VERSION)
+        key_text = self.key.read_text()
+        body = "".join(l for l in key_text.splitlines() if not l.startswith("-----"))
+        for stream in (self.res.stdout, self.res.stderr):
+            self.assertNotIn(body, stream)
+            self.assertNotIn("PRIVATE KEY", stream)
+
+    def test_sha256sums_lists_every_file(self):
+        lines = (self.out / "SHA256SUMS").read_text().splitlines()
+        listed = []
+        for line in lines:
+            m = re.fullmatch(r"([0-9a-f]{64})  (\S.*)", line)
+            self.assertIsNotNone(m, f"not sha256sum format: {line!r}")
+            listed.append(m.group(2))
+        expect = [f for f in self.files() if f not in ("SHA256SUMS", "SHA256SUMS.sig.json")]
+        self.assertEqual(sorted(listed), expect)
+        # The installable .deb is inside the pinned, signed checksum chain (spec 007 decision 4, scenario 1).
+        self.assertIn(f"trellis_{VERSION}_amd64.deb", listed)
+        res = subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd=self.out,
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_every_signature_verifies_with_node(self):
+        sigs = [f for f in self.files() if f.endswith(".sig.json")]
+        self.assertEqual(len(sigs), 3)  # trellisd, trellis-boot, SHA256SUMS
+        for sig in sigs:
+            target = self.out / sig[: -len(".sig.json")]
+            meta = json.loads((self.out / sig).read_text())
+            want_kind = "metadata" if target.name == "SHA256SUMS" else "core"
+            self.assertEqual(meta["kind"], want_kind, sig)
+            self.assertEqual(meta["version"], VERSION)
+            self.assertEqual([s["key_id"] for s in meta["signers"]], [KEY_ID])
+            run(["node", SIGNER, "verify", target, "--pub", self.pub])
+        names = {json.loads((self.out / s).read_text())["name"] for s in sigs}
+        self.assertEqual(names, {"trellisd-linux-amd64", "trellis-boot-linux-amd64", "SHA256SUMS"})
+        # A wrong key is refused.
+        other = self.tmp / "other.pem"
+        other.write_text(run(["node", "-e", GEN_KEY]).stdout)
+        other_pub = run(["node", SIGNER, "pubkey", "--key-file", other]).stdout.strip()
+        res = run(["node", SIGNER, "verify", self.out / "SHA256SUMS", "--pub", other_pub], check=False)
+        self.assertNotEqual(res.returncode, 0)
+
+    def test_binary_has_baked_version(self):
+        res = run([self.out / "linux-amd64" / "trellisd", "version"], env={"PATH": ""})
+        self.assertRegex(res.stdout.strip(), rf"^trellisd {re.escape(VERSION)} \([0-9a-f]+\) linux/amd64$")
+
+    def test_deb(self):
+        debdir = self.tmp / "deb"
+        res = run(["bash", BUILD_DEB, self.out, "amd64", "--out", debdir])
+        deb = debdir / f"trellis_{VERSION}_amd64.deb"
+        self.assertEqual(res.stdout.strip(), str(deb))
+        info = run(["dpkg-deb", "--info", deb]).stdout
+        self.assertIn("Package: trellis", info)
+        self.assertIn(f"Version: {VERSION}", info)
+        self.assertIn("Architecture: amd64", info)
+        self.assertRegex(info, r"\bpostinst\b")
+        self.assertRegex(info, r"\bprerm\b")
+        contents = run(["dpkg-deb", "--contents", deb]).stdout
+        for path in ("./opt/trellis/bin/trellisd", "./opt/trellis/bin/trellis-boot", "./opt/trellis/bin/trellisd.sig.json",
+                     "./etc/trellis/policy/default.cedar", "./lib/systemd/system/trellis-boot.service"):
+            self.assertIn(path, contents)
+        self.assertRegex(contents, r"(?m)^-rwxr-xr-x root/root .* \./opt/trellis/bin/trellisd$")
+        ctrl = self.tmp / "ctrl"
+        run(["dpkg-deb", "--control", deb, ctrl])
+        postinst = (ctrl / "postinst").read_text()
+        prerm = (ctrl / "prerm").read_text()
+        self.assertIn("systemctl enable", postinst)
+        self.assertRegex(postinst, r"if \[ -f /etc/trellis/core\.toml \]; then\s+systemctl start")
+        self.assertIn("systemctl stop", prerm)
+        self.assertIn("systemctl disable", prerm)
+        for name in ("postinst", "prerm", "postrm"):
+            text = (ctrl / name).read_text()
+            self.assertNotRegex(text, r"\b(curl|wget|apt-get|apt|nc|ssh|tailscale)\b", name)
+            self.assertTrue(os.access(ctrl / name, os.X_OK), name)
+        unit = self.tmp / "root"
+        run(["dpkg-deb", "--extract", deb, unit])
+        unit_text = (unit / "lib/systemd/system/trellis-boot.service").read_text()
+        self.assertEqual(unit_text, (REPO_ROOT / "packaging/linux/trellis-boot.service").read_text())
+        # core.toml gates only the postinst start, never the unit: a reboot must bring the core back.
+        self.assertNotIn("Condition", unit_text)
+        self.assertRegex(unit_text, r"(?m)^WantedBy=multi-user\.target$")
+        # The .deb release.sh put under SHA256SUMS is the same package build-deb.sh makes from that release.
+        released = run(["dpkg-deb", "--contents", self.out / f"trellis_{VERSION}_amd64.deb"]).stdout
+        self.assertEqual(released, contents)
+
+    def test_no_deb_flag(self):
+        out = self.tmp / "nodeb"
+        env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_KEY_ID=KEY_ID)
+        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-deb"], env=env)
+        self.assertEqual(list(out.glob("*.deb")), [])
+        self.assertNotIn(".deb", (out / "SHA256SUMS").read_text())
+
+
+@unittest.skipIf(tools_missing(), f"missing tools: {tools_missing()}")
+class ReleaseRefusalTests(unittest.TestCase):
+    """Refusals happen before any build, in a throwaway local clone (no network)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="test_release_refuse_"))
+        self.clone = self.tmp / "repo"
+        run(["git", "clone", "--quiet", "--shared", "--no-checkout", REPO_ROOT, self.clone])
+        run(["git", "-C", self.clone, "checkout", "--quiet", "HEAD"])
+        # The clone carries this script as it is on disk now, so the test sees uncommitted edits too.
+        shutil.copy2(RELEASE_SH, self.clone / "scripts" / "release.sh")
+        shutil.copytree(REPO_ROOT / "packaging" / "linux", self.clone / "packaging" / "linux", dirs_exist_ok=True)
+        tracked = run(["git", "-C", self.clone, "ls-files", "scripts/release.sh", "packaging/linux"]).stdout.split()
+        run(["git", "-C", self.clone, "update-index", "--assume-unchanged", *tracked])
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def release(self, *args, env=None):
+        return run(["bash", self.clone / "scripts" / "release.sh", VERSION, "--out", self.tmp / "out", *args],
+                   env=env or clean_env(), check=False)
+
+    def test_refuses_dirty_tree(self):
+        (self.clone / "untracked.txt").write_text("x")
+        res = self.release("--unsigned")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("dirty", res.stderr)
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_refuses_missing_key_unless_unsigned(self):
+        res = self.release()
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("TRELLIS_RELEASE_KEY_FILE", res.stderr)
+        self.assertIn("--unsigned", res.stderr)
+        res = self.release(env=clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.tmp / "nope.pem")))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertNotIn("nope.pem", res.stderr)
+
+    def test_unsigned_writes_no_signatures(self):
+        res = self.release("--unsigned", "--targets", "linux/amd64")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("UNSIGNED", res.stdout)
+        out = self.tmp / "out"
+        self.assertEqual(list(out.rglob("*.sig.json")), [])
+        self.assertTrue((out / "SHA256SUMS").is_file())
+        self.assertTrue((out / "linux-amd64" / "trellisd").is_file())
+        self.assertIn(f"trellis_{VERSION}_amd64.deb", (out / "SHA256SUMS").read_text())
+
+    def test_rejects_bad_version(self):
+        res = run(["bash", self.clone / "scripts" / "release.sh", "not-a-version", "--unsigned"], env=clean_env(), check=False)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("not of the form", res.stderr)
+
+if __name__ == "__main__":
+    unittest.main()

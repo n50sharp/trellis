@@ -1,0 +1,26 @@
+#!/bin/sh
+# T079 (spec 007 design decision 15): enable trellis-boot; start it only once /etc/trellis/core.toml exists
+# (the installer writes it). No network.
+set -e
+
+UNIT=trellis-boot.service
+
+case "$1" in
+  configure|abort-upgrade|abort-deconfigure|abort-remove)
+    if command -v systemctl >/dev/null 2>&1; then
+      if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+      fi
+      systemctl enable "$UNIT"
+      if [ -d /run/systemd/system ]; then
+        if [ -f /etc/trellis/core.toml ]; then
+          systemctl start "$UNIT"
+        else
+          echo "trellis: $UNIT enabled; it starts once /etc/trellis/core.toml exists (run the installer)"
+        fi
+      fi
+    fi
+    ;;
+esac
+
+exit 0

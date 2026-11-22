@@ -1,0 +1,14 @@
+#!/bin/sh
+# T079: reload systemd after the unit file is gone. State (/var/lib/trellis) and config (/etc/trellis/*.toml)
+# are kept on remove and purge alike: the ledger is the node's history. No network.
+set -e
+
+case "$1" in
+  remove|purge)
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+      systemctl daemon-reload || true
+    fi
+    ;;
+esac
+
+exit 0
