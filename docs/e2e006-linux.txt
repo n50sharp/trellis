@@ -1,51 +1,23 @@
 === RUN   TestS01_FindByTag
---- PASS: TestS01_FindByTag (7.75s)
+--- PASS: TestS01_FindByTag (8.33s)
 === RUN   TestS02_Impostor
---- PASS: TestS02_Impostor (32.31s)
+--- PASS: TestS02_Impostor (31.14s)
 === RUN   TestS03_DiscoveryFailure
---- PASS: TestS03_DiscoveryFailure (24.83s)
+--- PASS: TestS03_DiscoveryFailure (24.40s)
 === RUN   TestS04_RealmOnce
---- PASS: TestS04_RealmOnce (44.95s)
+--- PASS: TestS04_RealmOnce (39.64s)
 === RUN   TestS05_SignedAndFenced
-    s01_s05_test.go:491: checker counter for "stale_epoch" is 0 (counters=map[foreign_realm:1 unknown_kind:1 unsigned:1])
---- FAIL: TestS05_SignedAndFenced (13.88s)
+    s01_s05_test.go:495: published bad-frame msg_ids: [01M80QCNBERABQHD6B847Y574K 01M80QCW17B4P9SCK1R22KDN8D 01M80QCW18ACJ25FQ98QXRV1HS 01M80QCW18ACJ25FQ98QXRV1HT]
+    s01_s05_test.go:495: received bad-frame msg_ids: [01M80QCNBERABQHD6B847Y574K 01M80QCW17B4P9SCK1R22KDN8D 01M80QCW18ACJ25FQ98QXRV1HS 01M80QCW18ACJ25FQ98QXRV1HT]
+--- PASS: TestS05_SignedAndFenced (12.20s)
 === RUN   TestS06_SecondOverlord
-    s06_s11_test.go:158: timed out after 1m0s waiting for: s06mn link up
---- FAIL: TestS06_SecondOverlord (144.66s)
+--- PASS: TestS06_SecondOverlord (94.62s)
 === RUN   TestS07_NoLostCommand
---- PASS: TestS07_NoLostCommand (22.15s)
+--- PASS: TestS07_NoLostCommand (25.99s)
 === RUN   TestS09_OfflineOutbox
---- PASS: TestS09_OfflineOutbox (15.83s)
+--- PASS: TestS09_OfflineOutbox (15.44s)
 === RUN   TestS10_Heartbeat
---- PASS: TestS10_Heartbeat (70.06s)
+--- PASS: TestS10_Heartbeat (80.33s)
 === RUN   TestS11_PolicyCheck
-    s06_s11_test.go:732: trellisd [doctor --core-config /tmp/trellis-test-e6-mn-3057262980/core.toml --admin-socket /tmp/trellis-e6ep-1399855778/mn-admin.sock --config /tmp/trellis-test-e6-mn-3057262980/sandbox.toml --homes-dir /tmp/trellis-test-e6-mn-3057262980/homes --workspaces-dir /tmp/trellis-test-e6-mn-3057262980/ws --archive-dir /tmp/trellis-test-e6-mn-3057262980/archive] exit=1
-        stdout:
-        {
-          "sandbox": {
-            "mechanism": "landlock",
-            "reason": "landlock ABI v8 active; bwrap unavailable: bwrap binary not found"
-          },
-          "fence": {
-            "table_present": false,
-            "drift": false,
-            "reason": "table inet trellis not present"
-          },
-          "fleet": {
-            "enabled": true,
-            "probe": "ran",
-            "findings": [
-              {
-                "code": "overlord_port_blocked",
-                "message": "Minion failed to reach overlord 100.90.90.51 on tcp:443: connect tcp 100.90.90.51:443: connection was refused.",
-                "fix": "Ensure tagOwners defines all three Trellis tags and grants includes: {\"src\": [\"tag:trellis-pending\", \"tag:trellis-minion\"], \"dst\": [\"tag:trellis-overlord\"], \"ip\": [\"tcp:443\", \"tcp:4443\", \"tcp:4222\"]},"
-              }
-            ]
-          }
-        }
-        
-        stderr:
-        tailnet policy: overlord_port_blocked: Minion failed to reach overlord 100.90.90.51 on tcp:443: connect tcp 100.90.90.51:443: connection was refused.
-          fix: Ensure tagOwners defines all three Trellis tags and grants includes: {"src": ["tag:trellis-pending", "tag:trellis-minion"], "dst": ["tag:trellis-overlord"], "ip": ["tcp:443", "tcp:4443", "tcp:4222"]},
---- FAIL: TestS11_PolicyCheck (33.62s)
-FAIL
+--- PASS: TestS11_PolicyCheck (60.84s)
+PASS
