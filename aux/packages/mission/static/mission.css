@@ -1,0 +1,375 @@
+/* Trellis Mission full-page shell (spec 009 design decisions 5, 6, 7; docs/spec/05-design.md section 11).
+   Linked after theme/ember.css; uses ember tokens and .card, never another page background. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 24px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+
+.topbar-brand,
+.topbar-controls,
+.header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topbar-brand h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--grad);
+}
+
+.picker-label,
+.muted-note,
+.field-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-label {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+input[type="text"],
+textarea,
+select {
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 9px;
+  font: inherit;
+}
+
+input[type="text"]:disabled,
+textarea:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+select {
+  min-width: 200px;
+}
+
+.btn {
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--elev);
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--grad-btn);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.btn-small {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.owner-badge,
+.status-pill,
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-2);
+  background: var(--card-2);
+  color: var(--text-2);
+}
+
+.state-running,
+.state-done {
+  color: var(--ok-text);
+  border-color: var(--ok);
+}
+
+.state-planned,
+.state-judging {
+  color: var(--attn-text);
+  border-color: var(--attn);
+}
+
+.state-blocked,
+.state-failed {
+  color: var(--block-text);
+  border-color: var(--block);
+}
+
+.state-draft {
+  color: var(--off-text);
+  border-color: var(--off);
+}
+
+.tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+
+.tab-btn {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 12px;
+  background: var(--card-2);
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--elev);
+}
+
+.mission-shell,
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.panel {
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.panel-header h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.mono-meta {
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.create-form,
+.plan-editor,
+.field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fields-grid,
+.lists-grid,
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.window-row,
+.list-add-row,
+.app-add-row,
+.form-actions,
+.chat-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.window-row input {
+  flex: 1;
+  min-width: 72px;
+}
+
+.list-add-row input,
+.app-add-row input,
+.chat-input-row input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.app-add-row select {
+  min-width: 90px;
+}
+
+.chip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-2);
+  background: var(--bg-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.review-goal {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.review-grid {
+  margin: 0;
+}
+
+.review-item {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.review-item dt {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.review-item dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.step-row {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 2fr) minmax(130px, 1fr) minmax(150px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.step-no {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+  min-width: 24px;
+}
+
+.feedback-line {
+  font-size: 12px;
+  color: var(--attn-text);
+  min-height: 16px;
+}
+
+.feedback-line.ok {
+  color: var(--ok-text);
+}
+
+.feedback-line.error {
+  color: var(--danger-text);
+}
+
+.chat-feed {
+  min-height: 84px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 720px) {
+  .step-row {
+    grid-template-columns: 1fr;
+  }
+}
