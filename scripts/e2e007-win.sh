@@ -213,7 +213,7 @@ ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\" rmdir /S /Q \"${STAGE_WIN}\" & mk
 scp -r "${STAGE_LOCAL}/." "${RYZEN_HOST}:${STAGE_SCP}"
 ssh "${RYZEN_HOST}" "set \"PATH=C:\\Users\\ngomc\\AppData\\Roaming\\npm\\node_modules\\pnpm\\node_modules\\@pnpm\\exe.win32-x64;D:\\Program Files\\nodejs;C:\\Program Files\\nodejs;%PATH%\" && cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\aux\" && (pnpm install --offline || pnpm install)"
 
-ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e007.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern ${PATTERN}" || true
+ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e007.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\"" || true
 for _ in $(seq 1 450); do
   if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" exit 0 else exit 1" >/dev/null 2>&1; then
     break
