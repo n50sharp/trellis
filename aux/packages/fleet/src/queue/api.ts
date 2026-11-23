@@ -5,7 +5,7 @@
 // - specs/009-missions/spec.md design decisions 1, 3 and 4 (assignee forms, evidence by `sha256:` ref, missions on E31)
 //
 // Ledger first: every write is checked against the projection, appended as a task_* event through the core
-// (ledger.append), and only then applied to fleet.db with the receipt's seq and event_id. A crash between the two
+// (ledger.append) with task_id and run_id on every payload, and only then applied to fleet.db with the receipt's seq and event_id. A crash between the two
 // is repaired by TaskProjection.catchUp. Writes are serialised so a repeated idempotency key never appends twice.
 
 import {
@@ -25,7 +25,7 @@ import {
   type TaskState,
   type TaskStore,
 } from "./store.ts";
-import { TaskProjection, type ApplyResult, type TaskEventKind } from "./projection.ts";
+import { TaskProjection, queueRunId, type ApplyResult, type TaskEventKind } from "./projection.ts";
 
 /** `CoreClient.ledgerAppend` fits this shape. */
 export type AppendFn = (events: LedgerAppendEventInput[]) => Promise<LedgerAppendReceipt[]>;
@@ -218,7 +218,12 @@ export class FleetTasks {
   }
 
   private async recordLocked(kind: TaskEventKind, payload: Record<string, unknown>): Promise<RecordResult> {
-    const body = { ...payload, at: this.now().toISOString() };
+    const task_id = payload.task_id;
+    if (typeof task_id !== "string" || task_id === "") throw bad("task_id is required");
+    // run_id is required on every task_* payload (schema/v1 events.json); queue-level events use the queue run.
+    const run_id = payload.run_id ?? queueRunId(task_id);
+    if (typeof run_id !== "string" || run_id === "") throw bad("run_id must be a non-empty string");
+    const body = { ...payload, task_id, run_id, at: this.now().toISOString() };
     const checked = this.projection.check(kind, body);
     if (!checked.applied) {
       const reason = checked.reason ?? "rejected";

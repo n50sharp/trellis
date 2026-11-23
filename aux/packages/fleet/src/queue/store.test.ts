@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { TaskStore, isAssignee, isBlobRef, TASK_STATES } from "./store.ts";
 
 function tempStore(): { store: TaskStore; done: () => void } {
@@ -74,4 +75,16 @@ test("resetDerived empties derived tables and the cursor", () => {
     assert.equal(store.list().length, 0);
     assert.equal(store.cursor(), 0);
   } finally { done(); }
+});
+
+test("a shared DatabaseSync handle gets the same connection pragmas as a path-opened store", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fleet-store-"));
+  const db = new DatabaseSync(join(dir, "fleet.db"));
+  const store = new TaskStore(db);
+  try {
+    const one = (sql: string) => Object.values(db.prepare(sql).get() as Record<string, unknown>)[0];
+    assert.equal(one("PRAGMA foreign_keys"), 1);
+    assert.equal(one("PRAGMA journal_mode"), "wal");
+    assert.equal(one("PRAGMA synchronous"), 2);
+  } finally { store.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
 });

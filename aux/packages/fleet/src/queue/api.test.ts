@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CoreError, type LedgerAppendEventInput, type LedgerAppendReceipt } from "@trellis/aux-sdk";
 import { TaskStore } from "./store.ts";
-import { TaskProjection, type QueueEvent } from "./projection.ts";
+import { TaskProjection, queueRunId, type QueueEvent } from "./projection.ts";
 import { FleetTasks, fleetTaskHandlers, FLEET_TASK_METHODS } from "./api.ts";
 
 const REF = "sha256:" + "c".repeat(64);
@@ -120,7 +120,7 @@ test("attachments hold blob refs, never bytes", () => withApi(async (api, core) 
   assert.equal(core.events.length, before);
   const cols = (api.store.db.prepare("PRAGMA table_info(task_attachments)").all() as { name: string; type: string }[]);
   assert.ok(cols.every((c) => c.type !== "BLOB"), "no blob column");
-  assert.deepEqual(Object.keys(core.events.at(-1)!.payload as object).sort(), ["at", "attachment_id", "author", "blob_ref", "media_type", "name", "op", "size", "task_id"]);
+  assert.deepEqual(Object.keys(core.events.at(-1)!.payload as object).sort(), ["at", "attachment_id", "author", "blob_ref", "media_type", "name", "op", "run_id", "size", "task_id"]);
 }));
 
 test("rebuild(ledger events) equals the live tables", () => withApi(async (api, core, dir) => {
@@ -163,4 +163,34 @@ test("handlers cover the fleet.tasks methods", () => withApi(async (api) => {
   const got = (await h["fleet.tasks.get"]({ task_id: task.task_id })) as { comments: { text: string }[] };
   assert.equal(got.comments[0]!.text, "hi");
   assert.equal(((await h["fleet.tasks.list"](undefined)) as { tasks: unknown[] }).tasks.length, 1);
+}));
+
+test("every appended task_* payload carries task_id and run_id (schema/v1 events.json required)", () => withApi(async (api, core) => {
+  const a = (await api.create({ idempotency_key: "r/1", title: "A", assignee: "minion:m1" })).task;
+  await api.comment({ task_id: a.task_id, author: "agent:overlord", text: "note" });
+  await api.attach({ task_id: a.task_id, author: "agent:overlord", blob_ref: REF });
+  await api.record("task_claimed", { task_id: a.task_id, run_id: "w1", claimed_by: "m1" });
+  await api.record("task_progress", { task_id: a.task_id, run_id: "w1", text: "go" });
+  await api.record("task_result", { task_id: a.task_id, run_id: "w1", outcome: "review", result_ref: REF });
+  await api.record("task_result", { task_id: a.task_id, outcome: "accepted" });
+  await api.record("task_result", { task_id: a.task_id, outcome: "done" });
+  const b = (await api.create({ idempotency_key: "r/2", title: "B", assignee: "capability:web" })).task;
+  await api.record("task_blocked", { task_id: b.task_id, block_reason: "capability_gap" });
+  await api.record("task_assigned", { op: "assign", task_id: b.task_id });
+  assert.equal(core.events.length, 11);
+  for (const e of core.events) {
+    const p = e.payload as Record<string, unknown>;
+    assert.ok(typeof p.task_id === "string" && p.task_id !== "", `${e.kind} task_id`);
+    assert.ok(typeof p.run_id === "string" && p.run_id !== "", `${e.kind} run_id`);
+  }
+  // Queue-level events name the task's queue run; worker events keep the worker's run.
+  assert.equal((core.events[0]!.payload as { run_id: string }).run_id, queueRunId(a.task_id));
+  assert.equal((core.events[3]!.payload as { run_id: string }).run_id, "w1");
+  assert.equal(api.get({ task_id: a.task_id }).task.state, "done");
+  // A worker cannot claim under a queue run id, and progress needs a worker run.
+  await assert.rejects(api.record("task_claimed", { task_id: b.task_id, run_id: queueRunId(b.task_id), claimed_by: "m2" }), (e: CoreError) => e.code === "E_BAD_REQUEST");
+  await api.record("task_claimed", { task_id: b.task_id, run_id: "w2", claimed_by: "m2" });
+  await assert.rejects(api.record("task_progress", { task_id: b.task_id, text: "x" }), (e: CoreError) => e.code === "E_CONFLICT");
+  await assert.rejects(api.record("task_result", { task_id: b.task_id, run_id: queueRunId(a.task_id), outcome: "done" }), (e: CoreError) => e.code === "E_CONFLICT");
+  assert.equal(core.events.length, 12);
 }));

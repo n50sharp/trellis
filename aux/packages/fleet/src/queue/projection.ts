@@ -9,16 +9,20 @@
 // events into rows. The same apply() runs live and in rebuild(), so rebuild(events) gives the same tables.
 // Comments and attachments ride task_progress (op "comment" / "attach"): no new event kinds this sprint.
 //
-//   task_assigned  {op:"create", task_id, idempotency_key, title, body?, assignee, priority?, model?, skills?,
+//   task_assigned  {op:"create", task_id, run_id, idempotency_key, title, body?, assignee, priority?, model?, skills?,
 //                   mission_id?, app?, parents?, at}           -> new task, todo|ready by parent gating
-//                  {op:"assign", task_id, assignee?, at}        -> re-issue (returned|blocked|todo|ready -> gated)
+//                  {op:"assign", task_id, run_id, assignee?, at} -> re-issue (returned|blocked|todo|ready -> gated)
 //   task_claimed   {task_id, run_id, claimed_by, lease_expires?, at}  ready -> claimed; same run renews the lease
 //   task_progress  {task_id, run_id, text?, at}                 claimed|running -> running, last progress line
-//                  {task_id, op:"comment", comment_id, author, text, at}
-//                  {task_id, op:"attach", attachment_id, blob_ref, name?, media_type?, size?, author, at}
-//   task_result    {task_id, run_id?, outcome, result_ref?, at} claimed|running -> done|review|returned;
+//                  {task_id, run_id, op:"comment", comment_id, author, text, at}
+//                  {task_id, run_id, op:"attach", attachment_id, blob_ref, name?, media_type?, size?, author, at}
+//   task_result    {task_id, run_id, outcome, result_ref?, at}  claimed|running -> done|review|returned;
 //                                                               review -> accepted|returned|done; accepted -> done
-//   task_blocked   {task_id, run_id?, block_reason, failure?, at}  any open state -> blocked
+//   task_blocked   {task_id, run_id, block_reason, failure?, at}   any open state -> blocked
+//
+// run_id is required on every task_* payload (schema/v1 events.json, design section 4). Events that no worker run
+// produces (create, re-issue, comment, attach, review decisions, a block from the queue) carry the task's queue run
+// id `queue:<task_id>` (queueRunId); api.ts fills it in. A queue run is never a task_runs row and cannot claim.
 
 import {
   isAssignee,
@@ -38,6 +42,14 @@ export const TASK_EVENT_KINDS = [
   "task_blocked",
 ] as const;
 export type TaskEventKind = (typeof TASK_EVENT_KINDS)[number];
+
+/** Prefix of a queue run id: the run_id of task_* events that no worker run produces. */
+export const QUEUE_RUN_PREFIX = "queue:";
+
+/** The queue run id of a task (`queue:<task_id>`). */
+export function queueRunId(taskId: string): string {
+  return QUEUE_RUN_PREFIX + taskId;
+}
 
 export function isTaskEventKind(k: unknown): k is TaskEventKind {
   return typeof k === "string" && (TASK_EVENT_KINDS as readonly string[]).includes(k);
@@ -245,6 +257,7 @@ export class TaskProjection {
   private claim(p: P, at: string): ApplyResult {
     const t = this.task(p);
     const run_id = str(p, "run_id")!;
+    if (run_id.startsWith(QUEUE_RUN_PREFIX)) throw new Reject("run_id of a claim must be a worker run, not a queue run");
     const claimed_by = str(p, "claimed_by")!;
     const lease = str(p, "lease_expires", false);
     const run = this.store.run(run_id);
@@ -266,8 +279,11 @@ export class TaskProjection {
   }
 
   private openRun(p: P, taskId: string, required: boolean) {
-    const run_id = str(p, "run_id", required);
-    if (run_id === null) return null;
+    const run_id = str(p, "run_id", false);
+    if (run_id === null || run_id === queueRunId(taskId)) {
+      if (required) throw new Reject(`run ${run_id ?? "(none)"} is not open on ${taskId}`);
+      return null;
+    }
     const run = this.store.run(run_id);
     if (!run || run.task_id !== taskId || run.state === "ended") throw new Reject(`run ${run_id} is not open on ${taskId}`);
     return run;

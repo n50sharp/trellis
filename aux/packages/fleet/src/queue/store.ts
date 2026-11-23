@@ -231,7 +231,8 @@ export interface NewTaskRow {
 }
 
 /**
- * The fleet.db task tables. Open with a path (fleet.db) or an already-open DatabaseSync that other A9 stores share.
+ * The fleet.db task tables. Open with a path (fleet.db) or an already-open DatabaseSync that other A9 stores share;
+ * either way the connection gets journal_mode=WAL, synchronous=FULL and foreign_keys=ON (outside a transaction).
  * Reads are public; the write methods are for projection.ts only (callers go through api.ts so the ledger is first).
  */
 export class TaskStore {
@@ -243,11 +244,12 @@ export class TaskStore {
     if (typeof target === "string") {
       this.db = new DatabaseSync(target);
       this.owned = true;
-      this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
     } else {
       this.db = target;
       this.owned = false;
     }
+    // Per-connection settings: applied to a shared handle too, so both paths get WAL, FULL sync and foreign keys.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
     this.db.exec(BASE_SQL);
     this.db.exec(DERIVED_SQL);
     this.stmt("INSERT OR IGNORE INTO queue_migrations(schema_version, applied_at) VALUES (?, ?)").run(
