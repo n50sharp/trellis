@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
-import { startPanes, type PanesHandle } from "./panes.ts";
+import { startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -84,6 +84,118 @@ function startFakeCore(opts: { role: string; paneEnabled: boolean; liveEnabled?:
   };
 }
 
+function paneCall(socketPath: string, method: string, params?: unknown): Promise<{ result?: unknown; error?: { code: number; message: string; data?: { code: string; message: string } } }> {
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection({ path: socketPath });
+    let buf = "";
+    sock.setEncoding("utf8");
+    sock.on("error", reject);
+    sock.on("connect", () => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`));
+    sock.on("data", (c: string) => {
+      buf += c;
+      const nl = buf.indexOf("\n");
+      if (nl === -1) return;
+      sock.destroy();
+      const msg = JSON.parse(buf.slice(0, nl)) as { result?: unknown; error?: { code: number; message: string; data?: { code: string; message: string } } };
+      resolve(msg.error ? { error: msg.error } : { result: msg.result });
+    });
+  });
+}
+
+function fakeController(): { ctl: PaneRpcController; calls: Array<{ fn: string; args: unknown[] }> } {
+  const calls: Array<{ fn: string; args: unknown[] }> = [];
+  const lease = { state: "agent" as const, holder: "coder" };
+  const pane = { pane_id: "p1", agent_id: "coder", app: "https://app.test", url: "https://app.test/", lease };
+  const own = (paneId: string, agentId: string): void => {
+    if (paneId !== "p1") throw Object.assign(new Error(`pane ${paneId} not found`), { code: "E_NOT_FOUND" });
+    if (agentId !== "coder") throw Object.assign(new Error(`pane ${paneId} belongs to another agent`), { code: "E_FORBIDDEN" });
+  };
+  const ctl = {
+    async open(p: unknown) {
+      calls.push({ fn: "open", args: [p] });
+      return { pane, snapshot: "[e1] button Go" };
+    },
+    async snapshot(paneId: string, agentId: string, opts?: unknown) {
+      calls.push({ fn: "snapshot", args: [paneId, agentId, opts] });
+      own(paneId, agentId);
+      return { text: "[e1] button Go", url: pane.url, lease };
+    },
+    async act(paneId: string, agentId: string, request: unknown, opts?: { intent?: string; signal?: AbortSignal }) {
+      calls.push({ fn: "act", args: [paneId, agentId, request, { intent: opts?.intent, signal: opts?.signal instanceof AbortSignal }] });
+      own(paneId, agentId);
+      return { ok: true, step: 1, kind: "click", summary: "clicked e1" };
+    },
+    async yieldLease(paneId: string, agentId: string, reason?: string) {
+      calls.push({ fn: "yieldLease", args: [paneId, agentId, reason] });
+      own(paneId, agentId);
+      return { state: "paused" as const, holder: "owner" };
+    },
+    list(agentId?: string) {
+      calls.push({ fn: "list", args: [agentId] });
+      return agentId === "coder" ? [pane] : [];
+    },
+  } as unknown as PaneRpcController;
+  return { ctl, calls };
+}
+
+describe("pane tools socket", () => {
+  it("serves pane.open/snapshot/act/lease/list to a fake controller with the caller's agent id", async () => {
+    const dir = makeTempDir("trellis-panesock-");
+    const socketPath = path.join(dir, "sub", "pane.sock");
+    const { ctl, calls } = fakeController();
+    const srv = await startPaneSocket(ctl, socketPath);
+    try {
+      assert.equal(fs.statSync(socketPath).mode & 0o777, 0o600);
+
+      const open = await paneCall(socketPath, "pane.open", { agent_id: "coder", session_id: "s1", url: "https://app.test/", viewport: { w: 800, h: 600 } });
+      assert.deepEqual((open.result as { pane: { pane_id: string } }).pane.pane_id, "p1");
+      assert.deepEqual(calls[0], { fn: "open", args: [{ agentId: "coder", sessionId: "s1", url: "https://app.test/", viewport: { w: 800, h: 600 } }] });
+
+      const snap = await paneCall(socketPath, "pane.snapshot", { agent_id: "coder", pane_id: "p1", full: true });
+      assert.equal((snap.result as { text: string }).text, "[e1] button Go");
+      assert.deepEqual(calls[1]!.args, ["p1", "coder", { full: true }]);
+
+      const act = await paneCall(socketPath, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "click", ref: "e1" }, intent: "press go" });
+      assert.deepEqual(act.result, { ok: true, step: 1, kind: "click", summary: "clicked e1" });
+      assert.deepEqual(calls[2]!.args, ["p1", "coder", { kind: "click", ref: "e1" }, { intent: "press go", signal: true }]);
+
+      const lease = await paneCall(socketPath, "pane.lease", { agent_id: "coder", pane_id: "p1", op: "yield", reason: "need a human" });
+      assert.deepEqual(lease.result, { state: "paused", holder: "owner" });
+      assert.deepEqual(calls[3]!.args, ["p1", "coder", "need a human"]);
+
+      const list = await paneCall(socketPath, "pane.list", { agent_id: "coder" });
+      assert.equal((list.result as { panes: unknown[] }).panes.length, 1);
+      assert.equal(((await paneCall(socketPath, "pane.list", { agent_id: "other" })).result as { panes: unknown[] }).panes.length, 0);
+    } finally {
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("answers controller and parameter errors with the shared error codes", async () => {
+    const dir = makeTempDir("trellis-panesock-");
+    const socketPath = path.join(dir, "pane.sock");
+    const { ctl, calls } = fakeController();
+    const srv = await startPaneSocket(ctl, socketPath);
+    try {
+      const other = await paneCall(socketPath, "pane.act", { agent_id: "mallory", pane_id: "p1", request: { kind: "click", ref: "e1" } });
+      assert.equal(other.error?.data?.code, "E_FORBIDDEN");
+      assert.equal((await paneCall(socketPath, "pane.snapshot", { agent_id: "coder", pane_id: "p404" })).error?.data?.code, "E_NOT_FOUND");
+      const before = calls.length;
+      assert.equal((await paneCall(socketPath, "pane.list", {})).error?.data?.code, "E_BAD_REQUEST");
+      assert.equal((await paneCall(socketPath, "pane.open", { agent_id: "coder" })).error?.data?.code, "E_BAD_REQUEST");
+      assert.equal((await paneCall(socketPath, "pane.act", { agent_id: "coder", pane_id: "p1", request: "click" })).error?.data?.code, "E_BAD_REQUEST");
+      assert.equal((await paneCall(socketPath, "pane.lease", { agent_id: "coder", pane_id: "p1", op: "take_over" })).error?.data?.code, "E_FORBIDDEN");
+      const unknown = await paneCall(socketPath, "pane.cdp", { agent_id: "coder" });
+      assert.equal(unknown.error?.code, -32601);
+      assert.equal(calls.length, before, "rejected calls must not reach the controller");
+    } finally {
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("startPanes", () => {
   const handles: Array<() => Promise<void>> = [];
 
@@ -111,6 +223,7 @@ describe("startPanes", () => {
     assert.equal(h.role, "minion");
     assert.equal(h.controller, null);
     assert.equal(h.canvas, null);
+    assert.equal(h.paneSocket, null);
   });
 
   it("starts A10 on minion with [pane] enabled and replies to live.lease", async () => {
@@ -119,11 +232,17 @@ describe("startPanes", () => {
     const client = new CoreClient({ endpoint: coreSrv.socketPath });
     handles.push(() => client.close());
 
-    const h = (await startPanes({ core: client })) as PanesHandle;
+    const sockDir = makeTempDir("trellis-panesock-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const paneSocketPath = path.join(sockDir, "pane.sock");
+    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
     handles.push(() => h.close());
 
     assert.equal(h.role, "minion");
     assert.ok(h.controller !== null);
+    assert.equal(h.paneSocket?.socketPath, paneSocketPath);
+    // The core's agent pane tools proxy reaches the real controller over the pane socket.
+    assert.deepEqual(await paneCall(paneSocketPath, "pane.list", { agent_id: "coder" }), { result: { panes: [] } });
     assert.equal(h.canvas, null);
 
     // Push a live.lease for an unknown pane and verify live.reply is called with E_NOT_FOUND.
@@ -149,7 +268,7 @@ describe("startPanes", () => {
     const canvasSocketPath = path.join(sockDir, "canvas.sock");
     handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
 
-    const h = (await startPanes({ core: client, canvasSocketPath })) as PanesHandle;
+    const h = (await startPanes({ core: client, canvasSocketPath, paneSocketPath: path.join(sockDir, "pane.sock") })) as PanesHandle;
     handles.push(() => h.close());
 
     assert.equal(h.role, "overlord");

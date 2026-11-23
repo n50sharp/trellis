@@ -45,9 +45,10 @@ import {
   type ViewItem,
 } from "@trellis/context";
 import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, isClarifyResult, type GuardNotice, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
+import { createDefaultRegistry, isClarifyResult, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
+import { agentPaneTools } from "./pane-host.ts";
 import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
 import type { JsonRpcPeer } from "./bus.ts";
 import {
@@ -93,6 +94,8 @@ export interface AgentRuntimeOptions {
   broker?: BrokerCore;
   /** Checkpoint hook per session. Defaults to a Checkpointer under `<home>/checkpoints`. */
   checkpointHook?: (sessionId: string) => BeforeWriteHook;
+  /** A10 pane controller on this node (pane-host.ts, via the core); set only when the node has panes. */
+  paneHost?: PaneToolHost;
 }
 
 /** Tool result the model gets for clarify in an unattended (cron) run. */
@@ -329,6 +332,7 @@ export class AgentRuntime {
         provenance: (sessionId) => this.provenanceFor(sessionId),
         unattended: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.unattended === true,
       }),
+      ...agentPaneTools(opts.paneHost),
     ]) {
       this.registry.register(tool);
     }

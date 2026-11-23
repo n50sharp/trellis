@@ -18,6 +18,7 @@ export { readFile, writeFile, editFile, listDir, searchFiles, fileTools, smallDi
 export { shell, processTool, terminalTools } from "./terminal.ts";
 export { webFetch, webTools, htmlToText } from "./web.ts";
 export { todo, clarify, planningTools, isClarifyResult, CLARIFY_KIND, type ClarifyData } from "./planning.ts";
+export { paneTools, PANE_INTENT_MAX, type PaneToolHost, type PaneView, type PaneLeaseView, type PaneStepView, type PaneActView } from "./pane.ts";
 
 /** All built-in tools in a stable order. */
 export function builtinTools(): ToolSpec[] {

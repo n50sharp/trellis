@@ -1,9 +1,12 @@
 // App Canvas panes in aux-node (specs/008-app-control-slice T096, design decisions 1-6, 10;
 // docs/spec/05-design.md 10.1-10.7): starts A10 PaneController + live loop when [pane] is enabled,
-// and starts the @trellis/canvas HTTP server on the overlord.
+// and starts the @trellis/canvas HTTP server on the overlord. Defect t_5ed8bddd: serves the agent pane tools
+// (pane.open, pane.snapshot, pane.act, pane.lease, pane.list) on the node-local pane socket the core proxies to.
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import path from "node:path";
 import { Duplex } from "node:stream";
 
 import type { CoreClient } from "@trellis/aux-sdk";
@@ -47,6 +50,8 @@ export interface PanesContext {
   core: CoreClient | null;
   configDir?: string;
   canvasSocketPath?: string;
+  /** Pane tools socket the core proxies agent pane.* calls to (default resolvePaneSocketPath()). */
+  paneSocketPath?: string;
   onError?: (err: unknown) => void;
 }
 
@@ -54,6 +59,7 @@ export interface PanesHandle {
   role: string;
   controller: PaneController | null;
   canvas: CanvasServerHandle | null;
+  paneSocket: PaneSocketHandle | null;
   close(): Promise<void>;
 }
 
@@ -418,6 +424,155 @@ class LivePaneController extends PaneController {
   }
 }
 
+export const DEFAULT_LINUX_PANE_SOCKET = "/run/trellis/aux/pane.sock";
+export const DEFAULT_WINDOWS_PANE_PIPE = "\\\\.\\pipe\\trellis-aux-pane";
+const PANE_WINDOWS_PIPE_RE = /^\\\\[.?]\\pipe\\[^\\]+/;
+
+/** Pane tools socket: explicit path, else $TRELLIS_PANE_SOCKET, else the platform default (core matches it). */
+export function resolvePaneSocketPath(override?: string): string {
+  const fromArg = override?.trim();
+  if (fromArg) return fromArg;
+  const fromEnv = process.env.TRELLIS_PANE_SOCKET?.trim();
+  if (fromEnv) return fromEnv;
+  return process.platform === "win32" ? DEFAULT_WINDOWS_PANE_PIPE : DEFAULT_LINUX_PANE_SOCKET;
+}
+
+/** The part of the A10 PaneController the pane tools socket serves. */
+export type PaneRpcController = Pick<PaneController, "open" | "snapshot" | "act" | "yieldLease" | "list">;
+
+export interface PaneSocketHandle {
+  readonly socketPath: string;
+  close(): Promise<void>;
+}
+
+class PaneRpcError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function paneStr(p: Record<string, unknown>, key: string, method: string, required = true): string | undefined {
+  const v = p[key];
+  if (v === undefined || v === null) {
+    if (required) throw new PaneRpcError("E_BAD_REQUEST", `${method}: ${key} is required`);
+    return undefined;
+  }
+  if (typeof v !== "string" || (required && !v.trim())) throw new PaneRpcError("E_BAD_REQUEST", `${method}: ${key} must be a non-empty string`);
+  return v;
+}
+
+async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
+  const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  // The core stamps agent_id from the caller's principal; the controller enforces pane ownership per agent.
+  const agentId = paneStr(p, "agent_id", method)!;
+  switch (method) {
+    case "pane.open": {
+      const url = paneStr(p, "url", method)!;
+      const sessionId = paneStr(p, "session_id", method, false);
+      const vp = p.viewport as { w?: unknown; h?: unknown } | undefined;
+      const viewport = vp && typeof vp.w === "number" && typeof vp.h === "number" ? { w: vp.w, h: vp.h } : undefined;
+      return ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}) });
+    }
+    case "pane.snapshot":
+      return ctl.snapshot(paneStr(p, "pane_id", method)!, agentId, { full: p.full === true });
+    case "pane.act": {
+      const paneId = paneStr(p, "pane_id", method)!;
+      const req = p.request;
+      if (!req || typeof req !== "object" || Array.isArray(req)) throw new PaneRpcError("E_BAD_REQUEST", "pane.act: request must be an object");
+      const intent = paneStr(p, "intent", method, false);
+      return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
+    }
+    case "pane.lease": {
+      const paneId = paneStr(p, "pane_id", method)!;
+      if (p.op !== "yield") throw new PaneRpcError("E_FORBIDDEN", "pane.lease: the agent may only yield a pane");
+      const reason = paneStr(p, "reason", method, false);
+      return ctl.yieldLease(paneId, agentId, reason || undefined);
+    }
+    case "pane.list":
+      return { panes: ctl.list(agentId) };
+    default:
+      throw new PaneRpcError("E_NOT_FOUND", `unknown method ${method}`);
+  }
+}
+
+/** Serves pane.* (newline JSON-RPC 2.0, aux.v1 envelope) for the core's agent pane tools proxy. Mode 0600. */
+export async function startPaneSocket(ctl: PaneRpcController, socketPath: string): Promise<PaneSocketHandle> {
+  const isPipe = PANE_WINDOWS_PIPE_RE.test(socketPath);
+  if (!isPipe) {
+    fs.mkdirSync(path.dirname(socketPath), { recursive: true });
+    try {
+      if (fs.lstatSync(socketPath).isSocket()) fs.unlinkSync(socketPath); // stale socket from a previous run
+    } catch {
+      // not there
+    }
+  }
+  const conns = new Set<net.Socket>();
+  const server = net.createServer((sock) => {
+    conns.add(sock);
+    const inflight = new Set<AbortController>();
+    sock.on("close", () => {
+      conns.delete(sock);
+      for (const ac of inflight) ac.abort();
+    });
+    sock.on("error", () => {});
+    let buf = "";
+    sock.setEncoding("utf8");
+    sock.on("data", (chunk: string) => {
+      buf += chunk;
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        let req: { id?: unknown; method?: unknown; params?: unknown };
+        try {
+          req = JSON.parse(line) as typeof req;
+        } catch {
+          sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } })}\n`);
+          continue;
+        }
+        const id = req.id ?? null;
+        const method = typeof req.method === "string" ? req.method : "";
+        const ac = new AbortController();
+        inflight.add(ac);
+        void paneRpcCall(ctl, method, req.params, ac.signal).then(
+          (result) => {
+            if (!sock.destroyed) sock.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: result ?? null })}\n`);
+          },
+          (err: unknown) => {
+            const code = (err as { code?: unknown })?.code;
+            const c = typeof code === "string" && code.startsWith("E_") ? code : "E_INTERNAL";
+            const message = err instanceof Error ? err.message : String(err);
+            const rpc = c === "E_BAD_REQUEST" ? -32602 : c === "E_NOT_FOUND" && message.startsWith("unknown method") ? -32601 : -32000;
+            if (!sock.destroyed) sock.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: rpc, message, data: { code: c, message } } })}\n`);
+          },
+        ).finally(() => inflight.delete(ac));
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      server.removeListener("error", reject);
+      try {
+        if (!isPipe) fs.chmodSync(socketPath, 0o600);
+        resolve();
+      } catch (err) {
+        server.close(() => reject(err));
+      }
+    });
+  });
+  return {
+    socketPath,
+    async close() {
+      for (const c of conns) c.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
 export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void> {
   if (!ctx.core) return;
   let role = "minion";
@@ -463,6 +618,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
 
   let controller: PaneController | null = null;
   let unsubLease: (() => void) | null = null;
+  let paneSocket: PaneSocketHandle | null = null;
   if (paneEnabled) {
     const publisher = new SerialPublisher(coreApi);
     controller = new LivePaneController({ api: coreApi }, coreApi, publisher);
@@ -480,6 +636,20 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
       })();
     });
     await coreApi.connectLive(["live.watch", "live.lease", "live.input"]);
+    const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
+    const explicit = Boolean(ctx.paneSocketPath?.trim() || process.env.TRELLIS_PANE_SOCKET?.trim());
+    try {
+      paneSocket = await startPaneSocket(controller!, sockPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (explicit || !(code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT")) {
+        await controller!.closeAll("stop");
+        unsubLease?.();
+        coreApi.close();
+        throw err;
+      }
+      ctx.onError?.(err); // unprivileged run on the default path: agents get E_UNAVAILABLE from the core
+    }
   } else {
     coreApi.close();
   }
@@ -488,7 +658,9 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     role,
     controller,
     canvas,
+    paneSocket,
     async close(): Promise<void> {
+      await paneSocket?.close();
       unsubLease?.();
       await controller?.closeAll("stop");
       if (paneEnabled) coreApi.close();
