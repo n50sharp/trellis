@@ -10,7 +10,7 @@
 // and progress/result/blocked are refused unless the sender holds the open run.
 
 import type { Dispatcher } from "./send.ts";
-import type { DispatchQueue } from "./types.ts";
+import type { DispatchQueue, LeaseBook } from "./types.ts";
 
 /** A minion task event as the overlord core delivers it (envelope already verified; `from` = minion node id). */
 export interface MinionTaskEvent {
@@ -23,6 +23,8 @@ export interface ConsumeOptions {
   queue: DispatchQueue;
   /** Settles the in-flight assign once a claim lands. */
   dispatcher?: Pick<Dispatcher, "settle">;
+  /** Notes lease renewals carried by task.progress for reclaim.ts (DispatchLoop.leases). */
+  leases?: LeaseBook;
   /** Outcome recorded for a task.result that names none (the T100 runner sends result_ref only). Default review. */
   defaultOutcome?: "review" | "done";
 }
@@ -74,6 +76,7 @@ export async function consumeTaskEvent(ev: MinionTaskEvent, opts: ConsumeOptions
     if (ev.kind === "task.progress") {
       kind = "task_progress";
       if (typeof payload.text === "string") rec.text = payload.text;
+      if (nonEmpty(payload.lease_expires)) rec.lease_expires = payload.lease_expires;
     } else if (ev.kind === "task.result") {
       kind = "task_result";
       rec.outcome =
@@ -94,5 +97,7 @@ export async function consumeTaskEvent(ev: MinionTaskEvent, opts: ConsumeOptions
     return { ...out, reason: err instanceof Error ? err.message : String(err) };
   }
   if (kind === "task_claimed") opts.dispatcher?.settle(task_id);
+  if (kind === "task_progress" && typeof rec.lease_expires === "string") opts.leases?.renew(run_id, rec.lease_expires);
+  if (kind === "task_result" || kind === "task_blocked") opts.leases?.forget(run_id);
   return { ...out, applied: true };
 }

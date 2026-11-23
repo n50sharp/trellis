@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { BLOCK_UNKNOWN_ERROR, consumeTaskEvent } from "./consume.ts";
 import { Dispatcher } from "./send.ts";
 import { FakeQueue, FakeSend } from "./fake_test_util.ts";
+import { LeaseBook } from "./types.ts";
 
 const minions = [{ node_id: "n-a", online: true, agents: [{ agent: "main", capabilities: ["shell"] }] }];
 
@@ -97,4 +98,19 @@ test("progress on an ended run is refused", async () => {
   const r = await consumeTaskEvent({ kind: "task.progress", from: "n-a", payload: { task_id: "t1", run_id: "r0" } }, { queue: q });
   assert.equal(r.applied, false);
   assert.match(r.reason!, /not open/);
+});
+
+test("task.progress forwards a renewed lease to the queue and notes it in the lease book", async () => {
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-a", state: "running" });
+  q.addRun({ run_id: "r1", task_id: "t1", claimed_by: "n-a", state: "running", lease_expires: "2026-11-23T10:01:30.000Z" });
+  const leases = new LeaseBook();
+  const renewed = "2026-11-23T10:05:00.000Z";
+  const r = await consumeTaskEvent({ kind: "task.progress", from: "n-a", payload: { task_id: "t1", run_id: "r1", text: "still going", lease_expires: renewed } }, { queue: q, leases });
+  assert.equal(r.applied, true, r.reason);
+  assert.deepEqual(q.recorded.at(-1), { kind: "task_progress", payload: { task_id: "t1", run_id: "r1", text: "still going", lease_expires: renewed } });
+  assert.equal(leases.get("r1"), Date.parse(renewed));
+  // The result ends the run and drops its renewal.
+  await consumeTaskEvent({ kind: "task.result", from: "n-a", payload: { task_id: "t1", run_id: "r1", result_ref: "b1" } }, { queue: q, leases });
+  assert.equal(leases.get("r1"), undefined);
 });

@@ -2,6 +2,8 @@
 // (ready -> claimed -> running -> done|review|returned; open -> blocked with failures; returned|blocked -> ready),
 // and a recording fleet.send port. Not exported from the package.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { DispatchQueue, DispatchRun, DispatchTask, FleetSendPort, QueueKind } from "./types.ts";
 
 export class FakeQueue implements DispatchQueue {
@@ -107,7 +109,19 @@ export class FakeSend implements FleetSendPort {
   failFor = new Set<string>();
   async send(msg: { kind: string; to: string; payload: Record<string, unknown> }): Promise<unknown> {
     if (this.failFor.has(msg.to)) throw new Error(`link to ${msg.to} down`);
+    // Like core fleet.validatePayload: every field the schema/v1 fleet payload marks required must be present.
+    for (const f of requiredFields(msg.kind)) {
+      if (!(f in msg.payload)) throw new Error(`fleet: ${msg.kind} payload: payload: missing required "${f}"`);
+    }
     this.sent.push(msg);
     return { msg_id: `m-${this.sent.length}` };
   }
+}
+
+const SCHEMA_DIR = join(import.meta.dirname, "../../../../../schema/v1/fleet/payloads");
+
+/** The `required` list of schema/v1/fleet/payloads/<kind>.json (read from the repo, no network). */
+export function requiredFields(kind: string): string[] {
+  const schema = JSON.parse(readFileSync(join(SCHEMA_DIR, `${kind}.json`), "utf8")) as { required?: string[] };
+  return schema.required ?? [];
 }

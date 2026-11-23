@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Dispatcher, resolveAssignee, runningCounts } from "./send.ts";
-import { FakeQueue, FakeSend } from "./fake_test_util.ts";
+import { FakeQueue, FakeSend, requiredFields } from "./fake_test_util.ts";
 import type { MinionInfo } from "./types.ts";
 
 const minions: MinionInfo[] = [
@@ -135,4 +135,21 @@ test("higher priority ready tasks are sent first", async () => {
   const d = new Dispatcher({ queue: q, fleet: send, minions: () => minions });
   await d.dispatchReady();
   assert.deepEqual(send.sent.map((s) => s.payload.task_id), ["high", "low"]);
+});
+
+test("task.assign carries every field schema/v1 marks required, caps {} by default and the task's caps as set", async () => {
+  const required = requiredFields("task.assign");
+  assert.ok(required.includes("caps"), "schema requires caps");
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-a" });
+  q.add({ task_id: "t2", assignee: "minion:n-b", caps: { wall_s: 600, tool_calls: 40 } });
+  const fleet = new FakeSend();
+  const d = new Dispatcher({ queue: q, fleet, minions: () => minions });
+  const out = await d.dispatchReady();
+  assert.equal(out.failed.length, 0, JSON.stringify(out.failed));
+  assert.equal(fleet.sent.length, 2);
+  for (const m of fleet.sent) for (const f of required) assert.ok(f in m.payload, `${m.payload.task_id} missing ${f}`);
+  const byTask = new Map(fleet.sent.map((m) => [m.payload.task_id, m.payload]));
+  assert.deepEqual(byTask.get("t1")!.caps, {});
+  assert.deepEqual(byTask.get("t2")!.caps, { wall_s: 600, tool_calls: 40 });
 });

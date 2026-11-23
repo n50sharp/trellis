@@ -64,6 +64,7 @@ export function assignPayload(task: DispatchTask, run_id: string, request_id: st
     run_id,
     body: task.body !== "" ? task.body : task.title,
     skills: [...task.skills],
+    caps: task.caps ? { ...task.caps } : {},
     request_id,
   };
   if (agent !== undefined) p.agent = agent;

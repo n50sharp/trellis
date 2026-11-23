@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { reclaimStale } from "./reclaim.ts";
 import { consumeTaskEvent } from "./consume.ts";
 import { Dispatcher } from "./send.ts";
-import { BLOCK_FAILURE_BREAKER, BLOCK_LEASE_EXPIRED } from "./types.ts";
+import { BLOCK_FAILURE_BREAKER, BLOCK_LEASE_EXPIRED, LeaseBook } from "./types.ts";
 import { FakeQueue, FakeSend } from "./fake_test_util.ts";
 
 const T0 = Date.parse("2026-11-23T10:00:00.000Z");
@@ -106,4 +106,26 @@ test("a queue refusal during reclaim is reported, not thrown", async () => {
   const out = await reclaimStale({ queue: q, now: () => new Date(T0 + 31_000) });
   assert.equal(out.reclaimed.length, 0);
   assert.deepEqual(out.errors, [{ task_id: "t1", run_id: "r1", error: "ledger unavailable" }]);
+});
+
+test("a lease renewed through task.progress is not reclaimed until the renewed lease plus grace passes", async () => {
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-a", state: "running" });
+  q.addRun({ run_id: "r1", task_id: "t1", claimed_by: "n-a", state: "running", lease_expires: iso(T0) });
+  const leases = new LeaseBook();
+  const p = await consumeTaskEvent(
+    { kind: "task.progress", from: "n-a", payload: { task_id: "t1", run_id: "r1", text: "step 3", lease_expires: iso(T0 + 300_000) } },
+    { queue: q, leases },
+  );
+  assert.equal(p.applied, true, p.reason);
+  // Past the claim lease plus grace, but inside the renewed one: healthy, left alone, no failure counted.
+  let out = await reclaimStale({ queue: q, leases, now: () => new Date(T0 + 120_000) });
+  assert.equal(out.reclaimed.length, 0);
+  assert.equal(q.tasks.get("t1")!.failures, 0);
+  assert.equal(q.tasks.get("t1")!.state, "running");
+  // Past the renewed lease plus grace: reclaimed.
+  out = await reclaimStale({ queue: q, leases, now: () => new Date(T0 + 300_000 + 31_000) });
+  assert.equal(out.reclaimed.length, 1);
+  assert.equal(out.reclaimed[0]!.lease_expires, iso(T0 + 300_000));
+  assert.equal(leases.get("r1"), undefined);
 });

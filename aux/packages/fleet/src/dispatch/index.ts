@@ -9,6 +9,7 @@ export * from "./reclaim.ts";
 
 import { reclaimStale, type ReclaimOutcome } from "./reclaim.ts";
 import { Dispatcher, type DispatchOutcome, type DispatcherOptions } from "./send.ts";
+import { LeaseBook } from "./types.ts";
 
 export interface DispatchLoopOptions extends DispatcherOptions {
   graceMs?: number;
@@ -18,6 +19,8 @@ export interface DispatchLoopOptions extends DispatcherOptions {
 /** One dispatch tick: reclaim stale leases first (so a requeued task can go out in the same pass), then send. */
 export class DispatchLoop {
   readonly dispatcher: Dispatcher;
+  /** Pass to consumeTaskEvent({leases}) so progress lease renewals reach reclaim. */
+  readonly leases = new LeaseBook();
   private readonly opts: DispatchLoopOptions;
   constructor(opts: DispatchLoopOptions) {
     this.opts = opts;
@@ -28,6 +31,7 @@ export class DispatchLoop {
     const reclaim = await reclaimStale({
       queue: this.opts.queue,
       dispatcher: this.dispatcher,
+      leases: this.leases,
       ...(this.opts.now ? { now: this.opts.now } : {}),
       ...(this.opts.graceMs !== undefined ? { graceMs: this.opts.graceMs } : {}),
       ...(this.opts.maxFailures !== undefined ? { maxFailures: this.opts.maxFailures } : {}),

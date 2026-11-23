@@ -21,6 +21,8 @@ export interface DispatchTask {
   skills: string[];
   mission_id: string | null;
   app: Record<string, unknown> | null;
+  /** E20 per-task caps (tokens, cost, wall time, tool calls); task.assign requires the field, `{}` when unset. */
+  caps?: Record<string, unknown> | null;
   failures: number;
   block_reason: string | null;
   created_seq: number;
@@ -73,6 +75,29 @@ export type MinionsFn = () => MinionInfo[] | Promise<MinionInfo[]>;
 /** Typed block reasons dispatch writes (block_reason is a free string in schema/v1; these are the fixed ones). */
 export const BLOCK_LEASE_EXPIRED = "lease_expired";
 export const BLOCK_FAILURE_BREAKER = "failure_breaker";
+
+/**
+ * Lease renewals seen on task.progress (design section 4: progress "may carry a renewed lease"), per run_id.
+ * consume.ts forwards the renewal to the queue and notes it here; reclaim.ts takes the later of this and
+ * task_runs.lease_expires, so a minion that renews through progress is never reclaimed on its first lease.
+ */
+export class LeaseBook {
+  private readonly leases = new Map<string, number>();
+  /** Note a renewed lease (RFC 3339); an unparsable or earlier time is ignored. */
+  renew(runId: string, leaseExpires: string): void {
+    const ms = Date.parse(leaseExpires);
+    if (!Number.isFinite(ms)) return;
+    const cur = this.leases.get(runId);
+    if (cur === undefined || ms > cur) this.leases.set(runId, ms);
+  }
+  /** The latest renewal for a run, in ms since the epoch. */
+  get(runId: string): number | undefined {
+    return this.leases.get(runId);
+  }
+  forget(runId: string): void {
+    this.leases.delete(runId);
+  }
+}
 
 /** Task states that hold a live run. */
 export const ACTIVE_STATES = ["claimed", "running"] as const;
