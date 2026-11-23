@@ -218,9 +218,10 @@ function Install-Trellis {
         Invoke-Trellisd realm pin $pinFile --state-dir $State | Out-Host
         if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd realm pin failed (pinned to another realm? run -Uninstall -Purge first)' }
 
-        # 4. Boot task as SYSTEM at startup, restart on failure, no time limit; start it.
+        # 4. Boot task as SYSTEM at startup, restart on failure, no time limit; start it. `trellisd serve` needs its
+        #    aux endpoint (the default pipe `trellis ctl` and aux use), like --socket in the Linux unit.
         $boot = Join-TrellisPath $Bin 'trellis-boot.exe'
-        $argline = "run --bin-dir `"$Bin`" --state-dir `"$State`" -- --ledger `"$(Join-TrellisPath $State 'ledger.db')`" --policy `"$PolicyDir`""
+        $argline = "run --bin-dir `"$Bin`" --state-dir `"$State`" -- --ledger `"$(Join-TrellisPath $State 'ledger.db')`" --policy `"$PolicyDir`" --pipe \\.\pipe\trellis-core"
         $action = New-ScheduledTaskAction -Execute $boot -Argument $argline
         $trigger = New-ScheduledTaskTrigger -AtStartup
         $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

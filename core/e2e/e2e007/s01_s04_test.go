@@ -282,7 +282,8 @@ func TestS02_InstallLineWindows(t *testing.T) {
 				"(Get-ScheduledTask -TaskName TrellisBoot).Actions | Format-List Execute,Arguments").CombinedOutput()
 		pf := filepath.Join(os.Getenv("ProgramFiles"), "Trellis", "bin")
 		boot := exec.Command(filepath.Join(pf, "trellis-boot.exe"), "run", "--bin-dir", pf, "--state-dir", stateDir, "--",
-			"--ledger", filepath.Join(stateDir, "ledger.db"), "--policy", filepath.Join(os.Getenv("ProgramData"), "Trellis", "policy"))
+			"--ledger", filepath.Join(stateDir, "ledger.db"), "--policy", filepath.Join(os.Getenv("ProgramData"), "Trellis", "policy"),
+			"--pipe", `\\.\pipe\trellis-core`)
 		var bootOut strings.Builder
 		boot.Stdout, boot.Stderr = &bootOut, &bootOut
 		if boot.Start() == nil {

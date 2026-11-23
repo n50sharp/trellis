@@ -1,8 +1,84 @@
 ﻿=== RUN   TestS02_InstallLineWindows
-    s01_s04_test.go:279: Windows install line failed (exit status 1, 1m38.5029148s):
+    s01_s04_test.go:298: Windows install line failed (exit status 1, 1m44.6316084s):
         trellis install: checksums ok: SHA256SUMS and 72 files
-        pinned realm r_01M832Y0B8FA6SVPAAYATX4ZY6 epoch 1 (restart trellisd serve to connect)
-        trellis install: installed; waiting up to 60s for the link to trellis-overlord-trellis-test-winov-d8d2ce
+        pinned realm r_01M833EPVE5EZYRJR943JA9Y7A epoch 1 (restart trellisd serve to connect)
+        trellis install: installed; waiting up to 60s for the link to trellis-overlord-trellis-test-winov-e1bfa4
         trellis install: the link is not up after 60s (last state stopped); see Get-ScheduledTaskInfo TrellisBoot
---- FAIL: TestS02_InstallLineWindows (103.49s)
+        
+        --- TrellisBoot task:
+        
+        
+        LastRunTime        : 23/11/2026 10:24:23 am
+        LastTaskResult     : 267009
+        NumberOfMissedRuns : 0
+        
+        
+        
+        
+        
+        Execute   : C:\Program Files\Trellis\bin\trellis-boot.exe
+        Arguments : run --bin-dir "C:\Program Files\Trellis\bin" --state-dir "C:\ProgramData\Trellis\core" -- --ledger 
+                    "C:\ProgramData\Trellis\core\ledger.db" --policy "C:\ProgramData\Trellis\policy"
+        
+        
+        
+        
+        --- trellis-boot run by hand (15 s):
+        trellisd serve: --ledger and --socket (or --pipe) are required
+        usage: trellisd <command>
+        
+        Commands:
+          version       print version and exit
+          serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> [--policy <dir>] [--admin-socket <path>|--admin-pipe <name>])
+          ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
+          doctor        check sandbox and network fence availability (prints JSON)
+          sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
+          helper        privileged escalation helper (started by the core; one JSON request on stdin)
+          role          role set <overlord|minion> (admin; appends role_change)
+          realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
+          node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
+        boot: core start error: exit status 2
+        trellisd serve: --ledger and --socket (or --pipe) are required
+        usage: trellisd <command>
+        
+        Commands:
+          version       print version and exit
+          serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> [--policy <dir>] [--admin-socket <path>|--admin-pipe <name>])
+          ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
+          doctor        check sandbox and network fence availability (prints JSON)
+          sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
+          helper        privileged escalation helper (started by the core; one JSON request on stdin)
+          role          role set <overlord|minion> (admin; appends role_change)
+          realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
+          node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
+        boot: core start error: exit status 2
+        trellisd serve: --ledger and --socket (or --pipe) are required
+        usage: trellisd <command>
+        
+        Commands:
+          version       print version and exit
+          serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> [--policy <dir>] [--admin-socket <path>|--admin-pipe <name>])
+          ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
+          doctor        check sandbox and network fence availability (prints JSON)
+          sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
+          helper        privileged escalation helper (started by the core; one JSON request on stdin)
+          role          role set <overlord|minion> (admin; appends role_change)
+          realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
+          node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
+        boot: core start error: exit status 2
+        trellisd serve: --ledger and --socket (or --pipe) are required
+        usage: trellisd <command>
+        
+        Commands:
+          version       print version and exit
+          serve         run core.v1 API server (--ledger <path> --socket <path>|--pipe <name> [--policy <dir>] [--admin-socket <path>|--admin-pipe <name>])
+          ctl           admin control commands (requires root/Administrator): ctl agent create|list|remove <name>
+          doctor        check sandbox and network fence availability (prints JSON)
+          sandbox-exec  re-exec helper for Landlock sandbox (--landlock ...)
+          helper        privileged escalation helper (started by the core; one JSON request on stdin)
+          role          role set <overlord|minion> (admin; appends role_change)
+          realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
+          node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
+        boot: core start error: exit status 2
+--- FAIL: TestS02_InstallLineWindows (125.97s)
 FAIL
