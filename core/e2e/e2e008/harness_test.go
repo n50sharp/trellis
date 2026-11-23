@@ -1136,6 +1136,9 @@ chromium_sha256 = %q
 	}
 	cleanupProxy()
 
+	// The installer must leave its paths usable by the agent user; belt and braces for the test image.
+	r.mn.mustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
+
 	r.mnNodeID = strings.TrimSpace(r.mn.mustExec(t, "cat", e8StateDir+"/fleetd/node_id"))
 	if r.mnNodeID == "" {
 		t.Fatal("minion missing fleetd/node_id after join")
