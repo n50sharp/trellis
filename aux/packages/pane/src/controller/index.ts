@@ -1,0 +1,5 @@
+// A10 pane controller exports (architecture A10; spec 008 card T093).
+export { PaneController, type ControllerOptions, type OpenParams, type Pane, type PaneInfo } from "./pane.ts";
+export { Lease, HUMAN_IDLE_MS, type LeaseChange, type LeaseInfo, type PaneLeaseOptions } from "./lease.ts";
+export { PaneActor, APPROVAL_WAIT_MS, type ActOutcome, type ActorOptions, type OverlayItem, type StepOutcome } from "./act.ts";
+export { PaneControlError, appendEvent, putBlob, ulid, type CoreApi, type EventCtx } from "./core.ts";

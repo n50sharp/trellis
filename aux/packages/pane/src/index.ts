@@ -56,34 +56,10 @@ export interface PaneLease {
   yieldToPaused(by: "agent" | "a10", reason: string): Promise<void>;
 }
 
-/**
- * Error codes of pane actions returned to the agent (E16-S02; vocabulary adapted from hermes-browser-extension
- * browser-control, MIT, see THIRD_PARTY_NOTICES.md). Core API failures keep the shared E_* enum.
- */
-export const PANE_ERROR_CODES = [
-  "stale_ref", // ref taken before a navigation or a lease change
-  "unknown_ref", // ref never issued for this pane
-  "invalid_ref", // malformed ref
-  "page_changed", // document changed between snapshot and action
-  "navigation_failed",
-  "url_blocked", // metadata address, secret in URL, or a host the policy refuses
-  "action_blocked", // BLOCKED class: agent typing into a password, payment or one-time-code field
-  "action_disabled", // target is disabled or not interactable
-  "unsupported_action",
-  "approval_denied",
-  "approval_expired",
-  "approval_timeout", // no decision within 120 s
-  "controller_paused", // a human took over or A10 paused; a running batch ends
-  "controller_busy", // another action or batch is running
-  "deadline_expired",
-  "snapshot_failed",
-  "snapshot_timeout",
-  "screenshot_unavailable",
-  "pane_closed", // browser exited or the CDP pipe closed
-] as const;
+export {
+  PANE_ERROR_CODES,
+  isPaneErrorCode,
+  type PaneErrorCode,
+} from "./driver/actions.ts";
 
-export type PaneErrorCode = (typeof PANE_ERROR_CODES)[number];
-
-export function isPaneErrorCode(code: string): code is PaneErrorCode {
-  return (PANE_ERROR_CODES as readonly string[]).includes(code);
-}
+export * from "./controller/index.ts";

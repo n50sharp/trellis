@@ -3,7 +3,7 @@
 // scenarios 3 & 7 and design decisions 7 & 8, and docs/spec/notes/e16-from-hermes-browser-extension.md.
 // Adapted from abundantbeing/hermes-browser-extension@d6ba322 (MIT) (browser-control-executor.mjs).
 
-import { PANE_ERROR_CODES, type Box, type LeaseState } from "../index.ts";
+import type { Box, LeaseState } from "../index.ts";
 import { CdpError, type CdpCaller } from "./cdp.ts";
 import { resolveKeyPress } from "./keys.ts";
 import {
@@ -23,6 +23,38 @@ import {
   type SnapshotResult,
   captureSnapshot,
 } from "./snapshot.ts";
+
+/**
+ * Error codes of pane actions returned to the agent (E16-S02; vocabulary adapted from hermes-browser-extension
+ * browser-control, MIT, see THIRD_PARTY_NOTICES.md). Core API failures keep the shared E_* enum.
+ */
+export const PANE_ERROR_CODES = [
+  "stale_ref", // ref taken before a navigation or a lease change
+  "unknown_ref", // ref never issued for this pane
+  "invalid_ref", // malformed ref
+  "page_changed", // document changed between snapshot and action
+  "navigation_failed",
+  "url_blocked", // metadata address, secret in URL, or a host the policy refuses
+  "action_blocked", // BLOCKED class: agent typing into a password, payment or one-time-code field
+  "action_disabled", // target is disabled or not interactable
+  "unsupported_action",
+  "approval_denied",
+  "approval_expired",
+  "approval_timeout", // no decision within 120 s
+  "controller_paused", // a human took over or A10 paused; a running batch ends
+  "controller_busy", // another action or batch is running
+  "deadline_expired",
+  "snapshot_failed",
+  "snapshot_timeout",
+  "screenshot_unavailable",
+  "pane_closed", // browser exited or the CDP pipe closed
+] as const;
+
+export type PaneErrorCode = (typeof PANE_ERROR_CODES)[number];
+
+export function isPaneErrorCode(code: string): code is PaneErrorCode {
+  return (PANE_ERROR_CODES as readonly string[]).includes(code);
+}
 
 export const DRIVER_ERROR_CODES = [
   ...PANE_ERROR_CODES,
@@ -531,7 +563,7 @@ export class PaneDriver {
     }
   }
 
-  private async resolveBoxForRef(bound: BoundRef, timeoutMs: number, signal?: AbortSignal): Promise<{ box?: Box; point?: Point }> {
+  private async resolveBoxForRef(bound: BoundRef, timeoutMs: number, signal?: AbortSignal): Promise<{ box?: Box; point?: Point; stale?: boolean }> {
     if (bound.backendDOMNodeId) {
       try {
         const bm = await this.cdp.send<{ model?: { border?: number[]; content?: number[] } }>(
@@ -542,8 +574,14 @@ export class PaneDriver {
         const quad = bm?.model?.border ?? bm?.model?.content;
         const box = quad ? quadToBox(quad) : null;
         if (box) return { box, point: boxCenter(box) };
-      } catch {
-        // Fall back to snapshot box if live box query is unsupported in fixture.
+        // The node answered but has no usable box (display:none, detached layout): fail closed, the
+        // snapshot-time box may no longer be where the node is.
+        return { stale: true };
+      } catch (err) {
+        // The live box query errored: the node is gone (or the call was cut). Never fall back to the
+        // snapshot-time box, a click could land at old coordinates (T090 review, fixed in T093).
+        if (err instanceof CdpError && err.code !== "protocol_error") throw err;
+        return { stale: true };
       }
     }
     if (bound.box) {
@@ -623,7 +661,16 @@ export class PaneDriver {
         formAction: bound.formAction,
         sensitive: bound.sensitive,
       };
-      const geom = await this.resolveBoxForRef(bound, timeoutMs, options.signal);
+      let geom: { box?: Box; point?: Point; stale?: boolean };
+      try {
+        geom = await this.resolveBoxForRef(bound, timeoutMs, options.signal);
+      } catch (err) {
+        const mapped = mapCdpError(err);
+        return fail(mapped.code, mapped.message, { tier, target_ref: targetRef, label });
+      }
+      if (geom.stale) {
+        return fail("stale_ref", `Ref ${request.ref} points at a node that is gone; take a fresh snapshot.`, { tier, target_ref: targetRef, label });
+      }
       box = geom.box;
       point = geom.point;
 

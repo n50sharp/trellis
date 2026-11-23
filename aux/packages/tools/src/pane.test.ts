@@ -1,0 +1,110 @@
+// pane_* agent tools over a fake A10 host (card T093 item 4).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Registry } from "./registry.ts";
+import { paneTools, type PaneToolHost } from "./pane.ts";
+import { makeCtx, rmrf, tempDir, text } from "./testutil.ts";
+
+function fakeHost() {
+  const calls: Array<{ m: string; args: unknown[] }> = [];
+  let state: "agent" | "human" | "paused" = "agent";
+  let note: string | undefined;
+  const host: PaneToolHost = {
+    async open(p) {
+      calls.push({ m: "open", args: [p] });
+      return { pane: { pane_id: "p-1", app: "https://shop.example", url: p.url, lease: { state, holder: "agent" } }, snapshot: "[e1] button \"View order\"" };
+    },
+    async snapshot(id, agent) {
+      calls.push({ m: "snapshot", args: [id, agent] });
+      const n = note;
+      note = undefined;
+      return { text: "[e2] button \"Save\"", url: "https://shop.example/o/1", ...(n ? { note: n } : {}) };
+    },
+    async act(id, agent, request, opts) {
+      calls.push({ m: "act", args: [id, agent, request, opts] });
+      if (state !== "agent") throw Object.assign(new Error("pane p-1 is held by human:owner@x (lease human)"), { code: "E_FORBIDDEN" });
+      if (request.kind === "batch") return { ok: true, step: 2, kind: "batch", summary: "Batch completed: 2/2 steps", steps: [{ ok: true, step: 1, kind: "click", summary: "Clicked" }, { ok: true, step: 2, kind: "wait", summary: "Waited" }] };
+      return { ok: false, step: 1, kind: String(request.kind), summary: "Clicked Delete", result: "denied", approval_state: "denied", error: { code: "approval_denied", message: "approval denied" } };
+    },
+    async yieldLease(id) {
+      calls.push({ m: "yield", args: [id] });
+      state = "paused";
+      return { state, holder: "none" };
+    },
+    list(agent) {
+      return agent === "agent-test" ? [{ pane_id: "p-1", app: "https://shop.example", url: "https://shop.example/", lease: { state, holder: state === "agent" ? "agent" : "none" } }] : [];
+    },
+  };
+  return { host, calls, setState: (s: typeof state) => (state = s), setNote: (n: string) => (note = n) };
+}
+
+function setup(withHost = true) {
+  const f = fakeHost();
+  const reg = new Registry();
+  for (const t of paneTools(() => (withHost ? f.host : undefined))) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws);
+  let i = 0;
+  return { f, reg, ctx, call: (n: string, a: unknown) => reg.runTool(n, a, { ...ctx, toolCallId: `tc-${++i}` }), done: () => rmrf(ws) };
+}
+
+test("pane tools are offered only with a pane controller", async () => {
+  const off = setup(false);
+  const av = await off.reg.availability(off.ctx);
+  assert.equal(av.available.length, 0);
+  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
+  off.done();
+  const on = setup();
+  assert.equal((await on.reg.availability(on.ctx)).available.length, 5);
+  on.done();
+});
+
+test("pane_open passes the agent and returns the pane id and first snapshot", async () => {
+  const s = setup();
+  const r = await s.call("pane_open", { url: "https://shop.example/orders" });
+  assert.match(text(r), /pane p-1 open on https:\/\/shop\.example/);
+  assert.match(text(r), /View order/);
+  assert.deepEqual(s.f.calls[0]!.args[0], { agentId: "agent-test", sessionId: s.ctx.sessionId, url: "https://shop.example/orders" });
+  s.done();
+});
+
+test("pane_act sends the action with the intent and reports the step; errors are tool errors", async () => {
+  const s = setup();
+  const r = await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e4", intent: "Delete the duplicate order" });
+  assert.equal(r.details.isError, true);
+  assert.match(text(r), /step 1 click: Clicked Delete \(result denied, approval denied\)/);
+  assert.match(text(r), /error approval_denied/);
+  const [id, agent, req, opts] = s.f.calls.find((c) => c.m === "act")!.args;
+  assert.deepEqual([id, agent, req, opts && (opts as { intent?: string }).intent], ["p-1", "agent-test", { kind: "click", ref: "e4" }, "Delete the duplicate order"]);
+
+  const b = await s.call("pane_act", { pane_id: "p-1", kind: "batch", actions: [{ kind: "click", ref: "e1" }, { kind: "wait", ms: 10 }] });
+  assert.equal(b.details.isError, false);
+  assert.match(text(b), /Batch completed: 2\/2 steps\nstep 1 click/);
+
+  const long = await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e1", intent: "x".repeat(121) });
+  assert.equal(long.details.isError, true);
+
+  s.f.setState("human");
+  const held = await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e1" });
+  assert.equal(held.details.isError, true);
+  assert.match(text(held), /E_FORBIDDEN/);
+  assert.match(text(held), /human:owner@x/);
+  s.done();
+});
+
+test("pane_lease yields only; pane_list shows the holder; the snapshot after hand back carries the note once", async () => {
+  const s = setup();
+  const bad = await s.call("pane_lease", { pane_id: "p-1", op: "take_over" });
+  assert.equal(bad.details.isError, true);
+  const y = await s.call("pane_lease", { pane_id: "p-1", op: "yield" });
+  assert.match(text(y), /lease paused/);
+  assert.match(text(await s.call("pane_list", {})), /p-1 https:\/\/shop\.example .*lease paused/);
+
+  s.f.setState("agent");
+  s.f.setNote("Fixed the address, carry on");
+  const first = await s.call("pane_snapshot", { pane_id: "p-1" });
+  assert.match(text(first), /^The owner handed control back with this note:\nFixed the address, carry on\n\n\[e2\]/);
+  const second = await s.call("pane_snapshot", { pane_id: "p-1" });
+  assert.doesNotMatch(text(second), /handed control back/);
+  s.done();
+});

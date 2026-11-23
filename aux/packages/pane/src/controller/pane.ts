@@ -1,0 +1,245 @@
+// A10 pane controller: open, close, list, snapshot, act and the agent's lease yield (architecture A10; spec 008
+// design decisions 1, 2, 3, 7, 9; scenarios 1, 3, 6, 8; docs/spec/05-design.md section 3 rows pane_opened,
+// pane_closed). open: proc.launch kind pane (the core builds the argv), attach pane.cdp, attach to the page target,
+// answer Fetch.authRequired from the proxy with the pane's proxy token, then pane_opened. close: proc.signal kill
+// and pane_closed with the reason. The agent never holds the CDP stream; it calls these through @trellis/tools pane.*.
+
+import { performance } from "node:perf_hooks";
+import { CdpClient, type CdpSession } from "../driver/cdp.ts";
+import type { PaneActionRequest } from "../driver/actions.ts";
+import { validatePaneUrl } from "../driver/safety.ts";
+import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
+import { type ActOutcome, type OverlayItem, PaneActor } from "./act.ts";
+import { type CoreApi, type EventCtx, PaneControlError, appendEvent } from "./core.ts";
+import { Lease, type LeaseChange } from "./lease.ts";
+
+export interface OpenParams {
+  agentId: string;
+  sessionId?: string;
+  /** First URL; its origin is the pane's app (design decision 2: origin only goes to the core). */
+  url: string;
+  viewport?: { w: number; h: number };
+}
+
+export interface PaneInfo {
+  pane_id: string;
+  agent_id: string;
+  app: string;
+  url: string;
+  lease: { state: LeaseState; holder: string; lease_id?: string };
+  opened_at: string;
+  next_step: number;
+}
+
+export interface Pane {
+  id: string;
+  agentId: string;
+  app: string;
+  ev: EventCtx;
+  cdp: CdpClient;
+  page: CdpSession;
+  lease: Lease;
+  actor: PaneActor;
+  t0: number;
+  openedAt: string;
+  launchId: string;
+  closed: boolean;
+  /** Pane clock: ms since pane_opened (design 10). */
+  clock(): number;
+}
+
+export interface ControllerOptions {
+  api: CoreApi;
+  /** Overlay items (live loop, T094 publishes them); lease changes come as {item: "lease"}. */
+  onOverlay?(paneId: string, item: OverlayItem | Record<string, unknown>): void;
+  approvalWaitMs?: number;
+  idleMs?: number;
+  /** Proxy auth username; the core tunnel accepts the token as the password (or as the username). */
+  proxyUser?: string;
+}
+
+const PROXY_USER = "pane";
+
+export class PaneController {
+  private readonly o: ControllerOptions;
+  private readonly panes = new Map<string, Pane>();
+
+  constructor(o: ControllerOptions) {
+    this.o = o;
+  }
+
+  get(paneId: string): Pane | undefined {
+    return this.panes.get(paneId);
+  }
+
+  /** The pane of `agentId`, or E_NOT_FOUND (an agent never sees another agent's pane). */
+  own(paneId: string, agentId: string): Pane {
+    const p = this.panes.get(paneId);
+    if (!p || p.closed || p.agentId !== agentId) throw new PaneControlError("E_NOT_FOUND", `no open pane ${paneId}`);
+    return p;
+  }
+
+  async open(params: OpenParams): Promise<{ pane: PaneInfo; snapshot?: string }> {
+    const v = validatePaneUrl(params.url);
+    if (!v.ok) throw new PaneControlError("url_blocked", `cannot open ${params.url}: ${v.reason}`);
+    const api = this.o.api;
+    const launch = await api.call<{ launch_id: string; proxy_token?: string }>("proc.launch", {
+      kind: "pane",
+      owner_agent: params.agentId,
+      app_origin: v.origin,
+      ...(params.viewport ? { viewport: params.viewport } : {}),
+    });
+    const id = launch.launch_id;
+    let cdp: CdpClient | undefined;
+    try {
+      cdp = new CdpClient(await api.openStream("pane.cdp", { pane_id: id }));
+      const page = await attachPage(cdp);
+      await proxyAuth(page, this.o.proxyUser ?? PROXY_USER, launch.proxy_token);
+      await page.send("Page.enable").catch(() => {});
+      const ev: EventCtx = { agentId: params.agentId, sessionId: params.sessionId };
+      const t0 = performance.now();
+      const lease = new Lease({ paneId: id, idleMs: this.o.idleMs, record: (payload) => appendEvent(api, ev, "lease_change", payload) });
+      const pane: Pane = {
+        id,
+        agentId: params.agentId,
+        app: v.origin,
+        ev,
+        cdp,
+        page,
+        lease,
+        t0,
+        openedAt: new Date().toISOString(),
+        launchId: id,
+        closed: false,
+        clock: () => performance.now() - t0,
+        actor: undefined as unknown as PaneActor,
+      };
+      pane.actor = new PaneActor({
+        api,
+        ev,
+        paneId: id,
+        cdp: page,
+        lease,
+        currentUrl: v.url,
+        clock: pane.clock,
+        approvalWaitMs: this.o.approvalWaitMs,
+        onOverlay: (item) => this.o.onOverlay?.(id, item),
+      });
+      lease.onChange((c: LeaseChange) => this.o.onOverlay?.(id, { item: "lease", t_ms: Math.floor(pane.clock()), state: c.state, holder: c.holder, lease_id: c.leaseId, event_id: c.eventId }));
+      // A navigation the page made by itself (a link, a redirect) invalidates refs like an agent navigate.
+      page.on("Page.frameNavigated", (p) => {
+        const f = p.frame as { parentId?: string; url?: string } | undefined;
+        if (!f || f.parentId || !f.url) return;
+        const now = pane.actor.driver.getState().currentUrl;
+        if (normUrl(f.url) !== normUrl(now)) pane.actor.driver.notifyNavigation(f.url);
+      });
+      cdp.onClose(() => void this.close(id, "exited").catch(() => {}));
+      this.panes.set(id, pane);
+      await appendEvent(api, ev, "pane_opened", { pane_id: id, agent_id: params.agentId, app: v.origin, source: "cdp" });
+      await page.send("Page.navigate", { url: v.url }, { timeoutMs: 15_000 }).catch(() => {});
+      const snap = await pane.actor.freshSnapshot();
+      return { pane: this.info(pane), ...(snap ? { snapshot: snap.text } : {}) };
+    } catch (err) {
+      if (!this.panes.has(id)) {
+        cdp?.close();
+        await api.call("proc.signal", { launch_id: id, signal: "kill" }).catch(() => {});
+      }
+      throw err;
+    }
+  }
+
+  /** Kills the browser and writes pane_closed {reason} (reason "stop" for emergency stop, scenario 8). */
+  async close(paneId: string, reason: string): Promise<void> {
+    const p = this.panes.get(paneId);
+    if (!p || p.closed) return;
+    p.closed = true;
+    p.lease.close();
+    this.panes.delete(paneId);
+    p.cdp.close();
+    await this.o.api.call("proc.signal", { launch_id: p.launchId, signal: "kill" }).catch(() => {});
+    await appendEvent(this.o.api, p.ev, "pane_closed", { pane_id: p.id, agent_id: p.agentId, app: p.app, source: "cdp", reason });
+  }
+
+  async closeAll(reason: string): Promise<void> {
+    for (const id of [...this.panes.keys()]) await this.close(id, reason);
+  }
+
+  list(agentId?: string): PaneInfo[] {
+    return [...this.panes.values()].filter((p) => !agentId || p.agentId === agentId).map((p) => this.info(p));
+  }
+
+  /** Snapshot for the agent; after a hand back it carries the owner's note once (lease table, human to agent). */
+  async snapshot(paneId: string, agentId: string, opts: { full?: boolean } = {}): Promise<{ text: string; url: string; note?: string; lease: PaneInfo["lease"] }> {
+    const p = this.own(paneId, agentId);
+    const l = p.lease.state();
+    if (l.state !== "agent") {
+      throw new PaneControlError("E_FORBIDDEN", `pane ${paneId} is held by ${l.holder} (lease ${l.state}); wait for hand back`);
+    }
+    const snap = await p.actor.freshSnapshot(opts);
+    if (!snap) throw new PaneControlError("snapshot_failed", "could not take a snapshot; try again");
+    const note = p.lease.takeNote();
+    return { text: snap.text, url: snap.url, ...(note ? { note } : {}), lease: this.info(p).lease };
+  }
+
+  async act(paneId: string, agentId: string, request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ActOutcome> {
+    return this.own(paneId, agentId).actor.act(request, opts);
+  }
+
+  /** Agent side of pane.lease: yield to paused only (architecture A10). */
+  async yieldLease(paneId: string, agentId: string, reason = "agent_yield"): Promise<PaneInfo["lease"]> {
+    const p = this.own(paneId, agentId);
+    if (p.lease.state().state === "agent") await p.lease.yieldToPaused("agent", reason);
+    return this.info(p).lease;
+  }
+
+  /** A core-verified live.lease request (design 10.5); the reply goes back with live.reply. */
+  async applyLease(req: LeaseRequest): Promise<LeaseReply> {
+    const p = this.panes.get(req?.pane_id);
+    if (!p || p.closed) return { ok: false, error: "E_NOT_FOUND" };
+    return p.lease.apply(req);
+  }
+
+  private info(p: Pane): PaneInfo {
+    const l = p.lease.state();
+    return {
+      pane_id: p.id,
+      agent_id: p.agentId,
+      app: p.app,
+      url: p.actor.driver.getState().currentUrl,
+      lease: { state: l.state, holder: l.holder, ...(l.leaseId ? { lease_id: l.leaseId } : {}) },
+      opened_at: p.openedAt,
+      next_step: p.actor.nextStep,
+    };
+  }
+}
+
+function normUrl(u: string): string {
+  try {
+    return new URL(u).href;
+  } catch {
+    return u;
+  }
+}
+
+/** The pipe is the browser endpoint: attach (flattened) to the page target, creating one when none exists. */
+async function attachPage(cdp: CdpClient): Promise<CdpSession> {
+  const t = await cdp.send<{ targetInfos?: Array<{ targetId: string; type: string }> }>("Target.getTargets");
+  let targetId = t.targetInfos?.find((x) => x.type === "page")?.targetId;
+  if (!targetId) targetId = (await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" })).targetId;
+  const a = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+  return cdp.session(a.sessionId);
+}
+
+/** Answers the core tunnel's proxy challenge with the pane token (design decision 3); other challenges are cancelled. */
+async function proxyAuth(page: CdpSession, user: string, token?: string): Promise<void> {
+  if (!token) return;
+  page.on("Fetch.requestPaused", (p) => {
+    void page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
+  });
+  page.on("Fetch.authRequired", (p) => {
+    const source = (p.authChallenge as { source?: string } | undefined)?.source;
+    const authChallengeResponse = source === "Proxy" ? { response: "ProvideCredentials", username: user, password: token } : { response: "CancelAuth" };
+    void page.send("Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse }).catch(() => {});
+  });
+  await page.send("Fetch.enable", { handleAuthRequests: true, patterns: [{ urlPattern: "*" }] });
+}
