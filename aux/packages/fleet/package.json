@@ -6,7 +6,9 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./queue": "./src/queue/index.ts"
+    "./queue": "./src/queue/index.ts",
+    "./minion": "./src/minion/index.ts",
+    "./dispatch": "./src/dispatch/index.ts"
   },
   "scripts": {
     "test": "node --test \"src/**/*.test.ts\""

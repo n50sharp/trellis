@@ -234,6 +234,8 @@ Payload JSON Schemas live in `schema/v1/events/<kind>.json`, each with `"schema_
 | `policy_drafts` | `draft_id`, `form_json`, `cedar_text`, `author`, `parent_version`, `dry_run_ref?` | E10-S02 |
 | `notifications` | `id`, `event_id`, `severity`, `channel`, `state`, `sent_at` | E29 |
 | `telemetry` | spans and metrics by node and time bucket | E18 |
+| `missions` | `mission_id`, `text`, `objective`, `success_criteria[]`, `scope`, `area_asset?`, `apps[]` (app records: `app_id`, `source web\|desktop`, `origin` or `command`), `time_window`, `constraints[]`, `interests[]`, `state (draft\|planned\|running\|blocked\|judging\|done\|failed)`, `plan_revision`, `planned_by`, `created_at`, `report_ref?`; projection of `mission_created`, `mission_planned`, `mission_state_change` (spec 009 design decision 1) | E36-S01, E36-S02 |
+| `mission_tasks` | `mission_id`, `task_id` (an E31 `tasks` row), `step_no`, `app_id`, `assignee (minion:<id>\|capability:<c>)`, `instruction`, `role_expectation?`; minions carry only the task, never mission state | E36-S02 |
 
 ---
 

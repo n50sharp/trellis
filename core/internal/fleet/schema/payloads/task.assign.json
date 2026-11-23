@@ -1,0 +1,61 @@
+{
+  "title": "task.assign",
+  "description": "Overlord A9 dispatch hands one E31 task run to a minion (design 4; spec 009 O9a). body is the task text or a task object (a mission task carries mission_id, app record and instruction, spec 009 design decision 1). The top level stays open for forward-compatible fields; the listed ones are the contract.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "run_id",
+    "body",
+    "skills",
+    "caps",
+    "request_id"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string",
+      "description": "One run of the task; a reclaim starts a new run_id."
+    },
+    "agent": {
+      "type": "string",
+      "description": "Agent id on the minion; absent = the node's default agent."
+    },
+    "body": {
+      "description": "Task text (string) or task object."
+    },
+    "model": {
+      "type": "string"
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "caps": {
+      "type": "object",
+      "description": "E20 per-task caps (tokens, cost, wall time, tool calls)."
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Idempotency/correlation id of this dispatch."
+    },
+    "title": {
+      "type": "string"
+    },
+    "lease_s": {
+      "type": "integer",
+      "description": "Lease length in seconds the claim should use."
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    },
+    "app": {
+      "type": "object",
+      "description": "App record of the task (spec 009): id, source web|desktop, origin or launch command."
+    }
+  }
+}

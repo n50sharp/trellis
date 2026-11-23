@@ -1,0 +1,24 @@
+{
+  "title": "task.cancel",
+  "description": "Overlord stops a task run on a minion (design 4); the minion reports task.blocked reason cancelled.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "reason"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    }
+  }
+}

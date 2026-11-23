@@ -1,0 +1,28 @@
+{
+  "title": "task.blocked",
+  "description": "Minion cannot continue a task run (design 4); block_reason is typed (for example cancelled, cap, failed, unknown_agent, capability_gap).",
+  "type": "object",
+  "required": [
+    "task_id",
+    "run_id",
+    "block_reason"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "block_reason": {
+      "type": "string"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    }
+  }
+}

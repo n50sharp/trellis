@@ -1,0 +1,23 @@
+{
+  "title": "log.tail",
+  "description": "Overlord asks a minion for its recent structured log lines (design 4, E18-S06); the reply is log.tail.reply on the requester's inbox.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "type": "string",
+      "description": "RFC 3339 time or a duration such as 10m."
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ]
+    },
+    "limit": {
+      "type": "integer"
+    }
+  }
+}

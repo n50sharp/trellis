@@ -79,6 +79,10 @@ const (
 	KindRealmConflict      = "realm_conflict"
 	KindPeerRejected       = "peer_rejected"
 	KindNodeHealth         = "node_health"
+	// spec 009 O9b (overlord aux A9 mission store)
+	KindMissionCreated     = "mission_created"
+	KindMissionPlanned     = "mission_planned"
+	KindMissionStateChange = "mission_state_change"
 )
 
 // Unprefixed aliases for convenience.
@@ -155,6 +159,9 @@ const (
 	RealmConflict      = KindRealmConflict
 	PeerRejected       = KindPeerRejected
 	NodeHealth         = KindNodeHealth
+	MissionCreated     = KindMissionCreated
+	MissionPlanned     = KindMissionPlanned
+	MissionStateChange = KindMissionStateChange
 )
 
 var orderedKinds = []string{
@@ -230,6 +237,9 @@ var orderedKinds = []string{
 	KindRealmConflict,
 	KindPeerRejected,
 	KindNodeHealth,
+	KindMissionCreated,
+	KindMissionPlanned,
+	KindMissionStateChange,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -270,7 +280,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindCronRun:            {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
 	KindHookRule:           {"rule_id", "pattern", "action", "event_id"},
 	KindRuleFired:          {"rule_id", "pattern", "action", "event_id"},
-	KindPaneAction:         {"pane_id", "tier", "target_ref", "before_hash", "after_hash", "actor", "screenshot_ref", "step", "t_ms", "kind", "point", "box", "label", "summary", "text_preview", "chars", "secret", "irreversible", "approval_request_id", "result", "frame_refs", "scroll", "approval_state", "update_of"},
+	KindPaneAction:         {"pane_id", "tier", "target_ref", "before_hash", "after_hash", "actor", "screenshot_ref", "step", "t_ms", "kind", "point", "box", "label", "summary", "text_preview", "chars", "secret", "irreversible", "approval_request_id", "result", "frame_refs", "scroll", "approval_state", "update_of", "mission_id", "task_id"},
 	KindPaneOpened:         {"pane_id", "agent_id", "app", "source", "reason"},
 	KindPaneClosed:         {"pane_id", "agent_id", "app", "source", "reason"},
 	KindPaneReel:           {"pane_id", "segment", "from_t_ms", "to_t_ms", "manifest_ref", "frames", "bytes", "retain_until"},
@@ -305,6 +315,9 @@ var payloadFieldsByKind = map[string][]string{
 	KindRealmConflict:      {"what", "realm_id", "epoch", "other_node", "other_realm", "other_epoch", "detail"},
 	KindPeerRejected:       {"reason", "sender", "kind", "msg_id", "realm_id", "epoch", "peer_addr", "detail"},
 	KindNodeHealth:         {"node_id", "state", "missed", "last_seen", "detail"},
+	KindMissionCreated:     {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "by"},
+	KindMissionPlanned:     {"mission_id", "revision", "steps", "planned_by", "by"},
+	KindMissionStateChange: {"mission_id", "from", "to", "reason", "by"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.
