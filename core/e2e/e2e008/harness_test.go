@@ -943,6 +943,8 @@ func setupE8Rig(t *testing.T) *e8Rig {
 
 func (r *e8Rig) setupShopApp(t *testing.T) {
 	t.Helper()
+	// The bundled node binary is dynamically linked: the minimal images need libatomic (and friends).
+	r.app.installNodeLibs(t)
 	r.app.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
 	r.app.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
 	r.app.pushDir(t, filepath.Join(r.env.repoRoot, "testdata", "apps", "shop"), e8ShopDir)

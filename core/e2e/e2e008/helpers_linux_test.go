@@ -177,6 +177,15 @@ func (b *lxdBox) mustExec(t *testing.T, args ...string) string {
 	return out
 }
 
+// installNodeLibs makes a minimal image able to run the bundled (dynamically linked) node binary.
+func (b *lxdBox) installNodeLibs(t *testing.T) {
+	t.Helper()
+	if out, err := b.exec("sh", "-c",
+		"if ! ldconfig -p | grep -q libatomic.so.1; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libatomic1 >/dev/null; fi"); err != nil {
+		t.Fatalf("lxc exec %s install libatomic1: %v\n%s", b.name, err, out)
+	}
+}
+
 func (b *lxdBox) pushFile(t *testing.T, src, dst string) {
 	t.Helper()
 	if out, err := exec.Command("lxc", "file", "push", "-p", "-q", src, b.name+dst).CombinedOutput(); err != nil {

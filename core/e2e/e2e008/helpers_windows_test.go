@@ -46,6 +46,7 @@ func (*lxdBox) addProxyDevice(t *testing.T, _, _, _ string) { t.Helper() }
 func (*lxdBox) removeDevice(string)                         {}
 func (*lxdBox) exec(...string) (string, error)              { return "", fmt.Errorf("lxd unsupported on windows") }
 func (*lxdBox) mustExec(t *testing.T, _ ...string) string   { t.Helper(); return "" }
+func (*lxdBox) installNodeLibs(t *testing.T)                { t.Helper() }
 func (*lxdBox) pushFile(t *testing.T, _, _ string)          { t.Helper() }
 func (*lxdBox) pushDir(t *testing.T, _, _ string)           { t.Helper() }
 func (*lxdBox) pullFile(t *testing.T, _, _ string)          { t.Helper() }
