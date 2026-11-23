@@ -13,7 +13,7 @@ safety gate, co-signature or approval step beyond what sprint 8 and E14 already 
 dev3-calibrated.
 
 ## Size
-Sprints 9 and 10 = **76 points, 18 cards** (sprint 9: 9 cards, 37; sprint 10: 9 cards, 39; 2 low-risk UI cards on t3-agy, T105 and T113, share 0.11; Cheng 2026-11-23 "too much work to agy"): 55 E36 points plus 21 points of fleet work
+Sprints 9 and 10 = **81 points, 18 cards** (sprint 9: 9 cards, 37; sprint 10: 9 cards, 44; 2 low-risk UI cards on t3-agy, T105 and T113, share 0.11; Cheng 2026-11-23 "too much work to agy"): 60 E36 points plus 21 points of fleet work
 pulled forward from old sprint 9. Core line estimate 340 (caps 410); headroom about 2,600 after sprint 8. Sprint 11
 carries the fleet/memory tail with the existing T1 block (**49 points**, unchanged) plus the mission change slice
 **(11 points**: E36-S16 3, E36-S17 5, E16-S07 3) = 60; E16-S08 (virtual desktop) adds 8 R2 points inside sprint 10
@@ -22,7 +22,7 @@ as an E16 card.
 | Sprint | Theme | Stories | Pts |
 |---|---|---|---|
 | 9 | Mission core I: queue and push on 2 Linux minions, create in plain words, overlord plans, fan-out | E31-S01, E31-S02, E13-S01, E18-S06; E36-S01, E36-S02 | 37 |
-| 10 | Mission core II: minion runs its task in an app on the canvas (web pane + E16-S08 desktop), findings and evidence, live board, alerts, goal judgement, `/mission/` home; e2e009 | E36-S03, S04, S05, S06, S09 (+ E16-S08 as an E16 card, 8) | 39 (+8) |
+| 10 | Mission core II: minion runs its task in an app on the canvas (web pane + E16-S08 desktop), findings and evidence, live board, alerts, goal judgement, `/mission/` home; e2e009 | E36-S03, S04, S05, S06, S09 (+ E16-S08 as an E16 card, 8) | 44 (+8) |
 | 11 | The whole T1 + change block: fleet/memory tail (unchanged) plus the mission adapts the system (capability gap proposal, one approve card, app drivers as skills) | tail E13-S02, S03, E14-S01, S02, E21-S01, E10-S02..S04, E18-S01, S07; change E36-S16, E36-S17, E16-S07 | 49 + 11 = 60 |
 | 13 | (with the dashboard) support tab: old screens under the mission home | E36-S08 | 5 |
 | later R2 | report, pause/resume, evidence replay | E36-S07, S10, S11 | 15 |
@@ -82,8 +82,10 @@ intake exists (owner decision D5), but the fleet-wide staged rollout of aux code
   `task.steer` (owner text to a minion's running task, applied as the E28 steer).
 - **Canvas still one click away**: a task card, a minion name or a task ref in chat opens that minion's app on the
   canvas.
-- **Cards**: sprint 10 UI is three cards — T109 kanban (5), T110 chat with alerts and approvals as buttons (8, old
-  T110 alert engine + T111 alert actions), T113 side panel and chat view (5, t3-agy). Points unchanged; 19 → 18 cards.
+- **Cards**: sprint 10 UI is three cards — T109 kanban plus the tab shell and registry (7), T110 chat with alerts and
+  approvals as buttons (8, old T110 alert engine + T111 alert actions), T113 chat view and the tabbed side panels with
+  Live and Findings (8, t3-agy). 18 cards.
+- **Tabs (Cheng 2026-11-23):** the main page and both side panels have tabs from a small registry, first tab the mission view, so later features add tabs without touching the shell (E36-S04 8 → 13; sprint 10 39 → 44).
 
 ## Canvas and the virtual desktop
 The mission view shows every working minion's app live on the canvas, whatever the app is (web pane via spec 008,
@@ -91,7 +93,7 @@ or the E16-S08 virtual desktop for non-web/desktop), the same viewer, overlay an
 E16-S08 (R3 → R2) into sprint 10** so missions reach a non-web app in the same release as the mission runner — the
 canvas stays "one viewer, two sources", which is exactly the "adaptive to all types of apps" Cheng asked for. e2e009
 scenario 3 then runs round-trip on both a web pane and a desktop source (`TRELLIS_E2E_APP_ORIGIN` /
-`TRELLIS_E2E_APP_CMD`). This adds 8 R2 points to sprint 10 as an E16 card (mission cards unchanged at 39).
+`TRELLIS_E2E_APP_CMD`). This adds 8 R2 points to sprint 10 as an E16 card (mission cards at 44).
 
 ## Order after sprint 10 (plan 006)
 Sprint 11 = fleet work and memory tail (49, unchanged) plus the mission change slice (11, new) = 60; sprint 12

@@ -88,9 +88,10 @@ three cards: T109 kanban, T110 chat, T113 side panel (old T111 alert actions mer
   block_reason `capability_gap` for a step the agent cannot do) (E36-S03 8)
 - [ ] T108 [claude] 5 pts: `mission.finding` tool (evidence as blob refs) and the overlord consumer driving mission
   state (E36-S03 5)
-- [ ] T109 [claude] 5 pts: **kanban** — column projection (To do, Assigned, In progress, Needs you, Done), API and
-  SSE, the overlord full-page board; one click on a card or minion name opens that minion's app on the canvas
-  (E36-S04 5)
+- [ ] T109 [claude] 7 pts: **kanban** — column projection (To do, Assigned, In progress, Needs you, Done), API and
+  SSE, the overlord full-page board; one click on a card or minion name opens that minion's app on the canvas; the
+  **tab shell and tab registry** (`tabs.mjs`: registerTab/replaceTab/mountTabs) and the nine page tabs, Mission first
+  (E36-S04 7)
 - [ ] T110 [claude] 8 pts: **mission chat** — one conversation (owner, overlord, minions) as a ledger projection;
   alerts (interest match, goal at risk, blocked incl. capability_gap; dedupe, mute) and approvals are chat messages
   with buttons (approve/deny via the sprint-8 approval, redirect, ask, dismiss); owner text to a minion = `task.steer`
@@ -99,9 +100,10 @@ three cards: T109 kanban, T110 chat, T113 side panel (old T111 alert actions mer
 ## Sprint 10, wave 2
 - [ ] T112 [claude] 5 pts: goal judgement turn, owner confirm or override (buttons on the judgement chat message),
   done or failed (E36-S06 5)
-- [ ] T113 [agy] 5 pts: **side panel** and chat view — chat below the kanban on the full page; overlord side panel =
-  current tasks with status plus chat; minion side panel = its own tasks plus the chat filtered to it; no minion
-  full page (E36-S04 3, E36-S09 2)
+- [ ] T113 [agy] 8 pts: **side panel** and chat view — chat below the kanban on the full page; tabbed side panels on
+  the T109 shell: overlord Tasks (current tasks with status plus chat), Live, Findings, Approvals; minion My tasks
+  (its own tasks plus the chat filtered to it), Steps, Live, Notes; real Live and Findings tabs; no minion full page
+  (E36-S04 6, E36-S09 2)
 - [ ] T114 [claude] 3 pts, ~40 core lines: `/mission/` on the :4443 front door, `/` → `/mission/`, offline minion
   degraded (E36-S09 3)
 
@@ -148,16 +150,16 @@ E36-S16, E36-S17 and E16-S07 (app drivers as skills). So sprint 11 = 49 + 11 = 6
 | T106 | 9 | 9.3 | t3-claude | 0 | wiring | 0 / 0 |
 | T107 | 10 | 10.1 | t3-claude | 8 | E36-S03 8 | 0 / 0 |
 | T108 | 10 | 10.1 | t3-claude | 5 | E36-S03 5 | 0 / 0 |
-| T109 | 10 | 10.1 | t3-claude | 5 | E36-S04 5 | 0 / 0 |
+| T109 | 10 | 10.1 | t3-claude | 7 | E36-S04 7 | 0 / 0 |
 | T110 | 10 | 10.1 | t3-claude | 8 | E36-S05 8 | 0 / 0 |
 | T112 | 10 | 10.2 | t3-claude | 5 | E36-S06 5 | 0 / 0 |
-| T113 | 10 | 10.2 | t3-agy | 5 | E36-S04 3, E36-S09 2 | 0 / 0 |
+| T113 | 10 | 10.2 | t3-agy | 8 | E36-S04 6, E36-S09 2 | 0 / 0 |
 | T114 | 10 | 10.2 | t3-claude | 3 | E36-S09 3 | 40 / 50 |
 | T115 | 10 | 10.3 | t3-claude | 0 | wiring | 0 / 0 |
 | T116 | 10 | 10.3 | t3-claude | 0 | acceptance suite | 0 / 0 |
 | wave 9.0 (orchestrator) | 9 | 9.0 | orchestrator | 0 | contracts | 40 / 40 |
 | wave 10.0 (orchestrator) | 10 | 10.0 | orchestrator | 0 | contracts | 10 / 10 |
-| **Total** | | | | **76** | | **340 / 410** |
+| **Total** | | | | **81** | | **340 / 410** |
 
 | Story | PRD points | Sprint |
 |---|---|---|
@@ -168,21 +170,19 @@ E36-S16, E36-S17 and E16-S07 (app drivers as skills). So sprint 11 = 49 + 11 = 6
 | E36-S01 | 8 | 9 |
 | E36-S02 | 8 | 9 |
 | E36-S03 | 13 | 10 |
-| E36-S04 | 8 | 10 |
+| E36-S04 | 13 | 10 |
 | E36-S05 | 8 | 10 |
 | E36-S06 | 5 | 10 |
 | E36-S09 | 5 | 10 |
-| **Total** | **76** | |
+| **Total** | **81** | |
 
 - sprint 9: 9 cards, 37 points
-- sprint 10: 9 cards, 39 points
+- sprint 10: 9 cards, 44 points
 - wave 9.1: 6 cards (T098, T099, T100, T101, T102, T103), 26 points, 250 core lines
 - wave 9.2: 2 cards (T104, T105), 11 points, 0 core lines
 - wave 9.3: 1 cards (T106), 0 points, 0 core lines
-- wave 10.1: 4 cards (T107, T108, T109, T110), 26 points, 0 core lines
-- wave 10.2: 3 cards (T112, T113, T114), 13 points, 40 core lines
+- wave 10.1: 4 cards (T107, T108, T109, T110), 28 points, 0 core lines
+- wave 10.2: 3 cards (T112, T113, T114), 16 points, 40 core lines
 - wave 10.3: 2 cards (T115, T116), 0 points, 0 core lines
 - builders: 2 of 18 cards on t3-agy (T105, T113), share 0.11
 - core: estimate 340 (caps 410), at the sprint-6 overrun x1.8 612; headroom after the sprint-8 estimate 2602
-- sprint 11 (prose, not carded): the fleet/memory tail (49, unchanged) plus 3 new change-slice stories, 11 points
-  (E16-S07 3, E36-S16 3, E36-S17 5), all t3-claude; 0 core lines expected
