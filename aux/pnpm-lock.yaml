@@ -101,6 +101,15 @@ importers:
         specifier: file:../../vendor/sqlite-vec/sqlite-vec-0.1.9.tgz
         version: file:vendor/sqlite-vec/sqlite-vec-0.1.9.tgz
 
+  packages/mission:
+    dependencies:
+      '@trellis/aux-sdk':
+        specifier: workspace:*
+        version: link:../aux-sdk
+      '@trellis/fleet':
+        specifier: workspace:*
+        version: link:../fleet
+
   packages/pane: {}
 
   packages/scheduler:
