@@ -1,0 +1,21 @@
+{
+  "name": "@trellis/mission",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "static"
+  ],
+  "scripts": {
+    "test": "node --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@trellis/aux-sdk": "workspace:*",
+    "@trellis/fleet": "workspace:*"
+  }
+}

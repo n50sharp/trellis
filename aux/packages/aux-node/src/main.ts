@@ -14,6 +14,8 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
+import { startFleet } from "./fleet.ts";
+import { startMissions } from "./missions.ts";
 import { startPanes } from "./panes.ts";
 
 interface CliConfig {
@@ -143,6 +145,13 @@ async function main(): Promise<void> {
   }
 
   await startPanes({ core: auxCoreClient }); // spec 008 O8f hook; empty until wave 2
+  const serviceCtx = {
+    core: auxCoreClient,
+    configDir: auxApiServer?.configDir,
+    stateDir: auxApiServer?.stateDir,
+  };
+  await startFleet(serviceCtx); // spec 009 O9d hook; empty until T106
+  await startMissions(serviceCtx); // spec 009 O9d hook; empty until T106
 
   const cleanupListeners = (): void => {
     process.removeListener("SIGINT", onSigint);
