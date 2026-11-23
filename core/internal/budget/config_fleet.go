@@ -34,6 +34,7 @@ type FleetConfig struct {
 	KeyRotateDays int
 	MaxObjectMB   int
 	RequireCred   bool
+	OwnerLogin    string
 }
 
 func defaultFleetConfig() FleetConfig {
@@ -94,6 +95,8 @@ func ParseFleetConfig(data []byte) (FleetConfig, error) {
 			c.MaxObjectMB, err = parseIntRange(val, 1, 1024)
 		case "require_cred":
 			c.RequireCred, err = strconv.ParseBool(val)
+		case "owner_login":
+			c.OwnerLogin, err = unquote(val)
 		default:
 			if !ok {
 				err = fmt.Errorf("expected key = value")
