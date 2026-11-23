@@ -1,0 +1,164 @@
+// T102 mission store against a fake core ledger: mission.create, the state machine, rebuild equals live state.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CoreError, type LedgerAppendEventInput, type LedgerAppendReceipt } from "@trellis/aux-sdk";
+import { MissionStore } from "./store.ts";
+import { MissionProjection, canTransition, type MissionEvent } from "./projection.ts";
+import { Missions, missionHandlers } from "./api.ts";
+
+/** Fake core: an in-memory append-only ledger with ledger.append receipts. */
+class FakeCore {
+  events: MissionEvent[] = [];
+  async append(input: LedgerAppendEventInput[]): Promise<LedgerAppendReceipt[]> {
+    return input.map((e) => {
+      const seq = this.events.length + 1;
+      const rec = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date(0).toISOString(), payload: structuredClone(e.payload) };
+      this.events.push(rec);
+      return { seq, event_id: rec.event_id, hash: `h${seq}`, ts: rec.ts };
+    });
+  }
+}
+
+async function withApi(fn: (api: Missions, core: FakeCore, dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "mission-store-"));
+  const core = new FakeCore();
+  let i = 0;
+  let t = Date.parse("2026-11-24T10:00:00Z");
+  const api = new Missions({
+    store: new MissionStore(join(dir, "fleet.db")),
+    append: (e) => core.append(e),
+    newId: () => `m-${String(++i).padStart(26, "0")}`,
+    now: () => new Date((t += 1000)),
+  });
+  try {
+    await fn(api, core, dir);
+  } finally {
+    api.store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const ORIGIN = "http://app.example.test:4173";
+
+test("mission.create stores text and fields as given, appends mission_created, state draft", async () => {
+  await withApi(async (api, core) => {
+    const handlers = missionHandlers(api);
+    const res = (await handlers["mission.create"]({
+      text: "track flight SQ-482 and report anything unusual",
+      fields: {
+        objective: "track SQ-482",
+        success_criteria: ["position reported every 10 min", "anomalies flagged"],
+        area_asset: "flight SQ-482",
+        apps: [ORIGIN, { app_id: "cctv", source: "desktop", command: "cctv --cam 7" }],
+        time_window: { from: "20:00", to: "06:00", tz: "Asia/Singapore" },
+        constraints: ["read only"],
+        interests: ["diversion"],
+      },
+      by: "human:owner",
+    })) as { mission: { mission_id: string; state: string } };
+    const m = api.get({ mission_id: res.mission.mission_id }).mission;
+    assert.equal(m.state, "draft");
+    assert.equal(m.text, "track flight SQ-482 and report anything unusual");
+    assert.equal(m.objective, "track SQ-482");
+    assert.deepEqual(m.success_criteria, ["position reported every 10 min", "anomalies flagged"]);
+    assert.deepEqual(m.apps, [ORIGIN, { app_id: "cctv", source: "desktop", command: "cctv --cam 7" }]);
+    assert.deepEqual(m.time_window, { from: "20:00", to: "06:00", tz: "Asia/Singapore" });
+    assert.deepEqual(m.interests, ["diversion"]);
+    assert.equal(m.created_by, "human:owner");
+    assert.equal(core.events.length, 1);
+    assert.equal(core.events[0]!.kind, "mission_created");
+    assert.match(m.mission_id, /^m-/);
+
+    // Empty apps = the node's configured pane apps; nothing is invented here.
+    const bare = await api.create({ text: "watch camera 7" });
+    assert.deepEqual(bare.mission.apps, []);
+    assert.deepEqual(api.list().missions.map((x) => x.mission_id).sort(), [m.mission_id, bare.mission.mission_id].sort());
+
+    await assert.rejects(api.create({ text: "" }), (e: unknown) => e instanceof CoreError && e.code === "E_BAD_REQUEST");
+    await assert.rejects(
+      api.create({ text: "x", fields: { apps: ["ftp://nope"] } }),
+      (e: unknown) => e instanceof CoreError && e.code === "E_BAD_REQUEST",
+    );
+    assert.equal(core.events.length, 2, "rejected creates append nothing");
+  });
+});
+
+test("state machine: legal path is applied, illegal transitions are refused and append nothing", async () => {
+  await withApi(async (api, core) => {
+    const { mission } = await api.create({ text: "goal" });
+    const id = mission.mission_id;
+
+    // draft -> running skips planned.
+    await assert.rejects(api.transition({ mission_id: id, to: "running" }), (e: unknown) => e instanceof CoreError && e.code === "E_CONFLICT");
+    // draft -> done skips everything.
+    await assert.rejects(api.transition({ mission_id: id, to: "done" }), (e: unknown) => e instanceof CoreError && e.code === "E_CONFLICT");
+    await assert.rejects(api.transition({ mission_id: "m-missing", to: "planned" }), (e: unknown) => e instanceof CoreError && e.code === "E_NOT_FOUND");
+    assert.equal(core.events.length, 1);
+
+    for (const to of ["planned", "running", "blocked", "running", "judging", "done"] as const) {
+      const r = await api.transition({ mission_id: id, to, reason: `to ${to}`, by: "overlord" });
+      assert.equal(r.mission.state, to);
+    }
+    const changes = core.events.filter((e) => e.kind === "mission_state_change").map((e) => e.payload as { from: string; to: string });
+    assert.deepEqual(
+      changes.map((c) => `${c.from}>${c.to}`),
+      ["draft>planned", "planned>running", "running>blocked", "blocked>running", "running>judging", "judging>done"],
+    );
+    // done is terminal.
+    await assert.rejects(api.transition({ mission_id: id, to: "running" }), (e: unknown) => e instanceof CoreError && e.code === "E_CONFLICT");
+
+    assert.equal(canTransition("judging", "failed"), true);
+    assert.equal(canTransition("blocked", "judging"), false);
+    assert.equal(canTransition("failed", "running"), false);
+  });
+});
+
+test("rebuild(events) gives the same missions and mission_tasks tables as the live store", async () => {
+  await withApi(async (api, core, dir) => {
+    const a = await api.create({ text: "first", fields: { apps: [ORIGIN] } });
+    const b = await api.create({ text: "second", fields: { objective: "obj" } });
+    await api.transition({ mission_id: a.mission.mission_id, to: "planned" });
+    // A plan (as T104 will record it) fills mission_tasks; the app is an origin carried by the step.
+    await api.record("mission_planned", {
+      mission_id: a.mission.mission_id,
+      revision: 1,
+      planned_by: "agent:overlord",
+      steps: [
+        { step_no: 1, instruction: "open the app and find the flight", assignee: "minion:m1", app: ORIGIN, task_id: "t-1" },
+        { step_no: 2, instruction: "watch the feed", assignee: "capability:desktop", app: { app_id: "cctv", source: "desktop", command: "cctv" } },
+      ],
+    });
+    await api.transition({ mission_id: a.mission.mission_id, to: "running" });
+    await api.transition({ mission_id: b.mission.mission_id, to: "planned" });
+    await api.transition({ mission_id: b.mission.mission_id, to: "running" });
+    await api.transition({ mission_id: b.mission.mission_id, to: "failed", reason: "minion crashed" });
+
+    const tasks = api.get({ mission_id: a.mission.mission_id }).tasks;
+    assert.equal(tasks.length, 2);
+    assert.equal(tasks[0]!.app_origin, ORIGIN);
+    assert.equal(tasks[0]!.task_id, "t-1");
+    assert.equal(tasks[1]!.app_id, "cctv");
+    assert.equal(api.get({ mission_id: a.mission.mission_id }).mission.plan_revision, 1);
+
+    const live = api.store.dump();
+
+    // Rebuild into the same db, and into a fresh db: both equal the live tables.
+    api.projection.rebuild(core.events);
+    assert.deepEqual(api.store.dump(), live);
+
+    const fresh = new MissionStore(join(dir, "fresh.db"));
+    try {
+      new MissionProjection(fresh).rebuild([...core.events].reverse());
+      assert.deepEqual(fresh.dump(), live);
+    } finally {
+      fresh.close();
+    }
+
+    // Replaying the same event twice changes nothing.
+    assert.equal(api.projection.apply(core.events[0]!).applied, false);
+    assert.deepEqual(api.store.dump(), live);
+  });
+});

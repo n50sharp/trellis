@@ -9,7 +9,35 @@ import { fileURLToPath } from "node:url";
 /** Directory of the /mission/ static page (index.html loads board.mjs). */
 export const MISSION_STATIC_DIR = path.resolve(fileURLToPath(new URL("../static", import.meta.url)));
 
-/** Mission states (spec 009; schema/v1/events.json mission_state_change). */
-export const MISSION_STATES = ["draft", "planned", "running", "blocked", "judging", "done", "failed"] as const;
-
-export type MissionState = (typeof MISSION_STATES)[number];
+export { MISSION_STATES, MISSION_TRANSITIONS, canTransition, isMissionState, type MissionState } from "./store/states.ts";
+export {
+  MissionStore,
+  MISSION_PROJECTION,
+  type AppRecord,
+  type Mission,
+  type MissionTask,
+  type NewMissionRow,
+  type TimeWindow,
+} from "./store/store.ts";
+export {
+  MissionProjection,
+  MISSION_EVENT_KINDS,
+  appProblem,
+  isMissionEventKind,
+  type ApplyResult,
+  type MissionEvent,
+  type MissionEventKind,
+} from "./store/projection.ts";
+export {
+  Missions,
+  MISSION_STORE_METHODS,
+  missionHandlers,
+  ulid,
+  type AppendFn,
+  type CreateParams,
+  type MissionFields,
+  type MissionsOptions,
+  type MissionStoreMethod,
+  type RecordResult,
+  type TransitionParams,
+} from "./store/api.ts";

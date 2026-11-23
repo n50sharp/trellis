@@ -1,0 +1,220 @@
+// A9 mission projection: missions and mission_tasks rebuilt from ledger events (T102).
+// Specification references:
+// - specs/009-missions/spec.md design decision 1 (the mission state machine lives in overlord aux, driven by ledger
+//   events, rebuilt by replay), decision 2 (an app is a record; a task's app is an origin or a record it carries)
+// - schema/v1/events.json mission_created, mission_planned, mission_state_change
+//
+// Every row here is derived: apply() is the only writer, rebuild() drops the tables and replays in seq order.
+
+import { canTransition, isMissionState } from "./states.ts";
+import type { AppRecord, MissionStore, MissionTask, TimeWindow } from "./store.ts";
+
+export { canTransition } from "./states.ts";
+
+export const MISSION_EVENT_KINDS = ["mission_created", "mission_planned", "mission_state_change"] as const;
+export type MissionEventKind = (typeof MISSION_EVENT_KINDS)[number];
+
+export function isMissionEventKind(k: unknown): k is MissionEventKind {
+  return typeof k === "string" && (MISSION_EVENT_KINDS as readonly string[]).includes(k);
+}
+
+/** The part of a ledger event the projection reads (a LedgerEvent from @trellis/aux-sdk fits). */
+export interface MissionEvent {
+  seq: number;
+  event_id: string;
+  kind: string;
+  ts?: string;
+  payload?: unknown;
+}
+
+export interface ApplyResult {
+  applied: boolean;
+  /** Why the event changed nothing (unknown mission, illegal transition, duplicate, not a mission kind, seen). */
+  reason?: string;
+  mission_id?: string;
+}
+
+type P = Record<string, unknown>;
+
+class Reject extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+function str(p: P, k: string): string | undefined {
+  const v = p[k];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw new Reject(`${k} must be a string`);
+  return v;
+}
+
+function strList(p: P, k: string): string[] | undefined {
+  const v = p[k];
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new Reject(`${k} must be a list of strings`);
+  return v as string[];
+}
+
+/** An app record is a plain http(s) origin, or {app_id, source web|desktop, origin?|command?}. */
+export function appProblem(a: unknown): string | null {
+  if (typeof a === "string") return /^https?:\/\/[^/\s]+\/?$/.test(a) ? null : `app ${JSON.stringify(a)} is not an http(s) origin`;
+  if (a === null || typeof a !== "object" || Array.isArray(a)) return "app must be an origin or an app record";
+  const r = a as P;
+  if (typeof r.app_id !== "string" || r.app_id === "") return "app record needs app_id";
+  if (r.source !== "web" && r.source !== "desktop") return "app record source must be web or desktop";
+  if (r.source === "web" && typeof r.origin === "string" && appProblem(r.origin) !== null) return `app ${r.app_id} origin is not http(s)`;
+  return null;
+}
+
+function apps(p: P): AppRecord[] | undefined {
+  const v = p.apps;
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) throw new Reject("apps must be a list");
+  for (const a of v) {
+    const why = appProblem(a);
+    if (why) throw new Reject(why);
+  }
+  return v as AppRecord[];
+}
+
+function timeWindow(p: P): TimeWindow | undefined {
+  const v = p.time_window;
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "object" || Array.isArray(v)) throw new Reject("time_window must be an object");
+  return v as TimeWindow;
+}
+
+/** One planned step as a mission_tasks row: app_id/app_origin come from the step's app record or its own fields. */
+function stepRow(s: unknown): Omit<MissionTask, "mission_id"> {
+  if (s === null || typeof s !== "object" || Array.isArray(s)) throw new Reject("step must be an object");
+  const st = s as P;
+  if (typeof st.step_no !== "number" || !Number.isInteger(st.step_no) || st.step_no < 1) throw new Reject("step_no must be an integer >= 1");
+  const instruction = str(st, "instruction");
+  const assignee = str(st, "assignee");
+  if (!instruction) throw new Reject("step instruction is required");
+  if (!assignee || !/^(minion|capability):.+$/.test(assignee)) throw new Reject("step assignee must be minion:<id> or capability:<c>");
+  const app = st.app === undefined ? null : (st.app as AppRecord);
+  if (app !== null) {
+    const why = appProblem(app);
+    if (why) throw new Reject(why);
+  }
+  let app_id = str(st, "app_id") ?? null;
+  let app_origin = str(st, "app_origin") ?? null;
+  if (typeof app === "string") app_origin ??= app;
+  else if (app) {
+    app_id ??= app.app_id;
+    if (app.source === "web" && app.origin) app_origin ??= app.origin;
+  }
+  return { step_no: st.step_no, task_id: str(st, "task_id") ?? null, assignee, app_id, app_origin, app, instruction };
+}
+
+export class MissionProjection {
+  readonly store: MissionStore;
+  constructor(store: MissionStore) {
+    this.store = store;
+  }
+
+  /** Apply one ledger event. Non-mission kinds and seen events only move the cursor. Never throws on bad payloads. */
+  apply(ev: MissionEvent): ApplyResult {
+    if (this.store.seen(ev.event_id)) return { applied: false, reason: "event already applied" };
+    return this.store.tx(() => {
+      const res = this.applyInner(ev);
+      this.store.markSeen(ev.event_id, ev.seq);
+      if (ev.seq > this.store.cursor()) this.store.setCursor(ev.seq);
+      return res;
+    });
+  }
+
+  /** What apply() would do with this kind and payload, without changing anything (api.ts checks before append). */
+  check(kind: string, payload: unknown): ApplyResult {
+    this.store.db.exec("BEGIN IMMEDIATE");
+    try {
+      return this.applyInner({ seq: 0, event_id: "", kind, payload });
+    } finally {
+      this.store.db.exec("ROLLBACK");
+    }
+  }
+
+  /** Drop the derived tables and replay `events` in seq order. */
+  rebuild(events: Iterable<MissionEvent>): { applied: number; skipped: number } {
+    this.store.resetDerived();
+    const sorted = [...events].sort((a, b) => a.seq - b.seq);
+    let applied = 0;
+    for (const ev of sorted) if (this.apply(ev).applied) applied++;
+    return { applied, skipped: sorted.length - applied };
+  }
+
+  private applyInner(ev: MissionEvent): ApplyResult {
+    if (!isMissionEventKind(ev.kind)) return { applied: false, reason: `not a mission kind: ${ev.kind}` };
+    const p = ev.payload;
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return { applied: false, reason: "payload must be an object" };
+    const payload = p as P;
+    const at = typeof payload.at === "string" && payload.at !== "" ? payload.at : (ev.ts ?? "");
+    const mission_id = typeof payload.mission_id === "string" ? payload.mission_id : undefined;
+    try {
+      if (!mission_id) throw new Reject("mission_id is required");
+      switch (ev.kind) {
+        case "mission_created":
+          this.create(mission_id, payload, at);
+          break;
+        case "mission_planned":
+          this.plan(mission_id, payload, at);
+          break;
+        case "mission_state_change":
+          this.change(mission_id, payload, at);
+          break;
+      }
+      return { applied: true, mission_id };
+    } catch (err) {
+      if (err instanceof Reject) return { applied: false, reason: err.reason, ...(mission_id ? { mission_id } : {}) };
+      throw err;
+    }
+  }
+
+  private create(mission_id: string, p: P, at: string): void {
+    if (this.store.get(mission_id)) throw new Reject(`mission ${mission_id} already exists`);
+    const text = str(p, "text");
+    if (!text) throw new Reject("text is required");
+    const row = { mission_id, text, at } as Parameters<MissionStore["insertMission"]>[0];
+    for (const k of ["objective", "scope", "area_asset"] as const) {
+      const v = str(p, k);
+      if (v !== undefined) row[k] = v;
+    }
+    for (const k of ["success_criteria", "constraints", "interests"] as const) {
+      const v = strList(p, k);
+      if (v !== undefined) row[k] = v;
+    }
+    const a = apps(p);
+    if (a) row.apps = a;
+    const tw = timeWindow(p);
+    if (tw) row.time_window = tw;
+    const by = str(p, "by");
+    if (by) row.created_by = by;
+    this.store.insertMission(row);
+  }
+
+  private plan(mission_id: string, p: P, at: string): void {
+    const m = this.store.get(mission_id);
+    if (!m) throw new Reject(`mission ${mission_id} not found`);
+    if (m.state === "done" || m.state === "failed") throw new Reject(`cannot plan a ${m.state} mission`);
+    const revision = p.revision;
+    if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) throw new Reject("revision must be an integer >= 1");
+    if (revision <= m.plan_revision) throw new Reject(`plan revision ${revision} already applied`);
+    if (!Array.isArray(p.steps) || p.steps.length === 0) throw new Reject("steps must be a non-empty list");
+    const steps = p.steps.map(stepRow);
+    this.store.setPlan(mission_id, revision, str(p, "planned_by") ?? str(p, "by") ?? null, steps, at);
+  }
+
+  private change(mission_id: string, p: P, at: string): void {
+    const m = this.store.get(mission_id);
+    if (!m) throw new Reject(`mission ${mission_id} not found`);
+    const { from, to } = p;
+    if (!isMissionState(from) || !isMissionState(to)) throw new Reject("from and to must be mission states");
+    if (from !== m.state) throw new Reject(`cannot move from ${from}: mission is ${m.state}`);
+    if (!canTransition(from, to)) throw new Reject(`cannot move a mission from ${from} to ${to}`);
+    this.store.setState(mission_id, to, at);
+  }
+}

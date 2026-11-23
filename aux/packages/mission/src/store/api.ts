@@ -1,0 +1,195 @@
+// mission.create and the mission state machine on the overlord aux (A9, T102; E36-S01).
+// Specification references:
+// - specs/009-missions/spec.md scenario 1 and design decisions 1, 2 and 8 (mission record in fleet.db, ledger
+//   mission_created; text and structured fields stored as given; the planner (T104) parses)
+// - schema/v1/events.json mission_created, mission_planned, mission_state_change
+// - docs/spec/05-design.md section 3.5 (missions, mission_tasks), section 2.2 (ledger.append)
+//
+// Ledger first, like fleet.tasks.*: every write is checked against the projection, appended through the core, then
+// applied with the receipt's seq and event_id. Writes are serialised. Rejected changes append nothing.
+
+import { randomBytes } from "node:crypto";
+import {
+  CoreError,
+  type ErrorCode,
+  type LedgerAppendEventInput,
+  type LedgerAppendReceipt,
+} from "@trellis/aux-sdk";
+import { MissionProjection, type ApplyResult, type MissionEventKind } from "./projection.ts";
+import { isMissionState, type MissionState } from "./states.ts";
+import type { Mission, MissionStore, MissionTask } from "./store.ts";
+
+export type AppendFn = (events: LedgerAppendEventInput[]) => Promise<LedgerAppendReceipt[]>;
+
+export interface MissionsOptions {
+  store: MissionStore;
+  append: AppendFn;
+  now?: () => Date;
+  /** Mission id generator; default `m-<ulid>`. */
+  newId?: () => string;
+}
+
+/** Structured mission fields, stored as given (schema/v1 mission_created). */
+export interface MissionFields {
+  objective?: string;
+  success_criteria?: string[];
+  scope?: string;
+  area_asset?: string;
+  apps?: unknown[];
+  time_window?: { from?: string; to?: string; tz?: string };
+  constraints?: string[];
+  interests?: string[];
+}
+
+export interface CreateParams {
+  text: string;
+  fields?: MissionFields;
+  /** human:<login>, overlord, or agent:<id>. */
+  by?: string;
+}
+
+export interface TransitionParams {
+  mission_id: string;
+  to: MissionState;
+  reason?: string;
+  by?: string;
+}
+
+export interface RecordResult extends ApplyResult {
+  event_id: string;
+  seq: number;
+}
+
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** A ULID: 48-bit ms time + 80 random bits, Crockford base32. */
+export function ulid(now = Date.now()): string {
+  let t = now;
+  let time = "";
+  for (let i = 0; i < 10; i++) {
+    time = CROCKFORD[t % 32] + time;
+    t = Math.floor(t / 32);
+  }
+  const rnd = randomBytes(16);
+  let rand = "";
+  for (let i = 0; i < 16; i++) rand += CROCKFORD[rnd[i]! % 32];
+  return time + rand;
+}
+
+const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests"] as const;
+
+function codeFor(reason: string): ErrorCode {
+  if (/not found/.test(reason)) return "E_NOT_FOUND";
+  if (/^cannot |already/.test(reason)) return "E_CONFLICT";
+  return "E_BAD_REQUEST";
+}
+
+function bad(message: string): CoreError {
+  return new CoreError({ code: "E_BAD_REQUEST", message });
+}
+
+function obj(params: unknown, what = "params"): Record<string, unknown> {
+  if (params === null || typeof params !== "object" || Array.isArray(params)) throw bad(`${what} must be an object`);
+  return params as Record<string, unknown>;
+}
+
+export class Missions {
+  readonly store: MissionStore;
+  readonly projection: MissionProjection;
+  private readonly append: AppendFn;
+  private readonly now: () => Date;
+  private readonly newId: () => string;
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(opts: MissionsOptions) {
+    this.store = opts.store;
+    this.projection = new MissionProjection(opts.store);
+    this.append = opts.append;
+    this.now = opts.now ?? (() => new Date());
+    this.newId = opts.newId ?? (() => `m-${ulid(this.now().getTime())}`);
+  }
+
+  /** mission.create {text, fields?}: free text and fields as given; appends mission_created; state draft. */
+  async create(params: CreateParams): Promise<{ mission: Mission }> {
+    const p = obj(params);
+    if (typeof p.text !== "string" || p.text.trim() === "") throw bad("text must be a non-empty string");
+    const fields = p.fields === undefined ? {} : obj(p.fields, "fields");
+    const payload: Record<string, unknown> = { mission_id: this.newId(), text: p.text };
+    for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
+    if (typeof p.by === "string" && p.by !== "") payload.by = p.by;
+    const res = await this.record("mission_created", payload);
+    return { mission: this.store.get(res.mission_id!)! };
+  }
+
+  get(params: { mission_id: string }): { mission: Mission; tasks: MissionTask[] } {
+    const id = obj(params).mission_id;
+    if (typeof id !== "string" || id === "") throw bad("mission_id is required");
+    const mission = this.store.get(id);
+    if (!mission) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+    return { mission, tasks: this.store.tasks(id) };
+  }
+
+  list(params: { state?: MissionState } = {}): { missions: Mission[] } {
+    const state = obj(params).state;
+    if (state !== undefined && !isMissionState(state)) throw bad("state must be a mission state");
+    return { missions: this.store.list(state === undefined ? {} : { state }) };
+  }
+
+  /** One state machine step: appends mission_state_change {from, to}; illegal moves are refused, nothing appended. */
+  transition(params: TransitionParams): Promise<{ mission: Mission }> {
+    const p = obj(params);
+    const id = p.mission_id;
+    if (typeof id !== "string" || id === "") return Promise.reject(bad("mission_id is required"));
+    if (!isMissionState(p.to)) return Promise.reject(bad("to must be a mission state"));
+    const to = p.to;
+    return this.serial(async () => {
+      const m = this.store.get(id);
+      if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+      const payload: Record<string, unknown> = { mission_id: id, from: m.state, to };
+      if (typeof p.reason === "string" && p.reason !== "") payload.reason = p.reason;
+      if (typeof p.by === "string" && p.by !== "") payload.by = p.by;
+      await this.recordLocked("mission_state_change", payload);
+      return { mission: this.store.get(id)! };
+    });
+  }
+
+  /** Append one mission_* event and apply it (used above and by the planner card for mission_planned). */
+  record(kind: MissionEventKind, payload: Record<string, unknown>): Promise<RecordResult> {
+    return this.serial(() => this.recordLocked(kind, payload));
+  }
+
+  private async recordLocked(kind: MissionEventKind, payload: Record<string, unknown>): Promise<RecordResult> {
+    const body = { ...payload, at: this.now().toISOString() };
+    const checked = this.projection.check(kind, body);
+    if (!checked.applied) {
+      const reason = checked.reason ?? "rejected";
+      throw new CoreError({ code: codeFor(reason), message: reason });
+    }
+    const receipts = await this.append([{ kind, payload: body, sensitivity: "internal" }]);
+    const r = receipts[0];
+    if (!r || typeof r.event_id !== "string" || typeof r.seq !== "number") {
+      throw new CoreError({ code: "E_INTERNAL", message: "ledger.append returned no receipt" });
+    }
+    const applied = this.projection.apply({ seq: r.seq, event_id: r.event_id, kind, ts: r.ts, payload: body });
+    if (!applied.applied) {
+      throw new CoreError({ code: "E_INTERNAL", message: `appended ${r.event_id} but apply failed: ${applied.reason}` });
+    }
+    return { ...applied, event_id: r.event_id, seq: r.seq };
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+}
+
+/** The aux API method this card provides (wave-0 contract); mission.plan / plan_edit / start come with T104. */
+export const MISSION_STORE_METHODS = ["mission.create"] as const;
+export type MissionStoreMethod = (typeof MISSION_STORE_METHODS)[number];
+
+export function missionHandlers(api: Missions): Record<MissionStoreMethod, (params: unknown) => Promise<unknown>> {
+  return {
+    "mission.create": (params) => api.create(params as CreateParams),
+  };
+}
