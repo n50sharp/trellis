@@ -1603,15 +1603,21 @@ func assertStringAbsentOnContainers(t *testing.T, ov, mn *lxdBox, forbidden stri
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("%s ledger.read unexpectedly contains %q", box.name, forbidden)
 		}
-		// 2. Grep raw SQLite ledger.db, blobs/manifests/objects, and logs on disk.
+		// 2. Grep raw SQLite ledger.db (binary: -a, plus a text dump through sqlite3 when available),
+		//    blobs/manifests/objects, and logs on disk.
 		cmd := fmt.Sprintf(
-			"for p in %s/ledger.db %s/blobs %s/objects %s /var/log/trellis; do "+
-				"if [ -e \"$p\" ]; then grep -rnIF -- %q \"$p\" && exit 42 || true; fi; "+
+			"for p in %s/blobs %s/objects %s /var/log/trellis; do "+
+				"if [ -e \"$p\" ]; then grep -rnaF -- %q \"$p\" && exit 42 || true; fi; "+
 				"done; "+
+				"if [ -e %s/ledger.db ]; then grep -aF -- %q %s/ledger.db && exit 44 || true; "+
+				"if command -v sqlite3 >/dev/null 2>&1; then sqlite3 %s/ledger.db .dump | grep -aF -- %q && exit 45 || true; fi; fi; "+
 				"if command -v journalctl >/dev/null 2>&1; then "+
-				"(journalctl -u trellis-boot.service -u trellis-aux.service --no-pager 2>/dev/null || true) | grep -IF -- %q && exit 43 || true; "+
+				"(journalctl -u trellis-boot.service -u trellis-aux.service --no-pager 2>/dev/null || true) | grep -aF -- %q && exit 43 || true; "+
 				"fi",
-			e8StateDir, e8StateDir, e8StateDir, e8AuxLog, forbidden, forbidden,
+			e8StateDir, e8StateDir, e8AuxLog, forbidden,
+			e8StateDir, forbidden, e8StateDir,
+			e8StateDir, forbidden,
+			forbidden,
 		)
 		out, err := box.exec("sh", "-c", cmd)
 		if err != nil {
