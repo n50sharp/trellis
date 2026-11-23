@@ -43,6 +43,7 @@ Citations look like `[H§6]` (file H, section 6). `prior-fleet-art.md` was missi
 3. Agents run as normal, non-admin OS users inside their own workspace. Anything outside needs an approval, decided by policy or by a human, and recorded in a tamper-evident ledger.
 4. Minions find the overlord on Tailscale, join without a human click, and then use one reliable, signed channel for all traffic; the overlord keeps a fleet-wide memory that every minion learns from.
 5. The harness improves itself: agents propose changes to skills or to the changeable part of the app, the overlord gates and approves them, and a small core that agents cannot change installs, verifies and rolls back each change.
+6. **Missions are the main screen (E36, 2026-11-23).** The owner gives a high-level goal in plain words; the overlord plans it into tasks and assigns them to minions; each minion executes through its God's Eye pane and reports progress, findings and evidence; the mission view tracks state, surfaces alerts and judges whether the goals were achieved. The build/schedules/approvals screens are the supporting console, not the focus.
 
 ## 2. Problem, goals, non-goals, users
 
@@ -566,6 +567,32 @@ Each node emits traces, metrics and a core heartbeat; traces carry ledger event 
 | E34-S02 | As the owner I want to import a Hermes profile (config, skills, MEMORY.md and USER.md) into a Trellis agent so that an existing agent moves in minutes | • Imported skills load unchanged (E02-S02); secrets are not imported, only named | Should | R2 | 5 |
 | E34-S03 | As the owner I want past Hermes sessions and Mnemosyne memories imported as marked historical events so that search covers the old history | • Imported events flagged imported and searchable; ledger chain still verifies | Could | R3 | 5 |
 
+### E36 [ADDED 2026-11-23] Missions — the main Trellis system
+
+**Why this is the main system (Cheng, 2026-11-23, Trellis topic, verbatim intent):** "Trellis focus a lot as a dashboard not a operational usage". Once installed on an overlord and two minions, Trellis is used operationally: the owner, from the overlord's mission view, gives a high-level goal, the overlord plans it into tasks and assigns them to minions, each minion executes through its God's Eye pane (and other apps later) and reports progress, findings and evidence; the mission view tracks mission state, highlights alerts and shows whether the goals were achieved. The build, schedules, events and approval screens are not the focus — they support the overlord and minion agents carrying out missions; the current dashboard remains as a supporting console behind a tab. This shifts Trellis from a dashboard of state to an operating system for missions.
+
+**Design input:** `specs/009-missions/{spec,plan}.md`. A mission is data over the existing E31 fleet work queue plus new `mission_*` ledger events; no new store. Mission tasks are E31 tasks that arrive on the E16 God's Eye pane (sprint 8) for execution. The mission view is served by extending the E17 dashboard shell on the :4443 front door.
+
+| ID | Story | Acceptance criteria | Pri | Rel | Pts |
+|---|---|---|---|---|---|
+| E36-S01 | As the owner I want to create a mission from a high-level goal in plain words, capturing objective, success criteria, area/asset, time window and constraints, so that I start operations, not configuration | • A mission is created from free text plus a reviewable structured form (objective, success criteria, area/asset, time window, constraints)<br>• The mission lands as a `mission_created` ledger event and a `fleet.db.missions` row on the overlord<br>• Before any task starts the plan is reviewable and editable | Must | R2 | 8 (new, CE estimate) |
+| E36-S02 | As the overlord agent I want to plan a mission into tasks and assign each to a named minion or any capable minion so that the mission becomes concrete work | • Planning is an overlord agent turn (no new planner binary) that emits a `mission_planned` event and creates one E31 task per planned step<br>• Assignee expressed as `minion:<id>` (named) or `capability:<c>` (any capable), resolved by the E31 queue (R2: capability/load match, E31-S04)<br>• The plan is reviewable before it fans out; a mission whose plan hits caps is `blocked`, never retried blindly | Must | R2 | 8 (new, CE estimate) |
+| E36-S03 | As a minion agent I want to execute my assigned mission task through my God's Eye pane using the E16 driver and side panel, reporting progress, findings and evidence, so that mission work happens in a real app | • The minion receives its E31 task (with `mission_id`) and opens the God's Eye pane (spec 008) for it<br>• Steps are `pane_action` events carrying `mission_id`/`task_id`; `task.progress` updates the board<br>• A finding is a `mission_finding` event with text and `evidence_refs[]` pointing at blobs (never embedded)<br>• `task.result` marks completion; a crash or stuck approval ends the task `blocked`/`failed`, visible on the board | Must | R2 | 13 (new, CE estimate) |
+| E36-S04 | As the owner I want a live mission board showing what each minion is doing right now, the mission's state (planned, running, blocked, done, failed) and a timeline of findings, so that I run operations from one screen | • Board shows per-minion current activity and mission state, rebuilt as a projection of the ledger (≤ 2 s event-to-screen, target)<br>• Findings timeline links each finding to the pane step that caused it<br>• Reaches owner only through the overlord front door; minions open no inbound port | Must | R2 | 8 (new, CE estimate) |
+| E36-S05 | As the owner I want to be alerted when a minion hits something matching the mission's interest or a success criterion is at risk, and to approve, redirect or ask for detail from the mission view, so that I steer live operations | • An alert row appears in the mission view and routes through E29 notifications (deduped per mission+finding, severity-gated)<br>• Approve reuses the existing decision page (K15/E29); redirect is an E28 steer bound to that mission task; ask for detail is a follow-up — all audited<br>• Goal-at-risk only for a criterion judged likely-unmet; nothing is approved by default | Must | R2 | 8 (new, CE estimate) |
+| E36-S06 | As the overlord agent I want to judge a mission's goals against its success criteria and show the evidence, and as the owner I want to confirm or override so that "done" is evidence-backed | • When tasks drain, the overlord posts `mission_goal_judgement` with one row per criterion and evidence refs (blobs / replay)<br>• Owner confirms (`mission_goal_confirmed`) or overrides (`mission_goal_overridden`, actor `human:<login>`); no auto-`done` without a human<br>• Mission ends `done` when all criteria judged met (or overridden), `failed` otherwise | Should | R2 | 5 (new, CE estimate) |
+| E36-S07 | As the owner I want a mission report at the end recording what happened, the evidence and what was and was not achieved, so that I have a durable operational record | • Report written on mission end (`mission_report`) with findings, evidence refs and the criterion-by-criterion verdict<br>• Report is stored and searchable; a `ledger.verify` after a failed mission still passes on both nodes | Should | R2 | 5 (new, CE estimate) |
+| E36-S08 | As the owner I want the existing dashboard (fleet, approvals, schedules, self-change) to remain as a supporting console behind a tab so that nothing operational is lost | • Fleet/approvals/schedules/self-change screens reachable from the mission home under a tab, unchanged<br>• Switching between mission and support views never loses mission state | Should | R2 | 5 (new, CE estimate) |
+| E36-S09 | As the owner I want missions to run with one overlord and N minions over the tailnet, and the mission view to be what I open first after install, so that operations drive the system | • A mission's tasks fan out to N minions over the fleet channel and results return (E12/E31)<br>• After first run the default dashboard route is `/mission/`; the old home moves under the support tab<br>• A minion offline mid-task marks that task `blocked`/`degraded` (orphan mode, E26) and the mission view shows it; no silent loss | Must | R2 | 5 (new, CE estimate) |
+| E36-S10 | As the owner I want to pause and resume a mission and redirect the current step, so that I can correct course without losing the run | • Pause holds new task work and marks the mission state; resume continues from the ledger<br>• Redirect is the E28 steer applied to the in-flight task; original branch stays intact | Should | R2 | 5 (new, CE estimate) |
+| E36-S11 | As the owner I want to replay the evidence behind a finding or goal verdict on the mission board so that evidence is a click away | • Clicking a finding/verdict opens the pane replay (E16-S13) or the stored blob for that evidence ref<br>• Replay is masked evidence (E16-S12), never raw frames with secrets | Should | R2 | 5 (new, CE estimate) |
+| E36-S12 | As the owner I want to template a new mission from a past mission report so that recurring operations (track a flight, watch a camera) start in minutes | • A finished report can be saved as a mission template with placeholders for area/asset, window, criterion values<br>• Creating from the template pre-fills objective, criteria and constraints | Should | R3 | 5 (new, CE estimate) |
+| E36-S13 | As the overlord I want to redistribute an in-flight mission's work when a minion drops so that a lost minion slows, not stops, operations | • On a minion going offline mid-task, its un-claimed or reclaimable tasks are eligible to be re-assigned to another capable minion after the E31 reclaim<br>• A partially-done task carries its findings so the successor continues, not restarts | Could | R3 | 8 (new, CE estimate) |
+| E36-S14 | As the overlord agent I want to mine mission outcomes into fleet memory so that what works operationally is learned | • Mission templates and lessons from reports and judgements are proposed for fleet memory (E13) with the normal review<br>• Only public/internal data is promoted; findings marked secret never leave their node | Could | R3 | 5 (new, CE estimate) |
+| E36-S15 | As a CLI user I want mission commands (create, list, board, finish) so that operations are reachable without the browser | • `trellis mission` verbs mirror the mission view; `--json` supported<br>• Board from the CLI shows mission state and per-minion activity from the same projection | Could | R3 | 3 (new, CE estimate) |
+
+Design note (2026-11-23): E36 is **0 MVP points**. It layers on E16 panes (R2), E31 work queue and E17 shell, none of which exist at MVP; it is the first epic after M2's sprint 11 and the top of the R2 plan (spec `009-missions/plan.md`). God's Eye view (the pane app Cheng runs on all hosts) is the reference execution surface; no redesign of spec 008.
+
 ---
 ## 4. Cross-cutting requirements
 
@@ -656,38 +683,39 @@ Cheng (2026-11-20): the programming language or languages of the harness must be
 
 ## 5. Release plan
 
-Totals are computed by `scripts/prd_totals_only.py` (harness workspace) from the story tables in section 3 (221 stories, 1092 points). Existing stories use the Scrum Master's (dev3) calibrated points from `docs/02-story-points.md`; stories added after v0.1 (E05-S10, E16-S09, E16-S10, E16-S11, E16-S12, E16-S13, E16-S14, E16-S15, E16-S16, E16-S17, E16-S18, E16-S19, E16-S20, E16-S21, E24-S08) carry a ChiefEngineer estimate marked "(new, CE estimate)" or "(new, owner request)" and still need dev3 calibration. At an assumed 48 points per one-week sprint (unmeasured; re-baseline after sprint 2) that is about 14 sprints for MVP, 8 for R2 and 3 for R3.
+Totals are computed by `scripts/prd_totals_only.py` (harness workspace) from the story tables in section 3 (236 stories, 1188 points). Existing stories use the Scrum Master's (dev3) calibrated points from `docs/02-story-points.md`; stories added after v0.1 (E05-S10, E16-S09, E16-S10, E16-S11, E16-S12, E16-S13, E16-S14, E16-S15, E16-S16, E16-S17, E16-S18, E16-S19, E16-S20, E16-S21, E24-S08, E36-S01, E36-S02, E36-S03, E36-S04, E36-S05, E36-S06, E36-S07, E36-S08, E36-S09, E36-S10, E36-S11, E36-S12, E36-S13, E36-S14, E36-S15) carry a ChiefEngineer estimate marked "(new, CE estimate)" or "(new, owner request)" and still need dev3 calibration. At an assumed 48 points per one-week sprint (unmeasured; re-baseline after sprint 2) that is about 14 sprints for MVP, 9 for R2 and 3 for R3.
 
 | Release | Theme | Epics with stories in it | Stories | Points |
 |---|---|---|---|---|
 | **MVP** | A secure Linux and Windows fleet: one overlord (Linux or Windows), Linux and Windows minions, unprivileged agents, ledger and context, fleet channel, fleet memory, T1 self-improvement (skills), core/aux split with rollback, basic observability | E01, E02, E03, E04, E05, E06, E07, E08, E09, E10, E11, E12, E13, E14, E15, E17, E18, E19, E20, E21, E22, E23, E24, E25, E26, E27, E28, E29, E30, E31, E32, E34 | 122 | 629 |
-| **R2** | T2 aux-code self-change with gate pack and staged rollout, embedded web apps, out-of-process plugins, workflows, fleet memory consolidation, multi-user, phone approvals, catalog, App Canvas (live view, overlay, replay, takeover, board), agent side panel and optional Trellis browser extension | E01, E02, E03, E04, E05, E06, E07, E08, E09, E10, E11, E12, E13, E14, E15, E16, E17, E18, E19, E21, E22, E23, E25, E26, E27, E28, E29, E30, E31, E32, E33, E34 | 74 | 346 |
-| **R3** | Polish and reach: macOS minions, code mode, vision and virtual-desktop fallback (Linux and Windows), tier-0 API read for app drivers, outside memory adapters, attestation, multi-step workflows, two-person approval, MCP server, public extension sources, history import | E01, E03, E04, E05, E07, E08, E12, E16, E20, E21, E24, E25, E28, E30, E32, E33, E34 | 25 | 117 |
-| **Total** | | 34 epics | 221 | 1092 |
+| **R2** | T2 aux-code self-change with gate pack and staged rollout, embedded web apps, out-of-process plugins, workflows, fleet memory consolidation, multi-user, phone approvals, catalog, App Canvas (live view, overlay, replay, takeover, board), agent side panel and optional Trellis browser extension | E01, E02, E03, E04, E05, E06, E07, E08, E09, E10, E11, E12, E13, E14, E15, E16, E17, E18, E19, E21, E22, E23, E25, E26, E27, E28, E29, E30, E31, E32, E33, E34, E36 | 85 | 421 |
+| **R3** | Polish and reach: macOS minions, code mode, vision and virtual-desktop fallback (Linux and Windows), tier-0 API read for app drivers, outside memory adapters, attestation, multi-step workflows, two-person approval, MCP server, public extension sources, history import | E01, E03, E04, E05, E07, E08, E12, E16, E20, E21, E24, E25, E28, E30, E32, E33, E34, E36 | 29 | 138 |
+| **Total** | | 35 epics | 236 | 1188 |
 
 Points per epic (MVP / R2 / R3 / total):
 
 | Epic | MVP | R2 | R3 | Total | | Epic | MVP | R2 | R3 | Total |
 |---|---|---|---|---|---|---|---|---|---|---|
-| E01 CLI and web dashboard | 26 | 6 | 2 | 34 | | E18 Observability at minion level and fleet level | 31 | 5 | 0 | 36 |
-| E02 Built-in, extensible memory, skills and plugins | 23 | 21 | 0 | 44 | | E19 Secrets vault and credential broker | 19 | 5 | 0 | 24 |
-| E03 Built-in external memory: fast, scalable, persistent | 19 | 3 | 5 | 27 | | E20 Model failover, cost budgets and run limits | 21 | 0 | 3 | 24 |
-| E04 Built-in tools and tool use | 21 | 5 | 8 | 34 | | E21 Evaluation and regression gate | 5 | 19 | 5 | 29 |
-| E05 Agent profile, own OS account, workspace boundary | 60 | 3 | 11 | 74 | | E22 Audit ledger for privileged actions | 8 | 3 | 0 | 11 |
-| E06 Chat, cron jobs and model selection | 29 | 10 | 0 | 39 | | E23 Backup, restore and disaster recovery | 8 | 8 | 0 | 16 |
-| E07 Always-on runtime, event hooks and event-driven workflows | 18 | 15 | 8 | 41 | | E24 Install, doctor and multi-OS packaging | 36 | 0 | 8 | 44 |
-| E08 Immutable, archived context and live-context management | 34 | 8 | 3 | 45 | | E25 Release and update channel | 7 | 5 | 4 | 16 |
-| E09 Fleet discovery on the local network (Tailscale) | 10 | 2 | 0 | 12 | | E26 Offline and degraded operation | 10 | 3 | 0 | 13 |
-| E10 Safeguards and guardrails, rules editable online | 30 | 13 | 0 | 43 | | E27 Kill switch and emergency stop | 10 | 2 | 0 | 12 |
-| E11 One overlord per private network | 18 | 3 | 0 | 21 | | E28 Human steering and takeover | 3 | 5 | 5 | 13 |
-| E12 Seamless, secure join and one fleet channel | 45 | 2 | 5 | 52 | | E29 Notifications and approval inbox | 8 | 7 | 0 | 15 |
-| E13 Fleet-wide memory | 15 | 21 | 0 | 36 | | E30 Multi-user dashboard access and roles | 3 | 7 | 3 | 13 |
-| E14 Self-modification shared through fleet memory, approved by the overlord | 11 | 42 | 0 | 53 | | E31 Fleet work queue (tasks, leases, review) | 18 | 8 | 0 | 26 |
-| E15 Main agent, subagents, and the core/aux split | 50 | 5 | 0 | 55 | | E32 MCP interoperability | 5 | 2 | 8 | 15 |
-| E16 Embedded external web app, controlled by the agent | 0 | 87 | 29 | 116 | | E33 Extension catalog and supply-chain trust | 0 | 8 | 5 | 13 |
-| E17 Good UI and UX for all of the above | 25 | 8 | 0 | 33 | | E34 Coexistence with and import from the current Hermes fleet | 3 | 5 | 5 | 13 |
+| E01 CLI and web dashboard | 26 | 6 | 2 | 34 | | E19 Secrets vault and credential broker | 19 | 5 | 0 | 24 |
+| E02 Built-in, extensible memory, skills and plugins | 23 | 21 | 0 | 44 | | E20 Model failover, cost budgets and run limits | 21 | 0 | 3 | 24 |
+| E03 Built-in external memory: fast, scalable, persistent | 19 | 3 | 5 | 27 | | E21 Evaluation and regression gate | 5 | 19 | 5 | 29 |
+| E04 Built-in tools and tool use | 21 | 5 | 8 | 34 | | E22 Audit ledger for privileged actions | 8 | 3 | 0 | 11 |
+| E05 Agent profile, own OS account, workspace boundary | 60 | 3 | 11 | 74 | | E23 Backup, restore and disaster recovery | 8 | 8 | 0 | 16 |
+| E06 Chat, cron jobs and model selection | 29 | 10 | 0 | 39 | | E24 Install, doctor and multi-OS packaging | 36 | 0 | 8 | 44 |
+| E07 Always-on runtime, event hooks and event-driven workflows | 18 | 15 | 8 | 41 | | E25 Release and update channel | 7 | 5 | 4 | 16 |
+| E08 Immutable, archived context and live-context management | 34 | 8 | 3 | 45 | | E26 Offline and degraded operation | 10 | 3 | 0 | 13 |
+| E09 Fleet discovery on the local network (Tailscale) | 10 | 2 | 0 | 12 | | E27 Kill switch and emergency stop | 10 | 2 | 0 | 12 |
+| E10 Safeguards and guardrails, rules editable online | 30 | 13 | 0 | 43 | | E28 Human steering and takeover | 3 | 5 | 5 | 13 |
+| E11 One overlord per private network | 18 | 3 | 0 | 21 | | E29 Notifications and approval inbox | 8 | 7 | 0 | 15 |
+| E12 Seamless, secure join and one fleet channel | 45 | 2 | 5 | 52 | | E30 Multi-user dashboard access and roles | 3 | 7 | 3 | 13 |
+| E13 Fleet-wide memory | 15 | 21 | 0 | 36 | | E31 Fleet work queue (tasks, leases, review) | 18 | 8 | 0 | 26 |
+| E14 Self-modification shared through fleet memory, approved by the overlord | 11 | 42 | 0 | 53 | | E32 MCP interoperability | 5 | 2 | 8 | 15 |
+| E15 Main agent, subagents, and the core/aux split | 50 | 5 | 0 | 55 | | E33 Extension catalog and supply-chain trust | 0 | 8 | 5 | 13 |
+| E16 Embedded external web app, controlled by the agent | 0 | 87 | 29 | 116 | | E34 Coexistence with and import from the current Hermes fleet | 3 | 5 | 5 | 13 |
+| E17 Good UI and UX for all of the above | 25 | 8 | 0 | 33 | | E36  | 0 | 75 | 21 | 96 |
+| E18 Observability at minion level and fleet level | 31 | 5 | 0 | 36 | |  | | | |  |
 
-Priority mix by points: MVP is 588 Must / 41 Should; R2 is 124 Must / 205 Should / 17 Could; R3 is 11 Should / 106 Could.
+Priority mix by points: MVP is 588 Must / 41 Should; R2 is 174 Must / 230 Should / 17 Could; R3 is 16 Should / 122 Could.
 
 **MVP is large (629 points).** I recommend building it as two internal milestones, without changing any story's release label:
 
@@ -757,6 +785,6 @@ Every one of Cheng's 18 capabilities maps to its own epic (same number) plus the
 | 17 | Good UI/UX for all of the above | E17 | E01, E29, E30 |
 | 18 | Observability at minion and fleet level | E18 | E22 |
 
-Added epics and the capability they serve most: E19 → 5, 16; E20 → 6; E21 → 14; E22 → 5, 10; E23 → 11; E24 → 9, 12; E25 → 14, 15; E26 → 7, 11; E27 → 7, 10; E28 → 16, 17; E29 → 5, 6; E30 → 1, 17; E31 → 12, 15; E32 → 4; E33 → 2, 14; E34 → 2.
+Added epics and the capability they serve most: E19 → 5, 16; E20 → 6; E21 → 14; E22 → 5, 10; E23 → 11; E24 → 9, 12; E25 → 14, 15; E26 → 7, 11; E27 → 7, 10; E28 → 16, 17; E29 → 5, 6; E30 → 1, 17; E31 → 12, 15; E32 → 4; E33 → 2, 14; E34 → 2. **E36 Missions** is not a single-capability epic but the operational wrapper over the whole fleet: it makes Cheng's "one place to see and steer the fleet" (goal G7) the home screen — missions are the map, the dashboard is the supporting console. It depends on E16 (panes), E17 (shell), E28 (steering), E29 (approvals), E31 (queue) and E18 (observability).
 
-*End of PRD v0.2.*
+*End of PRD v0.6 (E36 Missions added 2026-11-23, the mission epic's numbers are ChiefEngineer estimates, not yet dev3-calibrated).*

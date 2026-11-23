@@ -1,0 +1,56 @@
+# Spec 009: Missions — the main Trellis system (E36)
+
+Milestone: after sprint 8, the mission epic is the new primary direction (Cheng 2026-11-23: "Trellis focus a lot as a dashboard not a operational usage… given a high level mission goals, plan and execute the tasks with the support of the minion agents… track the mission state, highlight alerts and see if the goals have been achieved. This is the main Trellis system"). Plan: `plan.md`; PRD epic `docs/spec/01-prd.md` E36. Builds on: sprints 1-7, sprint 8 app control slice (spec 008), and M2 sprints 9-11 (fleet work E31/E13, Windows service E24, dashboard E17). **No new store**: a mission is a record in the existing fleet work queue and its lifecycle lives in the existing ledger — see "Design decisions".
+
+## Outcome
+
+The owner opens `http://<overlord>:4443/` and the mission view is the home page (E36-S09): a live board that says what each minion is doing right now, the state of every current mission (`planned`, `running`, `blocked`, `done`, `failed`) and a timeline of findings. From it he creates a mission by typing a high-level goal in plain words ("track flight SQ-482 and report anything unusual; also watch camera 7 for intrusion between 20:00 and 06:00"), with objective, success criteria, area/asset, time window and constraints captured. The overlord agent plans that goal into tasks, assigns each to a named minion or any capable minion, and sends them over the fleet channel as existing work-queue items (E31). Each minion agent runs its task through its God's Eye pane using the E16 driver and side panel, and reports progress, findings and evidence back as fleet events. A finding that matches the mission's stated interest, or a signal that a success criterion is at risk, raises an alert in the mission view where the owner approves, redirects or asks for detail. When the tasks drain, the overlord agent judges the mission against its success criteria and shows the evidence; the owner confirms or overrides; a mission report records what happened, the evidence and what was and was not achieved. The existing dashboard (fleet, approvals, schedules, self-change) stays reachable as a supporting console behind a tab (E36-S08).
+
+## Not in this epic's first slice
+- Mission-to-mission learning mined into fleet memory (E36-S14, R3): the report is written and stored, but mining it into new `missions` templates is later.
+- Redistributing an in-flight mission when a minion drops offline (E36-S13, R3): for now a mission with an offline minion marks that task `blocked`/`degraded` and waits (orphan mode, E26) rather than re-planning live.
+- Two-person goal confirmation and cross-mission coordination (E30 two-person approval is already R3).
+- Anything that needs more than one overlord (PRD non-goal; exactly one overlord per private network).
+
+## Environment
+Reuses the pattern of e2e008 (tailnet, tags, keys, LXD): one overlord container, two Linux minion containers, and the owner's own Tailscale device reaching `:4443`. The God's Eye view app (the real app Cheng named) is installed on all three hosts as the pane app under the default policy, so minion agents exercise their tasks through a real pane. Fleet events and the work queue ride the existing NATS channel of sprints 6-7; no new transport.
+
+## Scenarios (acceptance, suite `e2e009`, privileged, orchestrator-run)
+1. **Create and plan.** The owner types a mission in plain words on the mission view. Within 20 s the mission record exists on the overlord (`fleet.db.missions`, ledger `mission_created`), and the overlord agent has planned it into at least two tasks (`mission_planned`, each task an E31 task in the queue). The owner sees the objective, success criteria, area/asset, window and constraints as reviewable fields.
+2. **Assign and reach minions.** Each planned task lands as a `todo`/`ready` E31 task, then reaches the named minion over `CMD` with `mission_id` set. A minion receives it and starts its agent turn (`task.claimed`, then `running` task state, `mission_state running`).
+3. **Execute through the pane.** The minion agent opens the God's Eye pane with the E16 driver and side panel (spec 008), carries out its instruction and reports: `task.progress` for steps, `mission_finding` for anything it found (with `evidence_refs` pointing at blobs), and `task.result` at the end. The mission view shows a findings timeline.
+4. **Live board.** While a minion works, the mission view shows "minion X is doing Y" and the mission state; a `pane_action` under its mission is visible. Nothing crosses to the owner except through the overlord front door; minions open no inbound port.
+5. **Alert.** A minion finding matches the mission's interest or a success criterion is at risk → an alert row appears in the mission view (deduped per mission + finding id) and a notification is routed through E29. The owner approves, redirects (an E28 steer bound to that mission task) or asks for detail, each audited.
+6. **Goal judgement and report.** When tasks drain, the overlord agent posts a goal judgement (`mission_goal_judgement`) showing each success criterion with evidence refs; the owner confirms or overrides (`mission_goal_confirmed` / `mission_goal_overridden`, actor `human:<login>`). The mission ends `done` (or `failed` when a criterion is judged unmet and not overridden) and a report is written; `ledger.verify` passes on both nodes and the sprint-4-to-8 suites stay green.
+7. **Supporting console.** The fleet / approvals / schedules / self-change screens are reachable under a tab from the mission home, unchanged; the owner can switch without losing mission state.
+
+## Design decisions
+1. **A mission is data on top of the E31 work queue; there is no new store.** New overlord-only tables extend `fleet.db` (see design): `missions(mission_id, objective, success_criteria[] , area_asset, time_window, constraints, state, planned_by, created_at, report_ref?)` and `mission_tasks(mission_id, task_id, assignee, role_expectation)` where each `task_id` is an existing E31 task. The mission state machine lives in overlord aux (A9) and is driven by ledger events, so it can be rebuilt by replay (`trellis aux rebuild`), matching storage principle 1. Minions carry only the task; they never hold mission state.
+2. **Mission lifecycle is new ledger event kinds, appended like any event.** New kinds (overlord aux): `mission_created`, `mission_planned`, `mission_state_change`, `mission_goal_judgement`, `mission_goal_confirmed`, `mission_goal_overridden`, `mission_report`. New kinds (minion aux): `finding` → `mission_finding {mission_id, task_id, finding_id, text, evidence_refs[], matched_interest?, goal_at_risk?}`. Minion progress is the existing `task.progress` and `task.result`; findings are the new event but still ride the EVT stream and replicate per E12-S07/E13. Sensitivity: a finding's evidence blob is linked by `sha256:`, never embedded.
+3. **The overlord agent plans with its existing tools; there is no new planner binary.** Planning is an overlord agent turn (E06/E15 model, E04 tools) given a structured mission spec by a small driver: it calls a new `mission.plan` tool (overlord aux) that returns the parsed goal fields, then uses the existing task-creation and assignment path (E31-S01, E31-S04 by capability/load in R2, else named-minion). The output is a reviewable `mission_planned`; the human can edit before it fans out. Assignment "any capable minion" and "named minion" are both expressed through the E31 `assignee` field (`minion:<id>` vs `capability:<c>`).
+4. **Progress, findings and alerts flow back on fleet events; the board is a derived projection.** No minion-to-owner control path other than the fleet channel. The live board and findings timeline are a read-side projection (A9/Dashboard) rebuilt from the replicated ledger, not a stream that must be kept in memory; latency target matches the dashboard event-to-screen at most 2 s.
+5. **Mission view is served by extending the E17 dashboard shell on the :4443 front door.** The view is a screen of the existing A2 dashboard (React SPA), reached at `/mission/` and `/mission/<id>` behind the K9 core check that only tailnet owner devices pass (same trust as sprint 7/canvas). The mission home becomes the default route (E36-S09); the prior fleet/home screens move under a support tab. Reuses A1's single event stream so every card is one state map.
+6. **Mission alerts reuse the notification and approval surfaces, not new ones.** An alert row in the mission view is backed by the same `notifications` table (E29) and the approve/redirect/detail actions reuse the escalation/approval core page (K15) and the E28 steer queue, so there is one approval inbox and one audit trail. An approve action is never granted by a minion or by a non-owner shared device.
+7. **The God's Eye pane is the execution surface via spec 008, unchanged in design.** The mission epic does not redesign the slice: each minion task uses the E16 driver and side panel exactly as sprint 8 built them. The only addition is that `pane_action` events under a mission carry `mission_id`/`task_id` so the timeline can link a finding to the pane step that caused it.
+8. **Failures end in ledger, visible on the board.** A minion crash mid-task, a stuck approval, or an un-met criterion puts the mission (or the task) in `blocked`/`failed` and emits an alert; nothing is silently retried past the E31 failure breaker. `done` requires the goal judgement; `failed` is a deliberate end state, never a stuck state.
+
+## Reused from earlier epics (epic → reuses)
+| Mission need | Reuses |
+|---|---|
+| Task store, claims, leases, review, breaker | E31 (fleet work queue), flow 6.2 |
+| Tasks reach minions / results come back | E12 fleet channel (`CMD`/`EVT`), E12-S07 replicate |
+| Minion runs its task in a pane | E16 (spec 008 slice: driver + side panel + canvas) |
+| Mission view home + support tabs | E17 dashboard shell (A2 SPA), E01-S02 single event stream |
+| Owner front door + trust | E30 tailnet-owner check, K9 core page, :4443 (ADR-009, spec 008 decision C/D) |
+| Approve / redirect / ask detail | E29 notifications + approval inbox, E28 steer/follow-up, E05-S07 decision digest |
+| Live board state and health | E18 heartbeat/observability, event-to-screen ≤ 2 s |
+| Offline minion mid-task | E26 orphan mode, outbox, queued events |
+| Evidence as blobs | E04 blob store (`blob_ref`), E16-S04 frame blobs |
+| Audit of every human action | E22 ledger, E08 hash chain |
+
+## MVP vs later
+- **First slice (this epic's core, E36-S01..S05, S08, S09):** create from plain words; plan; assign named/capability; minion executes through the pane and reports progress/findings/evidence; live mission board + state; mission alerts with approve/redirect/ask. Goal judgement (S06), report (S07), pause/resume/redirect states (S10), evidence inline replay (S11) are the second half of the same epic and planned in sprint 15 / R2.
+- **Later (R3):** missions mined into fleet-memory templates (S12/S14), offline work redistribution (S13), mission CLI (S15).
+
+## Result
+(filled after e2e009)
