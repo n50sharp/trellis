@@ -185,6 +185,7 @@ export class TaskProjection {
       }
       throw err;
     }
+    return { applied: false, reason: `not a task kind: ${ev.kind}` };
   }
 
   private task(p: P) {
