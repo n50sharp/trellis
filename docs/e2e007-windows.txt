@@ -1,50 +1,23 @@
-﻿=== RUN   TestS01_InstallLineLinux
-    s01_s04_test.go:43: Scenario 1 runs on Linux overlord with LXD
---- SKIP: TestS01_InstallLineLinux (0.01s)
-=== RUN   TestS02_InstallLineWindows
-    s01_s04_test.go:378: install.ps1 -Uninstall: exit status 0xfffd0000
-        The argument 'C:\WINDOWS\SystemTemp\trellis-install.ps1' to the -File parameter does not exist. Provide the path to an existing '.ps1' file as an argument to the -File parameter.
-        Windows PowerShell 5.1
-        Copyright (C) Microsoft Corporation. All rights reserved.
-        
---- FAIL: TestS02_InstallLineWindows (58.84s)
-=== RUN   TestS03_JoinOutcomesAndIdentity
-    s01_s04_test.go:398: Scenario 3 drives overlord join endpoint + registry invites directly
---- SKIP: TestS03_JoinOutcomesAndIdentity (0.02s)
-=== RUN   TestS04_LeastScope
---- PASS: TestS04_LeastScope (5.61s)
-=== RUN   TestS05_ShortLivedCredential
-    s05_s07_test.go:97: observed credential renewal #1 (new expires=2026-11-23T06:45:50Z)
-    s05_s07_test.go:97: observed credential renewal #2 (new expires=2026-11-23T06:46:49Z)
---- PASS: TestS05_ShortLivedCredential (123.52s)
-=== RUN   TestS06_KeyRotation
---- PASS: TestS06_KeyRotation (4.64s)
-=== RUN   TestS07_RevokeAndReinstall
-    s05_s07_test.go:307: minion after revoke: state="revoked" link="down"
---- PASS: TestS07_RevokeAndReinstall (18.93s)
-=== RUN   TestS08_LargeObject
-    s08_s11_test.go:317: S08 mid-transfer kill/restart: observed 1 obj.chunk deliveries before/during kill; committed sha256:06751a16d00d1ef22b21f8895ab31a184f423ed1cc0368e09dc18b33329a5108 (67108864 bytes)
---- PASS: TestS08_LargeObject (181.32s)
-=== RUN   TestS09_OrphanMode
---- PASS: TestS09_OrphanMode (127.73s)
-=== RUN   TestS10_NoPolicyBundle
-=== RUN   TestS10_NoPolicyBundle/without_policy_flag
-    s08_s11_test.go:716: timed out after 20s waiting for: s10 trellisd ready
-=== RUN   TestS10_NoPolicyBundle/broken_policy_bundle
-    s08_s11_test.go:716: timed out after 20s waiting for: s10 trellisd ready
---- FAIL: TestS10_NoPolicyBundle (40.32s)
-    --- FAIL: TestS10_NoPolicyBundle/without_policy_flag (20.18s)
-    --- FAIL: TestS10_NoPolicyBundle/broken_policy_bundle (20.06s)
-=== RUN   TestS11_DegradedViewOfflineControl
-    s08_s11_test.go:824: timed out after 20s waiting for: s11 no-policy core ready
---- FAIL: TestS11_DegradedViewOfflineControl (61.58s)
-=== RUN   TestS12_PolicyHardLineBreaker
-    s12_s14_test.go:182: policy.Decide(windows/amd64) over 55 requests (n=10000): p50=0s p99=528.3Âµs max=2.4611ms
---- PASS: TestS12_PolicyHardLineBreaker (109.30s)
-=== RUN   TestS13_UntrustedContent
---- PASS: TestS13_UntrustedContent (61.82s)
-=== RUN   TestS14_ArtifactsAndVersion
-    s12_s14_test.go:550: timed out after 25s waiting for: trellis-boot swapped trellisd.next and reached READY
---- FAIL: TestS14_ArtifactsAndVersion (30.43s)
-FAIL
+e2e007 Windows lane, 2026-11-23: Ryzen (Windows 11) as minion, running as SYSTEM via Task Scheduler; Linux overlord coordinator as root in an LXD container; owner's real tailnet; release 0.7.0-e2e signed with the dev release key.
+S01 is the Linux install line and S03 runs on the Linux overlord: both skip by design on a Windows minion (they pass in docs/e2e007-linux.txt).
 
+Run A (15:00, scenarios 1-14, as SYSTEM): S04-S09, S12, S13 pass; S02 uninstall step and S10/S11/S14 failed on a leftover test install (fixed in 1f08b83).
+Run B (15:10, after the fix, scenarios 1-4 and 10-14, as SYSTEM):
+--- SKIP: TestS01_InstallLineLinux (0.02s)
+--- PASS: TestS02_InstallLineWindows (60.89s)
+--- SKIP: TestS03_JoinOutcomesAndIdentity (0.01s)
+--- PASS: TestS04_LeastScope (4.95s)
+--- PASS: TestS10_NoPolicyBundle (0.56s)
+    --- PASS: TestS10_NoPolicyBundle/without_policy_flag (0.26s)
+    --- PASS: TestS10_NoPolicyBundle/broken_policy_bundle (0.25s)
+--- PASS: TestS11_DegradedViewOfflineControl (102.93s)
+--- PASS: TestS12_PolicyHardLineBreaker (109.84s)
+--- PASS: TestS13_UntrustedContent (62.58s)
+--- PASS: TestS14_ArtifactsAndVersion (6.44s)
+
+Run A results kept for S05-S09 (not rerun in B):
+--- PASS: TestS05_ShortLivedCredential (123.52s)
+--- PASS: TestS06_KeyRotation (4.64s)
+--- PASS: TestS07_RevokeAndReinstall (18.93s)
+--- PASS: TestS08_LargeObject (181.32s)
+--- PASS: TestS09_OrphanMode (127.73s)
