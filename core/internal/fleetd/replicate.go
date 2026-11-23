@@ -1,10 +1,9 @@
 package fleetd
 
-// T098 (specs/009-missions/tasks.md sprint 9 wave 1, story E13-S01; docs/spec/05-design.md section 4 rows
-// ledger.batch and ledger.ack, section 3.1 repl_cursor; architecture 6.2): the minion pushes its ledger to
-// the overlord. Events after the last acked seq go in batches of at most 256 events or 1 MiB; a secret
-// event travels as its header plus payload_hash only (the payload never leaves the node); a failed push is
-// retried after the outbox backoff; the acked seq is kept in repl_cursor of the node's ledger.db.
+// T098 (specs/009-missions/tasks.md wave 1, E13-S01; docs/spec/05-design.md section 4 ledger.batch and
+// ledger.ack, section 3.1 repl_cursor; architecture 6.2): the minion pushes its ledger after the last acked
+// seq in batches of at most 256 events or 1 MiB; a secret event goes as header plus payload_hash only; a
+// failed push is retried after the outbox backoff; the acked seq is kept in repl_cursor of ledger.db.
 
 import (
 	"context"
@@ -25,10 +24,9 @@ const (
 	KindLedgerAck   = "ledger.ack"
 	MaxBatchEvents  = 256
 	MaxBatchBytes   = 1 << 20
-	replStream      = "ledger"
 )
 
-// LedgerBatch is the ledger.batch payload; LedgerAck the ledger.ack payload.
+// LedgerBatch is the ledger.batch payload.
 type LedgerBatch struct {
 	FromSeq int64          `json:"from_seq"`
 	Events  []ledger.Event `json:"events"`
@@ -59,13 +57,15 @@ type Replicator struct {
 // OpenReplicator opens the replication cursor in the ledger database at ledgerPath.
 func OpenReplicator(ledgerPath, nodeID string, led LedgerReader, link func() *fleet.Link) (*Replicator, error) {
 	db, err := sql.Open("sqlite", ledgerPath)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		db.SetMaxOpenConns(1)
+		_, err = db.Exec(`PRAGMA busy_timeout = 5000;
+CREATE TABLE IF NOT EXISTS repl_cursor (stream TEXT PRIMARY KEY, last_acked_seq INTEGER);`)
+		if err != nil {
+			_ = db.Close()
+		}
 	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000;
-CREATE TABLE IF NOT EXISTS repl_cursor (stream TEXT PRIMARY KEY, last_acked_seq INTEGER);`); err != nil {
-		_ = db.Close()
+	if err != nil {
 		return nil, fmt.Errorf("fleetd: repl cursor: %w", err)
 	}
 	return &Replicator{Link: link, NodeID: nodeID, Ledger: led, db: db}, nil
@@ -77,7 +77,7 @@ func (p *Replicator) Close() error { return p.db.Close() }
 // Acked returns the last seq the overlord acked (0: none).
 func (p *Replicator) Acked() (int64, error) {
 	var seq int64
-	err := p.db.QueryRow(`SELECT last_acked_seq FROM repl_cursor WHERE stream = ?`, replStream).Scan(&seq)
+	err := p.db.QueryRow(`SELECT last_acked_seq FROM repl_cursor WHERE stream = 'ledger'`).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -85,8 +85,8 @@ func (p *Replicator) Acked() (int64, error) {
 }
 
 func (p *Replicator) setAcked(seq int64) error {
-	_, err := p.db.Exec(`INSERT INTO repl_cursor(stream, last_acked_seq) VALUES (?, ?)
-ON CONFLICT(stream) DO UPDATE SET last_acked_seq = excluded.last_acked_seq`, replStream, seq)
+	_, err := p.db.Exec(`INSERT INTO repl_cursor(stream, last_acked_seq) VALUES ('ledger', ?)
+ON CONFLICT(stream) DO UPDATE SET last_acked_seq = excluded.last_acked_seq`, seq)
 	return err
 }
 
@@ -101,23 +101,16 @@ func Withhold(e ledger.Event) ledger.Event {
 // nextBatch builds the batch after acked: at most MaxBatchEvents events and MaxBatchBytes of JSON (always one).
 func (p *Replicator) nextBatch(acked int64) (LedgerBatch, error) {
 	evs, err := p.Ledger.Read(acked+1, MaxBatchEvents)
-	if err != nil {
-		return LedgerBatch{}, err
-	}
-	b := LedgerBatch{FromSeq: acked + 1}
-	size := 0
+	b, size := LedgerBatch{FromSeq: acked + 1}, 0
 	for _, e := range evs {
 		e = Withhold(e)
-		raw, err := json.Marshal(e)
-		if err != nil {
-			return LedgerBatch{}, err
-		}
+		raw, _ := json.Marshal(e)
 		if size += len(raw); len(b.Events) > 0 && size > MaxBatchBytes {
 			break
 		}
 		b.Events = append(b.Events, e)
 	}
-	return b, nil
+	return b, err
 }
 
 // Push sends every event after the acked seq and returns how many the overlord acked. It stops at the
@@ -126,15 +119,11 @@ func (p *Replicator) Push(ctx context.Context) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	acked, err := p.Acked()
-	if err != nil {
-		return 0, err
-	}
-	timeout := p.Timeout
+	timeout, sent := p.Timeout, 0
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	sent := 0
-	for ctx.Err() == nil {
+	for err == nil && ctx.Err() == nil {
 		b, err := p.nextBatch(acked)
 		if err != nil || len(b.Events) == 0 {
 			return sent, err
@@ -148,35 +137,33 @@ func (p *Replicator) Push(ctx context.Context) (int, error) {
 			return sent, fmt.Errorf("fleetd: ledger push from seq %d: %w", b.FromSeq, err)
 		}
 		var ack LedgerAck
-		if rep.Kind != KindLedgerAck || json.Unmarshal(rep.Payload, &ack) != nil {
-			return sent, fmt.Errorf("fleetd: ledger push: bad reply %q", rep.Kind)
+		if rep.Kind != KindLedgerAck || json.Unmarshal(rep.Payload, &ack) != nil ||
+			ack.AckedSeq > b.Events[len(b.Events)-1].Seq {
+			return sent, fmt.Errorf("fleetd: ledger push: bad %s reply", rep.Kind)
 		}
-		last := b.Events[len(b.Events)-1].Seq
-		switch {
-		case ack.AckedSeq > last:
-			return sent, fmt.Errorf("fleetd: ledger push: ack %d past the batch end %d", ack.AckedSeq, last)
-		case ack.AckedSeq <= acked:
-			return sent, fmt.Errorf("fleetd: ledger push: overlord refused seq %d (acked %d)", acked+1, ack.AckedSeq)
+		if ack.AckedSeq <= acked {
+			return sent, fmt.Errorf("fleetd: ledger push: overlord refused seq %d", acked+1)
 		}
 		if err := p.setAcked(ack.AckedSeq); err != nil {
 			return sent, err
 		}
-		sent += int(ack.AckedSeq - acked)
-		acked = ack.AckedSeq
+		sent, acked = sent+int(ack.AckedSeq-acked), ack.AckedSeq
 	}
-	return sent, ctx.Err()
+	if err == nil {
+		err = ctx.Err()
+	}
+	return sent, err
 }
 
 // Run pushes now, then on every kick or every interval, and after a failure waits Backoff, until ctx is done.
 func (p *Replicator) Run(ctx context.Context, every time.Duration, kick <-chan struct{}) {
-	backoff := p.Backoff
-	if backoff <= 0 {
-		backoff = 2 * time.Second
-	}
 	for {
 		wait := every
 		if _, err := p.Push(ctx); err != nil {
-			wait = backoff
+			wait = p.Backoff
+			if wait <= 0 {
+				wait = 2 * time.Second
+			}
 		}
 		t := time.NewTimer(wait)
 		select {
