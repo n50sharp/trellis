@@ -1,45 +1,75 @@
-# Plan 009: Missions — the main Trellis system (E36)
+# Plan 009: Missions — the main Trellis system (E36), mission core in sprints 9 and 10
 
-Why this epic exists: Cheng, 2026-11-23 (Trellis topic): the harness is "built like a dashboard, not a operational usage"; after it is installed on one overlord and two minions, the mission view — not the build/schedules/approvals screens — is what the owner opens first and what operators day-to-day. Missions: from a high-level goal, plan, execute with minion agents through their God's Eye panes, track state, surface alerts, judge goals. Spec: `spec.md`. PRD epic `docs/spec/01-prd.md` E36. Card draft script (dry-run only, to be written at wave 0, **not** created in this plan): `../../scripts/s9_missions_cards.py`. All numbers below are ChiefEngineer estimates (marked "(new, CE estimate)" in the PRD) and still need dev3 calibration — they are not the Scrum Master's points.
+Why: Cheng, 2026-11-23 (Trellis topic): the harness is "built like a dashboard, not a operational usage"; the
+mission view is what the owner opens first. Sequencing (Cheng, same day): "Straight after this sprint: the mission
+core in sprints 9-10, then the Windows minion and the rest." So the mission core comes right after sprint 8, before
+the rest of M2. Lean (Cheng: "ignore all the risk at this point, too much safeguards"): no new safety gate,
+co-signature or approval step beyond what sprint 8 builds. Apps (Cheng: "the god eye view is an example, it not the
+final product. Trellis need to be adaptive to all type of apps and missions"): God's Eye View is the e2e test app
+only; a mission task carries an app origin as data. Spec: `spec.md`; cards: `tasks.md` and
+`../../scripts/s9_mission_cards.py` (dry-run). E36 numbers are ChiefEngineer estimates, not yet dev3-calibrated.
 
 ## Size
-New epic E36 = 15 stories, **96 points** (CE estimate). **R2 = 75 points** across S01-S11, **R3 = 21 points** across S12-S15. The mission core that makes the board useful before R2 polish is sprints 12-15 below. E36 has **0 MVP points** — it layers on E16 panes (R2), E31 queue and E17 shell, none of which exist at MVP; it is the first epic after M2's sprint 11 and the top of the R2 plan.
+Sprints 9 and 10 = **76 points, 19 cards** (6 on t3-agy, share 0.32): 55 E36 points plus 21 points of fleet work
+pulled forward from old sprint 9. Core line estimate 340 (caps 410); headroom about 2,600 after sprint 8.
 
-| Sprint | Theme | Stories (E36) | Pts |
+| Sprint | Theme | Stories | Pts |
 |---|---|---|---|
-| 12 | Mission core I: create from plain words, overlord plans and assigns, live mission board | S01, S02, S04 | 24 |
-| 13 | Mission core II: minion executes through the God's Eye pane; progress, findings, evidence flow back | S03, S09 | 18 |
-| 14 | Steering + alerts + evidence: goal-at-risk alert, approve/redirect/ask, pause-resume, replay; support tabs | S05, S08, S10, S11 | 23 |
-| 15 | Close-out: goal judgement + report + home routing, hardening; e2e009 on 1 overlord + 2 minions | S06, S07 | 10 |
-| (R3) | Templates, fleet-memory mining, offline redistribution, mission CLI | S12, S13, S14, S15 | 21 |
+| 9 | Mission core I: queue and push on 2 Linux minions, create in plain words, overlord plans, fan-out | E31-S01, E31-S02, E13-S01, E18-S06; E36-S01, E36-S02 | 37 |
+| 10 | Mission core II: minion runs its task in a pane, findings and evidence, live board, alerts, goal judgement, `/mission/` home; e2e009 | E36-S03, S04, S05, S06, S09 | 39 |
+| 13 | (with the dashboard) support tab: old screens under the mission home | E36-S08 | 5 |
+| later R2 | report, pause/resume, evidence replay | E36-S07, S10, S11 | 15 |
+| R3 | templates, redistribution, fleet-memory mining, CLI | E36-S12..S15 | 21 |
 
-The PRD is the authoritative story set (E36-S01..S15); sprint boundaries are grouping only and will be re-sliced by dev3 at wave 0.
+Release labels (PRD v0.6.1): E36-S01..S06, S08, S09 are **MVP** (60 points); S07, S10, S11 stay R2; S12..S15 R3.
 
-## Dependency order
-Missions need E16 panes (sprint 8), E31 tasks + E13 events (sprint 9), E24 Windows service (sprint 10, so a Windows minion can run a mission) and E17 shell + E18 observability (sprint 11). So **E36 slots in as sprint 12 onward**, right after M2's sprint 11. It does not move any M2 story. **Displaced / re-prioritised (Cheng's explicit direction, 2026-11-23):** the missions focus is now the main line, so the M2 sequence keeps its calendar position but the R2 work that *would* have been picked first once M2 is done — the rest of E16 (virtual-desktop fallback, extension, replay polish), E14 T2 self-change breadth, E29 phone approval breadth — yields priority. The mission epic becomes the top of the R2 plan; anything E36 does not need is deferred.
+## What moves from the fleet work, exactly
+- **Into sprint 9:** E31-S01 (task store, 8), E31-S02 (claim, lease, breaker, 5), E13-S01 (ledger push, 5),
+  E18-S06 (structured logs and `trellis logs --on <minion>`, 3) = 21 points. E18-S02 (heartbeat) landed in sprint 6
+  and is reused for minion health on the board.
+- **Stay in the fleet sprint (new sprint 11):** E13-S02, E13-S03 (fleet memory propose and pull), E14-S01, E14-S02
+  (risk ladder, T1 change), E21-S01 (T1 gate), E10-S02..S04 (rules form, publish, rollback), E18-S01 (traces),
+  E18-S07 (telemetry buffer) = 49 points.
+- Assignment by load with explanation (E31-S04) stays R2; sprint 9 does named minion and a simple first-free
+  capability match only.
+
+## Order after sprint 10 (plan 006)
+Sprint 11 fleet work and memory (rest of old 9, 49), sprint 12 Windows service and Windows overlord (old 10, 51),
+sprint 13 dashboard and the M2 exit test (old 11, 51 plus E36-S08 5). The 3-machine owner demo with ryzen as a
+minion waits for sprint 12, because ryzen is Windows.
 
 ## Shape of each sprint
-- Wave 0 (orchestrator): contracts — the `mission_*` event payload schemas (created, planned, state_change, goal_judgement, goal_confirmed, goal_overridden, report) plus `mission_finding`, and the `fleet.db` extension tables (`missions`, `mission_tasks`); everything else reuses existing `task_*`/`pane_action`/`notification` events; `mission.plan` / `mission.create` aux/API entries; the God's Eye pane policy rule for the suite.
-- Waves 1-2 (builders): mission planner driver (overlord aux A9), minion mission-task runner (minion aux, wraps the sprint-8 driver), mission board + findings timeline (dashboard A2), alert/approval wiring (reuses K15/E29/E28).
-- Wave 3: wiring and config; the e2e009 suite; owner watches one live mission (O9k).
+- Wave 0 (orchestrator): contracts (fleet kinds `task.*`, `log.tail`; `mission_*` payload schemas; aux API entries;
+  `/mission/` route prefix; package skeletons `@trellis/fleet`, `@trellis/mission`). Details in `tasks.md`.
+- Waves 1-2 (builders): sprint 9 queue, push, mission store, planner, `/mission/` shell; sprint 10 runner, findings,
+  board, alerts, judgement, page, home route.
+- Wave 3: wiring; sprint 10 adds the e2e009 suite.
 
-## Exit test
-Suite `e2e009` on the real tailnet (same pattern as e2e008): one overlord, two Linux minions, the God's Eye view app pane on all three, owner device from the host. Scenarios 1-7 of `spec.md`: create and plan in plain words, tasks reach minions, minion executes through the pane and reports findings/evidence, live board, alert with approve/redirect/ask, goal judgement + report with `done`/`failed`, support tabs. Sprite-4-to-8 suites stay green; `ledger.verify` passes on both nodes after a failed mission too.
+## Mission home before E17
+E17 (dashboard shell) lands in sprint 13. Until then the mission home is a minimal shell built on the sprint-8
+`/canvas/` page: same overlord aux canvas server, same :4443 front door and owner-only WhoIs check, served at
+`/mission/` with a Canvas tab; `/` redirects to `/mission/` (E36-S09). In sprint 13 E17 adopts it and the old
+screens go under the support tab (E36-S08).
 
-## Owner decisions needed
-- **D1. Mission view as default route.** *Recommended:* yes, per Cheng's words — after install + first run, `/mission/` is home; fleet/approvals/schedules/self-change move under a support tab (S08, S09). Alternative: keep the old home and add a mission tab (keeps E36 smaller but contradicts the direction).
-- **D2. How much planning autonomy.** *Recommended:* the overlord agent plans on its own within the stated constraints (S02), and the plan is reviewable/editable before it fans out (spec decision 3); Co-signature only for missions touching egress/secrets (matches PRD Q3). Alternative: every mission needs explicit approval before any task starts.
-- **D3. Which cap for mission planning turns.** *Recommended:* the existing per-task caps (E20) apply to the planning turn; a mission whose plan fails caps is `blocked`, not silently retried.
-- **D4. First real mission apps.** *Recommended:* God's Eye view (the app Cheng runs on all 3 machines) as the e2e009 pane app; its hosts in policy for the suite. No login — logins wait for vault fill (E16-S06).
+## Exit test (sprints 9-10)
+Suite `e2e009`: 1 Linux overlord and 2 Linux minions in LXD, as e2e008; owner device is the host. The test app is
+the local God's Eye View install the orchestrator made: LXD container `trellis-gev`, `http://10.33.93.72:4173/`
+(github.com/bilawalsidhu/gods-eye-view @d9d79eb), passed to the suite as `TRELLIS_E2E_APP_ORIGIN`, never in code.
+Scenarios 1-6 of `spec.md`. Sprint 4 to 8 suites stay green.
 
-## Risks
-- **Mission state is split across queue + ledger + board projection; drift causes a wrong "done".** Mitigation: the ledger is the only writer of `mission_*`; the board is a pure projection (`trellis aux rebuild`), and `done`/`failed` require the goal-judgement event, never a projected guess.
-- **The overlord is the planner and the single point of mission failure.** Mitigation: same as E11/E26 — the overlord never holds minion work; a dead overlord leaves minions in orphan mode (safe, still working); missions resume from the replicated ledger on overlord restore.
-- **Goal judgement by an agent can over-claim.** Mitigation: every criterion is judged against evidence refs (blobs), the owner confirms or overrides (S08), and the raw judgement + evidence replay is in the report; no auto-"done" without a human. This is the core of the "evidence over claims" preference.
-- **Alerts could storm the owner during live ops.** Mitigation: dedupe per mission+finding, route by severity through E29 (quiet hours), goal-at-risk only when a criterion is judged likely-unmet, and per-mission mute.
-- **Scope pull: E36 could swallow the whole R2 plan.** Mitigation: keep the "MVP vs later" line in `spec.md`; only the mission core (52 pts) is in the near line; learning/templates/redistribution stay R3.
+## Owner decisions (answered 2026-11-23, Cheng: recommended defaults)
+- **D1.** Mission view is home: `/mission/` is the default route.
+- **D2.** The overlord plans on its own within the stated constraints; the plan is editable before fan-out; the
+  owner presses Start. No co-signature for egress or secrets missions (dropped for now).
+- **D3.** The existing E20 caps apply to planning and judging turns; a cap hit makes the mission `blocked`.
+- **D4.** God's Eye View is the e2e009 test app (local install above), not a product dependency.
+
+## Risks (named only, no new gates)
+- Mission state split across queue, ledger and board: the ledger is the only writer; the board is a projection.
+- A goal judgement can over-claim: `done` needs the owner's confirm or override (already in S06, not a new gate).
+- Two new aux packages in one sprint: wave 0 makes the skeletons so wave-1 cards stay on disjoint files.
+- The "change code to meet the mission" ask (Cheng 2026-11-23) is not in this plan; it follows in a child task.
 
 ## Carried
-- Sprint 4-8 suites green; e2e008 must pass on main before wave 3.
-- The pane slice (spec 008) is used as-is; the mission epic adds only `mission_id`/`task_id` onto `pane_action` for timeline linking, no redesign.
-- M2's sprint 11 dashboard work stays; the mission home is added on top of the E17 shell (not instead of the support screens).
+- e2e008 must pass on main before sprint 9 wave 1.
+- The pane slice (spec 008) is used as is; missions add only `mission_id`/`task_id` on `pane_action`.
