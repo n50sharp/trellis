@@ -1,4 +1,4 @@
-# Plan 008, sprint 8: app control slice (DRAFT for orchestrator and owner review)
+# Plan 008, sprint 8: app control slice (APPROVED by owner 2026-11-23: "start the next sprint"; decisions A-J on the defaults)
 
 Why this sprint exists: Cheng, 2026-11-23 (Trellis topic): "Next sprint: build a small working slice of app control
 first (about 1 sprint; the rest shifts back by one)". Controlling and monitoring apps running in Trellis is the main
@@ -59,7 +59,9 @@ runs once, take over and hand back with no typed characters stored anywhere, tru
 lease or input dropped, aux cannot forge origin core), stop and ledger verify. Builders never run it (fleet lesson
 2026-11-22: no root-only test in an accept line); their accept lines run unit and `--dry` checks only.
 
-## Owner decisions (each with the recommended default; the sprint can start on the defaults)
+## Owner decisions (DECIDED (owner 2026-11-23): all on the recommended defaults; J: no real app named yet, e2e008 uses the shop test app, the owner names one for O8k later)
+
+Builders (owner 2026-11-23): mostly t3-claude, some t3-agy. t3-agy: T091, T094, T095 (aux, no trust boundary of their own); every core, security and trust-boundary card, wave 0 and the e2e008 suite on t3-claude.
 
 **A. Which browser binary.** *Recommended:* the pinned `chrome-headless-shell` build of Chrome for Testing (linux64),
 SHA-256 in `core.toml` `[pane]` and in the platform pack, checked at every launch, updated by the orchestrator only.

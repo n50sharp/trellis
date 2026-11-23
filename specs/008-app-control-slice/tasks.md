@@ -1,4 +1,4 @@
-# Tasks 008, sprint 8: app control slice (each task = one factory card; builder t3-claude for every card)
+# Tasks 008, sprint 8: app control slice (each task = one factory card; builder per card: t3-claude, except T091, T094, T095 on t3-agy; owner 2026-11-23 "spread the load mostly to claude and some to agy")
 
 Points are the PRD slice points per story (`current-state.md`). Core lines are first-party non-test Go lines in
 trellisd (estimate / hard cap = estimate plus 25 percent). Totals come from
