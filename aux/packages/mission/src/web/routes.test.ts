@@ -1,0 +1,312 @@
+// Tests for /mission/ HTTP routes (spec 009 design decisions 5, 7; scenarios 1, 8; tasks.md T105).
+import assert from "node:assert/strict";
+import http from "node:http";
+import { afterEach, test } from "node:test";
+
+import {
+  MissionWebError,
+  mountMissionRoutes,
+  type CreateMissionInput,
+  type EditPlanInput,
+  type MissionPlan,
+  type MissionRecord,
+  type MissionWebService,
+  type StartMissionResult,
+} from "./index.ts";
+
+class FakeMissionService implements MissionWebService {
+  missions = new Map<string, MissionRecord>();
+  plans = new Map<string, MissionPlan>();
+  lastActor: string | null = null;
+  startedIds: string[] = [];
+  private seq = 0;
+
+  seed(mission: MissionRecord, plan: MissionPlan | null = null): void {
+    this.missions.set(mission.mission_id, mission);
+    if (plan) this.plans.set(mission.mission_id, plan);
+  }
+
+  listMissions(): MissionRecord[] {
+    return [...this.missions.values()];
+  }
+
+  createMission(input: CreateMissionInput, actor?: string): { mission: MissionRecord } {
+    this.lastActor = actor ?? null;
+    this.seq += 1;
+    const id = `m-01TEST000000000000000000${String(this.seq).padStart(2, "0")}`;
+    const fields = input.fields ?? {};
+    const mission: MissionRecord = {
+      mission_id: id,
+      text: input.text,
+      objective: fields.objective ?? input.text,
+      success_criteria: fields.success_criteria ?? [],
+      scope: fields.scope ?? "",
+      area_asset: fields.area_asset,
+      apps: fields.apps ?? [],
+      time_window: fields.time_window ?? null,
+      constraints: fields.constraints ?? [],
+      interests: fields.interests ?? [],
+      state: "draft",
+      plan_revision: 0,
+      created_at: "2026-11-24T00:00:00Z",
+    };
+    this.missions.set(id, mission);
+    return { mission };
+  }
+
+  getPlan(missionId: string): { mission: MissionRecord; plan: MissionPlan | null } | null {
+    const mission = this.missions.get(missionId);
+    if (!mission) return null;
+    return { mission, plan: this.plans.get(missionId) ?? null };
+  }
+
+  editPlan(input: EditPlanInput, actor?: string): { revision: number; plan: MissionPlan } {
+    this.lastActor = actor ?? null;
+    const mission = this.missions.get(input.mission_id);
+    if (!mission) {
+      throw new MissionWebError("E_NOT_FOUND", `mission ${input.mission_id} not found`);
+    }
+    if (mission.state !== "draft" && mission.state !== "planned") {
+      throw new MissionWebError("E_CONFLICT", `mission ${input.mission_id} already ${mission.state}`);
+    }
+    const existing = this.plans.get(input.mission_id);
+    const currentRev = existing?.revision ?? mission.plan_revision ?? 0;
+    if (input.revision !== currentRev) {
+      throw new MissionWebError("E_CONFLICT", `stale revision ${input.revision}, current is ${currentRev}`);
+    }
+    const nextRev = currentRev + 1;
+    const plan: MissionPlan = {
+      mission_id: input.mission_id,
+      revision: nextRev,
+      steps: input.steps,
+      planned_by: actor ?? "overlord",
+    };
+    this.plans.set(input.mission_id, plan);
+    mission.plan_revision = nextRev;
+    mission.state = "planned";
+    return { revision: nextRev, plan };
+  }
+
+  startMission(missionId: string, actor?: string): StartMissionResult {
+    this.lastActor = actor ?? null;
+    const mission = this.missions.get(missionId);
+    if (!mission) {
+      throw new MissionWebError("E_NOT_FOUND", `mission ${missionId} not found`);
+    }
+    const plan = this.plans.get(missionId);
+    if (!plan || plan.steps.length === 0) {
+      throw new MissionWebError("E_CONFLICT", "mission has no planned steps");
+    }
+    mission.state = "running";
+    this.startedIds.push(missionId);
+    return {
+      mission_id: missionId,
+      state: "running",
+      task_ids: plan.steps.map((s) => `t-${missionId}-${s.step_no}`),
+    };
+  }
+}
+
+const openServers: http.Server[] = [];
+
+afterEach(async () => {
+  while (openServers.length > 0) {
+    const s = openServers.pop()!;
+    await new Promise<void>((resolve) => s.close(() => resolve()));
+  }
+});
+
+async function startTestServer(
+  service: MissionWebService | null,
+  withCanvasFallback = false,
+): Promise<{ baseUrl: string; server: http.Server }> {
+  const server = http.createServer(
+    withCanvasFallback
+      ? (req, res) => {
+          if (req.method !== "GET" && req.method !== "HEAD") {
+            res.writeHead(405, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "E_BAD_REQUEST", message: "method not allowed" } }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ canvas: true, url: req.url }));
+        }
+      : undefined,
+  );
+  mountMissionRoutes(server, { service });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  openServers.push(server);
+  const addr = server.address() as { port: number };
+  return { baseUrl: `http://127.0.0.1:${addr.port}`, server };
+}
+
+test("GET /mission/ serves static HTML and ember.css theme asset without breaking canvas routes", async () => {
+  const svc = new FakeMissionService();
+  const { baseUrl } = await startTestServer(svc, true);
+
+  const pageRes = await fetch(`${baseUrl}/mission/`);
+  assert.equal(pageRes.status, 200);
+  assert.match(pageRes.headers.get("content-type") ?? "", /text\/html/);
+  const html = await pageRes.text();
+  assert.match(html, /Trellis Mission/);
+
+  const themeRes = await fetch(`${baseUrl}/mission/theme/ember.css`);
+  assert.equal(themeRes.status, 200);
+  assert.match(themeRes.headers.get("content-type") ?? "", /text\/css/);
+  const css = await themeRes.text();
+  assert.match(css, /--bg:#160800/);
+
+  // Non-/mission/ paths pass through to the existing canvas server listener.
+  const canvasRes = await fetch(`${baseUrl}/api/panes`);
+  assert.equal(canvasRes.status, 200);
+  const canvasBody = (await canvasRes.json()) as { canvas: boolean; url: string };
+  assert.equal(canvasBody.canvas, true);
+  assert.equal(canvasBody.url, "/api/panes");
+});
+
+test("GET /mission/api/missions passes Trellis-Login as display text only and lists missions", async () => {
+  const svc = new FakeMissionService();
+  svc.seed({
+    mission_id: "m-01SEED",
+    text: "Watch staging portal",
+    objective: "Verify dashboard status",
+    success_criteria: ["Alert on 500 errors"],
+    scope: "read-only",
+    area_asset: "portal",
+    apps: [{ app_id: "portal", source: "web", origin: "https://app.example.test" }],
+    time_window: { from: "09:00", to: "17:00", tz: "UTC" },
+    constraints: ["no writes"],
+    interests: ["HTTP 500"],
+    state: "draft",
+    plan_revision: 0,
+    created_at: "2026-11-24T00:00:00Z",
+  });
+  const { baseUrl } = await startTestServer(svc);
+
+  const res = await fetch(`${baseUrl}/mission/api/missions`, {
+    headers: { "Trellis-Login": "alice@example.ts.net" },
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { login: string | null; missions: MissionRecord[] };
+  assert.equal(body.login, "alice@example.ts.net");
+  assert.equal(body.missions.length, 1);
+  assert.equal(body.missions[0]?.mission_id, "m-01SEED");
+
+  const anonRes = await fetch(`${baseUrl}/mission/api/missions`);
+  assert.equal(anonRes.status, 200);
+  const anonBody = (await anonRes.json()) as { login: string | null; missions: MissionRecord[] };
+  assert.equal(anonBody.login, null);
+});
+
+test("POST /mission/api/missions creates mission, GET/PUT /plan reviews and edits, POST /start launches", async () => {
+  const svc = new FakeMissionService();
+  const { baseUrl } = await startTestServer(svc, true);
+
+  // Create mission with plain-words goal + fields
+  const createRes = await fetch(`${baseUrl}/mission/api/missions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Trellis-Login": "cheng",
+    },
+    body: JSON.stringify({
+      text: "Check the fleet tracker for anomalies between 20:00 and 06:00",
+      fields: {
+        objective: "Monitor tracker alerts",
+        success_criteria: ["Capture alert screenshot", "Summarize anomaly"],
+        scope: "read-only observation",
+        area_asset: "sector-7",
+        apps: [{ app_id: "tracker", name: "Tracker", source: "web", origin: "https://tracker.example.test" }],
+        time_window: { from: "20:00", to: "06:00", tz: "Asia/Singapore" },
+        constraints: ["Do not acknowledge alerts"],
+        interests: ["intrusion"],
+      },
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const created = (await createRes.json()) as { mission: MissionRecord };
+  assert.equal(created.mission.state, "draft");
+  assert.equal(created.mission.objective, "Monitor tracker alerts");
+  assert.deepEqual(created.mission.success_criteria, ["Capture alert screenshot", "Summarize anomaly"]);
+  assert.equal(svc.lastActor, "human:cheng");
+
+  const id = created.mission.mission_id;
+
+  // GET /plan before planning
+  const getPlanRes = await fetch(`${baseUrl}/mission/api/${id}/plan`);
+  assert.equal(getPlanRes.status, 200);
+  const planView = (await getPlanRes.json()) as { mission: MissionRecord; plan: MissionPlan | null };
+  assert.equal(planView.mission.mission_id, id);
+  assert.equal(planView.plan, null);
+
+  // PUT /plan edits steps at revision 0 -> 1
+  const putPlanRes = await fetch(`${baseUrl}/mission/api/${id}/plan`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "Trellis-Login": "cheng" },
+    body: JSON.stringify({
+      revision: 0,
+      steps: [
+        {
+          step_no: 1,
+          instruction: "Open tracker and filter sector-7",
+          assignee: "minion:m-alpha",
+          app_id: "tracker",
+          app_origin: "https://tracker.example.test",
+          criterion_refs: [0],
+        },
+        {
+          step_no: 2,
+          instruction: "Report any intrusion alerts",
+          assignee: "capability:web",
+          app: { app_id: "tracker", source: "web", origin: "https://tracker.example.test" },
+          criterion_refs: [1],
+        },
+      ],
+    }),
+  });
+  assert.equal(putPlanRes.status, 200);
+  const putBody = (await putPlanRes.json()) as { mission_id: string; revision: number; plan: MissionPlan };
+  assert.equal(putBody.revision, 1);
+  assert.equal(putBody.plan.steps.length, 2);
+
+  // Stale revision returns 409 E_CONFLICT
+  const staleRes = await fetch(`${baseUrl}/mission/api/${id}/plan`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      revision: 0,
+      steps: [{ step_no: 1, instruction: "stale", assignee: "minion:m-alpha" }],
+    }),
+  });
+  assert.equal(staleRes.status, 409);
+  const staleErr = (await staleRes.json()) as { error: { code: string } };
+  assert.equal(staleErr.error.code, "E_CONFLICT");
+
+  // POST /start starts the mission
+  const startRes = await fetch(`${baseUrl}/mission/api/${id}/start`, {
+    method: "POST",
+    headers: { "Trellis-Login": "cheng" },
+  });
+  assert.equal(startRes.status, 200);
+  const startBody = (await startRes.json()) as StartMissionResult;
+  assert.equal(startBody.mission_id, id);
+  assert.equal(startBody.state, "running");
+  assert.equal(startBody.task_ids.length, 2);
+});
+
+test("Validation errors return 400 E_BAD_REQUEST and missing mission returns 404 E_NOT_FOUND", async () => {
+  const svc = new FakeMissionService();
+  const { baseUrl } = await startTestServer(svc);
+
+  const badCreate = await fetch(`${baseUrl}/mission/api/missions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "   " }),
+  });
+  assert.equal(badCreate.status, 400);
+
+  const missingPlan = await fetch(`${baseUrl}/mission/api/m-missing/plan`);
+  assert.equal(missingPlan.status, 404);
+  const missingBody = (await missingPlan.json()) as { error: { code: string } };
+  assert.equal(missingBody.error.code, "E_NOT_FOUND");
+});
