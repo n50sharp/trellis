@@ -50,6 +50,7 @@ import (
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/tailnet"
 )
@@ -852,8 +853,15 @@ func setupE8Rig(t *testing.T) *e8Rig {
 	if err := os.MkdirAll(filepath.Join(relRoot, "core"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The release manager writes every stage/activate decision to the ledger (same as e2e005).
+	hostLedger, err := ledger.Open(filepath.Join(root, "host-ledger.db"), "host-e8")
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = hostLedger.Close() })
 	rmgr, err := release.NewManager(release.Config{
-		Root: relRoot, PinnedKey: pub, PinnedKeyID: "k1", ProbationDuration: time.Millisecond,
+		Root: relRoot, Ledger: hostLedger, Principal: "admin",
+		PinnedKey: pub, PinnedKeyID: "k1", ProbationDuration: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("release.NewManager: %v", err)
