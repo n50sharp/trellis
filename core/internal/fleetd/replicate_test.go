@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,55 +19,14 @@ import (
 	"trellis.dev/core/internal/ledger"
 )
 
-// TestReplKindsRegistered pins the contract the product path needs: Link.Request/Seal refuse a kind that is
-// not in the shipped table, so replication cannot run until ledger.batch / ledger.ack (design section 4) are
-// rows of core/internal/fleet/schema/kinds.json (schema/v1/fleet/kinds.json). It fails until they are.
+// TestReplKindsRegistered pins the wave-0 contract: Link.Request/Seal refuse a kind that is not in the shipped
+// table, so the rig below uses fleet.DefaultKinds() and these rows must stay in schema/v1/fleet/kinds.json.
 func TestReplKindsRegistered(t *testing.T) {
 	for _, k := range []string{KindLedgerBatch, KindLedgerAck} {
 		if _, ok := fleet.DefaultKinds().Lookup(k); !ok {
-			t.Errorf("fleet kind %s is not in the shipped kind table (wave-0 contract missing)", k)
+			t.Errorf("fleet kind %s is not in the shipped kind table", k)
 		}
 	}
-}
-
-// replKinds is the embedded kind table plus ledger.batch / ledger.ack, so the protocol logic below is
-// tested on its own; TestReplKindsRegistered is the gate that the shipped table carries them.
-func replKinds(t *testing.T) *fleet.Kinds {
-	t.Helper()
-	dir := filepath.Join("..", "fleet", "schema")
-	raw, err := os.ReadFile(filepath.Join(dir, "kinds.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	rows := doc["kinds"].([]any)
-	have := map[string]bool{}
-	for _, r := range rows {
-		have[r.(map[string]any)["kind"].(string)] = true
-	}
-	for _, r := range []map[string]any{
-		{"kind": KindLedgerBatch, "subject": "trellis.v1.m.<id>.mem.ledger", "direction": "M2O", "origin": "C", "scope": "none", "payload": "test:object"},
-		{"kind": KindLedgerAck, "subject": "_INBOX.<id>", "direction": "O2M", "origin": "C", "scope": "none", "payload": "test:object"},
-	} {
-		if !have[r["kind"].(string)] {
-			rows = append(rows, r)
-		}
-	}
-	doc["kinds"] = rows
-	table, _ := json.Marshal(doc)
-	k, err := fleet.LoadKinds(table, func(name string) ([]byte, error) {
-		if name == "test:object" {
-			return []byte(`{"type":"object"}`), nil
-		}
-		return os.ReadFile(filepath.Join(dir, name))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
 }
 
 type replRig struct {
@@ -90,7 +48,7 @@ func newReplRig(t *testing.T) *replRig {
 	realmPub, realmKey, _ := ed25519.GenerateKey(rand.Reader)
 	nodePub, nodeKey, _ := ed25519.GenerateKey(rand.Reader)
 	rg := &replRig{hub: fleet.NewMemHub(), epoch: 1}
-	kinds := replKinds(t)
+	kinds := fleet.DefaultKinds()
 	pins := func() envelope.Pins {
 		return envelope.Pins{Realm: "realm-1", MinEpoch: 1,
 			Senders: map[string]ed25519.PublicKey{"overlord": realmPub, "m1": nodePub}}
