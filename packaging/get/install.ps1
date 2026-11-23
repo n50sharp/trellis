@@ -129,7 +129,10 @@ function Get-TrellisFile([hashtable]$J, [string]$Name, [string]$Dest) {
 
 # Set-VaultAcl: the vault DACL (internal/vault/vault_windows.go): protected, SYSTEM and Administrators, inherited.
 function Set-VaultAcl([string]$Path) {
-    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /setowner '*S-1-5-18' /T /Q | Out-Null
+    # icacls takes /setowner only on its own (with /grant it fails "Invalid parameter"), so the DACL and the
+    # owner are two calls.
+    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null
+    if ($LASTEXITCODE -eq 0) { & icacls.exe $Path /setowner '*S-1-5-18' /T /Q | Out-Null }
     if ($LASTEXITCODE -ne 0) { Fail 6 "cannot set the vault DACL on $Path" }
 }
 

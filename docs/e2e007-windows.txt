@@ -1,5 +1,7 @@
 ﻿=== RUN   TestS02_InstallLineWindows
-    s01_s04_test.go:279: Windows install line failed (exit status 1, 1.8209231s):
-        trellis install: cannot download http://trellis-overlord-trellis-test-winov-03351a:4443/get/windows-amd64/trellisd.exe
---- FAIL: TestS02_InstallLineWindows (6.15s)
+    s01_s04_test.go:279: Windows install line failed (exit status 1, 37.9454082s):
+        trellis install: checksums ok: SHA256SUMS and 72 files
+        Invalid parameter "/setowner"
+        trellis install: cannot set the vault DACL on C:\ProgramData\Trellis\core
+--- FAIL: TestS02_InstallLineWindows (41.77s)
 FAIL
