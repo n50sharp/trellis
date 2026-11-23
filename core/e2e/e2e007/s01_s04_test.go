@@ -179,6 +179,13 @@ func TestS01_InstallLineLinux(t *testing.T) {
 			// Logout tsnet state before --uninstall --purge so the ephemeral tailnet node vanishes cleanly.
 			logoutContainerTSNet(t, box, ov.root, "/var/lib/trellis/core", mnRS.Host)
 
+			// The reboot cleared /tmp, so the installer the owner pasted is gone: put the same script back from the
+			// release (the real uninstall is the same script re-downloaded from the overlord's /get/).
+			if out, err := exec.Command("lxc", "file", "push", "-q", filepath.Join(env.releaseDir, "get", "install.sh"),
+				box.name+"/tmp/trellis-install.sh").CombinedOutput(); err != nil {
+				t.Fatalf("lxc file push install.sh: %v\n%s", err, out)
+			}
+
 			// --uninstall keeps state, removes service and binaries.
 			box.mustExec(t, "sh", "/tmp/trellis-install.sh", "--uninstall")
 			if _, err := box.exec("test", "!", "-e", "/opt/trellis/bin/trellisd"); err != nil {
