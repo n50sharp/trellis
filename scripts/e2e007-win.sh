@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs spec 007 privileged e2e007 suite on Windows host `ryzen` as SYSTEM via Task Scheduler,
-# coordinating against a Linux overlord coordinator process running on this machine (or remote).
+# Runs spec 007 privileged e2e007 suite on Windows host `ryzen` (elevated ssh session) against a Linux
+# coordinator that runs as root in a throwaway LXD container (its admin socket is root-only); a proxy device
+# exposes the coordinator port on this host for the Ryzen. Output streams back live.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -48,6 +49,7 @@ if [[ "${DRY}" -eq 1 ]]; then
 fi
 
 cleanup() {
+  lxc delete -f trellis-e2e007-coord >/dev/null 2>&1 || true
   if [[ -n "${COORD_PID}" ]]; then
     kill "${COORD_PID}" >/dev/null 2>&1 || true
     wait "${COORD_PID}" >/dev/null 2>&1 || true
@@ -164,15 +166,28 @@ COORD_TOK="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 printf '%s\n' "${COORD_TOK}" > "${COORD_TMP}/coord-token"
 cp "${COORD_TMP}/coord-token" "${STAGE_LOCAL}/coord-token"
 
-TRELLIS_E2E_COORDINATOR=1 \
-TRELLIS_E2E_COORD_LISTEN="${HOST_IP}:${COORD_PORT}" \
-TRELLIS_E2E_COORD_TOKEN_FILE="${COORD_TMP}/coord-token" \
-TRELLIS_E2E_OVERLORD_AUTHKEY_FILE="${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE}" \
-TRELLIS_E2E_REPO_ROOT="${REPO_ROOT}" \
-TRELLIS_E2E_TRELLISD_BIN="${COORD_TMP}/trellisd" \
-TRELLIS_E2E_POLICY_DIR="${REPO_ROOT}/policy" \
-TRELLIS_E2E_RELEASE_DIR="${TRELLIS_E2E_RELEASE_DIR}" \
-  "${COORD_TMP}/e2e007-linux.test" > "${COORD_TMP}/coord.log" 2>&1 &
+# The coordinator drives the overlord over its root-only admin socket, so it runs as root in a throwaway
+# LXD container; a proxy device exposes its port on this host's tailnet address for the Ryzen.
+CTR=trellis-e2e007-coord
+lxc delete -f "${CTR}" >/dev/null 2>&1 || true
+lxc launch -q 12a0de07e168 "${CTR}"
+for _ in $(seq 1 60); do lxc exec "${CTR}" -- true >/dev/null 2>&1 && break; sleep 1; done
+sleep 3
+lxc exec "${CTR}" -- mkdir -p /c/rel /c/keys
+lxc file push -q "${COORD_TMP}/e2e007-linux.test" "${CTR}/c/coord.test"
+lxc file push -q "${COORD_TMP}/trellisd" "${CTR}/c/trellisd"
+lxc file push -q "${COORD_TMP}/coord-token" "${CTR}/c/keys/coord-token"
+lxc file push -q "${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE}" "${CTR}/c/keys/authkey-overlord"
+lxc file push -q "${TRELLIS_E2E_AUTHKEY_FILE}" "${CTR}/c/keys/authkey"
+lxc file push -q -r "${REPO_ROOT}/policy" "${CTR}/c/"
+lxc file push -q -r "${TRELLIS_E2E_RELEASE_DIR}" "${CTR}/c/"
+lxc exec "${CTR}" -- sh -c "rmdir /c/rel; mv /c/$(basename "${TRELLIS_E2E_RELEASE_DIR}") /c/rel"
+lxc exec "${CTR}" -- sh -c 'chmod 755 /c/coord.test /c/trellisd; chmod 600 /c/keys/*; ls /c/rel | head -3' 
+lxc config device add "${CTR}" coordport proxy listen="tcp:${HOST_IP}:${COORD_PORT}" connect="tcp:127.0.0.1:${COORD_PORT}" bind=host >/dev/null
+lxc exec "${CTR}" --env TRELLIS_E2E_COORDINATOR=1 --env "TRELLIS_E2E_COORD_LISTEN=127.0.0.1:${COORD_PORT}" \
+  --env TRELLIS_E2E_COORD_TOKEN_FILE=/c/keys/coord-token --env TRELLIS_E2E_OVERLORD_AUTHKEY_FILE=/c/keys/authkey-overlord --env TRELLIS_E2E_AUTHKEY_FILE=/c/keys/authkey \
+  --env TRELLIS_E2E_REPO_ROOT=/c --env TRELLIS_E2E_TRELLISD_BIN=/c/trellisd --env TRELLIS_E2E_POLICY_DIR=/c/policy \
+  --env TRELLIS_E2E_RELEASE_DIR=/c/rel -- /c/coord.test > "${COORD_TMP}/coord.log" 2>&1 &
 COORD_PID=$!
 
 READY=0
@@ -198,8 +213,7 @@ ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\" rmdir /S /Q \"${STAGE_WIN}\" & mk
 scp -r "${STAGE_LOCAL}/." "${RYZEN_HOST}:${STAGE_SCP}"
 ssh "${RYZEN_HOST}" "set \"PATH=C:\\Users\\ngomc\\AppData\\Roaming\\npm\\node_modules\\pnpm\\node_modules\\@pnpm\\exe.win32-x64;D:\\Program Files\\nodejs;C:\\Program Files\\nodejs;%PATH%\" && cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\aux\" && (pnpm install --offline || pnpm install)"
 
-ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E007 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e007.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}'\" && schtasks /Run /TN TrellisE2E007"
-
+ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e007.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern ${PATTERN}" || true
 for _ in $(seq 1 450); do
   if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" exit 0 else exit 1" >/dev/null 2>&1; then
     break
