@@ -1,0 +1,188 @@
+// T104 step 1: the overlord aux tool `mission.plan {mission_id}` (specs/009-missions/spec.md design decision 4,
+// scenario 1; plan.md D2). It returns the parsed mission fields and the online minions with their capabilities and
+// pane apps (from core fleet.status), the context the overlord planning turn (turn.ts) plans against.
+// Apps are records (decision 2): nothing here names a specific app.
+//
+// The mission store (T102, store/api.ts `Missions`) and the E31 queue (`FleetTasks`) are injected through the small
+// structural ports below, so this module depends on neither implementation.
+
+/** App record (spec 009 decision 2): a plain http(s) origin string means source web. */
+export type AppRecord =
+  | string
+  | { app_id: string; source: "web" | "desktop"; name?: string; origin?: string; command?: string };
+
+/** The mission row as the T102 store returns it (fields this module reads). */
+export interface MissionRecord {
+  mission_id: string;
+  text?: string;
+  objective: string | null;
+  success_criteria: string[];
+  scope?: string | null;
+  apps: AppRecord[];
+  time_window?: { from?: string; to?: string; tz?: string } | null;
+  constraints: string[];
+  interests?: string[];
+  state: string;
+  plan_revision: number;
+}
+
+/** A planned step row (T102 mission_tasks). */
+export interface MissionStepRow {
+  step_no: number;
+  task_id: string | null;
+  assignee: string;
+  app_origin: string | null;
+  app_id?: string | null;
+  instruction: string;
+  criterion_refs?: number[];
+}
+
+/** What plan/ needs from the T102 mission store (`Missions` fits). */
+export interface MissionsPort {
+  get(p: { mission_id: string }): { mission: MissionRecord; tasks: MissionStepRow[] };
+  transition(p: { mission_id: string; to: string; reason?: string; by?: string }): Promise<unknown>;
+  record(kind: "mission_planned", payload: Record<string, unknown>): Promise<unknown>;
+}
+
+/** core fleet.status (schema/v1/core-api.json), the parts read here. */
+export type FleetStatusFn = () => Promise<unknown>;
+
+export interface MinionInfo {
+  node_id: string;
+  capabilities: string[];
+  pane_apps: string[];
+}
+
+/** The mission.plan tool result. */
+export interface PlanContext {
+  mission: {
+    mission_id: string;
+    objective: string;
+    success_criteria: string[];
+    scope: string | null;
+    apps: AppRecord[];
+    time_window: { from?: string; to?: string; tz?: string } | null;
+    constraints: string[];
+    interests: string[];
+    state: string;
+    plan_revision: number;
+  };
+  /** The app_origin values a step may use: web origins and desktop app ids. */
+  allowed_apps: string[];
+  minions: MinionInfo[];
+}
+
+/** Tool descriptor for the overlord agent (E04 tool surface). */
+export const MISSION_PLAN_TOOL = {
+  name: "mission.plan",
+  description:
+    "Return a mission's goal fields and the online minions with their capabilities and pane apps, to plan the mission into steps.",
+  parameters: {
+    type: "object",
+    required: ["mission_id"],
+    properties: { mission_id: { type: "string", description: "m-<ulid>" } },
+  },
+} as const;
+
+/** Normalised http(s) origin, or null when `s` is not one. */
+export function originOf(s: string): string | null {
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The app_origin values allowed for a mission: each web app's origin and each record's app_id. */
+export function allowedApps(apps: AppRecord[]): string[] {
+  const out = new Set<string>();
+  for (const a of apps) {
+    if (typeof a === "string") {
+      const o = originOf(a);
+      if (o) out.add(o);
+      continue;
+    }
+    if (a.origin) {
+      const o = originOf(a.origin);
+      if (o) out.add(o);
+    }
+    if (a.app_id) out.add(a.app_id);
+  }
+  return [...out];
+}
+
+/** The app record a step's app_origin selects, or undefined when it is not one of the mission's apps. */
+export function appFor(apps: AppRecord[], app_origin: string): AppRecord | undefined {
+  const o = originOf(app_origin);
+  return apps.find((a) =>
+    typeof a === "string" ? o !== null && originOf(a) === o : a.app_id === app_origin || (o !== null && !!a.origin && originOf(a.origin) === o),
+  );
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+/**
+ * Online minions from a fleet.status result: `nodes` (registry rows) joined with `health` (heartbeat states).
+ * A node is online when its registry row is active and its heartbeat state is not offline/lost. Capabilities and
+ * pane apps are read from the node row or its heartbeat info when the node reports them (empty otherwise).
+ */
+export function onlineMinions(status: unknown): MinionInfo[] {
+  const s = (status ?? {}) as Record<string, unknown>;
+  const nodes = Array.isArray(s.nodes) ? (s.nodes as Record<string, unknown>[]) : [];
+  const health = new Map<string, Record<string, unknown>>();
+  for (const h of Array.isArray(s.health) ? (s.health as Record<string, unknown>[]) : []) {
+    if (typeof h?.node_id === "string") health.set(h.node_id, h);
+  }
+  const out: MinionInfo[] = [];
+  for (const n of nodes) {
+    if (typeof n?.node_id !== "string") continue;
+    if (typeof n.state === "string" && n.state !== "active") continue;
+    const h = health.get(n.node_id);
+    const hs = typeof h?.state === "string" ? h.state : "online";
+    if (hs === "offline" || hs === "lost" || hs === "dead") continue;
+    const info = (h?.info ?? {}) as Record<string, unknown>;
+    out.push({
+      node_id: n.node_id,
+      capabilities: strings(n.capabilities ?? info.capabilities),
+      pane_apps: strings(n.pane_apps ?? info.pane_apps),
+    });
+  }
+  return out;
+}
+
+export interface PlanToolDeps {
+  missions: MissionsPort;
+  fleetStatus: FleetStatusFn;
+}
+
+/** mission.plan {mission_id}: the planning context for one mission. */
+export async function missionPlan(deps: PlanToolDeps, params: { mission_id: string }): Promise<PlanContext> {
+  const id = params?.mission_id;
+  if (typeof id !== "string" || id === "") throw new Error("mission_id is required");
+  const { mission: m } = deps.missions.get({ mission_id: id });
+  const minions = onlineMinions(await deps.fleetStatus());
+  return {
+    mission: {
+      mission_id: m.mission_id,
+      objective: m.objective ?? m.text ?? "",
+      success_criteria: m.success_criteria ?? [],
+      scope: m.scope ?? null,
+      apps: m.apps ?? [],
+      time_window: m.time_window ?? null,
+      constraints: m.constraints ?? [],
+      interests: m.interests ?? [],
+      state: m.state,
+      plan_revision: m.plan_revision ?? 0,
+    },
+    allowed_apps: allowedApps(m.apps ?? []),
+    minions,
+  };
+}
+
+/** The handler map entry for the overlord aux tool registry. */
+export function planToolHandlers(deps: PlanToolDeps): Record<"mission.plan", (p: unknown) => Promise<PlanContext>> {
+  return { "mission.plan": (p) => missionPlan(deps, p as { mission_id: string }) };
+}

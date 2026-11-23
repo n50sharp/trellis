@@ -1,0 +1,183 @@
+// T104 step 2: the overlord planning turn (specs/009-missions/spec.md design decisions 4 and 10, scenario 1;
+// plan.md D2 and D3). One overlord agent turn gets a fixed planning prompt (objective, criteria, constraints, the
+// allowed apps, the online minions) and answers with a JSON plan:
+//   {"steps":[{"instruction","assignee":"minion:<id>|capability:<c>","app_origin","criterion_refs":[]}]}
+// An invalid reply (bad JSON, no steps, an app_origin outside the mission's apps) gets exactly one repair turn,
+// then the mission goes `blocked` with the reason. The E20 per-task caps apply to the turn: a cap hit
+// (E_CAP_REACHED / budget stop) puts the mission `blocked` with the reason, never a silent retry.
+// A valid plan is recorded as `mission_planned` (revision + 1) and the mission moves draft -> planned.
+
+import { appFor, missionPlan, type PlanContext, type PlanToolDeps } from "./parse.ts";
+
+export interface PlanStep {
+  step_no: number;
+  instruction: string;
+  assignee: string;
+  app_origin: string;
+  app_id?: string;
+  criterion_refs: number[];
+}
+
+export interface TurnRequest {
+  mission_id: string;
+  prompt: string;
+  /** 1 for the planning turn, 2 for the repair turn. */
+  attempt: number;
+}
+
+/** The final answer of one agent turn (agent-runtime), the parts read here. */
+export interface TurnReply {
+  text: string;
+  stop_reason?: string;
+  /** Set when an E20 cap stopped the turn (e.g. "tool_calls cap (20) reached"). */
+  cap?: string;
+}
+
+/** Starts one overlord agent turn (E06/E15 model, E04 tools incl. mission.plan) and resolves with its answer. */
+export type RunTurnFn = (req: TurnRequest) => Promise<TurnReply>;
+
+export interface PlanTurnDeps extends PlanToolDeps {
+  runTurn: RunTurnFn;
+  /** Agent id of the overlord planning turn, recorded as planned_by. */
+  planned_by?: string;
+}
+
+export type PlanOutcome =
+  | { state: "planned"; revision: number; steps: PlanStep[] }
+  | { state: "blocked"; reason: string };
+
+export function planningPrompt(ctx: PlanContext): string {
+  const m = ctx.mission;
+  const lines = [
+    "You are the overlord planner. Plan this mission into steps, each one task for one minion.",
+    "You may call the mission.plan tool to re-read the mission and the online minions.",
+    "",
+    `Mission: ${m.mission_id}`,
+    `Objective: ${m.objective}`,
+    "Success criteria (refer to them by number in criterion_refs):",
+    ...m.success_criteria.map((c, i) => `  ${i + 1}. ${c}`),
+    `Scope: ${m.scope ?? "(none given)"}`,
+    `Constraints: ${m.constraints.length ? m.constraints.join("; ") : "(none)"}`,
+    `Time window: ${m.time_window ? JSON.stringify(m.time_window) : "(none)"}`,
+    `Allowed apps (app_origin must be one of these): ${ctx.allowed_apps.join(", ") || "(none)"}`,
+    "Online minions:",
+    ...(ctx.minions.length
+      ? ctx.minions.map(
+          (n) => `  minion:${n.node_id} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
+        )
+      : ["  (none online; assign by capability:<c>)"]),
+    "",
+    "Answer with JSON only, no prose:",
+    '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
+    "At least one step. A step no minion can do yet is still planned, assigned by the capability it needs.",
+  ];
+  return lines.join("\n");
+}
+
+export function repairPrompt(error: string, previous: string): string {
+  return [
+    `Your plan was refused: ${error}`,
+    "Answer again with the corrected JSON plan only, in the same format:",
+    '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
+    "",
+    "Your previous answer was:",
+    previous.slice(0, 4000),
+  ].join("\n");
+}
+
+function extractJson(text: string): unknown {
+  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+  const body = fence ? fence[1]! : text;
+  const a = body.indexOf("{");
+  const b = body.lastIndexOf("}");
+  if (a < 0 || b < a) throw new Error("no JSON object in the answer");
+  return JSON.parse(body.slice(a, b + 1));
+}
+
+/** Validates an agent reply against the planning context; steps are numbered 1..n in order. */
+export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; steps: PlanStep[] } | { ok: false; error: string } {
+  let v: unknown;
+  try {
+    v = extractJson(text);
+  } catch (e) {
+    return { ok: false, error: `invalid JSON: ${(e as Error).message}` };
+  }
+  const raw = (v as { steps?: unknown })?.steps;
+  if (!Array.isArray(raw) || raw.length === 0) return { ok: false, error: "steps must be a non-empty list" };
+  const steps: PlanStep[] = [];
+  for (const [i, s0] of raw.entries()) {
+    const s = (s0 ?? {}) as Record<string, unknown>;
+    const n = i + 1;
+    if (typeof s.instruction !== "string" || s.instruction.trim() === "") return { ok: false, error: `step ${n}: instruction is required` };
+    if (typeof s.assignee !== "string" || !/^(minion|capability):.+$/.test(s.assignee)) {
+      return { ok: false, error: `step ${n}: assignee must be minion:<id> or capability:<c>` };
+    }
+    if (s.assignee.startsWith("minion:") && !ctx.minions.some((m) => `minion:${m.node_id}` === s.assignee)) {
+      return { ok: false, error: `step ${n}: ${s.assignee} is not an online minion` };
+    }
+    if (typeof s.app_origin !== "string") return { ok: false, error: `step ${n}: app_origin is required` };
+    const app = appFor(ctx.mission.apps, s.app_origin);
+    if (!app) return { ok: false, error: `step ${n}: app_origin ${s.app_origin} is not one of the mission's apps` };
+    const refs = Array.isArray(s.criterion_refs) ? s.criterion_refs : [];
+    if (!refs.every((r) => Number.isInteger(r))) return { ok: false, error: `step ${n}: criterion_refs must be integers` };
+    const step: PlanStep = { step_no: n, instruction: s.instruction, assignee: s.assignee, app_origin: s.app_origin, criterion_refs: refs as number[] };
+    if (typeof app === "object") step.app_id = app.app_id;
+    steps.push(step);
+  }
+  return { ok: true, steps };
+}
+
+/** The E20 cap that stopped a turn, or null (a thrown E_CAP_REACHED or a budget-stop reply). */
+function capHit(r: { reply?: TurnReply; error?: unknown }): string | null {
+  if (r.error) {
+    const e = r.error as { code?: string; message?: string };
+    return e.code === "E_CAP_REACHED" ? (e.message ?? "E_CAP_REACHED") : null;
+  }
+  if (r.reply?.cap) return r.reply.cap;
+  if (r.reply?.stop_reason === "budget_stop") return "budget stop";
+  return null;
+}
+
+async function turn(deps: PlanTurnDeps, req: TurnRequest): Promise<{ reply?: TurnReply; error?: unknown }> {
+  try {
+    return { reply: await deps.runTurn(req) };
+  } catch (error) {
+    if ((error as { code?: string })?.code === "E_CAP_REACHED") return { error };
+    throw error;
+  }
+}
+
+async function block(deps: PlanTurnDeps, mission_id: string, reason: string): Promise<PlanOutcome> {
+  await deps.missions.transition({ mission_id, to: "blocked", reason, by: "overlord" });
+  return { state: "blocked", reason };
+}
+
+/** Runs the planning turn (plus at most one repair turn) for a draft mission. */
+export async function planMission(deps: PlanTurnDeps, mission_id: string): Promise<PlanOutcome> {
+  const ctx = await missionPlan(deps, { mission_id });
+  if (ctx.mission.state !== "draft") throw new Error(`mission ${mission_id} is ${ctx.mission.state}, not draft`);
+  let prompt = planningPrompt(ctx);
+  let error = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const r = await turn(deps, { mission_id, prompt, attempt });
+    const cap = capHit(r);
+    if (cap) return block(deps, mission_id, `cap_reached: ${cap}`);
+    const text = r.reply?.text ?? "";
+    const parsed = parsePlanReply(text, ctx);
+    if (parsed.ok) {
+      const revision = ctx.mission.plan_revision + 1;
+      await deps.missions.record("mission_planned", {
+        mission_id,
+        revision,
+        steps: parsed.steps,
+        planned_by: deps.planned_by ?? "overlord",
+        by: "overlord",
+      });
+      await deps.missions.transition({ mission_id, to: "planned", reason: "plan ready", by: "overlord" });
+      return { state: "planned", revision, steps: parsed.steps };
+    }
+    error = parsed.error;
+    prompt = repairPrompt(error, text);
+  }
+  return block(deps, mission_id, `plan_invalid: ${error}`);
+}
