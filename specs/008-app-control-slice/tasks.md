@@ -6,7 +6,7 @@ trellisd (estimate / hard cap = estimate plus 25 percent). Totals come from
 `s8_app_control_cards.py --show <id>`. The script is dry-run only; no card exists yet.
 
 ## Wave 0 (orchestrator, on main before any card)
-- [ ] O8a Spike (gate, about 1 hour, like T060 in sprint 6): in a throwaway LXD container as root, run the pinned
+- [x] O8a Spike (gate, about 1 hour, like T060 in sprint 6): in a throwaway LXD container as root, run the pinned
   `chrome-headless-shell` linux64 as an agent user inside the Trellis sandbox (bwrap, seccomp, agent cgroup, network
   fence). Answer and write to `specs/008-app-control-slice/spike-o8a.md`: (1) which fds the pipe uses under bwrap
   (fd 3 is seccomp) and whether `--remote-debugging-io-pipes` works, or the remap needed; (2) does Chromium's own
@@ -36,7 +36,7 @@ trellisd (estimate / hard cap = estimate plus 25 percent). Totals come from
   `FrameSource`, `RawFrame`, `WatchProfile`, `PaneLease`, plus the error-code list) and `@trellis/canvas`
   (`static/`, `src/server/index.ts` empty), both with `test` scripts; lockfile updated; hook `startPanes(ctx)` in
   `aux/packages/aux-node/src/main.ts` calling an empty `panes.ts`.
-- [ ] O8g Platform pack: fetch the pinned chrome-headless-shell linux64 once on the build box, record version and
+- [x] O8g Platform pack: fetch the pinned chrome-headless-shell linux64 once on the build box, record version and
   SHA-256 in `specs/008-app-control-slice/spike-o8a.md` and `packaging/platform-pack.json`; never in a card.
 - [ ] O8h Owner: answers to plan decisions A to H (defaults are fine to start).
 - [ ] O8i spec, plan, tasks and current-state 008 committed; `s8_app_control_cards.py` reviewed and split into

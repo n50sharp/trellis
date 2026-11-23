@@ -1,0 +1,14 @@
+{
+  "chromium": {
+    "channel": "chrome-headless-shell",
+    "platform": "linux64",
+    "version": "158.0.8127.36",
+    "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.36/linux64/chrome-headless-shell-linux64.zip",
+    "sha256": "2d3a23017323c54fd457a678e4351f895c4076d8050e39d5aa6247f93448b73a",
+    "recorded": "2026-11-23",
+    "by": "orchestrator spike O8a",
+    "binary_path": "chrome-headless-shell-linux64/chrome-headless-shell",
+    "binary_sha256": "ed65d54a43663fa60ed8a277329fe73f307c31dd5b5db8dcfe91fda4274cf963",
+    "note": "sha256 is the zip; binary_sha256 is the extracted executable (the value [pane] chromium_sha256 checks at launch)"
+  }
+}
