@@ -57,7 +57,11 @@ cleanup() {
   if [[ -n "${COORD_TMP}" ]]; then
     rm -rf "${COORD_TMP}"
   fi
-  ssh "${RYZEN_HOST}" "schtasks /Delete /TN TrellisE2E007 /F >NUL 2>&1 & rmdir /S /Q \"${STAGE_WIN}\" >NUL 2>&1" || true
+  if [[ "${KEEP_STAGE:-0}" == "1" ]]; then
+    ssh "${RYZEN_HOST}" "schtasks /Delete /TN TrellisE2E007 /F >NUL 2>&1" || true
+  else
+    ssh "${RYZEN_HOST}" "schtasks /Delete /TN TrellisE2E007 /F >NUL 2>&1 & rmdir /S /Q \"${STAGE_WIN}\" >NUL 2>&1" || true
+  fi
 }
 trap cleanup EXIT
 
@@ -221,7 +225,7 @@ else
   ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e007.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\"" || true
 fi
 for _ in $(seq 1 1500); do # up to 50 min (SYSTEM runs are polled; ssh runs have already finished)
-  if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" exit 0 else exit 1" >/dev/null 2>&1; then
+  if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" (exit 0) else (exit 1)" >/dev/null 2>&1; then
     break
   fi
   sleep 2
