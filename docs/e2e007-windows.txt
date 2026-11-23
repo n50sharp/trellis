@@ -1,4 +1,58 @@
-﻿=== RUN   TestS02_InstallLineWindows
-    s01_s04_test.go:338: unexpected Windows installed realm status "{\"role\":\"minion\",\"realm_id\":\"r_01M838NJA0SJSJXN764JPP5EVY\",\"realm_pub\":\"4087acd5b1ba3922cfeed6b8fa1bc81bd0ea093e0c13ceb7365c682f2ce72a5c\",\"epoch\":1,\"state\":\"connected\",\"node_key\":\"nodekey:57911f86e8117c04e64a504ab4384fe6004b34a41db1658008077c6fbf625826\",\"host\":\"trellis-m-ngom-ryzen5800x\",\"addr\":\"100.98.88.38\"}\n": <nil>
---- FAIL: TestS02_InstallLineWindows (57.29s)
+﻿=== RUN   TestS01_InstallLineLinux
+    s01_s04_test.go:43: Scenario 1 runs on Linux overlord with LXD
+--- SKIP: TestS01_InstallLineLinux (0.01s)
+=== RUN   TestS02_InstallLineWindows
+--- PASS: TestS02_InstallLineWindows (62.95s)
+=== RUN   TestS03_JoinOutcomesAndIdentity
+    s01_s04_test.go:398: Scenario 3 drives overlord join endpoint + registry invites directly
+--- SKIP: TestS03_JoinOutcomesAndIdentity (0.01s)
+=== RUN   TestS04_LeastScope
+--- PASS: TestS04_LeastScope (5.09s)
+=== RUN   TestS05_ShortLivedCredential
+    s05_s07_test.go:47: trellisd [ctl agent create --ledger C:\ProgramData\trellis-test-e7-mn-2695521368\state\ledger.db --state-dir C:\ProgramData\trellis-test-e7-mn-2695521368\state --homes-dir C:\ProgramData\trellis-test-e7-mn-2695521368\homes --workspaces-dir C:\ProgramData\trellis-test-e7-mn-2695521368\ws --archive-dir C:\ProgramData\trellis-test-e7-mn-2695521368\archive e7perm663f] exit=1
+        stdout:
+        
+        stderr:
+        trellisd ctl agent create: E_CONFLICT: ledger "C:\\ProgramData\\trellis-test-e7-mn-2695521368\\state\\ledger.db" is held by a running trellisd serve; stop trellisd serve before running ctl
+--- FAIL: TestS05_ShortLivedCredential (4.61s)
+=== RUN   TestS06_KeyRotation
+--- PASS: TestS06_KeyRotation (4.72s)
+=== RUN   TestS07_RevokeAndReinstall
+    s05_s07_test.go:307: minion after revoke: state="revoked" link="down"
+--- PASS: TestS07_RevokeAndReinstall (18.73s)
+=== RUN   TestS08_LargeObject
+    s08_s11_test.go:260: coordinator /v1/put-and-send-object HTTP 500: fleet.send_object: EOF
+    s08_s11_test.go:306: timed out after 2m0s waiting for: minion committed 64MiB ref2 after overlord restart
+    s08_s11_test.go:88: minion stderr tail:
+        fleetd: linked to overlord trellis-overlord-trellis-test-winov-747a8f as n_6dtdk7sfbgc7edx67wmta25diq
+        fleetd: drain outbox: fleet: outbox seq 26: nats: connection closed
+        fleetd: drain outbox: fleet: outbox seq 26: nats: connection closed
+        fleetd: drain outbox: fleet: outbox seq 26: nats: connection closed
+        fleetd: minion session: fleetd: link down
+        fleetd: linked to overlord trellis-overlord-trellis-test-winov-747a8f as n_6dtdk7sfbgc7edx67wmta25diq
+--- FAIL: TestS08_LargeObject (203.38s)
+=== RUN   TestS09_OrphanMode
+    s08_s11_test.go:498: minion not holding live lease before partition: {Role:minion RealmID:r_01M839WRZK561VG7T7PE2B09W3 Epoch:1 State:connected NodeID:n_c3escohf3yvxjnhedl7zw2lusy NodeKey:nodekey:8393f07e4df3512344e00a50860dea83abebd7024042e7f380fa9ed44fa36163 NodePub:05ba7c00019213a2d5d5758c8fa752bcd2051e6000e177002004fa2ff728359b Overlord:nodekey:0d4ff92a7064dd608164270117cf2c579d5341559d4ebbe9977ddbf1c030b902 Link:up OutboxDepth:1 ReadOnly:0 Rejected:map[] Peers:[] Nodes:[] Health:[] LeaseExpires:0001-01-01 00:00:00 +0000 UTC Orphan:false Degraded:[]}
+--- FAIL: TestS09_OrphanMode (65.34s)
+=== RUN   TestS10_NoPolicyBundle
+=== RUN   TestS10_NoPolicyBundle/without_policy_flag
+=== RUN   TestS10_NoPolicyBundle/broken_policy_bundle
+--- PASS: TestS10_NoPolicyBundle (1.72s)
+    --- PASS: TestS10_NoPolicyBundle/without_policy_flag (1.30s)
+    --- PASS: TestS10_NoPolicyBundle/broken_policy_bundle (0.24s)
+=== RUN   TestS11_DegradedViewOfflineControl
+    s08_s11_test.go:857: ctl agent create e7ag7687131: exit status 1
+        trellisd ctl agent create: E_BAD_REQUEST: accounts: OS user "trellis-a-e7ag7687131" exceeds Windows 20-character local username limit
+--- FAIL: TestS11_DegradedViewOfflineControl (47.95s)
+=== RUN   TestS12_PolicyHardLineBreaker
+    s12_s14_test.go:72: ctl agent create e7ag768e477: exit status 1
+        trellisd ctl agent create: E_BAD_REQUEST: accounts: OS user "trellis-a-e7ag768e477" exceeds Windows 20-character local username limit
+--- FAIL: TestS12_PolicyHardLineBreaker (1.04s)
+=== RUN   TestS13_UntrustedContent
+    s12_s14_test.go:242: ctl agent create e7ag76835c8: exit status 1
+        trellisd ctl agent create: E_BAD_REQUEST: accounts: OS user "trellis-a-e7ag76835c8" exceeds Windows 20-character local username limit
+--- FAIL: TestS13_UntrustedContent (7.14s)
+=== RUN   TestS14_ArtifactsAndVersion
+    s12_s14_test.go:550: timed out after 25s waiting for: trellis-boot swapped trellisd.next and reached READY
+--- FAIL: TestS14_ArtifactsAndVersion (34.26s)
 FAIL

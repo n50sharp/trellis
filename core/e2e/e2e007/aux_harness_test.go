@@ -91,7 +91,7 @@ func startE7AuxHarness(t *testing.T, extraCedar string) *e7AuxHarness {
 		t.Fatalf("node not found in PATH: %v", err)
 	}
 	root := makeTempRoot(t, "trellis-e7-aux-")
-	agent := fmt.Sprintf("e7ag%d%s", os.Getpid()%1000, randHex(2))
+	agent := fmt.Sprintf("e7%03d%s", os.Getpid()%1000, randHex(2)) // "trellis-a-" + name must fit the 20-char Windows user limit
 
 	h := &e7AuxHarness{
 		env:         env,

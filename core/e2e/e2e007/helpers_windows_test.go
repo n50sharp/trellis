@@ -299,9 +299,16 @@ func assertAgentCannotReadSecrets(t *testing.T, _ e7Env, mn *fleetNode) {
 		"--archive-dir", mn.archiveDir,
 	}
 	t.Cleanup(func() {
+		mn.stop() // ctl needs the ledger exclusively
 		_, _, _ = mn.cli(append(append([]string{"ctl", "agent", "remove", "--no-archive"}, common...), agName)...)
 	})
+	// `trellisd ctl` refuses a ledger that a running serve holds: stop the node, create the agent, bring it back.
+	mn.stop()
 	mn.mustCLI(t, append(append([]string{"ctl", "agent", "create"}, common...), agName)...)
+	mn.start(t)
+	waitUntil(t, 60*time.Second, "minion link back up after agent create", func() bool {
+		return mn.fleetStatus(t).Link == "up"
+	})
 	sid, _, _, err := windows.LookupSID("", accounts.OSUserName(agName))
 	if err != nil {
 		t.Fatalf("LookupSID(%s): %v", agName, err)

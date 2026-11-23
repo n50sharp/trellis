@@ -257,10 +257,8 @@ waitReady:
 		if ov != nil {
 			_, sendErr = ov.sendObject(mnID, string(ref2))
 		} else {
-			got := env.coord.putAndSendObject(t, mnID, blobSize, 9)
-			if got != string(ref2) {
-				sendErr = fmt.Errorf("coord ref=%s want %s", got, ref2)
-			}
+			// The overlord is killed during this call, so an error here is expected (EOF), not a failure.
+			_, sendErr = env.coord.putAndSendObjectErr(mnID, blobSize, 9)
 		}
 	}()
 
@@ -301,6 +299,11 @@ waitReady:
 		waitUntil(t, 90*time.Second, "re-issued fleet.send_object accepted", func() bool {
 			_, err := ov.sendObject(mnID, string(ref2))
 			return err == nil
+		})
+	} else {
+		waitUntil(t, 90*time.Second, "re-issued fleet.send_object accepted (coordinator)", func() bool {
+			got, err := env.coord.putAndSendObjectErr(mnID, blobSize, 9)
+			return err == nil && got == string(ref2)
 		})
 	}
 	waitUntil(t, 120*time.Second, "minion committed 64MiB ref2 after overlord restart", func() bool {
@@ -494,9 +497,11 @@ func TestS09_OrphanMode(t *testing.T) {
 	mn.start(t)
 	st0 := waitMinionLinkUpWithOverlord(t, mn, ov, 60*time.Second)
 	mnID := st0.NodeID
-	if st0.Orphan || st0.LeaseExpires.IsZero() {
-		t.Fatalf("minion not holding live lease before partition: %+v", st0)
-	}
+	// The lease arrives with the first heartbeat reply, a moment after the link comes up.
+	waitUntil(t, 30*time.Second, "minion holds a live lease before the partition", func() bool {
+		st0 = mn.fleetStatus(t)
+		return !st0.Orphan && !st0.LeaseExpires.IsZero()
+	})
 
 	outsideTarget := filepath.Join(mn.root, "s09-outside-escalated.txt")
 	auxSetup.upstream.setScript(func(_ string, req *upstreamRequest, nth int) upstreamReply {

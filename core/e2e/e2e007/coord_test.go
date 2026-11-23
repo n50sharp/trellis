@@ -218,6 +218,15 @@ func (c *coordClient) putAndSendObject(t *testing.T, to string, sizeBytes int, s
 	return out.Ref
 }
 
+// putAndSendObjectErr is putAndSendObject without t.Fatal, for a send the test interrupts on purpose.
+func (c *coordClient) putAndSendObjectErr(to string, sizeBytes int, seed byte) (string, error) {
+	var out struct {
+		Ref string `json:"ref"`
+	}
+	err := c.callErr("/v1/put-and-send-object", map[string]any{"to": to, "size": sizeBytes, "seed": int(seed)}, &out)
+	return out.Ref, err
+}
+
 func (c *coordClient) hasBlob(t *testing.T, ref string) bool {
 	t.Helper()
 	var out struct {

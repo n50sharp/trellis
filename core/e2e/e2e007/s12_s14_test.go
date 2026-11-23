@@ -522,7 +522,7 @@ func TestS14_ArtifactsAndVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextBin := filepath.Join(binDir, "trellisd.next"+exeSuffix())
+	nextBin := filepath.Join(binDir, "trellisd.next") // trellis-boot uses trellisd.next / trellisd.lkg on every OS
 	e7CopyFile(t, env.trellisdExe, nextBin, 0o755)
 	nextSig, err := envelope.SignArtifact(envelope.ArtifactSig{
 		V:       envelope.CurrentVersion,
@@ -554,7 +554,7 @@ func TestS14_ArtifactsAndVersion(t *testing.T) {
 		_, err := callJSONRPC(ep, true, "core.hello", map[string]any{"client_version": "0.1.0", "api": []string{"core.v1"}})
 		return err == nil
 	})
-	if _, err := os.Stat(filepath.Join(binDir, "trellisd.lkg"+exeSuffix())); err != nil {
+	if _, err := os.Stat(filepath.Join(binDir, "trellisd.lkg")); err != nil {
 		t.Fatalf("missing trellisd.lkg backup after signed swap: %v", err)
 	}
 	p.stop()
