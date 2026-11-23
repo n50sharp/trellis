@@ -20,8 +20,19 @@ import (
 	"trellis.dev/core/internal/ledger"
 )
 
-// replKinds is the embedded kind table plus ledger.batch / ledger.ack (design section 4) until the
-// wave-0 contract registers them in schema/v1/fleet/kinds.json.
+// TestReplKindsRegistered pins the contract the product path needs: Link.Request/Seal refuse a kind that is
+// not in the shipped table, so replication cannot run until ledger.batch / ledger.ack (design section 4) are
+// rows of core/internal/fleet/schema/kinds.json (schema/v1/fleet/kinds.json). It fails until they are.
+func TestReplKindsRegistered(t *testing.T) {
+	for _, k := range []string{KindLedgerBatch, KindLedgerAck} {
+		if _, ok := fleet.DefaultKinds().Lookup(k); !ok {
+			t.Errorf("fleet kind %s is not in the shipped kind table (wave-0 contract missing)", k)
+		}
+	}
+}
+
+// replKinds is the embedded kind table plus ledger.batch / ledger.ack, so the protocol logic below is
+// tested on its own; TestReplKindsRegistered is the gate that the shipped table carries them.
 func replKinds(t *testing.T) *fleet.Kinds {
 	t.Helper()
 	dir := filepath.Join("..", "fleet", "schema")
@@ -96,7 +107,7 @@ func newReplRig(t *testing.T) *replRig {
 	rg.ov, rg.mn = mk("overlord", realmKey), mk("m1", nodeKey)
 	dir := t.TempDir()
 	rg.ledPath = filepath.Join(dir, "ledger.db")
-	led, err := ledger.Open(rg.ledPath, "node-m1")
+	led, err := ledger.Open(rg.ledPath, "m1") // the ledger node_id is the fleet sender id
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,13 +28,13 @@ type NodeSync struct {
 	NodeID   string    `json:"node_id"`
 	AckedSeq int64     `json:"acked_seq"`
 	AckedAt  time.Time `json:"acked_at,omitzero"`
-	LagS     float64   `json:"lag_s"`             // ack time minus ts of the newest acked event
+	LagS     float64   `json:"lag_s"`             // now (at read) minus ts of the newest acked event
 	Refused  uint64    `json:"refused,omitempty"` // events refused (broken chain, wrong node id)
 }
 
 type replHead struct {
-	hash, ledgerID string
-	sync           NodeSync
+	hash, ts string // head hash and ts of the newest acked event
+	sync     NodeSync
 }
 
 // ReplServer is the overlord side of ledger replication.
@@ -58,14 +58,21 @@ func (s *ReplServer) head(node string) *replHead {
 }
 
 // Seed sets the accepted head of node (from aux fleet_events after an overlord restart).
-func (s *ReplServer) Seed(node string, seq int64, hash, ledgerID string) {
+func (s *ReplServer) Seed(node string, seq int64, hash, ts string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.head(node)
-	h.hash, h.ledgerID, h.sync.AckedSeq = hash, ledgerID, seq
+	h.hash, h.ts, h.sync.AckedSeq = hash, ts, seq
 }
 
-// Accept verifies batch b from node sent in epoch and returns the highest contiguous accepted seq.
+func (s *ReplServer) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Accept verifies batch b from node (the authenticated sender; every event must carry it as node_id) sent in epoch and returns the highest contiguous accepted seq.
 // Events at or below the head are duplicates and ignored; the first event that breaks the chain stops
 // the batch (the prefix before it is accepted). A batch starting after head+1 is ErrLedgerGap.
 func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, error) {
@@ -75,7 +82,7 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 		return 0, fmt.Errorf("fleetd: ledger batch epoch %d, realm epoch %d", epoch, s.Epoch())
 	}
 	h := s.head(node)
-	seq, hash, lid := h.sync.AckedSeq, h.hash, h.ledgerID
+	seq, hash, ts := h.sync.AckedSeq, h.hash, h.ts
 	if b.FromSeq > seq+1 || (len(b.Events) > 0 && b.Events[0].Seq != b.FromSeq) {
 		return 0, fmt.Errorf("%w: from_seq %d, head %d", ErrLedgerGap, b.FromSeq, seq)
 	}
@@ -84,12 +91,12 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 		if e.Seq <= seq {
 			continue // duplicate after a replay
 		}
-		if verifyNext(e, seq, hash, lid) != nil {
+		if verifyNext(e, node, seq, hash) != nil {
 			h.sync.Refused++
 			break
 		}
 		ok = append(ok, Withhold(e)) // defence in depth: a secret payload is never kept here
-		seq, hash, lid = e.Seq, e.Hash, e.NodeID
+		seq, hash, ts = e.Seq, e.Hash, e.TS
 	}
 	if len(ok) == 0 {
 		return seq, nil
@@ -99,24 +106,26 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 			return 0, err // not acked: the minion resends
 		}
 	}
-	now := time.Now()
-	if s.Now != nil {
-		now = s.Now()
-	}
-	h.hash, h.ledgerID, h.sync.AckedSeq, h.sync.AckedAt, h.sync.LagS = hash, lid, seq, now, 0
-	if ts, err := time.Parse(time.RFC3339Nano, ok[len(ok)-1].TS); err == nil && now.After(ts) {
-		h.sync.LagS = now.Sub(ts).Seconds()
-	}
+	h.hash, h.ts, h.sync.AckedSeq, h.sync.AckedAt = hash, ts, seq, s.now()
 	return seq, nil
 }
 
-// Sync returns the replication state of every node seen, for fleet.status.
+// Sync returns the replication state of every node seen, for fleet.status. Lag is taken at read time, so
+// a minion that stops pushing shows a growing lag.
 func (s *ReplServer) Sync() []NodeSync {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]NodeSync, 0, len(s.heads))
+	now, out := s.now(), make([]NodeSync, 0, len(s.heads))
 	for _, h := range s.heads {
-		out = append(out, h.sync)
+		ns := h.sync
+		at, err := time.Parse(time.RFC3339Nano, h.ts)
+		if err != nil {
+			at = ns.AckedAt
+		}
+		if ns.AckedSeq > 0 && now.After(at) {
+			ns.LagS = now.Sub(at).Seconds()
+		}
+		out = append(out, ns)
 	}
 	return out
 }
@@ -136,12 +145,17 @@ func (s *ReplServer) Handler(link func() *fleet.Link) fleet.KindHandler {
 	}
 }
 
-// verifyNext checks that e follows (seq, hash) of ledger lid: seq, node id, prev_hash, payload_hash, hash.
-func verifyNext(e ledger.Event, seq int64, hash, lid string) error {
+// verifyNext checks that e follows (seq, hash) of node's ledger: node id, seq, prev_hash, payload (only a
+// secret event may come without one), payload_hash and hash.
+func verifyNext(e ledger.Event, node string, seq int64, hash string) error {
+	if e.NodeID != node {
+		return fmt.Errorf("seq %d: node_id %q from sender %q", e.Seq, e.NodeID, node)
+	}
 	if seq == 0 {
-		hash = ledger.GenesisHash(e.NodeID)
-	} else if e.NodeID != lid {
-		return fmt.Errorf("seq %d: node_id %q, want %q", e.Seq, e.NodeID, lid)
+		hash = ledger.GenesisHash(node)
+	}
+	if e.Payload == nil && e.Sensitivity != ledger.SensitivitySecret {
+		return fmt.Errorf("seq %d: %s payload missing", e.Seq, e.Sensitivity)
 	}
 	if e.Seq != seq+1 || e.PrevHash != hash || (e.Payload != nil && sha256Hex(e.Payload) != e.PayloadHash) {
 		return fmt.Errorf("seq %d: chain or payload_hash break", e.Seq)

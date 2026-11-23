@@ -45,7 +45,7 @@ type LedgerReader interface {
 // Replicator pushes one minion's ledger to the overlord.
 type Replicator struct {
 	Link    func() *fleet.Link // the current link (nil while down)
-	NodeID  string             // own fleet node id
+	NodeID  string             // own fleet node id = the ledger's node_id (the overlord refuses any other)
 	Ledger  LedgerReader
 	Timeout time.Duration // per batch request; default 10 s
 	Backoff time.Duration // wait after a failed push; default 2 s (the reconnect/outbox backoff)

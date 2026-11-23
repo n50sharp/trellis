@@ -3,6 +3,7 @@ package fleetd
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestReplServerGapRefusedWithoutAck(t *testing.T) {
 		t.Fatalf("acked %d, delivered %v after a gap", a, rg.seqs())
 	}
 	// Seeded with the head aux holds (overlord restart), the same push continues from 4.
-	rg.srv.Seed("m1", 3, evs[2].Hash, evs[2].NodeID)
+	rg.srv.Seed("m1", 3, evs[2].Hash, evs[2].TS)
 	if n, err := rg.rep.Push(context.Background()); err != nil || n != 3 {
 		t.Fatalf("Push after Seed = %d, %v; want 3", n, err)
 	}
@@ -118,13 +119,52 @@ func TestReplServerDeliverFailureNotAcked(t *testing.T) {
 func TestReplServerLagShown(t *testing.T) {
 	rg := newReplRig(t)
 	rg.append(t, 2, ledger.SensitivityInternal, jsonPayload)
-	at := time.Now().Add(90 * time.Second)
-	rg.srv.Now = func() time.Time { return at }
 	if n, err := rg.rep.Push(context.Background()); err != nil || n != 2 {
 		t.Fatalf("Push = %d, %v", n, err)
 	}
-	s := rg.srv.Sync()
-	if len(s) != 1 || s[0].AckedSeq != 2 || !s[0].AckedAt.Equal(at) || s[0].LagS < 85 || s[0].LagS > 95 {
-		t.Fatalf("Sync = %+v, want acked_seq 2 and lag about 90 s", s)
+	if s := rg.srv.Sync(); len(s) != 1 || s[0].NodeID != "m1" || s[0].AckedSeq != 2 || s[0].LagS > 5 {
+		t.Fatalf("Sync = %+v, want acked_seq 2 and lag near 0", s)
 	}
+	// The minion then stops pushing: the lag is taken at read time and grows.
+	rg.srv.Now = func() time.Time { return time.Now().Add(90 * time.Second) }
+	if s := rg.srv.Sync(); s[0].AckedSeq != 2 || s[0].LagS < 85 || s[0].LagS > 95 {
+		t.Fatalf("Sync of a stalled minion = %+v, want lag about 90 s", s)
+	}
+}
+
+// A minion cannot push events under another node id: node_id must be the authenticated sender.
+func TestReplServerForgedNodeIDRefused(t *testing.T) {
+	rg := newReplRig(t)
+	other, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"), "other-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.Append(context.Background(), []ledger.Event{
+		{Kind: "user_msg", Principal: "human:test", Sensitivity: ledger.SensitivityInternal, Payload: jsonPayload(0)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := other.Read(1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acked, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: evs}); err != nil || acked != 0 {
+		t.Fatalf("forged Accept = %d, %v; want 0", acked, err)
+	}
+	if len(rg.seqs()) != 0 || rg.srv.Sync()[0].Refused != 1 {
+		t.Fatalf("forged events delivered %v / %+v", rg.seqs(), rg.srv.Sync())
+	}
+}
+
+// Only a secret event may arrive without its payload; a stripped internal payload breaks the batch.
+func TestReplServerStrippedPayloadRefused(t *testing.T) {
+	rg := newReplRig(t)
+	rg.append(t, 3, ledger.SensitivityInternal, jsonPayload)
+	evs := readAll(t, rg)
+	evs[1].Payload = nil
+	if acked, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: evs}); err != nil || acked != 1 {
+		t.Fatalf("Accept = %d, %v; want the prefix 1", acked, err)
+	}
+	wantSeqs(t, rg.seqs(), 1)
 }
