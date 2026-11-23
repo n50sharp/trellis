@@ -175,7 +175,7 @@ cp "${COORD_TMP}/coord-token" "${STAGE_LOCAL}/coord-token"
 CTR=trellis-e2e007-coord
 lxc delete -f "${CTR}" >/dev/null 2>&1 || true
 lxc launch -q 12a0de07e168 "${CTR}"
-for _ in $(seq 1 60); do lxc exec "${CTR}" -- true >/dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 1 60); do timeout 5 lxc exec "${CTR}" -- true >/dev/null 2>&1 && break; sleep 1; done # a fresh container can hang lxc exec forever
 sleep 3
 lxc exec "${CTR}" -- mkdir -p /c/rel /c/keys
 lxc file push -q "${COORD_TMP}/e2e007-linux.test" "${CTR}/c/coord.test"
