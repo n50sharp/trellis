@@ -1,0 +1,582 @@
+package live
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/realm"
+)
+
+const (
+	PaneBufferCap   = 64
+	DefaultTimeout  = 5 * time.Second
+	DefaultPaneIdle = 5 * time.Second
+	DefaultMaxPanes = 1024
+)
+
+// Bus is the plain-NATS transport used by Service (*nats.Conn or test double).
+type Bus interface {
+	Connected() bool
+	PublishMsg(m *nats.Msg) error
+	RequestMsg(ctx context.Context, m *nats.Msg) (*nats.Msg, error)
+	Subscribe(subj string, cb nats.MsgHandler) (*nats.Subscription, error)
+	FlushTimeout(d time.Duration) error
+}
+
+type natsBus struct{ nc *nats.Conn }
+
+func (b natsBus) Connected() bool              { return b.nc != nil && b.nc.IsConnected() }
+func (b natsBus) PublishMsg(m *nats.Msg) error { return b.nc.PublishMsg(m) }
+func (b natsBus) RequestMsg(ctx context.Context, m *nats.Msg) (*nats.Msg, error) {
+	return b.nc.RequestMsgWithContext(ctx, m)
+}
+func (b natsBus) Subscribe(s string, cb nats.MsgHandler) (*nats.Subscription, error) {
+	return b.nc.Subscribe(s, cb)
+}
+func (b natsBus) FlushTimeout(d time.Duration) error { return b.nc.FlushTimeout(d) }
+
+// Config configures a live Service for minion or overlord.
+type Config struct {
+	Role, NodeID, Realm string
+	Epoch               func() int64
+	NodeKey, RealmKey   ed25519.PrivateKey
+	Pins                func() envelope.Pins
+	Conn                *nats.Conn
+	Bus                 Bus
+	Now                 func() time.Time
+	PaneIdle            time.Duration
+	MaxPanes            int
+}
+
+type pendingReply struct {
+	replyTo, paneID string
+	expires         time.Time
+}
+
+type subscriber struct {
+	kinds map[string]bool
+	ch    chan Message
+}
+
+type paneQueue struct {
+	mu    sync.Mutex
+	wake  chan struct{}
+	items []*nats.Msg
+}
+
+// Service implements live.publish, live.subscribe, live.reply and Request over plain NATS.
+type Service struct {
+	cfg      Config
+	verifier *Verifier
+	kinds    *fleet.Kinds
+	stop     chan struct{}
+
+	busMu     sync.RWMutex
+	bus       Bus
+	mu        sync.Mutex
+	closed    bool
+	pubSeq    map[seqKey]int64
+	seqFloor  int64
+	maxPubSeq int64
+	panes     map[string]*paneQueue
+	natsSub   []*nats.Subscription
+	subs      map[int]*subscriber
+	nextSub   int
+	pending   map[string]pendingReply
+	wg        sync.WaitGroup
+}
+
+// New constructs a live Service.
+func New(cfg Config) (*Service, error) {
+	if cfg.Realm == "" || cfg.Epoch == nil || cfg.Pins == nil {
+		return nil, errs.New(errs.EBadRequest, "live: realm, epoch and pins are required")
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	b := cfg.Bus
+	if b == nil && cfg.Conn != nil {
+		b = natsBus{cfg.Conn}
+	}
+	return &Service{
+		cfg: cfg, verifier: NewVerifier(cfg.Pins), kinds: fleet.DefaultKinds(), stop: make(chan struct{}),
+		bus: b, pubSeq: map[seqKey]int64{}, panes: map[string]*paneQueue{}, subs: map[int]*subscriber{},
+		pending: map[string]pendingReply{},
+	}, nil
+}
+
+func (s *Service) Verifier() *Verifier { return s.verifier }
+
+// ActivePanes returns the number of active per-pane publisher queues.
+func (s *Service) ActivePanes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.panes)
+}
+
+func (s *Service) maxPanes() int {
+	if s.cfg.MaxPanes > 0 {
+		return s.cfg.MaxPanes
+	}
+	return DefaultMaxPanes
+}
+
+func (s *Service) SetConn(nc *nats.Conn) {
+	if nc == nil {
+		s.SetBus(nil)
+		return
+	}
+	s.SetBus(natsBus{nc})
+}
+
+func (s *Service) SetBus(b Bus) {
+	s.busMu.Lock()
+	s.bus = b
+	s.busMu.Unlock()
+	s.mu.Lock()
+	for _, sub := range s.natsSub {
+		if sub != nil {
+			_ = sub.Unsubscribe()
+		}
+	}
+	s.natsSub = nil
+	need := len(s.subs) > 0 && !s.closed
+	s.mu.Unlock()
+	if need && b != nil && b.Connected() {
+		_ = s.ensureNATS(b)
+	}
+}
+
+func (s *Service) getBus() Bus {
+	s.busMu.RLock()
+	defer s.busMu.RUnlock()
+	return s.bus
+}
+
+// Close stops all per-pane publisher workers and NATS subscriptions.
+func (s *Service) Close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	close(s.stop)
+	for _, sub := range s.natsSub {
+		if sub != nil {
+			_ = sub.Unsubscribe()
+		}
+	}
+	s.natsSub = nil
+	for id, sub := range s.subs {
+		close(sub.ch)
+		delete(s.subs, id)
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+// Publish fills realm, epoch, sender, seq, signs and queues h+body on plain NATS.
+// Returns dropped=true when the link is down or the 64-message per-pane buffer is full (newest wins).
+func (s *Service) Publish(_ context.Context, targetNode string, h Header, body []byte) (bool, error) {
+	spec, ok := s.kinds.Lookup(h.Kind)
+	if !ok || !strings.HasPrefix(h.Kind, "live.") {
+		return false, errs.New(errs.EBadRequest, "live: unknown kind "+h.Kind)
+	}
+	want := map[string]string{fleet.OriginC: envelope.OriginCore, fleet.OriginX: envelope.OriginAux}[spec.Origin]
+	if h.Origin == "" {
+		h.Origin = want
+	} else if h.Origin != want {
+		return false, errs.New(errs.EForbidden, fmt.Sprintf("live: kind %s requires origin %s", h.Kind, want))
+	}
+	key, sender, err := s.signerFor(h.Origin, spec.Direction)
+	if err != nil {
+		return false, err
+	}
+	nodeID := targetNode
+	if spec.Direction == fleet.DirM2O && s.cfg.NodeID != "" {
+		nodeID = s.cfg.NodeID
+	}
+	subj, err := SubjectFor(h.Kind, nodeID, h.PaneID)
+	if err != nil {
+		return false, errs.New(errs.EBadRequest, err.Error())
+	}
+	b := s.getBus()
+	if b == nil || !b.Connected() {
+		return true, nil
+	}
+	msg, err := s.buildMsg(subj, h, body, key, sender)
+	if err != nil {
+		return false, err
+	}
+	paneKey := h.PaneID
+	if paneKey == "" {
+		paneKey = nodeID
+	}
+	return s.enqueue(paneKey, msg), nil
+}
+
+func (s *Service) signerFor(origin, direction string) (ed25519.PrivateKey, string, error) {
+	if origin == envelope.OriginCore || direction == fleet.DirO2M {
+		if len(s.cfg.RealmKey) != ed25519.PrivateKeySize {
+			return nil, "", errs.New(errs.EForbidden, "live: realm key required")
+		}
+		return s.cfg.RealmKey, realm.KeyFingerprint(s.cfg.RealmKey.Public().(ed25519.PublicKey)), nil
+	}
+	if len(s.cfg.NodeKey) == ed25519.PrivateKeySize && s.cfg.NodeID != "" && !strings.HasPrefix(s.cfg.NodeID, "realm:") {
+		return s.cfg.NodeKey, s.cfg.NodeID, nil
+	}
+	return nil, "", errs.New(errs.EUnavailable, "live: node signing key not configured")
+}
+
+func (s *Service) buildMsg(subj string, h Header, body []byte, key ed25519.PrivateKey, sender string) (*nats.Msg, error) {
+	if h.BodyType == "application/json" && len(body) > 0 {
+		canon, err := envelope.Canonical(body)
+		if err != nil {
+			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("live: invalid JSON body: %v", err))
+		}
+		body = canon
+	}
+	if len(body) > MaxBodyBytes {
+		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
+	}
+	h.V, h.Realm, h.Epoch, h.Sender = Version, s.cfg.Realm, s.cfg.Epoch(), sender
+	if h.TS == "" {
+		h.TS = s.cfg.Now().UTC().Format(time.RFC3339Nano)
+	}
+	h.BodyLen, h.BodySHA256 = len(body), BodySHA256(body)
+	s.mu.Lock()
+	k := seqKey{sender, h.PaneID, h.Kind}
+	if base := s.cfg.Now().UnixMicro(); base > s.seqFloor {
+		s.seqFloor = base
+	}
+	if _, ok := s.pubSeq[k]; !ok && len(s.pubSeq) >= s.maxPanes()*4 {
+		if s.maxPubSeq > s.seqFloor {
+			s.seqFloor = s.maxPubSeq
+		}
+		clear(s.pubSeq)
+	}
+	seq := max(s.pubSeq[k], s.seqFloor) + 1
+	s.pubSeq[k] = seq
+	if seq > s.maxPubSeq {
+		s.maxPubSeq = seq
+	}
+	h.Seq = seq
+	s.mu.Unlock()
+	liveB64, sigB64, err := Sign(h, key)
+	if err != nil {
+		return nil, errs.New(errs.EInternal, err.Error())
+	}
+	return &nats.Msg{Subject: subj, Header: nats.Header{HeaderLive: {liveB64}, HeaderSig: {sigB64}}, Data: body}, nil
+}
+
+func (s *Service) enqueue(paneKey string, msg *nats.Msg) bool {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return true
+	}
+	pq, ok := s.panes[paneKey]
+	if !ok {
+		if len(s.panes) >= s.maxPanes() {
+			s.mu.Unlock()
+			return true
+		}
+		pq = &paneQueue{wake: make(chan struct{}, 1)}
+		s.panes[paneKey] = pq
+		s.wg.Add(1)
+		go s.drainPane(paneKey, pq)
+	}
+	pq.mu.Lock()
+	dropped := len(pq.items) >= PaneBufferCap
+	if dropped {
+		pq.items = append(pq.items[1:], msg)
+	} else {
+		pq.items = append(pq.items, msg)
+	}
+	pq.mu.Unlock()
+	s.mu.Unlock()
+	select {
+	case pq.wake <- struct{}{}:
+	default:
+	}
+	return dropped
+}
+
+func (s *Service) drainPane(paneKey string, pq *paneQueue) {
+	defer s.wg.Done()
+	idle := s.cfg.PaneIdle
+	if idle <= 0 {
+		idle = DefaultPaneIdle
+	}
+	t := time.NewTimer(idle)
+	defer t.Stop()
+	for {
+		for {
+			pq.mu.Lock()
+			if len(pq.items) == 0 {
+				pq.items = nil
+				pq.mu.Unlock()
+				break
+			}
+			msg := pq.items[0]
+			pq.items[0] = nil
+			pq.items = pq.items[1:]
+			empty := len(pq.items) == 0
+			pq.mu.Unlock()
+			if b := s.getBus(); b != nil && b.Connected() {
+				_ = b.PublishMsg(msg)
+				if empty {
+					_ = b.FlushTimeout(2 * time.Second)
+				}
+			}
+		}
+		if !t.Stop() {
+			select {
+			case <-t.C:
+			default:
+			}
+		}
+		t.Reset(idle)
+		select {
+		case <-s.stop:
+			return
+		case <-pq.wake:
+		case <-t.C:
+			s.mu.Lock()
+			pq.mu.Lock()
+			if len(pq.items) == 0 {
+				if s.panes[paneKey] == pq {
+					delete(s.panes, paneKey)
+				}
+				pq.mu.Unlock()
+				s.mu.Unlock()
+				return
+			}
+			pq.mu.Unlock()
+			s.mu.Unlock()
+		}
+	}
+}
+
+func NormalizeKind(k string) string {
+	if strings.HasPrefix(k, "live.") {
+		return k
+	}
+	return "live." + k
+}
+
+var roleKinds = map[string][]string{
+	"minion":   {"live.watch", "live.lease", "live.input"},
+	"overlord": {"live.frame", "live.overlay", "live.withheld"},
+}
+
+// Subscribe returns a channel of verified live messages matching kinds (defaults to the role's kinds).
+func (s *Service) Subscribe(kinds []string) (<-chan Message, func(), error) {
+	allowed := roleKinds[s.cfg.Role]
+	if len(kinds) == 0 {
+		kinds = allowed
+	}
+	want := map[string]bool{}
+	for _, raw := range kinds {
+		k := NormalizeKind(raw)
+		if _, ok := s.kinds.Lookup(k); !ok || !strings.HasPrefix(k, "live.") || (len(allowed) > 0 && !slices.Contains(allowed, k)) {
+			return nil, nil, errs.New(errs.EBadRequest, "live: invalid subscribe kind "+raw)
+		}
+		want[k] = true
+	}
+	sub := &subscriber{kinds: want, ch: make(chan Message, 256)}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil, nil, errs.New(errs.EUnavailable, "live: service closed")
+	}
+	id := s.nextSub
+	s.nextSub++
+	s.subs[id] = sub
+	need := len(s.natsSub) == 0
+	s.mu.Unlock()
+	if need {
+		if b := s.getBus(); b != nil && b.Connected() {
+			if err := s.ensureNATS(b); err != nil {
+				s.unsub(id)
+				return nil, nil, err
+			}
+		}
+	}
+	return sub.ch, func() { s.unsub(id) }, nil
+}
+
+func (s *Service) unsub(id int) {
+	s.mu.Lock()
+	if sub, ok := s.subs[id]; ok {
+		delete(s.subs, id)
+		close(sub.ch)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) ensureNATS(b Bus) error {
+	subjects := []string{"trellis.v1.m.*.live.frame.*", "trellis.v1.m.*.live.overlay.*"}
+	if s.cfg.Role == "minion" {
+		subjects = nil
+		for _, k := range roleKinds["minion"] {
+			subj, err := s.kinds.SubjectFor(k, s.cfg.NodeID)
+			if err != nil {
+				return err
+			}
+			subjects = append(subjects, subj)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || len(s.natsSub) > 0 {
+		return nil
+	}
+	for _, subj := range subjects {
+		ns, err := b.Subscribe(subj, s.onNATSMsg)
+		if err != nil {
+			return err
+		}
+		if ns != nil {
+			s.natsSub = append(s.natsSub, ns)
+		}
+	}
+	return b.FlushTimeout(2 * time.Second)
+}
+
+func (s *Service) onNATSMsg(m *nats.Msg) {
+	expected := ""
+	if s.cfg.Role == "overlord" {
+		if rest, ok := strings.CutPrefix(m.Subject, "trellis.v1.m."); ok {
+			expected, _, _ = strings.Cut(rest, ".")
+		}
+	}
+	hdr, err := s.verifier.Verify(m.Header.Get(HeaderLive), m.Header.Get(HeaderSig), m.Data, expected)
+	if err != nil {
+		return
+	}
+	now := s.cfg.Now()
+	s.mu.Lock()
+	if m.Reply != "" && hdr.CorrID != nil && *hdr.CorrID != "" {
+		for id, p := range s.pending {
+			if now.After(p.expires) {
+				delete(s.pending, id)
+			}
+		}
+		s.pending[*hdr.CorrID] = pendingReply{replyTo: m.Reply, paneID: hdr.PaneID, expires: now.Add(30 * time.Second)}
+	}
+	msg := Message{Subject: m.Subject, From: hdr.Sender, Header: hdr, Body: append([]byte(nil), m.Data...)}
+	for _, sub := range s.subs {
+		if len(sub.kinds) == 0 || sub.kinds[hdr.Kind] {
+			select {
+			case sub.ch <- msg:
+			default:
+			}
+		}
+	}
+	s.mu.Unlock()
+}
+
+// Reply sends a signed live.lease reply for corrID to the requester's NATS reply inbox.
+func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error {
+	if corrID == "" {
+		return errs.New(errs.EBadRequest, "live.reply: corr_id is required")
+	}
+	s.mu.Lock()
+	p, ok := s.pending[corrID]
+	delete(s.pending, corrID)
+	s.mu.Unlock()
+	if !ok {
+		return errs.New(errs.ENotFound, "live.reply: unknown or expired corr_id")
+	}
+	if s.cfg.Now().After(p.expires) {
+		return errs.New(errs.EExpired, "live.reply: corr_id expired")
+	}
+	if len(s.cfg.NodeKey) != ed25519.PrivateKeySize || s.cfg.NodeID == "" || strings.HasPrefix(s.cfg.NodeID, "realm:") {
+		return errs.New(errs.EUnavailable, "live.reply: node key not configured")
+	}
+	b := s.getBus()
+	if b == nil || !b.Connected() {
+		return errs.New(errs.EUnavailable, "live.reply: link down")
+	}
+	msg, err := s.buildMsg(p.replyTo, Header{
+		Kind: "live.lease", Origin: envelope.OriginAux, PaneID: p.paneID, CorrID: &corrID, BodyType: "application/json",
+	}, payload, s.cfg.NodeKey, s.cfg.NodeID)
+	if err != nil {
+		return err
+	}
+	if err := b.PublishMsg(msg); err != nil {
+		return errs.New(errs.EUnavailable, err.Error())
+	}
+	return b.FlushTimeout(2 * time.Second)
+}
+
+// Request sends a realm-signed request (e.g. live.lease) to nodeID and waits up to timeout (default 5s).
+func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte, timeout time.Duration) (Message, error) {
+	spec, ok := s.kinds.Lookup(kind)
+	if !ok || spec.Direction != fleet.DirO2M {
+		return Message{}, errs.New(errs.EBadRequest, "live: invalid request kind "+kind)
+	}
+	if spec.Origin != fleet.OriginC {
+		return Message{}, errs.New(errs.EForbidden, "live: Request requires origin core kind")
+	}
+	key, sender, err := s.signerFor(envelope.OriginCore, fleet.DirO2M)
+	if err != nil {
+		return Message{}, err
+	}
+	var pane struct {
+		PaneID string `json:"pane_id"`
+	}
+	_ = json.Unmarshal(body, &pane)
+	subj, err := SubjectFor(kind, nodeID, pane.PaneID)
+	if err != nil {
+		return Message{}, errs.New(errs.EBadRequest, err.Error())
+	}
+	corrID := envelope.NewULID()
+	hdr := Header{Kind: kind, Origin: envelope.OriginCore, PaneID: pane.PaneID, CorrID: &corrID, BodyType: "application/json"}
+	if kind == "live.lease" {
+		ttl := int64(10)
+		hdr.TTLS = &ttl
+	}
+	msg, err := s.buildMsg(subj, hdr, body, key, sender)
+	if err != nil {
+		return Message{}, err
+	}
+	b := s.getBus()
+	if b == nil || !b.Connected() {
+		return Message{}, errs.New(errs.EUnavailable, "live: link down")
+	}
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	rep, err := b.RequestMsg(rctx, msg)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) {
+			return Message{}, errs.New(errs.ETimeout, "live: request timed out")
+		}
+		return Message{}, errs.New(errs.EUnavailable, err.Error())
+	}
+	repHdr, err := s.verifier.VerifyReply(rep.Header.Get(HeaderLive), rep.Header.Get(HeaderSig), rep.Data, nodeID)
+	if err != nil {
+		return Message{}, err
+	}
+	if repHdr.CorrID == nil || *repHdr.CorrID != corrID {
+		return Message{}, errs.New(errs.EBadSignature, "live: reply corr_id mismatch")
+	}
+	return Message{Subject: rep.Subject, From: repHdr.Sender, Header: repHdr, Body: rep.Data}, nil
+}
