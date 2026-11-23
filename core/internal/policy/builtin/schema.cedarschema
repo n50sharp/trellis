@@ -1,6 +1,7 @@
 // Trellis Harness Cedar Schema
 // Implements docs/spec/01-prd.md (E05, E10), docs/spec/03-architecture.md (ADR-003, 5.1 K4, 9.4, 14 spike N S5),
 // and docs/spec/05-design.md (2.2, 6.3). Join contract: specs/007-m2-join-and-trust design decision 2.
+// App control (app.act, net.request scheme tunnel): specs/008-app-control-slice O8d and spec decision 8.
 
 entity Agent = {
 	id: String
@@ -29,7 +30,11 @@ entity Resource = {
 	tag?: String,            // node.join: tailnet tag, e.g. "tag:trellis-pending"
 	invite?: String,         // node.join: valid|none|expired|used|unknown
 	duplicate_host?: String, // node.join: "true" when the WhoIs host matches an existing registry row
-	argv?: String            // exec.run: the command line, argv joined with single spaces
+	argv?: String,           // exec.run: the command line, argv joined with single spaces
+	scheme?: String,         // net.request: "tunnel" for a pane's CONNECT tunnel (no TLS interception)
+	class?: String,          // app.act: none|pay|delete|send|accept_terms|submit_unknown_form
+	origin?: String,         // app.act: the page origin, e.g. "https://shop.example"
+	kind?: String            // app.act: click|type|key|scroll|navigate|select|page_tool|wait|screenshot
 };
 
 type RequestContext = {
@@ -39,6 +44,13 @@ type RequestContext = {
 
 action "fs.read", "fs.write", "fs.delete", "exec.run", "net.request", "os.escalate", "secret.use", "secret.read" appliesTo {
 	principal: [Agent, Plugin, Human],
+	resource: [Resource],
+	context: RequestContext
+};
+
+// One pane action of an agent (spec 008): A10 asks only for the irreversible classes.
+action "app.act" appliesTo {
+	principal: [Agent],
 	resource: [Resource],
 	context: RequestContext
 };

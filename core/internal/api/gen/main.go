@@ -29,6 +29,7 @@ import (
 	"trellis.dev/core/internal/fleetobj"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
+	"trellis.dev/core/internal/proc"
 )
 
 type methodBinding struct {
@@ -73,6 +74,13 @@ var implementedMethods = map[string]methodBinding{
 	"fleet.send_object": {params: api.FleetSendObjectParams{}, result: fleetobj.Manifest{}},
 }
 
+// plannedMethods stay "implemented": false but fix their params and result types (spec 008 O8c).
+var plannedMethods = map[string]methodBinding{
+	"proc.launch":        {params: proc.LaunchParams{}, result: proc.LaunchResult{}},
+	"escalation.consume": {params: api.EscalationConsumeParams{}, result: api.EscalateResult{}},
+	"blob.put":           {params: api.BlobPutParams{}, result: api.BlobPutResult{}},
+}
+
 type coreAPISchema struct {
 	Schema        string                       `json:"$schema"`
 	ID            string                       `json:"$id"`
@@ -85,12 +93,13 @@ type coreAPISchema struct {
 }
 
 type methodSpec struct {
-	Implemented bool              `json:"implemented"`
-	Permissions []string          `json:"permissions"`
-	ParamsType  string            `json:"params_type"`
-	ResultType  string            `json:"result_type"`
-	Params      map[string]string `json:"params"`
-	Result      map[string]string `json:"result"`
+	Implemented bool                `json:"implemented"`
+	Permissions []string            `json:"permissions"`
+	ParamsType  string              `json:"params_type"`
+	ResultType  string              `json:"result_type"`
+	Params      map[string]string   `json:"params"`
+	Result      map[string]string   `json:"result"`
+	OpPerms     map[string][]string `json:"op_permissions,omitempty"` // api.OpPermissions
 }
 
 var canonicalPermOrder = []api.PrincipalType{
@@ -247,8 +256,12 @@ func generateCoreAPISchema(root string) ([]byte, error) {
 			Params:      map[string]string{},
 			Result:      map[string]string{},
 		}
-		if binding, ok := implementedMethods[method]; ok {
-			spec.Implemented = true
+		binding, ok := implementedMethods[method]
+		spec.Implemented = ok
+		if !ok {
+			binding, ok = plannedMethods[method]
+		}
+		if ok {
 			if binding.params != nil {
 				pt := reflect.TypeOf(binding.params)
 				spec.ParamsType = goTypeName(pt)
@@ -259,6 +272,9 @@ func generateCoreAPISchema(root string) ([]byte, error) {
 				spec.ResultType = goTypeName(rt)
 				spec.Result = extractStructFields(rt, typesMap)
 			}
+		}
+		for op, perms := range api.OpPermissions[method] {
+			spec.OpPerms = map[string][]string{op: canonicalPermissions(perms)} // one op per method today
 		}
 		methods[method] = spec
 	}

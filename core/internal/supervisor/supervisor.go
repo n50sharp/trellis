@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -86,17 +87,18 @@ type AppliedCaps struct {
 
 // Spec describes how to launch a supervised process.
 type Spec struct {
-	Principal string
-	Kind      string
-	OSUser    string
-	Password  string `json:"-"` // Windows logon password; never logged or stored in records/events.
-	Exe       string
-	Args      []string
-	Env       []string // Fixed environment; never inherited from parent.
-	Dir       string
-	Caps      Caps
-	Stdout    io.Writer
-	Stderr    io.Writer
+	Principal  string
+	Kind       string
+	OSUser     string
+	Password   string `json:"-"` // Windows logon password; never logged or stored in records/events.
+	Exe        string
+	Args       []string
+	Env        []string // Fixed environment; never inherited from parent.
+	Dir        string
+	Caps       Caps
+	Stdout     io.Writer
+	Stderr     io.Writer
+	ExtraFiles []*os.File `json:"-"` // fds 3+ like exec.Cmd.ExtraFiles: pane CDP pipes (spec 008 O8e, T086)
 }
 
 // Launch is the immutable/tracked launch record for a process.

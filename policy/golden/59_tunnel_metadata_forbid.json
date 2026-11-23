@@ -1,0 +1,24 @@
+{
+  "name": "tunnel_metadata_forbid",
+  "description": "A pane CONNECT tunnel to the cloud metadata endpoint is forbidden (spec 008 O8d).",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "169.254.169.254",
+      "attrs": {
+        "scheme": "tunnel"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "forbid-net-metadata-and-loopback"
+    ]
+  }
+}

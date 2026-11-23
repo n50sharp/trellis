@@ -33,6 +33,12 @@ type EscalationStatusParams struct {
 	WaitMS       int    `json:"wait_ms,omitempty"`
 }
 
+// EscalationConsumeParams: the approved escalation and the action digest it is bound to (spec 008 O8c).
+type EscalationConsumeParams struct {
+	EscalationID string `json:"escalation_id"`
+	Digest       string `json:"digest"`
+}
+
 // ApprovalsListParams filter approvals.list by state (pending, approved, denied, expired, done, failed,
 // refused); empty lists all.
 type ApprovalsListParams struct {

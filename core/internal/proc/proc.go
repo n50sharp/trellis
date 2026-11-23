@@ -160,14 +160,18 @@ type LaunchParams struct {
 	Argv        []string          `json:"argv"`
 	Env         map[string]string `json:"env,omitempty"`
 	Caps        supervisor.Caps   `json:"caps,omitempty"`
+	AppOrigin   string            `json:"app_origin,omitempty"` // kind pane (spec 008 O8c)
+	Viewport    *Viewport         `json:"viewport,omitempty"`   // kind pane
+	ProxyPort   int               `json:"proxy_port,omitempty"` // kind pane: the pane's CONNECT tunnel port
 }
 
 // LaunchResult is the proc.launch result.
 type LaunchResult struct {
-	LaunchID string `json:"launch_id"`
-	Endpoint string `json:"endpoint"`
-	PID      int    `json:"pid"`
-	OSUser   string `json:"os_user"`
+	LaunchID   string `json:"launch_id"`
+	Endpoint   string `json:"endpoint"`
+	PID        int    `json:"pid"`
+	OSUser     string `json:"os_user"`
+	ProxyToken string `json:"proxy_token,omitempty"` // kind pane: authenticates its CONNECT tunnel
 }
 
 // SignalParams are the proc.signal params.
@@ -287,6 +291,9 @@ type launchPlan struct {
 
 // validate applies every proc.launch rule that does not need the OS.
 func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *errs.Error) {
+	if p.Kind == KindPane {
+		return s.validatePane(p) // pane.go (spec 008 O8e)
+	}
 	if p.Kind != KindAgent {
 		return nil, badRequest("kind %q is not in M1 (only %q)", p.Kind, KindAgent)
 	}
@@ -451,6 +458,9 @@ func (s *Service) Launch(ctx context.Context, p LaunchParams) (*LaunchResult, *e
 		if err := s.Gate(); err != nil {
 			return nil, asErr(err)
 		}
+	}
+	if p.Kind == KindPane {
+		return s.launchPane(plan)
 	}
 
 	ep, err := s.acquire(plan.agent, plan.endpoint)

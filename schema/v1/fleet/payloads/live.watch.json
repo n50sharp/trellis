@@ -1,0 +1,52 @@
+{
+  "title": "live.watch",
+  "description": "Viewer demand (design 10.4), sent every 5 s while a canvas or board is visible; until at most 15 s ahead. pane_id \"*\" with thumb asks for tiles of every pane on the node.",
+  "type": "object",
+  "required": [
+    "viewer_id",
+    "pane_id",
+    "profile",
+    "until"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "viewer_id": {
+      "type": "string",
+      "description": "ULID per open canvas."
+    },
+    "pane_id": {
+      "type": "string",
+      "description": "p-<ulid> or *"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "full",
+        "phone",
+        "thumb"
+      ]
+    },
+    "until": {
+      "type": "string",
+      "description": "RFC 3339 time."
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "last_seq": {
+          "type": "integer"
+        },
+        "behind": {
+          "type": "integer"
+        },
+        "decode_ms": {
+          "type": "number"
+        },
+        "rtt_ms": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

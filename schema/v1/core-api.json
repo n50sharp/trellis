@@ -133,10 +133,17 @@
         "G",
         "P"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "BlobPutParams",
+      "result_type": "BlobPutResult",
+      "params": {
+        "content_type": "string",
+        "data": "string",
+        "encoding": "string"
+      },
+      "result": {
+        "sha256": "string",
+        "size": "int64"
+      }
     },
     "budget.set": {
       "implemented": true,
@@ -231,6 +238,34 @@
         "session_id": "string",
         "ttl_s": "int",
         "wait_ms": "*int"
+      },
+      "result": {
+        "digest": "string",
+        "escalation_id": "string",
+        "expires_at": "string",
+        "grant_id": "string",
+        "op": "broker.Op",
+        "reason": "string",
+        "request_id": "string",
+        "result": "*broker.Result",
+        "state": "string"
+      },
+      "op_permissions": {
+        "app.act": [
+          "X"
+        ]
+      }
+    },
+    "escalation.consume": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "EscalationConsumeParams",
+      "result_type": "broker.Ticket",
+      "params": {
+        "digest": "string",
+        "escalation_id": "string"
       },
       "result": {
         "digest": "string",
@@ -637,6 +672,16 @@
         "ok": "bool"
       }
     },
+    "pane.cdp": {
+      "implemented": false,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
     "policy.decide": {
       "implemented": true,
       "permissions": [
@@ -681,10 +726,26 @@
       "permissions": [
         "X"
       ],
-      "params_type": "",
-      "result_type": "",
-      "params": {},
-      "result": {}
+      "params_type": "proc.LaunchParams",
+      "result_type": "proc.LaunchResult",
+      "params": {
+        "app_origin": "string",
+        "argv": "[]string",
+        "caps": "supervisor.Caps",
+        "env": "map[string]string",
+        "kind": "string",
+        "manifest_ref": "string",
+        "owner_agent": "string",
+        "proxy_port": "int",
+        "viewport": "*proc.Viewport"
+      },
+      "result": {
+        "endpoint": "string",
+        "launch_id": "string",
+        "os_user": "string",
+        "pid": "int",
+        "proxy_token": "string"
+      }
     },
     "proc.list": {
       "implemented": false,
@@ -970,8 +1031,21 @@
       "encoding": "string",
       "size": "int"
     },
+    "BlobPutParams": {
+      "content_type": "string",
+      "data": "string",
+      "encoding": "string"
+    },
+    "BlobPutResult": {
+      "sha256": "string",
+      "size": "int64"
+    },
     "BudgetStatusParams": {
       "agent_id": "string"
+    },
+    "EscalationConsumeParams": {
+      "digest": "string",
+      "escalation_id": "string"
     },
     "EscalationStatusParams": {
       "escalation_id": "string",
@@ -1302,6 +1376,28 @@
       "path": "string",
       "type": "string"
     },
+    "proc.LaunchParams": {
+      "app_origin": "string",
+      "argv": "[]string",
+      "caps": "supervisor.Caps",
+      "env": "map[string]string",
+      "kind": "string",
+      "manifest_ref": "string",
+      "owner_agent": "string",
+      "proxy_port": "int",
+      "viewport": "*proc.Viewport"
+    },
+    "proc.LaunchResult": {
+      "endpoint": "string",
+      "launch_id": "string",
+      "os_user": "string",
+      "pid": "int",
+      "proxy_token": "string"
+    },
+    "proc.Viewport": {
+      "h": "int",
+      "w": "int"
+    },
     "registry.Node": {
       "added_at": "time.Time",
       "duplicate_of": "string",
@@ -1314,6 +1410,11 @@
       "state": "string",
       "state_reason": "string",
       "tailnet_node_key": "string"
+    },
+    "supervisor.Caps": {
+      "cpu_pct": "int",
+      "mem_bytes": "int64",
+      "procs": "int64"
     }
   }
 }

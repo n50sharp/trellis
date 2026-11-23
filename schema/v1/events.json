@@ -1628,8 +1628,38 @@
           "items": {
             "type": "string"
           }
+        },
+        "scroll": {
+          "type": "object",
+          "required": [
+            "dx",
+            "dy"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "dx": {
+              "type": "number"
+            },
+            "dy": {
+              "type": "number"
+            }
+          }
+        },
+        "approval_state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "expired"
+          ]
+        },
+        "update_of": {
+          "type": "string",
+          "description": "event_id of the pane_action this record updates (design 10.3 action_update)."
         }
-      }
+      },
+      "description": "One pane step (design 3 plus 10.3). A follow-up record for an overlay action_update sets update_of to the original event_id and repeats the original's fields with the new result, approval_state and after_hash."
     },
     "pane_opened": {
       "schema_version": 1,
@@ -1814,6 +1844,15 @@
         },
         "by": {
           "type": "string"
+        },
+        "lease_id": {
+          "type": "string",
+          "description": "Pane lease (design 10.5); absent for sessions."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Hand-back note (design 10.5)."
         }
       }
     },

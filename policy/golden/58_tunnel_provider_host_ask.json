@@ -1,0 +1,22 @@
+{
+  "name": "tunnel_provider_host_ask",
+  "description": "A pane CONNECT tunnel is not core-mediated, so even an approved provider host asks (spec 008 O8d).",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "api.openai.com",
+      "attrs": {
+        "scheme": "tunnel"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

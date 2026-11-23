@@ -1,0 +1,25 @@
+{
+  "name": "app_act_safe_permit",
+  "description": "An agent's pane click of class none on the app origin is permitted (spec 008 O8d).",
+  "request": {
+    "principal": "agent:coder",
+    "action": "app.act",
+    "resource": {
+      "attrs": {
+        "class": "none",
+        "origin": "https://shop.example",
+        "kind": "click"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-app-act-safe"
+    ]
+  }
+}

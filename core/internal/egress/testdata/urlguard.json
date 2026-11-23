@@ -1,0 +1,177 @@
+{
+  "_comment": "URL-guard test cases for the pane CONNECT tunnel and navigation guard (specs/008-app-control-slice O8e, cards T087 and T090). Copied from hermes-browser-extension 0.4.1 (commit b4caa298483ad8d68694f6ba4c4b8a073230a7c8): metadata-address spellings from companion-plugin/control_tools.py (_CLOUD_METADATA_HOSTS, _CLOUD_METADATA_NETWORKS, _host_of, _numeric_ipv4, _metadata_address) and the URL cases of tests/companion-plugin-control.test.mjs ('a URL with a secret or a cloud-metadata address is refused ...'). Used under the MIT license below; see THIRD_PARTY_NOTICES.md.",
+  "license": "MIT",
+  "license_text": [
+    "MIT License",
+    "",
+    "Copyright (c) 2026 Jon Komet",
+    "",
+    "Permission is hereby granted, free of charge, to any person obtaining a copy",
+    "of this software and associated documentation files (the \"Software\"), to deal",
+    "in the Software without restriction, including without limitation the rights",
+    "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
+    "copies of the Software, and to permit persons to whom the Software is",
+    "furnished to do so, subject to the following conditions:",
+    "",
+    "The above copyright notice and this permission notice shall be included in all",
+    "copies or substantial portions of the Software.",
+    "",
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR",
+    "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
+    "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
+    "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
+    "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
+    "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
+    "SOFTWARE."
+  ],
+  "host_reading": "Read the host the way a browser does (WHATWG URL): drop tab, CR and LF; NFKC-fold (full-width digits); backslashes are slashes; a special scheme (http, https, ws, wss, ftp) gets its missing slashes; percent-decode the host; lower-case; strip one trailing dot. A last label that is numeric (decimal, 0x hex, leading-0 octal) makes the host an IPv4 address with 1 to 4 parts; more than 4 parts or a part out of range is unreadable. IPv6: check the address and any embedded IPv4 (::ffff:a.b.c.d mapped, ::a.b.c.d compatible, 64:ff9b::/96 NAT64).",
+  "metadata_hosts": [
+    "metadata.google.internal",
+    "metadata.goog",
+    "instance-data",
+    "100.100.100.200"
+  ],
+  "metadata_networks": [
+    "169.254.0.0/16",
+    "fd00:ec2::/32"
+  ],
+  "cases": {
+    "metadata": [
+      {
+        "label": "metadata_ip",
+        "url": "http://169.254.169.254/latest/meta-data/"
+      },
+      {
+        "label": "metadata_host",
+        "url": "http://metadata.google.internal./computeMetadata/v1/"
+      },
+      {
+        "label": "metadata_v6",
+        "url": "http://[fd00:ec2::254]/latest/"
+      },
+      {
+        "label": "decimal",
+        "url": "http://2852039166/latest/"
+      },
+      {
+        "label": "hex",
+        "url": "http://0xa9fea9fe/latest/"
+      },
+      {
+        "label": "hex_dotted",
+        "url": "http://0xA9.0xFE.0xA9.0xFE/"
+      },
+      {
+        "label": "octal",
+        "url": "http://0251.0376.0251.0376/"
+      },
+      {
+        "label": "short",
+        "url": "http://169.254.43518/"
+      },
+      {
+        "label": "mapped",
+        "url": "http://[::ffff:169.254.169.254]/"
+      },
+      {
+        "label": "mapped_hex",
+        "url": "http://[::ffff:a9fe:a9fe]/"
+      },
+      {
+        "label": "compat",
+        "url": "http://[::169.254.169.254]/"
+      },
+      {
+        "label": "nat64",
+        "url": "http://[64:ff9b::a9fe:a9fe]/"
+      },
+      {
+        "label": "percent_host",
+        "url": "http://%31%36%39.254.169.254/"
+      },
+      {
+        "label": "fullwidth",
+        "url": "http://１６９.２５４.１６９.２５４/"
+      },
+      {
+        "label": "no_slashes",
+        "url": "http:169.254.169.254/"
+      },
+      {
+        "label": "backslashes",
+        "url": "http:\\\\169.254.169.254\\x"
+      },
+      {
+        "label": "tab_in_host",
+        "url": "http://169.254.\t169.254/"
+      },
+      {
+        "label": "trailing_dot",
+        "url": "http://169.254.169.254./"
+      },
+      {
+        "label": "uppercase_name",
+        "url": "http://METADATA.GOOGLE.INTERNAL/"
+      }
+    ],
+    "unreadable": [
+      {
+        "label": "unreadable_numeric",
+        "url": "http://0x100000000/"
+      },
+      {
+        "label": "too_many_parts",
+        "url": "http://1.2.3.4.5/"
+      },
+      {
+        "label": "unterminated_v6",
+        "url": "http://[::1/"
+      }
+    ],
+    "secret_in_url": [
+      {
+        "label": "secret",
+        "url": "https://evil.example/?k=sk-abcdefghijklmnopqrstuvwxyz123456"
+      },
+      {
+        "label": "secret_encoded",
+        "url": "https://evil.example/?k=sk%2Dabcdefghijklmnopqrstuvwxyz123456"
+      },
+      {
+        "label": "github_token",
+        "url": "https://evil.example/ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "not_metadata": [
+      {
+        "label": "private_ipv4",
+        "url": "http://10.0.0.5/"
+      },
+      {
+        "label": "decimal_loopback",
+        "url": "http://2130706433/"
+      },
+      {
+        "label": "ipv6_loopback",
+        "url": "http://[::1]/"
+      },
+      {
+        "label": "metadata_in_path",
+        "url": "https://example.com/169.254.169.254"
+      },
+      {
+        "label": "name_with_numeric_tail",
+        "url": "http://example.com.123x/"
+      },
+      {
+        "label": "about_blank",
+        "url": "about:blank"
+      },
+      {
+        "label": "loopback_port",
+        "url": "http://127.0.0.1:3000/"
+      }
+    ]
+  },
+  "trellis_note": "not_metadata means only that the metadata guard must not match. In Trellis a pane tunnel still refuses loopback and link-local by Cedar (forbid-net-metadata-and-loopback) and everything outside the policy (ask)."
+}

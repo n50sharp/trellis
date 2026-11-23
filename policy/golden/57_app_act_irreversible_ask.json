@@ -1,0 +1,23 @@
+{
+  "name": "app_act_irreversible_ask",
+  "description": "An agent's pane click of class delete has no permit, so it asks for a human approval (spec 008 O8d).",
+  "request": {
+    "principal": "agent:coder",
+    "action": "app.act",
+    "resource": {
+      "attrs": {
+        "class": "delete",
+        "origin": "https://shop.example",
+        "kind": "click"
+      }
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "ask",
+    "reasons": []
+  }
+}

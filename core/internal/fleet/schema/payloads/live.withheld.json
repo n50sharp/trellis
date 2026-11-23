@@ -1,0 +1,31 @@
+{
+  "title": "live.withheld",
+  "description": "Replaces a frame when masking could not be done (design 10.2); no image body.",
+  "type": "object",
+  "required": [
+    "pane_id",
+    "seq",
+    "t_ms",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pane_id": {
+      "type": "string"
+    },
+    "seq": {
+      "type": "integer"
+    },
+    "t_ms": {
+      "type": "integer"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "mask_unknown",
+        "mask_scroll_race",
+        "secret_desktop"
+      ]
+    }
+  }
+}

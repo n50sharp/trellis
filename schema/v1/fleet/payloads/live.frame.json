@@ -1,0 +1,113 @@
+{
+  "title": "live.frame",
+  "description": "Frame fields of design 10.2; they ride in the signed live header (design 10.1) next to the common fields, the body is the masked JPEG. Coordinates are viewport CSS pixels; t_ms is the pane clock.",
+  "type": "object",
+  "required": [
+    "pane_id",
+    "seq",
+    "t_ms",
+    "profile",
+    "source",
+    "w",
+    "h",
+    "css_w",
+    "css_h",
+    "scale",
+    "scroll_x",
+    "scroll_y",
+    "quality",
+    "step",
+    "masked",
+    "lease"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pane_id": {
+      "type": "string",
+      "description": "p-<ulid>"
+    },
+    "seq": {
+      "type": "integer",
+      "description": "Monotonic per pane."
+    },
+    "t_ms": {
+      "type": "integer",
+      "description": "Pane clock at capture."
+    },
+    "cdp_ts": {
+      "type": "number",
+      "description": "Chromium ScreencastFrameMetadata.timestamp; absent for desktop and thumbs."
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "full",
+        "phone",
+        "thumb"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "cdp",
+        "desktop"
+      ]
+    },
+    "w": {
+      "type": "integer",
+      "description": "JPEG pixel width."
+    },
+    "h": {
+      "type": "integer",
+      "description": "JPEG pixel height."
+    },
+    "css_w": {
+      "type": "number"
+    },
+    "css_h": {
+      "type": "number"
+    },
+    "scale": {
+      "type": "number",
+      "description": "Frame px per CSS px."
+    },
+    "scroll_x": {
+      "type": "number"
+    },
+    "scroll_y": {
+      "type": "number"
+    },
+    "quality": {
+      "type": "integer"
+    },
+    "step": {
+      "type": "integer",
+      "description": "Last pane_action.step applied before capture (0 if none)."
+    },
+    "masked": {
+      "type": "integer",
+      "description": "Mask regions painted."
+    },
+    "lease": {
+      "type": "object",
+      "required": [
+        "state",
+        "holder"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "human",
+            "paused"
+          ]
+        },
+        "holder": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

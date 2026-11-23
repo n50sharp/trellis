@@ -1,0 +1,95 @@
+{
+  "title": "live.input",
+  "description": "Human input batch (design 10.6), realm-signed, at most 64 events and 8 KB; A10 drops the batch unless lease_id is the current human lease, seq is higher than the last and sent_at is at most 2 s old.",
+  "type": "object",
+  "required": [
+    "pane_id",
+    "lease_id",
+    "login",
+    "seq",
+    "sent_at",
+    "events"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pane_id": {
+      "type": "string"
+    },
+    "lease_id": {
+      "type": "string"
+    },
+    "login": {
+      "type": "string"
+    },
+    "seq": {
+      "type": "integer"
+    },
+    "sent_at": {
+      "type": "string",
+      "description": "RFC 3339 time."
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "move",
+              "down",
+              "up",
+              "wheel",
+              "key_down",
+              "key_up",
+              "text",
+              "tap"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "mods": {
+            "type": "integer",
+            "description": "CDP bitmask: Alt 1, Ctrl 2, Meta 4, Shift 8."
+          },
+          "button": {
+            "type": "string",
+            "enum": [
+              "left",
+              "middle",
+              "right"
+            ]
+          },
+          "clicks": {
+            "type": "integer"
+          },
+          "dx": {
+            "type": "number"
+          },
+          "dy": {
+            "type": "number"
+          },
+          "key": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "At most 4 KB."
+          }
+        }
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@ when {
 };
 
 // Agents may make core-mediated network requests to approved provider and fleet hosts at routine risk (1-3).
+// A pane's CONNECT tunnel (scheme "tunnel", spec 008) is not core-mediated TLS, so it never matches: it asks.
 @id("permit-agent-core-net")
 permit (
 	principal is Agent,
@@ -24,6 +25,7 @@ permit (
 	resource is Resource
 )
 when {
+	!(resource has scheme && resource.scheme == "tunnel") &&
 	resource.host_class != "invalid" &&
 	(resource.host == "api.anthropic.com" ||
 	 resource.host == "api.openai.com" ||
@@ -46,6 +48,22 @@ when {
 	 resource.host like "*.trellis.internal") &&
 	context.risk >= 1 &&
 	context.risk <= 2
+};
+
+// App control (spec 008 O8d): an agent's pane action of class "none" (not irreversible) is permitted at
+// routine risk. There is deliberately no permit for pay, delete, send, accept_terms or submit_unknown_form,
+// so those ask and need a human approval bound to the action digest.
+@id("permit-agent-app-act-safe")
+permit (
+	principal is Agent,
+	action == Action::"app.act",
+	resource is Resource
+)
+when {
+	resource has class &&
+	resource.class == "none" &&
+	context.risk >= 1 &&
+	context.risk <= 3
 };
 
 // Plugins may read files inside the workspace at low risk (1-2).

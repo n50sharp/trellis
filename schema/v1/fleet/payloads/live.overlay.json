@@ -1,0 +1,201 @@
+{
+  "title": "live.overlay",
+  "description": "One overlay item per message (design 10.3); item selects the shape: action (event_id, step, t_ms, actor, kind, tier, summary, secret, irreversible, result required), action_update (event_id, step, t_ms, result), nav (t_ms, origin, path, title), dialog (t_ms, type, message), lease (t_ms, state, holder, event_id). Labels, titles and messages are untrusted page text, drawn as text only.",
+  "type": "object",
+  "required": [
+    "item",
+    "t_ms"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "item": {
+      "type": "string",
+      "enum": [
+        "action",
+        "action_update",
+        "nav",
+        "dialog",
+        "lease"
+      ]
+    },
+    "t_ms": {
+      "type": "integer"
+    },
+    "event_id": {
+      "type": "string"
+    },
+    "step": {
+      "type": "integer"
+    },
+    "actor": {
+      "type": "string",
+      "description": "agent or human:<login>"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "click",
+        "type",
+        "key",
+        "scroll",
+        "navigate",
+        "select",
+        "page_tool",
+        "wait",
+        "screenshot"
+      ]
+    },
+    "tier": {
+      "type": "string",
+      "enum": [
+        "page_tool",
+        "ax",
+        "raw",
+        "vision"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    },
+    "box": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      }
+    },
+    "label": {
+      "type": "string",
+      "description": "Accessible role and name, at most 120 chars, untrusted.",
+      "maxLength": 120
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "text_preview": {
+      "type": "string",
+      "description": "At most 80 chars; •••• when secret.",
+      "maxLength": 80
+    },
+    "chars": {
+      "type": "integer",
+      "description": "Human typing: count only."
+    },
+    "secret": {
+      "type": "boolean"
+    },
+    "irreversible": {
+      "type": "boolean"
+    },
+    "approval_request_id": {
+      "type": "string"
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "failed",
+        "waiting",
+        "denied"
+      ]
+    },
+    "scroll": {
+      "type": "object",
+      "required": [
+        "dx",
+        "dy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dx": {
+          "type": "number"
+        },
+        "dy": {
+          "type": "number"
+        }
+      }
+    },
+    "approval_state": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "approved",
+        "denied",
+        "expired"
+      ]
+    },
+    "after_hash": {
+      "type": "string"
+    },
+    "origin": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string",
+      "description": "At most 200 chars; query and fragment dropped.",
+      "maxLength": 200
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "alert",
+        "confirm",
+        "prompt",
+        "beforeunload"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "human",
+        "paused"
+      ]
+    },
+    "holder": {
+      "type": "string"
+    },
+    "lease_id": {
+      "type": "string"
+    }
+  }
+}

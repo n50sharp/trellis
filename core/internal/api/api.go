@@ -127,6 +127,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"policy.status":             {PermAux, PermAgent, PermAdmin},
 	"escalate":                  {PermAgent},
 	"escalation.status":         {PermAgent, PermAux, PermAdmin},
+	"escalation.consume":        {PermAux}, // spec 008 O8c: single use, bound to the action digest (T089)
 	"approvals.list":            {PermAdmin},
 	"approvals.show":            {PermAdmin},
 	"approvals.decide":          {PermAdmin},
@@ -136,6 +137,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"secret.rotate":             {PermAdmin},
 	"secret.revoke":             {PermAdmin},
 	"proc.launch":               {PermAux},
+	"pane.cdp":                  {PermAux}, // spec 008 O8c: HTTP upgrade, CDP relay of one pane (T086)
 	"proc.signal":               {PermAux, PermAdmin},
 	"proc.list":                 {PermAux, PermAdmin},
 	"bus.attach":                {PermAux},
@@ -172,6 +174,11 @@ var MethodPermissions = map[string][]PrincipalType{
 	"live.reply":                {PermAux},
 	"budget.status":             {PermAgent, PermAdmin},
 	"budget.set":                {PermAdmin},
+}
+
+// OpPermissions allow one op of a method beyond its row (spec 008 O8c; enforced by broker card T089).
+var OpPermissions = map[string]map[string][]PrincipalType{
+	"escalate": {"app.act": {PermAux}},
 }
 
 // ClassifyPrincipal maps a resolved principal identifier (e.g. "aux", "agent:coder",

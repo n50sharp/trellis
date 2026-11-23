@@ -74,6 +74,13 @@ func TestKindTable(t *testing.T) {
 		"obj.up.chunk": {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.chunk", "work", "payloads/obj.chunk.json"},
 		"obj.up.done":  {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.done", "work", "payloads/obj.done.json"},
 		"obj.ready":    {DirLocal, OriginC, "local.obj.ready", "none", "payloads/obj.ready.json"},
+		// sprint 8 live kinds (design 4 and 10; spec 008 O8b): plain NATS, signed live header
+		"live.frame":    {DirM2O, OriginX, "trellis.v1.m.<id>.live.frame.<pane>", "view", "payloads/live.frame.json"},
+		"live.overlay":  {DirM2O, OriginX, "trellis.v1.m.<id>.live.overlay.<pane>", "view", "payloads/live.overlay.json"},
+		"live.withheld": {DirM2O, OriginX, "trellis.v1.m.<id>.live.overlay.<pane>", "view", "payloads/live.withheld.json"},
+		"live.watch":    {DirO2M, OriginX, "trellis.v1.m.<id>.live.watch", "view", "payloads/live.watch.json"},
+		"live.lease":    {DirO2M, OriginC, "trellis.v1.m.<id>.live.lease", "work", "payloads/live.lease.json"},
+		"live.input":    {DirO2M, OriginC, "trellis.v1.m.<id>.live.input", "work", "payloads/live.input.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))
@@ -109,6 +116,36 @@ func TestKindTable(t *testing.T) {
 	}
 	if _, err := k.SubjectFor("nope", "m1"); err == nil {
 		t.Error("SubjectFor unknown kind must fail")
+	}
+}
+
+func TestLivePayloadSchemas(t *testing.T) {
+	k := DefaultKinds()
+	good := map[string]string{
+		"live.frame": `{"pane_id":"p-1","seq":1,"t_ms":5,"profile":"full","source":"cdp","w":1280,"h":800,"css_w":1280,` +
+			`"css_h":800,"scale":1,"scroll_x":0,"scroll_y":0,"quality":70,"step":0,"masked":0,"lease":{"state":"agent","holder":"agent"}}`,
+		"live.withheld": `{"pane_id":"p-1","seq":2,"t_ms":9,"reason":"mask_unknown"}`,
+		"live.overlay":  `{"item":"action","t_ms":9,"event_id":"e1","step":1,"actor":"agent","kind":"click","tier":"ax","point":{"x":1,"y":2},"summary":"Click Buy","secret":false,"irreversible":false,"result":"ok"}`,
+		"live.watch":    `{"viewer_id":"v1","pane_id":"*","profile":"thumb","until":"2026-11-23T10:00:15Z"}`,
+		"live.lease":    `{"pane_id":"p-1","op":"take_over","login":"owner@example","role":"owner"}`,
+		"live.input":    `{"pane_id":"p-1","lease_id":"l1","login":"owner@example","seq":3,"sent_at":"2026-11-23T10:00:00Z","events":[{"type":"tap","x":3,"y":4}]}`,
+	}
+	for kind, body := range good {
+		if err := k.ValidatePayload(kind, []byte(body)); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	bad := map[string]string{
+		"live.frame":    `{"pane_id":"p-1"}`,
+		"live.withheld": `{"pane_id":"p-1","seq":2,"t_ms":9,"reason":"other"}`,
+		"live.overlay":  `{"item":"popup","t_ms":1}`,
+		"live.lease":    `{"pane_id":"p-1","op":"steal","login":"x","role":"owner"}`,
+		"live.input":    `{"pane_id":"p-1","lease_id":"l1","login":"x","seq":3,"sent_at":"t","events":[{"type":"move","evil":1}]}`,
+	}
+	for kind, body := range bad {
+		if err := k.ValidatePayload(kind, []byte(body)); err == nil {
+			t.Errorf("%s: accepted %s", kind, body)
+		}
 	}
 }
 

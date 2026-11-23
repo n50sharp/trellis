@@ -1,0 +1,42 @@
+{
+  "title": "live.lease",
+  "description": "Lease request (design 10.5), request-reply, realm-signed, ttl_s 10 in the header. Reply body (via live.reply): {ok: true, state, holder, lease_id, since, event_id} or {ok: false, error: E_CONFLICT|E_EXPIRED|E_FORBIDDEN|E_NOT_FOUND}.",
+  "type": "object",
+  "required": [
+    "pane_id",
+    "op",
+    "login",
+    "role"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pane_id": {
+      "type": "string"
+    },
+    "op": {
+      "type": "string",
+      "enum": [
+        "take_over",
+        "hand_back",
+        "pause",
+        "resume_agent",
+        "resume_human"
+      ]
+    },
+    "login": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string"
+    },
+    "note": {
+      "type": "string",
+      "description": "At most 2000 chars, hand_back only.",
+      "maxLength": 2000
+    },
+    "lease_id": {
+      "type": "string",
+      "description": "Current lease, for hand_back and pause."
+    }
+  }
+}

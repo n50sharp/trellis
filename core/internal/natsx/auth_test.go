@@ -167,3 +167,55 @@ func TestShutdownClosesListener(t *testing.T) {
 		t.Fatal("listener still open after Shutdown")
 	}
 }
+
+// Sprint 8 live subjects (spec 008 O8b): a minion publishes its own frame and overlay subjects and
+// subscribes its own watch, lease and input; nothing of another node, and never publishes input.
+func TestLiveSubjectPermissions(t *testing.T) {
+	f := newFakeNet()
+	s := startServer(t, t.TempDir(), f)
+	f.register("nodekey:a", "nodeA", true)
+	a, aerrs, err := connectNode(t, s, f, "nodekey:a", "nodeA", TagMinion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov, err := s.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ov.Close()
+	live, err := ov.SubscribeSync("trellis.v1.m.*.live.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := a.SubscribeSync("trellis.v1.m.nodeA.live.input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ov.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for _, subj := range []string{"trellis.v1.m.nodeA.live.frame.p-1", "trellis.v1.m.nodeA.live.overlay.p-1"} {
+		if err := a.Publish(subj, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		m, err := live.NextMsg(2 * time.Second)
+		if err != nil || m.Subject != subj {
+			t.Fatalf("%s: got %v, %v", subj, m, err)
+		}
+	}
+	if err := ov.Publish("trellis.v1.m.nodeA.live.input", []byte("batch")); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := in.NextMsg(2 * time.Second); err != nil || string(m.Data) != "batch" {
+		t.Fatalf("own live.input: %v, %v", m, err)
+	}
+	_ = a.Publish("trellis.v1.m.nodeA.live.input", []byte("forged"))
+	wantViolation(t, aerrs, "publish own live.input")
+	_ = a.Publish("trellis.v1.m.nodeB.live.frame.p-1", []byte("forged"))
+	wantViolation(t, aerrs, "publish B live.frame")
+	_, _ = a.SubscribeSync("trellis.v1.m.nodeB.live.watch")
+	wantViolation(t, aerrs, "subscribe B live.watch")
+}

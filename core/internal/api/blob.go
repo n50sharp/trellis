@@ -27,6 +27,17 @@ type BlobGetParams struct {
 	Length int64  `json:"length,omitempty"`
 }
 
+// BlobPutParams and BlobPutResult: blob.put over JSON-RPC, base64 like blob.get (spec 008 O8c, design 2.2).
+type BlobPutParams struct {
+	Data        string `json:"data"`
+	ContentType string `json:"content_type"`
+	Encoding    string `json:"encoding,omitempty"` // "base64" (the only one)
+}
+type BlobPutResult struct {
+	SHA256 string `json:"sha256"` // sha256:<hex>
+	Size   int64  `json:"size"`
+}
+
 // BlobGetResult is the result of blob.get (docs/spec/05-design.md section 2.2).
 type BlobGetResult struct {
 	Size     int    `json:"size"`
