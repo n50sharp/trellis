@@ -1,0 +1,195 @@
+// T104 tests: plan from a fake agent reply, repair then blocked, cap hit -> blocked, edit then start creates
+// tasks once (twice = same ids), foreign app_origin refused. Fake mission store, fake E31 queue, fake agent.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  missionPlan,
+  missionStart,
+  planEdit,
+  planMission,
+  type MissionRecord,
+  type MissionStepRow,
+  type MissionsPort,
+  type TasksPort,
+  type TurnReply,
+} from "./index.ts";
+
+const APP = "https://app.example.test";
+
+function fakeMissions(): MissionsPort & { m: MissionRecord; rows: MissionStepRow[]; kinds: string[] } {
+  const m: MissionRecord = {
+    mission_id: "m-1",
+    text: "watch the area",
+    objective: "Watch the harbour for new ships",
+    success_criteria: ["report each new ship", "no false alarms"],
+    scope: "harbour only",
+    apps: [APP, { app_id: "notes", source: "desktop", command: "notes-app" }],
+    time_window: null,
+    constraints: ["read only"],
+    interests: [],
+    state: "draft",
+    plan_revision: 0,
+  };
+  const self = {
+    m,
+    rows: [] as MissionStepRow[],
+    kinds: [] as string[],
+    get: () => ({ mission: { ...m }, tasks: self.rows.map((r) => ({ ...r })) }),
+    async transition(p: { to: string }) {
+      self.kinds.push(`state:${m.state}->${p.to}`);
+      m.state = p.to;
+    },
+    async record(kind: string, p: Record<string, unknown>) {
+      self.kinds.push(kind);
+      m.plan_revision = p.revision as number;
+      self.rows = (p.steps as Record<string, unknown>[]).map((s) => ({
+        step_no: s.step_no as number,
+        task_id: (s.task_id as string) ?? null,
+        assignee: s.assignee as string,
+        app_origin: (s.app_origin as string) ?? null,
+        app_id: (s.app_id as string) ?? null,
+        instruction: s.instruction as string,
+        criterion_refs: s.criterion_refs as number[],
+      }));
+    },
+  };
+  return self;
+}
+
+function fakeTasks(): TasksPort & { created: Record<string, unknown>[] } {
+  const byKey = new Map<string, string>();
+  const self = {
+    created: [] as Record<string, unknown>[],
+    async create(p: Parameters<TasksPort["create"]>[0]) {
+      const had = byKey.get(p.idempotency_key);
+      if (had) return { task: { task_id: had }, created: false };
+      const id = `t-${byKey.size + 1}`;
+      byKey.set(p.idempotency_key, id);
+      self.created.push({ ...p, task_id: id });
+      return { task: { task_id: id }, created: true };
+    },
+  };
+  return self;
+}
+
+const status = async () => ({
+  nodes: [
+    { node_id: "n1", state: "active", capabilities: ["web"], pane_apps: [APP] },
+    { node_id: "n2", state: "revoked" },
+  ],
+  health: [{ node_id: "n1", state: "online", info: {} }],
+});
+
+const goodPlan = JSON.stringify({
+  steps: [
+    { instruction: "Open the map and list ships", assignee: "minion:n1", app_origin: APP, criterion_refs: [1] },
+    { instruction: "Write the notes", assignee: "capability:desktop", app_origin: "notes", criterion_refs: [2] },
+  ],
+});
+
+function agent(replies: (TurnReply | Error)[]) {
+  const prompts: string[] = [];
+  return {
+    prompts,
+    runTurn: async (r: { prompt: string }) => {
+      prompts.push(r.prompt);
+      const next = replies.shift();
+      if (!next) throw new Error("unexpected extra turn");
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  };
+}
+
+test("mission.plan returns the mission fields and the online minions", async () => {
+  const missions = fakeMissions();
+  const ctx = await missionPlan({ missions, fleetStatus: status }, { mission_id: "m-1" });
+  assert.equal(ctx.mission.objective, "Watch the harbour for new ships");
+  assert.deepEqual(ctx.allowed_apps, [APP, "notes"]);
+  assert.deepEqual(ctx.minions, [{ node_id: "n1", capabilities: ["web"], pane_apps: [APP] }]);
+});
+
+test("plan from a fake agent reply: mission_planned then planned", async () => {
+  const missions = fakeMissions();
+  const a = agent([{ text: "Here is the plan:\n```json\n" + goodPlan + "\n```" }]);
+  const out = await planMission({ missions, fleetStatus: status, runTurn: a.runTurn, planned_by: "agent:ov" }, "m-1");
+  assert.equal(out.state, "planned");
+  assert.equal(a.prompts.length, 1);
+  assert.match(a.prompts[0]!, /Watch the harbour/);
+  assert.match(a.prompts[0]!, /minion:n1/);
+  assert.match(a.prompts[0]!, new RegExp(`Allowed apps.*${APP.replace(/[.]/g, "\\.")}`));
+  assert.deepEqual(missions.kinds, ["mission_planned", "state:draft->planned"]);
+  assert.equal(missions.rows.length, 2);
+  assert.equal(missions.rows[1]!.app_id, "notes");
+});
+
+test("invalid JSON gets one repair turn, then blocked", async () => {
+  const missions = fakeMissions();
+  const a = agent([{ text: "I think we should look at ships" }, { text: "{not json" }]);
+  const out = await planMission({ missions, fleetStatus: status, runTurn: a.runTurn }, "m-1");
+  assert.equal(out.state, "blocked");
+  assert.match((out as { reason: string }).reason, /^plan_invalid: invalid JSON/);
+  assert.equal(a.prompts.length, 2);
+  assert.match(a.prompts[1]!, /refused/);
+  assert.deepEqual(missions.kinds, ["state:draft->blocked"]);
+});
+
+test("foreign app_origin is refused; the repair turn fixes it", async () => {
+  const missions = fakeMissions();
+  const foreign = JSON.stringify({ steps: [{ instruction: "x", assignee: "minion:n1", app_origin: "https://other.test" }] });
+  const a = agent([{ text: foreign }, { text: goodPlan }]);
+  const out = await planMission({ missions, fleetStatus: status, runTurn: a.runTurn }, "m-1");
+  assert.equal(out.state, "planned");
+  assert.match(a.prompts[1]!, /https:\/\/other\.test is not one of the mission's apps/);
+});
+
+test("an E20 cap hit blocks the mission with the reason, no retry", async () => {
+  const missions = fakeMissions();
+  const capErr = Object.assign(new Error("E_CAP_REACHED tool_calls cap (20) reached"), { code: "E_CAP_REACHED" });
+  const a = agent([capErr]);
+  const out = await planMission({ missions, fleetStatus: status, runTurn: a.runTurn }, "m-1");
+  assert.deepEqual(out, { state: "blocked", reason: "cap_reached: E_CAP_REACHED tool_calls cap (20) reached" });
+  assert.equal(a.prompts.length, 1);
+});
+
+test("edit then start creates the tasks once; start twice returns the same ids", async () => {
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  const a = agent([{ text: goodPlan }]);
+  const deps = { missions, fleetStatus: status, runTurn: a.runTurn, tasks };
+  await planMission(deps, "m-1");
+
+  await assert.rejects(
+    planEdit(deps, { mission_id: "m-1", steps: [{ instruction: "y", assignee: "capability:web", app_origin: "https://evil.test", criterion_refs: [] }] }),
+    /not one of the mission's apps/,
+  );
+  const edited = await planEdit(deps, {
+    mission_id: "m-1",
+    by: "human:owner",
+    steps: [
+      { instruction: "List ships", assignee: "minion:n1", app_origin: APP, criterion_refs: [1] },
+      { instruction: "Check alarms", assignee: "capability:web", app_origin: APP, criterion_refs: [2] },
+      { instruction: "Write notes", assignee: "capability:desktop", app_origin: "notes", criterion_refs: [1, 2] },
+    ],
+  });
+  assert.equal(edited.revision, 2);
+
+  const first = await missionStart(deps, { mission_id: "m-1", by: "human:owner" });
+  assert.equal(missions.m.state, "running");
+  assert.deepEqual(first.steps.map((s) => s.task_id), ["t-1", "t-2", "t-3"]);
+  assert.equal(tasks.created.length, 3);
+  const t1 = tasks.created[0]!;
+  assert.equal(t1.idempotency_key, "m-1/1");
+  assert.equal(t1.mission_id, "m-1");
+  assert.equal(t1.assignee, "minion:n1");
+  assert.deepEqual(JSON.parse(t1.body as string), { mission_id: "m-1", app_origin: APP, instruction: "List ships" });
+  assert.deepEqual(missions.rows.map((r) => r.task_id), ["t-1", "t-2", "t-3"]);
+
+  const second = await missionStart(deps, { mission_id: "m-1" });
+  assert.deepEqual(second.steps.map((s) => s.task_id), ["t-1", "t-2", "t-3"]);
+  assert.ok(second.steps.every((s) => !s.created));
+  assert.equal(tasks.created.length, 3);
+  assert.equal(missions.kinds.filter((k) => k === "state:planned->running").length, 1);
+  await assert.rejects(planEdit(deps, { mission_id: "m-1", steps: [] }), /only a planned mission/);
+});
