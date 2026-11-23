@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign in — Trellis Shop</title>
+  <style>
+    body { font-family: sans-serif; margin: 24px; color: #1a1a1a; background: #fafafa; }
+    form { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 16px; max-width: 340px; }
+    .field { margin-bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+    input { padding: 6px 10px; font-size: 14px; }
+    button { padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <p><a href="/">Back to orders</a></p>
+  <form id="login-form" action="/api/login" method="post">
+    <h1>Sign in</h1>
+    <div class="field">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" required>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+    </div>
+    <button type="submit">Sign in</button>
+    <p id="login-status" role="status"></p>
+  </form>
+
+  <script>
+    const form = document.getElementById("login-form");
+    const statusEl = document.getElementById("login-status");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("username").value;
+      const password = document.getElementById("password").value;
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      statusEl.textContent = res.ok ? `Signed in as ${username}` : `Sign in failed (${res.status})`;
+    });
+  </script>
+</body>
+</html>

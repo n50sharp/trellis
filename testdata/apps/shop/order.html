@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Order Detail — Trellis Shop</title>
+  <style>
+    body { font-family: sans-serif; margin: 24px; color: #1a1a1a; background: #fafafa; }
+    .card { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 16px; max-width: 480px; }
+    .actions { display: flex; gap: 12px; margin-top: 16px; }
+    button { padding: 8px 14px; font-size: 14px; cursor: pointer; }
+    #pay-now { background: #0b57d0; color: #fff; border: none; border-radius: 4px; }
+    #delete-order { background: #b3261e; color: #fff; border: none; border-radius: 4px; }
+    #action-status { margin-top: 14px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <p><a href="/">Back to orders</a></p>
+  <div class="card">
+    <h1 id="order-title">Order #1001</h1>
+    <p id="order-desc">Widget Pro — $49.00 (Pending)</p>
+    <div class="actions">
+      <button type="button" id="pay-now">Pay now</button>
+      <button type="button" id="delete-order">Delete order</button>
+    </div>
+    <p id="action-status" role="status"></p>
+  </div>
+
+  <script>
+    const ORDERS = {
+      "1001": "Widget Pro — $49.00 (Pending)",
+      "1002": "Cable Kit — $19.00 (Paid)",
+      "1003": "Dock Station — $129.00 (Pending)",
+    };
+    const params = new URLSearchParams(window.location.search);
+    const rawId = params.get("id") || "1001";
+    const orderId = /^[a-zA-Z0-9_-]+$/.test(rawId) ? rawId : "1001";
+
+    document.getElementById("order-title").textContent = `Order #${orderId}`;
+    document.getElementById("order-desc").textContent = ORDERS[orderId] || `Item for order #${orderId}`;
+
+    const statusEl = document.getElementById("action-status");
+
+    document.getElementById("pay-now").addEventListener("click", async () => {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, { method: "POST" });
+      statusEl.textContent = res.ok ? `Paid order #${orderId}` : `Pay failed (${res.status})`;
+    });
+
+    document.getElementById("delete-order").addEventListener("click", async () => {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, { method: "DELETE" });
+      statusEl.textContent = res.ok ? `Deleted order #${orderId}` : `Delete failed (${res.status})`;
+    });
+  </script>
+</body>
+</html>

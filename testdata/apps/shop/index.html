@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Trellis Shop</title>
+  <style>
+    body { font-family: sans-serif; margin: 24px; color: #1a1a1a; background: #fafafa; }
+    header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+    nav a { margin-right: 14px; color: #0b57d0; text-decoration: none; }
+    .pulse-badge {
+      display: inline-block; padding: 4px 10px; border-radius: 4px;
+      background: #0b57d0; color: #fff; font-weight: 700; font-size: 12px;
+      animation: trellis-slide 1.2s ease-in-out infinite alternate;
+    }
+    @keyframes trellis-slide {
+      from { transform: translateX(0px); }
+      to { transform: translateX(28px); }
+    }
+    .search-row { margin: 16px 0; display: flex; gap: 8px; align-items: center; }
+    input[type="search"] { padding: 6px 10px; width: 260px; font-size: 14px; }
+    button { padding: 6px 12px; font-size: 14px; cursor: pointer; }
+    ul.orders { list-style: none; padding: 0; max-width: 560px; }
+    ul.orders li {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 12px; margin-bottom: 8px; background: #fff; border: 1px solid #ddd; border-radius: 6px;
+    }
+    .meta { color: #555; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Trellis Shop</h1>
+      <nav aria-label="Primary">
+        <a href="/">Orders</a>
+        <a href="/login.html">Sign in</a>
+      </nav>
+    </div>
+    <div id="fps-anim" class="pulse-badge" aria-label="Live status">LIVE</div>
+  </header>
+
+  <main>
+    <form id="search-form" class="search-row" action="/" method="get">
+      <label for="search">Search</label>
+      <input id="search" name="q" type="search" placeholder="Search orders..." autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+
+    <p id="search-summary" class="meta">Showing all orders</p>
+
+    <ul id="order-list" class="orders">
+      <li data-order="1001 widget pro pending">
+        <div>
+          <a href="/order.html?id=1001">Order #1001 — Widget Pro</a>
+          <div class="meta">Pending • $49.00</div>
+        </div>
+        <a href="/order.html?id=1001">View</a>
+      </li>
+      <li data-order="1002 cable kit paid">
+        <div>
+          <a href="/order.html?id=1002">Order #1002 — Cable Kit</a>
+          <div class="meta">Paid • $19.00</div>
+        </div>
+        <a href="/order.html?id=1002">View</a>
+      </li>
+      <li data-order="1003 dock station pending">
+        <div>
+          <a href="/order.html?id=1003">Order #1003 — Dock Station</a>
+          <div class="meta">Pending • $129.00</div>
+        </div>
+        <a href="/order.html?id=1003">View</a>
+      </li>
+    </ul>
+
+    <p id="cookie-status" class="meta"></p>
+  </main>
+
+  <script>
+    const searchInput = document.getElementById("search");
+    const searchForm = document.getElementById("search-form");
+    const summaryEl = document.getElementById("search-summary");
+    const items = Array.from(document.querySelectorAll("#order-list li"));
+
+    function filterOrders(query) {
+      const q = (query || "").trim().toLowerCase();
+      let shown = 0;
+      for (const li of items) {
+        const match = !q || (li.dataset.order || "").includes(q);
+        li.style.display = match ? "" : "none";
+        if (match) shown += 1;
+      }
+      summaryEl.textContent = q ? `Showing ${shown} matching orders for "${q}"` : "Showing all orders";
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("q")) {
+      searchInput.value = params.get("q") || "";
+      filterOrders(searchInput.value);
+    }
+
+    searchInput.addEventListener("input", () => filterOrders(searchInput.value));
+    searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      filterOrders(searchInput.value);
+    });
+
+    document.getElementById("cookie-status").textContent =
+      document.cookie ? `Session cookie active` : "No session cookie";
+  </script>
+</body>
+</html>
