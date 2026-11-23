@@ -1,6 +1,309 @@
-// Overlord /canvas/ routes on :4443 (spec 008 O8e; card T092, design 10.7). Empty until then.
+// Overlord /canvas/ routes on :4443 (spec 008 design decisions 4 and 5, scenarios 5 to 7; design 10.5 to 10.7;
+// card T092). Only an untagged device of the tailnet owner passes WhoIs; GET is proxied to overlord aux on its
+// canvas socket with the login the core sets; lease, input and approvals are handled by the core itself.
 package fleetd
 
-import "net/http"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"mime"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
-func (r *Runtime) canvasRoutes(_ *http.ServeMux) {}
+	"trellis.dev/core/internal/broker"
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/live"
+	"trellis.dev/core/internal/tailnet"
+)
+
+// HeaderLogin carries the WhoIs login to overlord aux; the core always overwrites any client copy.
+const HeaderLogin = "Trellis-Login"
+
+const canvasLeaseTimeout = 5 * time.Second // design 10.5: no reply in 5 s is "not taken"
+
+// LoginWhoIs is the tailnet.Node extension that names the login of a peer (tsnet UserProfile.LoginName).
+// A node without it admits nobody to /canvas/.
+type LoginWhoIs interface {
+	WhoIsLogin(ctx context.Context, remoteAddr string) (tailnet.Peer, string, error)
+}
+
+// CanvasLive is the part of live.Service the canvas uses (realm-signed live.lease and live.input).
+type CanvasLive interface {
+	Request(ctx context.Context, nodeID, kind string, body []byte, timeout time.Duration) (live.Message, error)
+	Publish(ctx context.Context, targetNode string, h live.Header, body []byte) (bool, error)
+}
+
+// CanvasApprovals is the part of broker.Service the canvas uses.
+type CanvasApprovals interface {
+	Show(ctx context.Context, id string) (broker.View, error)
+	Decide(ctx context.Context, approver, id string, approve bool, reason string) (broker.Ticket, error)
+}
+
+// Canvas configures the overlord /canvas/ front door.
+type Canvas struct {
+	OwnerLogin string // [fleet] owner_login: the only login served
+	AuxSocket  string // overlord aux canvas socket (AF_UNIX path)
+	Live       CanvasLive
+	Approvals  CanvasApprovals
+}
+
+type canvasCounts struct{ denied, inputRefused atomic.Uint64 }
+
+type canvasState struct {
+	Canvas
+	*canvasCounts                // shared across SetCanvas calls, so refusals before configuration are counted too
+	mux           *http.ServeMux // nil until SetCanvas
+	mu            sync.Mutex
+	leases        map[string]string // login|node|pane -> lease id last granted to that login
+	seqs          map[string]int64  // login|pane -> last live.input seq
+}
+
+var canvases sync.Map // *Runtime -> *canvasState
+
+func (r *Runtime) canvas() *canvasState {
+	v, _ := canvases.LoadOrStore(r, &canvasState{canvasCounts: new(canvasCounts)})
+	return v.(*canvasState)
+}
+
+// SetCanvas configures /canvas/; until it is called every /canvas/ request is 403.
+func (r *Runtime) SetCanvas(c Canvas) {
+	st := &canvasState{Canvas: c, canvasCounts: r.canvas().canvasCounts, mux: http.NewServeMux(),
+		leases: map[string]string{}, seqs: map[string]int64{}}
+	rp := &httputil.ReverseProxy{FlushInterval: -1, // frames stream through unbuffered
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "canvas", "canvas"
+		},
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", c.AuxSocket)
+		}}}
+	st.mux.Handle("GET /canvas/", rp)
+	st.mux.HandleFunc("POST /canvas/{node}/{pane}/lease", st.lease)
+	st.mux.HandleFunc("POST /canvas/{node}/{pane}/input", st.input)
+	st.mux.HandleFunc("POST /canvas/approvals/{id}", st.approve)
+	canvases.Store(r, st)
+}
+
+// CanvasCounters reports refused requests: denied (WhoIs, origin, unconfigured) and input_refused (no current lease).
+func (r *Runtime) CanvasCounters() map[string]uint64 {
+	st := r.canvas()
+	return map[string]uint64{"denied": st.denied.Load(), "input_refused": st.inputRefused.Load()}
+}
+
+func (r *Runtime) canvasRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/canvas/", func(w http.ResponseWriter, q *http.Request) {
+		st := r.canvas()
+		ln, lok := r.node.(LoginWhoIs)
+		var p tailnet.Peer
+		var login string
+		var err error = errs.New(errs.EForbidden, "canvas: not configured")
+		if st.mux != nil && lok {
+			p, login, err = ln.WhoIsLogin(q.Context(), q.RemoteAddr)
+		}
+		if err != nil || len(p.Tags) > 0 || st.OwnerLogin == "" || login != st.OwnerLogin || !r.canvasSameOrigin(q) {
+			st.denied.Add(1)
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.EForbidden})
+			return
+		}
+		q.Header.Set(HeaderLogin, login) // replaces every client copy
+		st.mux.ServeHTTP(w, q)
+	})
+}
+
+// canvasSameOrigin refuses what another web page in the owner's browser could send: the Host must name this
+// overlord (no DNS rebinding), and a state change needs Content-Type application/json (a cross-origin fetch then
+// needs a preflight the core never grants), no cross-site or same-site Sec-Fetch-Site, and no foreign Origin.
+func (r *Runtime) canvasSameOrigin(q *http.Request) bool {
+	if !r.canvasOwnHost(q.Host) {
+		return false
+	}
+	if q.Method == http.MethodGet || q.Method == http.MethodHead {
+		return true
+	}
+	if mt, _, err := mime.ParseMediaType(q.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return false
+	}
+	if s := q.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
+		return false
+	}
+	o := q.Header.Get("Origin")
+	if o == "" {
+		return true // not a browser: non-browser clients on the owner's device pass WhoIs alone
+	}
+	u, err := url.Parse(o)
+	return err == nil && u.Host == q.Host && r.canvasOwnHost(u.Host)
+}
+
+// canvasOwnHost: host[:port] is this node's tailnet IP, its short name or its MagicDNS name (<host>.<tailnet>.ts.net).
+func (r *Runtime) canvasOwnHost(hostport string) bool {
+	h := hostport
+	if sh, _, err := net.SplitHostPort(hostport); err == nil {
+		h = sh
+	}
+	self := r.node.Self()
+	if a, err := netip.ParseAddr(strings.Trim(h, "[]")); err == nil {
+		return slices.Contains(self.Addrs, a.Unmap())
+	}
+	h = strings.ToLower(strings.TrimSuffix(h, "."))
+	me := strings.ToLower(self.Host)
+	return me != "" && (h == me || (strings.HasPrefix(h, me+".") && strings.HasSuffix(h, ".ts.net")))
+}
+
+var leaseOps = map[string]bool{"take_over": true, "hand_back": true, "pause": true, "resume_agent": true, "resume_human": true}
+
+// lease is POST /canvas/<node>/<pane>/lease {op, note?}: a realm-signed live.lease request, reply of 10.5.
+func (st *canvasState) lease(w http.ResponseWriter, q *http.Request) {
+	var in struct {
+		Op   string `json:"op"`
+		Note string `json:"note"`
+	}
+	if !decodeCanvas(w, q, 4<<10, &in) {
+		return
+	}
+	if !leaseOps[in.Op] || len([]rune(in.Note)) > 2000 || (in.Note != "" && in.Op != "hand_back") {
+		canvasErr(w, errs.New(errs.EBadRequest, "canvas: bad lease op or note"))
+		return
+	}
+	login, node, pane := q.Header.Get(HeaderLogin), q.PathValue("node"), q.PathValue("pane")
+	key := login + "|" + node + "|" + pane
+	req := map[string]any{"pane_id": pane, "op": in.Op, "login": login, "role": "owner"}
+	if in.Note != "" {
+		req["note"] = in.Note
+	}
+	st.mu.Lock()
+	if id := st.leases[key]; id != "" && (in.Op == "hand_back" || in.Op == "pause") {
+		req["lease_id"] = id
+	}
+	st.mu.Unlock()
+	body, _ := json.Marshal(req)
+	msg, err := st.Live.Request(q.Context(), node, "live.lease", body, canvasLeaseTimeout)
+	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.ETimeout {
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": errs.ETimeout, "message": "not taken"})
+		return
+	} else if err != nil {
+		canvasErr(w, err)
+		return
+	}
+	var rep struct {
+		OK      bool   `json:"ok"`
+		State   string `json:"state"`
+		Holder  string `json:"holder"`
+		LeaseID string `json:"lease_id"`
+	}
+	if json.Unmarshal(msg.Body, &rep) != nil {
+		canvasErr(w, errs.New(errs.EUnavailable, "canvas: bad lease reply"))
+		return
+	}
+	if rep.OK {
+		st.mu.Lock()
+		if rep.State == "human" && rep.LeaseID != "" && (rep.Holder == "human:"+login || rep.Holder == login) {
+			st.leases[key] = rep.LeaseID
+		} else {
+			delete(st.leases, key)
+		}
+		st.mu.Unlock()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(msg.Body)
+}
+
+// input is POST /canvas/<node>/<pane>/input?lease_id=: a 10.6 batch without login and seq; the core adds them and
+// publishes realm-signed live.input, only under the lease this core last granted to this login.
+func (st *canvasState) input(w http.ResponseWriter, q *http.Request) {
+	login, node, pane, lid := q.Header.Get(HeaderLogin), q.PathValue("node"), q.PathValue("pane"), q.URL.Query().Get("lease_id")
+	st.mu.Lock()
+	held := lid != "" && st.leases[login+"|"+node+"|"+pane] == lid
+	st.mu.Unlock()
+	if !held {
+		st.inputRefused.Add(1)
+		canvasErr(w, errs.New(errs.EConflict, "canvas: lease_id is not this login's current lease"))
+		return
+	}
+	var in struct {
+		SentAt string            `json:"sent_at"`
+		Events []json.RawMessage `json:"events"`
+	}
+	if !decodeCanvas(w, q, 8<<10, &in) {
+		return
+	}
+	if len(in.Events) == 0 || len(in.Events) > 64 {
+		canvasErr(w, errs.New(errs.EBadRequest, "canvas: 1 to 64 events per batch"))
+		return
+	}
+	st.mu.Lock()
+	sk := login + "|" + pane
+	seq := max(st.seqs[sk]+1, time.Now().UnixMicro()) // survives a core restart
+	st.seqs[sk] = seq
+	st.mu.Unlock()
+	body, _ := json.Marshal(map[string]any{"pane_id": pane, "lease_id": lid, "login": login, "seq": seq,
+		"sent_at": in.SentAt, "events": in.Events})
+	dropped, err := st.Live.Publish(q.Context(), node, live.Header{Kind: "live.input", PaneID: pane,
+		BodyType: "application/json"}, body)
+	if err != nil {
+		canvasErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "seq": seq, "dropped": dropped})
+}
+
+// approve is POST /canvas/approvals/<id> {decision, reason?}: decide as human:<login>, app.act requests only.
+func (st *canvasState) approve(w http.ResponseWriter, q *http.Request) {
+	var in struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if !decodeCanvas(w, q, 4<<10, &in) {
+		return
+	}
+	if in.Decision != "approve" && in.Decision != "deny" {
+		canvasErr(w, errs.New(errs.EBadRequest, "canvas: decision is approve or deny"))
+		return
+	}
+	id := q.PathValue("id")
+	v, err := st.Approvals.Show(q.Context(), id)
+	if err == nil && v.Op != broker.OpAppAct {
+		err = errs.New(errs.EForbidden, "canvas: only app.act approvals")
+	}
+	if err != nil {
+		canvasErr(w, err)
+		return
+	}
+	t, err := st.Approvals.Decide(q.Context(), "human:"+q.Header.Get(HeaderLogin), id, in.Decision == "approve", in.Reason)
+	if err != nil {
+		canvasErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func decodeCanvas(w http.ResponseWriter, q *http.Request, limit int64, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, q.Body, limit)).Decode(v); err != nil {
+		canvasErr(w, errs.New(errs.EBadRequest, "canvas: bad JSON body"))
+		return false
+	}
+	return true
+}
+
+var canvasStatus = map[string]int{errs.EBadRequest: 400, errs.EForbidden: 403, errs.ENotFound: 404,
+	errs.EConflict: 409, errs.EExpired: 410, errs.ETimeout: 504}
+
+func canvasErr(w http.ResponseWriter, err error) {
+	e := (*errs.Error)(nil)
+	if !errors.As(err, &e) {
+		e = errs.New(errs.EUnavailable, err.Error())
+	}
+	code := canvasStatus[e.Code]
+	if code == 0 {
+		code = http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, map[string]any{"ok": false, "error": e.Code, "message": e.Message})
+}
