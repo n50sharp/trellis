@@ -672,6 +672,33 @@
         "ok": "bool"
       }
     },
+    "pane.act": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PaneActParams",
+      "result_type": "PaneActResult",
+      "params": {
+        "agent_id": "string",
+        "intent": "string",
+        "pane_id": "string",
+        "request": "encoding/json/jsontext.Value"
+      },
+      "result": {
+        "approval_state": "string",
+        "error": "*PaneActError",
+        "event_id": "string",
+        "kind": "string",
+        "ok": "bool",
+        "result": "string",
+        "snapshot": "encoding/json/jsontext.Value",
+        "step": "int",
+        "steps": "encoding/json/jsontext.Value",
+        "summary": "string"
+      }
+    },
     "pane.cdp": {
       "implemented": false,
       "permissions": [
@@ -681,6 +708,80 @@
       "result_type": "",
       "params": {},
       "result": {}
+    },
+    "pane.lease": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PaneLeaseParams",
+      "result_type": "PaneLeaseView",
+      "params": {
+        "agent_id": "string",
+        "op": "string",
+        "pane_id": "string",
+        "reason": "string"
+      },
+      "result": {
+        "holder": "string",
+        "lease_id": "string",
+        "state": "string"
+      }
+    },
+    "pane.list": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PaneListParams",
+      "result_type": "PaneListResult",
+      "params": {
+        "agent_id": "string"
+      },
+      "result": {
+        "panes": "[]PaneView"
+      }
+    },
+    "pane.open": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PaneOpenParams",
+      "result_type": "PaneOpenResult",
+      "params": {
+        "agent_id": "string",
+        "session_id": "string",
+        "url": "string",
+        "viewport": "*PaneViewport"
+      },
+      "result": {
+        "pane": "PaneView",
+        "snapshot": "string"
+      }
+    },
+    "pane.snapshot": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PaneSnapshotParams",
+      "result_type": "PaneSnapshotResult",
+      "params": {
+        "agent_id": "string",
+        "full": "bool",
+        "pane_id": "string"
+      },
+      "result": {
+        "lease": "PaneLeaseView",
+        "note": "string",
+        "text": "string",
+        "url": "string"
+      }
     },
     "policy.decide": {
       "implemented": true,
@@ -1157,6 +1258,78 @@
     },
     "OKResult": {
       "ok": "bool"
+    },
+    "PaneActError": {
+      "code": "string",
+      "message": "string"
+    },
+    "PaneActParams": {
+      "agent_id": "string",
+      "intent": "string",
+      "pane_id": "string",
+      "request": "encoding/json/jsontext.Value"
+    },
+    "PaneActResult": {
+      "approval_state": "string",
+      "error": "*PaneActError",
+      "event_id": "string",
+      "kind": "string",
+      "ok": "bool",
+      "result": "string",
+      "snapshot": "encoding/json/jsontext.Value",
+      "step": "int",
+      "steps": "encoding/json/jsontext.Value",
+      "summary": "string"
+    },
+    "PaneLeaseParams": {
+      "agent_id": "string",
+      "op": "string",
+      "pane_id": "string",
+      "reason": "string"
+    },
+    "PaneLeaseView": {
+      "holder": "string",
+      "lease_id": "string",
+      "state": "string"
+    },
+    "PaneListParams": {
+      "agent_id": "string"
+    },
+    "PaneListResult": {
+      "panes": "[]PaneView"
+    },
+    "PaneOpenParams": {
+      "agent_id": "string",
+      "session_id": "string",
+      "url": "string",
+      "viewport": "*PaneViewport"
+    },
+    "PaneOpenResult": {
+      "pane": "PaneView",
+      "snapshot": "string"
+    },
+    "PaneSnapshotParams": {
+      "agent_id": "string",
+      "full": "bool",
+      "pane_id": "string"
+    },
+    "PaneSnapshotResult": {
+      "lease": "PaneLeaseView",
+      "note": "string",
+      "text": "string",
+      "url": "string"
+    },
+    "PaneView": {
+      "agent_id": "string",
+      "app": "string",
+      "lease": "PaneLeaseView",
+      "next_step": "int",
+      "pane_id": "string",
+      "url": "string"
+    },
+    "PaneViewport": {
+      "h": "int",
+      "w": "int"
     },
     "PingParams": {
       "loop_seq": "int64",

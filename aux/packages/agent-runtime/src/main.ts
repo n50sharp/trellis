@@ -6,6 +6,7 @@
 import { CoreClient, SDK_VERSION } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
+import { paneCoreFrom, probePaneHost } from "./pane-host.ts";
 import type { BusHelloResult } from "./types.ts";
 
 function requireEnv(name: string): string {
@@ -32,6 +33,9 @@ async function run(): Promise<void> {
     version: SDK_VERSION,
   });
 
+  // Pane tools only when this node's core answers pane.list (A10 controller in aux-node, [pane] enabled).
+  const paneHost = await probePaneHost(paneCoreFrom(core), agentId);
+
   const runtime = new AgentRuntime({
     agentId,
     workspace,
@@ -40,6 +44,7 @@ async function run(): Promise<void> {
     bus,
     profile: hello.profile,
     catalog: hello.catalog,
+    ...(paneHost ? { paneHost } : {}),
   });
 
   const shutdown = async () => {

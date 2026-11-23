@@ -72,6 +72,12 @@ var implementedMethods = map[string]methodBinding{
 	"node.revoke":       {params: api.NodeRevokeParams{}, result: api.OKResult{}},
 	"node.scope_set":    {params: api.NodeScopeSetParams{}, result: api.OKResult{}},
 	"fleet.send_object": {params: api.FleetSendObjectParams{}, result: fleetobj.Manifest{}},
+	// Agent pane tools, proxied to the aux-node A10 controller (internal/api/pane_tools.go).
+	"pane.open":     {params: api.PaneOpenParams{}, result: api.PaneOpenResult{}},
+	"pane.snapshot": {params: api.PaneSnapshotParams{}, result: api.PaneSnapshotResult{}},
+	"pane.act":      {params: api.PaneActParams{}, result: api.PaneActResult{}},
+	"pane.lease":    {params: api.PaneLeaseParams{}, result: api.PaneLeaseView{}},
+	"pane.list":     {params: api.PaneListParams{}, result: api.PaneListResult{}},
 }
 
 // plannedMethods stay "implemented": false but fix their params and result types (spec 008 O8c).

@@ -137,7 +137,12 @@ var MethodPermissions = map[string][]PrincipalType{
 	"secret.rotate":             {PermAdmin},
 	"secret.revoke":             {PermAdmin},
 	"proc.launch":               {PermAux},
-	"pane.cdp":                  {PermAux}, // spec 008 O8c: HTTP upgrade, CDP relay of one pane (T086)
+	"pane.cdp":                  {PermAux},            // spec 008 O8c: HTTP upgrade, CDP relay of one pane (T086)
+	"pane.open":                 {PermAgent, PermAux}, // A10 agent pane tools, proxied to aux (pane_tools.go)
+	"pane.snapshot":             {PermAgent, PermAux},
+	"pane.act":                  {PermAgent, PermAux},
+	"pane.lease":                {PermAgent, PermAux},
+	"pane.list":                 {PermAgent, PermAux},
 	"proc.signal":               {PermAux, PermAdmin},
 	"proc.list":                 {PermAux, PermAdmin},
 	"bus.attach":                {PermAux},
@@ -241,6 +246,11 @@ type Server struct {
 	Principal func(Peer) (string, error)
 	Budget    *budget.Budget // T041 budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
 	Fleet     Fleet          // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
+
+	// PaneSocket is the aux-node pane controller socket for pane.open/snapshot/act/lease/list (pane_tools.go);
+	// "" means $TRELLIS_PANE_SOCKET, else DefaultPaneSocket. PaneDial, if set, replaces the socket dial.
+	PaneSocket string
+	PaneDial   func(ctx context.Context) (net.Conn, error)
 
 	// Optional metadata returned by core.hello and policy.status.
 	NodeID       string
@@ -948,6 +958,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
 		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object":
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
+	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list":
+		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
 			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go

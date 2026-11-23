@@ -40,7 +40,8 @@ export interface PaneToolHost {
   snapshot(paneId: string, agentId: string, opts?: { full?: boolean }): Promise<{ text: string; url: string; note?: string }>;
   act(paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }): Promise<PaneActView>;
   yieldLease(paneId: string, agentId: string, reason?: string): Promise<PaneLeaseView>;
-  list(agentId: string): PaneView[];
+  /** Sync for the in-process controller; a Promise when the host proxies over the core (agent-runtime). */
+  list(agentId: string): PaneView[] | Promise<PaneView[]>;
 }
 
 export const PANE_INTENT_MAX = 120;
@@ -171,7 +172,10 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     maxResultBytes: 16_000,
     replay: "safe",
     async run(_a, ctx) {
-      const ps = need(ctx).list(ctx.agentId);
+      const h = need(ctx);
+      const ps = await Promise.resolve()
+        .then(() => h.list(ctx.agentId))
+        .catch(err);
       const text = ps.length ? ps.map((p) => `${p.pane_id} ${p.app} ${p.url} (${leaseLine(p.lease)})`).join("\n") : "no open panes";
       return { text, details: { panes: ps } };
     },
