@@ -144,6 +144,8 @@ func (a *authenticator) Check(c server.ClientAuthentication) bool {
 // subjects, replies to requests it received, and the JetStream API calls needed to pull and ack
 // from its own CMD stream consumer; subscribe to its own cmd subjects, broadcasts, sys and its
 // own inbox. A node must use nats.CustomInboxPrefix(InboxPrefix(id)). Live subjects: spec 008 O8b.
+// Sprint 9 (spec 009 O9a): publish its own mem.ledger (ledger.batch); subscribe its own
+// req.log.tail (an overlord request to the minion; task.* ride the existing cmd.> and evt.>).
 func NodePermissions(id string) *server.Permissions {
 	stream := StreamName(id)
 	return &server.Permissions{
@@ -152,6 +154,7 @@ func NodePermissions(id string) *server.Permissions {
 			"trellis.v1.m." + id + ".req.>",
 			"trellis.v1.m." + id + ".live.frame.*",
 			"trellis.v1.m." + id + ".live.overlay.*",
+			"trellis.v1.m." + id + ".mem.ledger",
 			"$JS.API.CONSUMER.INFO." + stream + "." + id,
 			"$JS.API.CONSUMER.MSG.NEXT." + stream + "." + id,
 			"$JS.ACK." + stream + "." + id + ".>",
@@ -161,6 +164,7 @@ func NodePermissions(id string) *server.Permissions {
 			"trellis.v1.m." + id + ".live.watch",
 			"trellis.v1.m." + id + ".live.lease",
 			"trellis.v1.m." + id + ".live.input",
+			"trellis.v1.m." + id + ".req.log.tail",
 			"trellis.v1.all.>",
 			"trellis.v1.sys.>",
 			InboxPrefix(id) + ".>",

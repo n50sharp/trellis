@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Fleet message kinds (docs/spec/05-design.md section 4; specs/006-m2-the-fleet design decision 5; specs/007-m2-join-and-trust design decisions 6 to 10). Subjects are absolute; <id> is the minion node id. direction: O2M overlord to one minion, M2O minion to overlord, O2ALL overlord to all, SYS system channel, LOCAL delivered inside one core to fleet.subscribe only (never on the wire). origin: C core only (privileged), X aux through fleet.send. scope: the node scope a kind needs (view, pause_kill, work), or none for core system kinds. A reply kind travels on the requester's inbox. obj.chunk/obj.done (overlord to minion, durable CMD stream) and obj.up.chunk/obj.up.done (minion to overlord, outbox and EVT stream) share the payload schemas obj.chunk.json and obj.done.json. Sprint 8 live kinds (docs/spec/05-design.md sections 4 and 10; specs/008-app-control-slice O8b) travel as plain NATS with the signed live header of design 10.1, never JetStream or the outbox (non-durable); <pane> is the pane id token (p-<ulid>); live.withheld shares the overlay subject; live.lease replies (design 10.5 reply body) go to the requester's inbox via live.reply. Their payload schema describes the live header fields (live.frame, body JPEG) or the JSON body (the others).",
+  "description": "Fleet message kinds (docs/spec/05-design.md section 4; specs/006-m2-the-fleet design decision 5; specs/007-m2-join-and-trust design decisions 6 to 10). Subjects are absolute; <id> is the minion node id. direction: O2M overlord to one minion, M2O minion to overlord, O2ALL overlord to all, SYS system channel, LOCAL delivered inside one core to fleet.subscribe only (never on the wire). origin: C core only (privileged), X aux through fleet.send. scope: the node scope a kind needs (view, pause_kill, work), or none for core system kinds. A reply kind travels on the requester's inbox. obj.chunk/obj.done (overlord to minion, durable CMD stream) and obj.up.chunk/obj.up.done (minion to overlord, outbox and EVT stream) share the payload schemas obj.chunk.json and obj.done.json. Sprint 8 live kinds (docs/spec/05-design.md sections 4 and 10; specs/008-app-control-slice O8b) travel as plain NATS with the signed live header of design 10.1, never JetStream or the outbox (non-durable); <pane> is the pane id token (p-<ulid>); live.withheld shares the overlay subject; live.lease replies (design 10.5 reply body) go to the requester's inbox via live.reply. Their payload schema describes the live header fields (live.frame, body JPEG) or the JSON body (the others). Sprint 9 kinds (docs/spec/05-design.md section 4; specs/009-missions O9a): ledger.batch/ledger.ack (core-only ledger push, ack on the minion's inbox); task.assign/task.cancel (O2M, durable CMD stream) and task.claim/progress/result/blocked (M2O, outbox and EVT) need the work scope; log.tail is an O2M request on the minion's req subject, answered by log.tail.reply on the requester's inbox.",
   "kinds": [
     {
       "kind": "hello",
@@ -193,6 +193,86 @@
       "origin": "C",
       "scope": "work",
       "payload": "payloads/live.input.json"
+    },
+    {
+      "kind": "ledger.batch",
+      "subject": "trellis.v1.m.<id>.mem.ledger",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/ledger.batch.json"
+    },
+    {
+      "kind": "ledger.ack",
+      "subject": "_INBOX.<id>",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/ledger.ack.json"
+    },
+    {
+      "kind": "task.assign",
+      "subject": "trellis.v1.m.<id>.cmd.task.assign",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/task.assign.json"
+    },
+    {
+      "kind": "task.cancel",
+      "subject": "trellis.v1.m.<id>.cmd.task.cancel",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/task.cancel.json"
+    },
+    {
+      "kind": "task.claim",
+      "subject": "trellis.v1.m.<id>.evt.task.claim",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/task.claim.json"
+    },
+    {
+      "kind": "task.progress",
+      "subject": "trellis.v1.m.<id>.evt.task.progress",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/task.progress.json"
+    },
+    {
+      "kind": "task.result",
+      "subject": "trellis.v1.m.<id>.evt.task.result",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/task.result.json"
+    },
+    {
+      "kind": "task.blocked",
+      "subject": "trellis.v1.m.<id>.evt.task.blocked",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/task.blocked.json"
+    },
+    {
+      "kind": "log.tail",
+      "subject": "trellis.v1.m.<id>.req.log.tail",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "view",
+      "payload": "payloads/log.tail.json"
+    },
+    {
+      "kind": "log.tail.reply",
+      "subject": "_INBOX.<id>",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "view",
+      "payload": "payloads/log.tail.reply.json"
     }
   ]
 }

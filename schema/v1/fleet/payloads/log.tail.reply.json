@@ -1,0 +1,19 @@
+{
+  "title": "log.tail.reply",
+  "description": "Minion reply to log.tail: structured JSON log lines (no secrets, no user content at INFO and above).",
+  "type": "object",
+  "required": [
+    "lines"
+  ],
+  "properties": {
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  }
+}
