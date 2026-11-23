@@ -281,7 +281,8 @@ func (r *Runtime) frontDoor() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/join", r.handleJoin)
 	mux.HandleFunc("GET /get/{file...}", r.handleGet)
-	r.canvasRoutes(mux) // canvas.go (spec 008 O8e)
+	r.canvasRoutes(mux)  // canvas.go (spec 008 O8e)
+	r.missionRoutes(mux) // mission.go (spec 009 O9e)
 	return mux
 }
 
