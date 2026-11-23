@@ -124,3 +124,9 @@ for a desktop source on the E16-S08 virtual desktop. Scenarios 1-8 of `spec.md`.
 - The pane slice (spec 008) is used as is; missions add only `mission_id`/`task_id` on `pane_action`. E16-S08 is the
   same viewer for desktop apps.
 - The sprint 11 change slice is captured in `tasks.md` as prose; its four cards are written when that sprint starts.
+## Owner decisions from the 2026-11-23 review (Cheng: "yes to all")
+1. Core size ceiling raised to 45,000 lines (`scripts/core_size_budget.json`).
+2. Mission home: one line per machine plus an openable task list; alerts only for real questions.
+3. Goal achieved: the overlord judges against the success criteria with evidence; the owner confirms or overrides; nothing is done without him.
+4. Missions first run on 2 Linux minions on the Linux box (sprint 10 e2e009); ryzen joins after the Windows sprint.
+5. Sprint 8 finishes its last two waves before sprint 9 starts.

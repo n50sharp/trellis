@@ -1,5 +1,6 @@
 {
-  "trellisd": 40000,
-  "trellisd_ceiling": 40000,
-  "trellis_boot": 600
+  "trellisd": 45000,
+  "trellisd_ceiling": 45000,
+  "trellis_boot": 600,
+  "_reason": "Owner 2026-11-23 review decision 1 ('yes to all'): raised from 40,000 to 45,000 so the mission core (sprints 9-10) is not squeezed; sprint-8 core cards ran ~2x estimate (36,736 after T086)."
 }
