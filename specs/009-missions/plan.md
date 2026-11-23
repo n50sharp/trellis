@@ -13,7 +13,7 @@ safety gate, co-signature or approval step beyond what sprint 8 and E14 already 
 dev3-calibrated.
 
 ## Size
-Sprints 9 and 10 = **76 points, 19 cards** (6 on t3-agy, share 0.32): 55 E36 points plus 21 points of fleet work
+Sprints 9 and 10 = **76 points, 19 cards** (3 on t3-agy, share 0.16; Cheng 2026-11-23 "too much work to agy"): 55 E36 points plus 21 points of fleet work
 pulled forward from old sprint 9. Core line estimate 340 (caps 410); headroom about 2,600 after sprint 8. Sprint 11
 carries the fleet/memory tail with the existing T1 block (**49 points**, unchanged) plus the mission change slice
 **(11 points**: E36-S16 3, E36-S17 5, E16-S07 3) = 60; E16-S08 (virtual desktop) adds 8 R2 points inside sprint 10
