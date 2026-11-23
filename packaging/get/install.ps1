@@ -221,7 +221,7 @@ function Install-Trellis {
         # 4. Boot task as SYSTEM at startup, restart on failure, no time limit; start it. `trellisd serve` needs its
         #    aux endpoint (the default pipe `trellis ctl` and aux use), like --socket in the Linux unit.
         $boot = Join-TrellisPath $Bin 'trellis-boot.exe'
-        $argline = "run --bin-dir `"$Bin`" --state-dir `"$State`" -- --ledger `"$(Join-TrellisPath $State 'ledger.db')`" --policy `"$PolicyDir`" --pipe \\.\pipe\trellis-core"
+        $argline = "run --bin-dir `"$Bin`" --state-dir `"$State`" --log `"$(Join-TrellisPath $DataDir 'logs\boot.log')`" -- --ledger `"$(Join-TrellisPath $State 'ledger.db')`" --policy `"$PolicyDir`" --pipe \\.\pipe\trellis-core"
         $action = New-ScheduledTaskAction -Execute $boot -Argument $argline
         $trigger = New-ScheduledTaskTrigger -AtStartup
         $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

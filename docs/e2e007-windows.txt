@@ -1,14 +1,14 @@
 ﻿=== RUN   TestS02_InstallLineWindows
-    s01_s04_test.go:303: Windows install line failed (exit status 1, 1m37.4261043s):
+    s01_s04_test.go:305: Windows install line failed (exit status 1, 1m43.3325754s):
         trellis install: checksums ok: SHA256SUMS and 72 files
-        pinned realm r_01M8362AWRK697W55GRJSMHQ4N epoch 1 (restart trellisd serve to connect)
-        trellis install: installed; waiting up to 60s for the link to trellis-overlord-trellis-test-winov-318d26
+        pinned realm r_01M8371B0HHX1BJY14NATR8GZT epoch 1 (restart trellisd serve to connect)
+        trellis install: installed; waiting up to 60s for the link to trellis-overlord-trellis-test-winov-3d51a3
         trellis install: the link is not up after 60s (last state stopped); see Get-ScheduledTaskInfo TrellisBoot
         
         --- TrellisBoot task:
         
         
-        LastRunTime        : 23/11/2026 11:09:56 am
+        LastRunTime        : 23/11/2026 11:26:57 am
         LastTaskResult     : 267009
         NumberOfMissedRuns : 0
         
@@ -23,8 +23,27 @@
         
         
         
+        --- boot.status:
+        {
+          "core_version": "0.7.0-e2e",
+          "lkg_version": "",
+          "failed_starts": 1,
+          "last_restore": ""
+        }
+        
+        --- processes:
+        
+        
+        ProcessId       : 54608
+        ParentProcessId : 5024
+        CommandLine     : "C:\Program Files\Trellis\bin\trellis-boot.exe" run --bin-dir "C:\Program Files\Trellis\bin" 
+                          --state-dir "C:\ProgramData\Trellis\core" -- --ledger "C:\ProgramData\Trellis\core\ledger.db" 
+                          --policy "C:\ProgramData\Trellis\policy" --pipe \\.\pipe\trellis-core
+        
+        
+        
         
         --- trellis-boot run by hand (15 s):
-        fleetd: linked to overlord trellis-overlord-trellis-test-winov-318d26 as n_hh66xxtn6touswtibrcl7oyzs4
---- FAIL: TestS02_InstallLineWindows (120.74s)
+        fleetd: linked to overlord trellis-overlord-trellis-test-winov-3d51a3 as n_mitsp5idbrn7njnsj7myq4ytjq
+--- FAIL: TestS02_InstallLineWindows (127.38s)
 FAIL

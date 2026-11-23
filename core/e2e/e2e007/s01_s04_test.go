@@ -282,6 +282,7 @@ func TestS02_InstallLineWindows(t *testing.T) {
 			"Get-ScheduledTaskInfo -TaskName TrellisBoot | Format-List LastRunTime,LastTaskResult,NumberOfMissedRuns; "+
 				"(Get-ScheduledTask -TaskName TrellisBoot).Actions | Format-List Execute,Arguments; "+
 				"'--- boot.status:'; Get-Content -Raw -ErrorAction SilentlyContinue (Join-Path $env:ProgramData 'Trellis\\core\\boot.status'); "+
+				"'--- boot.log:'; Get-Content -Tail 40 -ErrorAction SilentlyContinue (Join-Path $env:ProgramData 'Trellis\\logs\\boot.log'); "+
 				"'--- processes:'; Get-CimInstance Win32_Process -Filter \"Name='trellisd.exe' or Name='trellis-boot.exe'\" | Format-List ProcessId,ParentProcessId,CommandLine").CombinedOutput()
 		pf := filepath.Join(os.Getenv("ProgramFiles"), "Trellis", "bin")
 		boot := exec.Command(filepath.Join(pf, "trellis-boot.exe"), "run", "--bin-dir", pf, "--state-dir", stateDir, "--",

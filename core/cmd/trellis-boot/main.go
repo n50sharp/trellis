@@ -42,9 +42,26 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fs.StringVar(&cfg.ServiceName, "service-name", boot.ServiceName, "service name")
 	fs.StringVar(&cfg.ServiceName, "name", boot.ServiceName, "service name")
 	fs.StringVar(&ownerSpec, "owner-keys", "", "owner release keys JSON or path")
+	logPath := ""
+	fs.StringVar(&logPath, "log", "", "append boot and core output to this file")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
+	// A Windows scheduled task (and a service) starts with no usable stdio: handing that stderr to the core
+	// makes every start fail with an invalid handle. Use --log when given, else drop the output.
+	if logPath != "" {
+		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err == nil {
+			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				defer f.Close()
+				stderr = f
+			}
+		}
+	} else if f, ok := stderr.(*os.File); ok {
+		if _, err := f.Stat(); err != nil {
+			stderr = io.Discard
+		}
+	}
+	cfg.Stderr = stderr
 	exe, err := os.Executable()
 	switch cmd {
 	case "uninstall":
