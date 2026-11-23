@@ -138,8 +138,13 @@ func TestS01_InstallLineLinux(t *testing.T) {
 				NodeID string `json:"node_id"`
 				Host   string `json:"host"`
 			}
-			if err := json.Unmarshal([]byte(rsOut), &mnRS); err != nil || mnRS.State != "connected" || mnRS.NodeID == "" {
+			if err := json.Unmarshal([]byte(rsOut), &mnRS); err != nil || mnRS.State != "connected" {
 				t.Fatalf("unexpected container realm status %q: %v", rsOut, err)
+			}
+			// realm status carries no node id; the minion's id is the file the core wrote at join.
+			mnRS.NodeID = strings.TrimSpace(box.mustExec(t, "cat", "/var/lib/trellis/core/fleetd/node_id"))
+			if mnRS.NodeID == "" {
+				t.Fatalf("minion %s has no fleetd/node_id after join", image)
 			}
 
 			// Verify overlord registry active + join {approve} ledger event + hello delivery.
