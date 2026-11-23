@@ -2,7 +2,11 @@
 // deliver → claim → start → progress → result; docs/spec/05-design.md section 4 rows task.assign, task.cancel,
 // task.claim/progress/result/blocked; specs/009-missions/spec.md decision 1: minions carry only the task).
 //
-// - task.assign (verified by the core) for an unknown agent is refused with task.blocked reason unknown_agent.
+// - task.assign (verified by the core) for an unknown agent is refused with task.blocked reason unknown_agent; a
+//   malformed one that still names task_id and run_id is refused with task.blocked reason invalid_task.
+// - Redelivery is idempotent on (task_id, run_id). A new run_id for a held task_id is a reclaim (flow 6.2, E31-S02):
+//   the stale run is stopped without reporting and the new run is claimed.
+// - body is the task text or a task object (mission task); an object becomes JSON turn text unless a hook rewrites it.
 // - A known task is claimed at once (task.claim with lease_expires), then queued for its agent; at most one task
 //   runs per agent, the rest wait locally in arrival order.
 // - The turn runs through the existing agents API (turn.run, trigger "fleet" so the body is fenced as untrusted);
@@ -13,7 +17,7 @@
 
 import crypto from "node:crypto";
 import { LeaseKeeper } from "./lease.ts";
-import { BLOCK_CANCELLED, BLOCK_UNKNOWN_AGENT, createReporter, type Reporter } from "./report.ts";
+import { BLOCK_CANCELLED, BLOCK_INVALID_TASK, BLOCK_UNKNOWN_AGENT, createReporter, type Reporter } from "./report.ts";
 import type { AgentsPort, FleetSender, ScheduleEvery, TaskAssign, TaskCancel, TurnOutcome } from "./types.ts";
 import { generateUuidV7 } from "./uuidv7.ts";
 
@@ -80,15 +84,25 @@ export function sha256Ref(text: string): string {
   return "sha256:" + crypto.createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function isAssign(p: unknown): p is TaskAssign {
+function hasIds(p: unknown): p is { task_id: string; run_id: string } {
   if (typeof p !== "object" || p === null) return false;
   const o = p as Record<string, unknown>;
+  return typeof o["task_id"] === "string" && o["task_id"] !== "" && typeof o["run_id"] === "string" && o["run_id"] !== "";
+}
+
+function isAssign(p: unknown): p is TaskAssign {
+  if (!hasIds(p)) return false;
+  const o = p as Record<string, unknown>;
+  const body = o["body"];
   return (
-    typeof o["task_id"] === "string" && o["task_id"] !== "" &&
-    typeof o["run_id"] === "string" && o["run_id"] !== "" &&
-    typeof o["body"] === "string" &&
+    (typeof body === "string" || (typeof body === "object" && body !== null && !Array.isArray(body))) &&
     (o["agent"] === undefined || typeof o["agent"] === "string")
   );
+}
+
+/** Default turn text: a text body as is, a task object as JSON (a hook such as T107's may rewrite it). */
+export function turnText(body: TaskAssign["body"]): string {
+  return typeof body === "string" ? body : JSON.stringify(body);
 }
 
 export class TaskRunner {
@@ -149,9 +163,17 @@ export class TaskRunner {
 
   /** task.assign intake: refuse unknown agent, else claim at once and queue (one running task per agent). */
   async assign(payload: unknown): Promise<"claimed" | "duplicate" | "refused" | "invalid"> {
-    if (!isAssign(payload)) return "invalid";
+    if (!isAssign(payload)) {
+      // Malformed but addressable: tell the overlord instead of dropping it silently.
+      if (hasIds(payload)) {
+        const { task_id, run_id } = payload;
+        await this.#emitDetached({ task_id, run_id, body: "" }, (r) => r.blocked(task_id, BLOCK_INVALID_TASK));
+      }
+      return "invalid";
+    }
     const task = payload;
-    if (this.#tasks.has(task.task_id)) return "duplicate"; // redelivery of a task we already hold
+    const held = this.#tasks.get(task.task_id);
+    if (held && held.task.run_id === task.run_id) return "duplicate"; // redelivery of the run we already hold
     const agent = task.agent ?? this.#defaultAgent;
     const known = agent !== undefined && (await this.#knownAgent(agent));
     if (!known || agent === undefined) {
@@ -159,6 +181,7 @@ export class TaskRunner {
       await this.#emitDetached(task, (r) => r.blocked(task.task_id, BLOCK_UNKNOWN_AGENT));
       return "refused";
     }
+    if (held) await this.#supersede(held); // reclaim: a new run of a task_id we held
     const entry: Entry = {
       task,
       agent,
@@ -212,6 +235,30 @@ export class TaskRunner {
     this.lease.releaseAll();
   }
 
+  /** Drops a stale run of a reclaimed task: no report for it, its lease and queue slot go, a running turn stops. */
+  async #supersede(e: Entry): Promise<void> {
+    this.#tasks.delete(e.task.task_id);
+    this.lease.release(e.task.task_id);
+    if (e.state === "done" || e.state === "blocked") return;
+    e.cancelled = true;
+    e.abort.abort();
+    if (e.state === "queued") {
+      const q = this.#queues.get(e.agent);
+      if (q) this.#queues.set(e.agent, q.filter((id) => id !== e.task.task_id));
+      e.state = "blocked";
+      return;
+    }
+    try {
+      await this.#agents.cancelTurn(e.agent, e.session_id);
+    } catch (err) {
+      this.#onError(err);
+    }
+  }
+
+  #current(e: Entry): boolean {
+    return this.#tasks.get(e.task.task_id) === e;
+  }
+
   async #knownAgent(agent: string): Promise<boolean> {
     try {
       const list = await this.#agents.listAgents();
@@ -236,7 +283,7 @@ export class TaskRunner {
       return;
     }
     const e = this.#tasks.get(next);
-    if (!e || e.cancelled) {
+    if (!e || e.cancelled || e.state !== "queued") {
       this.#pump(agent);
       return;
     }
@@ -253,7 +300,7 @@ export class TaskRunner {
     const { task } = e;
     e.state = "running";
     const ctx: TaskContext = { agent: e.agent, session_id: e.session_id, report: this.report, signal: e.abort.signal };
-    let text = task.body;
+    let text = turnText(task.body);
     for (const hook of [...globalHooks, ...this.#hooks]) {
       let out: void | TaskHookResult;
       try {
@@ -308,8 +355,9 @@ export class TaskRunner {
   }
 
   async #finish(e: Entry, state: TaskState, send: () => Promise<boolean>): Promise<void> {
-    this.lease.release(e.task.task_id);
     e.state = state;
+    if (!this.#current(e)) return; // superseded by a reclaim: the stale run reports nothing
+    this.lease.release(e.task.task_id);
     await send();
   }
 

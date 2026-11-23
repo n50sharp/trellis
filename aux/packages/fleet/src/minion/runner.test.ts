@@ -277,3 +277,46 @@ test("LeaseKeeper rejects a non-positive lease and renew errors count as missed"
   k.release("x");
   assert.deepEqual(k.held(), []);
 });
+
+test("a reclaim (same task_id, new run_id) is accepted and supersedes the stale run; same run is a duplicate", async () => {
+  const f = setup();
+  assert.equal(await f.runner.assign(task("r1")), "claimed");
+  await tick();
+  assert.equal(await f.runner.assign(task("r1")), "duplicate", "redelivery of the same run");
+  // Overlord reclaimed the stale lease and redispatched: new run_id while the old turn still runs.
+  assert.equal(await f.runner.assign(task("r1", { run_id: "run-r1-b" })), "claimed");
+  await tick();
+  assert.deepEqual(f.cancels.map((c) => c.agent), ["alice"], "the stale turn is stopped");
+  await tick();
+  const forOld = f.sent.filter((x) => x.payload["run_id"] === "run-r1" && x.kind !== "task.claim");
+  assert.deepEqual(forOld, [], "the superseded run reports nothing");
+  assert.equal(f.turns.length, 2, "the new run starts its own turn");
+  f.turns[1]!.resolve({ stop_reason: "end", text: "ok" });
+  await f.runner.idle();
+  await tick();
+  assert.deepEqual(f.sent.at(-1), { kind: "task.result", payload: { task_id: "r1", run_id: "run-r1-b", result_ref: sha256Ref("ok") } });
+  // A finished task_id is still accepted again under a fresh run.
+  assert.equal(await f.runner.assign(task("r1", { run_id: "run-r1-c" })), "claimed");
+  f.timer.fire();
+  await tick();
+  const claims = f.sent.filter((x) => x.kind === "task.claim").map((x) => x.payload["run_id"]);
+  assert.equal(claims.at(-1), "run-r1-c");
+  assert.ok(!claims.slice(claims.lastIndexOf("run-r1-c")).includes("run-r1"), "no renewal for the stale run");
+  f.runner.close();
+});
+
+test("an object body (mission task form) is accepted; its turn text is the serialized object", async () => {
+  const f = setup();
+  const body = { mission_id: "mis-9", app: { id: "app-1", source: "web", origin: "https://app.test" }, instruction: "check it" };
+  assert.equal(await f.runner.assign(task("o1", { body, mission_id: "mis-9" })), "claimed");
+  await tick();
+  assert.deepEqual(JSON.parse(f.turns[0]!.req.text), body);
+  f.runner.close();
+});
+
+test("a malformed body with valid ids is reported as task.blocked invalid_task, never silently dropped", async () => {
+  const f = setup();
+  assert.equal(await f.runner.assign({ task_id: "b1", run_id: "rb", agent: "alice", body: 42 }), "invalid");
+  assert.deepEqual(f.sent, [{ kind: "task.blocked", payload: { task_id: "b1", run_id: "rb", block_reason: "invalid_task" } }]);
+  f.runner.close();
+});

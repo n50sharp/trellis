@@ -6,6 +6,7 @@ import type { FleetSender, TaskEventKind } from "./types.ts";
 /** Block reasons the runner itself emits; other strings (a turn stop_reason, a hook's reason) pass through. */
 export const BLOCK_CANCELLED = "cancelled";
 export const BLOCK_UNKNOWN_AGENT = "unknown_agent";
+export const BLOCK_INVALID_TASK = "invalid_task";
 
 export interface Reporter {
   claim(task_id: string, lease_expires: string): Promise<boolean>;

@@ -9,7 +9,8 @@ export interface TaskAssign {
   run_id: string;
   /** Local agent that runs the task; the runner's default agent when absent. */
   agent?: string;
-  body: string;
+  /** Task text, or a task object (a mission task carries mission_id, app record and instruction; spec 009 decision 1). */
+  body: string | Record<string, unknown>;
   model?: string;
   skills?: string[];
   caps?: unknown;
