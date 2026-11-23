@@ -267,6 +267,9 @@ func TestS02_InstallLineWindows(t *testing.T) {
 	t.Cleanup(func() {
 		logoutTailnetState(t, stateDir, "")
 		ps1 := filepath.Join(os.TempDir(), "trellis-install.ps1")
+		if b, err := os.ReadFile(filepath.Join(env.releaseDir, "get", "install.ps1")); err == nil {
+			_ = os.WriteFile(ps1, b, 0o644)
+		}
 		if _, err := os.Stat(ps1); err == nil {
 			_ = exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1, "-Uninstall", "-Purge").Run()
 		}
@@ -373,7 +376,12 @@ func TestS02_InstallLineWindows(t *testing.T) {
 	_ = exec.Command("taskkill", "/f", "/im", "trellisd.exe").Run()
 	logoutTailnetState(t, stateDir, mnRS.Host)
 
+	// The pasted line saves install.ps1 under the caller's own temp dir (SystemTemp for SYSTEM, %TEMP% otherwise),
+	// so use the same script from the release instead of guessing that path.
 	ps1 := filepath.Join(os.TempDir(), "trellis-install.ps1")
+	if b, err := os.ReadFile(filepath.Join(env.releaseDir, "get", "install.ps1")); err == nil {
+		mustWriteFile(t, ps1, b)
+	}
 	if out, err := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1, "-Uninstall").CombinedOutput(); err != nil {
 		t.Fatalf("install.ps1 -Uninstall: %v\n%s", err, string(out))
 	}
