@@ -1,3 +1,350 @@
-// @trellis/canvas server: serves the App Canvas page from ../../static on overlord aux (specs/008-app-control-slice
-// O8f skeleton; logic modules are card T091, the server and page wave 2; docs/spec/05-design.md 10.7).
-export {};
+// @trellis/canvas server: HTTP server on the overlord aux canvas socket serving static/,
+// GET /api/panes, GET /api/<node>/<pane>/steps, and GET /<node>/<pane>/stream
+// (specs/008-app-control-slice design decisions 4, 5, 11; docs/spec/05-design.md 10.7).
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { PaneOverlayCache } from "./cache.ts";
+import { isWindowsPipePath, resolveCanvasSocketPath, resolveCoreEndpoint } from "./config.ts";
+import { SocketCoreBridge } from "./core-bridge.ts";
+import { ViewerRegistry } from "./stream.ts";
+import type {
+  CanvasLogger,
+  CanvasServerHandle,
+  CanvasServerOptions,
+  CoreBridge,
+  LiveMessage,
+  WatchProfile,
+} from "./types.ts";
+
+export { resolveCanvasSocketPath, resolveAuxConfigDir, resolveCoreEndpoint } from "./config.ts";
+export { PaneOverlayCache } from "./cache.ts";
+export { SocketCoreBridge, canonicalJson } from "./core-bridge.ts";
+export { FrameQueue, ViewerRegistry, generateUlid } from "./stream.ts";
+export type {
+  CanvasLogger,
+  CanvasServerHandle,
+  CanvasServerOptions,
+  CoreBridge,
+  FleetNodeInfo,
+  FleetStatusResult,
+  LeaseInfo,
+  LeaseState,
+  LiveHeader,
+  LiveMessage,
+  LiveWatchPayload,
+  PaneActionStep,
+  PaneSummary,
+  PendingApprovalSummary,
+  WatchProfile,
+} from "./types.ts";
+
+const DEFAULT_WATCH_INTERVAL_MS = 5_000;
+const DEFAULT_WATCH_TTL_MS = 15_000;
+const DEFAULT_RECONNECT_MS = 500;
+const DEFAULT_STATIC_DIR = path.resolve(fileURLToPath(new URL("../../static", import.meta.url)));
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  const raw = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(raw);
+}
+
+function normalizeCanvasPath(pathname: string): string {
+  // Support both stripped paths (/, /api/panes, /<node>/<pane>/stream) and /canvas-prefixed paths.
+  if (pathname === "/canvas" || pathname === "/canvas/") {
+    return "/";
+  }
+  if (pathname.startsWith("/canvas/")) {
+    return pathname.slice("/canvas".length);
+  }
+  return pathname;
+}
+
+function serveStaticFile(staticDir: string, reqPath: string, res: http.ServerResponse): void {
+  const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+  if (!rel || rel.includes("\0")) {
+    sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+    return;
+  }
+  const resolvedRoot = path.resolve(staticDir);
+  const resolvedTarget = path.resolve(resolvedRoot, rel);
+  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(resolvedRoot + path.sep)) {
+    sendJson(res, 403, { error: { code: "E_FORBIDDEN", message: "forbidden" } });
+    return;
+  }
+
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(resolvedTarget);
+  } catch {
+    sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+    return;
+  }
+  if (!st.isFile()) {
+    sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+    return;
+  }
+
+  const ext = path.extname(resolvedTarget).toLowerCase();
+  const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+  const data = fs.readFileSync(resolvedTarget);
+  res.writeHead(200, {
+    "Content-Type": contentType,
+    "Content-Length": String(data.byteLength),
+    "Cache-Control": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(data);
+}
+
+function parseWatchProfile(raw: string | null, fallback: WatchProfile): WatchProfile {
+  if (raw === "full" || raw === "phone" || raw === "thumb") return raw;
+  return fallback;
+}
+
+function prepareUnixSocket(socketPath: string): void {
+  if (isWindowsPipePath(socketPath)) return;
+  const dir = path.dirname(socketPath);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // Directory may be owned by root/tmp; ignore if chmod not permitted.
+  }
+  try {
+    const st = fs.lstatSync(socketPath);
+    if (st.isSocket()) {
+      fs.unlinkSync(socketPath);
+    }
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+}
+
+export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<CanvasServerHandle> {
+  const socketPath = resolveCanvasSocketPath({
+    socketPath: options.socketPath,
+    configDir: options.configDir,
+  });
+  const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
+  const watchIntervalMs = options.watchIntervalMs ?? DEFAULT_WATCH_INTERVAL_MS;
+  const watchTtlMs = options.watchTtlMs ?? DEFAULT_WATCH_TTL_MS;
+  const defaultProfile = options.defaultProfile ?? "full";
+  const reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_MS;
+  const log: CanvasLogger = options.log ?? (() => {});
+
+  const core: CoreBridge =
+    options.core ?? new SocketCoreBridge(resolveCoreEndpoint(options.coreEndpoint));
+  const cache = new PaneOverlayCache({ maxStepsPerPane: options.maxStepsPerPane });
+  const viewers = new ViewerRegistry();
+
+  let closing = false;
+  let liveSubHandle: { close(): void } | null = null;
+  let reconnectTimer: NodeJS.Timeout | null = null;
+
+  const onLiveMessage = (msg: LiveMessage): void => {
+    cache.ingest(msg);
+    viewers.broadcast(msg);
+  };
+
+  const connectLiveSubscribe = async (): Promise<void> => {
+    if (closing) return;
+    try {
+      const handle = await core.subscribeLive(
+        ["frame", "overlay", "withheld"],
+        onLiveMessage,
+        (err) => {
+          liveSubHandle = null;
+          if (!closing) {
+            log("warn", "live.subscribe disconnected", {
+              error: err ? err.message : "eof",
+            });
+            scheduleReconnect();
+          }
+        },
+      );
+      if (closing) {
+        handle.close();
+        return;
+      }
+      liveSubHandle = handle;
+    } catch (err) {
+      if (!closing) {
+        log("warn", "live.subscribe connect failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        scheduleReconnect();
+      }
+    }
+  };
+
+  const scheduleReconnect = (): void => {
+    if (closing || reconnectTimer !== null) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connectLiveSubscribe();
+    }, reconnectDelayMs);
+    reconnectTimer.unref?.();
+  };
+
+  void connectLiveSubscribe();
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        sendJson(res, 405, { error: { code: "E_BAD_REQUEST", message: "method not allowed" } });
+        return;
+      }
+
+      const parsedUrl = new URL(req.url || "/", "http://canvas.local");
+      const pathname = normalizeCanvasPath(parsedUrl.pathname);
+
+      if (pathname === "/api/panes") {
+        try {
+          const status = await core.fleetStatus(AbortSignal.timeout(1500));
+          cache.setFleetNodes(status.nodes);
+        } catch {
+          // Best-effort refresh; keep cached node names when core/fleet is unreachable.
+        }
+        // Trust Trellis-Login only as display text (set by the overlord core front door).
+        const rawLogin = req.headers["trellis-login"];
+        const login =
+          typeof rawLogin === "string" && rawLogin.trim().length > 0 ? rawLogin.trim() : null;
+        sendJson(res, 200, {
+          login,
+          panes: cache.listPanes(),
+        });
+        return;
+      }
+
+      const stepsMatch = /^\/api\/([^/]+)\/([^/]+)\/steps$/.exec(pathname);
+      if (stepsMatch) {
+        const nodeId = decodeURIComponent(stepsMatch[1]);
+        const paneId = decodeURIComponent(stepsMatch[2]);
+        sendJson(res, 200, {
+          node_id: nodeId,
+          pane_id: paneId,
+          steps: cache.getSteps(nodeId, paneId),
+        });
+        return;
+      }
+
+      const streamMatch = /^\/([^/]+)\/([^/]+)\/stream$/.exec(pathname);
+      if (streamMatch && streamMatch[1] !== "api" && streamMatch[1] !== "lib") {
+        const nodeId = decodeURIComponent(streamMatch[1]);
+        const paneId = decodeURIComponent(streamMatch[2]);
+        const profile = parseWatchProfile(parsedUrl.searchParams.get("profile"), defaultProfile);
+        viewers.openStream({
+          nodeId,
+          paneId,
+          profile,
+          req,
+          res,
+          core,
+          watchIntervalMs,
+          watchTtlMs,
+          onError: (err) => log("warn", "live.watch failed", { node_id: nodeId, pane_id: paneId, error: err.message }),
+        });
+        return;
+      }
+
+      serveStaticFile(staticDir, pathname, res);
+    } catch (err) {
+      log("error", "canvas request failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: { code: "E_INTERNAL", message: "internal error" } });
+      } else if (!res.destroyed) {
+        res.destroy();
+      }
+    }
+  });
+
+  async function closeServer(): Promise<void> {
+    if (closing) return;
+    closing = true;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (liveSubHandle) {
+      liveSubHandle.close();
+      liveSubHandle = null;
+    }
+    viewers.closeAll();
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (!options.tcpListen && !isWindowsPipePath(socketPath)) {
+      try {
+        fs.unlinkSync(socketPath);
+      } catch {
+        // ignore if already removed
+      }
+    }
+  }
+
+  if (options.tcpListen) {
+    const host = options.tcpListen.host ?? "127.0.0.1";
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(options.tcpListen!.port, host, () => {
+        server.removeListener("error", reject);
+        resolve();
+      });
+    });
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : options.tcpListen.port;
+    const address = `http://${host}:${port}`;
+    return {
+      socketPath,
+      address,
+      cache,
+      close: closeServer,
+    };
+  }
+
+  prepareUnixSocket(socketPath);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      server.removeListener("error", reject);
+      if (!isWindowsPipePath(socketPath)) {
+        try {
+          fs.chmodSync(socketPath, 0o600);
+        } catch (err) {
+          reject(err);
+          return;
+        }
+      }
+      resolve();
+    });
+  });
+
+  return {
+    socketPath,
+    address: socketPath,
+    cache,
+    close: closeServer,
+  };
+}

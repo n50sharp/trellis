@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis App Canvas</title>
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Trellis App Canvas</h1>
+        <span id="stream-status" class="status-pill status-idle">Idle</span>
+      </div>
+      <div class="topbar-controls">
+        <label class="picker-label" for="pane-picker">Pane</label>
+        <select id="pane-picker" aria-label="Select pane">
+          <option value="">No panes active</option>
+        </select>
+        <button id="refresh-panes-btn" type="button" class="btn btn-secondary">Refresh</button>
+        <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="canvas-pane" aria-label="Live application viewport">
+        <div class="canvas-meta-bar">
+          <div class="lease-summary">
+            <span class="meta-label">Lease:</span>
+            <span id="lease-state" class="lease-badge lease-agent">agent</span>
+            <span id="lease-holder" class="holder-text">—</span>
+          </div>
+          <div id="input-mode-badge" class="input-mode-badge">Observing (agent control)</div>
+        </div>
+
+        <div id="canvas-stage" class="canvas-stage">
+          <canvas id="frame-canvas" width="1280" height="800"></canvas>
+          <canvas id="overlay-canvas" width="1280" height="800" tabindex="0" aria-label="Interactive app canvas"></canvas>
+          <div id="canvas-empty" class="canvas-empty">Select an active pane to watch live frames</div>
+        </div>
+      </section>
+
+      <aside class="side-panel" aria-label="Task and activity side panel">
+        <section id="tasks-region" class="panel-region tasks-region" aria-label="Current task, approval, lease, and steps">
+          <div class="region-header">
+            <div>
+              <h2 id="task-title" class="task-title">No pane selected</h2>
+              <p id="task-origin" class="task-origin">—</p>
+            </div>
+            <span id="step-count" class="count-pill">0 steps</span>
+          </div>
+
+          <div class="lease-controls" aria-label="Lease controls">
+            <div class="lease-buttons">
+              <button id="btn-take-over" type="button" class="btn btn-primary">Take over</button>
+              <button id="btn-pause" type="button" class="btn btn-secondary">Pause</button>
+              <button id="btn-resume" type="button" class="btn btn-secondary">Resume</button>
+            </div>
+            <div class="handback-row">
+              <input
+                id="handback-note"
+                type="text"
+                maxlength="2000"
+                placeholder="Note for agent on hand back (optional)"
+                aria-label="Hand back note"
+              />
+              <button id="btn-hand-back" type="button" class="btn btn-secondary">Hand back</button>
+            </div>
+            <p id="lease-feedback" class="feedback-line" aria-live="polite"></p>
+          </div>
+
+          <section id="approval-card" class="approval-card hidden" aria-label="Pending approval">
+            <div class="approval-head">
+              <span class="approval-tag">Approval required</span>
+              <span id="approval-expiry" class="approval-expiry">120s</span>
+            </div>
+            <dl class="approval-fields">
+              <div class="approval-row">
+                <dt>What</dt>
+                <dd id="approval-what">—</dd>
+              </div>
+              <div class="approval-row">
+                <dt>Class</dt>
+                <dd id="approval-class">—</dd>
+              </div>
+              <div class="approval-row">
+                <dt>Label</dt>
+                <dd id="approval-label">—</dd>
+              </div>
+              <div class="approval-row">
+                <dt>Origin</dt>
+                <dd id="approval-origin">—</dd>
+              </div>
+            </dl>
+            <div class="approval-actions">
+              <button id="btn-approve" type="button" class="btn btn-approve">Approve</button>
+              <button id="btn-deny" type="button" class="btn btn-deny">Deny</button>
+            </div>
+          </section>
+
+          <div class="steps-section">
+            <h3 class="subheading">Steps</h3>
+            <ol id="steps-list" class="steps-list"></ol>
+          </div>
+        </section>
+
+        <section id="chat-region" class="panel-region chat-region" aria-label="Activity feed">
+          <div class="region-header">
+            <h2 class="subheading">Activity feed</h2>
+          </div>
+          <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
+          <form id="chat-form" class="chat-form">
+            <label id="chat-label" class="chat-label" for="chat-input">chat arrives with missions</label>
+            <div class="chat-input-row">
+              <input
+                id="chat-input"
+                type="text"
+                disabled
+                placeholder="chat arrives with missions"
+                aria-label="chat arrives with missions"
+              />
+              <button id="btn-chat-send" type="submit" class="btn btn-secondary" disabled>Send</button>
+            </div>
+          </form>
+        </section>
+      </aside>
+    </main>
+
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>
