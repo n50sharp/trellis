@@ -69,7 +69,7 @@ Ubuntu ships Chromium only as a snap, which cannot run as another user with a pr
 deb would work on Debian only; full Chrome brings auto-update and more surface. Cost: we track Chromium security
 releases ourselves (one checksum bump per release).
 
-**B. Chromium's own sandbox inside the Trellis sandbox.** *Recommended:* keep Chromium's sandbox on if spike O8a
+**B. Chromium's own sandbox inside the Trellis sandbox. DECIDED (owner 2026-11-23, "ignore all the risk at this point, too much safeguards"): `--no-sandbox` for the slice, repo seccomp unchanged (spike O8a: Chromium's sandbox needs CLONE_NEWUSER, which the repo filter denies); revisit in R2.** *Recommended:* keep Chromium's sandbox on if spike O8a
 shows it starts inside bwrap (nested user namespace). If it does not, run with `--no-sandbox` for the slice, with
 the Trellis sandbox (agent uid, bwrap, seccomp, cgroup, nftables fence, tunnel-only egress) as the boundary, and
 revisit before E16 ships in R2 (option: a seccomp profile that allows Chromium's namespace sandbox). Accepted risk if
