@@ -169,7 +169,12 @@ install_main() {
 	say "checksums ok: SHA256SUMS and $debs"
 
 	# 3. Install the package (postinst enables the unit; it starts only once core.toml exists).
-	${TRELLIS_DPKG:-dpkg -i} "$deb" || die 6 "package install failed"
+	#    dpkg honours the caller's umask, and this script runs under 077 so secrets elsewhere stay private;
+	#    the package's own paths must still be world-readable and executable: the agent user runs trellisd.
+	( umask 022; ${TRELLIS_DPKG:-dpkg -i} "$deb" ) || die 6 "package install failed"
+	chmod 0755 "$ROOT/opt/trellis" "$BIN" 2>/dev/null || true
+	for b in trellisd trellis-boot; do [ -f "$BIN/$b" ] && chmod 0755 "$BIN/$b"; done
+	if [ -d "$ETC/policy" ]; then chmod -R a+rX "$ETC/policy"; fi
 	[ -x "$BIN/trellisd" ] || die 6 "package did not install $BIN/trellisd"
 
 	# 4. Config, auth key, invite, pin (0600, root), then `trellisd realm pin`.
