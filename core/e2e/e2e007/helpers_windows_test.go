@@ -391,6 +391,7 @@ func (*lxdBox) restart(t *testing.T)                        { t.Helper() }
 func (*lxdBox) addProxyDevice(t *testing.T, _, _, _ string) { t.Helper() }
 func (*lxdBox) removeDevice(string)                         {}
 func (*lxdBox) pullFile(t *testing.T, _, _ string)          { t.Helper() }
+func (*lxdBox) pushFile(t *testing.T, _, _ string)          { t.Helper() }
 func (*lxdBox) exec(...string) (string, error)              { return "", fmt.Errorf("lxd unsupported on windows") }
 func (*lxdBox) mustExec(t *testing.T, _ ...string) string   { t.Helper(); return "" }
 func extractTar(_, _ string) error                          { return fmt.Errorf("tar unsupported") }

@@ -439,3 +439,11 @@ func osProcPaused(pid int) bool {
 	i := strings.LastIndexByte(s, ')')
 	return i >= 0 && i+2 < len(s) && s[i+2] == 'T'
 }
+
+// pushFile copies a host file into the container (dst is the absolute path inside it).
+func (b *lxdBox) pushFile(t *testing.T, src, dst string) {
+	t.Helper()
+	if out, err := exec.Command("lxc", "file", "push", "-q", src, b.name+dst).CombinedOutput(); err != nil {
+		t.Fatalf("lxc file push %s -> %s%s: %v\n%s", src, b.name, dst, err, out)
+	}
+}
