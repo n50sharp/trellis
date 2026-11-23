@@ -276,7 +276,27 @@ func TestS02_InstallLineWindows(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	elapsed := time.Since(start)
 	if err != nil {
-		t.Fatalf("Windows install line failed (%v, %s):\n%s", err, elapsed, redactInstallLine(string(out)))
+		// Before cleanup purges the install, record why the boot task did not bring trellisd up.
+		diag, _ := exec.Command("powershell", "-NoProfile", "-Command",
+			"Get-ScheduledTaskInfo -TaskName TrellisBoot | Format-List LastRunTime,LastTaskResult,NumberOfMissedRuns; "+
+				"(Get-ScheduledTask -TaskName TrellisBoot).Actions | Format-List Execute,Arguments").CombinedOutput()
+		pf := filepath.Join(os.Getenv("ProgramFiles"), "Trellis", "bin")
+		boot := exec.Command(filepath.Join(pf, "trellis-boot.exe"), "run", "--bin-dir", pf, "--state-dir", stateDir, "--",
+			"--ledger", filepath.Join(stateDir, "ledger.db"), "--policy", filepath.Join(os.Getenv("ProgramData"), "Trellis", "policy"))
+		var bootOut strings.Builder
+		boot.Stdout, boot.Stderr = &bootOut, &bootOut
+		if boot.Start() == nil {
+			done := make(chan struct{})
+			go func() { _ = boot.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(15 * time.Second):
+				_ = boot.Process.Kill()
+				<-done
+			}
+		}
+		t.Fatalf("Windows install line failed (%v, %s):\n%s\n--- TrellisBoot task:\n%s\n--- trellis-boot run by hand (15 s):\n%s",
+			err, elapsed, redactInstallLine(string(out)), diag, redactInstallLine(bootOut.String()))
 	}
 	if elapsed > 60*time.Second {
 		t.Fatalf("Windows install line took %s (> 60s)", elapsed)
