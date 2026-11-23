@@ -59,7 +59,7 @@ runs once, take over and hand back with no typed characters stored anywhere, tru
 lease or input dropped, aux cannot forge origin core), stop and ledger verify. Builders never run it (fleet lesson
 2026-11-22: no root-only test in an accept line); their accept lines run unit and `--dry` checks only.
 
-## Owner decisions (DECIDED (owner 2026-11-23): all on the recommended defaults; J: no real app named yet, e2e008 uses the shop test app, the owner names one for O8k later)
+## Owner decisions (DECIDED (owner 2026-11-23): all on the recommended defaults; J: e2e008 uses the shop test app; the owner named https://godseye.watch/ (heavy WebGL 3D globe, no login) for O8k, its hosts allowed in policy for that session only)
 
 Builders (owner 2026-11-23): mostly t3-claude, some t3-agy. t3-agy: T091, T094, T095 (aux, no trust boundary of their own); every core, security and trust-boundary card, wave 0 and the e2e008 suite on t3-claude.
 
