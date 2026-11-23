@@ -12,6 +12,6 @@
     "static"
   ],
   "scripts": {
-    "test": "node --test src/server/*.test.ts static/lib/*.test.mjs"
+    "test": "node --test \"src/**/*.test.ts\" \"static/**/*.test.mjs\""
   }
 }
