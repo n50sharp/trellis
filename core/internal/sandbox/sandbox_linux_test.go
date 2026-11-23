@@ -517,3 +517,111 @@ func TestWrapExecRunsUnprivileged(t *testing.T) {
 		})
 	}
 }
+
+func TestWrapWithSeccompFDGolden(t *testing.T) {
+	origSys := listSystemROPaths
+	origBwrap := resolveBwrapExe
+	listSystemROPaths = func() []string { return []string{"/usr", "/lib"} }
+	resolveBwrapExe = func() string { return "/usr/bin/bwrap" }
+	t.Cleanup(func() {
+		listSystemROPaths = origSys
+		resolveBwrapExe = origBwrap
+	})
+
+	view := View{Workspace: "/srv/trellis/ws/coder", Home: "/var/lib/trellis/agents/coder"}
+	mech, exe2, args2, err := WrapWithSeccompFD(Mechanism{Name: ModeBwrap}, view, 5, "", "/opt/chs/chrome", []string{"--headless"})
+	if err != nil {
+		t.Fatalf("WrapWithSeccompFD(bwrap): %v", err)
+	}
+	if mech.Name != ModeBwrap || exe2 != "/usr/bin/bwrap" {
+		t.Fatalf("got (%v, %q)", mech, exe2)
+	}
+	joined := strings.Join(args2, " ")
+	if !strings.Contains(joined, "--seccomp 5 -- /opt/chs/chrome --headless") {
+		t.Fatalf("args2 missing --seccomp 5: %q", args2)
+	}
+
+	mechL, exeL, argsL, err := WrapWithSeccompFD(Mechanism{Name: ModeLandlock}, view, 5, "/opt/bin/trellisd", "/opt/chs/chrome", []string{"--headless"})
+	if err != nil {
+		t.Fatalf("WrapWithSeccompFD(landlock): %v", err)
+	}
+	if mechL.Name != ModeLandlock || exeL != "/opt/bin/trellisd" || argsL[0] != "sandbox-exec" || argsL[len(argsL)-1] != "--headless" {
+		t.Fatalf("landlock = (%v, %q, %q)", mechL, exeL, argsL)
+	}
+}
+
+func TestBwrapSeccompFD5WithPipes(t *testing.T) {
+	if os.Getenv("TRELLIS_BWRAP_FD5_CHILD") == "1" {
+		if err := unix.Unshare(unix.CLONE_NEWUSER); !errors.Is(err, unix.EPERM) {
+			t.Fatalf("unshare(CLONE_NEWUSER) = %v, want EPERM", err)
+		}
+		in := os.NewFile(3, "fd3")
+		out := os.NewFile(4, "fd4")
+		buf := make([]byte, 256)
+		n, err := in.Read(buf)
+		if err != nil {
+			t.Fatalf("read fd3: %v", err)
+		}
+		if _, err := out.Write(buf[:n]); err != nil {
+			t.Fatalf("write fd4: %v", err)
+		}
+		return
+	}
+	mech := Probe()
+	if !mech.BwrapOK {
+		t.Skipf("bwrap unavailable: %s", mech.Reason)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ws, home := filepath.Join(dir, "ws"), filepath.Join(dir, "home")
+	for _, d := range []string{ws, home} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := View{Workspace: ws, Home: home, ReadOnly: []string{filepath.Dir(exe)}}
+	_, exe2, args2, err := WrapWithSeccompFD(Mechanism{Name: ModeBwrap}, view, 5, "", exe, []string{"-test.run=^TestBwrapSeccompFD5WithPipes$"})
+	if err != nil {
+		t.Fatalf("WrapWithSeccompFD: %v", err)
+	}
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seccompPipe, err := SeccompFilterPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe2, args2...)
+	cmd.Env = []string{"TRELLIS_BWRAP_FD5_CHILD=1"}
+	cmd.ExtraFiles = []*os.File{inR, outW, seccompPipe}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	_ = inR.Close()
+	_ = outW.Close()
+	_ = seccompPipe.Close()
+	defer func() { _ = inW.Close(); _ = outR.Close() }()
+
+	msg := []byte(`{"id":1,"method":"Browser.getVersion"}` + "\x00")
+	if _, err := inW.Write(msg); err != nil {
+		t.Fatalf("write pipe: %v", err)
+	}
+	got := make([]byte, len(msg))
+	if _, err := outR.Read(got); err != nil {
+		t.Fatalf("read pipe: %v", err)
+	}
+	if string(got) != string(msg) {
+		t.Fatalf("got %q, want %q", got, msg)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+}

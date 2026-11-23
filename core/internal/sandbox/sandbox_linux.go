@@ -171,7 +171,24 @@ func probeOS(mode Mode) Mechanism {
 	return mech
 }
 
+// WrapWithSeccompFD wraps exe under mech and view with an explicit bwrap --seccomp
+// descriptor (5 for kind pane so CDP pipes sit on fds 3 and 4; SeccompFD=3 otherwise).
+func WrapWithSeccompFD(mech Mechanism, view View, seccompFD int, selfExe, exe string, args []string) (Mechanism, string, []string, error) {
+	if seccompFD <= 0 {
+		seccompFD = SeccompFD
+	}
+	if mech.Name == ModeAuto || mech.Name == "" {
+		mech = probeOS(ModeAuto)
+	}
+	exe2, args2, err := wrapOSWithSeccompFD(mech, view, seccompFD, selfExe, exe, args)
+	return mech, exe2, args2, err
+}
+
 func wrapOS(mech Mechanism, view View, exe string, args []string) (string, []string, error) {
+	return wrapOSWithSeccompFD(mech, view, SeccompFD, "", exe, args)
+}
+
+func wrapOSWithSeccompFD(mech Mechanism, view View, seccompFD int, selfExe, exe string, args []string) (string, []string, error) {
 	if strings.TrimSpace(exe) == "" {
 		return "", nil, errs.New(errs.EBadRequest, "sandbox: target executable must not be empty")
 	}
@@ -227,14 +244,17 @@ func wrapOS(mech Mechanism, view View, exe string, args []string) (string, []str
 			clean := filepath.Clean(b)
 			outArgs = append(outArgs, "--bind", clean, clean)
 		}
-		outArgs = append(outArgs, "--seccomp", fmt.Sprintf("%d", SeccompFD), "--", exe)
+		outArgs = append(outArgs, "--seccomp", strconv.Itoa(seccompFD), "--", exe)
 		outArgs = append(outArgs, args...)
 		return bwrapExe, outArgs, nil
 
 	case ModeLandlock:
-		selfExe, err := resolveSelfExe()
-		if err != nil {
-			return "", nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: resolve self executable: %v", err))
+		if strings.TrimSpace(selfExe) == "" {
+			var err error
+			selfExe, err = resolveSelfExe()
+			if err != nil {
+				return "", nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: resolve self executable: %v", err))
+			}
 		}
 		outArgs := []string{
 			"sandbox-exec",

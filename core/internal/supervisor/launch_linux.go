@@ -103,6 +103,7 @@ func buildLinuxCmd(spec Spec, fixedEnv []string, uid, gid uint32, noSetGroups bo
 	cmd.Env = fixedEnv
 	cmd.Stdout = spec.Stdout
 	cmd.Stderr = spec.Stderr
+	cmd.ExtraFiles = spec.ExtraFiles
 	sys := &syscall.SysProcAttr{
 		Credential: &syscall.Credential{
 			Uid:         uid,
