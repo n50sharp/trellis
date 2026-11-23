@@ -334,8 +334,15 @@ func TestS02_InstallLineWindows(t *testing.T) {
 		NodeID string `json:"node_id"`
 		Host   string `json:"host"`
 	}
-	if err := json.Unmarshal(rsOut, &mnRS); err != nil || mnRS.State != "connected" || mnRS.NodeID == "" {
+	if err := json.Unmarshal(rsOut, &mnRS); err != nil || mnRS.State != "connected" {
 		t.Fatalf("unexpected Windows installed realm status %q: %v", string(rsOut), err)
+	}
+	// realm status carries no node id; the minion's id is the file the core wrote at join.
+	if b, err := os.ReadFile(filepath.Join(stateDir, "fleetd", "node_id")); err == nil {
+		mnRS.NodeID = strings.TrimSpace(string(b))
+	}
+	if mnRS.NodeID == "" {
+		t.Fatalf("Windows minion has no fleetd\\node_id after join")
 	}
 
 	// Verify overlord registry row active + join event + hello delivery.
