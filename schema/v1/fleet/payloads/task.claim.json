@@ -1,0 +1,32 @@
+{
+  "title": "task.claim",
+  "description": "Minion A8 claims a task run with a lease (design 4, E31-S02); renewed by sending task.claim again before lease_expires.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "run_id",
+    "lease_expires"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "lease_expires": {
+      "type": "string",
+      "description": "RFC 3339 time."
+    },
+    "agent": {
+      "type": "string"
+    },
+    "renew": {
+      "type": "boolean"
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    }
+  }
+}

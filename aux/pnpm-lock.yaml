@@ -64,6 +64,10 @@ importers:
 
   packages/aux-sdk: {}
 
+  packages/canvas: {}
+
+  packages/checkpoints: {}
+
   packages/cli:
     dependencies:
       '@trellis/aux-sdk':
@@ -82,6 +86,12 @@ importers:
         specifier: workspace:*
         version: link:../aux-sdk
 
+  packages/fleet:
+    dependencies:
+      '@trellis/aux-sdk':
+        specifier: workspace:*
+        version: link:../aux-sdk
+
   packages/memory:
     dependencies:
       '@trellis/aux-sdk':
@@ -90,6 +100,17 @@ importers:
       sqlite-vec:
         specifier: file:../../vendor/sqlite-vec/sqlite-vec-0.1.9.tgz
         version: file:vendor/sqlite-vec/sqlite-vec-0.1.9.tgz
+
+  packages/mission:
+    dependencies:
+      '@trellis/aux-sdk':
+        specifier: workspace:*
+        version: link:../aux-sdk
+      '@trellis/fleet':
+        specifier: workspace:*
+        version: link:../fleet
+
+  packages/pane: {}
 
   packages/scheduler:
     dependencies:

@@ -1,0 +1,17 @@
+{
+  "title": "ledger.ack",
+  "description": "Overlord acks the highest contiguous verified seq of a ledger.batch (design 4, E13-S01).",
+  "type": "object",
+  "required": [
+    "acked_seq"
+  ],
+  "properties": {
+    "acked_seq": {
+      "type": "integer"
+    },
+    "reason": {
+      "type": "string",
+      "description": "Set when a batch was refused (gap, broken chain)."
+    }
+  }
+}

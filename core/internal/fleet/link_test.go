@@ -104,7 +104,7 @@ func TestLinkSendAndReceive(t *testing.T) {
 	if err := p.mn.Send("heartbeat", map[string]any{"node_id": "m1"}); err == nil {
 		t.Error("Send with a payload that fails the schema must fail")
 	}
-	if err := p.mn.Send("task.assign", nil); err == nil {
+	if err := p.mn.Send("task.steer", nil); err == nil {
 		t.Error("Send of an unknown kind must fail")
 	}
 	if err := p.ov.OnKind("bogus", nil); err == nil {
@@ -193,9 +193,9 @@ func TestLinkRejectsLoudly(t *testing.T) {
 
 	m1 := p.hub.Client("m1")
 	m2 := p.hub.Client("m2")
-	_ = m1.Publish("trellis.v1.m.m1.evt.heartbeat", sealRaw(t, hb("m1"), nil), "")                                                                       // unsigned
-	_ = m1.Publish("trellis.v1.m.m1.evt.task", sealRaw(t, envelope.Envelope{Realm: "r1", Epoch: 2, Sender: "m1", Kind: "task.assign"}, p.keys.node), "") // unknown kind
-	_ = m2.Publish("trellis.v1.m.m1.evt.heartbeat", sealRaw(t, hb("m1"), p.keys.node), "")                                                               // replay by another node
+	_ = m1.Publish("trellis.v1.m.m1.evt.heartbeat", sealRaw(t, hb("m1"), nil), "")                                                                      // unsigned
+	_ = m1.Publish("trellis.v1.m.m1.evt.task", sealRaw(t, envelope.Envelope{Realm: "r1", Epoch: 2, Sender: "m1", Kind: "task.steer"}, p.keys.node), "") // unknown kind
+	_ = m2.Publish("trellis.v1.m.m1.evt.heartbeat", sealRaw(t, hb("m1"), p.keys.node), "")                                                              // replay by another node
 	old := hb("m1")
 	old.Epoch = 1
 	_ = m1.Publish("trellis.v1.m.m1.evt.heartbeat", sealRaw(t, old, p.keys.node), "") // stale epoch

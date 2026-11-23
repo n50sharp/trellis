@@ -180,7 +180,10 @@
         "role_change",
         "realm_conflict",
         "peer_rejected",
-        "node_health"
+        "node_health",
+        "mission_created",
+        "mission_planned",
+        "mission_state_change"
       ]
     },
     "Point": {
@@ -296,7 +299,10 @@
     "role_change",
     "realm_conflict",
     "peer_rejected",
-    "node_health"
+    "node_health",
+    "mission_created",
+    "mission_planned",
+    "mission_state_change"
   ],
   "kinds": {
     "user_msg": {
@@ -1657,6 +1663,14 @@
         "update_of": {
           "type": "string",
           "description": "event_id of the pane_action this record updates (design 10.3 action_update)."
+        },
+        "mission_id": {
+          "type": "string",
+          "description": "Set when the step runs for a mission task (spec 009 O9b)."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "E31 task the step runs for."
         }
       },
       "description": "One pane step (design 3 plus 10.3). A follow-up record for an overlay action_update sets update_of to the original event_id and repeats the original's fields with the new result, approval_state and after_hash."
@@ -2843,6 +2857,280 @@
         },
         "detail": {
           "type": "string"
+        }
+      }
+    },
+    "mission_created": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "Owner created a mission (spec 009 scenario 1, design decision 1). text is the plain-words goal as typed; the structured fields are stored as given (the planner parses).",
+      "required": [
+        "mission_id",
+        "text"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string",
+          "description": "m-<ulid>"
+        },
+        "text": {
+          "type": "string"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "success_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "type": "string",
+          "description": "What is in and out of bounds."
+        },
+        "area_asset": {
+          "type": "string",
+          "description": "The area or asset the mission watches."
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "description": "App record (spec 009): a task or mission names the app it runs in. A plain http(s) origin string means source web.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "app_id",
+                  "source"
+                ],
+                "properties": {
+                  "app_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "web",
+                      "desktop"
+                    ]
+                  },
+                  "origin": {
+                    "type": "string",
+                    "description": "source web: http(s) origin opened in an E16 pane (spec 008)."
+                  },
+                  "command": {
+                    "type": "string",
+                    "description": "source desktop: launch command on the E16-S08 virtual desktop."
+                  }
+                }
+              }
+            ]
+          },
+          "description": "Apps the mission may use; empty = the node's configured pane apps."
+        },
+        "time_window": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "tz": {
+              "type": "string"
+            }
+          },
+          "description": "Times as HH:MM or RFC 3339."
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "by": {
+          "type": "string",
+          "description": "human:<login>, overlord, or agent:<id>."
+        }
+      }
+    },
+    "mission_planned": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S02"
+      ],
+      "description": "The overlord planner's plan for a mission, or an owner edit of it (mission.plan_edit, revision + 1). Each step becomes one E31 task on mission.start.",
+      "required": [
+        "mission_id",
+        "revision",
+        "steps"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string",
+          "description": "m-<ulid>"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "step_no",
+              "instruction",
+              "assignee"
+            ],
+            "properties": {
+              "step_no": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "instruction": {
+                "type": "string"
+              },
+              "assignee": {
+                "type": "string",
+                "pattern": "^(minion|capability):.+$"
+              },
+              "app": {
+                "description": "App record (spec 009): a task or mission names the app it runs in. A plain http(s) origin string means source web.",
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "app_id",
+                      "source"
+                    ],
+                    "properties": {
+                      "app_id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string",
+                        "enum": [
+                          "web",
+                          "desktop"
+                        ]
+                      },
+                      "origin": {
+                        "type": "string",
+                        "description": "source web: http(s) origin opened in an E16 pane (spec 008)."
+                      },
+                      "command": {
+                        "type": "string",
+                        "description": "source desktop: launch command on the E16-S08 virtual desktop."
+                      }
+                    }
+                  }
+                ]
+              },
+              "app_id": {
+                "type": "string"
+              },
+              "app_origin": {
+                "type": "string"
+              },
+              "criterion_refs": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "task_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "planned_by": {
+          "type": "string",
+          "description": "agent id of the overlord planning turn."
+        },
+        "by": {
+          "type": "string",
+          "description": "human:<login>, overlord, or agent:<id>."
+        }
+      }
+    },
+    "mission_state_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01",
+        "E36-S02"
+      ],
+      "description": "Mission state machine transition (draft -> planned -> running <-> blocked -> judging -> done|failed); the mission table is a projection of these.",
+      "required": [
+        "mission_id",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string",
+          "description": "m-<ulid>"
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "planned",
+            "running",
+            "blocked",
+            "judging",
+            "done",
+            "failed"
+          ]
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "planned",
+            "running",
+            "blocked",
+            "judging",
+            "done",
+            "failed"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string",
+          "description": "human:<login>, overlord, or agent:<id>."
         }
       }
     }

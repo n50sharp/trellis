@@ -384,6 +384,161 @@
         "E17-S06"
       ],
       "notes": "rolls back workspace files to a checkpoint snapshot, appends checkpoint restored event to ledger; refuses with E_CONFLICT while the agent is running"
+    },
+    "fleet.tasks.create": {
+      "by": "overlord",
+      "params": {
+        "title": "string",
+        "body": "string|object",
+        "assignee": "string (minion:<id>|capability:<c>)",
+        "idempotency_key": "string",
+        "priority": "int?",
+        "model": "string?",
+        "skills": "[string]?",
+        "caps": "object? (E20 per-task caps)",
+        "parents": "[task_id]?",
+        "mission_id": "string?",
+        "app": "object? (app record)"
+      },
+      "result": {
+        "task": "{task_id, idempotency_key, title, body, assignee, state: todo|ready|claimed|running|returned|review|accepted|blocked|done, priority, model?, skills[], failures, block_reason?, mission_id?, app?, parents[], created_at, updated_at}",
+        "created": "bool (false = an existing task for a repeated idempotency_key)"
+      },
+      "stories": [
+        "E31-S01"
+      ],
+      "notes": "overlord aux A9 work queue (fleet.db tasks, design 3.5); appends task_assigned before projecting; a child with open parents stays todo; spec 009 O9c",
+      "implemented": false
+    },
+    "fleet.tasks.get": {
+      "by": "overlord",
+      "params": {
+        "task_id": "string"
+      },
+      "result": {
+        "task": "{task_id, idempotency_key, title, body, assignee, state: todo|ready|claimed|running|returned|review|accepted|blocked|done, priority, model?, skills[], failures, block_reason?, mission_id?, app?, parents[], created_at, updated_at}",
+        "links": "[{parent, child}]",
+        "runs": "[{run_id, node_id, lease_expires?, outcome?}]",
+        "comments": "[{comment_id, by, text, at}]",
+        "attachments": "[{attachment_id, blob_ref, name?, mime?}]"
+      },
+      "stories": [
+        "E31-S01"
+      ],
+      "notes": "E_NOT_FOUND for an unknown task_id",
+      "implemented": false
+    },
+    "fleet.tasks.list": {
+      "by": "overlord",
+      "params": {
+        "state": "string?",
+        "mission_id": "string?",
+        "assignee": "string?",
+        "limit": "int? (default 100)"
+      },
+      "result": {
+        "tasks": "[task]"
+      },
+      "stories": [
+        "E31-S01"
+      ],
+      "notes": "filters combine with AND",
+      "implemented": false
+    },
+    "fleet.tasks.comment": {
+      "by": "overlord",
+      "params": {
+        "task_id": "string",
+        "text": "string",
+        "by": "string?"
+      },
+      "result": {
+        "comment_id": "string"
+      },
+      "stories": [
+        "E31-S01"
+      ],
+      "notes": "comment text is user content (never logged at INFO and above)",
+      "implemented": false
+    },
+    "fleet.tasks.attach": {
+      "by": "overlord",
+      "params": {
+        "task_id": "string",
+        "blob_ref": "string (sha256:<hex>)",
+        "name": "string?",
+        "mime": "string?"
+      },
+      "result": {
+        "attachment_id": "string"
+      },
+      "stories": [
+        "E31-S01"
+      ],
+      "notes": "blob refs only, never bytes",
+      "implemented": false
+    },
+    "mission.create": {
+      "by": "overlord",
+      "params": {
+        "text": "string (the goal in plain words)",
+        "fields": "{objective?, success_criteria[]?, scope?, area_asset?, apps[]?, time_window?, constraints[]?, interests[]?}?"
+      },
+      "result": {
+        "mission": "{mission_id, text, objective, success_criteria[], scope, area_asset?, apps[], time_window?, constraints[], interests[], state: draft|planned|running|blocked|judging|done|failed, plan_revision, planned_by?, created_at}"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "stores text and fields as given (no parsing; the planner parses), appends mission_created, state draft; spec 009 design decision 1",
+      "implemented": false
+    },
+    "mission.plan": {
+      "by": "agent",
+      "params": {
+        "mission_id": "string"
+      },
+      "result": {
+        "mission": "{mission_id, text, objective, success_criteria[], scope, area_asset?, apps[], time_window?, constraints[], interests[], state: draft|planned|running|blocked|judging|done|failed, plan_revision, planned_by?, created_at}",
+        "minions": "[{node_id, online, capabilities[], apps[]}]"
+      },
+      "stories": [
+        "E36-S02"
+      ],
+      "notes": "overlord agent tool: the mission fields and the online minions for the planning turn; the plan itself is recorded as mission_planned",
+      "implemented": false
+    },
+    "mission.plan_edit": {
+      "by": "overlord",
+      "params": {
+        "mission_id": "string",
+        "revision": "int (the revision being edited)",
+        "steps": "[{step_no, instruction, assignee: minion:<id>|capability:<c>, app_id?, app_origin?, criterion_refs[]}]"
+      },
+      "result": {
+        "revision": "int"
+      },
+      "stories": [
+        "E36-S02"
+      ],
+      "notes": "owner edit before mission.start; appends mission_planned with revision + 1; E_CONFLICT for a stale revision or a started mission",
+      "implemented": false
+    },
+    "mission.start": {
+      "by": "overlord",
+      "params": {
+        "mission_id": "string"
+      },
+      "result": {
+        "mission_id": "string",
+        "state": "string",
+        "task_ids": "[string]"
+      },
+      "stories": [
+        "E36-S02"
+      ],
+      "notes": "creates one E31 task per step (idempotency key mission_id/step_no, so a repeat returns the same ids) and appends mission_state_change to running",
+      "implemented": false
     }
   },
   "bus": {
