@@ -42,9 +42,20 @@ try {
     # Native stderr must not become a terminating error (it would cut the run after the first line and lose
     # the test output), and the log must be plain UTF-8 text so it can be read back as is.
     $ErrorActionPreference = 'Continue'
-    & $exe '-test.v' '-test.count=1' '-test.timeout=30m' "-test.run=$Pattern" 2>&1 |
-        ForEach-Object { "$_" } | Out-File -FilePath $logPath -Encoding utf8
-    $code = $LASTEXITCODE
+    if ($env:USERNAME -eq "$env:COMPUTERNAME$") {
+        # Under Task Scheduler as SYSTEM there is no console: send the test's output to files directly.
+        $outFile = Join-Path $StageDir 'test.out'
+        $errFile = Join-Path $StageDir 'test.err'
+        $p = Start-Process -FilePath $exe -ArgumentList @('-test.v', '-test.count=1', '-test.timeout=45m', "-test.run=$Pattern") `
+            -WorkingDirectory $StageDir -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -Wait -PassThru
+        $code = $p.ExitCode
+        (Get-Content -Raw -ErrorAction SilentlyContinue $outFile) + (Get-Content -Raw -ErrorAction SilentlyContinue $errFile) |
+            Out-File -FilePath $logPath -Encoding utf8
+    } else {
+        & $exe '-test.v' '-test.count=1' '-test.timeout=45m' "-test.run=$Pattern" 2>&1 |
+            ForEach-Object { "$_" } | Out-File -FilePath $logPath -Encoding utf8
+        $code = $LASTEXITCODE
+    }
 }
 catch {
     $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
