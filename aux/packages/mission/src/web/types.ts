@@ -1,0 +1,119 @@
+// Types for the /mission/ web shell and API routes (spec 009 design decisions 1, 5, 7;
+// schema/v1/aux-api.json mission.create, mission.plan, mission.plan_edit, mission.start;
+// docs/spec/05-design.md section 3.5).
+
+import type { MissionState } from "../index.ts";
+
+export interface AppRecord {
+  app_id: string;
+  name?: string;
+  source: "web" | "desktop";
+  origin?: string;
+  command?: string;
+}
+
+export type MissionAppRef = string | AppRecord;
+
+export interface TimeWindow {
+  from?: string;
+  to?: string;
+  tz?: string;
+}
+
+export interface MissionFields {
+  objective?: string;
+  success_criteria?: string[];
+  scope?: string;
+  area_asset?: string;
+  apps?: MissionAppRef[];
+  time_window?: TimeWindow | null;
+  constraints?: string[];
+  interests?: string[];
+}
+
+export interface MissionRecord {
+  mission_id: string;
+  text: string;
+  objective: string;
+  success_criteria: string[];
+  scope: string;
+  area_asset?: string;
+  apps: MissionAppRef[];
+  time_window?: TimeWindow | null;
+  constraints: string[];
+  interests: string[];
+  state: MissionState;
+  plan_revision: number;
+  planned_by?: string;
+  created_at: string | number;
+  report_ref?: string;
+}
+
+export interface PlanStep {
+  step_no: number;
+  instruction: string;
+  assignee: string;
+  app?: MissionAppRef;
+  app_id?: string;
+  app_origin?: string;
+  criterion_refs?: number[];
+  task_id?: string;
+}
+
+export interface MissionPlan {
+  mission_id: string;
+  revision: number;
+  steps: PlanStep[];
+  planned_by?: string;
+}
+
+export interface CreateMissionInput {
+  text: string;
+  fields?: MissionFields;
+}
+
+export interface EditPlanInput {
+  mission_id: string;
+  revision: number;
+  steps: PlanStep[];
+}
+
+export interface StartMissionResult {
+  mission_id: string;
+  state: MissionState;
+  task_ids: string[];
+}
+
+export interface MissionWebService {
+  listMissions(): Promise<MissionRecord[]> | MissionRecord[];
+  createMission(
+    input: CreateMissionInput,
+    actor?: string,
+  ): Promise<{ mission: MissionRecord } | MissionRecord> | { mission: MissionRecord } | MissionRecord;
+  getPlan(
+    missionId: string,
+  ):
+    | Promise<{ mission: MissionRecord; plan: MissionPlan | null } | null>
+    | { mission: MissionRecord; plan: MissionPlan | null }
+    | null;
+  editPlan(
+    input: EditPlanInput,
+    actor?: string,
+  ): Promise<{ revision: number; plan?: MissionPlan }> | { revision: number; plan?: MissionPlan };
+  startMission(
+    missionId: string,
+    actor?: string,
+  ): Promise<StartMissionResult> | StartMissionResult;
+}
+
+export class MissionWebError extends Error {
+  readonly code: string;
+  readonly retryable: boolean;
+
+  constructor(code: string, message: string, retryable = false) {
+    super(message);
+    this.name = "MissionWebError";
+    this.code = code;
+    this.retryable = retryable;
+  }
+}

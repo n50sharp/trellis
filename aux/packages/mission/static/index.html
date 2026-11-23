@@ -1,13 +1,215 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Trellis Mission</title>
-</head>
-<body>
-  <!-- /mission/ full page (spec 009). Wave-0 frame: T105 adds the top bar, #tabs, #tab-mission, #kanban and #chat. -->
-  <main id="mission"></main>
-  <script type="module" src="./board.mjs"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis Mission</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./mission.css" />
+  </head>
+  <body>
+    <header class="topbar card">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Trellis Mission</h1>
+        <span id="mission-state" class="status-pill state-draft">No mission</span>
+      </div>
+      <div class="topbar-controls">
+        <label class="picker-label" for="mission-picker">Mission</label>
+        <select id="mission-picker" aria-label="Select mission">
+          <option value="">No missions yet</option>
+        </select>
+        <button id="refresh-missions-btn" type="button" class="btn">Refresh</button>
+        <button id="new-mission-btn" type="button" class="btn btn-primary">New mission</button>
+        <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
+      </div>
+    </header>
+
+    <nav id="tabs" class="tabs-bar" aria-label="Mission views">
+      <button id="tab-btn-mission" type="button" class="tab-btn active" data-tab="mission" aria-selected="true">
+        Mission
+      </button>
+    </nav>
+
+    <main id="mission" class="mission-shell">
+      <section id="tab-mission" class="tab-panel" aria-label="Mission workspace">
+        <section id="create-panel" class="card panel" aria-label="Create mission">
+          <div class="panel-header">
+            <h2>New mission</h2>
+            <span class="muted-note">Plain-words goal plus reviewable fields</span>
+          </div>
+          <form id="create-form" class="create-form">
+            <label class="field-block" for="goal-text">
+              <span class="field-label">Goal (plain words)</span>
+              <textarea
+                id="goal-text"
+                rows="3"
+                placeholder="Describe what you want done, in which apps, during what window, and what to watch for..."
+              ></textarea>
+            </label>
+
+            <div class="fields-grid">
+              <label class="field-block" for="field-objective">
+                <span class="field-label">Objective</span>
+                <input id="field-objective" type="text" placeholder="Concise mission objective" />
+              </label>
+
+              <label class="field-block" for="field-area-asset">
+                <span class="field-label">Area / asset</span>
+                <input id="field-area-asset" type="text" placeholder="Area, service, or asset" />
+              </label>
+
+              <label class="field-block" for="field-scope">
+                <span class="field-label">Scope</span>
+                <input id="field-scope" type="text" placeholder="In-bounds and out-of-bounds" />
+              </label>
+
+              <div class="field-block">
+                <span class="field-label">Window (from / to / tz)</span>
+                <div class="window-row">
+                  <input id="field-window-from" type="text" placeholder="09:00" aria-label="Window start" />
+                  <input id="field-window-to" type="text" placeholder="17:00" aria-label="Window end" />
+                  <input id="field-window-tz" type="text" placeholder="UTC" aria-label="Window timezone" />
+                </div>
+              </div>
+            </div>
+
+            <div class="lists-grid">
+              <div class="field-block">
+                <span class="field-label">Success criteria</span>
+                <div class="list-add-row">
+                  <input id="criteria-input" type="text" placeholder="Add criterion" aria-label="Add success criterion" />
+                  <button id="btn-add-criterion" type="button" class="btn">Add</button>
+                </div>
+                <ul id="criteria-list" class="chip-list"></ul>
+              </div>
+
+              <div class="field-block">
+                <span class="field-label">Apps</span>
+                <div class="app-add-row">
+                  <select id="app-source" aria-label="App source">
+                    <option value="web">web</option>
+                    <option value="desktop">desktop</option>
+                  </select>
+                  <input id="app-id" type="text" placeholder="app id (optional)" aria-label="App ID" />
+                  <input id="app-target" type="text" placeholder="https://app.example.local or command" aria-label="App origin or command" />
+                  <button id="btn-add-app" type="button" class="btn">Add</button>
+                </div>
+                <ul id="apps-list" class="chip-list"></ul>
+              </div>
+
+              <div class="field-block">
+                <span class="field-label">Constraints</span>
+                <div class="list-add-row">
+                  <input id="constraint-input" type="text" placeholder="Add constraint" aria-label="Add constraint" />
+                  <button id="btn-add-constraint" type="button" class="btn">Add</button>
+                </div>
+                <ul id="constraints-list" class="chip-list"></ul>
+              </div>
+
+              <div class="field-block">
+                <span class="field-label">Interests (alerts)</span>
+                <div class="list-add-row">
+                  <input id="interest-input" type="text" placeholder="Add interest" aria-label="Add interest" />
+                  <button id="btn-add-interest" type="button" class="btn">Add</button>
+                </div>
+                <ul id="interests-list" class="chip-list"></ul>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button id="btn-create-mission" type="submit" class="btn btn-primary">Create mission</button>
+              <button id="btn-cancel-create" type="button" class="btn">Hide form</button>
+              <span id="create-feedback" class="feedback-line" aria-live="polite"></span>
+            </div>
+          </form>
+        </section>
+
+        <section id="mission-review" class="card panel hidden" aria-label="Mission summary and fields">
+          <div class="panel-header">
+            <div>
+              <h2 id="review-objective">Mission</h2>
+              <p id="review-id" class="mono-meta">—</p>
+            </div>
+            <span id="review-state" class="status-pill state-draft">draft</span>
+          </div>
+          <p id="review-text" class="review-goal"></p>
+          <dl class="review-grid">
+            <div class="review-item">
+              <dt>Success criteria</dt>
+              <dd id="review-criteria">—</dd>
+            </div>
+            <div class="review-item">
+              <dt>Area / asset</dt>
+              <dd id="review-area-asset">—</dd>
+            </div>
+            <div class="review-item">
+              <dt>Scope</dt>
+              <dd id="review-scope">—</dd>
+            </div>
+            <div class="review-item">
+              <dt>Apps</dt>
+              <dd id="review-apps">—</dd>
+            </div>
+            <div class="review-item">
+              <dt>Window</dt>
+              <dd id="review-window">—</dd>
+            </div>
+            <div class="review-item">
+              <dt>Constraints</dt>
+              <dd id="review-constraints">—</dd>
+            </div>
+            <div class="review-item">
+              <dt>Interests</dt>
+              <dd id="review-interests">—</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section id="kanban" class="card panel kanban-section" aria-label="Mission plan and tasks">
+          <div class="panel-header">
+            <div class="header-title-row">
+              <h2>Plan &amp; Tasks</h2>
+              <span id="plan-revision" class="count-pill">rev 0</span>
+            </div>
+            <span id="plan-feedback" class="feedback-line" aria-live="polite"></span>
+          </div>
+          <div id="plan-editor" class="plan-editor">
+            <p id="plan-empty" class="muted-note">Select or create a mission, then review or add steps before starting.</p>
+            <ol id="plan-steps-list" class="steps-list"></ol>
+            <div class="form-actions">
+              <button id="btn-add-step" type="button" class="btn">Add step</button>
+              <button id="btn-save-plan" type="button" class="btn">Save plan</button>
+              <button id="btn-start-mission" type="button" class="btn btn-primary">Start mission</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="chat" class="card panel chat-section" aria-label="Mission chat">
+          <div class="panel-header">
+            <h2>Mission Chat</h2>
+            <span class="muted-note">Sprint 10 mount point</span>
+          </div>
+          <div id="chat-feed" class="chat-feed" aria-live="polite">
+            <p class="muted-note">Mission chat arrives in Sprint 10.</p>
+          </div>
+          <form id="chat-form" class="chat-form">
+            <div class="chat-input-row">
+              <input
+                id="chat-input"
+                type="text"
+                disabled
+                placeholder="chat arrives in Sprint 10"
+                aria-label="chat arrives in Sprint 10"
+              />
+              <button id="btn-chat-send" type="submit" class="btn" disabled>Send</button>
+            </div>
+          </form>
+        </section>
+      </section>
+    </main>
+
+    <script type="module" src="./board.mjs"></script>
+    <script type="module" src="./mission.mjs"></script>
+  </body>
 </html>
