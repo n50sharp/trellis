@@ -219,3 +219,61 @@ func TestLiveSubjectPermissions(t *testing.T) {
 	_, _ = a.SubscribeSync("trellis.v1.m.nodeB.live.watch")
 	wantViolation(t, aerrs, "subscribe B live.watch")
 }
+
+// Sprint 9 subjects (spec 009 O9a): a minion publishes its own mem.ledger and task events and
+// subscribes its own task commands and req.log.tail; never another node's.
+func TestSprint9SubjectPermissions(t *testing.T) {
+	f := newFakeNet()
+	s := startServer(t, t.TempDir(), f)
+	f.register("nodekey:a", "nodeA", true)
+	a, aerrs, err := connectNode(t, s, f, "nodekey:a", "nodeA", TagMinion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov, err := s.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ov.Close()
+	up, err := ov.SubscribeSync("trellis.v1.m.nodeA.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := a.SubscribeSync("trellis.v1.m.nodeA.cmd.task.assign")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, err := a.SubscribeSync("trellis.v1.m.nodeA.req.log.tail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ov.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for _, subj := range []string{"trellis.v1.m.nodeA.mem.ledger", "trellis.v1.m.nodeA.evt.task.claim"} {
+		if err := a.Publish(subj, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		m, err := up.NextMsg(2 * time.Second)
+		if err != nil || m.Subject != subj {
+			t.Fatalf("%s: got %v, %v", subj, m, err)
+		}
+	}
+	for subj, sub := range map[string]interface {
+		NextMsg(time.Duration) (*nats.Msg, error)
+	}{"trellis.v1.m.nodeA.cmd.task.assign": cmd, "trellis.v1.m.nodeA.req.log.tail": tail} {
+		if err := ov.Publish(subj, []byte("o")); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := sub.NextMsg(2 * time.Second); err != nil || string(m.Data) != "o" {
+			t.Fatalf("%s: %v, %v", subj, m, err)
+		}
+	}
+	_ = a.Publish("trellis.v1.m.nodeB.mem.ledger", []byte("forged"))
+	wantViolation(t, aerrs, "publish B mem.ledger")
+	_, _ = a.SubscribeSync("trellis.v1.m.nodeB.req.log.tail")
+	wantViolation(t, aerrs, "subscribe B req.log.tail")
+}

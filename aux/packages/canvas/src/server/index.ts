@@ -1,6 +1,7 @@
 // @trellis/canvas server: HTTP server on the overlord aux canvas socket serving static/,
 // GET /api/panes, GET /api/<node>/<pane>/steps, and GET /<node>/<pane>/stream
 // (specs/008-app-control-slice design decisions 4, 5, 11; docs/spec/05-design.md 10.7).
+// mountMissionRoutes: spec 009 wave-0 hook (specs/009-missions/tasks.md O9d) for the /mission/ routes.
 
 import fs from "node:fs";
 import http from "node:http";
@@ -41,6 +42,12 @@ export type {
   PendingApprovalSummary,
   WatchProfile,
 } from "./types.ts";
+
+/**
+ * Wave-0 hook (specs/009-missions/tasks.md O9d): mounts the /mission/ page and API routes on the canvas server.
+ * Empty until T105/T106 fill it; startCanvasServer calls it once the server exists.
+ */
+export function mountMissionRoutes(_server: http.Server): void {}
 
 const DEFAULT_WATCH_INTERVAL_MS = 5_000;
 const DEFAULT_WATCH_TTL_MS = 15_000;
@@ -283,6 +290,8 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
       }
     }
   });
+
+  mountMissionRoutes(server);
 
   async function closeServer(): Promise<void> {
     if (closing) return;

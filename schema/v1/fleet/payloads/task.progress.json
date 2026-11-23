@@ -1,0 +1,32 @@
+{
+  "title": "task.progress",
+  "description": "Minion progress on a running task (design 4); may carry a renewed lease.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "run_id"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string",
+      "description": "Short progress note (no secrets)."
+    },
+    "step": {
+      "type": "integer"
+    },
+    "lease_expires": {
+      "type": "string",
+      "description": "RFC 3339 time."
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    }
+  }
+}

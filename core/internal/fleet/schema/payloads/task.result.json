@@ -1,0 +1,32 @@
+{
+  "title": "task.result",
+  "description": "Minion finished a task run (design 4); the result body is a blob ref, never inline bytes.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "run_id",
+    "result_ref"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "result_ref": {
+      "type": "string",
+      "description": "sha256:<hex> blob ref."
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    }
+  }
+}
