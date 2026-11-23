@@ -1,4 +1,4 @@
-# Tasks 009, sprints 9 and 10: mission core (each task = one factory card; builder per card: t3-claude, except T103, T105, T109, T110, T113, T115 on t3-agy; owner 2026-11-23 "spread the load mostly to claude and some to agy")
+# Tasks 009, sprints 9 and 10: mission core (each task = one factory card; builder per card: t3-claude, except the low-risk UI cards T105 and T113 on t3-agy, share 0.11; owner 2026-11-23 "too much work to agy")
 
 Points are PRD points; every story is taken whole (no slicing). Core lines are first-party non-test Go lines in
 trellisd (estimate / hard cap = estimate plus 25 percent). Totals come from `../scripts/s9_mission_cards.py --totals`
@@ -9,6 +9,11 @@ task carries an app record (source `web` = E16 pane on an origin, source `deskto
 launch command); God's Eye View is the e2e test app only and `check()` refuses any card that names it. The E16-S08
 virtual desktop is an E16 card in sprint 10 (not a mission card); T107 opens desktop apps through it. E36-S16/S17
 (change code to meet the mission) land in sprint 11 with the T1 change slice — see the last section.
+Layout (Cheng 2026-11-23): "For the overlord (full page) a kanban boards to track the tasks assigned, a chat board below the kanban board. For the side panel overlord, show only the current assigned tasks status and chat board. For the minion only have side panel showing the assigned tasks to him and a chat board." So: overlord full page = the mission's task kanban (To do,
+Assigned, In progress, Needs you, Done) with the mission chat below it; overlord side panel = current tasks
+with status plus chat; minion = side panel only (its own tasks plus chat), no minion full page. The chat is the
+main interaction; alerts and approvals are chat messages with buttons, not a separate panel. Sprint 10 UI is
+three cards: T109 kanban, T110 chat, T113 side panel (old T111 alert actions merged into T110).
 
 ## Sprint 9, wave 0 (orchestrator, on main before any card)
 - [ ] O9a Fleet kinds in `schema/v1/fleet/kinds.json` and the embedded copy: `task.assign`, `task.cancel` (O2M X),
@@ -38,12 +43,12 @@ virtual desktop is an E16 card in sprint 10 (not a mission card); T107 opens des
   (E31-S02 3)
 - [ ] T101 [claude] 2 pts: A9 dispatch: named and simple capability match, reclaim, failure breaker (E31-S02 2)
 - [ ] T102 [claude] 5 pts: mission store, `mission.create`, mission state machine as projection (E36-S01 5)
-- [ ] T103 [agy] 3 pts: structured logs, log lint, `trellis logs --on <minion>` (E18-S06 3)
+- [ ] T103 [claude] 3 pts: structured logs, log lint, `trellis logs --on <minion>` (E18-S06 3)
 
 ## Sprint 9, wave 2
 - [ ] T104 [claude] 8 pts: mission planner: `mission.plan`, overlord planning turn, editable plan, fan-out into E31
   tasks, caps → blocked (E36-S02 8)
-- [ ] T105 [agy] 3 pts: `/mission/` shell: create in plain words plus fields (objective, criteria, scope, apps,
+- [ ] T105 [agy] 3 pts: `/mission/` full page frame (`#kanban` above `#chat`), create in plain words plus fields (objective, criteria, scope, apps,
   window, constraints), plan review and edit, start (E36-S01 3)
 
 ## Sprint 9, wave 3
@@ -55,31 +60,53 @@ virtual desktop is an E16 card in sprint 10 (not a mission card); T107 opens des
 
 ## Sprint 10, wave 0 (orchestrator)
 - [ ] O10a Payload schemas `mission_finding`, `mission_goal_judgement`, `mission_goal_confirmed`,
-  `mission_goal_overridden`; `notifications.mission_id`; aux API entries `mission.finding`, board, alert and judge
-  routes (`implemented: false`); board API JSON shapes written into this file before wave 1. `mission_capability_gap`
-  and `mission_change` schemas belong to the sprint-11 T1 slice (below), not here.
+  `mission_goal_overridden` and **`mission_msg`** `{mission_id, msg_id, from: human:<login>|overlord|minion:<id>,
+  to?, text}` (free chat text); fleet kind **`task.steer`** (O2M X) `{task_id, text, by}`, applied on the minion as the
+  existing E28 `steer` event; `notifications.mission_id`; aux API entries `mission.finding`, kanban, chat and judge
+  routes (`implemented: false`). `mission_capability_gap` and `mission_change` schemas belong to the sprint-11 T1
+  slice (below), not here. API shapes, written here before wave 1:
+  - `GET /mission/api/<id>/kanban` → `{columns: {todo, assigned, in_progress, needs_you, done}: [card]}`, card =
+    `{task_id, minion, app, state, block_reason?, degraded, progress, last_step, pane_id?, msg_id?}`;
+    `GET /mission/api/kanban?minion=<id>` → that minion's cards. Column map: To do = todo, ready; Assigned = claimed;
+    In progress = running; Needs you = blocked, returned, review, or an open chat action; Done = done, accepted,
+    blocked-final.
+  - `GET /mission/api/<id>/chat?minion=<id>&after=<msg_id>` → `[msg]`, msg = `{msg_id, mission_id, from, type:
+    text|instruction|report|finding|alert|approval|judgement, refs: {task_id?, finding_id?, request_id?}, text,
+    actions: [{action, label, done?}]}`; `POST /mission/api/<id>/chat {text, to?}`;
+    `POST /mission/api/<id>/chat/<msg_id>/<approve|deny|redirect|ask|dismiss> {note?}`.
+  - SSE `/mission/api/stream`: events `kanban` and `chat` carrying the mission id.
+  - Chat = projection of: `mission_msg`, `steer`/`follow_up` (E28), `task_assigned`, `task_progress`, `task_result`,
+    `task_blocked` (E31), `mission_finding`, `approval_requested`/`approval_decided`/`approval_expired` (E29),
+    `mission_goal_judgement`; alert state is the E29 `notifications` row.
+  - Mount points: `/mission/static/index.html` has `#kanban` above `#chat` and loads `kanban.mjs`, `chat.mjs`; the
+    sprint-8 `/canvas/` page gets a side-panel slot that loads `/mission/static/sidepanel.mjs` (`?minion=<id>` for a
+    minion's panel).
 
 ## Sprint 10, wave 1 (parallel: execution, findings, board, alerts)
-- [ ] T107 [claude] 8 pts: minion mission runner: opens the task's app record (`web` pane on the origin via spec 008,
+- [ ] T107 [claude] 8 pts: minion mission runner (also applies `task.steer` as the E28 steer): opens the task's app record (`web` pane on the origin via spec 008,
   `desktop` virtual desktop via E16-S08), agent with app tools, progress and result, failures → blocked (typed
   block_reason `capability_gap` for a step the agent cannot do) (E36-S03 8)
 - [ ] T108 [claude] 5 pts: `mission.finding` tool (evidence as blob refs) and the overlord consumer driving mission
   state (E36-S03 5)
-- [ ] T109 [agy] 5 pts: board projection and API with SSE stream, canvas-first (live app on the canvas) (E36-S04 5)
-- [ ] T110 [agy] 5 pts: alert engine: interest match, goal at risk, blocked task (incl. capability_gap), dedupe,
-  mute (E36-S05 5)
+- [ ] T109 [claude] 5 pts: **kanban** — column projection (To do, Assigned, In progress, Needs you, Done), API and
+  SSE, the overlord full-page board; one click on a card or minion name opens that minion's app on the canvas
+  (E36-S04 5)
+- [ ] T110 [claude] 8 pts: **mission chat** — one conversation (owner, overlord, minions) as a ledger projection;
+  alerts (interest match, goal at risk, blocked incl. capability_gap; dedupe, mute) and approvals are chat messages
+  with buttons (approve/deny via the sprint-8 approval, redirect, ask, dismiss); owner text to a minion = `task.steer`
+  (E36-S05 8; old T110 alert engine + T111 alert actions)
 
 ## Sprint 10, wave 2
-- [ ] T111 [claude] 3 pts: alert actions: approve via the sprint-8 approval, redirect = cancel and re-issue, ask =
-  follow-up task (E36-S05 3)
-- [ ] T112 [claude] 5 pts: goal judgement turn, owner confirm or override, done or failed (E36-S06 5)
-- [ ] T113 [agy] 5 pts: mission page part 2: board, timeline, alerts, judgement, Canvas tab (live apps) (E36-S04 3,
-  E36-S09 2)
+- [ ] T112 [claude] 5 pts: goal judgement turn, owner confirm or override (buttons on the judgement chat message),
+  done or failed (E36-S06 5)
+- [ ] T113 [agy] 5 pts: **side panel** and chat view — chat below the kanban on the full page; overlord side panel =
+  current tasks with status plus chat; minion side panel = its own tasks plus the chat filtered to it; no minion
+  full page (E36-S04 3, E36-S09 2)
 - [ ] T114 [claude] 3 pts, ~40 core lines: `/mission/` on the :4443 front door, `/` → `/mission/`, offline minion
   degraded (E36-S09 3)
 
 ## Sprint 10, wave 3
-- [ ] T115 [agy] 0 pts: aux-node wiring for sprint 10, `[mission] apps`, implemented flags
+- [ ] T115 [claude] 0 pts: aux-node wiring for sprint 10, `[mission] apps`, implemented flags
 - [ ] T116 [claude] 0 pts: e2e009 suite with `--dry`, `docs/e2e009.md`
 
 ## After sprint 10 (orchestrator)
@@ -115,19 +142,18 @@ E36-S16, E36-S17 and E16-S07 (app drivers as skills). So sprint 11 = 49 + 11 = 6
 | T100 | 9 | 9.1 | t3-claude | 3 | E31-S02 3 | 0 / 0 |
 | T101 | 9 | 9.1 | t3-claude | 2 | E31-S02 2 | 0 / 0 |
 | T102 | 9 | 9.1 | t3-claude | 5 | E36-S01 5 | 0 / 0 |
-| T103 | 9 | 9.1 | t3-agy | 3 | E18-S06 3 | 0 / 0 |
+| T103 | 9 | 9.1 | t3-claude | 3 | E18-S06 3 | 0 / 0 |
 | T104 | 9 | 9.2 | t3-claude | 8 | E36-S02 8 | 0 / 0 |
 | T105 | 9 | 9.2 | t3-agy | 3 | E36-S01 3 | 0 / 0 |
 | T106 | 9 | 9.3 | t3-claude | 0 | wiring | 0 / 0 |
 | T107 | 10 | 10.1 | t3-claude | 8 | E36-S03 8 | 0 / 0 |
 | T108 | 10 | 10.1 | t3-claude | 5 | E36-S03 5 | 0 / 0 |
-| T109 | 10 | 10.1 | t3-agy | 5 | E36-S04 5 | 0 / 0 |
-| T110 | 10 | 10.1 | t3-agy | 5 | E36-S05 5 | 0 / 0 |
-| T111 | 10 | 10.2 | t3-claude | 3 | E36-S05 3 | 0 / 0 |
+| T109 | 10 | 10.1 | t3-claude | 5 | E36-S04 5 | 0 / 0 |
+| T110 | 10 | 10.1 | t3-claude | 8 | E36-S05 8 | 0 / 0 |
 | T112 | 10 | 10.2 | t3-claude | 5 | E36-S06 5 | 0 / 0 |
 | T113 | 10 | 10.2 | t3-agy | 5 | E36-S04 3, E36-S09 2 | 0 / 0 |
 | T114 | 10 | 10.2 | t3-claude | 3 | E36-S09 3 | 40 / 50 |
-| T115 | 10 | 10.3 | t3-agy | 0 | wiring | 0 / 0 |
+| T115 | 10 | 10.3 | t3-claude | 0 | wiring | 0 / 0 |
 | T116 | 10 | 10.3 | t3-claude | 0 | acceptance suite | 0 / 0 |
 | wave 9.0 (orchestrator) | 9 | 9.0 | orchestrator | 0 | contracts | 40 / 40 |
 | wave 10.0 (orchestrator) | 10 | 10.0 | orchestrator | 0 | contracts | 10 / 10 |
@@ -149,14 +175,14 @@ E36-S16, E36-S17 and E16-S07 (app drivers as skills). So sprint 11 = 49 + 11 = 6
 | **Total** | **76** | |
 
 - sprint 9: 9 cards, 37 points
-- sprint 10: 10 cards, 39 points
+- sprint 10: 9 cards, 39 points
 - wave 9.1: 6 cards (T098, T099, T100, T101, T102, T103), 26 points, 250 core lines
 - wave 9.2: 2 cards (T104, T105), 11 points, 0 core lines
 - wave 9.3: 1 cards (T106), 0 points, 0 core lines
-- wave 10.1: 4 cards (T107, T108, T109, T110), 23 points, 0 core lines
-- wave 10.2: 4 cards (T111, T112, T113, T114), 16 points, 40 core lines
+- wave 10.1: 4 cards (T107, T108, T109, T110), 26 points, 0 core lines
+- wave 10.2: 3 cards (T112, T113, T114), 13 points, 40 core lines
 - wave 10.3: 2 cards (T115, T116), 0 points, 0 core lines
-- builders: 6 of 19 cards on t3-agy (T103, T105, T109, T110, T113, T115), share 0.32
+- builders: 2 of 18 cards on t3-agy (T105, T113), share 0.11
 - core: estimate 340 (caps 410), at the sprint-6 overrun x1.8 612; headroom after the sprint-8 estimate 2602
 - sprint 11 (prose, not carded): the fleet/memory tail (49, unchanged) plus 3 new change-slice stories, 11 points
   (E16-S07 3, E36-S16 3, E36-S17 5), all t3-claude; 0 core lines expected

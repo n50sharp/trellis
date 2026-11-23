@@ -13,7 +13,7 @@ safety gate, co-signature or approval step beyond what sprint 8 and E14 already 
 dev3-calibrated.
 
 ## Size
-Sprints 9 and 10 = **76 points, 19 cards** (3 on t3-agy, share 0.16; Cheng 2026-11-23 "too much work to agy"): 55 E36 points plus 21 points of fleet work
+Sprints 9 and 10 = **76 points, 18 cards** (sprint 9: 9 cards, 37; sprint 10: 9 cards, 39; 2 low-risk UI cards on t3-agy, T105 and T113, share 0.11; Cheng 2026-11-23 "too much work to agy"): 55 E36 points plus 21 points of fleet work
 pulled forward from old sprint 9. Core line estimate 340 (caps 410); headroom about 2,600 after sprint 8. Sprint 11
 carries the fleet/memory tail with the existing T1 block (**49 points**, unchanged) plus the mission change slice
 **(11 points**: E36-S16 3, E36-S17 5, E16-S07 3) = 60; E16-S08 (virtual desktop) adds 8 R2 points inside sprint 10
@@ -67,6 +67,24 @@ intake exists (owner decision D5), but the fleet-wide staged rollout of aux code
 - Assignment by load with explanation (E31-S04) stays R2; sprint 9 does named minion and a simple first-free
   capability match only.
 
+## Layout: kanban + chat (Cheng 2026-11-23)
+"For the overlord (full page) a kanban boards to track the tasks assigned, a chat board below the kanban board. For the side panel overlord, show only the current assigned tasks status and chat board. For the minion only have side panel showing the assigned tasks to him and a chat board."
+- **Overlord full page** `/mission/<id>`: the mission's task kanban (To do, Assigned, In progress, Needs you, Done)
+  with the mission chat below it.
+- **Overlord side panel** (beside the canvas): the current tasks and their status, plus chat.
+- **Minion**: side panel only — its own tasks, plus the chat filtered to it. No minion full page; the overlord
+  serves it through the front door.
+- **Chat is the main interaction**: one conversation per mission between the owner, the overlord agent and the
+  minions. Instructions, reports, findings, alerts, approvals and the goal judgement are typed chat messages with
+  buttons; no separate alert or approval panel. It reuses what exists: a projection of `steer`/`follow_up` (E28),
+  `task_*` over the fleet channel (E31/E12), `mission_finding`, `approval_*` and the `notifications` row (E29),
+  `mission_goal_judgement`, all in the ledger; new are only `mission_msg` (free text) and the fleet kind
+  `task.steer` (owner text to a minion's running task, applied as the E28 steer).
+- **Canvas still one click away**: a task card, a minion name or a task ref in chat opens that minion's app on the
+  canvas.
+- **Cards**: sprint 10 UI is three cards — T109 kanban (5), T110 chat with alerts and approvals as buttons (8, old
+  T110 alert engine + T111 alert actions), T113 side panel and chat view (5, t3-agy). Points unchanged; 19 → 18 cards.
+
 ## Canvas and the virtual desktop
 The mission view shows every working minion's app live on the canvas, whatever the app is (web pane via spec 008,
 or the E16-S08 virtual desktop for non-web/desktop), the same viewer, overlay and timeline. **Recommendation: move
@@ -83,14 +101,14 @@ Windows service and Windows overlord (old 10, 51); sprint 13 dashboard and the M
 ## Shape of each sprint
 - Wave 0 (orchestrator): contracts (fleet kinds `task.*`, `log.tail`; `mission_*` payload schemas; aux API entries;
   `/mission/` route prefix; package skeletons `@trellis/fleet`, `@trellis/mission`). Details in `tasks.md`.
-- Waves 1-2 (builders): sprint 9 queue, push, mission store, planner, `/mission/` shell; sprint 10 runner, findings,
-  board, alerts, judgement, page, home route.
+- Waves 1-2 (builders): sprint 9 queue, push, mission store, planner, `/mission/` full page frame; sprint 10 runner,
+  findings, kanban, chat (alerts and approvals as buttons), judgement, side panels, home route.
 - Wave 3: wiring; sprint 10 adds the e2e009 suite.
 
 ## Mission home before E17
 E17 (dashboard shell) lands in sprint 13. Until then the mission home is a minimal shell built on the sprint-8
 `/canvas/` page: same overlord aux canvas server, same :4443 front door and owner-only WhoIs check, served at
-`/mission/` with a Canvas tab; `/` redirects to `/mission/` (E36-S09). In sprint 13 E17 adopts it and the old
+`/mission/` (kanban above chat) with a Canvas tab and the side panel in the canvas slot; `/` redirects to `/mission/` (E36-S09). In sprint 13 E17 adopts it and the old
 screens go under the support tab (E36-S08).
 
 ## Exit test (sprints 9-10)
