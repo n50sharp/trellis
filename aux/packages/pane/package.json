@@ -9,6 +9,6 @@
     "./controller": "./src/controller/index.ts"
   },
   "scripts": {
-    "test": "node --test \"src/**/*.test.ts\"
+    "test": "node --test \"src/**/*.test.ts\""
   }
 }
