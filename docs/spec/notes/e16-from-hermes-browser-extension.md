@@ -17,6 +17,8 @@ in order**: first the side panel inside the Trellis dashboard next to the isolat
 optional Trellis Chrome extension with a side panel that works on tabs the owner attaches in their own browser
 (E16-S18, R3). The extension mode reuses this note's broker, ticket, ref and safety contracts unchanged.
 
+**Update 2026-11-23:** Cheng moved the extension (E16-S18) to **R2** (PRD v0.5), next to the dashboard side panel, after trying hermes-browser-extension and finding its app control very useful for Trellis. Order inside R2 stays side panel first, extension after.
+
 ## Fit
 
 Trellis E16 (PRD section E16, ADR-007) runs an isolated server-side Chromium per app pane, driven over a CDP pipe
