@@ -67,7 +67,7 @@ type ApprovalsDecideParams struct {
 }
 
 // BrokerMethods lists the methods RegisterBroker serves.
-var BrokerMethods = []string{"escalate", "escalation.status", "approvals.list", "approvals.show", "approvals.decide"}
+var BrokerMethods = []string{"escalate", "escalation.status", "escalation.consume", "approvals.list", "approvals.show", "approvals.decide"}
 
 func brokerErr(err error) *errs.Error {
 	var e *errs.Error
@@ -109,6 +109,17 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 			return nil, errs.New(errs.EBadRequest, "escalation.status: wait_ms must be between 0 and 120000")
 		}
 		t, err := b.Status(ctx, principal, p.EscalationID, time.Duration(p.WaitMS)*time.Millisecond)
+		if err != nil {
+			return nil, brokerErr(err)
+		}
+		return t, nil
+	})
+	s.Handle("escalation.consume", func(ctx context.Context, principal string, raw json.RawMessage) (any, *errs.Error) {
+		var p EscalationConsumeParams
+		if e := decodeParams("escalation.consume", raw, &p); e != nil {
+			return nil, e
+		}
+		t, err := b.Consume(ctx, principal, p.EscalationID, p.Digest)
 		if err != nil {
 			return nil, brokerErr(err)
 		}

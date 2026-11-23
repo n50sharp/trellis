@@ -214,6 +214,22 @@ func IsMethodAllowed(method, principal string) bool {
 	return slices.Contains(allowed, pt)
 }
 
+// isOpAllowed checks per-op permission overrides (OpPermissions, e.g. aux calling escalate for app.act).
+func isOpAllowed(method, principal string, rawParams json.RawMessage) bool {
+	ops, ok := OpPermissions[method]
+	if !ok || len(rawParams) == 0 {
+		return false
+	}
+	var p struct {
+		Op string `json:"op"`
+	}
+	if err := json.Unmarshal(rawParams, &p); err != nil || p.Op == "" {
+		return false
+	}
+	pt, ok := ClassifyPrincipal(principal)
+	return ok && slices.Contains(ops[p.Op], pt)
+}
+
 // Server serves core.v1 JSON-RPC 2.0 requests over a local socket or named pipe.
 type Server struct {
 	Ledger    *ledger.Writer
@@ -554,7 +570,7 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn) {
 		}
 		peer = p
 	}
-	if s.HTTP != nil && isHTTPStart(br) {
+	if (s.HTTP != nil || s.Blobs != nil) && isHTTPStart(br) {
 		s.serveHTTP(ctx, conn, br, peer)
 		return
 	}
@@ -756,7 +772,7 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 		)
 	}
 
-	if !IsMethodAllowed(req.Method, principal) {
+	if !IsMethodAllowed(req.Method, principal) && !isOpAllowed(req.Method, principal, req.Params) {
 		return newErrorResponse(
 			id,
 			rpcCodeServerError,
@@ -935,6 +951,9 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	default:
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
 			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go
+		}
+		if method == "escalation.consume" { // T089; stays "planned" in gen until T096 flips the flag and moves it to a case
+			return s.dispatchBroker(ctx, principal, method, params)
 		}
 		return s.dispatchOps(ctx, principal, method, params)
 	}

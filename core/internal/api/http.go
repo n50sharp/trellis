@@ -90,9 +90,13 @@ func (s *Server) gateHTTP(principal string, perr error) http.Handler {
 			return
 		}
 		method := ""
-		for prefix, m := range httpMethods {
-			if strings.HasPrefix(r.URL.Path, prefix) {
-				method = m
+		if r.Method == http.MethodPost && (r.URL.Path == "/blob/put" || r.URL.Path == "/blob") {
+			method = "blob.put"
+		} else {
+			for prefix, m := range httpMethods {
+				if strings.HasPrefix(r.URL.Path, prefix) {
+					method = m
+				}
 			}
 		}
 		if method == "" {
@@ -101,6 +105,14 @@ func (s *Server) gateHTTP(principal string, perr error) http.Handler {
 		}
 		if !IsMethodAllowed(method, principal) {
 			WriteHTTPError(w, http.StatusForbidden, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("principal %q is not allowed to call %q", principal, method)))
+			return
+		}
+		if method == "blob.put" {
+			s.handleBlobPutHTTP(w, r)
+			return
+		}
+		if s.HTTP == nil {
+			WriteHTTPError(w, http.StatusNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("no HTTP handler at %q", r.URL.Path)))
 			return
 		}
 		s.HTTP.ServeHTTP(w, r)

@@ -36,12 +36,16 @@ const (
 	MaxProvenance   = 64
 )
 
-// Ops lists every supported op in a stable order.
-var Ops = []Op{OpFSWriteOutside, OpServiceRestart, OpPkgInstall, OpExecRaw}
+// Ops lists every helper-executed op in a stable order. ApprovalOnlyOps are escalated and decided like
+// them but never run: no helper command exists for them (spec 008 decision 8).
+var (
+	Ops             = []Op{OpFSWriteOutside, OpServiceRestart, OpPkgInstall, OpExecRaw}
+	ApprovalOnlyOps = []Op{OpAppAct}
+)
 
 // Valid reports whether op is a supported operation.
 func (o Op) Valid() bool {
-	for _, k := range Ops {
+	for _, k := range append(append([]Op{}, Ops...), ApprovalOnlyOps...) {
 		if o == k {
 			return true
 		}
@@ -57,6 +61,8 @@ func (o Op) Risk() (string, int) {
 		return "medium", 3
 	case OpPkgInstall:
 		return "high", 4
+	case OpAppAct:
+		return "medium", 2
 	default:
 		return "critical", 5
 	}
@@ -206,8 +212,10 @@ func ParseArgs(op Op, raw json.RawMessage) (any, error) {
 			return nil, bad("argv longer than %d bytes in total", MaxArgvBytes)
 		}
 		return a, nil
+	case OpAppAct:
+		return ParseAppActArgs(raw)
 	default:
-		return nil, bad("unknown op %q (want one of %v)", op, Ops)
+		return nil, bad("unknown op %q (want one of %v or %v)", op, Ops, ApprovalOnlyOps)
 	}
 }
 
@@ -248,6 +256,8 @@ func (a Action) Digest() (string, error) {
 func targetOf(op Op, args any, binary string) (path string, attrs map[string]string) {
 	attrs = map[string]string{"binary": binary}
 	switch a := args.(type) {
+	case AppActArgs:
+		return "", map[string]string{"class": a.Class, "origin": a.Origin}
 	case FSWriteArgs:
 		return a.Path, attrs
 	case ServiceRestartArgs:

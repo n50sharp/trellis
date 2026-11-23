@@ -191,7 +191,8 @@ func untrustedOnly(p []Provenance) bool {
 // runs now (permit), refuses (forbid, E_POLICY_FORBID) or parks the request and waits up to wait_ms for a
 // decision (ask). exec.raw always asks.
 func (s *Service) Escalate(ctx context.Context, principal string, p EscalateParams) (Ticket, error) {
-	if !strings.HasPrefix(principal, "agent:") || agentOf(principal) == "" {
+	appAct := p.Op == OpAppAct // approval-only (spec 008 decision 8): aux may raise it, nothing runs it
+	if !(appAct && principal == "aux") && (!strings.HasPrefix(principal, "agent:") || agentOf(principal) == "") {
 		return Ticket{}, errs.New(errs.EForbidden, "broker: only an agent principal may escalate")
 	}
 	typed, err := ParseArgs(p.Op, p.Args)
@@ -213,6 +214,12 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		}
 	}
 	ttl, err := TTL(p.TTLS)
+	if appAct {
+		if p.TTLS != 0 && time.Duration(p.TTLS)*time.Second != appActTTL {
+			return Ticket{}, bad("app.act ttl_s is fixed at %v", appActTTL)
+		}
+		ttl, err = appActTTL, nil
+	}
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -224,7 +231,10 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		wait = time.Duration(*p.WaitMS) * time.Millisecond
 	}
 	canon, _ := json.Marshal(typed)
-	bin, sha, err := s.cfg.Resolver.Resolve(p.Op, typed)
+	bin, sha, err := "builtin:"+string(p.Op), "", error(nil)
+	if !appAct {
+		bin, sha, err = s.cfg.Resolver.Resolve(p.Op, typed)
+	}
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -279,6 +289,9 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		}
 		if err := s.recordEscalation(ctx, meta, r); err != nil {
 			return Ticket{}, unavailable(err)
+		}
+		if appAct {
+			return ticketOf(r), nil
 		}
 		g, err := s.issue(r)
 		if err != nil {
@@ -425,7 +438,7 @@ func (s *Service) Decide(ctx context.Context, approver, id string, approve bool,
 	if err := s.recordEscalation(ctx, meta, r); err != nil {
 		return Ticket{}, unavailable(err)
 	}
-	if !approve {
+	if !approve || r.Op == OpAppAct {
 		s.notify(r.ID)
 		return ticketOf(r), nil
 	}
@@ -468,6 +481,9 @@ func (s *Service) ExpireDue(ctx context.Context) ([]Request, error) {
 func policyReq(principal string, op Op, typed any, bin string) policy.Request {
 	path, attrs := targetOf(op, typed, bin)
 	_, riskN := op.Risk()
+	if principal == "aux" {
+		principal = "agent:aux" // aux raises app.act on behalf of the pane; Cedar has no aux entity
+	}
 	return policy.Request{Principal: principal, Action: string(op),
 		Resource: policy.Resource{Type: "escalation", ID: string(op), Path: path, Attrs: attrs},
 		Context:  policy.Context{Risk: riskN}}
@@ -515,7 +531,9 @@ func (s *Service) resumeOrphaned(ctx context.Context) {
 		if err := s.recordEscalation(ctx, meta, dr); err != nil {
 			continue
 		}
-		if g, err := s.issue(dr); err == nil {
+		if dr.Op == OpAppAct {
+			s.notify(dr.ID)
+		} else if g, err := s.issue(dr); err == nil {
 			_, _ = s.execute(context.WithoutCancel(ctx), dr, g)
 		}
 	}
