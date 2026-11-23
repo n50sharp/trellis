@@ -1,0 +1,893 @@
+// Accessibility snapshot with viewport filtering, stable e<N> refs, character budgets, and untrusted tagging.
+// Implements docs/spec/05-design.md section 10, specs/008-app-control-slice/spec.md scenarios 3 & 7,
+// and docs/spec/notes/e16-from-hermes-browser-extension.md.
+// Adapted from abundantbeing/hermes-browser-extension@d6ba322 (MIT)
+// (browser-control-refs.mjs, browser-control-snapshot-view.mjs).
+
+import type { Box } from "../index.ts";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+import type { CdpClient, CdpParams, CdpSession } from "./cdp.ts";
+import {
+  UNTRUSTED_PANE_OVERHEAD,
+  compactText,
+  escapeUntrustedFence,
+  fenceUntrustedPageText,
+  isSensitiveTarget,
+  redactSensitiveText,
+} from "./sensitive.ts";
+
+/** Character budgets for rendered page snapshots (E16-S02). */
+export const SNAPSHOT_BUDGETS = {
+  turn: 6_000,
+  postAction: 12_000,
+  snapshot: 15_000,
+  full: 60_000,
+} as const;
+
+export type SnapshotBudgetKind = keyof typeof SNAPSHOT_BUDGETS;
+
+export interface RefScope {
+  paneId: string;
+  leaseId: string;
+  frameId: string;
+  documentGeneration: number;
+}
+
+export interface SnapshotElementInput {
+  backendDOMNodeId?: number;
+  frameId?: string;
+  role: string;
+  name: string;
+  label?: string;
+  tagName?: string;
+  inputType?: string;
+  type?: string;
+  autocomplete?: string;
+  placeholder?: string;
+  formAction?: string;
+  buttonText?: string;
+  disabled?: boolean;
+  focused?: boolean;
+  editable?: boolean;
+  hasValue?: boolean;
+  checked?: boolean | "mixed";
+  expanded?: boolean;
+  selected?: boolean;
+  box?: Box;
+  point?: Point;
+}
+
+export interface BoundRef {
+  ref: string;
+  role: string;
+  name: string;
+  sensitive: boolean;
+  frameId: string;
+  paneId: string;
+  leaseId: string;
+  documentGeneration: number;
+  backendDOMNodeId?: number;
+  tagName?: string;
+  inputType?: string;
+  autocomplete?: string;
+  placeholder?: string;
+  formAction?: string;
+  disabled?: boolean;
+  focused?: boolean;
+  editable?: boolean;
+  hasValue?: boolean;
+  checked?: boolean | "mixed";
+  expanded?: boolean;
+  selected?: boolean;
+  box?: Box;
+  point?: Point;
+}
+
+export interface RenderedRef {
+  ref: string;
+  role: string;
+  name: string;
+  sensitive?: boolean;
+  frameId?: string;
+  box?: Box;
+  point?: Point;
+}
+
+export interface SnapshotHeading {
+  level?: number;
+  name: string;
+}
+
+export interface RawSnapshotData {
+  url: string;
+  title: string;
+  viewport: { w: number; h: number };
+  nodes: SnapshotElementInput[];
+  headings: SnapshotHeading[];
+  text: string;
+  frameText?: string;
+  element_count?: number;
+  truncated?: boolean;
+}
+
+export interface SnapshotResult {
+  url: string;
+  title: string;
+  untrusted: true;
+  text: string;
+  refs: RenderedRef[];
+  truncated: boolean;
+  element_count: number;
+  viewport: { w: number; h: number };
+  scope: RefScope;
+}
+
+export type RefResolveResult =
+  | { ok: true; target: BoundRef }
+  | { ok: false; error: "invalid_ref" | "unknown_ref" | "stale_ref" };
+
+const REF_FORMAT_RE = /^e[1-9]\d*$/;
+const MAX_REFS_PER_DOCUMENT = 500;
+const MAX_DOCUMENTS = 32;
+const FRAME_ELEMENT_SHARE = 0.25;
+const FRAME_TEXT_SHARE = 0.3;
+const MIN_VIEW_CHARS = 500;
+const HINT_RESERVE_CHARS = 120;
+const SECTION_RESERVE_MAX = 3_000;
+const SECTION_RESERVE_FRACTION = 0.25;
+const HEADINGS_FRACTION = 0.35;
+const HEADINGS_MAX_CHARS = 1_500;
+const HEADINGS_MAX_COUNT = 40;
+const EXCERPT_FRACTION = 0.3;
+const NAME_MAX_CHARS = 120;
+const HEADING_MAX_CHARS = 120;
+const EXCERPT_LINE_MAX_CHARS = 600;
+const FULL_EXCERPT_LINE_MAX_CHARS = 5_000;
+const FRAME_TEXT_HEADER = "[text inside embedded frames]";
+const FRAME_SECTION_OVERHEAD = FRAME_TEXT_HEADER.length + 3;
+
+function normalizeScope(value: RefScope): RefScope | null {
+  const paneId = compactText(value.paneId, 160);
+  const leaseId = compactText(value.leaseId, 160);
+  const frameId = compactText(value.frameId || "main", 160) || "main";
+  const documentGeneration = Number(value.documentGeneration);
+  if (!paneId || !leaseId || !Number.isInteger(documentGeneration) || documentGeneration < 1) {
+    return null;
+  }
+  return { paneId, leaseId, frameId, documentGeneration };
+}
+
+function scopeKey(scope: RefScope): string {
+  return `${scope.paneId}\u0000${scope.leaseId}\u0000${scope.frameId}\u0000${scope.documentGeneration}`;
+}
+
+function nodeIdentity(node: SnapshotElementInput, seen: Map<string, number>): string {
+  const frame = compactText(node.frameId || "main", 160) || "main";
+  const backendId = Number(node.backendDOMNodeId);
+  if (Number.isInteger(backendId) && backendId > 0) {
+    return `b:${frame}:${backendId}`;
+  }
+  const base = `n:${frame}:${compactText(node.role, 80)}\u0000${compactText(node.name || node.label, 300)}`;
+  const occurrence = seen.get(base) ?? 0;
+  seen.set(base, occurrence + 1);
+  return `${base}\u0000${occurrence}`;
+}
+
+function selectNodes(input: SnapshotElementInput[], limit: number, mainFrameId: string): SnapshotElementInput[] {
+  if (input.length <= limit) return input;
+  const isChild = (n: SnapshotElementInput) => Boolean(n.frameId && n.frameId !== mainFrameId);
+  const framed = input.filter(isChild).length;
+  if (!framed) return input.slice(0, limit);
+  const own = input.length - framed;
+  const framedKept = Math.min(framed, Math.max(Math.min(framed, Math.floor(limit * FRAME_ELEMENT_SHARE)), limit - own));
+  const ownKept = Math.min(own, limit - framedKept);
+  let ownSeen = 0;
+  let framedSeen = 0;
+  return input.filter((n) => (isChild(n) ? framedSeen++ < framedKept : ownSeen++ < ownKept));
+}
+
+interface StoredDoc {
+  scope: RefScope;
+  byRef: Map<string, BoundRef>;
+  numbers: Map<string, number>;
+  next: number;
+}
+
+/**
+ * Stable ref store bound to (paneId, leaseId, frameId, documentGeneration).
+ * Tracks previously issued refs per pane so stale refs return `stale_ref` rather than `unknown_ref`.
+ */
+export class RefStore {
+  private readonly maxRefsPerDocument: number;
+  private readonly maxDocuments: number;
+  private readonly documents = new Map<string, StoredDoc>();
+  private readonly issuedByPane = new Map<string, Set<string>>();
+
+  constructor(options: { maxRefsPerDocument?: number; maxDocuments?: number } = {}) {
+    this.maxRefsPerDocument = Math.max(1, Math.floor(options.maxRefsPerDocument ?? MAX_REFS_PER_DOCUMENT));
+    this.maxDocuments = Math.max(1, Math.floor(options.maxDocuments ?? MAX_DOCUMENTS));
+  }
+
+  replace(
+    rawScope: RefScope,
+    inputNodes: SnapshotElementInput[],
+  ): { ok: true; refs: BoundRef[]; truncated: boolean } | { ok: false; error: "invalid_ref_scope" } {
+    const scope = normalizeScope(rawScope);
+    if (!scope) return { ok: false, error: "invalid_ref_scope" };
+
+    const key = scopeKey(scope);
+    const previous = this.documents.get(key);
+    const known = previous?.numbers ?? new Map<string, number>();
+    let next = previous?.next ?? 1;
+    const seen = new Map<string, number>();
+    const numbers = new Map<string, number>();
+
+    let paneIssued = this.issuedByPane.get(scope.paneId);
+    if (!paneIssued) {
+      paneIssued = new Set<string>();
+      this.issuedByPane.set(scope.paneId, paneIssued);
+    }
+
+    const selected = selectNodes(inputNodes, this.maxRefsPerDocument, scope.frameId);
+    const visible: BoundRef[] = selected.map((node) => {
+      const identity = nodeIdentity(node, seen);
+      let number = known.get(identity);
+      if (number === undefined || numbers.has(identity)) {
+        number = next;
+        next += 1;
+      }
+      if (!numbers.has(identity)) numbers.set(identity, number);
+
+      const ref = `e${number}`;
+      paneIssued.add(ref);
+      const sensitive = isSensitiveTarget(node);
+      const role = compactText(node.role || "generic", 80) || "generic";
+      const rawName = compactText(node.name || node.label, 300);
+      const bound: BoundRef = {
+        ref,
+        role,
+        name: sensitive ? "Sensitive field" : rawName,
+        sensitive,
+        frameId: compactText(node.frameId || scope.frameId, 160) || scope.frameId,
+        paneId: scope.paneId,
+        leaseId: scope.leaseId,
+        documentGeneration: scope.documentGeneration,
+      };
+      const backendId = Number(node.backendDOMNodeId);
+      if (Number.isInteger(backendId) && backendId > 0) bound.backendDOMNodeId = backendId;
+      if (node.tagName) bound.tagName = compactText(node.tagName, 40).toLowerCase();
+      if (node.inputType) bound.inputType = compactText(node.inputType, 40).toLowerCase();
+      if (node.autocomplete) bound.autocomplete = compactText(node.autocomplete, 120);
+      if (node.placeholder) bound.placeholder = compactText(node.placeholder, 200);
+      if (node.formAction) bound.formAction = compactText(node.formAction, 300);
+      if (node.disabled === true) bound.disabled = true;
+      if (node.focused === true) bound.focused = true;
+      if (node.editable === true) bound.editable = true;
+      if (node.hasValue === true && !sensitive) bound.hasValue = true;
+      if (node.checked === true || node.checked === false || node.checked === "mixed") bound.checked = node.checked;
+      if (node.expanded === true || node.expanded === false) bound.expanded = node.expanded;
+      if (node.selected === true || node.selected === false) bound.selected = node.selected;
+      if (node.box) bound.box = { ...node.box };
+      if (node.point) bound.point = { ...node.point };
+      return bound;
+    });
+
+    const byRef = new Map<string, BoundRef>(visible.map((r) => [r.ref, r]));
+    this.documents.delete(key);
+    this.documents.set(key, { scope, byRef, numbers, next });
+    while (this.documents.size > this.maxDocuments) {
+      const oldest = this.documents.keys().next().value;
+      if (oldest !== undefined) this.documents.delete(oldest);
+    }
+
+    return {
+      ok: true,
+      refs: visible.map((r) => ({ ...r })),
+      truncated: inputNodes.length > this.maxRefsPerDocument,
+    };
+  }
+
+  resolve(rawScope: RefScope, rawRef: string): RefResolveResult {
+    const ref = compactText(rawRef, 32);
+    if (!REF_FORMAT_RE.test(ref)) {
+      return { ok: false, error: "invalid_ref" };
+    }
+    const scope = normalizeScope(rawScope);
+    if (!scope) {
+      return { ok: false, error: "stale_ref" };
+    }
+
+    const issued = this.issuedByPane.get(scope.paneId);
+    const doc = this.documents.get(scopeKey(scope));
+    if (!doc) {
+      return issued?.has(ref) ? { ok: false, error: "stale_ref" } : { ok: false, error: "unknown_ref" };
+    }
+    const target = doc.byRef.get(ref);
+    if (!target) {
+      return issued?.has(ref) ? { ok: false, error: "stale_ref" } : { ok: false, error: "unknown_ref" };
+    }
+    return { ok: true, target: { ...target } };
+  }
+
+  invalidatePane(paneId: string): number {
+    let removed = 0;
+    for (const [key, doc] of this.documents) {
+      if (doc.scope.paneId !== paneId) continue;
+      this.documents.delete(key);
+      removed += 1;
+    }
+    return removed;
+  }
+
+  invalidateLease(paneId: string, leaseId: string): number {
+    let removed = 0;
+    for (const [key, doc] of this.documents) {
+      if (doc.scope.paneId === paneId && doc.scope.leaseId === leaseId) {
+        this.documents.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  invalidateDocument(paneId: string, documentGeneration?: number): number {
+    let removed = 0;
+    for (const [key, doc] of this.documents) {
+      if (doc.scope.paneId !== paneId) continue;
+      if (documentGeneration !== undefined && doc.scope.documentGeneration !== documentGeneration) continue;
+      this.documents.delete(key);
+      removed += 1;
+    }
+    return removed;
+  }
+
+  clear(): void {
+    this.documents.clear();
+    this.issuedByPane.clear();
+  }
+}
+
+function clipped(value: unknown, limit: number): string {
+  const text = compactText(value, limit + 1);
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+function redactedLine(value: unknown, limit: number): string {
+  return clipped(redactSensitiveText(compactText(value, limit * 4)), limit);
+}
+
+function elementFlags(node: BoundRef): string[] {
+  const flags: string[] = [];
+  if (node.disabled === true) flags.push("disabled");
+  if (node.checked === true) flags.push("checked");
+  else if (node.checked === "mixed") flags.push("mixed");
+  if (node.expanded === true) flags.push("expanded");
+  else if (node.expanded === false) flags.push("collapsed");
+  if (node.selected === true) flags.push("selected");
+  if (node.focused === true) flags.push("focused");
+  if (node.hasValue === true && !node.sensitive) flags.push("has value");
+  return flags;
+}
+
+function elementLine(node: BoundRef): string {
+  const name = node.sensitive ? "Sensitive field" : redactedLine(node.name, NAME_MAX_CHARS);
+  const flags = elementFlags(node);
+  return [
+    `[${compactText(node.ref, 32)}]`,
+    compactText(node.role || "generic", 40),
+    name ? `"${name.replace(/"/g, '\\"')}"` : "",
+    flags.length ? `(${flags.join(", ")})` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function headingLines(headings: SnapshotHeading[], budget: number): string[] {
+  const lines: string[] = [];
+  let used = 0;
+  let previous = "";
+  for (const h of headings) {
+    if (lines.length >= HEADINGS_MAX_COUNT) break;
+    const name = redactedLine(h?.name, HEADING_MAX_CHARS);
+    if (!name || name === previous) continue;
+    const line = `## ${name}`;
+    if (used + line.length + 1 > budget) break;
+    lines.push(line);
+    used += line.length + 1;
+    previous = name;
+  }
+  return lines;
+}
+
+function excerptText(
+  text: string,
+  skip: Set<string>,
+  budget: number,
+  lineLimit: number,
+): { text: string; cut: boolean } {
+  if (budget < 40) return { text: "", cut: Boolean(compactText(text, 1)) };
+  const lines = redactSensitiveText(String(text || ""))
+    .split(/\r?\n/)
+    .map((l) => compactText(l, lineLimit))
+    .filter((l) => l && !skip.has(l.toLowerCase()));
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    if (used + line.length + 1 > budget) {
+      const room = budget - used - 1;
+      if (room >= 40) kept.push(`${line.slice(0, room - 1)}…`);
+      return { text: kept.join("\n"), cut: true };
+    }
+    kept.push(line);
+    used += line.length + 1;
+  }
+  return { text: kept.join("\n"), cut: false };
+}
+
+export function sanitizePageUrl(value: string): string {
+  const raw = compactText(value, 2_000);
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) {
+      return `${parsed.origin}/(omitted by privacy guard)`;
+    }
+  } catch {
+    // Non-URL strings still undergo secret redaction.
+  }
+  return redactSensitiveText(raw);
+}
+
+/**
+ * Renders an accessibility + text snapshot within the chosen budget (6k/12k/15k/60k chars)
+ * and fences all page content inside `<untrusted source="pane">...</untrusted>`.
+ */
+export function renderSnapshot(
+  raw: RawSnapshotData,
+  mintedRefs: BoundRef[],
+  scope: RefScope,
+  options: { budget?: SnapshotBudgetKind; maxChars?: number; full?: boolean; truncated?: boolean } = {},
+): SnapshotResult {
+  const full = options.full === true;
+  const rawLimit =
+    options.maxChars ??
+    SNAPSHOT_BUDGETS[options.budget ?? (full ? "full" : "snapshot")];
+  const totalLimit = Math.max(MIN_VIEW_CHARS, Math.floor(rawLimit));
+  // Reserve space for the `<untrusted source="pane">` fence so final `text.length <= totalLimit`.
+  const innerLimit = Math.max(200, totalLimit - UNTRUSTED_PANE_OVERHEAD);
+
+  const elementCount = Math.max(mintedRefs.length, Math.floor(Number(raw.element_count ?? mintedRefs.length)) || 0);
+  const sectionReserve = Math.min(SECTION_RESERVE_MAX, Math.floor(innerLimit * SECTION_RESERVE_FRACTION));
+  const elementBudget = Math.max(120, innerLimit - sectionReserve - HINT_RESERVE_CHARS);
+
+  const own = mintedRefs.filter((n) => n.frameId === scope.frameId);
+  const framed = mintedRefs.filter((n) => n.frameId !== scope.frameId);
+  const framedLines = framed.map(elementLine);
+  const framedWanted = framedLines.reduce((sum, l) => sum + l.length + 1, 0);
+  const framedReserve = Math.min(framedWanted, Math.floor(elementBudget * FRAME_ELEMENT_SHARE));
+
+  const shown: string[] = [];
+  const refs: RenderedRef[] = [];
+  let used = 0;
+
+  const pushNode = (node: BoundRef, line: string, budget: number): boolean => {
+    if (used + line.length + 1 > budget) return false;
+    shown.push(line);
+    const renderedName = node.sensitive ? "Sensitive field" : redactedLine(node.name, NAME_MAX_CHARS);
+    const entry: RenderedRef = {
+      ref: node.ref,
+      role: node.role,
+      name: renderedName,
+      ...(node.sensitive ? { sensitive: true } : {}),
+      ...(node.frameId !== scope.frameId ? { frameId: node.frameId } : {}),
+      ...(node.box ? { box: node.box } : {}),
+      ...(node.point ? { point: node.point } : {}),
+    };
+    refs.push(entry);
+    used += line.length + 1;
+    return true;
+  };
+
+  for (const node of own) {
+    if (!pushNode(node, elementLine(node), elementBudget - framedReserve)) break;
+  }
+  for (let i = 0; i < framed.length; i += 1) {
+    if (!pushNode(framed[i]!, framedLines[i]!, elementBudget)) break;
+  }
+
+  const omitted = elementCount - shown.length;
+  const hint =
+    omitted > 0
+      ? `… ${omitted} more element${omitted === 1 ? "" : "s"} — ${full ? "scroll to reveal more" : "scroll or take snapshot with full=true"}`
+      : "";
+  const elementBlock = shown.length
+    ? [...shown, ...(hint ? [hint] : [])].join("\n")
+    : hint || "(no interactive elements)";
+
+  const remaining = Math.max(0, innerLimit - elementBlock.length - 4);
+  const headingBudget = Math.min(HEADINGS_MAX_CHARS, Math.floor(remaining * HEADINGS_FRACTION));
+  const headings = headingLines(raw.headings ?? [], headingBudget);
+  const headingChars = headings.reduce((sum, l) => sum + l.length + 1, 0);
+
+  const skip = new Set([
+    ...refs.map((r) => r.name.toLowerCase()),
+    ...headings.map((h) => h.slice(3).toLowerCase()),
+  ]);
+
+  const excerptBudget = full
+    ? Math.max(0, remaining - headingChars)
+    : Math.min(Math.max(0, remaining - headingChars), Math.max(MIN_VIEW_CHARS, Math.floor(innerLimit * EXCERPT_FRACTION)));
+  const lineLimit = full ? FULL_EXCERPT_LINE_MAX_CHARS : EXCERPT_LINE_MAX_CHARS;
+
+  const frameSource = typeof raw.frameText === "string" ? raw.frameText : "";
+  const frameLen = frameSource ? compactText(frameSource, excerptBudget + 1).length : 0;
+  const frameReserve = frameSource
+    ? Math.min(frameLen + FRAME_SECTION_OVERHEAD, Math.floor(excerptBudget * FRAME_TEXT_SHARE))
+    : 0;
+  const excerpt = excerptText(raw.text || "", skip, excerptBudget - frameReserve, lineLimit);
+  const frameRoom = excerptBudget - excerpt.text.length - FRAME_SECTION_OVERHEAD;
+  const frameExcerpt = frameSource
+    ? excerptText(frameSource, skip, frameRoom >= frameLen ? Math.max(frameRoom, 40) : frameRoom, lineLimit)
+    : { text: "", cut: false };
+
+  let innerText = [
+    elementBlock,
+    headings.join("\n"),
+    excerpt.text,
+    frameExcerpt.text ? `${FRAME_TEXT_HEADER}\n${frameExcerpt.text}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  let truncated =
+    omitted > 0 || excerpt.cut || frameExcerpt.cut || raw.truncated === true || options.truncated === true;
+
+  // Escape any untrusted fence tags BEFORE clipping so escaping cannot push text past totalLimit.
+  innerText = escapeUntrustedFence(innerText);
+  if (innerText.length > innerLimit) {
+    innerText = `${innerText.slice(0, Math.max(0, innerLimit - 1))}…`;
+    // Ensure clipping cannot leave an unescaped `<untrusted` sequence; already escaped before slice.
+    truncated = true;
+  }
+
+  return {
+    url: sanitizePageUrl(raw.url),
+    title: escapeUntrustedFence(redactSensitiveText(compactText(raw.title, 500))),
+    untrusted: true,
+    text: fenceUntrustedPageText(innerText),
+    refs,
+    truncated,
+    element_count: elementCount,
+    viewport: raw.viewport,
+    scope,
+  };
+}
+
+// --- CDP AX Tree + DOM.getBoxModel collector ---
+
+interface CdpAxValue {
+  type?: string;
+  value?: unknown;
+}
+
+interface CdpAxProperty {
+  name?: string;
+  value?: CdpAxValue;
+}
+
+export interface CdpAxNode {
+  nodeId: string;
+  ignored?: boolean;
+  role?: CdpAxValue;
+  name?: CdpAxValue;
+  value?: CdpAxValue;
+  properties?: CdpAxProperty[];
+  childIds?: string[];
+  backendDOMNodeId?: number;
+  frameId?: string;
+}
+
+const INTERACTIVE_ROLES = new Set([
+  "button",
+  "link",
+  "textbox",
+  "searchbox",
+  "combobox",
+  "listbox",
+  "option",
+  "checkbox",
+  "radio",
+  "switch",
+  "slider",
+  "spinbutton",
+  "tab",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "treeitem",
+  "gridcell",
+]);
+
+const NON_INTERACTIVE_ROLES = new Set([
+  "rootwebarea",
+  "webarea",
+  "generic",
+  "none",
+  "presentation",
+  "statictext",
+  "inlinetextbox",
+  "linebreak",
+  "paragraph",
+  "heading",
+  "region",
+  "main",
+  "navigation",
+  "banner",
+  "contentinfo",
+  "list",
+  "listitem",
+  "table",
+  "row",
+  "group",
+]);
+
+function axProp(node: CdpAxNode, propName: string): unknown {
+  const prop = node.properties?.find((p) => p.name === propName);
+  return prop?.value?.value;
+}
+
+function axString(v?: CdpAxValue): string {
+  return typeof v?.value === "string" ? v.value : v?.value != null ? String(v.value) : "";
+}
+
+function quadToBox(quad: number[]): Box | null {
+  if (!Array.isArray(quad) || quad.length < 8) return null;
+  const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!];
+  const ys = [quad[1]!, quad[3]!, quad[5]!, quad[7]!];
+  if (!xs.every(Number.isFinite) || !ys.every(Number.isFinite)) return null;
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  return {
+    x: Math.round(minX * 100) / 100,
+    y: Math.round(minY * 100) / 100,
+    w: Math.round((maxX - minX) * 100) / 100,
+    h: Math.round((maxY - minY) * 100) / 100,
+  };
+}
+
+function boxInViewport(box: Box, viewport: { w: number; h: number }): boolean {
+  if (box.w <= 0 || box.h <= 0) return false;
+  return box.x + box.w > 0 && box.y + box.h > 0 && box.x < viewport.w && box.y < viewport.h;
+}
+
+function parseAttributes(attrs?: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(attrs)) return out;
+  for (let i = 0; i + 1 < attrs.length; i += 2) {
+    const k = String(attrs[i] ?? "").toLowerCase();
+    const v = String(attrs[i + 1] ?? "");
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function isInteractiveAxNode(node: CdpAxNode): boolean {
+  if (node.ignored) return false;
+  const role = axString(node.role).toLowerCase();
+  if (INTERACTIVE_ROLES.has(role)) return true;
+  if (NON_INTERACTIVE_ROLES.has(role)) return false;
+  return axProp(node, "editable") === true || axProp(node, "focusable") === true;
+}
+
+export type CdpCaller = Pick<CdpClient | CdpSession, "send">;
+
+export interface CaptureSnapshotOptions {
+  cdp: CdpCaller;
+  refs: RefStore;
+  scope: RefScope;
+  budget?: SnapshotBudgetKind;
+  maxChars?: number;
+  full?: boolean;
+  url?: string;
+  title?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * Captures an accessibility snapshot over CDP (`Accessibility.getFullAXTree` + `DOM.getBoxModel`),
+ * filters interactive elements to the viewport by default, binds stable `e<N>` refs, and returns
+ * a budget-bounded, untrusted-fenced snapshot.
+ */
+export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<SnapshotResult> {
+  const { cdp, refs, scope, full = false, timeoutMs, signal } = options;
+  const callOpts = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(signal ? { signal } : {}) };
+
+  const [axRes, metricsRes, frameTreeRes] = await Promise.all([
+    cdp.send<{ nodes?: CdpAxNode[] }>("Accessibility.getFullAXTree", {}, callOpts),
+    cdp
+      .send<{
+        cssLayoutViewport?: { clientWidth?: number; clientHeight?: number };
+        layoutViewport?: { clientWidth?: number; clientHeight?: number };
+        cssVisualViewport?: { clientWidth?: number; clientHeight?: number };
+        visualViewport?: { clientWidth?: number; clientHeight?: number };
+      }>("Page.getLayoutMetrics", {}, callOpts)
+      .catch(() => null),
+    cdp
+      .send<{ frameTree?: { frame?: { id?: string; url?: string; name?: string } } }>("Page.getFrameTree", {}, callOpts)
+      .catch(() => null),
+  ]);
+
+  const lv = metricsRes?.cssLayoutViewport ?? metricsRes?.layoutViewport ?? metricsRes?.cssVisualViewport ?? metricsRes?.visualViewport;
+  const viewport = {
+    w: Number(lv?.clientWidth) > 0 ? Number(lv!.clientWidth) : 1280,
+    h: Number(lv?.clientHeight) > 0 ? Number(lv!.clientHeight) : 800,
+  };
+
+  const axNodes = Array.isArray(axRes?.nodes) ? axRes.nodes : [];
+  const rootNode = axNodes.find((n) => {
+    const r = axString(n.role).toLowerCase();
+    return r === "rootwebarea" || r === "webarea";
+  });
+
+  const url = options.url ?? (typeof axProp(rootNode ?? ({ nodeId: "" } as CdpAxNode), "url") === "string"
+    ? String(axProp(rootNode!, "url"))
+    : frameTreeRes?.frameTree?.frame?.url ?? "");
+  const title = options.title ?? (rootNode ? axString(rootNode.name) : "");
+
+  const headings: SnapshotHeading[] = [];
+  const textLines: string[] = [];
+  const frameTextLines: string[] = [];
+  const candidates: SnapshotElementInput[] = [];
+
+  for (const node of axNodes) {
+    if (node.ignored) continue;
+    const role = axString(node.role);
+    const roleLower = role.toLowerCase();
+    const name = axString(node.name);
+    const frameId = compactText(node.frameId || scope.frameId, 160) || scope.frameId;
+
+    if (roleLower === "heading") {
+      if (name) {
+        const level = Number(axProp(node, "level"));
+        headings.push({ ...(Number.isFinite(level) ? { level } : {}), name });
+      }
+      continue;
+    }
+
+    if (roleLower === "statictext") {
+      if (name) {
+        if (frameId !== scope.frameId) frameTextLines.push(name);
+        else textLines.push(name);
+      }
+      continue;
+    }
+
+    if (!isInteractiveAxNode(node)) continue;
+
+    let box: Box | undefined;
+    let point: Point | undefined;
+    const backendNodeId = typeof node.backendDOMNodeId === "number" ? node.backendDOMNodeId : undefined;
+
+    if (backendNodeId !== undefined && backendNodeId > 0) {
+      try {
+        const bm = await cdp.send<{ model?: { border?: number[]; content?: number[] } }>(
+          "DOM.getBoxModel",
+          { backendNodeId },
+          callOpts,
+        );
+        const quad = bm?.model?.border ?? bm?.model?.content;
+        const parsedBox = quad ? quadToBox(quad) : null;
+        if (parsedBox) {
+          box = parsedBox;
+          point = {
+            x: Math.round((parsedBox.x + parsedBox.w / 2) * 100) / 100,
+            y: Math.round((parsedBox.y + parsedBox.h / 2) * 100) / 100,
+          };
+        }
+      } catch {
+        // Node has no layout box (hidden/detached): skip in viewport-only mode.
+        if (!full) continue;
+      }
+    }
+
+    if (!full) {
+      if (!box || !boxInViewport(box, viewport)) continue;
+    } else if (box && (box.w <= 0 || box.h <= 0)) {
+      continue;
+    }
+
+    let inputType = typeof axProp(node, "inputType") === "string" ? String(axProp(node, "inputType")) : undefined;
+    let autocomplete = typeof axProp(node, "autocomplete") === "string" ? String(axProp(node, "autocomplete")) : undefined;
+    let placeholder = typeof axProp(node, "placeholder") === "string" ? String(axProp(node, "placeholder")) : undefined;
+    let formAction: string | undefined;
+    let tagName: string | undefined;
+
+    if (backendNodeId !== undefined && backendNodeId > 0) {
+      const desc = await cdp
+        .send<{ node?: { nodeName?: string; attributes?: string[] } }>(
+          "DOM.describeNode",
+          { backendNodeId },
+          callOpts,
+        )
+        .catch(() => null);
+      if (desc?.node) {
+        tagName = desc.node.nodeName?.toLowerCase();
+        const attrs = parseAttributes(desc.node.attributes);
+        if (!inputType && attrs.type) inputType = attrs.type;
+        if (!autocomplete && attrs.autocomplete) autocomplete = attrs.autocomplete;
+        if (!placeholder && attrs.placeholder) placeholder = attrs.placeholder;
+        if (attrs.formaction) formAction = attrs.formaction;
+      }
+    }
+
+    const axVal = axString(node.value);
+    const hasValue = Boolean(axVal) || axProp(node, "hasValue") === true;
+    const disabled = axProp(node, "disabled") === true;
+    const focused = axProp(node, "focused") === true;
+    const editable = axProp(node, "editable") === true || roleLower === "textbox" || roleLower === "searchbox";
+    const checkedRaw = axProp(node, "checked");
+    const checked =
+      checkedRaw === true || checkedRaw === "true"
+        ? true
+        : checkedRaw === false || checkedRaw === "false"
+          ? false
+          : checkedRaw === "mixed"
+            ? "mixed"
+            : undefined;
+    const expandedRaw = axProp(node, "expanded");
+    const expanded = typeof expandedRaw === "boolean" ? expandedRaw : undefined;
+    const selectedRaw = axProp(node, "selected");
+    const selected = typeof selectedRaw === "boolean" ? selectedRaw : undefined;
+
+    candidates.push({
+      backendDOMNodeId: backendNodeId,
+      frameId,
+      role: roleLower || "generic",
+      name,
+      tagName,
+      inputType,
+      autocomplete,
+      placeholder,
+      formAction,
+      disabled,
+      focused,
+      editable,
+      hasValue,
+      checked,
+      expanded,
+      selected,
+      box,
+      point,
+    });
+  }
+
+  const minted = refs.replace(scope, candidates);
+  if (!minted.ok) {
+    throw new Error(`Ref binding failed: ${minted.error}`);
+  }
+
+  const budgetKind: SnapshotBudgetKind = options.budget ?? (full ? "full" : "snapshot");
+  return renderSnapshot(
+    {
+      url,
+      title,
+      viewport,
+      nodes: candidates,
+      headings,
+      text: textLines.join("\n"),
+      frameText: frameTextLines.join("\n"),
+      element_count: candidates.length,
+      truncated: minted.truncated,
+    },
+    minted.refs,
+    scope,
+    { budget: budgetKind, maxChars: options.maxChars, full, truncated: minted.truncated },
+  );
+}
