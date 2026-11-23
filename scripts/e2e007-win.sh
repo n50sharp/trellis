@@ -211,4 +211,8 @@ mkdir -p "$(dirname "${LOG_OUT}")"
 scp "${RYZEN_HOST}:${STAGE_SCP}/e2e007-windows.txt" "${LOG_OUT}"
 cat "${LOG_OUT}"
 RC="$(ssh "${RYZEN_HOST}" "type \"${STAGE_WIN}\\exit.code\"" | tr -d '\r\n')"
+if [[ "${RC:-1}" != "0" && -s "${COORD_TMP}/coord.log" ]]; then
+  echo "--- coordinator log (last 60 lines) ---" >&2
+  tail -60 "${COORD_TMP}/coord.log" >&2
+fi
 exit "${RC:-1}"
