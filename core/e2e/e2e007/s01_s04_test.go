@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -286,14 +287,17 @@ func TestS02_InstallLineWindows(t *testing.T) {
 			"--pipe", `\\.\pipe\trellis-core`)
 		var bootOut strings.Builder
 		boot.Stdout, boot.Stderr = &bootOut, &bootOut
-		if boot.Start() == nil {
-			done := make(chan struct{})
-			go func() { _ = boot.Wait(); close(done) }()
-			select {
-			case <-done:
-			case <-time.After(15 * time.Second):
-				_ = boot.Process.Kill()
-				<-done
+		boot.WaitDelay = 3 * time.Second                                                    // its trellisd child keeps the output pipe open after the kill
+		if diagStr := string(diag); !strings.Contains(diagStr, "LastTaskResult : 267009") { // 267009 = task still running
+			if boot.Start() == nil {
+				done := make(chan struct{})
+				go func() { _ = boot.Wait(); close(done) }()
+				select {
+				case <-done:
+				case <-time.After(15 * time.Second):
+					_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(boot.Process.Pid)).Run()
+					<-done
+				}
 			}
 		}
 		t.Fatalf("Windows install line failed (%v, %s):\n%s\n--- TrellisBoot task:\n%s\n--- trellis-boot run by hand (15 s):\n%s",
