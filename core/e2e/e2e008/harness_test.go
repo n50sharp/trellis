@@ -993,6 +993,7 @@ func (r *e8Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []
 	r.ov.mustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
 	r.ov.mustExec(t, "rm", "-f", "/tmp/trellis.deb")
 
+	r.ov.installNodeLibs(t)
 	r.ov.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
 	r.ov.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
 	r.ov.pushDir(t, auxSlotLocal, e8AuxSlotDir)
@@ -1068,6 +1069,7 @@ func (r *e8Rig) prepareMinionBase(t *testing.T, auxSlotLocal string, auxStateJSO
 			"(apt-get install -y -qq libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libasound2t64 || "+
 			"apt-get install -y -qq libatk1.0-0 libatk-bridge2.0-0 libcups2 libasound2)")
 
+	r.mn.installNodeLibs(t)
 	r.mn.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
 	r.mn.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
 	r.mn.pushDir(t, r.env.chromeDir, e8ChromeDir)
