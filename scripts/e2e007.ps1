@@ -39,7 +39,11 @@ try {
     }
 
     $exe = Join-Path $StageDir 'e2e007.test.exe'
-    & $exe '-test.v' '-test.count=1' '-test.timeout=30m' "-test.run=$Pattern" *> $logPath
+    # Native stderr must not become a terminating error (it would cut the run after the first line and lose
+    # the test output), and the log must be plain UTF-8 text so it can be read back as is.
+    $ErrorActionPreference = 'Continue'
+    & $exe '-test.v' '-test.count=1' '-test.timeout=30m' "-test.run=$Pattern" 2>&1 |
+        ForEach-Object { "$_" } | Out-File -FilePath $logPath -Encoding utf8
     $code = $LASTEXITCODE
 }
 catch {
