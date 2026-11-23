@@ -10,7 +10,7 @@ STAGE_WIN='C:\ProgramData\trellis-e2e007-run'
 STAGE_SCP='/C:/ProgramData/trellis-e2e007-run'
 LOG_OUT="${REPO_ROOT}/docs/e2e007-windows.txt"
 DRY=0
-PATTERN='^TestS(0[2-9]|1[0-4])_'
+PATTERN='^TestS[01][0-9]_' # no '|': cmd.exe on the Ryzen would split the line there (S01 skips on a Windows minion)
 COORD_PID=""
 COORD_TMP=""
 
