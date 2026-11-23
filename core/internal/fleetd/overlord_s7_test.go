@@ -618,7 +618,18 @@ func TestS7GetServesFilesOnly(t *testing.T) {
 	if code, _, _ := front(t, m, ov, http.MethodGet, "/get/install.sh", nil, http.Header{"If-None-Match": {etag}}); code != http.StatusNotModified {
 		t.Fatalf("If-None-Match: %d", code)
 	}
-	for _, p := range []string{"/get/", "/get/sub", "/get/missing", "/get/..%2Fregistry.db", "/get/%2e%2e", "/get/sub%2F..%2Finstall.sh",
+	if err := os.WriteFile(filepath.Join(dir, "sub", "bin.exe"), []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, b, _ := front(t, m, ov, http.MethodGet, "/get/sub/bin.exe", nil, nil); code != http.StatusOK || string(b) != "exe" {
+		t.Fatalf("GET sub/bin.exe (installer fetches windows-amd64/trellisd.exe): %d %q", code, b)
+	}
+	if err := os.Symlink(filepath.Join(dir, "install.sh"), filepath.Join(dir, "sub", "link")); err == nil {
+		if code, _, _ := front(t, m, ov, http.MethodGet, "/get/sub/link", nil, nil); code == http.StatusOK {
+			t.Fatal("GET through a symlink was served")
+		}
+	}
+	for _, p := range []string{"/get/", "/get/sub", "/get/sub/", "/get/missing", "/get/sub//bin.exe", "/get/./install.sh", "/get/..%2Fregistry.db", "/get/%2e%2e", "/get/sub%2F..%2Finstall.sh",
 		"/get/a%5Cb", "/get/../registry.db"} {
 		if code, b, _ := front(t, m, ov, http.MethodGet, p, nil, nil); code == http.StatusOK {
 			t.Fatalf("GET %s served %q", p, b)

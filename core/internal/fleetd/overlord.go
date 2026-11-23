@@ -280,7 +280,7 @@ func (r *Runtime) frontDoor() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"node_id": n.NodeID, "state": n.State, "scopes": n.Scopes})
 	})
 	mux.HandleFunc("POST /v1/join", r.handleJoin)
-	mux.HandleFunc("GET /get/{file}", r.handleGet)
+	mux.HandleFunc("GET /get/{file...}", r.handleGet)
 	return mux
 }
 

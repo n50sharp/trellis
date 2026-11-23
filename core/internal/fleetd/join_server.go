@@ -111,14 +111,21 @@ func (r *Runtime) handleJoin(w http.ResponseWriter, q *http.Request) {
 	}
 }
 
-// handleGet is GET /get/<file>: one plain file of GetDir, ETag its SHA-256; no listing, no paths.
+// handleGet is GET /get/<path>: one plain file of GetDir, ETag its SHA-256; no listing. The path may name a file
+// in a subdirectory (install.ps1 fetches windows-amd64/trellisd.exe and policy/*), but every segment must be a
+// plain local name: no "..", no ".", no backslash or colon, no empty segment, and no symlink at the leaf.
 func (r *Runtime) handleGet(w http.ResponseWriter, q *http.Request) {
 	name, h := q.PathValue("file"), sha256.New()
 	var f *os.File
 	var st os.FileInfo
 	var err error = errs.New(errs.ENotFound, name)
-	if r.cfg.GetDir != "" && !strings.ContainsAny(name, `/\:`) && !strings.Contains(name, "..") && filepath.IsLocal(name) {
-		if f, err = os.Open(filepath.Join(r.cfg.GetDir, name)); err == nil {
+	if r.cfg.GetDir != "" && getPathOK(name) {
+		full := filepath.Join(r.cfg.GetDir, filepath.FromSlash(name))
+		if li, lerr := os.Lstat(full); lerr != nil || !li.Mode().IsRegular() {
+			http.NotFound(w, q)
+			return
+		}
+		if f, err = os.Open(full); err == nil {
 			defer f.Close()
 			if st, err = f.Stat(); err == nil && st.Mode().IsRegular() {
 				_, err = io.Copy(h, f)
@@ -133,4 +140,17 @@ func (r *Runtime) handleGet(w http.ResponseWriter, q *http.Request) {
 	}
 	w.Header().Set("ETag", `"`+hex.EncodeToString(h.Sum(nil))+`"`)
 	http.ServeContent(w, q, name, st.ModTime(), f) // seeks back to the start; answers If-None-Match
+}
+
+// getPathOK accepts a slash-separated relative path whose every segment is a plain name.
+func getPathOK(name string) bool {
+	if name == "" || strings.ContainsAny(name, `\:`) || !filepath.IsLocal(filepath.FromSlash(name)) {
+		return false
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
