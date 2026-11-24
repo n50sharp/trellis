@@ -1,7 +1,19 @@
-// serveGate installs the T1/T2 gate on srv (spec 011 T135 stub; T137 fills it). Until then gate.run and
-// gate.report answer E_UNAVAILABLE.
+// serveGate installs the core gate service on srv (spec 011 T137; docs/spec/03-architecture.md K11).
+// Files live in <stateDir>/gate; the state dir is not reachable by agents (Windows: the state-dir DACL).
 package main
 
-import "trellis.dev/core/internal/api"
+import (
+	"path/filepath"
 
-func serveGate(srv *api.Server, stateDir string) error { return nil }
+	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/gate"
+)
+
+func serveGate(srv *api.Server, stateDir string) error {
+	g, err := gate.New(filepath.Join(stateDir, "gate"), srv.Ledger)
+	if err != nil {
+		return err
+	}
+	srv.Gate = g
+	return nil
+}

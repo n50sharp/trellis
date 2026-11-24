@@ -1,0 +1,1 @@
+{"name_re":"^[a-z][a-z0-9_-]{1,63}$","max_bytes":65536,"forbid_patterns":["rm -rf /","curl [^|]*\\| *(sh|bash)","BEGIN [A-Z ]*PRIVATE KEY"],"required_frontmatter":["name","description"]}

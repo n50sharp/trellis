@@ -813,10 +813,22 @@ def markdown():
           f"now {t['core_now']}, projected {t['projected']} of ceiling {t['ceiling']}")
 
 
+# Owner 25 Nov 2026: "skip the telegram bot features to much later". E29-S01 (T142 notifier + Telegram adapter,
+# T151 notifier wiring) is out of sprint 12; the cards stay listed for the later sprint but are never created here.
+DEFERRED = {"T142", "T151"}
+DEFERRED_NOTE = ("\n\nOWNER 25 Nov: Telegram and the notifier (E29-S01, T142/T151) are DEFERRED to a much later sprint. "
+                 "Skip every Telegram / notifier / [notify] part of this card; do not document or wire them.\n")
+
+
 def create(wave, topic):
     rc = run_card_mod()
     for c in [c for c in CARDS if c["wave"] == wave]:
+        if c["cid"] in DEFERRED:
+            print(c["cid"], "deferred by owner, not created")
+            continue
         body, owns, accept, repo = parse(c, rc)
+        if re.search(r"[Tt]elegram|notifier", body):
+            body += DEFERRED_NOTE
         assert owns and accept and accept.rstrip().endswith("accept-ok") and repo == REPO, c["cid"]
         title = f"Build {c['cid']}: {c['title']}"[:118]
         p = subprocess.run(["hermes", "kanban", "--board", BOARD, "create", title, "--assignee", who(c),
