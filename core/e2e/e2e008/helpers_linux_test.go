@@ -20,8 +20,10 @@ import (
 
 func requirePrivileged(t *testing.T) {
 	t.Helper()
-	if os.Geteuid() != 0 {
-		t.Fatalf("privileged e2e008 suite requires root (euid 0), got euid %d", os.Geteuid())
+	// Prototype (owner 24 Nov: no sudo): every root-only step runs inside the LXD containers through `lxc exec`,
+	// so a member of the lxd group can run the suite with TRELLIS_E2E_NONROOT=1.
+	if os.Geteuid() != 0 && os.Getenv("TRELLIS_E2E_NONROOT") != "1" {
+		t.Fatalf("privileged e2e008 suite requires root (euid 0) or TRELLIS_E2E_NONROOT=1 as an lxd group member, got euid %d", os.Geteuid())
 	}
 }
 
