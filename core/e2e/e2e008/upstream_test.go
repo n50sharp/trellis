@@ -180,8 +180,12 @@ func parseAnthropicRequest(body []byte) upstreamRequest {
 		}
 	}
 	req.AllText = strings.Join(all, "\n")
-	if m := e8MarkerRE.FindStringSubmatch(req.AllText); len(m) == 2 {
-		req.Marker = m[1]
+	// The marker of THIS turn is in the latest user prompt; in a continued session AllText also holds every
+	// earlier prompt, and its first marker belongs to an older turn (e2e008 S04-S06 answered the wrong script).
+	if m := e8MarkerRE.FindAllStringSubmatch(req.LastUserText, -1); len(m) > 0 {
+		req.Marker = m[len(m)-1][1]
+	} else if m := e8MarkerRE.FindAllStringSubmatch(req.AllText, -1); len(m) > 0 {
+		req.Marker = m[len(m)-1][1]
 	}
 	return req
 }
