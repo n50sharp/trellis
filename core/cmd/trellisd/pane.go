@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,11 +21,13 @@ import (
 	"trellis.dev/core/internal/broker"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/egress"
+	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/live"
 	"trellis.dev/core/internal/pane"
 	"trellis.dev/core/internal/proc"
+	"trellis.dev/core/internal/realm"
 )
 
 const defaultCanvasAuxSocket = "/run/trellis/aux/canvas.sock"
@@ -116,6 +120,29 @@ func newPaneTunnel(agent, paneID string, port int, pol egress.Decider, aud *egre
 	tok := hex.EncodeToString(b[:])
 	tun := &egress.Tunnel{Agent: agent, PaneID: paneID, Port: port, Token: tok, Policy: pol, Audit: aud}
 	return tun, tok, tun.Start()
+}
+
+// paneLiveConfig takes the live realm identity from the fleet runtime: the realm id, epoch and the
+// pinned realm key (sender = its fingerprint); the overlord also signs with the realm key from its state dir.
+// nil when there is no fleet runtime or no realm yet (servePane then skips the live service).
+func paneLiveConfig(rt *fleetd.Runtime, role, nodeID, stateDir string) *live.Config {
+	if rt == nil {
+		return nil
+	}
+	st := rt.RealmStatus()
+	pub, err := hex.DecodeString(st.RealmPub)
+	if st.RealmID == "" || err != nil || len(pub) != ed25519.PublicKeySize {
+		return nil
+	}
+	pins := envelope.Pins{Realm: st.RealmID, Senders: map[string]ed25519.PublicKey{realm.KeyFingerprint(pub): pub}}
+	cfg := &live.Config{Role: role, NodeID: nodeID, Realm: st.RealmID,
+		Epoch: func() int64 { return rt.RealmStatus().Epoch }, Pins: func() envelope.Pins { return pins }}
+	if b, err := os.ReadFile(filepath.Join(stateDir, realm.Dir, realm.RealmKeyFile)); err == nil {
+		if seed, err := hex.DecodeString(strings.TrimSpace(string(b))); err == nil && len(seed) == ed25519.SeedSize {
+			cfg.RealmKey = ed25519.NewKeyFromSeed(seed)
+		}
+	}
+	return cfg
 }
 
 func servePane(srv *api.Server, procSvc *proc.Service, fleetRT *fleetd.Runtime, brokerSvc *broker.Service,

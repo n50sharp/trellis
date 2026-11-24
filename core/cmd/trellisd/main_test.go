@@ -406,3 +406,64 @@ func TestCtlAgentRefusesWhileServeHoldsLedgerAndMatchesNodeID(t *testing.T) {
 		t.Fatal("openCtlLedger with explicit conflicting node_id succeeded, want error")
 	}
 }
+
+// TestServeWiresPane: `serve` with [pane] enabled registers pane.cdp (missing pane_id is
+// E_BAD_REQUEST); with no [pane] section the method stays E_NOT_FOUND (e2e008 root cause).
+func TestServeWiresPane(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("unix socket test runs on linux")
+	}
+	for _, tc := range []struct {
+		cfg, want string
+	}{
+		{"[pane]\nenabled = true\nchromium_path = \"/opt/chrome/chrome-headless-shell\"\nchromium_sha256 = \"" + strings.Repeat("ab", 32) + "\"\n", "E_BAD_REQUEST"},
+		{"", "E_NOT_FOUND"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			dir := t.TempDir()
+			sockPath, cfgPath := filepath.Join(dir, "core.sock"), filepath.Join(dir, "core.toml")
+			if err := os.WriteFile(cfgPath, []byte(tc.cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var stdout, stderr bytes.Buffer
+			codeCh := make(chan int, 1)
+			go func() {
+				codeCh <- runContext(ctx, []string{"serve", "--ledger", filepath.Join(dir, "ledger.db"), "--socket", sockPath,
+					"--policy", filepath.Join("..", "..", "..", "policy"), "--core-config", cfgPath}, &stdout, &stderr)
+			}()
+			var conn net.Conn
+			for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				var err error
+				if conn, err = net.Dial("unix", sockPath); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("serve not listening (stderr=%q)", stderr.String())
+				}
+			}
+			defer conn.Close()
+			rd := bufio.NewReader(conn)
+			for _, req := range []string{
+				`{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"client_version":"0.1.0","api":["core.v1"]}}`,
+				`{"jsonrpc":"2.0","id":2,"method":"pane.cdp","params":{}}`,
+			} {
+				if _, err := conn.Write([]byte(req + "\n")); err != nil {
+					t.Fatal(err)
+				}
+				line, err := rd.ReadBytes('\n')
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(req, "pane.cdp") && !strings.Contains(string(line), tc.want) {
+					t.Fatalf("pane.cdp answer %s, want %s", line, tc.want)
+				}
+			}
+			cancel()
+			if code := <-codeCh; code != 0 {
+				t.Fatalf("serve exit %d (stderr=%q)", code, stderr.String())
+			}
+		})
+	}
+}

@@ -562,7 +562,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1
 	}
-	if err := setupProc(ctx, fs, procOpts, srv, launcher, w, stopStore, stateDir, stderr); err != nil {
+	procSvc, err := setupProc(ctx, fs, procOpts, srv, launcher, w, stopStore, stateDir, stderr)
+	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: proc methods: %v\n", err)
 		return 1
 	}
@@ -581,9 +582,21 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		defer fleetRT.Close()
 		degradedFn = fleetRT.DegradedErr
 	}
-	if _, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
-		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}, Degraded: degradedFn}); err != nil {
+	brokerSvc, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
+		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}, Degraded: degradedFn})
+	if err != nil {
 		srv.Logf("broker unavailable: %v", err)
+	}
+	// App-control slice (spec 008, design 10): pane.cdp, pane config, live service, canvas.
+	lv, _, err := servePane(srv, procSvc, fleetRT, brokerSvc, paneLiveConfig(fleetRT, role, nodeID, stateDir), *coreConfig, "")
+	if err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: pane: %v\n", err)
+		if pc, _ := loadPaneConfig(*coreConfig); pc.Enabled {
+			return 1
+		}
+	}
+	if lv != nil {
+		defer lv.Close()
 	}
 
 	stopAdmin, err := serveAdmin(ctx, srv, adminEP, adminExplicit)
