@@ -65,16 +65,19 @@ Check ((Code-Of { Test-TrellisFile $sums 'windows-amd64/trellis-boot.exe' $bad }
 Check ((Code-Of { Test-TrellisFile $sums 'windows-amd64/other.exe' $boot }) -eq 5) 'unlisted file refused'
 $cfg = Get-FleetConfig "[budget]`nmax = 3`n`n[fleet]`nenabled = false`n" 'C:\ProgramData\Trellis\core\fleetd\authkey'
 Check ($cfg -eq "[budget]`nmax = 3`n`n[fleet]`nenabled = true`nauthkey_file = `"C:\\ProgramData\\Trellis\\core\\fleetd\\authkey`"`n") 'config keeps other tables, escapes the path'
+$pcfg = Set-PaneConfig "[fleet]`nenabled = true`n`n[pane]`nenabled = false`n" 'C:\Program Files\Trellis\browser\chrome-headless-shell-win64\chrome-headless-shell.exe' ('cd' * 32)
+Check ($pcfg -eq "[fleet]`nenabled = true`n`n[pane]`nenabled = true`nchromium_path = `"C:\\Program Files\\Trellis\\browser\\chrome-headless-shell-win64\\chrome-headless-shell.exe`"`nchromium_sha256 = `"$('cd' * 32)`"`n") 'Set-PaneConfig writes [pane] and keeps [fleet]'
 
-# 3. The whole script with -WhatIf: checks every checksum, changes nothing.
+# 3. The whole script with -WhatIf and -Check: checks every checksum, changes nothing.
 $exe = (Get-Process -Id $PID).Path
 $pd = Join-Path $tmp 'programdata'; $pf = Join-Path $tmp 'programfiles'
 foreach ($d in $pd, $pf) { [void][System.IO.Directory]::CreateDirectory($d) }
 $oldPD = $env:ProgramData; $oldPF = $env:ProgramFiles
+$oldBS = $env:TRELLIS_BROWSER_SHA256; $oldBBS = $env:TRELLIS_BROWSER_BIN_SHA256
 $env:ProgramData = $pd; $env:ProgramFiles = $pf
 try {
     $out = & $exe -NoProfile -File $install -From $bundle (New-JoinArg @{ sums_sha256 = $sumsSha }) -WhatIf 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 0 -and $out -match 'checksums ok' -and $out -match 'What if') "-WhatIf install exits 0 ($LASTEXITCODE)"
+    Check ($LASTEXITCODE -eq 0 -and $out -match 'checksums ok' -and $out -match 'skipping' -and $out -match 'What if') "-WhatIf install without browser zip skips browser and exits 0 ($LASTEXITCODE)"
     Check ($out -notmatch 'SECRET') 'auth key and invite never printed'
     & $exe -NoProfile -File $install -From $bundle (New-JoinArg @{ sums_sha256 = ('2' * 64) }) -WhatIf 2>&1 | Out-Null
     Check ($LASTEXITCODE -eq 5) "-WhatIf with a tampered SHA256SUMS exits 5 ($LASTEXITCODE)"
@@ -83,8 +86,59 @@ try {
     & $exe -NoProfile -File $install -Uninstall -Purge -WhatIf 2>&1 | Out-Null
     Check ($LASTEXITCODE -eq 0) "-Uninstall -Purge -WhatIf exits 0 ($LASTEXITCODE)"
     Check (@(Get-ChildItem -Recurse -Force $pd, $pf).Count -eq 0) 'nothing written under ProgramData or Program Files'
+
+    # 4. Browser zip cases (-From fake bundle, -WhatIf).
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $bundleB = Join-Path $tmp 'get-browser'
+    Copy-Item -LiteralPath $bundle -Destination $bundleB -Recurse
+    $bStage = Join-Path $tmp 'browser-stage'
+    $bDir = Join-Path $bStage 'chrome-headless-shell-win64'
+    [void][System.IO.Directory]::CreateDirectory($bDir)
+    $bExe = Join-Path $bDir 'chrome-headless-shell.exe'
+    [System.IO.File]::WriteAllText($bExe, 'stub chrome-headless-shell')
+    $bBinSha = Get-TrellisSha256 $bExe
+    $bZip = Join-Path $bundleB 'chrome-headless-shell-win64.zip'
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($bStage, $bZip)
+    $bZipSha = Get-TrellisSha256 $bZip
+    $bSumsPath = Join-Path $bundleB 'SHA256SUMS'
+    [System.IO.File]::AppendAllText($bSumsPath, "$bZipSha  chrome-headless-shell-win64.zip`n")
+    $bSumsSha = Get-TrellisSha256 $bSumsPath
+
+    $env:TRELLIS_BROWSER_SHA256 = ''; $env:TRELLIS_BROWSER_BIN_SHA256 = ''
+    & $exe -NoProfile -File $install -From $bundleB (New-JoinArg @{ sums_sha256 = $bSumsSha }) -WhatIf 2>&1 | Out-Null
+    Check ($LASTEXITCODE -eq 5) "browser zip with unpinned sha256 refused with 5 ($LASTEXITCODE)"
+
+    $env:TRELLIS_BROWSER_SHA256 = $bZipSha; $env:TRELLIS_BROWSER_BIN_SHA256 = $bBinSha
+    $outB = & $exe -NoProfile -File $install -From $bundleB (New-JoinArg @{ sums_sha256 = $bSumsSha }) -WhatIf 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $outB -match 'browser ok' -and $outB -match 'What if') "-WhatIf with valid browser zip exits 0 ($LASTEXITCODE)"
+    Check (@(Get-ChildItem -Recurse -Force $pd, $pf).Count -eq 0) 'browser -WhatIf writes nothing under ProgramData or Program Files'
+
+    $env:TRELLIS_BROWSER_SHA256 = $bZipSha; $env:TRELLIS_BROWSER_BIN_SHA256 = ('3' * 64)
+    & $exe -NoProfile -File $install -From $bundleB (New-JoinArg @{ sums_sha256 = $bSumsSha }) -WhatIf 2>&1 | Out-Null
+    Check ($LASTEXITCODE -eq 5) "tampered browser binary_sha256 refused with 5 ($LASTEXITCODE)"
+
+    # 5. -Check on clean and dirty temp ProgramData/ProgramFiles.
+    $env:TRELLIS_BROWSER_SHA256 = ''; $env:TRELLIS_BROWSER_BIN_SHA256 = ''
+    $chk0 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $chk0 -match 'nothing left') "-Check on clean tree exits 0 ($LASTEXITCODE)"
+
+    foreach ($rel in 'Trellis\core\ledger.db', 'Trellis\config\core.toml', 'Trellis\agents\coder\profile', 'Trellis\ws\coder\work.txt') {
+        $p = [System.IO.Path]::Combine($pd, ($rel -replace '\\', [System.IO.Path]::DirectorySeparatorChar))
+        [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p))
+        [System.IO.File]::WriteAllText($p, 'stub')
+    }
+    foreach ($rel in 'Trellis\bin\trellisd.exe', 'Trellis\browser\chrome-headless-shell-win64\chrome-headless-shell.exe') {
+        $p = [System.IO.Path]::Combine($pf, ($rel -replace '\\', [System.IO.Path]::DirectorySeparatorChar))
+        [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p))
+        [System.IO.File]::WriteAllText($p, 'stub')
+    }
+    $chk1 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 1) "-Check with leftovers exits 1 ($LASTEXITCODE)"
+    $chkLines = @($chk1 -split "`r?`n" | Where-Object { $_ -match '^leftover ' })
+    Check ($chkLines.Count -ge 5 -and $chk1 -match 'leftover binary:' -and $chk1 -match 'leftover browser:' -and $chk1 -match 'leftover home:' -and $chk1 -match 'leftover state:') "-Check prints one line per leftover ($($chkLines.Count) lines)"
 } finally {
     $env:ProgramData = $oldPD; $env:ProgramFiles = $oldPF
+    $env:TRELLIS_BROWSER_SHA256 = $oldBS; $env:TRELLIS_BROWSER_BIN_SHA256 = $oldBBS
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 

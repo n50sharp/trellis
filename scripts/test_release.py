@@ -40,6 +40,7 @@ def tools_missing():
 
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRELLIS_RELEASE_")}
+    env.setdefault("TRELLIS_RELEASE_CACHE", "/nonexistent-trellis-cache")
     env.update(extra)
     return env
 
@@ -216,6 +217,44 @@ class ReleaseRefusalTests(unittest.TestCase):
         res = run(["bash", self.clone / "scripts" / "release.sh", "not-a-version", "--unsigned"], env=clean_env(), check=False)
         self.assertEqual(res.returncode, 1)
         self.assertIn("not of the form", res.stderr)
+
+
+@unittest.skipIf(tools_missing(), f"missing tools: {tools_missing()}")
+class ReleaseBrowserCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="test_release_cache_"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_win64_browser_zip_copied_from_cache_and_skipped_when_absent(self):
+        cache = self.tmp / "cache"
+        cache.mkdir()
+        zip_bytes = b"PK\x05\x06" + b"\x00" * 18
+        (cache / "chs-win64.zip").write_bytes(zip_bytes)
+        out_with = self.tmp / "with-cache"
+        run(
+            ["bash", RELEASE_SH, VERSION, "--out", out_with, "--targets", "windows/amd64", "--unsigned", "--allow-dirty"],
+            env=clean_env(TRELLIS_RELEASE_CACHE=str(cache)),
+        )
+        copied = out_with / "chrome-headless-shell-win64.zip"
+        self.assertTrue(copied.is_file())
+        self.assertEqual(copied.read_bytes(), zip_bytes)
+        sums = (out_with / "SHA256SUMS").read_text()
+        self.assertIn("chrome-headless-shell-win64.zip", sums)
+        chk = subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd=out_with, capture_output=True, text=True)
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+        empty_cache = self.tmp / "empty-cache"
+        empty_cache.mkdir()
+        out_without = self.tmp / "without-cache"
+        run(
+            ["bash", RELEASE_SH, VERSION, "--out", out_without, "--targets", "windows/amd64", "--unsigned", "--allow-dirty"],
+            env=clean_env(TRELLIS_RELEASE_CACHE=str(empty_cache)),
+        )
+        self.assertFalse((out_without / "chrome-headless-shell-win64.zip").exists())
+        self.assertNotIn("chrome-headless-shell-win64.zip", (out_without / "SHA256SUMS").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

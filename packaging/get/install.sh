@@ -6,7 +6,8 @@
 # Usage (as root):
 #   sh install.sh <join-arg>                 install, configure, pin the realm, start, wait for the join
 #   sh install.sh --from <dir> <join-arg>    same, from an offline bundle dir (SHA256SUMS + .deb); same checks
-#   sh install.sh --uninstall [--purge]      remove the service and binaries; --purge removes the state too
+#   sh install.sh --uninstall [--purge]      remove the service, binaries, agent users/homes; --purge removes state
+#   sh install.sh --check                    exit 0 when no service, binary, user or state is left, else 1
 #
 # <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os linux`, JSON keys:
 #   v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
@@ -15,7 +16,8 @@
 # The auth key and the invite are never printed.
 #
 # Exit codes:
-#   0  joined (link up), or uninstall done
+#   0  joined (link up), uninstall done, or --check found nothing left
+#   1  --check (or --uninstall --purge) found leftovers
 #   2  usage: bad, missing or unknown-version join argument
 #   3  environment: not root, unsupported OS or architecture, a needed tool is missing
 #   4  download failed (SHA256SUMS or the .deb)
@@ -25,9 +27,13 @@
 #   8  quarantined: installed and running, waiting for `trellisd node approve <id>` on the overlord
 #
 # Test-only hooks (never set them on a real install):
-#   TRELLIS_ROOT=<dir>   prefix for every installed path; also skips the root check
-#   TRELLIS_DPKG=<cmd>   package command, called as `<cmd> <file.deb>` and `<cmd> --remove|--purge trellis`
-#   --no-service         do not call systemctl (no unit is enabled, started or stopped)
+#   TRELLIS_ROOT=<dir>     prefix for every installed path; also skips the root check
+#   TRELLIS_DPKG=<cmd>     package command, called as `<cmd> <file.deb>` and `<cmd> --remove|--purge trellis`
+#   TRELLIS_PASSWD=<file>  passwd file (default $TRELLIS_ROOT/etc/passwd when TRELLIS_ROOT is set, else /etc/passwd)
+#   TRELLIS_GROUP=<file>   group file (default $TRELLIS_ROOT/etc/group when TRELLIS_ROOT is set, else /etc/group)
+#   TRELLIS_USERDEL=<cmd>  userdel command (default userdel)
+#   TRELLIS_GROUPDEL=<cmd> groupdel command (default groupdel)
+#   --no-service           do not call systemctl (no unit is enabled, started or stopped)
 set -eu
 umask 077
 
@@ -35,6 +41,10 @@ ROOT="${TRELLIS_ROOT:-}"
 BIN="$ROOT/opt/trellis/bin"
 ETC="$ROOT/etc/trellis"
 STATE="$ROOT/var/lib/trellis/core"
+HOMES="$ROOT/var/lib/trellis/agents"
+WORKSPACES="$ROOT/srv/trellis/ws"
+ARCHIVE="$ROOT/var/lib/trellis/archive"
+RUN_DIR="$ROOT/run/trellis"
 UNIT=trellis-boot.service
 UNIT_FILE="$ROOT/lib/systemd/system/$UNIT"
 PKG=trellis
@@ -218,31 +228,202 @@ install_main() {
 	done
 }
 
+passwd_file() {
+	if [ -n "${TRELLIS_PASSWD:-}" ]; then
+		printf '%s\n' "$TRELLIS_PASSWD"
+	elif [ -n "$ROOT" ]; then
+		printf '%s\n' "$ROOT/etc/passwd"
+	else
+		printf '/etc/passwd\n'
+	fi
+}
+
+group_file() {
+	if [ -n "${TRELLIS_GROUP:-}" ]; then
+		printf '%s\n' "$TRELLIS_GROUP"
+	elif [ -n "$ROOT" ]; then
+		printf '%s\n' "$ROOT/etc/group"
+	else
+		printf '/etc/group\n'
+	fi
+}
+
+trellis_users() {
+	pf=$(passwd_file)
+	[ -r "$pf" ] || return 0
+	awk -F: '$1 ~ /^trellis-a-/ { print $1 "\t" $6 }' "$pf"
+}
+
+trellis_groups() {
+	gf=$(group_file)
+	[ -r "$gf" ] || return 0
+	awk -F: '$1 ~ /^trellis-a-/ { print $1 }' "$gf"
+}
+
+run_userdel() {
+	if [ -n "${TRELLIS_USERDEL:-}" ]; then
+		$TRELLIS_USERDEL "$1" >/dev/null 2>&1 || true
+	elif command -v userdel >/dev/null 2>&1; then
+		userdel "$1" >/dev/null 2>&1 || true
+	elif [ -x /usr/sbin/userdel ]; then
+		/usr/sbin/userdel "$1" >/dev/null 2>&1 || true
+	fi
+}
+
+run_groupdel() {
+	if [ -n "${TRELLIS_GROUPDEL:-}" ]; then
+		$TRELLIS_GROUPDEL "$1" >/dev/null 2>&1 || true
+	elif command -v groupdel >/dev/null 2>&1; then
+		groupdel "$1" >/dev/null 2>&1 || true
+	elif [ -x /usr/sbin/groupdel ]; then
+		/usr/sbin/groupdel "$1" >/dev/null 2>&1 || true
+	fi
+}
+
+remove_agent_users() {
+	users=$(trellis_users)
+	if [ -n "$users" ]; then
+		printf '%s\n' "$users" | while IFS='	' read -r u h; do
+			[ -n "$u" ] || continue
+			if [ -z "$ROOT" ] && command -v pkill >/dev/null 2>&1; then
+				pkill -KILL -u "$u" >/dev/null 2>&1 || true
+			fi
+			run_userdel "$u"
+			run_groupdel "$u"
+			agent=${u#trellis-a-}
+			if [ -n "$h" ] && [ "$h" != "/" ]; then
+				if [ -n "$ROOT" ]; then
+					case "$h" in
+					"$ROOT"/*) rm -rf "$h" ;;
+					/*) rm -rf "$ROOT$h" ;;
+					esac
+				else
+					rm -rf "$h"
+				fi
+			fi
+			rm -rf "$HOMES/$agent" "$WORKSPACES/$agent"
+		done
+	fi
+	groups=$(trellis_groups)
+	if [ -n "$groups" ]; then
+		printf '%s\n' "$groups" | while read -r g; do
+			[ -n "$g" ] || continue
+			run_groupdel "$g"
+		done
+	fi
+	rm -rf "$HOMES" "$WORKSPACES"
+	rmdir "$ROOT/srv/trellis" 2>/dev/null || true
+}
+
+check_leftovers() {
+	left=0
+	CHECK_NON_STATE=0
+	if [ -e "$UNIT_FILE" ]; then
+		echo "leftover service: $UNIT_FILE"
+		left=$((left + 1))
+		CHECK_NON_STATE=1
+	fi
+	if [ "$NO_SERVICE" != 1 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		if systemctl is-active --quiet "$UNIT" 2>/dev/null || systemctl is-enabled --quiet "$UNIT" 2>/dev/null; then
+			echo "leftover service: $UNIT"
+			left=$((left + 1))
+			CHECK_NON_STATE=1
+		fi
+	fi
+	bin_hit=0
+	for b in "$BIN/trellisd" "$BIN/trellis-boot"; do
+		if [ -e "$b" ]; then
+			echo "leftover binary: $b"
+			left=$((left + 1))
+			CHECK_NON_STATE=1
+			bin_hit=1
+		fi
+	done
+	if [ "$bin_hit" = 0 ] && [ -e "$ROOT/opt/trellis" ]; then
+		echo "leftover binary: $ROOT/opt/trellis"
+		left=$((left + 1))
+		CHECK_NON_STATE=1
+	fi
+	users=$(trellis_users)
+	if [ -n "$users" ]; then
+		for u in $(printf '%s\n' "$users" | awk -F'\t' '{print $1}'); do
+			echo "leftover user: $u"
+			left=$((left + 1))
+			CHECK_NON_STATE=1
+		done
+	fi
+	groups=$(trellis_groups)
+	if [ -n "$groups" ]; then
+		for g in $groups; do
+			echo "leftover group: $g"
+			left=$((left + 1))
+			CHECK_NON_STATE=1
+		done
+	fi
+	if [ -e "$HOMES" ]; then
+		echo "leftover home: $HOMES"
+		left=$((left + 1))
+		CHECK_NON_STATE=1
+	fi
+	if [ -e "$WORKSPACES" ]; then
+		echo "leftover workspace: $WORKSPACES"
+		left=$((left + 1))
+		CHECK_NON_STATE=1
+	fi
+	if [ -e "$ETC" ]; then
+		echo "leftover config: $ETC"
+		left=$((left + 1))
+		CHECK_NON_STATE=1
+	fi
+	if [ -e "$STATE" ]; then
+		echo "leftover state: $STATE"
+		left=$((left + 1))
+	fi
+	if [ -e "$ARCHIVE" ]; then
+		echo "leftover state: $ARCHIVE"
+		left=$((left + 1))
+	fi
+	if [ "$left" -eq 0 ]; then
+		say "check ok: nothing left"
+		return 0
+	fi
+	return 1
+}
+
 uninstall_main() {
 	systemctl_ disable --now "$UNIT" >/dev/null 2>&1 || true
+	remove_agent_users
 	if [ "$PURGE" = 1 ]; then op=--purge; else op=--remove; fi
 	if [ -n "${TRELLIS_DPKG:-}" ]; then
 		$TRELLIS_DPKG "$op" "$PKG" || true
 	elif command -v dpkg >/dev/null 2>&1; then
 		dpkg "$op" "$PKG" >/dev/null 2>&1 || true
 	fi
-	rm -rf "$ROOT/opt/trellis"
+	rm -rf "$ROOT/opt/trellis" "$RUN_DIR"
 	rm -f "$UNIT_FILE" "$ETC/core.toml" "$ETC"/core.toml.bak-* "$ETC/.core.toml.new"
 	systemctl_ daemon-reload >/dev/null 2>&1 || true
 	if [ "$PURGE" = 1 ]; then
-		rm -rf "$STATE" "$ETC"
+		rm -rf "$STATE" "$ARCHIVE" "$ETC"
 		rmdir "$ROOT/var/lib/trellis" 2>/dev/null || true
-		say "removed the service, binaries, config and state"
+		say "removed the service, binaries, config, agent users and state"
 	else
 		rmdir "$ETC" 2>/dev/null || true
-		say "removed the service and binaries; state kept in $STATE (--purge removes it)"
+		say "removed the service, binaries and agent users; state kept in $STATE (--purge removes it)"
 	fi
+	if check_leftovers; then
+		return 0
+	fi
+	if [ "$PURGE" = 1 ] || [ "$CHECK_NON_STATE" -ne 0 ]; then
+		return 1
+	fi
+	return 0
 }
 
 MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--uninstall) MODE=uninstall ;;
+	--check) MODE=check ;;
 	--purge) PURGE=1 ;;
 	--no-service) NO_SERVICE=1 ;;
 	--from)
@@ -252,7 +433,7 @@ while [ $# -gt 0 ]; do
 		[ -d "$FROM" ] || die 2 "--from $FROM is not a directory"
 		;;
 	-h | --help)
-		sed -n '2,30p' "$0"
+		sed -n '2,35p' "$0"
 		exit 0
 		;;
 	-*) die 2 "unknown option $1" ;;
@@ -264,11 +445,14 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ "$PURGE" = 0 ] || [ "$MODE" = uninstall ] || die 2 "--purge goes with --uninstall"
+[ "$MODE" != check ] || [ -z "$JOIN_ARG" ] || die 2 "--check takes no join argument"
 [ "$(uname -s)" = Linux ] || die 3 "install.sh is for Linux; use install.ps1 on Windows"
 [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die 3 "run as root (sudo sh install.sh ...)"
 
 if [ "$MODE" = uninstall ]; then
 	uninstall_main
+elif [ "$MODE" = check ]; then
+	check_leftovers
 else
 	install_main
 fi

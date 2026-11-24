@@ -13,6 +13,7 @@
 #   <os>-<arch>/trellis-boot[.exe]+ .sig.json (kind core), name trellis-boot-<os>-<arch>
 #   policy/...                    the policy bundle (policy/)
 #   get/...                       packaging/get, when present
+#   chrome-headless-shell-win64.zip  pinned win64 browser when present in TRELLIS_RELEASE_CACHE (~/trellis-cache)
 #   trellis_<version>_<arch>.deb  per linux target (packaging/linux/build-deb.sh), unless --no-deb
 #   SHA256SUMS                    sha256sum format over every other file (signature files and .debs included),
 #                                 so the installer checks the .deb against the pinned, signed list (decision 4)
@@ -105,6 +106,20 @@ if [[ -d "${ROOT}/packaging/get" ]]; then
   cp -R "${ROOT}/packaging/get" "${OUT}/get"
 else
   echo "release: packaging/get not present; release has no installer scripts"
+fi
+
+CACHE_DIR="${TRELLIS_RELEASE_CACHE:-${HOME:-}/trellis-cache}"
+if [[ ",${TARGETS}," == *",windows/"* ]]; then
+  for cand in "${CACHE_DIR}/chs-win64.zip" "${CACHE_DIR}/chrome-headless-shell-win64.zip"; do
+    if [[ -f "${cand}" ]]; then
+      cp "${cand}" "${OUT}/chrome-headless-shell-win64.zip"
+      echo "release: copied win64 browser zip from ${cand}"
+      break
+    fi
+  done
+  if [[ ! -f "${OUT}/chrome-headless-shell-win64.zip" ]]; then
+    echo "release: win64 browser zip not in ${CACHE_DIR}; skipping"
+  fi
 fi
 
 sign() { # <relative file> <kind> <name>

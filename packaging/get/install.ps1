@@ -6,7 +6,8 @@ docs/spec/03-architecture.md 6.1 (Minion join).
 Usage:
   install.ps1 <join-arg>                  install, configure, pin the realm, start, wait for the join
   install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
-  install.ps1 -Uninstall [-Purge]         remove the boot task and binaries; -Purge removes the state too
+  install.ps1 -Uninstall [-Purge]         remove the boot task, binaries, browser, agent users/homes; -Purge removes state
+  install.ps1 -Check                      exit 0 when no service, binary, user or state is left, else 1
   -WhatIf                                 parse the argument and check every checksum; change nothing
 
 <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os windows`, JSON keys:
@@ -21,7 +22,8 @@ Layout: binaries in C:\Program Files\Trellis\bin; state in %ProgramData%\Trellis
 on failure (until the SCM service of E24-S03).
 
 Exit codes (same as install.sh):
-  0  joined (link up), uninstall done, or -WhatIf checks passed
+  0  joined (link up), uninstall done, -Check found nothing left, or -WhatIf checks passed
+  1  -Check (or -Uninstall -Purge) found leftovers
   2  usage: bad, missing or unknown-version join argument
   3  environment: not Administrator, not Windows, unsupported architecture
   4  download failed
@@ -35,7 +37,8 @@ param(
     [Parameter(Position = 0)][string]$JoinArg = '',
     [string]$From = '',
     [switch]$Uninstall,
-    [switch]$Purge
+    [switch]$Purge,
+    [switch]$Check
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,13 +53,24 @@ $ProgramFilesDir = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Progr
 $ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
 $TrellisPF = Join-TrellisPath $ProgramFilesDir 'Trellis'
 $Bin = Join-TrellisPath $TrellisPF 'bin'
+$BrowserDir = Join-TrellisPath $TrellisPF 'browser'
 $DataDir = Join-TrellisPath $ProgramDataDir 'Trellis'
 $State = Join-TrellisPath $DataDir 'core'
 $Fleetd = Join-TrellisPath $State 'fleetd'
+$AgentsDir = Join-TrellisPath $DataDir 'agents'
+$WorkspacesDir = Join-TrellisPath $DataDir 'ws'
+$ArchiveDir = Join-TrellisPath $DataDir 'archive'
+$LogsDir = Join-TrellisPath $DataDir 'logs'
 $ConfigDir = Join-TrellisPath $DataDir 'config'
 $ConfigFile = Join-TrellisPath $ConfigDir 'core.toml'
 $PolicyDir = Join-TrellisPath $DataDir 'policy'
 $Utf8 = New-Object System.Text.UTF8Encoding $false
+
+# Pinned win64 browser from packaging/platform-pack.json (chromium_win64).
+$BrowserZipName = 'chrome-headless-shell-win64.zip'
+$BrowserZipSha256 = '9655950dfeddf565561cd64cfe8ee716ccd6482fa3798503b632219efc65a71e'
+$BrowserBinRel = 'chrome-headless-shell-win64/chrome-headless-shell.exe'
+$BrowserBinSha256 = 'c8522395b1e3c0cb9c86308b4a963abf6a2bb49d28acddb76ca26fe8b68a3be5'
 
 # Fail <code> <message>: thrown as "E<code>: <message>" and turned into the exit code by the main block.
 function Fail([int]$Code, [string]$Message) { throw "E${Code}: $Message" }
@@ -146,19 +160,36 @@ function Write-TrellisFile([string]$Path, [string]$Text) {
     Move-Item -LiteralPath $tmp -Destination $Path -Force -WhatIf:$false
 }
 
-# Get-FleetConfig: the [fleet] table replaced, other tables of an existing core.toml kept.
-function Get-FleetConfig([string]$Existing, [string]$AuthKeyFile) {
+function Set-TomlTable([string]$Existing, [string]$Table, [string[]]$BodyLines) {
     $out = New-Object System.Collections.Generic.List[string]
     $skip = $false
+    $pat = '^\s*\[' + [regex]::Escape($Table) + '\]\s*(#.*)?$'
     foreach ($line in ($Existing -split "`r?`n")) {
-        if ($line -match '^\s*\[') { $skip = $line -match '^\s*\[fleet\]\s*(#.*)?$' }
+        if ($line -match '^\s*\[') { $skip = $line -match $pat }
         if (-not $skip) { $out.Add($line) }
     }
     while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
     if ($out.Count -gt 0) { $out.Add('') }
-    $out.Add('[fleet]'); $out.Add('enabled = true')
-    $out.Add('authkey_file = "' + $AuthKeyFile.Replace('\', '\\') + '"')
+    $out.Add("[$Table]")
+    foreach ($b in $BodyLines) { $out.Add($b) }
     return ($out -join "`n") + "`n"
+}
+
+# Get-FleetConfig: the [fleet] table replaced, other tables of an existing core.toml kept.
+function Get-FleetConfig([string]$Existing, [string]$AuthKeyFile) {
+    $escaped = $AuthKeyFile.Replace('\', '\\')
+    return Set-TomlTable $Existing 'fleet' @('enabled = true', "authkey_file = `"$escaped`"")
+}
+
+# Set-PaneConfig: the [pane] table replaced with enabled = true and the pinned browser path/hash.
+function Set-PaneConfig([string]$Existing, [string]$ChromiumPath, [string]$ChromiumSha256) {
+    $escaped = $ChromiumPath.Replace('\', '\\')
+    $sha = $ChromiumSha256.ToLowerInvariant()
+    return Set-TomlTable $Existing 'pane' @(
+        'enabled = true',
+        "chromium_path = `"$escaped`"",
+        "chromium_sha256 = `"$sha`""
+    )
 }
 
 function Test-Admin {
@@ -193,11 +224,35 @@ function Install-Trellis {
             Test-TrellisFile $sums $n $dest
         }
         Write-Host "trellis install: checksums ok: SHA256SUMS and $($names.Count) files"
+
+        $hasBrowser = $false
+        $wantZipSha = if ($env:TRELLIS_BROWSER_SHA256) { $env:TRELLIS_BROWSER_SHA256.ToLowerInvariant() } else { $BrowserZipSha256 }
+        $wantBinSha = if ($env:TRELLIS_BROWSER_BIN_SHA256) { $env:TRELLIS_BROWSER_BIN_SHA256.ToLowerInvariant() } else { $BrowserBinSha256 }
+        $browserEntry = $sums.Keys | Where-Object { $_ -eq $BrowserZipName -or $_ -like "*/$BrowserZipName" } | Select-Object -First 1
+        $browserStage = Join-TrellisPath $work 'browser'
+        if ($null -eq $browserEntry -or $browserEntry -eq '') {
+            Write-Host "trellis install: browser zip ($BrowserZipName) not in SHA256SUMS; skipping [pane]"
+        } else {
+            $zipDest = Join-TrellisPath $work $BrowserZipName
+            Get-TrellisFile $j $browserEntry $zipDest
+            Test-TrellisFile $sums $browserEntry $zipDest
+            $gotZipSha = Get-TrellisSha256 $zipDest
+            if ($gotZipSha -ne $wantZipSha) { Fail 5 "$BrowserZipName does not match pinned sha256 (got $gotZipSha); nothing installed" }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zipDest, $browserStage)
+            $stageBin = Join-TrellisPath $browserStage ($BrowserBinRel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+            if (-not (Test-Path -LiteralPath $stageBin -PathType Leaf)) { Fail 5 "$BrowserZipName is missing $BrowserBinRel; nothing installed" }
+            $gotBinSha = Get-TrellisSha256 $stageBin
+            if ($gotBinSha -ne $wantBinSha) { Fail 5 "$BrowserBinRel does not match pinned binary_sha256 (got $gotBinSha); nothing installed" }
+            $hasBrowser = $true
+            Write-Host "trellis install: browser ok: $BrowserZipName"
+        }
+
         if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, 'install Trellis, write config and key files, pin the realm, register and start TrellisBoot')) { return 0 }
 
-        # 2. Binaries and policy.
+        # 2. Binaries, browser, and policy.
         if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $TaskName }
-        Get-Process trellis-boot, trellisd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         foreach ($d in $Bin, $State, $Fleetd, $ConfigDir, $PolicyDir) { [void][System.IO.Directory]::CreateDirectory($d) }
         Set-VaultAcl $State
         Set-VaultAcl $ConfigDir
@@ -207,11 +262,25 @@ function Install-Trellis {
             [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
             [System.IO.File]::Copy($src, $dst, $true)
         }
+        if ($hasBrowser) {
+            Remove-TrellisTree $BrowserDir
+            [void][System.IO.Directory]::CreateDirectory($BrowserDir)
+            Copy-Item -Path (Join-TrellisPath $browserStage '*') -Destination $BrowserDir -Recurse -Force
+            if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+                & icacls.exe $BrowserDir /reset /T /Q | Out-Null
+                if ($LASTEXITCODE -ne 0) { Fail 6 "cannot reset ACLs on $BrowserDir" }
+            }
+        }
 
         # 3. Config, auth key, invite, pin (vault DACL), then `trellisd realm pin`.
         $existing = if (Test-Path -LiteralPath $ConfigFile) { [System.IO.File]::ReadAllText($ConfigFile) } else { '' }
         if ($existing -ne '') { [System.IO.File]::Copy($ConfigFile, "$ConfigFile.bak-$(Get-Date -Format yyyyMMdd-HHmmss)", $true) }
-        Write-TrellisFile $ConfigFile (Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey'))
+        $cfgText = Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey')
+        if ($hasBrowser) {
+            $chromeExe = Join-TrellisPath $BrowserDir ($BrowserBinRel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+            $cfgText = Set-PaneConfig $cfgText $chromeExe $wantBinSha
+        }
+        Write-TrellisFile $ConfigFile $cfgText
         Write-TrellisFile (Join-TrellisPath $Fleetd 'authkey') ($j.authkey + "`n")
         if ($j.invite -ne '') { Write-TrellisFile (Join-TrellisPath $Fleetd 'invite') ($j.invite + "`n") }
         $pin = '{"realm_id":"' + $j.realm_id + '","realm_pub":"' + $j.realm_pub + '","epoch":' + $j.epoch +
@@ -263,24 +332,139 @@ function Install-Trellis {
     }
 }
 
+function Remove-TrellisTree([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+    if ((Test-Path -LiteralPath $Path) -and [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+        & takeown.exe /F $Path /A /R /D Y 2>$null | Out-Null
+        & icacls.exe $Path /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /Q 2>$null | Out-Null
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Remove-AgentUsers {
+    if (Get-Command Get-LocalUser -ErrorAction SilentlyContinue) {
+        foreach ($u in @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'trellis-a-*' })) {
+            Remove-LocalUser -Name $u.Name -ErrorAction SilentlyContinue
+        }
+    }
+    if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT -and (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+        foreach ($p in @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.LocalPath -and (Split-Path -Leaf $_.LocalPath) -like 'trellis-a-*' })) {
+            try { Remove-CimInstance -InputObject $p -ErrorAction SilentlyContinue } catch { }
+            if ($p.LocalPath -and (Test-Path -LiteralPath $p.LocalPath)) { Remove-TrellisTree $p.LocalPath }
+        }
+    }
+    if ($env:SystemDrive) {
+        $usersRoot = Join-TrellisPath $env:SystemDrive 'Users'
+        if (Test-Path -LiteralPath $usersRoot) {
+            foreach ($d in @(Get-ChildItem -LiteralPath $usersRoot -Filter 'trellis-a-*' -ErrorAction SilentlyContinue)) {
+                Remove-TrellisTree $d.FullName
+            }
+        }
+    }
+    Remove-TrellisTree $AgentsDir
+    Remove-TrellisTree $WorkspacesDir
+}
+
+function Test-TrellisClean {
+    $left = 0
+    $nonState = 0
+    if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+            Write-Host "leftover service: scheduled task $TaskName"
+            $left++; $nonState++
+        }
+    }
+    $binHit = $false
+    foreach ($b in (Join-TrellisPath $Bin 'trellisd.exe'), (Join-TrellisPath $Bin 'trellis-boot.exe')) {
+        if (Test-Path -LiteralPath $b) {
+            Write-Host "leftover binary: $b"
+            $left++; $nonState++; $binHit = $true
+        }
+    }
+    if (Test-Path -LiteralPath $BrowserDir) {
+        Write-Host "leftover browser: $BrowserDir"
+        $left++; $nonState++; $binHit = $true
+    }
+    if (-not $binHit -and (Test-Path -LiteralPath $TrellisPF)) {
+        Write-Host "leftover binary: $TrellisPF"
+        $left++; $nonState++
+    }
+    if (Get-Command Get-LocalUser -ErrorAction SilentlyContinue) {
+        foreach ($u in @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'trellis-a-*' })) {
+            Write-Host "leftover user: $($u.Name)"
+            $left++; $nonState++
+        }
+    }
+    if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT -and (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+        foreach ($p in @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.LocalPath -and (Split-Path -Leaf $_.LocalPath) -like 'trellis-a-*' })) {
+            Write-Host "leftover profile: $($p.LocalPath)"
+            $left++; $nonState++
+        }
+    }
+    if ($env:SystemDrive) {
+        $usersRoot = Join-TrellisPath $env:SystemDrive 'Users'
+        if (Test-Path -LiteralPath $usersRoot) {
+            foreach ($d in @(Get-ChildItem -LiteralPath $usersRoot -Filter 'trellis-a-*' -ErrorAction SilentlyContinue)) {
+                Write-Host "leftover profile: $($d.FullName)"
+                $left++; $nonState++
+            }
+        }
+    }
+    if (Test-Path -LiteralPath $AgentsDir) {
+        Write-Host "leftover home: $AgentsDir"
+        $left++; $nonState++
+    }
+    if (Test-Path -LiteralPath $WorkspacesDir) {
+        Write-Host "leftover workspace: $WorkspacesDir"
+        $left++; $nonState++
+    }
+    if (Test-Path -LiteralPath $ConfigDir) {
+        Write-Host "leftover config: $ConfigDir"
+        $left++; $nonState++
+    }
+    if (Test-Path -LiteralPath $PolicyDir) {
+        Write-Host "leftover config: $PolicyDir"
+        $left++; $nonState++
+    }
+    if (Test-Path -LiteralPath $State) {
+        Write-Host "leftover state: $State"
+        $left++
+    }
+    if (Test-Path -LiteralPath $ArchiveDir) {
+        Write-Host "leftover state: $ArchiveDir"
+        $left++
+    }
+    if ($left -eq 0) { Write-Host 'trellis install: check ok: nothing left' }
+    return @{ Left = $left; NonState = $nonState }
+}
+
 function Uninstall-Trellis {
     if (-not $WhatIfPreference -and -not (Test-Admin)) { Fail 3 'run as Administrator' }
-    $what = if ($Purge) { 'remove the TrellisBoot task, binaries, config and state' } else { 'remove the TrellisBoot task and binaries; keep the state' }
+    $what = if ($Purge) { 'remove the TrellisBoot task, binaries, browser, agent users, config and state' } else { 'remove the TrellisBoot task, binaries, browser and agent users; keep the state' }
     if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, $what)) { return 0 }
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        }
     }
-    Get-Process trellis-boot, trellisd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $TrellisPF -Recurse -Force -ErrorAction SilentlyContinue
+    Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Remove-AgentUsers
+    Remove-TrellisTree $TrellisPF
     if ($Purge) {
-        Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host 'trellis install: removed the boot task, binaries, config and state'
+        Remove-TrellisTree $DataDir
+        Write-Host 'trellis install: removed the boot task, binaries, browser, agent users, config and state'
     } else {
-        Remove-Item -LiteralPath $ConfigFile, $PolicyDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ConfigFile, $PolicyDir, $LogsDir -Recurse -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath $ConfigDir -Filter 'core.toml.bak-*' -ErrorAction SilentlyContinue | Remove-Item -Force
-        Write-Host "trellis install: removed the boot task and binaries; state kept in $State (-Purge removes it)"
+        if ((Test-Path -LiteralPath $ConfigDir) -and @(Get-ChildItem -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+            Remove-Item -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host "trellis install: removed the boot task, binaries, browser and agent users; state kept in $State (-Purge removes it)"
     }
+    $chk = Test-TrellisClean
+    if ($Purge) { if ($chk.Left -gt 0) { return 1 } } elseif ($chk.NonState -gt 0) { return 1 }
     return 0
 }
 
@@ -288,7 +472,15 @@ function Uninstall-Trellis {
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         if ($Purge -and -not $Uninstall) { Fail 2 '-Purge goes with -Uninstall' }
-        if ($Uninstall) { $code = @(Uninstall-Trellis)[-1] } else { $code = @(Install-Trellis)[-1] }
+        if ($Check -and ($Uninstall -or $JoinArg -ne '')) { Fail 2 '-Check takes no -Uninstall or join argument' }
+        if ($Check) {
+            $chk = Test-TrellisClean
+            $code = if ($chk.Left -eq 0) { 0 } else { 1 }
+        } elseif ($Uninstall) {
+            $code = @(Uninstall-Trellis)[-1]
+        } else {
+            $code = @(Install-Trellis)[-1]
+        }
         exit ([int]$code)
     } catch {
         $m = $_.Exception.Message

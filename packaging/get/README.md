@@ -34,9 +34,11 @@ curl -fsSL <get_url>/install.sh -o /tmp/trellis-install.sh && echo "<sha256>  /t
 `<sha256>` is the lowercase hex SHA-256 of `install.sh`; two spaces separate it from the path (sha256sum format).
 On a host without `sudo` (a fresh container as root) the same line works with `sudo ` removed.
 
-Uninstall: `sudo sh /tmp/trellis-install.sh --uninstall` removes the service and binaries and keeps
-`/var/lib/trellis/core`; add `--purge` to remove the state and `/etc/trellis` too.
-Offline: `sudo sh install.sh --from <dir> <join-arg>`, where `<dir>` holds `SHA256SUMS` and the `.deb`; same checks.
+Uninstall: `sudo sh /tmp/trellis-install.sh --uninstall` removes the service, binaries, and `trellis-a-*` OS users,
+groups, homes, and workspaces and keeps `/var/lib/trellis/core`; add `--purge` to remove the state and `/etc/trellis`
+too. Pass `--check` to verify no service, binary, user, or state is left (exit 0 when clean, 1 with one line per
+leftover). Offline: `sudo sh install.sh --from <dir> <join-arg>`, where `<dir>` holds `SHA256SUMS` and the `.deb`; same
+checks.
 
 ## Windows (PowerShell as Administrator, Windows PowerShell 5.1 or pwsh)
 
@@ -47,15 +49,22 @@ $f = "$env:TEMP\trellis-install.ps1"; Invoke-WebRequest -UseBasicParsing -Uri '<
 `<SHA256>` is the SHA-256 of `install.ps1` (the comparison ignores case). `-ExecutionPolicy Bypass` applies to that
 one `powershell` process only; the machine policy is unchanged.
 
-Uninstall: `powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\trellis-install.ps1 -Uninstall`
-(add `-Purge` to remove `%ProgramData%\Trellis`). Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\` and
-`policy\`. `-WhatIf` parses the argument and checks every checksum without changing anything.
+When `SHA256SUMS` lists `chrome-headless-shell-win64.zip`, `install.ps1` downloads and verifies it, extracts it under
+`C:\Program Files\Trellis\browser`, checks `binary_sha256`, and writes `[pane]` (`enabled = true`, `chromium_path`,
+`chromium_sha256`) into `core.toml`; otherwise it skips the browser step.
+
+Uninstall: `powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\trellis-install.ps1 -Uninstall` removes the
+boot task, binaries, browser, and `trellis-a-*` local users and profile dirs (add `-Purge` to remove
+`%ProgramData%\Trellis`). Pass `-Check` to verify nothing is left (exit 0 when clean, 1 with one line per leftover).
+Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\` and `policy\`. `-WhatIf` parses the argument and checks every
+checksum without changing anything.
 
 ## Exit codes (both scripts)
 
 | Code | Meaning |
 |---|---|
-| 0 | joined (link up), uninstall done, or `-WhatIf` checks passed |
+| 0 | joined (link up), uninstall done, `--check`/`-Check` clean, or `-WhatIf` checks passed |
+| 1 | `--check`/`-Check` (or `--uninstall --purge` / `-Uninstall -Purge`) found leftovers |
 | 2 | bad, missing or unknown-version join argument |
 | 3 | not root or Administrator, unsupported OS or architecture, missing tool |
 | 4 | download failed |
@@ -64,8 +73,10 @@ Uninstall: `powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\trelli
 | 7 | the link was not up within 60 s |
 | 8 | quarantined: running, waiting for `trellisd node approve <id>` on the overlord (printed with the reason) |
 
-## Test-only hooks of install.sh
+## Test-only hooks of install.sh and install.ps1
 
-`TRELLIS_ROOT=<dir>` (path prefix; skips the root check), `TRELLIS_DPKG=<cmd>` (package command) and
-`--no-service` (no systemctl). They exist for `scripts/test_install.py`; never set them on a real install.
-`packaging/get/test-install.ps1` tests `install.ps1` with `-WhatIf` and needs no Administrator.
+`TRELLIS_ROOT=<dir>` (path prefix; skips the root check), `TRELLIS_DPKG=<cmd>` (package command), `TRELLIS_PASSWD`,
+`TRELLIS_GROUP`, `TRELLIS_USERDEL`, `TRELLIS_GROUPDEL`, and `--no-service` (no systemctl). They exist for
+`scripts/test_install.py` and `scripts/test_uninstall.py`; never set them on a real install.
+`packaging/get/test-install.ps1` tests `install.ps1` with `-WhatIf` and `-Check` (with `TRELLIS_BROWSER_SHA256` /
+`TRELLIS_BROWSER_BIN_SHA256` for fake bundles) and needs no Administrator.
