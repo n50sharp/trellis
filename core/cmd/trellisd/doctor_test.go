@@ -45,6 +45,9 @@ func TestDoctorCommand(t *testing.T) {
 		if rep.Fence.TablePresent || rep.Fence.Drift {
 			t.Fatalf("unexpected fence report: %+v", rep.Fence)
 		}
+		if len(rep.Checks) != 3 {
+			t.Fatalf("expected 3 doctor checks in JSON report, got %+v", rep.Checks)
+		}
 	})
 
 	t.Run("no sandbox mechanism exits 1", func(t *testing.T) {

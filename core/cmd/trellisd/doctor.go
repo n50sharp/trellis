@@ -22,6 +22,7 @@ type DoctorReport struct {
 	Sandbox doctorSandbox `json:"sandbox"`
 	Fence   fence.Status  `json:"fence"`
 	Fleet   *doctorFleet  `json:"fleet,omitempty"` // T067 scenario 11 (fleet.go)
+	Checks  []doctorCheck `json:"checks"`
 }
 
 type doctorSandbox struct {
@@ -35,6 +36,7 @@ type doctorDeps struct {
 	checkFence   func(users []fence.UserRange, base int, hasUsers bool) (fence.Status, error)
 	listAgents   func(context.Context) ([]accounts.Agent, error)
 	lookupSID    func(string) (string, error)
+	checks       checkDeps
 }
 
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -48,11 +50,13 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	defAcc := accounts.DefaultConfig()
 	var (
 		cfgPath       string
+		stateDir      string
 		homesDir      string
 		workspacesDir string
 		archiveDir    string
 	)
 	fs.StringVar(&cfgPath, "config", sandbox.DefaultConfigPath, "path to sandbox.toml")
+	fs.StringVar(&stateDir, "state-dir", defAcc.StateDir, "core state directory")
 	fs.StringVar(&homesDir, "homes-dir", defAcc.HomesDir, "parent directory for agent homes")
 	fs.StringVar(&workspacesDir, "workspaces-dir", defAcc.WorkspacesDir, "parent directory for agent workspaces")
 	fs.StringVar(&archiveDir, "archive-dir", defAcc.ArchiveDir, "directory for archived agent homes")
@@ -182,11 +186,20 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	}
 	fleetRep, fleetErr := runDoctorFleet(*coreConfig, *policyFile, *adminOpts.socket, *adminOpts.pipe, stderr)
 	rep.Fleet = fleetRep
+	rep.Checks = runDoctorChecks(ctx, stateDir, *adminOpts.socket, *adminOpts.pipe, deps.goos, deps.checks)
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(rep); err != nil {
 		fmt.Fprintf(stderr, "trellisd doctor: encode json: %v\n", err)
 		return 1
+	}
+
+	checksOK := true
+	for _, c := range rep.Checks {
+		if !c.OK {
+			checksOK = false
+			fmt.Fprintf(stderr, "trellisd doctor: %s: %s\n  fix: %s\n", c.Name, c.Detail, c.Fix)
+		}
 	}
 
 	if agentsErr != nil {
@@ -198,6 +211,9 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 		return 1
 	}
 	if fleetRep != nil && len(fleetRep.Findings) > 0 {
+		return 1
+	}
+	if !checksOK {
 		return 1
 	}
 	if mech.Name == "" || mech.Name == sandbox.ModeNone {
