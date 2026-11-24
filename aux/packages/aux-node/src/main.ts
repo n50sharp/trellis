@@ -144,7 +144,12 @@ async function main(): Promise<void> {
     }
   }
 
-  await startPanes({ core: auxCoreClient }); // spec 008 O8f hook; empty until wave 2
+  // Pane controller, live loop and canvas: errors go to the aux log (they were silently dropped, e2e008 S04-S06).
+  await startPanes({
+    core: auxCoreClient,
+    onError: (err: unknown) =>
+      writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
+  });
   const serviceCtx = {
     core: auxCoreClient,
     configDir: auxApiServer?.configDir,
