@@ -400,7 +400,7 @@ func stageAuxBundle008(t *testing.T, auxDir, dst, version string, priv ed25519.P
 		t.Fatal(err)
 	}
 	c := &e8DepCopier{t: t, root: dst, packagesDir: filepath.Join(auxReal, "packages"), placed: map[string]string{}, nodeExe: nodeExe}
-	for _, pkg := range []string{"aux-node", "agent-runtime", "cli", "scheduler", "checkpoints", "pane", "canvas", "tools"} {
+	for _, pkg := range []string{"aux-node", "agent-runtime", "cli", "scheduler", "checkpoints", "aux-sdk", "fleet", "mission", "pane", "canvas", "tools"} {
 		src := filepath.Join(auxReal, "packages", pkg)
 		dstPkg := filepath.Join(dst, "packages", pkg)
 		e8CopyTree(t, filepath.Join(src, "src"), filepath.Join(dstPkg, "src"))

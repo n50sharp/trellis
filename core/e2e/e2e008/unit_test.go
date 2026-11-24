@@ -78,7 +78,7 @@ func TestUnit_StageAuxBundle008IncludesPaneAndCanvasStatic(t *testing.T) {
 		t.Skip("node not on PATH")
 	}
 	auxDir := t.TempDir()
-	pkgs := []string{"aux-node", "agent-runtime", "cli", "scheduler", "checkpoints", "pane", "canvas", "tools"}
+	pkgs := []string{"aux-node", "agent-runtime", "cli", "scheduler", "checkpoints", "aux-sdk", "fleet", "mission", "pane", "canvas", "tools"}
 	for _, pkg := range pkgs {
 		pkgDir := filepath.Join(auxDir, "packages", pkg)
 		if err := os.MkdirAll(filepath.Join(pkgDir, "src"), 0o755); err != nil {
