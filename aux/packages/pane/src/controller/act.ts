@@ -454,13 +454,18 @@ export class PaneActor {
 
   /** Page.captureScreenshot JPEG q60, stored with blob.put; "" when no frame could be taken. */
   async frame(): Promise<string> {
-    try {
-      const shot = await this.o.cdp.send<{ data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 60 }, { timeoutMs: 5_000 });
-      if (!shot?.data) return "";
-      return await putBlob(this.o.api, new Uint8Array(Buffer.from(shot.data, "base64")), "image/jpeg");
-    } catch {
-      return "";
+    // Right after a navigating click Chromium can refuse a screenshot while the new document paints; retry a few
+    // times so the step still gets its after frame (e2e008 S03: after_hash was empty on "Open order 1001").
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        const shot = await this.o.cdp.send<{ data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 60 }, { timeoutMs: 5_000 });
+        if (shot?.data) return await putBlob(this.o.api, new Uint8Array(Buffer.from(shot.data, "base64")), "image/jpeg");
+      } catch {
+        // retry below
+      }
+      await new Promise((r) => setTimeout(r, 250));
     }
+    return "";
   }
 
   async freshSnapshot(opts: { full?: boolean } = {}): Promise<SnapshotResult | undefined> {

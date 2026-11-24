@@ -178,7 +178,10 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 		}
 	}
 	var lv *live.Service
-	if pc.Enabled && liveCfg != nil && srv != nil {
+	// The overlord drives panes it does not host: its canvas (owner login set) needs the live service for
+	// lease, input and frames even when its own [pane] is off (e2e008 S04-S06 panicked on a nil Live).
+	canvasOV := fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") && fc.OwnerLogin != ""
+	if (pc.Enabled || canvasOV) && liveCfg != nil && srv != nil {
 		if lv, err = live.New(*liveCfg); err != nil {
 			return nil, paneConfig{}, err
 		}

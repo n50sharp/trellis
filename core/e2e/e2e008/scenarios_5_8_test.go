@@ -653,7 +653,7 @@ func TestS08_StopAndVerify(t *testing.T) {
 	})
 
 	rig.chat(t, "", "E8[s08-open] open shop before stop")
-	if out := strings.TrimSpace(rig.mn.mustExec(t, "sh", "-c", "pgrep -f chrome-headless-shell || true")); out == "" {
+	if out := strings.TrimSpace(rig.mn.mustExec(t, "sh", "-c", "pgrep -f '[c]hrome-headless-shell' || true")); out == "" {
 		t.Fatal("expected chrome-headless-shell running before emergency stop")
 	}
 
@@ -661,7 +661,7 @@ func TestS08_StopAndVerify(t *testing.T) {
 	rig.mnCallAdmin(t, "stop.set", map[string]any{"kill_inflight": true, "by": "owner", "reason": "e2e008 s08"})
 
 	waitUntil(t, 15*time.Second, "chromium processes killed on stop", func() bool {
-		out, _ := rig.mn.exec("sh", "-c", "pgrep -f chrome-headless-shell || true")
+		out, _ := rig.mn.exec("sh", "-c", "pgrep -f '[c]hrome-headless-shell' || true")
 		return strings.TrimSpace(out) == ""
 	})
 

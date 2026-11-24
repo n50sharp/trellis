@@ -153,8 +153,10 @@ func TestServePaneOnAndOff(t *testing.T) {
 			if pc.Enabled != on || pc.OwnerLogin != "cheng@example.com" {
 				t.Fatalf("pc=%+v", pc)
 			}
-			if (lv != nil) != on {
-				t.Fatalf("live=%v, want on=%v", lv != nil, on)
+			// An overlord with an owner login serves the canvas, so it runs the live service even with [pane]
+			// off: it drives panes on minions (e2e008 S04-S06).
+			if lv == nil {
+				t.Fatalf("live=nil on a canvas overlord (pane on=%v)", on)
 			}
 			if lv != nil {
 				lv.Close()

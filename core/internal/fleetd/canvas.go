@@ -185,6 +185,10 @@ func (st *canvasState) lease(w http.ResponseWriter, q *http.Request) {
 	}
 	st.mu.Unlock()
 	body, _ := json.Marshal(req)
+	if st.Live == nil {
+		canvasErr(w, errs.New(errs.EUnavailable, "canvas: live service not running on this core"))
+		return
+	}
 	msg, err := st.Live.Request(q.Context(), node, "live.lease", body, canvasLeaseTimeout)
 	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.ETimeout {
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": errs.ETimeout, "message": "not taken"})
@@ -246,6 +250,10 @@ func (st *canvasState) input(w http.ResponseWriter, q *http.Request) {
 	st.mu.Unlock()
 	body, _ := json.Marshal(map[string]any{"pane_id": pane, "lease_id": lid, "login": login, "seq": seq,
 		"sent_at": in.SentAt, "events": in.Events})
+	if st.Live == nil {
+		canvasErr(w, errs.New(errs.EUnavailable, "canvas: live service not running on this core"))
+		return
+	}
 	dropped, err := st.Live.Publish(q.Context(), node, live.Header{Kind: "live.input", PaneID: pane,
 		BodyType: "application/json"}, body)
 	if err != nil {
