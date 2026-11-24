@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"trellis.dev/core/internal/errs"
@@ -27,6 +28,21 @@ type OKResult struct {
 
 type FlightRecorderResult struct {
 	BlobRef string `json:"blob_ref"`
+}
+
+// fleetStop forwards a scope "fleet" stop.set / stop.clear to the FleetStop hook (spec 010 T121).
+func (s *Server) fleetStop(ctx context.Context, principal string, set, killInflight bool) (any, int, *errs.Error) {
+	if s.FleetStop == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "fleet stop is not available on this node")
+	}
+	if err := s.FleetStop(ctx, principal, set, killInflight); err != nil {
+		var e *errs.Error
+		if errors.As(err, &e) {
+			return nil, rpcCodeServerError, e
+		}
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	return OKResult{OK: true}, 0, nil
 }
 
 func (s *Server) dispatchOps(ctx context.Context, principal, method string, params json.RawMessage) (any, int, *errs.Error) {
@@ -55,7 +71,7 @@ func (s *Server) dispatchOps(ctx context.Context, principal, method string, para
 			}
 		}
 		if p.Scope == "fleet" {
-			return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "fleet stop is not available in M1")
+			return s.fleetStop(ctx, principal, true, p.KillInflight)
 		}
 		if p.Scope != "" && p.Scope != stop.ScopeNode {
 			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop scope %q", p.Scope))
@@ -81,7 +97,7 @@ func (s *Server) dispatchOps(ctx context.Context, principal, method string, para
 			}
 		}
 		if p.Scope == "fleet" {
-			return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "fleet stop is not available in M1")
+			return s.fleetStop(ctx, principal, false, false)
 		}
 		if p.Scope != "" && p.Scope != stop.ScopeNode {
 			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid stop scope %q", p.Scope))

@@ -99,6 +99,14 @@
       "payload": "payloads/node.pause.json"
     },
     {
+      "kind": "node.resume",
+      "subject": "trellis.v1.m.<id>.cmd.node.resume",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "pause_kill",
+      "payload": "payloads/node.resume.json"
+    },
+    {
       "kind": "node.kill",
       "subject": "trellis.v1.m.<id>.cmd.node.kill",
       "direction": "O2M",

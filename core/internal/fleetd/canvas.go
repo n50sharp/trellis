@@ -13,6 +13,8 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +56,8 @@ type Canvas struct {
 	AuxSocket  string // overlord aux canvas socket (AF_UNIX path)
 	Live       CanvasLive
 	Approvals  CanvasApprovals
+	ConfigPath string // core config file the setup page writes [fleet] owner_login to (spec 010 T121/T123)
+	GetDir     string // resolved get dir (install lines); "" = Config.GetDir, else <parent of state dir>/get
 }
 
 type canvasCounts struct{ denied, inputRefused atomic.Uint64 }
@@ -76,6 +80,15 @@ func (r *Runtime) canvas() *canvasState {
 
 // SetCanvas configures /canvas/; until it is called every /canvas/ request is 403.
 func (r *Runtime) SetCanvas(c Canvas) {
+	if c.GetDir == "" {
+		c.GetDir = r.cfg.GetDir
+	}
+	if c.GetDir == "" && r.cfg.StateDir != "" { // the default release layout (cmd/trellisd fleet.go get_dir)
+		cand := filepath.Join(filepath.Dir(filepath.Clean(r.cfg.StateDir)), "get")
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			c.GetDir = cand
+		}
+	}
 	st := &canvasState{Canvas: c, canvasCounts: r.canvas().canvasCounts, mux: http.NewServeMux(),
 		leases: map[string]string{}, seqs: map[string]int64{}}
 	rp := &httputil.ReverseProxy{FlushInterval: -1, // frames stream through unbuffered

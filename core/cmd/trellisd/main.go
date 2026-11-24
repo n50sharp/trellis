@@ -44,7 +44,8 @@ Commands:
   helper        privileged escalation helper (started by the core; one JSON request on stdin)
   role          role set <overlord|minion> (admin; appends role_change)
   realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
-  node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)`
+  node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
+  setup         first-run setup on the overlord: mint the one-time owner claim link (admin)`
 
 	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
@@ -94,6 +95,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return runSandboxExec(args[1:], stdout, stderr)
 	case "helper":
 		return runHelper(ctx, args[1:], stdout, stderr)
+	case "setup":
+		return runSetup(ctx, args[1:], stdout, stderr) // setup.go (spec 010 T123)
 	case "role", "realm", "node":
 		return runFleetCmd(ctx, args[0], args[1:], stdout, stderr) // fleet.go (T067)
 	default:
@@ -592,6 +595,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if fleetRT != nil {
 		defer fleetRT.Close()
 		degradedFn = fleetRT.DegradedErr
+		if strings.EqualFold(srv.Role, "overlord") {
+			srv.FleetStop = fleetRT.StopFleet // spec 010 T121: stop.set / stop.clear scope "fleet"
+		}
 	}
 	brokerSvc, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
 		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}, Degraded: degradedFn})

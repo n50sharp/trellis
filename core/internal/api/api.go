@@ -247,6 +247,10 @@ type Server struct {
 	Budget    *budget.Budget // T041 budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
 	Fleet     Fleet          // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
 
+	// FleetStop runs stop.set / stop.clear with scope "fleet" (spec 010 T121/T122): set=false resumes;
+	// nil keeps the fleet scope E_UNAVAILABLE.
+	FleetStop func(ctx context.Context, principal string, set, killInflight bool) error
+
 	// PaneSocket is the aux-node pane controller socket for pane.open/snapshot/act/lease/list (pane_tools.go);
 	// "" means $TRELLIS_PANE_SOCKET, else DefaultPaneSocket. PaneDial, if set, replaces the socket dial.
 	PaneSocket string

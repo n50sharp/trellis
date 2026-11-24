@@ -339,6 +339,7 @@ func DefaultPrivilegedKinds() map[string]bool {
 		"release.quarantine": true,
 		"release.status":     true,
 		"node.pause":         true,
+		"node.resume":        true,
 		"node.kill":          true,
 		"live.lease":         true,
 		"live.input":         true,

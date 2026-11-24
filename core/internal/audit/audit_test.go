@@ -243,7 +243,7 @@ func TestEachKindRoundTrips(t *testing.T) {
 			t.Fatalf("%s: unmarshal: %v", c.kind, err)
 		}
 		for _, f := range events.PayloadFields(c.kind) {
-			if _, ok := obj[f]; !ok && f != "approver" {
+			if _, ok := obj[f]; !ok && f != "approver" && f != "expires_at" {
 				t.Errorf("%s: payload missing spec field %q", c.kind, f)
 			}
 		}

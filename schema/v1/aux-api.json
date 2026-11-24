@@ -606,6 +606,34 @@
       ],
       "notes": "goal judgement: appends mission_goal_confirmed (actor human:<login>); also POST /mission/api/<id>/override {criterion?, verdict, note?} appending mission_goal_overridden",
       "implemented": true
+    },
+    "GET /mission/api/machines": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "machines": "[{node_id, host, os, role: overlord|minion, state: active|quarantined|pending|revoked, online, last_seen?, heartbeat_age_ms?, outbox_depth?, degraded: [{what, detail}], current?: {mission_id, task_id, progress, pane_id?}}] (overlord first, then by host)"
+      },
+      "stories": [
+        "E17-S05"
+      ],
+      "notes": "operations page Machines tab (spec 010 T125); shape final in specs/010-ops-setup/tasks.md HTTP shapes; T121 stub answers 501 E_UNAVAILABLE",
+      "implemented": false
+    },
+    "GET /mission/api/approvals": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "state": "pending|all?"
+      },
+      "result": {
+        "approvals": "[{request_id, msg_id, mission_id, task_id?, minion, what, risk, reason, requested_at, expires_at, state: pending|approved|denied|expired, decided_by?}] (newest first)"
+      },
+      "stories": [
+        "E17-S05"
+      ],
+      "notes": "operations page Approvals tab (spec 010 T126); decide with POST /mission/api/<mission_id>/chat/<msg_id>/<approve|deny> {note?}; T121 stub answers 501 E_UNAVAILABLE",
+      "implemented": false
     }
   },
   "bus": {

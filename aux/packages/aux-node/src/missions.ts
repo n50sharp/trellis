@@ -29,6 +29,7 @@ import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/ch
 import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
+import { createOps } from "../../mission/src/ops/index.ts";
 import { parseTomlSubset } from "./config.ts";
 import { socketFleetCore, type FleetCorePort } from "./fleet.ts";
 
@@ -275,6 +276,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     alerts,
   });
   const judge = new GoalJudge({ missions: missions as never, append });
+  // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
+  const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
   const runJudge = (mission_id: string) => {
     const runTurn = ctx.runTurn;
@@ -363,6 +366,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     chat,
     judge,
     async http(req, res) {
+      if (await ops.http(req, res)) return true;
       if (kanban.handle(req, res)) return true;
       if (await handleChatHttp(chat, req, res)) return true;
       return handleJudgeHttp(judge, req, res);

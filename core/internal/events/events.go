@@ -258,7 +258,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindPolicyDecision:     {"action", "resource", "decision", "policy_ids", "bundle_version"},
 	KindEscalation:         {"escalation_id", "op", "digest", "justification", "state"},
 	KindGrantUsed:          {"grant_id", "digest", "os_user", "pid", "exe", "exit_code", "transcript_ref"},
-	KindApprovalRequested:  {"request_id", "digest", "risk", "approver", "reason"},
+	KindApprovalRequested:  {"request_id", "digest", "risk", "approver", "reason", "expires_at"},
 	KindApprovalDecided:    {"request_id", "digest", "risk", "approver", "reason"},
 	KindApprovalExpired:    {"request_id", "digest", "risk", "approver", "reason"},
 	KindJoin:               {"node_id", "outcome", "reason", "by"},

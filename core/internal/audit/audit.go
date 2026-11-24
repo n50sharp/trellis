@@ -106,6 +106,7 @@ type Approval struct {
 	Risk      string `json:"risk"`
 	Approver  string `json:"approver,omitempty"`
 	Reason    string `json:"reason"`
+	ExpiresAt string `json:"expires_at,omitempty"` // approval_requested only (RFC 3339, spec 010 T121)
 }
 
 // Membership is the join / revoke / scope_change payload (K13, E12).

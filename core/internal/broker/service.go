@@ -167,7 +167,11 @@ func (s *Service) recordEscalation(ctx context.Context, m audit.Meta, r Request)
 }
 
 func (s *Service) approvalPayload(r Request) audit.Approval {
-	return audit.Approval{RequestID: r.ID, Digest: r.Digest, Risk: r.Risk, Approver: r.Approver, Reason: r.Reason}
+	a := audit.Approval{RequestID: r.ID, Digest: r.Digest, Risk: r.Risk, Approver: r.Approver, Reason: r.Reason}
+	if !r.Expires.IsZero() && r.State == StatePending {
+		a.ExpiresAt = r.Expires.UTC().Format(time.RFC3339)
+	}
+	return a
 }
 
 func unavailable(err error) error {

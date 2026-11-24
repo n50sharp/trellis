@@ -41,3 +41,4 @@ export {
   type RecordResult,
   type TransitionParams,
 } from "./store/api.ts";
+export { createOps, type Ops, type OpsDeps } from "./ops/index.ts";

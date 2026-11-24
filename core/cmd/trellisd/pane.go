@@ -214,11 +214,13 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 			fleetRT.OnNATS(lv.SetConn)
 		}
 	}
-	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") && (pc.Enabled || fc.OwnerLogin != "") {
+	// Every overlord mounts the canvas state, owner or not (spec 010 T121): the first-run setup page needs the
+	// config path and get dir before an owner exists; the canvas gates already refuse an empty owner.
+	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") {
 		if strings.TrimSpace(auxSocket) == "" {
 			auxSocket = defaultCanvasAuxSocket
 		}
-		c := fleetd.Canvas{OwnerLogin: fc.OwnerLogin, AuxSocket: auxSocket}
+		c := fleetd.Canvas{OwnerLogin: fc.OwnerLogin, AuxSocket: auxSocket, ConfigPath: configPath, GetDir: fc.GetDir}
 		if lv != nil {
 			c.Live = lv
 		}
