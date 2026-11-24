@@ -7,8 +7,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -478,45 +476,8 @@ func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
 	if err != nil {
 		return err
 	}
-	// get_dir is unset by default. It is resolved without configuration (spec 007 decision 4): <release root>/get
-	// (the layout scripts/release.sh produces) or, failing that, <parent of state dir>/get.
-	if strings.TrimSpace(fc.GetDir) == "" {
-		candidates := []string{filepath.Join(filepath.Dir(filepath.Clean(c.stateDir)), "get")}
-		if root := strings.TrimSpace(c.releaseRoot); root != "" {
-			candidates = append([]string{filepath.Join(root, "get")}, candidates...)
-		}
-		for _, cand := range candidates {
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
-				fc.GetDir = cand
-				break
-			}
-		}
-	}
-	if info, err := os.Stat(fc.GetDir); err != nil || !info.IsDir() {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("fleet.get_dir %q is not a directory (build one with scripts/release.sh, or set fleet.get_dir)", fc.GetDir))
-	}
-	akPath := strings.TrimSpace(c.authKeyFile)
-	if akPath == "" {
-		if runtime.GOOS == "windows" {
-			pd := cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`)
-			akPath = filepath.Join(pd, "Trellis", "config", "pending.authkey")
-		} else {
-			akPath = "/etc/trellis/pending.authkey"
-		}
-	}
-	if info, err := os.Stat(akPath); err != nil {
-		return err
-	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return errs.New(errs.EForbidden, fmt.Sprintf("authkey file %q has mode %04o (must not be group- or world-readable)", akPath, info.Mode().Perm()))
-	}
-	akBytes, err := os.ReadFile(akPath)
-	if err != nil {
-		return err
-	}
-	authKey := strings.TrimSpace(string(akBytes))
-	if authKey == "" {
-		return errs.New(errs.EBadRequest, "authkey file is empty")
-	}
+	getDir := fleetd.ResolveGetDir(fc.GetDir, c.releaseRoot, c.stateDir)
+	akPath := cmp.Or(strings.TrimSpace(c.authKeyFile), fleetd.PendingAuthKeyPath(c.cfgPath))
 	var st fleetd.RealmStatus
 	if up, err := c.rpc("realm.status", &st); err != nil {
 		return err
@@ -530,60 +491,19 @@ func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
 		}
 		st.RealmID, st.RealmPub, st.Epoch = id.RealmID(), hex.EncodeToString(id.PublicKey()), id.Epoch()
 	}
-	sumsSHA, err := fileSHA256Hex(filepath.Join(fc.GetDir, "SHA256SUMS"))
-	if err != nil {
-		return err
-	}
-	scriptName := map[string]string{"linux": "install.sh", "windows": "install.ps1"}[targetOS]
-	scriptSHA, err := fileSHA256Hex(filepath.Join(fc.GetDir, scriptName))
-	if err != nil {
-		return err
-	}
-	u := strings.TrimRight(strings.TrimSpace(c.getURL), "/")
-	if u == "" {
-		u = fmt.Sprintf("http://%s:%s/get", st.Host, fleetd.PortFrontDoor)
-	}
 	reg, err := registry.Open(c.stateDir)
 	if err != nil {
 		return err
 	}
 	defer reg.Close()
-	tok, err := reg.MintInvite(ctx, c.ttl)
+	line, _, err := fleetd.BuildInstallLine(fleetd.InviteInput{
+		Ctx: ctx, OS: targetOS, GetDir: getDir, GetURL: c.getURL, Realm: st, AuthKeyFile: akPath, TTL: c.ttl, Registry: reg,
+	})
 	if err != nil {
 		return err
 	}
-	argJSON, err := json.Marshal(struct {
-		V               int    `json:"v"`
-		GetURL          string `json:"get_url"`
-		OverlordHost    string `json:"overlord_host"`
-		OverlordNodeKey string `json:"overlord_node_key"`
-		RealmID         string `json:"realm_id"`
-		RealmPub        string `json:"realm_pub"`
-		Epoch           int64  `json:"epoch"`
-		SumsSHA256      string `json:"sums_sha256"`
-		Invite          string `json:"invite"`
-		AuthKey         string `json:"authkey"`
-		OS              string `json:"os"`
-	}{1, u, st.Host, st.NodeKey, st.RealmID, st.RealmPub, st.Epoch, sumsSHA, tok, authKey, targetOS})
-	if err != nil {
-		return err
-	}
-	joinArg := "t7." + base64.RawURLEncoding.EncodeToString(argJSON)
-	if targetOS == "windows" {
-		fmt.Fprintf(c.stdout, "$f = \"$env:TEMP\\trellis-install.ps1\"; Invoke-WebRequest -UseBasicParsing -Uri '%s/install.ps1' -OutFile $f; if ((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash -ne '%s') { Remove-Item -LiteralPath $f; throw 'trellis: install.ps1 checksum mismatch' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f '%s'\n", u, scriptSHA, joinArg)
-		return nil
-	}
-	fmt.Fprintf(c.stdout, "curl -fsSL %s/install.sh -o /tmp/trellis-install.sh && echo \"%s  /tmp/trellis-install.sh\" | sha256sum -c - && sudo sh /tmp/trellis-install.sh %s\n", u, scriptSHA, joinArg)
+	fmt.Fprintln(c.stdout, line)
 	return nil
-}
-
-func fileSHA256Hex(p string) (string, error) {
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // doctorFleet is the fleet section of `trellisd doctor` (scenario 11).
