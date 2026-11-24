@@ -408,7 +408,7 @@
         "E31-S01"
       ],
       "notes": "overlord aux A9 work queue (fleet.db tasks, design 3.5); appends task_assigned before projecting; a child with open parents stays todo; spec 009 O9c",
-      "implemented": false
+      "implemented": true
     },
     "fleet.tasks.get": {
       "by": "overlord",
@@ -426,7 +426,7 @@
         "E31-S01"
       ],
       "notes": "E_NOT_FOUND for an unknown task_id",
-      "implemented": false
+      "implemented": true
     },
     "fleet.tasks.list": {
       "by": "overlord",
@@ -443,7 +443,7 @@
         "E31-S01"
       ],
       "notes": "filters combine with AND",
-      "implemented": false
+      "implemented": true
     },
     "fleet.tasks.comment": {
       "by": "overlord",
@@ -459,7 +459,7 @@
         "E31-S01"
       ],
       "notes": "comment text is user content (never logged at INFO and above)",
-      "implemented": false
+      "implemented": true
     },
     "fleet.tasks.attach": {
       "by": "overlord",
@@ -476,7 +476,7 @@
         "E31-S01"
       ],
       "notes": "blob refs only, never bytes",
-      "implemented": false
+      "implemented": true
     },
     "mission.create": {
       "by": "overlord",
@@ -491,7 +491,7 @@
         "E36-S01"
       ],
       "notes": "stores text and fields as given (no parsing; the planner parses), appends mission_created, state draft; spec 009 design decision 1",
-      "implemented": false
+      "implemented": true
     },
     "mission.plan": {
       "by": "agent",
@@ -506,7 +506,7 @@
         "E36-S02"
       ],
       "notes": "overlord agent tool: the mission fields and the online minions for the planning turn; the plan itself is recorded as mission_planned",
-      "implemented": false
+      "implemented": true
     },
     "mission.plan_edit": {
       "by": "overlord",
@@ -522,7 +522,7 @@
         "E36-S02"
       ],
       "notes": "owner edit before mission.start; appends mission_planned with revision + 1; E_CONFLICT for a stale revision or a started mission",
-      "implemented": false
+      "implemented": true
     },
     "mission.start": {
       "by": "overlord",
@@ -538,7 +538,7 @@
         "E36-S02"
       ],
       "notes": "creates one E31 task per step (idempotency key mission_id/step_no, so a repeat returns the same ids) and appends mission_state_change to running",
-      "implemented": false
+      "implemented": true
     }
   },
   "bus": {
