@@ -588,7 +588,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   let canvas: CanvasServerHandle | null = null;
   if (role === "overlord") {
     const log: CanvasLogger = (_level, msg, fields) => {
-      if (_level === "error") ctx.onError?.(new Error(`${msg}${fields ? ` ${JSON.stringify(fields)}` : ""}`));
+      if (_level === "error" || _level === "warn") ctx.onError?.(new Error(`canvas ${_level}: ${msg}${fields ? ` ${JSON.stringify(fields)}` : ""}`));
     };
     try {
       canvas = await startCanvasServer({
