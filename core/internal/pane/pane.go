@@ -2,6 +2,7 @@
 // per-origin profile directories, and binary hash verification for App Canvas panes.
 //
 // Implements specs/008-app-control-slice/spec.md (design decisions 1, 2; scenarios 1, 8),
+// specs/010-ops-setup/spec.md (design decision 5, scenario 6),
 // docs/spec/03-architecture.md (ADR-007 part 1), and specs/008-app-control-slice/spike-o8a.md.
 package pane
 
@@ -13,11 +14,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/supervisor"
 )
 
 // Config holds the [pane] core.toml settings (spec 008 decision A).
@@ -150,9 +153,13 @@ func VerifyBinary(cfg Config) *errs.Error {
 	return nil
 }
 
-// BuildArgv constructs the fixed headless Chromium command line (spec 008 decision 2 and B).
-// No caller-supplied flag ever reaches argv.
+// BuildArgv constructs the fixed headless Chromium command line (spec 008 decision 2 and B;
+// spec 010 decision 5 for Windows --remote-debugging-io-pipes). No caller-supplied flag ever reaches argv.
 func BuildArgv(cfg Config, agent accounts.Agent, origin string, viewport Viewport, proxyPort int) ([]string, *errs.Error) {
+	return buildArgvForOS(runtime.GOOS, cfg, agent, origin, viewport, proxyPort)
+}
+
+func buildArgvForOS(goos string, cfg Config, agent accounts.Agent, origin string, viewport Viewport, proxyPort int) ([]string, *errs.Error) {
 	if strings.TrimSpace(cfg.ChromiumPath) == "" {
 		return nil, errs.New(errs.E_UNAVAILABLE, "pane: chromium_path is not configured")
 	}
@@ -166,11 +173,15 @@ func BuildArgv(cfg Config, agent accounts.Agent, origin string, viewport Viewpor
 	if e != nil {
 		return nil, e
 	}
+	cdpFlag := "--remote-debugging-pipe"
+	if goos == "windows" {
+		cdpFlag = "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
+	}
 	return []string{
 		filepath.Clean(cfg.ChromiumPath),
 		"--headless",
 		"--no-sandbox",
-		"--remote-debugging-pipe",
+		cdpFlag,
 		"--user-data-dir=" + profileDir,
 		"--window-size=" + strconv.Itoa(viewport.W) + "," + strconv.Itoa(viewport.H),
 		"--proxy-server=http://127.0.0.1:" + strconv.Itoa(proxyPort),

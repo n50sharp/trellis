@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/supervisor"
 )
 
 func TestOriginValidationTable(t *testing.T) {
@@ -72,11 +75,15 @@ func TestBuildArgvGolden(t *testing.T) {
 		t.Fatalf("BuildArgv: %v", err)
 	}
 	wantProfile := filepath.Join(ag.Home, "panes", Slug(origin))
+	wantCDP := "--remote-debugging-pipe"
+	if runtime.GOOS == "windows" {
+		wantCDP = "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
+	}
 	want := []string{
-		"/opt/trellis/chromium/chrome-headless-shell",
+		filepath.Clean(cfg.ChromiumPath),
 		"--headless",
 		"--no-sandbox",
-		"--remote-debugging-pipe",
+		wantCDP,
 		"--user-data-dir=" + wantProfile,
 		"--window-size=1280,800",
 		"--proxy-server=http://127.0.0.1:20001",
@@ -113,6 +120,29 @@ func TestBuildArgvGolden(t *testing.T) {
 		if got, err := BuildArgv(cfg, ag, tc.origin, tc.viewport, tc.proxyPort); err == nil {
 			t.Errorf("%s: BuildArgv succeeded with %q", tc.name, got)
 		}
+	}
+}
+
+func TestBuildArgvWindowsIOPipes(t *testing.T) {
+	cfg := Config{
+		Enabled:        true,
+		ChromiumPath:   "/opt/trellis/chromium/chrome-headless-shell.exe",
+		ChromiumSHA256: strings.Repeat("a", 64),
+	}
+	ag := accounts.Agent{Name: "coder", OSUser: "trellis-a-coder", Home: "/var/lib/trellis/agents/coder"}
+	argv, err := buildArgvForOS("windows", cfg, ag, "https://shop.example", Viewport{W: 1280, H: 800}, 20001)
+	if err != nil {
+		t.Fatalf("buildArgvForOS(windows): %v", err)
+	}
+	if !slices.Contains(argv, "--no-sandbox") {
+		t.Fatalf("Windows argv missing --no-sandbox: %q", argv)
+	}
+	wantCDP := "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
+	if !slices.Contains(argv, wantCDP) {
+		t.Fatalf("Windows argv missing %q: %q", wantCDP, argv)
+	}
+	if slices.Contains(argv, "--remote-debugging-pipe") {
+		t.Fatalf("Windows argv must not contain --remote-debugging-pipe: %q", argv)
 	}
 }
 

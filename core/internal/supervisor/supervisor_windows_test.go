@@ -5,7 +5,9 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -93,6 +95,35 @@ func TestWindowsHelperProcess(t *testing.T) {
 		}
 		for i := 0; i < 120; i++ {
 			time.Sleep(500 * time.Millisecond)
+		}
+	case "io-pipes":
+		var pipeArg string
+		for _, a := range os.Args[1:] {
+			if strings.HasPrefix(a, "--remote-debugging-io-pipes=") {
+				pipeArg = strings.TrimPrefix(a, "--remote-debugging-io-pipes=")
+				break
+			}
+		}
+		parts := strings.Split(pipeArg, ",")
+		if len(parts) != 2 {
+			t.Fatalf("missing --remote-debugging-io-pipes=<in>,<out> in %q", os.Args)
+		}
+		inH, err1 := strconv.ParseUint(parts[0], 10, 64)
+		outH, err2 := strconv.ParseUint(parts[1], 10, 64)
+		if err1 != nil || err2 != nil || inH == 0 || outH == 0 {
+			t.Fatalf("invalid pipe handles %q: %v %v", pipeArg, err1, err2)
+		}
+		inF := os.NewFile(uintptr(inH), "cdpIn")
+		outF := os.NewFile(uintptr(outH), "cdpOut")
+		defer inF.Close()
+		defer outF.Close()
+		buf := make([]byte, 256)
+		n, readErr := inF.Read(buf)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			t.Fatalf("read cdpIn: %v", readErr)
+		}
+		if _, writeErr := outF.Write(append([]byte("pong:"), buf[:n]...)); writeErr != nil {
+			t.Fatalf("write cdpOut: %v", writeErr)
 		}
 	default:
 		t.Fatalf("unknown helper mode %q", mode)
@@ -549,6 +580,114 @@ func TestWindowsHandleIsolation(t *testing.T) {
 	}
 }
 
+func TestWindowsExtraFilesHandleInheritanceAndPlaceholder(t *testing.T) {
+	t.Parallel()
+	l := NewLauncher()
+	selfExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inR.Close()
+	defer inW.Close()
+
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outR.Close()
+	defer outW.Close()
+
+	canaryPath := filepath.Join(t.TempDir(), "inheritable-canary.txt")
+	canary16, err := windows.UTF16PtrFromString(canaryPath)
+	if err != nil {
+		t.Fatalf("UTF16PtrFromString: %v", err)
+	}
+	sa := windows.SecurityAttributes{
+		Length:        uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+		InheritHandle: 1,
+	}
+	canaryH, err := windows.CreateFile(
+		canary16,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		0,
+		&sa,
+		windows.CREATE_ALWAYS,
+		windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	runtime.KeepAlive(canary16)
+	if err != nil {
+		t.Fatalf("CreateFile(canary): %v", err)
+	}
+	defer func() {
+		if canaryH != 0 {
+			_ = windows.CloseHandle(canaryH)
+		}
+	}()
+
+	launch, err := l.Launch(context.Background(), Spec{
+		Principal: "agent:pane-win",
+		Kind:      KindAgent,
+		OSUser:    currentUsername(t),
+		Exe:       selfExe,
+		Args: []string{
+			"-test.run=^TestWindowsHelperProcess$",
+			"--",
+			"--remote-debugging-io-pipes=" + ExtraHandlesPlaceholder,
+		},
+		Env: []string{
+			"TRELLIS_WIN_HELPER_MODE=io-pipes",
+			"SystemRoot=" + os.Getenv("SystemRoot"),
+		},
+		ExtraFiles: []*os.File{inR, outW},
+	})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if !strings.HasPrefix(launch.ID, "p-") {
+		t.Fatalf("pane launch ID = %q, want p-* prefix", launch.ID)
+	}
+	ch, err := l.Watch(launch.ID)
+	if err != nil {
+		_ = l.Signal(launch.ID, SignalKill)
+		t.Fatalf("Watch: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Signal(launch.ID, SignalKill) })
+
+	_ = windows.CloseHandle(canaryH)
+	canaryH = 0
+	if err := os.Remove(canaryPath); err != nil {
+		t.Fatalf("os.Remove(canary) failed while child alive (PROC_THREAD_ATTRIBUTE_HANDLE_LIST leaked handle): %v", err)
+	}
+
+	if _, err := inW.Write([]byte("ping\n")); err != nil {
+		t.Fatalf("write inW: %v", err)
+	}
+	_ = inW.Close()
+
+	got, err := io.ReadAll(outR)
+	if err != nil {
+		t.Fatalf("ReadAll(outR): %v", err)
+	}
+	if string(got) != "pong:ping\n" {
+		t.Fatalf("pipe echo = %q, want %q", string(got), "pong:ping\n")
+	}
+
+	select {
+	case ev := <-ch:
+		if ev.ExitCode != 0 {
+			t.Fatalf("helper ExitCode = %d, want 0", ev.ExitCode)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for helper exit")
+	}
+}
+
 func TestWindowsIdentityVerificationAndTamper(t *testing.T) {
 	t.Parallel()
 	l := NewLauncher()
@@ -701,5 +840,20 @@ func TestWindowsKeeperRestart(t *testing.T) {
 	}
 	if restarts < 2 {
 		t.Fatalf("proc.restarted count = %d, want >= 2", restarts)
+	}
+}
+
+// A non-current OSUser with no Password must be rejected loudly, not reach LogonUserW.
+func TestWindowsOtherUserWithoutPasswordRejected(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = platformLaunch(context.Background(), Spec{
+		Principal: "agent:nopw", Kind: KindAgent, OSUser: `.\trellis-a-nopw-nonexistent`, Exe: exe,
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "no logon password") {
+		t.Fatalf("want no-logon-password error, got %v", err)
 	}
 }

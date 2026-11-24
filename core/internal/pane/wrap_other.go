@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package pane
 
@@ -12,8 +12,8 @@ import (
 	"trellis.dev/core/internal/supervisor"
 )
 
-// WrapLaunch is unavailable on non-Linux hosts in sprint 8 (decision H).
+// WrapLaunch is unavailable on unsupported OS hosts (Linux and Windows are supported).
 func WrapLaunch(sandbox.Mechanism, string, accounts.Agent, supervisor.Caps,
 	[]string, string, []string, *os.File, *os.File, io.Writer, io.Writer) (supervisor.Spec, []*os.File, error) {
-	return supervisor.Spec{}, nil, errs.New(errs.E_UNAVAILABLE, "pane: Linux only in sprint 8")
+	return supervisor.Spec{}, nil, errs.New(errs.E_UNAVAILABLE, "pane: Linux or Windows only")
 }

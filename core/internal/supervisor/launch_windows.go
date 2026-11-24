@@ -107,6 +107,9 @@ func platformLaunch(_ context.Context, spec Spec, _ string) (*platformHandle, in
 
 	var userTok windows.Token
 	if !useCurrent {
+		if spec.Password == "" {
+			return nil, 0, AppliedCaps{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("supervisor: no logon password for os_user %q; the caller must set Spec.Password (agent credential)", spec.OSUser))
+		}
 		userTok, err = logonServiceUser(spec.OSUser, spec.Password)
 		if err != nil {
 			return nil, 0, AppliedCaps{}, err
@@ -114,12 +117,24 @@ func platformLaunch(_ context.Context, spec Spec, _ string) (*platformHandle, in
 		defer func() { _ = userTok.Close() }()
 	}
 
-	pipes, err := prepareStdHandles(spec.Stdout, spec.Stderr)
+	pipes, err := prepareStdHandles(spec.Stdout, spec.Stderr, spec.ExtraFiles)
 	if err != nil {
+		var e *errs.Error
+		if errors.As(err, &e) {
+			return nil, 0, AppliedCaps{}, err
+		}
 		return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: prepare stdio: %v", err))
 	}
 
-	pi, err := spawnSuspended(useCurrent, userTok, exePath, spec.Args, spec.Dir, envBlock, pipes)
+	launchArgs, err := ResolveExtraHandleArgs(spec.Args, pipes.extraHandleUintptrs())
+	if err != nil {
+		pipes.closeChildHandles()
+		pipes.closeParentReaders()
+		return nil, 0, AppliedCaps{}, err
+	}
+
+	pi, err := spawnSuspended(useCurrent, userTok, exePath, launchArgs, spec.Dir, envBlock, pipes)
+	runtime.KeepAlive(spec.ExtraFiles)
 	pipes.closeChildHandles()
 	if err != nil {
 		pipes.closeParentReaders()
@@ -129,6 +144,7 @@ func platformLaunch(_ context.Context, spec Spec, _ string) (*platformHandle, in
 		}
 		return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: start %q: %v", spec.Exe, err))
 	}
+	pipes.closeExtraFiles()
 
 	cleanupOnErr := true
 	var job windows.Handle
@@ -291,10 +307,12 @@ func buildWindowsEnvBlock(env []string) ([]uint16, error) {
 }
 
 type stdPipes struct {
-	stdIn   windows.Handle
-	stdOut  windows.Handle
-	stdErr  windows.Handle
-	toClose []windows.Handle
+	stdIn        windows.Handle
+	stdOut       windows.Handle
+	stdErr       windows.Handle
+	extraHandles []windows.Handle
+	extraFiles   []*os.File
+	toClose      []windows.Handle
 
 	stdoutR *os.File
 	stdoutW *os.File
@@ -341,7 +359,7 @@ func sameWriter(a, b io.Writer) bool {
 	return a == b
 }
 
-func prepareStdHandles(stdout, stderr io.Writer) (*stdPipes, error) {
+func prepareStdHandles(stdout, stderr io.Writer, extraFiles []*os.File) (*stdPipes, error) {
 	p := &stdPipes{stdout: stdout, stderr: stderr}
 	cleanup := func() {
 		p.closeChildHandles()
@@ -407,13 +425,51 @@ func prepareStdHandles(stdout, stderr io.Writer) (*stdPipes, error) {
 		p.toClose = append(p.toClose, errH)
 	}
 
+	for i, f := range extraFiles {
+		if f == nil {
+			cleanup()
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("supervisor: extra file[%d] is nil", i))
+		}
+		h := windows.Handle(f.Fd())
+		if h == 0 || h == windows.InvalidHandle {
+			cleanup()
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("supervisor: extra file[%d] has invalid handle", i))
+		}
+		if setErr := windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); setErr != nil {
+			cleanup()
+			return nil, setErr
+		}
+		p.extraHandles = append(p.extraHandles, h)
+		p.extraFiles = append(p.extraFiles, f)
+	}
+
 	return p, nil
 }
 
+func (p *stdPipes) extraHandleUintptrs() []uintptr {
+	if len(p.extraHandles) == 0 {
+		return nil
+	}
+	out := make([]uintptr, len(p.extraHandles))
+	for i, h := range p.extraHandles {
+		out[i] = uintptr(h)
+	}
+	return out
+}
+
+func (p *stdPipes) closeExtraFiles() {
+	for _, f := range p.extraFiles {
+		if f != nil {
+			_ = f.Close()
+		}
+	}
+	p.extraFiles = nil
+}
+
 func (p *stdPipes) inheritableHandles() []windows.Handle {
-	handles := make([]windows.Handle, 0, 3)
+	handles := make([]windows.Handle, 0, 3+len(p.extraHandles))
 	add := func(h windows.Handle) {
-		if h == 0 {
+		if h == 0 || h == windows.InvalidHandle {
 			return
 		}
 		for _, existing := range handles {
@@ -426,6 +482,9 @@ func (p *stdPipes) inheritableHandles() []windows.Handle {
 	add(p.stdIn)
 	add(p.stdOut)
 	add(p.stdErr)
+	for _, h := range p.extraHandles {
+		add(h)
+	}
 	return handles
 }
 
