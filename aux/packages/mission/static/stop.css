@@ -1,0 +1,257 @@
+/* Fleet Stop button, confirm sheet, and full-width stopped banner (T127; mockup S42-stop).
+   Uses ember.css tokens and .card; never sets page background. */
+
+#stop-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 130, 100, 0.38);
+  background: var(--estop, #c92d0f);
+  color: var(--estop-text, #ffffff);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(255, 90, 51, 0.25), 0 6px 18px -6px rgba(201, 45, 15, 0.65);
+}
+
+.stop-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.stop-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.stop-icon {
+  width: 12px;
+  height: 12px;
+  border-radius: 2.5px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.stop-banner {
+  width: 100%;
+  flex-shrink: 0;
+  border-radius: 10px;
+  padding: 12px 16px;
+  border-color: rgba(239, 68, 68, 0.55);
+  background: linear-gradient(180deg, rgba(201, 45, 15, 0.18), rgba(90, 16, 6, 0.36)), var(--card-glass);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stop-banner[hidden] {
+  display: none;
+}
+
+.stop-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.stop-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--block);
+  flex-shrink: 0;
+}
+
+.stop-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stop-banner-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.stop-banner-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.stop-nodes {
+  list-style: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stop-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: var(--card-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.stop-node.is-error {
+  border-color: rgba(239, 68, 68, 0.58);
+  color: var(--block-text);
+}
+
+.stop-node.is-sent {
+  border-color: var(--border-2);
+  color: var(--ok-text);
+}
+
+.stop-node-host {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.stop-resume-btn {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 9px;
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  background: linear-gradient(135deg, #14532d, #15803d);
+  color: var(--estop-text, #ffffff);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stop-resume-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.stop-resume-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.stop-banner-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(239, 68, 68, 0.48);
+  background: rgba(90, 16, 6, 0.44);
+  color: var(--block-text);
+  font-size: 13px;
+}
+
+.stop-error-dismiss {
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 3px 10px;
+  background: var(--elev);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.stop-modal-ov {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 4, 0, 0.72);
+}
+
+.stop-modal-ov[hidden] {
+  display: none;
+}
+
+.stop-modal {
+  width: min(440px, 92vw);
+  border-radius: 16px;
+  padding: 22px;
+  border-color: var(--border-2);
+  background: var(--card);
+  box-shadow: 0 18px 40px -18px rgba(20, 6, 0, 0.82);
+}
+
+.stop-modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.stop-modal-body {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.stop-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.stop-cancel-btn,
+.stop-confirm-btn,
+.stop-confirm-resume-btn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stop-cancel-btn {
+  border: 1px solid var(--border-2);
+  background: var(--elev);
+  color: var(--text);
+}
+
+.stop-confirm-btn {
+  border: 1px solid rgba(255, 130, 100, 0.38);
+  background: var(--estop, #c92d0f);
+  color: var(--estop-text, #ffffff);
+  font-weight: 700;
+}
+
+.stop-confirm-resume-btn {
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  background: linear-gradient(135deg, #14532d, #15803d);
+  color: var(--estop-text, #ffffff);
+  font-weight: 700;
+}
+
+.stop-cancel-btn:disabled,
+.stop-confirm-btn:disabled,
+.stop-confirm-resume-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
