@@ -1,4 +1,4 @@
-# Plan: operations pages and setup first (draft, 24 Nov 2026, not committed)
+# Plan: operations pages and setup first (APPROVED by owner 24 Nov 2026: "start" = yes to all recommended answers)
 
 Cheng, 24 Nov: "I wanted to see the product in action first, the extra capability can come later. That mean ui and setup first." and "dont give me the full dashboard. I want to focus on operations pages."
 Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-the-fleet/plan.md` (table at lines 25-37) if you say yes. Nothing else was edited.
@@ -20,7 +20,7 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 **Moved out of the first demo:** everything in sprints 12-14. Nothing leaves release 1 except two board/login stories that are already covered (below); the final exit test moves one sprint later.
 
-**Decisions for you (recommended answer first):**
+**Decisions (DECIDED, owner 24 Nov: "start" = recommended answers):**
 1. ryzen (Windows) is the only minion in the sprint-11 demo (owner 24 Nov). DECIDED. Windows web-app launch is therefore on the critical path and goes first in sprint 11; no Linux-minion fallback.
 2. Overlord for the demo is the Linux box (owner: "Linux or windows"); Windows as overlord stays in sprint 13. **Linux box.**
 3. Windows as a signed, permanent service waits until sprint 12 (ryzen already starts at boot as a scheduled task)? **Yes.**
