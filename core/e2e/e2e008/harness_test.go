@@ -937,8 +937,34 @@ func setupE8Rig(t *testing.T) *e8Rig {
 		logoutContainerTSNet(t, mn, root, e8StateDir, mnName)
 		logoutContainerTSNet(t, ov, root, e8StateDir, ovName)
 	})
+	// Registered last so it runs first: on a failed scenario keep the nodes' logs and process table in
+	// docs/e2e008-diag/ (the containers are deleted afterwards, and the test output alone did not show causes).
+	t.Cleanup(func() { rig.dumpDiag(t) })
 
 	return rig
+}
+
+func (r *e8Rig) dumpDiag(t *testing.T) {
+	if !t.Failed() {
+		return
+	}
+	dir := filepath.Join(r.env.repoRoot, "docs", "e2e008-diag")
+	_ = os.MkdirAll(dir, 0o755)
+	script := "journalctl -u trellis-boot.service -u 'trellis-aux*' --no-pager -o short-precise 2>&1 | tail -n 600; " +
+		"echo; echo '== ps'; ps -eo user:32,pid,ppid,stat,comm,args --forest 2>&1 | grep -v ' \\[' | head -n 200; " +
+		"echo; echo '== trellis-agents cgroups'; find /sys/fs/cgroup/trellis-agents.slice -maxdepth 2 -name cgroup.procs " +
+		`-exec sh -c 'printf "%s: " "$1"; tr "\n" " " < "$1"; echo' _ {} \; 2>&1 | head -n 50`
+	for _, b := range []struct {
+		name string
+		box  *lxdBox
+	}{{"overlord", r.ov}, {"minion", r.mn}} {
+		if b.box == nil {
+			continue
+		}
+		out, _ := b.box.exec("sh", "-c", script)
+		_ = os.WriteFile(filepath.Join(dir, t.Name()+"-"+b.name+".txt"), []byte(out), 0o644)
+	}
+	t.Logf("diagnostics kept in %s", dir)
 }
 
 func (r *e8Rig) setupShopApp(t *testing.T) {
