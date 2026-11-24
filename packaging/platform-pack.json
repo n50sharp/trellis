@@ -10,5 +10,17 @@
     "binary_path": "chrome-headless-shell-linux64/chrome-headless-shell",
     "binary_sha256": "ed65d54a43663fa60ed8a277329fe73f307c31dd5b5db8dcfe91fda4274cf963",
     "note": "sha256 is the zip; binary_sha256 is the extracted executable (the value [pane] chromium_sha256 checks at launch)"
+  },
+  "chromium_win64": {
+    "channel": "chrome-headless-shell",
+    "platform": "win64",
+    "version": "158.0.8127.36",
+    "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.36/win64/chrome-headless-shell-win64.zip",
+    "sha256": "9655950dfeddf565561cd64cfe8ee716ccd6482fa3798503b632219efc65a71e",
+    "recorded": "2026-11-24",
+    "by": "orchestrator O11b",
+    "binary_path": "chrome-headless-shell-win64/chrome-headless-shell.exe",
+    "binary_sha256": "c8522395b1e3c0cb9c86308b4a963abf6a2bb49d28acddb76ca26fe8b68a3be5",
+    "note": "same pinned version as the linux64 entry; zip cached on the orchestrator at ~/trellis-cache/chs-win64.zip"
   }
 }
