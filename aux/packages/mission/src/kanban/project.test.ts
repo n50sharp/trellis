@@ -1,0 +1,114 @@
+// T109 kanban projection tests (spec 009 decision 6 column map, scenario 4).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { COLUMNS, KanbanProjection, columnOf, projectKanban, type KanbanEvent } from "./project.ts";
+
+const T0 = Date.parse("2026-11-24T10:00:00Z");
+const at = (s: number) => new Date(T0 + s * 1000).toISOString();
+const app = { app_id: "app-a", name: "Example app", source: "web", origin: "https://app.example" };
+
+let seq = 0;
+const ev = (kind: string, payload: Record<string, unknown>, s = 0): KanbanEvent => ({ seq: ++seq, event_id: `e${seq}`, kind, ts: at(s), payload });
+const create = (task_id: string, extra: Record<string, unknown> = {}) =>
+  ev("task_assigned", { task_id, idempotency_key: task_id, title: `do ${task_id}`, assignee: "minion:m1", mission_id: "M1", app, ...extra });
+const claim = (task_id: string, by = "m1", s = 0) => ev("task_claimed", { task_id, run_id: `r-${task_id}`, claimed_by: by }, s);
+const progress = (task_id: string, text: string, s = 0) => ev("task_progress", { task_id, run_id: `r-${task_id}`, text }, s);
+
+/** One task per E31 state plus the chat/approval and final-block cases; expected column per task. */
+function recorded(): { events: KanbanEvent[]; want: Record<string, string> } {
+  const events: KanbanEvent[] = [
+    create("t-todo", { parents: ["t-done"] }),
+    create("t-ready"),
+    create("t-claimed"), claim("t-claimed"),
+    create("t-running"), claim("t-running"), progress("t-running", "x".repeat(300), 1),
+    ev("pane_action", { pane_id: "p-7", task_id: "t-running", mission_id: "M1", summary: "click Search", kind: "click" }),
+    create("t-blocked"), claim("t-blocked"), ev("task_blocked", { task_id: "t-blocked", run_id: "r-t-blocked", block_reason: "capability_gap" }),
+    create("t-change"), ev("task_blocked", { task_id: "t-change", block_reason: "needs_change" }),
+    create("t-final"), ev("task_blocked", { task_id: "t-final", block_reason: "failure_breaker", final: true }),
+    create("t-returned"), claim("t-returned"), ev("task_result", { task_id: "t-returned", run_id: "r-t-returned", outcome: "returned" }),
+    create("t-review"), claim("t-review"), ev("task_result", { task_id: "t-review", run_id: "r-t-review", outcome: "review" }),
+    create("t-accepted"), claim("t-accepted"), ev("task_result", { task_id: "t-accepted", outcome: "review" }), ev("task_result", { task_id: "t-accepted", outcome: "accepted" }),
+    create("t-done"), claim("t-done"), ev("task_result", { task_id: "t-done", run_id: "r-t-done", outcome: "done" }),
+    create("t-approval"), claim("t-approval"), progress("t-approval", "waiting"),
+    ev("approval_requested", { request_id: "req-1", task_id: "t-approval", msg_id: "msg-9" }),
+    create("t-other", { mission_id: "M2", assignee: "minion:m2" }),
+  ];
+  const want = {
+    "t-todo": "todo", "t-ready": "todo", "t-claimed": "assigned", "t-running": "in_progress",
+    "t-blocked": "needs_you", "t-change": "needs_you", "t-returned": "needs_you", "t-review": "needs_you",
+    "t-approval": "needs_you", "t-final": "done", "t-accepted": "done", "t-done": "done",
+  };
+  return { events, want };
+}
+
+test("every task state lands in exactly one column", () => {
+  const { events, want } = recorded();
+  const board = projectKanban(events, "M1", { now: () => T0 + 2000 });
+  const seen = new Map<string, string>();
+  for (const col of COLUMNS) {
+    for (const c of board.columns[col]) {
+      assert.ok(!seen.has(c.task_id), `${c.task_id} in two columns`);
+      seen.set(c.task_id, col);
+    }
+  }
+  assert.deepEqual(Object.fromEntries(seen), want);
+  assert.ok(!seen.has("t-other"), "another mission's task stays off this board");
+});
+
+test("a card carries minion, app, last progress (200 chars), last pane step and pane id", () => {
+  const { events } = recorded();
+  const board = projectKanban(events, "M1", { now: () => T0 + 2000 });
+  const c = board.columns.in_progress[0];
+  assert.equal(c.task_id, "t-running");
+  assert.equal(c.minion, "m1");
+  assert.equal(c.app, "Example app");
+  assert.equal(c.progress.length, 200);
+  assert.equal(c.last_step, "click Search");
+  assert.equal(c.pane_id, "p-7");
+  assert.equal(c.degraded, false);
+  const blocked = board.columns.needs_you.find((x) => x.task_id === "t-blocked");
+  assert.equal(blocked?.block_reason, "capability_gap");
+  const approval = board.columns.needs_you.find((x) => x.task_id === "t-approval");
+  assert.equal(approval?.msg_id, "msg-9");
+  assert.deepEqual(board.minions, [{ minion: "m1", online: true, heartbeat_age_ms: 1000, current_task: "t-running" }]);
+});
+
+test("approval decided leaves Needs you; mission end makes a blocked task final", () => {
+  const { events } = recorded();
+  const k = new KanbanProjection({ now: () => T0 });
+  k.rebuild(events);
+  k.apply(ev("approval_decided", { request_id: "req-1", decision: "approve" }));
+  assert.ok(k.board("M1").columns.in_progress.some((c) => c.task_id === "t-approval"));
+  k.apply(ev("mission_state_change", { mission_id: "M1", from: "running", to: "failed" }));
+  assert.ok(k.board("M1").columns.done.some((c) => c.task_id === "t-blocked"));
+});
+
+test("a minion that misses heartbeats degrades its running card and shows offline", () => {
+  let now = T0 + 1000;
+  const k = new KanbanProjection({ now: () => now, heartbeatTimeoutMs: 30_000 });
+  k.rebuild([create("t1"), claim("t1"), progress("t1", "step 1", 1)]);
+  assert.equal(k.board("M1").columns.in_progress[0].degraded, false);
+  now = T0 + 60_000;
+  const b = k.board("M1");
+  assert.equal(b.columns.in_progress[0].degraded, true);
+  assert.equal(b.minions[0].online, false);
+  k.noteHeartbeat("m1", now);
+  assert.equal(k.board("M1").columns.in_progress[0].degraded, false);
+});
+
+test("minion filter returns that minion's cards across missions", () => {
+  const k = new KanbanProjection({ now: () => T0 });
+  k.rebuild([
+    create("a1"), create("b1", { mission_id: "M2" }), create("c1", { assignee: "minion:m2" }),
+    create("d1", { assignee: "capability:web", mission_id: "M3" }), claim("d1", "m1"),
+  ]);
+  const ids = Object.values(k.minionBoard("m1").columns).flat().map((c) => c.task_id).sort();
+  assert.deepEqual(ids, ["a1", "b1", "d1"]);
+});
+
+test("columnOf maps the E31 states", () => {
+  assert.equal(columnOf("todo"), "todo");
+  assert.equal(columnOf("running", { openAction: true }), "needs_you");
+  assert.equal(columnOf("blocked", { blockFinal: true }), "done");
+});
