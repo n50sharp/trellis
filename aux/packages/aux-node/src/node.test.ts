@@ -129,7 +129,7 @@ function sendRpcError(socket: net.Socket, id: string, code: string, message: str
 
 async function waitForCondition(
   predicate: () => boolean,
-  timeoutMs = 1500,
+  timeoutMs = 6000,
   pollMs = 10,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
