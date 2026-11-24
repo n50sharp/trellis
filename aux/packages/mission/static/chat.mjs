@@ -5,7 +5,7 @@
 // - specs/009-missions/tasks.md O10a (GET/POST /mission/api/<id>/chat, action routes, SSE /mission/api/stream)
 // - T112 confirm and override routes for judgement messages
 //
-// Plain ES module, no build. All text goes in through textContent; never uses innerHTML.
+// Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 export const MSG_TYPES = ["text", "instruction", "report", "finding", "alert", "approval", "judgement"];
 export const CHAT_ACTION_NAMES = ["approve", "deny", "redirect", "ask", "dismiss"];
@@ -153,7 +153,7 @@ function renderSenderOrRecipient(doc, who, cls, boardCtx, openPane) {
   const isMinion = typeof who === "string" && (who.startsWith("minion:") || boardCtx.minionPanes.has(who));
   const paneId = isMinion ? boardCtx.minionPanes.get(bare) : null;
   if (paneId) {
-    const b = node(doc, "button", `chat-link ${cls}`, who);
+    const b = node(doc, "button", `chat-link chat-minion-link ${cls}`, who);
     b.type = "button";
     b.title = "Open this minion's app on the canvas";
     b.addEventListener("click", () => openPane(paneId, bare));

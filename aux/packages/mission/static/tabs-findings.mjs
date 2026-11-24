@@ -3,7 +3,7 @@
 // - specs/009-missions/spec.md design decision 6 (tabs), scenario 3 (findings timeline with evidence refs)
 // - Replaces the T109 "findings" placeholder on surfaces: page, overlord_panel.
 //
-// Plain ES module, no build. All text goes in through textContent; never uses innerHTML.
+// Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 import {
   bareMinionId,

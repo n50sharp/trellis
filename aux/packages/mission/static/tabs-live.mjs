@@ -3,7 +3,7 @@
 // - specs/009-missions/spec.md design decision 6 (tabs), scenario 4 (canvas first)
 // - Replaces the T109 "live" placeholder on surfaces: page, overlord_panel, minion_panel.
 //
-// Plain ES module, no build. All text goes in through textContent; never uses innerHTML.
+// Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 import { bareMinionId, canvasHref, parseStreamEvent, shouldRefreshForStreamEvent } from "./chat.mjs";
 import "./tabs-builtin.mjs";

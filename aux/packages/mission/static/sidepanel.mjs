@@ -3,7 +3,7 @@
 // - specs/009-missions/spec.md design decision 6 (overlord panel: Tasks, Live, Findings, Approvals;
 //   minion panel: My tasks, Steps, Live, Notes; current tasks + chat; no minion full page), scenarios 4 and 5
 //
-// Plain ES module, no build. All text goes in through textContent; never uses innerHTML.
+// Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 // sidepanel.mjs only registers tabs on the T109 shell and mounts the shell into the /canvas/ slot.
 
 import {
