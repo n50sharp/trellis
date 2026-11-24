@@ -88,4 +88,11 @@ func (r *Runtime) minionHandlers() {
 			return r.cfg.Stop.Set(context.Background(), "overlord", kill)
 		})
 	}
+	r.OnKind("node.resume", func(env envelope.Envelope, _ fleet.Msg) error {
+		if r.cfg.Stop == nil {
+			r.cfg.Logf("fleetd: node.resume: no local stop store")
+			return nil
+		}
+		return r.cfg.Stop.Clear(context.Background(), "overlord")
+	})
 }
