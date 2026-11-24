@@ -156,3 +156,6 @@ func parseStat(raw []byte) (ProcInfo, error) {
 	}
 	return ProcInfo{PPID: ppid, Start: st}, nil
 }
+
+// paneCredential: Linux launches the pane by uid, no password.
+func (s *Service) paneCredential(*launchPlan) (string, error) { return "", nil }

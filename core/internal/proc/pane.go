@@ -201,6 +201,17 @@ func (s *Service) launchPane(plan *launchPlan) (_ *LaunchResult, rerr *errs.Erro
 		}
 		return nil, asErr(err)
 	}
+	// Windows starts the browser as the agent user via LogonUser, which needs its password (T130 review): the
+	// same credential the agent launch uses. Linux needs none (paneCredential returns "").
+	if spec.Password, err = s.paneCredential(plan); err != nil {
+		for _, f := range []*os.File{inR, inW, outR, outW} {
+			_ = f.Close()
+		}
+		for _, f := range toClose {
+			_ = f.Close()
+		}
+		return nil, asErr(err)
+	}
 	ctx := s.Ctx
 	if ctx == nil {
 		ctx = context.Background()

@@ -293,3 +293,16 @@ func jobTypeIndex() (uint32, error) {
 	})
 	return jobTypeIdx, jobTypeErr
 }
+
+// paneCredential is the agent user's logon password for a pane launch (the browser runs as that user).
+func (s *Service) paneCredential(plan *launchPlan) (string, error) {
+	password, err := s.Accounts.Credential(plan.agent.Name)
+	if err != nil {
+		var e *errs.Error
+		if errors.As(err, &e) {
+			return "", err
+		}
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("proc: agent credential: %v", err))
+	}
+	return password, nil
+}
