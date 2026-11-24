@@ -966,6 +966,17 @@ func (r *e8Rig) dumpDiag(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, t.Name()+"-"+b.name+".txt"), []byte(out), 0o644)
 	}
 	t.Logf("diagnostics kept in %s", dir)
+	// TRELLIS_E2E_HOLD=<file>: keep the failed rig up for probing until that file is removed (max 30 min).
+	if hold := os.Getenv("TRELLIS_E2E_HOLD"); hold != "" {
+		_ = os.WriteFile(hold, []byte(fmt.Sprintf("ov=%s mn=%s\n", r.ov.name, r.mn.name)), 0o644)
+		t.Logf("holding rig (ov=%s mn=%s) until %s is removed", r.ov.name, r.mn.name, hold)
+		for i := 0; i < 900; i++ {
+			if _, err := os.Stat(hold); err != nil {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}
 }
 
 func (r *e8Rig) setupShopApp(t *testing.T) {

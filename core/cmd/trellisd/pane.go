@@ -143,6 +143,9 @@ func paneLiveConfig(rt *fleetd.Runtime, role, nodeID, stateDir string) *live.Con
 		return nil
 	}
 	st := rt.RealmStatus()
+	if st.Role != "" { // the fleet's role from state; the serve --role flag is empty on an installed node (e2e008)
+		role = st.Role
+	}
 	pub, err := hex.DecodeString(st.RealmPub)
 	if st.RealmID == "" || err != nil || len(pub) != ed25519.PublicKeySize {
 		return nil
