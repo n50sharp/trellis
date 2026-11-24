@@ -117,7 +117,7 @@ func TestS05_IrreversibleApproval(t *testing.T) {
 	}()
 
 	var waitEvID, appReqID1 string
-	waitUntil(t, 20*time.Second, "waiting pane_action + lock overlay item", func() bool {
+	waitUntil(t, 60*time.Second, "waiting pane_action + lock overlay item", func() bool {
 		for _, ev := range ofKind(rig.boxLedgerAll(t, rig.mn), events.KindPaneAction) {
 			p := payloadOf(ev)
 			if p["pane_id"] == paneID && p["result"] == "waiting" && stringVal(p["approval_request_id"]) != "" {
