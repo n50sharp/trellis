@@ -200,6 +200,9 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 	// lease, input and frames even when its own [pane] is off (e2e008 S04-S06 panicked on a nil Live).
 	canvasOV := fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") && fc.OwnerLogin != ""
 	if (pc.Enabled || canvasOV) && liveCfg != nil && srv != nil {
+		if liveCfg.Logf == nil {
+			liveCfg.Logf = srv.Logf
+		}
 		if lv, err = live.New(*liveCfg); err != nil {
 			return nil, paneConfig{}, err
 		}

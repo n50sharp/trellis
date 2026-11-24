@@ -352,7 +352,7 @@ func TestS06_TakeOverAndHandBack(t *testing.T) {
 	waitUntil(t, 10*time.Second, "lease_change agent->human in ledger", func() bool {
 		for _, ev := range ofKind(rig.boxLedgerAll(t, rig.mn), events.KindLeaseChange) {
 			p := payloadOf(ev)
-			if p["pane_id"] == paneID && p["state"] == "human" {
+			if p["pane_id"] == paneID && p["to"] == "human" {
 				return true
 			}
 		}
@@ -452,7 +452,7 @@ func TestS06_TakeOverAndHandBack(t *testing.T) {
 			return false
 		}
 		last := payloadOf(evs[len(evs)-1])
-		return last["pane_id"] == paneID && last["state"] == "paused"
+		return last["pane_id"] == paneID && last["to"] == "paused"
 	})
 }
 

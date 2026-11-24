@@ -951,6 +951,7 @@ func (r *e8Rig) dumpDiag(t *testing.T) {
 	dir := filepath.Join(r.env.repoRoot, "docs", "e2e008-diag")
 	_ = os.MkdirAll(dir, 0o755)
 	script := "journalctl -u trellis-boot.service -u 'trellis-aux*' --no-pager -o short-precise 2>&1 | tail -n 600; " +
+		"echo; echo '== /var/log/trellis'; for f in /var/log/trellis/*; do echo \"-- $f\"; tail -n 80 \"$f\"; done 2>&1 | cut -c1-400; " +
 		"echo; echo '== ps'; ps -eo user:32,pid,ppid,stat,comm,args --forest 2>&1 | grep -v ' \\[' | head -n 200; " +
 		"echo; echo '== trellis-agents cgroups'; find /sys/fs/cgroup/trellis-agents.slice -maxdepth 2 -name cgroup.procs " +
 		`-exec sh -c 'printf "%s: " "$1"; tr "\n" " " < "$1"; echo' _ {} \; 2>&1 | head -n 50`

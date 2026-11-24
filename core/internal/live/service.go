@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -58,6 +59,7 @@ type Config struct {
 	Now                 func() time.Time
 	PaneIdle            time.Duration
 	MaxPanes            int
+	Logf                func(string, ...any) // optional: dropped messages (verify failures) for diagnosis
 }
 
 type pendingReply struct {
@@ -79,6 +81,7 @@ type paneQueue struct {
 // Service implements live.publish, live.subscribe, live.reply and Request over plain NATS.
 type Service struct {
 	cfg      Config
+	dropLogs atomic.Int64
 	verifier *Verifier
 	kinds    *fleet.Kinds
 	stop     chan struct{}
@@ -466,6 +469,9 @@ func (s *Service) onNATSMsg(m *nats.Msg) {
 	}
 	hdr, err := s.verifier.Verify(m.Header.Get(HeaderLive), m.Header.Get(HeaderSig), m.Data, expected)
 	if err != nil {
+		if s.cfg.Logf != nil && s.dropLogs.Add(1) <= 20 {
+			s.cfg.Logf("live: dropped %s: %v", m.Subject, err)
+		}
 		return
 	}
 	now := s.cfg.Now()
