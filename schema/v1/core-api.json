@@ -127,7 +127,7 @@
       }
     },
     "blob.put": {
-      "implemented": false,
+      "implemented": true,
       "permissions": [
         "X",
         "G",

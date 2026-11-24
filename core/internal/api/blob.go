@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -142,4 +143,31 @@ func blobOpenErr(h blob.Hash, err error) (any, int, *errs.Error) {
 		return nil, rpcCodeServerError, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("blob %s not found", h))
 	}
 	return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+}
+
+// handleBlobPut is blob.put over JSON-RPC: base64 data, capped like blob.get (the HTTP /blob/put route stays for
+// large bodies). The pane controller stores its before/after frames this way (e2e008 S03).
+func (s *Server) handleBlobPut(rawParams json.RawMessage) (any, int, *errs.Error) {
+	var params BlobPutParams
+	if len(rawParams) == 0 || json.Unmarshal(rawParams, &params) != nil {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, "invalid blob.put params")
+	}
+	if params.Encoding != "" && params.Encoding != "base64" {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, "blob.put encoding must be base64")
+	}
+	if s.Blobs == nil {
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "blob store is not configured")
+	}
+	data, err := base64.StdEncoding.DecodeString(params.Data)
+	if err != nil {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, "blob.put data is not base64")
+	}
+	if len(data) > MaxBlobGetBytes {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, fmt.Sprintf("blob.put data exceeds %d-byte JSON-RPC cap; use HTTP /blob/put", MaxBlobGetBytes))
+	}
+	h, err := s.Blobs.Put(bytes.NewReader(data))
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	return BlobPutResult{SHA256: h.String(), Size: int64(len(data))}, 0, nil
 }

@@ -47,6 +47,7 @@ var implementedMethods = map[string]methodBinding{
 	"ledger.query":  {params: api.LedgerQueryParams{}, result: api.LedgerQueryResult{}},
 	"audit.export":  {params: api.AuditExportParams{}, result: api.AuditExportResult{}},
 	"blob.get":      {params: api.BlobGetParams{}, result: api.BlobGetResult{}},
+	"blob.put":      {params: api.BlobPutParams{}, result: api.BlobPutResult{}},
 	"ledger.head":   {params: nil, result: api.LedgerHeadResult{}},
 	"ledger.verify": {params: api.LedgerVerifyParams{}, result: api.LedgerVerifyResult{}},
 	"policy.decide": {params: policy.Request{}, result: api.PolicyDecideResult{}},
@@ -84,7 +85,6 @@ var implementedMethods = map[string]methodBinding{
 var plannedMethods = map[string]methodBinding{
 	"proc.launch":        {params: proc.LaunchParams{}, result: proc.LaunchResult{}},
 	"escalation.consume": {params: api.EscalationConsumeParams{}, result: api.EscalateResult{}},
-	"blob.put":           {params: api.BlobPutParams{}, result: api.BlobPutResult{}},
 }
 
 type coreAPISchema struct {

@@ -941,6 +941,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleAuditExport(ctx, params)
 	case "blob.get":
 		return s.handleBlobGet(ctx, principal, params)
+	case "blob.put":
+		return s.handleBlobPut(params) // blob.go: JSON-RPC base64 put (pane frames, e2e008 S03)
 	case "ledger.head":
 		return s.handleLedgerHead()
 	case "ledger.verify":
