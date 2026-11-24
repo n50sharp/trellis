@@ -80,3 +80,5 @@ checksum without changing anything.
 `scripts/test_install.py` and `scripts/test_uninstall.py`; never set them on a real install.
 `packaging/get/test-install.ps1` tests `install.ps1` with `-WhatIf` and `-Check` (with `TRELLIS_BROWSER_SHA256` /
 `TRELLIS_BROWSER_BIN_SHA256` for fake bundles) and needs no Administrator.
+
+Owner setup guide (setup, install line, Stop, doctor, uninstall): [docs/setup.md](../../docs/setup.md)

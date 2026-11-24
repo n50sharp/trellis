@@ -618,7 +618,7 @@
         "E17-S05"
       ],
       "notes": "operations page Machines tab (spec 010 T125); shape final in specs/010-ops-setup/tasks.md HTTP shapes; T121 stub answers 501 E_UNAVAILABLE",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/approvals": {
       "by": "owner",
@@ -633,7 +633,7 @@
         "E17-S05"
       ],
       "notes": "operations page Approvals tab (spec 010 T126); decide with POST /mission/api/<mission_id>/chat/<msg_id>/<approve|deny> {note?}; T121 stub answers 501 E_UNAVAILABLE",
-      "implemented": false
+      "implemented": true
     }
   },
   "bus": {
