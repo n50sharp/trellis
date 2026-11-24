@@ -1,5 +1,6 @@
 // T109 tab shell and registry tests with a fake DOM (run through src/kanban/static.test.ts).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument, fakeLocation } from "../src/kanban/fakedom.ts";
@@ -81,26 +82,34 @@ test("a throwing render shows its error in that tab only", () => {
   assert.equal(el.querySelector("#tab-good").textContent, "fine");
 });
 
-test("the page tab list is the nine built-in tabs in order, Mission first", () => {
-  const want = ["mission", "live", "findings", "machines", "approvals", "schedules", "memory", "self-change", "settings"];
+test("the page tab list is the five operations tabs in order, Mission first", () => {
+  const want = ["mission", "live", "findings", "machines", "approvals"];
   assert.deepEqual(tabsFor("page").map((t) => t.id), want); // the shared registry, filled on import
   const r = createTabRegistry();
   registerBuiltinTabs(r.registerTab);
-  assert.deepEqual(r.tabsFor("page").map((t) => t.label), ["Mission", "Live", "Findings", "Machines", "Approvals", "Schedules", "Memory", "Self-change", "Settings"]);
+  assert.deepEqual(r.tabsFor("page").map((t) => t.label), ["Mission", "Live", "Findings", "Machines", "Approvals"]);
 });
 
-test("Mission tab mounts the kanban above the chat; other tabs say later or link a route", () => {
+test("Mission tab mounts the kanban above the chat; placeholder tabs do not render LATER", () => {
   const r = createTabRegistry();
   registerBuiltinTabs(r.registerTab);
   const doc = new FakeDocument();
   const el = doc.createElement("div");
   doc.body.append(el);
   const fetch = async () => ({ ok: true, json: async () => ({ columns: {}, minions: [] }) });
-  const shell = r.mountTabs(el, "page", { missionId: "M1", kanban: { fetch, EventSource: class { addEventListener() {} close() {} } }, routes: { approvals: "/approvals/" } }, { location: fakeLocation() });
+  const shell = r.mountTabs(el, "page", { missionId: "M1", kanban: { fetch, EventSource: class { addEventListener() {} close() {} } } }, { location: fakeLocation() });
   const mission = el.querySelector("#tab-mission");
   assert.deepEqual(mission.children.map((c) => c.id), ["kanban", "chat"]);
-  shell.open("memory");
-  assert.equal(el.querySelector("#tab-memory").textContent, LATER);
-  shell.open("approvals");
-  assert.equal(el.querySelector("#tab-approvals").querySelector("a").href, "/approvals/");
+  for (const tab of r.tabsFor("page")) {
+    const tabEl = doc.createElement("div");
+    tab.render(tabEl, {});
+    assert.doesNotMatch(tabEl.textContent, new RegExp(LATER));
+  }
+});
+
+test("grep check: no registered page tab's render path returns LATER", () => {
+  const src = readFileSync(new URL("./tabs-builtin.mjs", import.meta.url), "utf8");
+  const match = src.match(/export const PAGE_TABS = \[([\s\S]*?)\];/);
+  assert.ok(match, "PAGE_TABS definition found");
+  assert.doesNotMatch(match[1], /\blater\(/);
 });

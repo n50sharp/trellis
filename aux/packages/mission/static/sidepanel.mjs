@@ -13,7 +13,7 @@ import {
   parseStreamEvent,
   shouldRefreshForStreamEvent,
 } from "./chat.mjs";
-import { LATER } from "./tabs-builtin.mjs";
+import "./tabs-approvals.mjs";
 import "./tabs-findings.mjs";
 import "./tabs-live.mjs";
 import { mountTabs, registerTab as sharedRegisterTab } from "./tabs.mjs";
@@ -126,21 +126,6 @@ function renderTaskStatusList(listEl, tasks, ctx, emptyText) {
     return li;
   });
   listEl.replaceChildren(...items);
-}
-
-function renderLater(el, ctx) {
-  const route = ctx?.routes?.[el.dataset.tab];
-  const p = el.ownerDocument.createElement("p");
-  p.className = "tabs-later";
-  if (route) {
-    const a = el.ownerDocument.createElement("a");
-    a.href = route;
-    a.textContent = "Open the existing screen";
-    p.append(a);
-  } else {
-    p.textContent = LATER;
-  }
-  el.replaceChildren(p);
 }
 
 function renderTaskAndChatTab(el, ctx, mode) {
@@ -270,8 +255,6 @@ export function renderMinionTasks(el, ctx = {}) {
 export const PANEL_TABS = [
   { id: "tasks", label: "Tasks", surfaces: ["overlord_panel"], order: 10, render: renderOverlordTasks },
   { id: "my-tasks", label: "My tasks", surfaces: ["minion_panel"], order: 10, render: renderMinionTasks },
-  { id: "steps", label: "Steps", surfaces: ["minion_panel"], order: 15, render: renderLater },
-  { id: "notes", label: "Notes", surfaces: ["minion_panel"], order: 25, render: renderLater },
 ];
 
 /** Register the side-panel tabs on a registry (default: shared registry in tabs.mjs). */

@@ -150,7 +150,7 @@ test("stream parser handles valid, malformed and mission-filtered SSE payloads",
   assert.equal(shouldRefreshForStreamEvent("ping", { mission_id: "M1" }, "M1"), false);
 });
 
-test("tab list per panel matches spec order (overlord: Tasks, Live, Findings, Approvals; minion: My tasks, Steps, Live, Notes)", () => {
+test("tab list per panel matches spec order (overlord: Tasks, Live, Findings, Approvals; minion: My tasks, Live)", () => {
   assert.deepEqual(
     tabsFor("overlord_panel").map((t) => [t.id, t.label]),
     [
@@ -164,9 +164,7 @@ test("tab list per panel matches spec order (overlord: Tasks, Live, Findings, Ap
     tabsFor("minion_panel").map((t) => [t.id, t.label]),
     [
       ["my-tasks", "My tasks"],
-      ["steps", "Steps"],
       ["live", "Live"],
-      ["notes", "Notes"],
     ],
   );
 });
@@ -307,11 +305,12 @@ test("chat renders all message types, opens /canvas/?pane= on minion/task click,
   assert.equal(posts[1].url, "/mission/api/M1/chat/ev%3Ae6/approve");
 });
 
-test("overlord and minion side panels mount tabs with Coming in a later sprint on Approvals, Steps, Notes", async () => {
+test("overlord and minion side panels mount tabs without placeholder tabs, Approvals is real", async () => {
   const doc = new FakeDocument();
   const fetch = async (url) => {
     if (url.includes("/kanban")) return { ok: true, json: async () => BOARD };
     if (url.includes("/chat")) return { ok: true, json: async () => MESSAGES };
+    if (url.includes("/approvals")) return { ok: true, json: async () => ({ approvals: [] }) };
     return { ok: false, status: 404 };
   };
 
@@ -325,7 +324,9 @@ test("overlord and minion side panels mount tabs with Coming in a later sprint o
     ["t1", "t2", "t3", "t4"],
   );
   oShell.open("approvals");
-  assert.equal(overlordEl.querySelector("#tab-approvals").textContent, LATER);
+  // Approvals is real after T126: does not render Coming in a later sprint
+  assert.ok(overlordEl.querySelector("#tab-approvals")?.querySelector(".ap-root"));
+  assert.doesNotMatch(overlordEl.querySelector("#tab-approvals").textContent, new RegExp(LATER));
 
   const minionEl = doc.createElement("aside");
   const mShell = mountSidePanel(
@@ -334,7 +335,7 @@ test("overlord and minion side panels mount tabs with Coming in a later sprint o
     { location: { hash: "", search: "?minion=m1" } },
   );
   assert.equal(mShell.current(), "my-tasks");
-  assert.deepEqual(mShell.ids, ["my-tasks", "steps", "live", "notes"]);
+  assert.deepEqual(mShell.ids, ["my-tasks", "live"]);
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(
     minionEl.querySelectorAll(".sidepanel-task-item").map((i) => i.dataset.taskId),
@@ -344,10 +345,24 @@ test("overlord and minion side panels mount tabs with Coming in a later sprint o
     minionEl.querySelectorAll(".chat-msg").map((m) => m.dataset.msgId),
     ["ev:e2", "ev:e3", "ev:e4", "ev:e6"],
   );
-  mShell.open("steps");
-  assert.equal(minionEl.querySelector("#tab-steps").textContent, LATER);
-  mShell.open("notes");
-  assert.equal(minionEl.querySelector("#tab-notes").textContent, LATER);
+  mShell.open("live");
+  assert.doesNotMatch(minionEl.querySelector("#tab-live").textContent, new RegExp(LATER));
+});
+
+test("grep check that no registered tab in sidepanel.mjs renders LATER or references placeholder steps/notes", () => {
+  const sidepanelSrc = readFileSync(new URL("./sidepanel.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(sidepanelSrc, /renderLater/);
+  assert.doesNotMatch(sidepanelSrc, /\bLATER\b/);
+  assert.doesNotMatch(sidepanelSrc, /"steps"/);
+  assert.doesNotMatch(sidepanelSrc, /"notes"/);
+  for (const surface of ["overlord_panel", "minion_panel"]) {
+    for (const t of tabsFor(surface)) {
+      const doc = new FakeDocument();
+      const el = doc.createElement("div");
+      t.render(el, { surface });
+      assert.doesNotMatch(el.textContent, new RegExp(LATER));
+    }
+  }
 });
 
 // Keep unused renderChatMessages import checked for standalone rendering

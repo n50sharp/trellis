@@ -1,9 +1,9 @@
 // Built-in tabs of the /mission/ page (T109, E36-S04), registered through the tab registry like any plugin would.
 // Specification references:
-// - specs/009-missions/spec.md design decision 6: page tabs Mission, Live, Findings, Machines, Approvals, Schedules,
-//   Memory, Self-change, Settings; Mission (kanban plus chat) is first; only Mission, Live and Findings are real in
-//   sprints 9-10, the rest link to the existing screen or say "Coming in a later sprint" (E36-S08, sprint 13)
-// - Live and Findings are placeholders that T113 fills with replaceTab.
+// - specs/010-ops-setup/spec.md design decision 1 (operations pages only: Mission, Live, Findings, Machines, Approvals)
+// - specs/009-missions/spec.md design decision 6 (tabs)
+// - Live, Findings, Machines, Approvals are placeholders filled by replaceTab.
+//   later() and LATER are kept exported for sprint 14, unused in sprint 11.
 
 import { mountKanban } from "./kanban.mjs";
 import { registerTab as sharedRegister } from "./tabs.mjs";
@@ -16,7 +16,7 @@ export const LATER = "Coming in a later sprint";
  */
 export const SUPPORT_ROUTES = {};
 
-function later(id) {
+export function later(id) {
   return (el, ctx) => {
     const route = ctx?.routes?.[id] ?? SUPPORT_ROUTES[id];
     const p = el.ownerDocument.createElement("p");
@@ -61,16 +61,14 @@ export function renderMission(el, ctx = {}) {
   // The chat module (T110) mounts itself on #chat when the page loads it; nothing to do here if it is absent.
 }
 
+const placeholder = () => {};
+
 export const PAGE_TABS = [
   { id: "mission", label: "Mission", surfaces: ["page"], order: 10, render: renderMission },
-  { id: "live", label: "Live", surfaces: ["page", "overlord_panel", "minion_panel"], order: 20, render: later("live") },
-  { id: "findings", label: "Findings", surfaces: ["page", "overlord_panel"], order: 30, render: later("findings") },
-  { id: "machines", label: "Machines", surfaces: ["page"], order: 40, render: later("machines") },
-  { id: "approvals", label: "Approvals", surfaces: ["page", "overlord_panel"], order: 50, render: later("approvals") },
-  { id: "schedules", label: "Schedules", surfaces: ["page"], order: 60, render: later("schedules") },
-  { id: "memory", label: "Memory", surfaces: ["page"], order: 70, render: later("memory") },
-  { id: "self-change", label: "Self-change", surfaces: ["page"], order: 80, render: later("self-change") },
-  { id: "settings", label: "Settings", surfaces: ["page"], order: 90, render: later("settings") },
+  { id: "live", label: "Live", surfaces: ["page", "overlord_panel", "minion_panel"], order: 20, render: placeholder },
+  { id: "findings", label: "Findings", surfaces: ["page", "overlord_panel"], order: 30, render: placeholder },
+  { id: "machines", label: "Machines", surfaces: ["page"], order: 40, render: placeholder },
+  { id: "approvals", label: "Approvals", surfaces: ["page", "overlord_panel"], order: 50, render: placeholder },
 ];
 
 /** Register the page tabs on a registry (default: the shared one in tabs.mjs). */
