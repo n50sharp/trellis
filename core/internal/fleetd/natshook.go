@@ -1,10 +1,14 @@
 package fleetd
 
 import (
+	"crypto/ed25519"
 	"slices"
 	"sync"
 
 	"github.com/nats-io/nats.go"
+
+	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/realm"
 )
 
 // natsHooks hands the live NATS connection to other services (the live pane channel, spec 008 design 10):
@@ -39,4 +43,23 @@ func (r *Runtime) setNATS(nc *nats.Conn) {
 	for _, f := range hooks {
 		f(nc)
 	}
+}
+
+// LiveNode is the fleet identity the live channel signs and subscribes with: a minion's fleet node id and node
+// key ("" and nil on the overlord, which signs with the realm key). The core's ledger node id is a different
+// name, so live subjects built from it never met the overlord's (e2e008: "nats: no responders").
+func (r *Runtime) LiveNode() (string, ed25519.PrivateKey) {
+	if r.cfg.Role == realm.RoleOverlord {
+		return "", nil
+	}
+	return r.selfIDStr(), r.nodeKey()
+}
+
+// LivePins are the sender keys live messages are verified against: on the overlord every active minion's keys
+// (frames and overlays come from minions), on a minion the pinned realm.
+func (r *Runtime) LivePins() envelope.Pins {
+	if r.cfg.Role == realm.RoleOverlord {
+		return r.overlordPins()
+	}
+	return r.minionPins()
 }

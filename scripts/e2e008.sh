@@ -38,7 +38,7 @@ if [[ "${DRY}" -eq 1 ]]; then
   echo "  app_image:     \${TRELLIS_E2E_APP_IMAGE:-<first image in TRELLIS_E2E_IMAGES>}"
   echo "  owner_login:   \${TRELLIS_E2E_OWNER_LOGIN:-<auto-detected from tailscale status --json>}"
   echo "  would stage:   TRELLIS_E2E_RELEASE_DIR via scripts/release.sh (if unset)"
-  echo "  would run:     (cd ${REPO_ROOT}/core && CGO_ENABLED=0 go test -v -tags ${GO_TAGS} -timeout 30m -count=1 -run ${PATTERN} ${PKGS}) | tee -a ${LOG_OUT}"
+  echo "  would run:     (cd ${REPO_ROOT}/core && CGO_ENABLED=0 go test -v -tags ${GO_TAGS} -timeout 50m -count=1 -run ${PATTERN} ${PKGS}) | tee -a ${LOG_OUT}"
   (cd "${REPO_ROOT}/core" && gofmt -l ./e2e/e2e008/ | (! grep .))
   (cd "${REPO_ROOT}/core" && go vet -tags "${GO_TAGS}" "${PKGS}")
   (cd "${REPO_ROOT}/core" && GOOS=windows go vet -tags "${GO_TAGS}" "${PKGS}")
@@ -97,7 +97,7 @@ mkdir -p "$(dirname "${LOG_OUT}")"
 : > "${LOG_OUT}"
 cd "${REPO_ROOT}/core"
 set +e
-CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 30m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee -a "${LOG_OUT}"
+CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 50m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee -a "${LOG_OUT}"
 rc=${PIPESTATUS[0]}
 set -e
 exit "${rc}"

@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -148,7 +149,24 @@ func paneLiveConfig(rt *fleetd.Runtime, role, nodeID, stateDir string) *live.Con
 	}
 	pins := envelope.Pins{Realm: st.RealmID, Senders: map[string]ed25519.PublicKey{realm.KeyFingerprint(pub): pub}}
 	cfg := &live.Config{Role: role, NodeID: nodeID, Realm: st.RealmID,
-		Epoch: func() int64 { return rt.RealmStatus().Epoch }, Pins: func() envelope.Pins { return pins }}
+		Epoch: func() int64 { return rt.RealmStatus().Epoch },
+		// Fleet pins (minion sender keys on the overlord) plus the realm key fingerprint the live path signs with.
+		Pins: func() envelope.Pins {
+			p := rt.LivePins()
+			if p.Realm == "" {
+				return pins
+			}
+			if p.Senders == nil {
+				p.Senders = map[string]ed25519.PublicKey{}
+			} else {
+				p.Senders = maps.Clone(p.Senders)
+			}
+			p.Senders[realm.KeyFingerprint(pub)] = pub
+			return p
+		}}
+	if id, key := rt.LiveNode(); id != "" && len(key) == ed25519.PrivateKeySize { // minion: its fleet identity
+		cfg.NodeID, cfg.NodeKey = id, key
+	}
 	if b, err := os.ReadFile(filepath.Join(stateDir, realm.Dir, realm.RealmKeyFile)); err == nil {
 		if seed, err := hex.DecodeString(strings.TrimSpace(string(b))); err == nil && len(seed) == ed25519.SeedSize {
 			cfg.RealmKey = ed25519.NewKeyFromSeed(seed)

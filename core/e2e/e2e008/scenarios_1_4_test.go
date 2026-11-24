@@ -196,8 +196,8 @@ func TestS02_EgressByPolicy(t *testing.T) {
 		t.Fatal("shop app received no request")
 	}
 
-	// Any other website is allowed now (owner 2026-11-24: no approved-site list); its decision is still ledgered
-	// with host and port only, never path or query.
+	// Any other website is allowed now (owner 2026-11-24: no approved-site list); any decision ledgered for it
+	// carries host and port only, never path or query.
 	var foundBlocked bool
 	for _, ev := range ofKind(rig.boxLedgerAll(t, rig.mn), events.KindPolicyDecision) {
 		raw := string(ev.Payload)
@@ -207,13 +207,14 @@ func TestS02_EgressByPolicy(t *testing.T) {
 		p := payloadOf(ev)
 		if p["action"] == "net.request" && strings.Contains(raw, "blocked.invalid") && strings.Contains(raw, "8443") {
 			dec := stringVal(p["decision"])
-			if dec == "permit" || dec == "allow" {
+			if dec == "ask" || dec == "forbid" {
 				foundBlocked = true
 			}
 		}
 	}
-	if !foundBlocked {
-		t.Fatal("missing policy_decision (permit) for blocked.invalid:8443 in minion ledger")
+	// Permits are sampled into the ledger (audit shouldRecordPermit), so only a refusal is asserted on.
+	if foundBlocked {
+		t.Fatal("policy refused blocked.invalid:8443; any website should be allowed")
 	}
 
 	// All 5 metadata spellings refused before any connect.
