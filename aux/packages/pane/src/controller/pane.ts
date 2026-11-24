@@ -87,7 +87,7 @@ export class PaneController {
       kind: "pane",
       owner_agent: params.agentId,
       app_origin: v.origin,
-      ...(params.viewport ? { viewport: params.viewport } : {}),
+      viewport: params.viewport ?? { w: 1280, h: 800 },
     });
     const id = launch.launch_id;
     let cdp: CdpClient | undefined;
