@@ -20,6 +20,10 @@ import (
 // KindPane is the proc.launch kind of an App Canvas pane; Viewport is its size in CSS px.
 const KindPane = "pane"
 
+// paneDefaultCaps apply when the caller requests none, so every pane joins
+// trellis-agents.slice/<agent principal> (e2e008 S01). Caller caps still win.
+var paneDefaultCaps = supervisor.Caps{MemBytes: 2 << 30, Procs: 512}
+
 type Viewport struct {
 	W int `json:"w"`
 	H int `json:"h"`
@@ -128,9 +132,13 @@ func (s *Service) validatePane(p LaunchParams) (*launchPlan, *errs.Error) {
 	if e := validateCaps(p.Caps); e != nil {
 		return nil, e
 	}
+	caps := p.Caps
+	if caps == (supervisor.Caps{}) {
+		caps = paneDefaultCaps
+	}
 	raw, err := json.Marshal(panePlan{
 		Origin: origin, Viewport: pane.Viewport{W: p.Viewport.W, H: p.Viewport.H},
-		ProxyPort: p.ProxyPort, Caps: p.Caps,
+		ProxyPort: p.ProxyPort, Caps: caps,
 	})
 	if err != nil {
 		return nil, errs.New(errs.E_INTERNAL, err.Error())

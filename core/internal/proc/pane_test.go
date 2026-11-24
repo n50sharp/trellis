@@ -347,3 +347,35 @@ func TestPaneLaunchOwnsTunnel(t *testing.T) {
 		t.Fatalf("failing hook: %v", e)
 	}
 }
+
+func TestPaneLaunchCaps(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux sandbox spec test")
+	}
+	custom := supervisor.Caps{MemBytes: 1 << 30, Procs: 64, CPUPct: 50}
+	for _, tc := range []struct {
+		name     string
+		in, want supervisor.Caps
+	}{
+		{"default", supervisor.Caps{}, paneDefaultCaps},
+		{"caller", custom, custom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			bin, sum := fakeBrowserBin(t, "#!/bin/sh\nexit 0\n")
+			f.svc.SetPaneConfig(pane.Config{Enabled: true, ChromiumPath: bin, ChromiumSHA256: sum})
+			f.svc.Sandbox = sandbox.Mechanism{Name: sandbox.ModeBwrap}
+			res, e := f.svc.Launch(context.Background(), LaunchParams{
+				Kind: KindPane, OwnerAgent: "coder", AppOrigin: "https://shop.example",
+				Viewport: &Viewport{W: 1280, H: 800}, ProxyPort: 20001, Caps: tc.in,
+			})
+			if e != nil {
+				t.Fatalf("Launch pane: %v", e)
+			}
+			if len(f.launcher.specs) != 1 || f.launcher.specs[0].Caps != tc.want {
+				t.Fatalf("spec caps = %+v, want %+v", f.launcher.specs, tc.want)
+			}
+			f.launcher.exit(res.LaunchID)
+		})
+	}
+}
