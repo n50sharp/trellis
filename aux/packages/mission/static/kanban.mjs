@@ -1,0 +1,213 @@
+// /mission/ kanban board (T109, E36-S04).
+// Specification references:
+// - specs/009-missions/spec.md design decision 6 (five columns from E31 task state), scenario 4 (one click on a card or a
+//   minion name opens that minion's app live on the canvas)
+// - specs/009-missions/tasks.md sprint 10 wave 0: GET /mission/api/<id>/kanban, GET /mission/api/kanban?minion=<id>,
+//   SSE /mission/api/stream event `kanban`
+//
+// Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
+// The board renders into its own child of the mount element, so other content already there is kept.
+
+export const COLUMNS = [
+  ["todo", "To do"],
+  ["assigned", "Assigned"],
+  ["in_progress", "In progress"],
+  ["needs_you", "Needs you"],
+  ["done", "Done"],
+];
+
+const API_BASE = "/mission/api";
+
+/** The canvas view of a pane (that minion's app, live). */
+export function canvasHref(paneId) {
+  return `/canvas/?pane=${encodeURIComponent(paneId)}`;
+}
+
+/** Anchor of a chat message on the mission page (the chat renders each message with id `msg-<msg_id>`). */
+export function chatHref(msgId) {
+  return `#msg-${encodeURIComponent(msgId)}`;
+}
+
+function node(doc, tag, cls, text) {
+  const e = doc.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
+  return e;
+}
+
+function defaultNavigate(href) {
+  if (typeof window !== "undefined") window.location.assign(href);
+}
+
+/** The pane of a minion: its current task's pane, else any of its cards with one. */
+function minionPane(board, minion) {
+  const cards = COLUMNS.flatMap(([k]) => board.columns?.[k] ?? []).filter((c) => c.minion === minion && c.pane_id);
+  const cur = (board.minions ?? []).find((m) => m.minion === minion)?.current_task;
+  return (cards.find((c) => c.task_id === cur) ?? cards[cards.length - 1])?.pane_id ?? null;
+}
+
+function minionButton(doc, board, minion, navigate) {
+  const b = node(doc, "button", "kanban-minion", minion);
+  b.type = "button";
+  const pane = minionPane(board, minion);
+  if (pane) {
+    b.title = "Open this minion's app on the canvas";
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      navigate(canvasHref(pane));
+    });
+  } else {
+    b.disabled = true;
+  }
+  return b;
+}
+
+function renderCard(doc, board, card, column, navigate) {
+  const el = node(doc, "article", "card kanban-card");
+  el.dataset.taskId = card.task_id;
+  el.dataset.state = card.state;
+  el.append(node(doc, "div", "kanban-card-title", card.title || card.task_id));
+
+  const meta = node(doc, "div", "kanban-card-meta");
+  if (card.minion) meta.append(minionButton(doc, board, card.minion, navigate));
+  if (card.app) meta.append(node(doc, "span", "kanban-app", card.app));
+  meta.append(node(doc, "span", "kanban-state", card.block_reason ? `${card.state}: ${card.block_reason}` : card.state));
+  if (card.degraded) meta.append(node(doc, "span", "kanban-badge kanban-degraded", "degraded"));
+  el.append(meta);
+
+  if (card.progress) el.append(node(doc, "p", "kanban-progress", card.progress));
+  if (card.last_step) el.append(node(doc, "p", "kanban-step", card.last_step));
+
+  if (column === "needs_you" && card.msg_id) {
+    const a = node(doc, "a", "kanban-chat-link", "Open in chat");
+    a.href = chatHref(card.msg_id);
+    a.addEventListener("click", (ev) => ev.stopPropagation());
+    el.append(a);
+  }
+
+  if (card.pane_id) {
+    el.classList.add("kanban-card-live");
+    el.tabIndex = 0;
+    el.setAttribute("role", "link");
+    el.title = "Open the app on the canvas";
+    const go = () => navigate(canvasHref(card.pane_id));
+    el.addEventListener("click", go);
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") go();
+    });
+  }
+  return el;
+}
+
+/** Render a board ({columns, minions}) into el, replacing only el's own children. */
+export function renderBoard(el, board, opts = {}) {
+  const doc = opts.doc ?? el.ownerDocument;
+  const navigate = opts.navigate ?? defaultNavigate;
+  const strip = node(doc, "div", "kanban-minions");
+  for (const m of board.minions ?? []) {
+    const chip = node(doc, "span", `kanban-minion-chip ${m.online ? "online" : "offline"}`);
+    chip.append(minionButton(doc, board, m.minion, navigate));
+    chip.append(node(doc, "span", "kanban-minion-status", m.online ? "online" : "offline"));
+    if (m.current_task) chip.append(node(doc, "span", "kanban-minion-task", m.current_task));
+    strip.append(chip);
+  }
+  const cols = node(doc, "div", "kanban-columns");
+  for (const [key, label] of COLUMNS) {
+    const cards = board.columns?.[key] ?? [];
+    const col = node(doc, "section", `kanban-col kanban-col-${key}`);
+    col.dataset.column = key;
+    const head = node(doc, "header", "kanban-col-head");
+    head.append(node(doc, "span", "kanban-col-label", label), node(doc, "span", "kanban-count", String(cards.length)));
+    col.append(head);
+    for (const c of cards) col.append(renderCard(doc, board, c, key, navigate));
+    cols.append(col);
+  }
+  el.replaceChildren(strip, cols);
+}
+
+/**
+ * Mount the live board: fetch it, then follow the SSE stream.
+ * ctx = {missionId?, minionId?, apiBase?, fetch?, EventSource?, navigate?}; missionId wins over minionId.
+ * Returns {refresh(), close(), board()}.
+ */
+export function mountKanban(el, ctx = {}) {
+  const doc = el.ownerDocument;
+  const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
+  const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const opts = { doc, navigate: ctx.navigate };
+  let host = el.querySelector?.(".kanban-board") ?? null;
+  if (!host) {
+    host = node(doc, "div", "kanban-board");
+    el.append(host);
+  }
+  el.dataset.kanbanMounted = "1";
+  let current = { columns: {}, minions: [] };
+  const url = ctx.missionId
+    ? `${base}/${encodeURIComponent(ctx.missionId)}/kanban`
+    : ctx.minionId
+      ? `${base}/kanban?minion=${encodeURIComponent(ctx.minionId)}`
+      : null;
+
+  const show = (b) => {
+    current = b;
+    renderBoard(host, b, opts);
+  };
+  const fail = (err) => {
+    host.replaceChildren(node(doc, "p", "kanban-error", `Board unavailable: ${err?.message ?? err}`));
+  };
+  async function refresh() {
+    if (!url) {
+      host.replaceChildren(node(doc, "p", "kanban-empty", "No mission selected."));
+      return;
+    }
+    if (!doFetch) return;
+    try {
+      const res = await doFetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      show(await res.json());
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  let es = null;
+  if (ES && url) {
+    es = new ES(`${base}/stream`);
+    es.addEventListener("kanban", (ev) => {
+      let data;
+      try {
+        data = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (ctx.missionId) {
+        if (data.mission_id === ctx.missionId) show(data);
+      } else {
+        void refresh(); // a minion's cards span missions: refetch its filtered board
+      }
+    });
+  }
+  const ready = refresh();
+  return {
+    ready,
+    refresh,
+    board: () => current,
+    close() {
+      es?.close?.();
+    },
+  };
+}
+
+function missionFromLocation(loc) {
+  const q = new URLSearchParams(loc.search || "").get("mission");
+  if (q) return q;
+  const m = /^\/mission\/([^/]+)\/?$/.exec(loc.pathname || "");
+  return m && m[1] !== "static" && m[1] !== "api" && !m[1].includes(".") ? decodeURIComponent(m[1]) : "";
+}
+
+// On the /mission/ page: mount into #kanban unless a tab already did.
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  const el = document.getElementById("kanban");
+  if (el && !el.dataset.kanbanMounted) mountKanban(el, { missionId: missionFromLocation(window.location) });
+}
