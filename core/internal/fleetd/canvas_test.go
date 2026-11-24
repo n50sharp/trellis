@@ -18,8 +18,11 @@ import (
 	"trellis.dev/core/internal/broker"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/live"
+	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/tailnet"
 )
+
+var _ LoginWhoIs = (*tailnet.TSNetNode)(nil)
 
 // loginNode adds the tailnet login (UserProfile.LoginName in tsnet) to a FakeNode's WhoIs, keyed by host.
 type loginNode struct {
@@ -340,5 +343,26 @@ func TestCanvasUnconfiguredRefusalsAreCounted(t *testing.T) {
 			t.Fatalf("status %d, counters %v", w.Code, rt.CanvasCounters())
 		}
 		canvases.Delete(rt)
+	}
+}
+
+func TestCanvasRuntimeNodeExposesLoginWhoIs(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+	owner := fn.AddNode(tailnet.Peer{Host: "laptop", Online: true})
+	s := newSide(t, fn, "trellis-ov", tailnet.TagOverlord)
+	if err := s.start(t, realm.RoleOverlord, func(cfg *Config) {
+		cfg.NewNode = func(tailnet.Config) (tailnet.Node, error) {
+			return loginNode{s.node, map[string]string{"laptop": "cheng@example.com"}}, nil
+		}
+	}); err != nil {
+		t.Fatalf("start overlord: %v", err)
+	}
+	ln, ok := s.rt.Node().(LoginWhoIs)
+	if !ok {
+		t.Fatalf("rt.Node() (%T) does not implement LoginWhoIs", s.rt.Node())
+	}
+	p, login, err := ln.WhoIsLogin(context.Background(), owner.Self().Addrs[0].String())
+	if err != nil || p.Host != "laptop" || login != "cheng@example.com" {
+		t.Fatalf("WhoIsLogin = (%+v, %q, %v)", p, login, err)
 	}
 }

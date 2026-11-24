@@ -558,7 +558,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 
 	v := serveVault(ctx, srv, stateDir, w)
-	if err := serveEgress(srv, *egressPath, rec, v); err != nil {
+	egressH, err := serveEgress(srv, *egressPath, rec, v)
+	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1
 	}
@@ -588,7 +589,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		srv.Logf("broker unavailable: %v", err)
 	}
 	// App-control slice (spec 008, design 10): pane.cdp, pane config, live service, canvas.
-	lv, _, err := servePane(srv, procSvc, fleetRT, brokerSvc, paneLiveConfig(fleetRT, role, nodeID, stateDir), *coreConfig, "")
+	lv, _, err := servePane(srv, procSvc, egressH, fleetRT, brokerSvc, paneLiveConfig(fleetRT, role, nodeID, stateDir), *coreConfig, "")
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: pane: %v\n", err)
 		if pc, _ := loadPaneConfig(*coreConfig); pc.Enabled {

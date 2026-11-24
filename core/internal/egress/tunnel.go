@@ -119,6 +119,19 @@ func (t *Tunnel) Start() error {
 	return nil
 }
 
+// SetPaneID names the tunnel's pane in audit records once the launch id is known (safe after Start).
+func (t *Tunnel) SetPaneID(id string) {
+	t.mu.Lock()
+	t.PaneID = id
+	t.mu.Unlock()
+}
+
+func (t *Tunnel) paneID() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.PaneID
+}
+
 // Addr returns the bound listener address, or "" before Start.
 func (t *Tunnel) Addr() string {
 	t.mu.Lock()
@@ -209,7 +222,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h == "" {
 			h = "invalid"
 		}
-		t.Audit.record(t.PaneID, principal, h, tgt.port, dec, decID, 0, 0, time.Since(start))
+		t.Audit.record(t.paneID(), principal, h, tgt.port, dec, decID, 0, 0, time.Since(start))
 		api.WriteHTTPError(w, status, errs.New(code, msg))
 	}
 	if err != nil {
@@ -284,7 +297,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (t *Tunnel) serveConnect(w http.ResponseWriter, r *http.Request, principal, host, port, dialAddr, decID string, start time.Time) {
 	upConn, err := t.dial(r.Context(), "tcp", dialAddr)
 	if err != nil {
-		t.Audit.record(t.PaneID, principal, host, port, "permit", decID, 0, 0, time.Since(start))
+		t.Audit.record(t.paneID(), principal, host, port, "permit", decID, 0, 0, time.Since(start))
 		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.EProvider, "connect upstream: "+err.Error()))
 		return
 	}
@@ -310,12 +323,12 @@ func (t *Tunnel) serveConnect(w http.ResponseWriter, r *http.Request, principal,
 	var preUp int64
 	if n := brw.Reader.Buffered(); n > 0 {
 		if preUp, err = io.CopyN(upConn, brw.Reader, int64(n)); err != nil {
-			t.Audit.record(t.PaneID, principal, host, port, "permit", decID, preUp, 0, time.Since(start))
+			t.Audit.record(t.paneID(), principal, host, port, "permit", decID, preUp, 0, time.Since(start))
 			return
 		}
 	}
 	up, down := spliceConns(clientConn, upConn, t.idleTimeout())
-	t.Audit.record(t.PaneID, principal, host, port, "permit", decID, preUp+up, down, time.Since(start))
+	t.Audit.record(t.paneID(), principal, host, port, "permit", decID, preUp+up, down, time.Since(start))
 }
 
 func (t *Tunnel) serveHTTPProxy(w http.ResponseWriter, r *http.Request, principal, host, port, dialAddr, decID string, start time.Time) {
@@ -350,7 +363,7 @@ func (t *Tunnel) serveHTTPProxy(w http.ResponseWriter, r *http.Request, principa
 	}
 	resp, err := tr.RoundTrip(outReq)
 	if err != nil {
-		t.Audit.record(t.PaneID, principal, host, port, "permit", decID, bytesUp.Load(), bytesDown.Load(), time.Since(start))
+		t.Audit.record(t.paneID(), principal, host, port, "permit", decID, bytesUp.Load(), bytesDown.Load(), time.Since(start))
 		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.EProvider, "upstream request failed: "+err.Error()))
 		return
 	}
@@ -361,7 +374,7 @@ func (t *Tunnel) serveHTTPProxy(w http.ResponseWriter, r *http.Request, principa
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
-	t.Audit.record(t.PaneID, principal, host, port, "permit", decID, bytesUp.Load(), bytesDown.Load(), time.Since(start))
+	t.Audit.record(t.paneID(), principal, host, port, "permit", decID, bytesUp.Load(), bytesDown.Load(), time.Since(start))
 }
 
 func (t *Tunnel) authorized(hdr string) bool {

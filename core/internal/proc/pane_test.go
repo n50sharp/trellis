@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/user"
@@ -301,5 +302,48 @@ func TestRealChromePaneSmoke(t *testing.T) {
 	resp, err := r.ReadString(0)
 	if err != nil || !strings.Contains(resp, `"product"`) {
 		t.Fatalf("Browser.getVersion = (%q, %v)", resp, err)
+	}
+}
+
+func TestPaneLaunchOwnsTunnel(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux sandbox spec test")
+	}
+	f := newFixture(t)
+	bin, sum := fakeBrowserBin(t, "#!/bin/sh\nexit 0\n")
+	f.svc.SetPaneConfig(pane.Config{Enabled: true, ChromiumPath: bin, ChromiumSHA256: sum})
+	f.svc.Sandbox = sandbox.Mechanism{Name: sandbox.ModeBwrap}
+	var bound string
+	stopped := make(chan struct{})
+	f.svc.PaneTunnel = func(agent, origin string) (int, string, func(string), func(), error) {
+		if agent != "coder" || origin != "https://shop.example" {
+			t.Errorf("hook(%q, %q)", agent, origin)
+		}
+		return 41234, "tok-1", func(id string) { bound = id }, func() { close(stopped) }, nil
+	}
+	params := LaunchParams{Kind: KindPane, OwnerAgent: "coder", AppOrigin: "https://shop.example",
+		Viewport: &Viewport{W: 1280, H: 800}} // no proxy_port: core owns the tunnel
+	res, e := f.svc.Launch(context.Background(), params)
+	if e != nil {
+		t.Fatalf("Launch pane: %v", e)
+	}
+	if res.ProxyToken != "tok-1" || bound != res.LaunchID {
+		t.Fatalf("ProxyToken=%q bound=%q launch=%q", res.ProxyToken, bound, res.LaunchID)
+	}
+	if !strings.Contains(strings.Join(f.launcher.specs[0].Args, " "), "127.0.0.1:41234") {
+		t.Fatalf("argv lacks hook port: %q", f.launcher.specs[0].Args)
+	}
+	f.launcher.exit(res.LaunchID)
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tunnel stop not called on pane exit")
+	}
+
+	f.svc.PaneTunnel = func(string, string) (int, string, func(string), func(), error) {
+		return 0, "", nil, nil, errors.New("no port")
+	}
+	if _, e := f.svc.Launch(context.Background(), params); e == nil || !strings.Contains(e.Message, "no port") {
+		t.Fatalf("failing hook: %v", e)
 	}
 }

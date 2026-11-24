@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/broker"
+	"trellis.dev/core/internal/egress"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/live"
@@ -143,7 +146,7 @@ func TestServePaneOnAndOff(t *testing.T) {
 			procSvc := &proc.Service{Launcher: supervisor.NewLauncher(supervisor.WithLedger(w)), Ledger: w}
 			procSvc.Register(srv)
 
-			lv, pc, err := servePane(srv, procSvc, rt, (*broker.Service)(nil), lcfg, cfgPath, filepath.Join(dir, "canvas.sock"))
+			lv, pc, err := servePane(srv, procSvc, &egress.Handler{Ledger: w}, rt, (*broker.Service)(nil), lcfg, cfgPath, filepath.Join(dir, "canvas.sock"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,6 +158,22 @@ func TestServePaneOnAndOff(t *testing.T) {
 			}
 			if lv != nil {
 				lv.Close()
+			}
+			if (procSvc.PaneTunnel != nil) != on {
+				t.Fatalf("PaneTunnel set=%v, want %v", procSvc.PaneTunnel != nil, on)
+			}
+			if on { // the hook starts a real loopback tunnel on an ephemeral port
+				port, tok, bind, stop, err := procSvc.PaneTunnel("coder", "https://shop.example")
+				if err != nil || port < 1 || len(tok) != 48 {
+					t.Fatalf("hook = %d %q %v", port, tok, err)
+				}
+				bind("p-1")
+				c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+				if err != nil {
+					t.Fatalf("dial tunnel: %v", err)
+				}
+				_ = c.Close()
+				stop()
 			}
 		})
 	}

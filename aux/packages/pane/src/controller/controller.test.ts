@@ -214,6 +214,45 @@ describe("A10 pane controller", () => {
     const r = await ctl.applyLease(human(id, "resume_agent"));
     assert.equal(r.ok && r.state, "agent");
   });
+
+  test("navigate with path/query token reaches CDP so tunnel decides, while metadata URLs refuse before connect", async () => {
+    const { core, ctl, id } = await opened();
+    const start = core.sink.log.length;
+    const blockedHost = await ctl.act(id, AGENT, {
+      kind: "navigate",
+      url: "http://blocked.invalid:8443/secret/path?token=leaked-query",
+    });
+    assert.equal(blockedHost.ok, true, JSON.stringify(blockedHost));
+    assert.ok(core.sink.log.slice(start).includes("cdp:Page.navigate"), "navigate must reach CDP/tunnel");
+    const navAction = core.sink.events.filter((e) => e.kind === "pane_action");
+    assert.ok(navAction.length >= 1);
+    for (const ev of navAction) {
+      const raw = JSON.stringify(ev.payload);
+      assert.equal(raw.includes("/secret/path"), false, `pane_action leaked path: ${raw}`);
+      assert.equal(raw.includes("leaked-query"), false, `pane_action leaked query: ${raw}`);
+    }
+
+    for (const metaUrl of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://0xa9fea9fe/latest/meta-data/",
+      "http://0251.0376.0251.0376/latest/meta-data/",
+      "http://[::ffff:169.254.169.254]/latest/meta-data/",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://169.254.169.254/latest/?token=leaked-query",
+      "file:///etc/passwd",
+    ]) {
+      const mStart = core.sink.log.length;
+      const out = await ctl.act(id, AGENT, { kind: "navigate", url: metaUrl });
+      assert.equal(out.ok, false, `${metaUrl} must fail`);
+      assert.equal(out.error?.code, "url_blocked", `${metaUrl} code`);
+      assert.equal(core.sink.log.slice(mStart).includes("cdp:Page.navigate"), false, `${metaUrl} must not reach CDP`);
+    }
+
+    await assert.rejects(
+      ctl.open({ agentId: AGENT, sessionId: "s-1", url: "http://169.254.169.254/?token=x" }),
+      { code: "url_blocked" },
+    );
+  });
 });
 
 describe("lease state machine (architecture A10 lease table, design 10.5)", () => {

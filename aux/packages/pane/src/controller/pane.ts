@@ -9,9 +9,8 @@
 import { performance } from "node:perf_hooks";
 import { CdpClient, type CdpSession } from "../driver/cdp.ts";
 import type { PaneActionRequest } from "../driver/actions.ts";
-import { validatePaneUrl } from "../driver/safety.ts";
 import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
-import { type ActOutcome, type OverlayItem, PaneActor } from "./act.ts";
+import { type ActOutcome, type OverlayItem, PaneActor, resolveNavigateUrl } from "./act.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
 import { Lease, type LeaseChange } from "./lease.ts";
 
@@ -83,7 +82,7 @@ export class PaneController {
   }
 
   async open(params: OpenParams): Promise<{ pane: PaneInfo; snapshot?: string }> {
-    const v = validatePaneUrl(params.url);
+    const v = resolveNavigateUrl(params.url);
     if (!v.ok) throw new PaneControlError("url_blocked", `cannot open ${params.url}: ${v.reason}`);
     const api = this.o.api;
     const launch = await api.call<{ launch_id: string; proxy_token?: string }>("proc.launch", {

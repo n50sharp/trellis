@@ -122,6 +122,18 @@ func newPaneTunnel(agent, paneID string, port int, pol egress.Decider, aud *egre
 	return tun, tok, tun.Start()
 }
 
+// paneTunnelHook starts one loopback CONNECT tunnel per pane on an ephemeral port, under the
+// egress policy and audit path; bind sets its PaneID to the launch id (e2e008).
+func paneTunnelHook(pol egress.Decider, aud *egress.TunnelAudit) func(agent, origin string) (int, string, func(string), func(), error) {
+	return func(agent, _ string) (int, string, func(string), func(), error) {
+		tun, tok, err := newPaneTunnel(agent, "", 0, pol, aud)
+		if err != nil {
+			return 0, "", nil, nil, err
+		}
+		return tun.Port, tok, tun.SetPaneID, func() { _ = tun.Close() }, nil
+	}
+}
+
 // paneLiveConfig takes the live realm identity from the fleet runtime: the realm id, epoch and the
 // pinned realm key (sender = its fingerprint); the overlord also signs with the realm key from its state dir.
 // nil when there is no fleet runtime or no realm yet (servePane then skips the live service).
@@ -145,7 +157,7 @@ func paneLiveConfig(rt *fleetd.Runtime, role, nodeID, stateDir string) *live.Con
 	return cfg
 }
 
-func servePane(srv *api.Server, procSvc *proc.Service, fleetRT *fleetd.Runtime, brokerSvc *broker.Service,
+func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleetRT *fleetd.Runtime, brokerSvc *broker.Service,
 	liveCfg *live.Config, configPath, auxSocket string) (*live.Service, paneConfig, error) {
 	pc, err := loadPaneConfig(configPath)
 	if err != nil {
@@ -160,6 +172,9 @@ func servePane(srv *api.Server, procSvc *proc.Service, fleetRT *fleetd.Runtime, 
 		procSvc.SetPaneConfig(pane.Config{Enabled: pc.Enabled, ChromiumPath: pc.Browser, ChromiumSHA256: pc.BrowserSHA256})
 		if pc.Enabled && srv != nil {
 			procSvc.RegisterPaneCDP(srv)
+		}
+		if pc.Enabled && eg != nil {
+			procSvc.PaneTunnel = paneTunnelHook(eg.Policy, eg.TunnelAudit())
 		}
 	}
 	var lv *live.Service

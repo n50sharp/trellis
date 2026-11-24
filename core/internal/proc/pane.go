@@ -39,6 +39,7 @@ type panePipe struct {
 	stopOnce sync.Once
 	mu       sync.Mutex
 	attached bool
+	tunStop  func()
 }
 
 func (p *panePipe) Read(b []byte) (int, error)        { return p.r.Read(b) }
@@ -121,7 +122,7 @@ func (s *Service) validatePane(p LaunchParams) (*launchPlan, *errs.Error) {
 	if p.Viewport == nil || p.Viewport.W < 1 || p.Viewport.W > 7680 || p.Viewport.H < 1 || p.Viewport.H > 4320 {
 		return nil, badRequest("pane viewport out of range")
 	}
-	if p.ProxyPort < 1 || p.ProxyPort > 65535 {
+	if s.PaneTunnel == nil && (p.ProxyPort < 1 || p.ProxyPort > 65535) {
 		return nil, badRequest("pane proxy_port out of range")
 	}
 	if e := validateCaps(p.Caps); e != nil {
@@ -137,7 +138,7 @@ func (s *Service) validatePane(p LaunchParams) (*launchPlan, *errs.Error) {
 	return &launchPlan{agent: ag, endpoint: string(raw)}, nil
 }
 
-func (s *Service) launchPane(plan *launchPlan) (*LaunchResult, *errs.Error) {
+func (s *Service) launchPane(plan *launchPlan) (_ *LaunchResult, rerr *errs.Error) {
 	if plan == nil {
 		return nil, badRequest("nil pane launch plan")
 	}
@@ -151,6 +152,21 @@ func (s *Service) launchPane(plan *launchPlan) (*LaunchResult, *errs.Error) {
 	st.mu.Unlock()
 	if e := pane.VerifyBinary(cfg); e != nil {
 		return nil, e
+	}
+	var token string
+	var bind func(string)
+	var tunStop func()
+	if s.PaneTunnel != nil { // core owns the per-pane CONNECT tunnel (e2e008)
+		port, tok, b, stop, err := s.PaneTunnel(plan.agent.Name, pl.Origin)
+		if err != nil {
+			return nil, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("proc: pane tunnel: %v", err))
+		}
+		pl.ProxyPort, token, bind, tunStop = port, tok, b, stop
+		defer func() {
+			if rerr != nil && stop != nil {
+				stop()
+			}
+		}()
 	}
 	argv, e := pane.BuildArgv(cfg, plan.agent, pl.Origin, pl.Viewport, pl.ProxyPort)
 	if e != nil {
@@ -190,7 +206,10 @@ func (s *Service) launchPane(plan *launchPlan) (*LaunchResult, *errs.Error) {
 		_ = outR.Close()
 		return nil, asErr(err)
 	}
-	pp := &panePipe{w: inW, r: outR, done: make(chan struct{})}
+	if bind != nil {
+		bind(l.ID)
+	}
+	pp := &panePipe{w: inW, r: outR, done: make(chan struct{}), tunStop: tunStop}
 	st.mu.Lock()
 	st.panes[l.ID] = pp
 	st.mu.Unlock()
@@ -198,11 +217,12 @@ func (s *Service) launchPane(plan *launchPlan) (*LaunchResult, *errs.Error) {
 	ch, werr := s.Launcher.Watch(l.ID)
 	if werr != nil {
 		_ = s.Launcher.Signal(l.ID, supervisor.SignalKill)
+		pp.tunStop = nil // the deferred stop runs on this error
 		s.closePane(l.ID, pp)
 		return nil, asErr(werr)
 	}
 	go func() { <-ch; s.closePane(l.ID, pp) }()
-	return &LaunchResult{LaunchID: l.ID, PID: l.PID, OSUser: plan.agent.OSUser}, nil
+	return &LaunchResult{LaunchID: l.ID, PID: l.PID, OSUser: plan.agent.OSUser, ProxyToken: token}, nil
 }
 
 func (s *Service) closePane(id string, pp *panePipe) {
@@ -213,6 +233,9 @@ func (s *Service) closePane(id string, pp *panePipe) {
 	}
 	st.mu.Unlock()
 	_ = pp.Close()
+	if pp.tunStop != nil {
+		pp.tunStop()
+	}
 }
 
 func (s *Service) openPaneCDP(paneID string) (*api.PaneCDPSession, *errs.Error) {

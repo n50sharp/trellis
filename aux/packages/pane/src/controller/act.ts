@@ -16,6 +16,7 @@ import {
   PaneDriver,
   type SingleActionResult,
 } from "../driver/actions.ts";
+import { validatePaneUrl } from "../driver/safety.ts";
 import type { Box } from "../index.ts";
 import type { Point, RefStore, SnapshotResult } from "../driver/snapshot.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob } from "./core.ts";
@@ -99,6 +100,37 @@ interface StepCtx {
   approvalState?: ApprovalState;
   approvalError?: string;
   appended?: Promise<void>;
+  navigateUrl?: string;
+}
+
+/**
+ * Validates a pane open/navigate URL against metadata, restricted-scheme, and unreadable-host guards
+ * before connect, while letting path/query parameters (e.g. ?token=) pass through to the core tunnel.
+ */
+export function resolveNavigateUrl(
+  raw: string,
+): { ok: true; url: string; origin: string; guardUrl: string } | { ok: false; error: "url_blocked"; reason: string } {
+  const v = validatePaneUrl(raw);
+  if (v.ok) return { ...v, guardUrl: v.url };
+  if (v.reason === "secret_in_url") {
+    const s = raw
+      .replace(/[\t\r\n]/g, "")
+      .trim()
+      .normalize("NFKC")
+      .replace(/^(https?:)\\+/i, "$1//")
+      .replace(/^(https?:)(?!\/\/)/i, "$1//");
+    try {
+      const u = new URL(s);
+      if (u.host) {
+        const ov = validatePaneUrl(`${u.protocol}//${u.host}/`);
+        if (ov.ok) return { ok: true, url: raw, origin: ov.origin, guardUrl: ov.url };
+        return ov;
+      }
+    } catch {
+      // fall through to original url_blocked result
+    }
+  }
+  return v;
 }
 
 export class PaneActor {
@@ -114,6 +146,7 @@ export class PaneActor {
     const raw = o.cdp;
     const gated: PageCdp = {
       send: async <T>(method: string, params?: Record<string, unknown>, opts?: { timeoutMs?: number; signal?: AbortSignal }) => {
+        if (method === "Page.navigate" && this.cur?.navigateUrl) params = { ...params, url: this.cur.navigateUrl };
         if (ACTUATING.has(method) && this.cur && !this.cur.eventId) await this.appendFirst(this.cur, "ok");
         return raw.send<T>(method, params, opts);
       },
@@ -250,11 +283,19 @@ export class PaneActor {
 
     ctx.before_hash = await this.frame();
     this.cur = ctx;
+    let driverReq: BatchStepAction = a;
+    if (a?.kind === "navigate") {
+      const nav = resolveNavigateUrl(a.url ?? "");
+      if (nav.ok && nav.guardUrl !== a.url) {
+        ctx.navigateUrl = nav.url;
+        driverReq = { ...a, url: nav.guardUrl };
+      }
+    }
     let res: SingleActionResult;
     try {
       // Non-mutating kinds never reach the gate: ledger them first here.
       if (a.kind === "wait" || (a.kind as string) === "screenshot") await this.appendFirst(ctx, "ok");
-      res = (await this.driver.act(a, { skipSnapshot: true, signal })) as SingleActionResult;
+      res = (await this.driver.act(driverReq, { skipSnapshot: true, signal })) as SingleActionResult;
     } catch (err) {
       const code = errCode(err) || (err instanceof CdpError ? err.code : "E_INTERNAL");
       res = { ok: false, kind: ctx.kind as never, tier: ctx.tier, target_ref: ctx.target_ref, summary: ctx.summary, secret: ctx.secret, irreversible: ctx.irreversible, irreversible_class: "none", error: { code: code as never, message: String((err as Error)?.message ?? err) } };

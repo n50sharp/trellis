@@ -2,9 +2,12 @@ package tailnet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -13,6 +16,7 @@ import (
 	"testing"
 
 	"tailscale.com/client/local"
+	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -301,5 +305,76 @@ func TestTSNetStartRetryAfterFailure(t *testing.T) {
 	}
 	if stub2.closeCalls != 1 {
 		t.Fatalf("stub2 closeCalls = %d, want 1", stub2.closeCalls)
+	}
+}
+
+func TestTSNetWhoIsLogin(t *testing.T) {
+	node, err := NewTSNet(Config{StateDir: t.TempDir(), Hostname: "trellis-whois"})
+	if err != nil {
+		t.Fatalf("NewTSNet: %v", err)
+	}
+	ctx := context.Background()
+	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.EUnavailable) {
+		t.Fatalf("WhoIsLogin before Start err = %v, want %s", err, errs.EUnavailable)
+	}
+
+	k := key.NewNode().Public()
+	ip := netip.MustParseAddr("100.64.0.9")
+	var respDoc apitype.WhoIsResponse
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/localapi/v0/whois" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(respDoc)
+	}))
+	defer apiSrv.Close()
+
+	node.backend = &stubTSNetBackend{status: &ipnstate.Status{TailscaleIPs: []netip.Addr{ip}}}
+	if err := node.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	node.mu.Lock()
+	node.lc = &local.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", apiSrv.Listener.Addr().String())
+		},
+	}}
+	node.mu.Unlock()
+
+	respDoc = apitype.WhoIsResponse{
+		Node: &tailcfg.Node{
+			Key:       k,
+			Name:      "laptop.tail.ts.net.",
+			Addresses: []netip.Prefix{netip.PrefixFrom(ip, 32)},
+			Hostinfo:  (&tailcfg.Hostinfo{Hostname: "laptop", OS: "linux"}).View(),
+		},
+		UserProfile: &tailcfg.UserProfile{LoginName: "cheng@example.com"},
+	}
+	p, login, err := node.WhoIsLogin(ctx, "100.64.0.9:1234")
+	if err != nil {
+		t.Fatalf("WhoIsLogin: %v", err)
+	}
+	if p.NodeKey != k.String() || p.Host != "laptop" || login != "cheng@example.com" {
+		t.Fatalf("got (%+v, %q)", p, login)
+	}
+	pw, err := node.WhoIs(ctx, "100.64.0.9:1234")
+	if err != nil || pw.NodeKey != p.NodeKey || pw.Host != p.Host {
+		t.Fatalf("WhoIs = (%+v, %v), want %+v", pw, err, p)
+	}
+
+	respDoc = apitype.WhoIsResponse{Node: respDoc.Node}
+	if _, login, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); err != nil || login != "" {
+		t.Fatalf("nil UserProfile: login=%q err=%v", login, err)
+	}
+	respDoc = apitype.WhoIsResponse{}
+	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.ENotFound) {
+		t.Fatalf("empty Node err = %v, want %s", err, errs.ENotFound)
+	}
+
+	_ = node.Close()
+	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.EStopped) {
+		t.Fatalf("WhoIsLogin after Close err = %v, want %s", err, errs.EStopped)
 	}
 }

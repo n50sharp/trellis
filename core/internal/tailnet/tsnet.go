@@ -225,18 +225,28 @@ func (n *TSNetNode) Peers(ctx context.Context) ([]Peer, error) {
 
 // WhoIs resolves remoteAddr (IP or IP:port) to its tailnet Peer identity.
 func (n *TSNetNode) WhoIs(ctx context.Context, remoteAddr string) (Peer, error) {
+	p, _, err := n.WhoIsLogin(ctx, remoteAddr)
+	return p, err
+}
+
+// WhoIsLogin resolves remoteAddr (IP or IP:port) to its tailnet Peer identity and UserProfile LoginName.
+func (n *TSNetNode) WhoIsLogin(ctx context.Context, remoteAddr string) (Peer, string, error) {
 	lc, err := n.localClient()
 	if err != nil {
-		return Peer{}, err
+		return Peer{}, "", err
 	}
 	resp, err := lc.WhoIs(ctx, remoteAddr)
 	if err != nil {
-		return Peer{}, fmt.Errorf("tailnet: whois %q: %w", remoteAddr, err)
+		return Peer{}, "", fmt.Errorf("tailnet: whois %q: %w", remoteAddr, err)
 	}
 	if resp == nil || resp.Node == nil {
-		return Peer{}, errs.New(errs.ENotFound, "tailnet: whois returned empty node")
+		return Peer{}, "", errs.New(errs.ENotFound, "tailnet: whois returned empty node")
 	}
-	return peerFromNode(resp.Node), nil
+	var login string
+	if resp.UserProfile != nil {
+		login = resp.UserProfile.LoginName
+	}
+	return peerFromNode(resp.Node), login, nil
 }
 
 // Dial connects to addr over the tailnet.

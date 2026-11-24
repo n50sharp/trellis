@@ -19,11 +19,12 @@ func egressFlag(fs *flag.FlagSet) *string {
 	return fs.String("egress", egress.DefaultPath(), "path to egress.toml (missing file = no egress profiles)")
 }
 
-// serveEgress loads the egress profiles and installs the proxy and the redaction filter on srv.
-func serveEgress(srv *api.Server, path string, rec *telemetry.Recorder, v *vault.Vault) error {
+// serveEgress loads the egress profiles and installs the proxy and the redaction filter on srv;
+// the handler is returned so pane tunnels share its policy and audit path.
+func serveEgress(srv *api.Server, path string, rec *telemetry.Recorder, v *vault.Vault) (*egress.Handler, error) {
 	profiles, err := egress.Load(path)
 	if err != nil {
-		return fmt.Errorf("load egress profiles: %w", err)
+		return nil, fmt.Errorf("load egress profiles: %w", err)
 	}
 	var secrets egress.Secrets = noVault{}
 	if v != nil { // never store a typed nil *vault.Vault in the interface
@@ -36,7 +37,7 @@ func serveEgress(srv *api.Server, path string, rec *telemetry.Recorder, v *vault
 	h.Refresh()
 	srv.HTTP = h
 	srv.Redact = egress.Redact
-	return nil
+	return h, nil
 }
 
 // noVault is used when the vault could not be opened at start.
