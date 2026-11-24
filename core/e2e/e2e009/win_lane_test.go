@@ -72,7 +72,9 @@ func TestWinLane_Coordinator(t *testing.T) {
 	}
 }
 
-// TestWinLane_Defender logs Windows Defender real-time protection; the lane runs with Defender on.
+// TestWinLane_Defender requires live antivirus on the minion: Windows Defender real-time protection, or (when a
+// third-party product such as Trend Micro or Bitdefender owns protection and Defender is passive) an active product
+// registered in Windows Security Center (productState bit 0x1000 = on). The lane must pass with real AV scanning.
 func TestWinLane_Defender(t *testing.T) {
 	if !winLaneOn() {
 		t.Skip("TRELLIS_E2E_MINION_OS != windows")
@@ -81,8 +83,16 @@ func TestWinLane_Defender(t *testing.T) {
 		"(Get-MpComputerStatus).RealTimeProtectionEnabled").CombinedOutput()
 	got := strings.TrimSpace(string(out))
 	t.Logf("Defender RealTimeProtectionEnabled=%q", got)
-	if err != nil || !strings.EqualFold(got, "true") {
-		t.Fatalf("Defender real-time protection must be on: %v %q", err, got)
+	if err == nil && strings.EqualFold(got, "true") {
+		return
+	}
+	av, err := exec.Command("powershell", "-NoProfile", "-Command",
+		"Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | "+
+			"Where-Object { ($_.productState -band 0x1000) -ne 0 } | ForEach-Object { $_.displayName }").CombinedOutput()
+	active := strings.TrimSpace(string(av))
+	t.Logf("active antivirus (Security Center): %q", active)
+	if err != nil || active == "" {
+		t.Fatalf("no live antivirus: Defender real-time off and no active Security Center product: %v %q", err, active)
 	}
 }
 
