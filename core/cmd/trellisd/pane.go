@@ -186,6 +186,9 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 			return nil, paneConfig{}, err
 		}
 		srv.RegisterLive(lv)
+		if fleetRT != nil { // the live channel rides the fleet NATS link (e2e008: it never got a bus)
+			fleetRT.OnNATS(lv.SetConn)
+		}
 	}
 	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") && (pc.Enabled || fc.OwnerLogin != "") {
 		if strings.TrimSpace(auxSocket) == "" {

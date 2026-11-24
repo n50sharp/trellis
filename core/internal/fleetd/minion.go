@@ -234,6 +234,8 @@ func (r *Runtime) session(ctx context.Context) error {
 	}
 	r.up.Store(true)
 	defer r.up.Store(false)
+	r.setNATS(nc)
+	defer r.setNATS(nil)
 	r.recoverPendingKey(sctx, id)
 	prevLease := r.leasep.Load()
 	if r.cfg.Heartbeat != nil {

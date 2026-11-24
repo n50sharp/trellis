@@ -136,7 +136,7 @@ export class PaneController {
         const now = pane.actor.driver.getState().currentUrl;
         if (normUrl(f.url) !== normUrl(now)) pane.actor.driver.notifyNavigation(f.url);
       });
-      cdp.onClose(() => void this.close(id, "exited").catch(() => {}));
+      cdp.onClose(() => void this.exitReason().then((r) => this.close(id, r)).catch(() => {}));
       this.panes.set(id, pane);
       await appendEvent(api, ev, "pane_opened", { pane_id: id, agent_id: params.agentId, app: v.origin, source: "cdp" });
       await page.send("Page.navigate", { url: v.url }, { timeoutMs: 15_000 }).catch(() => {});
@@ -148,6 +148,17 @@ export class PaneController {
         await api.call("proc.signal", { launch_id: launchId, signal: "kill" }).catch(() => {});
       }
       throw err;
+    }
+  }
+
+  /** Why a pane's browser went away on its own: "stop" while an emergency stop is in force (the core killed it,
+   * e2e008 S08), otherwise "exited". */
+  private async exitReason(): Promise<string> {
+    try {
+      const st = await this.o.api.call<{ local?: boolean; fleet?: boolean }>("stop.status", {});
+      return st?.local || st?.fleet ? "stop" : "exited";
+    } catch {
+      return "exited";
     }
   }
 

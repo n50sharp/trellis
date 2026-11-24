@@ -110,6 +110,7 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		return err
 	}
 	r.onClose(nc.Close)
+	r.setNATS(nc)
 	if r.ovd.js, err = jetstream.New(nc); err != nil {
 		return err
 	}

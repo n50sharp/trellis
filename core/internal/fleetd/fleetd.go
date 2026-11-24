@@ -124,6 +124,7 @@ type Runtime struct {
 	ovx    overlordExt // sprint 7 overlord state (join_server.go)
 	mnx    minionExt   // sprint 7 minion state (join_client.go)
 	ext    extState    // sprint 7 state of both roles (hooks.go)
+	nh     natsHooks   // live NATS connection hand-off (natshook.go)
 
 	mu       sync.Mutex
 	handlers map[string]fleet.KindHandler
