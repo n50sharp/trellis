@@ -114,10 +114,6 @@ type Service struct {
 	// CoreDir holds per-agent sockets (Linux, default /run/trellis/core).
 	CoreDir string
 
-	// PaneTunnel starts the per-pane CONNECT tunnel on loopback for kind pane (nil: the caller
-	// passes proxy_port). bind names it with the launch id; stop runs when the pane exits.
-	PaneTunnel func(agent, origin string) (port int, token string, bind func(paneID string), stop func(), err error)
-
 	// Stdout and Stderr receive the agents' output (nil: discarded).
 	Stdout io.Writer
 	Stderr io.Writer
