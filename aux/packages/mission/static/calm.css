@@ -1,0 +1,134 @@
+/* Calm cards and badge rules (T132, E17-S05o; spec 010 design decision 7).
+   Specification references:
+   - specs/010-ops-setup/spec.md design decision 7 ("Calm cards checklist"):
+     One count source (counts.mjs) writes every badge and the top-bar summary;
+     pages never render their own totals; a zero badge is hidden; one accent colour;
+     red only for Stop and expired; no blinking; numbers right-aligned; every card
+     says what, who and when in plain words.
+   - aux/packages/canvas/static/theme/ember.css (ember tokens and .card class)
+*/
+
+/* 1. Badges on tab buttons */
+.tabs-btn,
+.tab-btn,
+[data-tab] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
+  text-align: right;
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--card-2, rgba(36, 18, 10, 0.85));
+  color: var(--accent, #e0a24a);
+  border: 1px solid var(--border-2, #4a2410);
+  min-width: 1.5em;
+  box-sizing: border-box;
+}
+
+/* Badge with 0 is hidden */
+.tab-badge[hidden],
+.tab-badge.hidden,
+.tab-badge:empty {
+  display: none !important;
+}
+
+/* At most one badge per tab */
+.tabs-btn .tab-badge ~ .tab-badge,
+.tab-btn .tab-badge ~ .tab-badge,
+[data-tab] .tab-badge ~ .tab-badge {
+  display: none !important;
+}
+
+/* Numbers right-aligned */
+.tab-badge,
+.count-num,
+.summary-item .count-num,
+.kanban-count,
+.ap-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. Top-bar summary line */
+.topbar-summary,
+.counts-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted, #aa7a56);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--card-glass, rgba(30, 14, 4, 0.9));
+  border: 1px solid var(--border, #3a1c08);
+}
+
+.topbar-summary .count-num,
+.counts-summary .count-num {
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #ffd8b0);
+  font-weight: 600;
+  text-align: right;
+}
+
+.topbar-summary .summary-sep,
+.counts-summary .summary-sep {
+  color: var(--faint, #a87c5c);
+}
+
+.topbar-summary .summary-item,
+.counts-summary .summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+/* 3. No blinking anywhere */
+.tab-badge,
+.topbar-summary,
+.counts-summary,
+.card,
+.tabs-btn,
+.tab-btn,
+.ap-card,
+[data-tab] {
+  animation: none !important;
+  text-decoration: none;
+}
+
+blink,
+[blink] {
+  animation: none !important;
+  text-decoration: none !important;
+}
+
+/* 4. Red ONLY for Stop and expired */
+.stop-btn,
+.stop-banner,
+.stop-danger,
+#stop-slot .stop-btn {
+  color: var(--estop-text, #ffffff);
+  background: var(--estop, #c92d0f);
+}
+
+.ap-card.expired,
+.ap-expired,
+.badge-expired,
+.chat-badge-expired,
+[data-state="expired"],
+.state-expired {
+  color: var(--block-text, #fca5a5);
+  border-color: var(--block, #ef4444);
+}
