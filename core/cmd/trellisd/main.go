@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -509,6 +510,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	launcher := supervisor.NewLauncher(supervisor.WithLedger(w))
 	launcher.Gate = stopStore.Guard
+	var stopPanes atomic.Pointer[func()] // procSvc.StopAllPanes once proc is set up (e2e008 S08)
 	onStopChange := func(st stop.Status) {
 		rec.Record("core", fmt.Sprintf("stop state changed local=%v kill_inflight=%v by=%s", st.Local, st.KillInflight, st.By))
 		if st.Local && st.KillInflight {
@@ -516,6 +518,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 				if l.State == supervisor.StateRunning {
 					_ = launcher.Signal(l.ID, supervisor.SignalKill)
 				}
+			}
+			killStopCgroups(launcher.List())
+			if f := stopPanes.Load(); f != nil {
+				(*f)()
 			}
 		}
 	}
@@ -567,6 +573,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: proc methods: %v\n", err)
 		return 1
+	}
+	if procSvc != nil {
+		f := procSvc.StopAllPanes
+		stopPanes.Store(&f)
 	}
 	if _, err := serveBudget(srv, w, *coreConfig, stateDir); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: budget: %v\n", err)
