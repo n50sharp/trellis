@@ -249,3 +249,10 @@ test("per-list RRF weights in RECALL_WEIGHTS steer the fusion (tunable by T035)"
   lw.porter = 2;
   assert.deepEqual((await recall(db, q)).map((h) => h.ref), [a.item_id, b.item_id]);
 });
+
+test("node-scope items carry no fleet mark", async (t) => {
+  const { db, ledger } = await fixture(t, { vectors: false });
+  await seedFacts(db, ledger);
+  const hits = await recall(db, { text: "pnpm workspace", agent_id: "a1", now: NOW });
+  assert.equal(hits[0]!.from, undefined);
+});

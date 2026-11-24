@@ -70,7 +70,14 @@ export interface RecallHit {
   valid_to: string | null;
   source_event_ids: string[];
   capsule_id?: string;
+  /** "fleet" for items curated by the overlord (scope fleet). */
+  from?: "fleet";
   tokens: number;
+}
+
+/** One formatted recall line; fleet items are marked. */
+export function formatRecallLine(h: RecallHit): string {
+  return `${h.from === "fleet" ? "[fleet] " : ""}${h.text}`;
 }
 
 interface ItemMeta {
@@ -307,6 +314,7 @@ export async function recall(db: NodeDb, q: RecallQuery): Promise<RecallHit[]> {
         source_event_ids: JSON.parse(m.source_event_ids) as string[],
         tokens: estimateTokens(m.text),
       };
+      if (m.scope === "fleet") hit.from = "fleet";
     } else if (row.source === "capsule") {
       const c = capStmt.get(row.source_id) as { capsule_id: string; text: string; event_id: string; ts: string; sensitivity: Sensitivity } | undefined;
       if (c === undefined) continue;
