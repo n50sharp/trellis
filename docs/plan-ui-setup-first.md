@@ -1,0 +1,235 @@
+# Plan: operations pages and setup first (draft, 24 Nov 2026, not committed)
+
+Cheng, 24 Nov: "I wanted to see the product in action first, the extra capability can come later. That mean ui and setup first." and "dont give me the full dashboard. I want to focus on operations pages."
+Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-the-fleet/plan.md` (table at lines 25-37) if you say yes. Nothing else was edited.
+
+## For Cheng (plain words)
+
+**The new order.** First the setup and the pages you use to run a mission, ending in a hands-on demo in sprint 11. You install on 3 machines (the Linux box as overlord, one more Linux minion, and ryzen, the Windows PC), give a God's Eye View mission at the overlord, watch the minions work and answer them. The extra capabilities (the mission that changes its own code, fleet memory, rules, backups, admin pages) come after, with nothing dropped from release 1.
+
+**What you can already do today (built, merged):** the Mission page with the board and chat, the Live and Findings tabs, the install line for Linux and Windows, `trellisd doctor`, uninstall, ryzen joined as a minion (e2e007 passed on it). Still to be proven by a live run before sprint 11 starts: e2e008, then the e2e009 run and your own mission on two Linux minions.
+
+**Sprint 11, "set up and see it" (34 points).**
+- Setup: a first-run page on the overlord that gives you the install line for each machine and shows it joining; ryzen able to open the web app (this is the missing piece for Windows); a fuller `doctor`; a clean uninstall.
+- Pages: a Machines page (who is online, what each minion is doing), an Approvals page with one clear card, a Stop button, the phone view of these pages, and no "coming later" tabs.
+- Ends with your demo: install on the 3 machines, give the mission, watch, approve, press Stop, look at it on your phone.
+
+**Sprint 12 (50 points):** the mission can change code to meet the goal, with the fleet memory it needs; Windows made permanent (signed, survives Defender); Telegram alerts.
+**Sprint 13 (46 points):** rules, traces, backups, signed updates, Windows as overlord, coexistence with Hermes.
+**Sprint 14 (31 points, new):** the admin pages (full navigation, general chat page, per-minion diagnostics, alert rules, old screens), then the final exit test.
+
+**Moved out of the first demo:** everything in sprints 12-14. Nothing leaves release 1 except two board/login stories that are already covered (below); the final exit test moves one sprint later.
+
+**Decisions for you (recommended answer first):**
+1. ryzen (Windows) is in the sprint-11 demo? **Yes.** If the Windows web-app launch is not working by mid-sprint, demo with 2 Linux minions and add ryzen at the end of sprint 12.
+2. Second minion is an LXD container on the Linux box (as in the tests), not a second real machine? **Container.**
+3. Windows as a signed, permanent service waits until sprint 12 (ryzen already starts at boot as a scheduled task)? **Yes.**
+4. Windows as overlord waits until sprint 13 (the demo overlord is Linux)? **Yes.**
+5. Release 1 keeps every story and the final exit test moves from end of sprint 13 to end of sprint 14? **Yes.** To ship earlier instead, move general chat page, full navigation, CLI lint, per-minion view and alert rules (28 points) to release 2.
+6. Count "board in the dashboard" (E31-S03, 5) as done by the mission kanban, and owner-only login (E30-S01, 3) as done? **Yes.**
+7. The mission-changes-code slice runs right after the demo (sprint 12), not later? **Yes.**
+8. Phone means these pages in the phone browser first; Telegram push is sprint 12? **Yes.**
+9. Sprint 11 stays small (34) so the demo is not late and the spare room covers fixes from the live runs? **Yes.**
+10. Mission report (E36-S07, release 2) stays in release 2; the goal check plus findings are the report for now? **Yes.**
+
+---
+
+# Technical section
+
+## 1. Scope rule
+
+"Operations pages" = what the owner needs to run missions on the 3 machines: Mission (board and chat), Live, Findings, Machines (fleet status), Approvals, a Stop control, and the phone view of those. Everything else on the dashboard (full E17-S01 navigation, general chat page E17-S03, memory/skills/plugins, policies, schedules, self-change, observability and settings pages, a11y baseline E17-S08, CLI lint E17-S06) goes to sprint 14 or release 2. Setup = first-run wizard, install line, Windows minion, doctor, uninstall. Points are counted only for what the code does not yet do; "remaining" for a partial story is my estimate (marked), the PRD points are in the table.
+
+## 2. Evidence: story by story (code checked 24 Nov, main at 0cf143a)
+
+| Story | Verdict | Evidence |
+|---|---|---|
+| E36-S01..S06, S09 mission core, kanban, chat, side panels, judgement, `/mission/` | **done** | tabs: `aux/packages/mission/static/tabs-builtin.mjs:65-73`; kanban `index.html:169`, chat `index.html:188`; chat actions `chat.mjs:10-11`; `/mission/` owner gate and `/` redirect `core/internal/fleetd/mission.go:20-33`; commits T109..T114 (`git log`) |
+| Live and Findings tabs | **done** | `static/tabs-live.mjs`, `static/tabs-findings.mjs` (T113 step 4, 14ecabf) |
+| E24-S01 install line (Linux and Windows) | **done** | `packaging/get/install.sh`, `install.ps1`, `README.md`; ryzen joined in e2e007 (`docs/e2e007-windows.txt:21-23`, commit 60333c6) |
+| E24-S02, S06 packages, signed artifact | **done** | `packaging/linux/build-deb.sh`, `scripts/release.sh:2-3` |
+| E30-S01 owner login | **done** for `/mission/` and `/canvas/` | `fleetd/mission.go:20-33` (WhoIs gate); wizard must write the owner list at install |
+| E31-S03 board | **covered** by the mission kanban | E36-S04 above; PRD wording "drawer actions" is covered by chat buttons (`chat.mjs:11`) |
+| E17-S02 first-run wizard | **missing** | no `wizard`/`first-run` in `aux/packages` or `core/cmd` (grep); overlord setup is CLI only: `trellisd role set overlord`, `trellisd node invite` (`core/cmd/trellisd/fleet.go:152`) |
+| E16-S01 Windows web-app launch | **missing** | Chromium pack is linux64 only (`packaging/platform-pack.json:4`); no Windows code in `core/internal/proc/pane.go` (grep); plan 008 says it "costs days" (`specs/008-app-control-slice/plan.md:32-38`), so the PRD's 2 points is optimistic: I add 3 for the Windows lane of e2e008/e2e009 |
+| E24-S03 Windows service | **partial** | boot task as SYSTEM at startup, restart 999, no time limit (`install.ps1:225-236`), join passes on ryzen; missing: signed stable path, Defender-on proof; remaining 8 is an estimate |
+| E24-S05 doctor | **partial** | sandbox/fence report `core/cmd/trellisd/doctor.go:20-27`, tailnet probe with a fix line `core/internal/netpolicy/probe.go:106`; no antivirus 10013, disk or port check (grep); clock skew exists only in join (`core/internal/join/join.go`). Remaining 3 is an estimate |
+| E24-S07 uninstall | **partial** | `install.sh:221` (`uninstall_main`), `install.ps1:272`; does not remove agent OS users, no check script. Remaining 1 |
+| E24-S08 Windows overlord | **missing**, not needed for the demo | no overlord role in `install.ps1` |
+| E36-S08 old screens behind tabs | **partial** | `tabs-builtin.mjs:15` `SUPPORT_ROUTES = {}`; Machines/Approvals/Schedules/Memory/Self-change/Settings render "Coming in a later sprint" (`:68-73`). Operations part (hide non-operations tabs, real Machines and Approvals) 2 now, rest 3 in sprint 14 |
+| E18-S04 fleet view | **missing** (backend exists) | `node.list` `core/internal/api/fleet.go:124`, heartbeat E18-S02 landed in sprint 6; no UI, Machines tab is a placeholder (`tabs-builtin.mjs:68`) |
+| E17-S04 approval card | **partial** | Approve/Deny buttons in chat (`chat.mjs:11`, `static/sidepanel.test.mjs:86`); no digest, risk class, expiry; Approvals tab is a placeholder (`:69`). Remaining 2 |
+| E29-S02 approval timeouts | **missing** | no `approval_expired` anywhere in `aux/packages` or `core/internal` (grep) |
+| Stop button | **missing** (backend exists) | `stop.status/set/clear` `core/internal/api/api.go:171-173`, kill in flight proven in e2e008 S08; no stop control in `aux/packages/mission/static` or `canvas/static` (grep). Whether stop reaches every minion from the overlord was **not verified**: if node-local only, add about 3 points |
+| E17-S07 phone | **partial** | breakpoint at 720 px in `mission.css:371` and `kanban.css:50`; Machines, Approvals, Stop not built; PRD has it R2 5, I pull 3 into release 1 for the operations pages |
+| E17-S05 calm cards | **missing** as a checklist | applied to the new pages only |
+| E17-S01, S03, S06, E18-S03, S05 | **missing** | admin pages, sprint 14 |
+
+## 3. New sprints
+
+**Before sprint 11 (orchestrator, 0 points):** e2e008 green on main (last recorded run `docs/e2e008-linux.txt` still failed S04-S06; fixes since in 4e3ffb4..0cf143a), O10b e2e009 live run, O10c Cheng's live mission on 2 Linux minions. Also make God's Eye View reachable from ryzen (today `http://10.33.93.72:4173/` is an LXD bridge address; any http(s) origin is allowed, commit 313c39a).
+
+### Sprint 11: set up and see it (34 points), exit test = owner demo
+| Story | Points | Why |
+|---|---|---|
+| E17-S02 first-run page | 5 | a fresh overlord to a joined minion without a terminal (install line per OS, live join list, writes owner login) |
+| E16-S01 Windows web-app launch | 2 | ryzen cannot run a web mission without it |
+| W-LANE e2e008/e2e009 Windows lane | 3 | proves the ryzen run with Defender on (new) |
+| E24-S05 doctor, rest | 3 | names the fix on a bad machine, incl. antivirus 10013 |
+| E24-S07 uninstall, rest | 1 | clean re-install between demo tries |
+| E36-S08a operations tabs | 2 | no dead tabs in front of the owner |
+| E18-S04 Machines page | 5 | who is online, health, what each minion runs |
+| E17-S04 approval card + page | 2 | decide in two taps |
+| E29-S02 approval expiry | 3 | expired is shown as expired, never yes |
+| E27 Stop button (new) | 3 | big red stop on every operations page |
+| E17-S07 phone view, operations pages | 3 | use all of it at 375 px |
+| E17-S05 calm cards, operations pages | 2 | one count source |
+
+**Exit test "product in action" (owner, ~30 min):** (1) fresh overlord on the Linux box, open the first-run page; (2) paste the install line on ryzen (Windows) and in the second container, watch both join; (3) Machines page shows 3 nodes online; (4) create the God's Eye View mission in plain words, review the plan, Start; (5) both minions open the app, board moves, Live tab shows both canvases, a finding raises one alert; (6) answer an approval card, let one expire; (7) steer a minion from chat; (8) press Stop, everything halts; (9) repeat steps 3, 6 and 8 on the phone; (10) goal check, confirm or override. Automated companion: e2e008/e2e009 with the Windows lane; `trellisd doctor` and uninstall run on ryzen.
+
+### Sprint 12: the mission changes code, Windows permanent, Telegram (50)
+| Story | Points | Why |
+|---|---|---|
+| E13-S02, E13-S03 | 5 + 5 | approved changes are shared by fleet memory (E14-S02 and E36-S17 need the pull) |
+| E14-S01, E21-S01, E14-S02 | 3 + 5 + 8 | the T1 change path, gate and proposal |
+| E16-S07 | 3 | app drivers as skills, a mission can learn a new app |
+| E36-S16, E36-S17 | 3 + 5 | detect a gap, one approve card, continue the mission; turns on the skipped e2e009 scenario 6 half |
+| E24-S03 rest | 8 | signed stable Windows path, Defender-on proof |
+| E29-S01 | 5 | Telegram push for alerts and approvals when away |
+Exit test: e2e009 scenario 6 change half on ryzen and a Linux minion; the owner gives a mission that needs a new app driver and approves the change card.
+
+### Sprint 13: fleet and safety tail (46)
+E10-S02, S03, S04 (16, rules form, publish with golden tests, rollback), E18-S01 (5), E18-S07 (2), E24-S08 (5, Windows overlord), E23-S01, S02 (8), E25-S01, S03 (7), E34-S01 (3). Exit: e2e007 and e2e006 green on both overlord OSes.
+
+### Sprint 14 (new): admin pages and the M2 exit test (31)
+E17-S01 (5), E17-S03 (8), E17-S06 (2), E18-S03 (8), E18-S05 (5), E36-S08b (3). Exit: M2 exit test (overlord plus Linux and Windows minion, once per overlord OS; a skill learned on one minion approved and used by the other), then the postponed 7-day soak.
+
+## 4. What moves later, and release 1
+
+| Item | Was | Now | Release 1 (MVP)? |
+|---|---|---|---|
+| Fleet memory E13-S02/S03, T1 path E14-S01/S02, E21-S01 | sprint 11 | sprint 12 | stays in |
+| E36-S16/S17, E16-S07 | sprint 11 | sprint 12 | stays in (E16-S07 was R3 to R2) |
+| E10-S02..S04 rules | sprint 11 | sprint 13 | stays in |
+| E18-S01 traces, E18-S07 telemetry buffer | sprint 11 | sprint 13 | stays in |
+| E24-S03 Windows signed service | sprint 12 | 12, remaining 8 | stays in |
+| E24-S08 Windows overlord, E23, E25, E34-S01 | sprint 12 | sprint 13 | stays in |
+| E29-S01 Telegram | sprint 12 | sprint 12 | stays in |
+| E17-S01, S03, S06, E18-S03, S05, E36-S08b | sprint 13 | sprint 14 | stays in unless owner takes decision 5 |
+| E17-S07 phone | release 2 | 3 of 5 points in sprint 11 | operations pages in release 1, the rest release 2 |
+| E17-S08 a11y baseline, E36-S07 report | release 2 | not planned | release 2 (unchanged) |
+| E31-S03, E30-S01 | sprint 13 | dropped (covered) | counted as done |
+| M2 exit test | end of sprint 13 | end of sprint 14 | one sprint later |
+
+Risks: (1) Windows web-app launch is the one unproven piece for the demo (plan 008: SYSTEM-only `CreateProcessAsUser`, handle inheritance, Defender `[UNVERIFIED]`); fallback is decision 1. (2) The live e2e008/e2e009 runs may still turn up fixes; sprint 11's spare room (~14 points against the 48-point norm) is for them. (3) Stop reaching all minions is unverified (see evidence row). (4) Core size: sprint 11 adds little core code (Windows launch, stop fan-out if needed); headroom was about 2,600 lines after sprint 8 (`specs/009-missions/tasks.md` totals).
+
+## 5. Point totals (script output)
+
+Script (data table and sums, run by Python, not by hand):
+
+```python
+# rows: id, short name, status, prd_pts, remaining (counted), old_pts (in old plan sprints 11-13), sprint, group
+ROWS = [
+ # ---- sprint 11: set up and see it ----
+ ("E17-S02", "first-run setup page",                       "missing", 5, 5, 5, 11, "setup"),
+ ("E16-S01w","Windows web-app launch (ryzen)",             "missing", 2, 2, 0, 11, "setup"),
+ ("W-LANE",  "Windows lane of e2e008/e2e009 on ryzen (new)","missing", 0, 3, 0, 11, "setup"),
+ ("E24-S05", "doctor: antivirus 10013, clock, disk, ports","partial", 5, 3, 5, 11, "setup"),
+ ("E24-S07", "uninstall removes agent OS users + check",   "partial", 2, 1, 2, 11, "setup"),
+ ("E36-S08a","operations tabs only, no 'coming later' tabs","partial", 5, 2, 5, 11, "ops page"),
+ ("E18-S04", "Machines page: online, health, who runs what","missing", 5, 5, 5, 11, "ops page"),
+ ("E17-S04", "approval card + Approvals page",             "partial", 3, 2, 3, 11, "ops page"),
+ ("E29-S02", "approvals expire, silence is never yes",     "missing", 3, 3, 3, 11, "ops page"),
+ ("E27-UI",  "Stop button on the operations pages (new)",  "missing", 0, 3, 0, 11, "ops page"),
+ ("E17-S07o","phone view of the operations pages",         "partial", 5, 3, 0, 11, "ops page"),
+ ("E17-S05o","calm cards, one count source (ops pages)",   "missing", 2, 2, 2, 11, "ops page"),
+ # ---- sprint 12: mission changes code, Windows hardened, Telegram ----
+ ("E13-S02", "fleet memory: propose a lesson",             "missing", 5, 5, 5, 12, "change"),
+ ("E13-S03", "fleet memory: pull curated memory",          "missing", 5, 5, 5, 12, "change"),
+ ("E14-S01", "risk ladder",                                "missing", 3, 3, 3, 12, "change"),
+ ("E21-S01", "T1 gate",                                    "missing", 5, 5, 5, 12, "change"),
+ ("E14-S02", "T1 change proposal",                         "missing", 8, 8, 8, 12, "change"),
+ ("E16-S07", "app drivers as skills",                      "missing", 3, 3, 3, 12, "change"),
+ ("E36-S16", "mission detects a capability gap",           "missing", 3, 3, 3, 12, "change"),
+ ("E36-S17", "mission change approve card + rollout",      "missing", 5, 5, 5, 12, "change"),
+ ("E24-S03", "Windows: signed path, Defender-on check",    "partial", 13, 8, 13, 12, "harden"),
+ ("E29-S01", "Telegram routing, quiet hours",              "missing", 5, 5, 5, 12, "harden"),
+ # ---- sprint 13: fleet and safety tail ----
+ ("E10-S02", "rules form",                                 "missing", 8, 8, 8, 13, "policy"),
+ ("E10-S03", "rules publish with golden tests",            "missing", 5, 5, 5, 13, "policy"),
+ ("E10-S04", "rules diff and rollback",                    "missing", 3, 3, 3, 13, "policy"),
+ ("E18-S01", "traces and metrics",                         "missing", 5, 5, 5, 13, "fleet tail"),
+ ("E18-S07", "telemetry buffer",                           "missing", 2, 2, 2, 13, "fleet tail"),
+ ("E24-S08", "Windows as overlord",                        "missing", 5, 5, 5, 13, "fleet tail"),
+ ("E23-S01", "scheduled backups",                          "missing", 5, 5, 5, 13, "fleet tail"),
+ ("E23-S02", "restore with epoch bump",                    "missing", 3, 3, 3, 13, "fleet tail"),
+ ("E25-S01", "signed updates, staged",                     "missing", 5, 5, 5, 13, "fleet tail"),
+ ("E25-S03", "version drift view",                         "missing", 2, 2, 2, 13, "fleet tail"),
+ ("E34-S01", "coexist with Hermes and Squads",             "missing", 3, 3, 3, 13, "fleet tail"),
+ # ---- sprint 14 (new): admin pages, then the M2 exit test ----
+ ("E17-S01", "full navigation",                            "missing", 5, 5, 5, 14, "admin page"),
+ ("E17-S03", "general chat page (streaming, tool cards)",  "missing", 8, 8, 8, 14, "admin page"),
+ ("E17-S06", "CLI verb lint",                              "missing", 2, 2, 2, 14, "admin page"),
+ ("E18-S03", "per-minion diagnostics view",                "missing", 8, 8, 8, 14, "admin page"),
+ ("E18-S05", "alert rules",                                "missing", 5, 5, 5, 14, "admin page"),
+ ("E36-S08b","old screens behind tabs (memory, schedules, self-change, settings)", "missing", 0, 3, 0, 14, "admin page"),
+]
+DROPPED = [("E31-S03", 5, "board in dashboard: the mission kanban is that board (E36-S04, built)"),
+           ("E30-S01", 3, "owner-only tailnet login already enforced on :4443 (fleetd/mission.go:20-33)")]
+OLD = {11: 60, 12: 51, 13: 56}   # old sprint sizes in specs/009-missions/plan.md:99-101 and specs/006 plan table
+
+from collections import defaultdict
+tot = defaultdict(int); grp = defaultdict(int)
+for r in ROWS:
+    tot[r[6]] += r[4]; grp[(r[6], r[7])] += r[4]
+print("sprint  new_points  old_points")
+for s in (11, 12, 13, 14):
+    print(f"{s:>6}  {tot[s]:>10}  {OLD.get(s, '-'):>10}")
+new_total = sum(tot.values()); old_total = sum(OLD.values())
+print(f"total   {new_total:>10}  {old_total:>10}")
+print("\nby sprint and group:")
+for (s, g), p in sorted(grp.items()):
+    print(f"  sprint {s}  {g:<11} {p}")
+# reconcile: every old point is either carried, credited as already built, or dropped
+old_in_rows = sum(r[5] for r in ROWS)
+dropped = sum(d[1] for d in DROPPED)
+credit = sum(r[5] - r[4] for r in ROWS if r[5] and r[4] < r[5])
+added = sum(r[4] for r in ROWS if r[5] == 0)
+print(f"\nreconcile: old sprints 11-13 = {old_total}; old points found in rows = {old_in_rows}; dropped = {dropped} (sum {old_in_rows + dropped})")
+assert old_in_rows + dropped == old_total, "rows do not account for the old plan"
+carried = sum(min(r[5], r[4]) for r in ROWS if r[5])
+print(f"new total {new_total} = carried {carried} + new/pulled-in {added}  (built credit {credit}, dropped {dropped})")
+assert carried + added == new_total
+# the demo gate
+s11 = [r for r in ROWS if r[6] == 11]
+print("\nstatus of rows by story count:", {k: sum(1 for r in ROWS if r[2] == k) for k in ('missing', 'partial')})
+print("sprint 11 setup:", sum(r[4] for r in s11 if r[7] == 'setup'), " ops pages:", sum(r[4] for r in s11 if r[7] == 'ops page'))
+```
+
+Output:
+
+```text
+sprint  new_points  old_points
+    11          34          60
+    12          50          51
+    13          46          56
+    14          31           -
+total          161         167
+
+by sprint and group:
+  sprint 11  ops page    20
+  sprint 11  setup       14
+  sprint 12  change      37
+  sprint 12  harden      13
+  sprint 13  fleet tail  30
+  sprint 13  policy      16
+  sprint 14  admin page  31
+
+reconcile: old sprints 11-13 = 167; old points found in rows = 159; dropped = 8 (sum 167)
+new total 161 = carried 147 + new/pulled-in 14  (built credit 12, dropped 8)
+
+status of rows by story count: {'missing': 33, 'partial': 6}
+sprint 11 setup: 14  ops pages: 20
+```
+
+The old plan sizes (60, 51, 56) are from `specs/009-missions/plan.md:99-101` and the table in `specs/006-m2-the-fleet/plan.md`. The 2-point Windows web-app launch was outside the old 51 (R2 points), so it counts as new here.
