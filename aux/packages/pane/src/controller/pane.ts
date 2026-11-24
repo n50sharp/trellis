@@ -3,6 +3,8 @@
 // pane_closed). open: proc.launch kind pane (the core builds the argv), attach pane.cdp, attach to the page target,
 // answer Fetch.authRequired from the proxy with the pane's proxy token, then pane_opened. close: proc.signal kill
 // and pane_closed with the reason. The agent never holds the CDP stream; it calls these through @trellis/tools pane.*.
+// Ids (docs/spec/05-design.md pane_opened row: pane_id = p-<ulid>): the pane's public id is p-<ulid>, minted here;
+// the core's launch_id stays internal (pane.cdp attach, proc.signal kill) and is never handed to the agent.
 
 import { performance } from "node:perf_hooks";
 import { CdpClient, type CdpSession } from "../driver/cdp.ts";
@@ -10,7 +12,7 @@ import type { PaneActionRequest } from "../driver/actions.ts";
 import { validatePaneUrl } from "../driver/safety.ts";
 import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
 import { type ActOutcome, type OverlayItem, PaneActor } from "./act.ts";
-import { type CoreApi, type EventCtx, PaneControlError, appendEvent } from "./core.ts";
+import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
 import { Lease, type LeaseChange } from "./lease.ts";
 
 export interface OpenParams {
@@ -42,6 +44,7 @@ export interface Pane {
   actor: PaneActor;
   t0: number;
   openedAt: string;
+  /** The core's proc.launch id: only for pane.cdp and proc.signal, never the public pane id. */
   launchId: string;
   closed: boolean;
   /** Pane clock: ms since pane_opened (design 10). */
@@ -89,10 +92,11 @@ export class PaneController {
       app_origin: v.origin,
       viewport: params.viewport ?? { w: 1280, h: 800 },
     });
-    const id = launch.launch_id;
+    const launchId = launch.launch_id;
+    const id = `p-${ulid()}`;
     let cdp: CdpClient | undefined;
     try {
-      cdp = new CdpClient(await api.openStream("pane.cdp", { pane_id: id }));
+      cdp = new CdpClient(await api.openStream("pane.cdp", { pane_id: launchId }));
       const page = await attachPage(cdp);
       await proxyAuth(page, this.o.proxyUser ?? PROXY_USER, launch.proxy_token);
       await page.send("Page.enable").catch(() => {});
@@ -109,7 +113,7 @@ export class PaneController {
         lease,
         t0,
         openedAt: new Date().toISOString(),
-        launchId: id,
+        launchId,
         closed: false,
         clock: () => performance.now() - t0,
         actor: undefined as unknown as PaneActor,
@@ -142,7 +146,7 @@ export class PaneController {
     } catch (err) {
       if (!this.panes.has(id)) {
         cdp?.close();
-        await api.call("proc.signal", { launch_id: id, signal: "kill" }).catch(() => {});
+        await api.call("proc.signal", { launch_id: launchId, signal: "kill" }).catch(() => {});
       }
       throw err;
     }
