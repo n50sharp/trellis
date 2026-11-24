@@ -5,14 +5,14 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 ## For Cheng (plain words)
 
-**The new order.** First the setup and the pages you use to run a mission, ending in a hands-on demo in sprint 11. You install on 3 machines (the Linux box as overlord, one more Linux minion, and ryzen, the Windows PC), give a God's Eye View mission at the overlord, watch the minions work and answer them. The extra capabilities (the mission that changes its own code, fleet memory, rules, backups, admin pages) come after, with nothing dropped from release 1.
+**The new order.** First the setup and the pages you use to run a mission, ending in a hands-on demo in sprint 11. You install on 2 machines (owner 24 Nov: "just a single window machine as minion and another machine Linux or windows as overlord"): the Linux box as overlord and ryzen, the Windows PC, as the only minion. You give a God's Eye View mission at the overlord, watch ryzen work and answer it. The extra capabilities (the mission that changes its own code, fleet memory, rules, backups, admin pages) come after, with nothing dropped from release 1.
 
 **What you can already do today (built, merged):** the Mission page with the board and chat, the Live and Findings tabs, the install line for Linux and Windows, `trellisd doctor`, uninstall, ryzen joined as a minion (e2e007 passed on it). Still to be proven by a live run before sprint 11 starts: e2e008, then the e2e009 run and your own mission on two Linux minions.
 
 **Sprint 11, "set up and see it" (34 points).**
 - Setup: a first-run page on the overlord that gives you the install line for each machine and shows it joining; ryzen able to open the web app (this is the missing piece for Windows); a fuller `doctor`; a clean uninstall.
 - Pages: a Machines page (who is online, what each minion is doing), an Approvals page with one clear card, a Stop button, the phone view of these pages, and no "coming later" tabs.
-- Ends with your demo: install on the 3 machines, give the mission, watch, approve, press Stop, look at it on your phone.
+- Ends with your demo: install on the 2 machines, give the mission, watch ryzen work, approve, press Stop, look at it on your phone.
 
 **Sprint 12 (50 points):** the mission can change code to meet the goal, with the fleet memory it needs; Windows made permanent (signed, survives Defender); Telegram alerts.
 **Sprint 13 (46 points):** rules, traces, backups, signed updates, Windows as overlord, coexistence with Hermes.
@@ -21,8 +21,8 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 **Moved out of the first demo:** everything in sprints 12-14. Nothing leaves release 1 except two board/login stories that are already covered (below); the final exit test moves one sprint later.
 
 **Decisions for you (recommended answer first):**
-1. ryzen (Windows) is in the sprint-11 demo? **Yes.** If the Windows web-app launch is not working by mid-sprint, demo with 2 Linux minions and add ryzen at the end of sprint 12.
-2. Second minion is an LXD container on the Linux box (as in the tests), not a second real machine? **Container.**
+1. ryzen (Windows) is the only minion in the sprint-11 demo (owner 24 Nov). DECIDED. Windows web-app launch is therefore on the critical path and goes first in sprint 11; no Linux-minion fallback.
+2. Overlord for the demo is the Linux box (owner: "Linux or windows"); Windows as overlord stays in sprint 13. **Linux box.**
 3. Windows as a signed, permanent service waits until sprint 12 (ryzen already starts at boot as a scheduled task)? **Yes.**
 4. Windows as overlord waits until sprint 13 (the demo overlord is Linux)? **Yes.**
 5. Release 1 keeps every story and the final exit test moves from end of sprint 13 to end of sprint 14? **Yes.** To ship earlier instead, move general chat page, full navigation, CLI lint, per-minion view and alert rules (28 points) to release 2.
@@ -38,7 +38,7 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 ## 1. Scope rule
 
-"Operations pages" = what the owner needs to run missions on the 3 machines: Mission (board and chat), Live, Findings, Machines (fleet status), Approvals, a Stop control, and the phone view of those. Everything else on the dashboard (full E17-S01 navigation, general chat page E17-S03, memory/skills/plugins, policies, schedules, self-change, observability and settings pages, a11y baseline E17-S08, CLI lint E17-S06) goes to sprint 14 or release 2. Setup = first-run wizard, install line, Windows minion, doctor, uninstall. Points are counted only for what the code does not yet do; "remaining" for a partial story is my estimate (marked), the PRD points are in the table.
+"Operations pages" = what the owner needs to run missions on the 2 machines (1 overlord + ryzen as the only minion): Mission (board and chat), Live, Findings, Machines (fleet status), Approvals, a Stop control, and the phone view of those. Everything else on the dashboard (full E17-S01 navigation, general chat page E17-S03, memory/skills/plugins, policies, schedules, self-change, observability and settings pages, a11y baseline E17-S08, CLI lint E17-S06) goes to sprint 14 or release 2. Setup = first-run wizard, install line, Windows minion, doctor, uninstall. Points are counted only for what the code does not yet do; "remaining" for a partial story is my estimate (marked), the PRD points are in the table.
 
 ## 2. Evidence: story by story (code checked 24 Nov, main at 0cf143a)
 
@@ -67,7 +67,7 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 ## 3. New sprints
 
-**Before sprint 11 (orchestrator, 0 points):** e2e008 green on main (last recorded run `docs/e2e008-linux.txt` still failed S04-S06; fixes since in 4e3ffb4..0cf143a), O10b e2e009 live run, O10c Cheng's live mission on 2 Linux minions. Also make God's Eye View reachable from ryzen (today `http://10.33.93.72:4173/` is an LXD bridge address; any http(s) origin is allowed, commit 313c39a).
+**Before sprint 11 (orchestrator, 0 points):** e2e008 green on main (last recorded run `docs/e2e008-linux.txt` still failed S04-S06; fixes since in 4e3ffb4..0cf143a), O10b e2e009 live run, O10c Cheng's live mission on ryzen. Also make God's Eye View reachable from ryzen (today `http://10.33.93.72:4173/` is an LXD bridge address; any http(s) origin is allowed, commit 313c39a).
 
 ### Sprint 11: set up and see it (34 points), exit test = owner demo
 | Story | Points | Why |
@@ -85,7 +85,7 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 | E17-S07 phone view, operations pages | 3 | use all of it at 375 px |
 | E17-S05 calm cards, operations pages | 2 | one count source |
 
-**Exit test "product in action" (owner, ~30 min):** (1) fresh overlord on the Linux box, open the first-run page; (2) paste the install line on ryzen (Windows) and in the second container, watch both join; (3) Machines page shows 3 nodes online; (4) create the God's Eye View mission in plain words, review the plan, Start; (5) both minions open the app, board moves, Live tab shows both canvases, a finding raises one alert; (6) answer an approval card, let one expire; (7) steer a minion from chat; (8) press Stop, everything halts; (9) repeat steps 3, 6 and 8 on the phone; (10) goal check, confirm or override. Automated companion: e2e008/e2e009 with the Windows lane; `trellisd doctor` and uninstall run on ryzen.
+**Exit test "product in action" (owner, ~30 min):** (1) fresh overlord on the Linux box, open the first-run page; (2) paste the install line on ryzen (Windows), watch it join; (3) Machines page shows 2 nodes online; (4) create the God's Eye View mission in plain words, review the plan, Start; (5) ryzen opens the app, board moves, Live tab shows ryzen's canvas, a finding raises one alert; (6) answer an approval card, let one expire; (7) steer a minion from chat; (8) press Stop, everything halts; (9) repeat steps 3, 6 and 8 on the phone; (10) goal check, confirm or override. Automated companion: e2e008/e2e009 with the Windows lane; `trellisd doctor` and uninstall run on ryzen.
 
 ### Sprint 12: the mission changes code, Windows permanent, Telegram (50)
 | Story | Points | Why |
