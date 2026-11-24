@@ -73,7 +73,7 @@ func resolveReleaseRoot(fs *flag.FlagSet, pf *procFlags, stateDir string) string
 // setupProc registers proc.launch, proc.signal, proc.list, bus.attach and bus.connect on
 // srv. It runs before any endpoint opens, so per-agent endpoints serve bus.connect too.
 func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Server, launcher *supervisor.Launcher,
-	w *ledger.Writer, stopStore *stop.Store, stateDir string, stderr io.Writer) error {
+	w *ledger.Writer, stopStore *stop.Store, stateDir string, stderr io.Writer) (*proc.Service, error) {
 	releaseRoot := resolveReleaseRoot(fs, pf, stateDir)
 	mgr, err := accounts.NewManager(accounts.Config{
 		HomesDir:      pf.homesDir,
@@ -83,7 +83,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 		Principal:     "core",
 	})
 	if err != nil {
-		return fmt.Errorf("accounts: %w", err)
+		return nil, fmt.Errorf("accounts: %w", err)
 	}
 
 	mech := sandbox.Mechanism{Name: sandbox.ModeNone, Reason: "not Linux: ACLs, Job Object and WFP fence instead"}
@@ -101,7 +101,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("resolve trellisd path: %w", err)
+		return nil, fmt.Errorf("resolve trellisd path: %w", err)
 	}
 
 	svc := &proc.Service{
@@ -121,5 +121,5 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 	}
 	svc.Register(srv)
 	bus.NewBroker(svc.Running).Register(srv)
-	return nil
+	return svc, nil
 }
