@@ -1,0 +1,520 @@
+//go:build e2e && privileged
+
+// LXD topology rig for e2e009 (specs/009-missions/spec.md "Environment"): one overlord container, two Linux minion
+// containers joined with the sprint-7 install line, the host's tailnet identity as the owner on :4443, a scripted
+// fake model upstream on the LXD bridge for the overlord planner and both minion agents, and the test app reached at
+// TRELLIS_E2E_APP_ORIGIN through each minion's pane tunnel. Nothing here names an app.
+package e2e009_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/release"
+)
+
+type e9Minion struct {
+	box    *lxdBox
+	host   string
+	nodeID string
+}
+
+type e9Rig struct {
+	t           *testing.T
+	env         e9Env
+	root        string
+	ov          *lxdBox
+	mns         []*e9Minion
+	ovNodeID    string
+	ovAddr      string
+	ovHost      string
+	bridgeIP    string
+	upstream    *fakeUpstream
+	ownerClient *http.Client
+	mission     missionSpec
+}
+
+func setupE9Rig(t *testing.T) *e9Rig {
+	t.Helper()
+	requirePrivileged(t)
+	if !lxdEnabled() {
+		t.Skip("e2e009 requires LXD (lxc)")
+	}
+	env := resolveE9Env(t)
+	if len(env.images) == 0 {
+		t.Fatal("no LXD images configured in TRELLIS_E2E_IMAGES")
+	}
+	spec, err := loadMissionSpec(env.missionFile)
+	if err != nil {
+		t.Fatalf("mission testdata %s: %v", env.missionFile, err)
+	}
+	root := makeTempRoot(t, "trellis-test-e9-")
+	bridgeIP := lxdBridgeIPv4(t)
+	upstream := startFakeUpstream(t, bridgeIP, func(_ *upstreamRequest, _ int) upstreamReply {
+		return upstreamReply{Text: []string{"ok"}}
+	})
+
+	// Stage the aux bundle once on the host (release manager writes stage/activate to a host ledger, as e2e008).
+	auxStage := filepath.Join(root, "aux-stage")
+	priv := mustGenKey(t)
+	pub := priv.Public().(ed25519.PublicKey)
+	bundleDir, sig := stageAuxBundle009(t, env.auxDir, auxStage, "9.0.0", priv, env.nodeExe)
+	relRoot := filepath.Join(root, "rel-stage")
+	if err := os.MkdirAll(filepath.Join(relRoot, "core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostLedger, err := ledger.Open(filepath.Join(root, "host-ledger.db"), "host-e9")
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = hostLedger.Close() })
+	rmgr, err := release.NewManager(release.Config{
+		Root: relRoot, Ledger: hostLedger, Principal: "admin",
+		PinnedKey: pub, PinnedKeyID: "k1", ProbationDuration: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("release.NewManager: %v", err)
+	}
+	if err := rmgr.Stage(bundleDir, sig); err != nil {
+		t.Fatalf("release.Stage: %v", err)
+	}
+	if err := rmgr.Activate(); err != nil {
+		t.Fatalf("release.Activate: %v", err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	_ = rmgr.Healthy()
+	auxSlotLocal, err := rmgr.SlotDir(release.SlotA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auxStateJSON, err := os.ReadFile(filepath.Join(relRoot, "aux", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ovName := testHostname("e9-ov")
+	mnNames := []string{testHostname("e9-mn1"), testHostname("e9-mn2")}
+
+	rig := &e9Rig{
+		t: t, env: env, root: root, ovHost: ovName, bridgeIP: bridgeIP, upstream: upstream,
+		ownerClient: &http.Client{Timeout: 30 * time.Second}, mission: spec,
+		mns: []*e9Minion{{host: mnNames[0]}, {host: mnNames[1]}},
+	}
+
+	// Launch the three containers concurrently.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); rig.ov = launchLXDBox(t, env.images[0], ovName, false) }()
+	for _, m := range rig.mns {
+		go func(m *e9Minion) { defer wg.Done(); m.box = launchLXDBox(t, env.images[0], m.host, true) }(m)
+	}
+	wg.Wait()
+
+	var prep sync.WaitGroup
+	prep.Add(1 + len(rig.mns))
+	go func() { defer prep.Done(); rig.setupOverlord(t, auxSlotLocal, auxStateJSON) }()
+	for _, m := range rig.mns {
+		go func(m *e9Minion) { defer prep.Done(); rig.prepareMinionBase(t, m, auxSlotLocal, auxStateJSON) }(m)
+	}
+	prep.Wait()
+
+	// Join one minion at a time: the install line borrows a proxy device and /etc/hosts entry per minion.
+	for _, m := range rig.mns {
+		rig.joinAndStartMinion(t, m)
+	}
+
+	t.Cleanup(func() {
+		for _, m := range rig.mns {
+			logoutContainerTSNet(t, m.box, root, e9StateDir, m.host)
+		}
+		logoutContainerTSNet(t, rig.ov, root, e9StateDir, ovName)
+	})
+
+	// The test app must answer from every minion (through the host's LXD routing); a dead app is a setup failure.
+	for _, m := range rig.mns {
+		waitUntil(t, 30*time.Second, m.host+" reaches the test app", func() bool {
+			_, err := m.box.exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "5", env.appOrigin+"/")
+			return err == nil
+		})
+	}
+	return rig
+}
+
+// stageAuxBundle009 stages the aux workspace (incl. @trellis/mission static assets) as a signed bundle.
+func stageAuxBundle009(t *testing.T, auxDir, dst, version string, priv ed25519.PrivateKey, nodeExe string) (string, []byte) {
+	t.Helper()
+	dir, sig := stageAuxBundle009Base(t, auxDir, dst, version, priv, nodeExe)
+	for _, rel := range []string{"packages/mission/static/index.html", "packages/canvas/static/index.html"} {
+		requireNonEmptyFile(t, "aux bundle "+rel, filepath.Join(dir, rel))
+	}
+	return dir, sig
+}
+
+func modelEgressConfig(bridgeIP string, port int, agent string) (cedar, egress, models string) {
+	cedar = fmt.Sprintf(`
+@id("e2e009-permit-model-upstream-%[1]s")
+permit (
+	principal == Agent::"%[1]s",
+	action == Action::"net.request",
+	resource is Resource
+)
+when {
+	!(resource has scheme && resource.scheme == "tunnel") &&
+	resource.host == "%[2]s" &&
+	context.risk >= 1 &&
+	context.risk <= 3
+};
+`, agent, bridgeIP)
+	egress = fmt.Sprintf(`[profile.anthropic]
+base_url = "http://%s:%d"
+secret = "anthropic"
+header = "x-api-key"
+model = true
+provider = "anthropic"
+timeout_s = 60
+agents = [%q]
+`, bridgeIP, port, agent)
+	models = fmt.Sprintf(`[model.%q]
+provider = "anthropic"
+api = "anthropic-messages"
+egress_profile = "anthropic"
+context_window = 200000
+max_output = 4096
+cost_input = 3.0
+cost_output = 15.0
+capabilities = ["text", "tools"]
+`, e9ModelPrimary)
+	return cedar, egress, models
+}
+
+func agentConfig(persona string, toolsets []string) string {
+	q := make([]string, len(toolsets))
+	for i, s := range toolsets {
+		q[i] = fmt.Sprintf("%q", s)
+	}
+	return fmt.Sprintf(`persona = %q
+role = "tester"
+model = %q
+toolsets = [%s]
+
+[caps]
+turns = 16
+tool_calls = 40
+input_tokens = 5000000
+wall_s = 240
+`, persona, e9ModelPrimary, strings.Join(q, ", "))
+}
+
+func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []byte) {
+	t.Helper()
+	deb := findLinuxDeb(t, r.env.releaseDir)
+	r.ov.pushFile(t, deb, "/tmp/trellis.deb")
+	r.ov.mustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
+	r.ov.mustExec(t, "rm", "-f", "/tmp/trellis.deb")
+
+	r.ov.installNodeLibs(t)
+	r.ov.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	r.ov.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	r.ov.pushDir(t, auxSlotLocal, e9AuxSlotDir)
+	r.ov.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	r.ov.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+
+	getStage := filepath.Join(r.root, "ov-get")
+	if err := stageGetDir(r.env.releaseDir, r.env.repoRoot, getStage); err != nil {
+		t.Fatalf("stageGetDir: %v", err)
+	}
+	r.ov.pushDir(t, getStage, "/var/lib/trellis/get")
+
+	ovKeyRaw, err := os.ReadFile(r.env.overlordKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ov.writeFile(t, filepath.Join(e9StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
+	r.ov.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
+	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\n"), 0o644)
+	r.ov.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
+
+	coreToml := fmt.Sprintf(`[fleet]
+enabled = true
+hostname = %q
+authkey_file = "%s/fleetd/authkey"
+get_dir = "/var/lib/trellis/get"
+owner_login = %q
+heartbeat_s = 2
+lease_s = 10
+cred_ttl_s = 120
+require_cred = true
+`, r.ovHost, e9StateDir, r.env.ownerLogin)
+	r.ov.writeFile(t, "/etc/trellis/core.toml", []byte(coreToml), 0o600)
+	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "role", "set", "overlord", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db")
+
+	// The overlord planner is an ordinary agent turn (design decision 4) on the fake model.
+	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9PlannerAgent)
+	r.ov.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
+	cedar, egress, models := modelEgressConfig(r.bridgeIP, r.upstream.port(), e9PlannerAgent)
+	basePolicy, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ov.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
+	r.ov.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
+	r.ov.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
+	r.ov.writeFile(t, "/etc/trellis/aux/agents/"+e9PlannerAgent+".toml",
+		[]byte(agentConfig("You are the trellis spec-009 e2e overlord planner.", []string{"memory", "history"})), 0o644)
+
+	r.ov.mustExec(t, "systemctl", "daemon-reload")
+	r.ov.mustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
+
+	waitUntil(t, 45*time.Second, "overlord realm active", func() bool {
+		out, err := r.ov.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
+		if err != nil {
+			return false
+		}
+		var st fleetd.RealmStatus
+		if json.Unmarshal([]byte(out), &st) != nil {
+			return false
+		}
+		if st.State == "active" && st.Addr != "" {
+			r.ovAddr = st.Addr
+			return true
+		}
+		return false
+	})
+	stOut := r.ovCallAdmin(t, "fleet.status", nil)
+	var fst fleetd.Status
+	_ = json.Unmarshal(stOut, &fst)
+	r.ovNodeID = fst.NodeID
+
+	startContainerAuxService(t, r.ov)
+}
+
+func (r *e9Rig) prepareMinionBase(t *testing.T, m *e9Minion, auxSlotLocal string, auxStateJSON []byte) {
+	t.Helper()
+	m.box.mustExec(t, "sh", "-c",
+		"export DEBIAN_FRONTEND=noninteractive && "+
+			"apt-get update -qq && "+
+			"apt-get install -y -qq curl ca-certificates bubblewrap fonts-dejavu-core iproute2 procps "+
+			"libnss3 libnspr4 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 "+
+			"libgbm1 libpango-1.0-0 libcairo2 libxshmfence1 libdbus-1-3 libexpat1 libxcb1 libx11-6 libxext6 libglib2.0-0 && "+
+			"(apt-get install -y -qq libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libasound2t64 || "+
+			"apt-get install -y -qq libatk1.0-0 libatk-bridge2.0-0 libcups2 libasound2)")
+
+	m.box.installNodeLibs(t)
+	m.box.pushFile(t, r.env.nodeExe, "/opt/trellis/bin/node")
+	m.box.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
+	m.box.pushDir(t, r.env.chromeDir, e9ChromeDir)
+	m.box.mustExec(t, "chmod", "-R", "a+rX", e9ChromeDir)
+	m.box.mustExec(t, "chmod", "0755", e9ChromeBin)
+	m.box.mustExec(t, e9ChromeBin, "--version")
+
+	m.box.pushDir(t, auxSlotLocal, e9AuxSlotDir)
+	m.box.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	m.box.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+}
+
+func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
+	t.Helper()
+	keyRaw, err := os.ReadFile(r.env.minionAuthFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ov.writeFile(t, "/tmp/e9-mn-authkey", keyRaw, 0o600)
+	line := strings.TrimSpace(r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
+		"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP,
+		"--authkey-file", "/tmp/e9-mn-authkey"))
+	r.ov.mustExec(t, "rm", "-f", "/tmp/e9-mn-authkey")
+
+	_, jarg, err := extractJoinArg(line)
+	if err != nil {
+		t.Fatalf("parse invite line (%s): %v", redactInstallLine(line), err)
+	}
+	getHost, getPort, err := parseGetURLHostPort(jarg.GetURL)
+	if err != nil {
+		t.Fatalf("parse get_url: %v", err)
+	}
+
+	paneToml := fmt.Sprintf("[pane]\nenabled = true\nchromium_path = %q\nchromium_sha256 = %q\n", e9ChromeBin, r.env.chromeSHA256)
+	m.box.writeFile(t, "/etc/trellis/core.toml", []byte(paneToml), 0o600)
+
+	proxyDev := "trellis-get"
+	m.box.addProxyDevice(t, proxyDev, "127.0.0.1:"+getPort, net.JoinHostPort(r.ovAddr, getPort))
+	shortHost := strings.Split(getHost, ".")[0]
+	hostsLine := fmt.Sprintf("127.0.0.1 %s %s # trellis-e9-tmp", getHost, shortHost)
+	m.box.mustExec(t, "sh", "-c", fmt.Sprintf("cp /etc/hosts /etc/hosts.e9bak && printf '%%s\\n' %q >> /etc/hosts", hostsLine))
+	cleanupProxy := func() {
+		_, _ = m.box.exec("sh", "-c", "if [ -f /etc/hosts.e9bak ]; then mv /etc/hosts.e9bak /etc/hosts; fi")
+		m.box.removeDevice(proxyDev)
+	}
+	t.Cleanup(cleanupProxy)
+
+	pasteCmd := strings.ReplaceAll(line, "&& sudo sh ", "&& sh ")
+	start := time.Now()
+	out, err := m.box.exec("sh", "-c", pasteCmd)
+	if err != nil {
+		t.Fatalf("%s: pasted Linux install line failed (%v, %s):\n%s", m.host, err, time.Since(start), redactInstallLine(out))
+	}
+	cleanupProxy()
+	m.box.mustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
+
+	m.nodeID = strings.TrimSpace(m.box.mustExec(t, "cat", e9StateDir+"/fleetd/node_id"))
+	if m.nodeID == "" {
+		t.Fatalf("%s missing fleetd/node_id after join", m.host)
+	}
+	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "scope", m.nodeID, "add", "work",
+		"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP)
+
+	m.box.mustExec(t, "systemctl", "stop", "trellis-boot.service")
+	m.box.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9MinionAgent)
+	m.box.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
+
+	basePolicy, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cedar, egress, models := modelEgressConfig(r.bridgeIP, r.upstream.port(), e9MinionAgent)
+	appHost, appPort := originHostPort(r.env.appOrigin)
+	cedar += fmt.Sprintf(`
+@id("e2e009-permit-app-tunnel")
+permit (
+	principal == Agent::"%s",
+	action == Action::"net.request",
+	resource is Resource
+)
+when {
+	resource has scheme &&
+	resource.scheme == "tunnel" &&
+	resource.host == "%s" &&
+	(! (resource has port) || resource.port == "%s") &&
+	context.risk >= 1 &&
+	context.risk <= 3
+};
+`, e9MinionAgent, appHost, appPort)
+	m.box.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
+	m.box.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
+	m.box.writeFile(t, "/etc/trellis/sandbox.toml", []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"), 0o644)
+	m.box.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
+	m.box.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
+	m.box.writeFile(t, "/etc/trellis/aux/agents/"+e9MinionAgent+".toml",
+		[]byte(agentConfig("You are the trellis spec-009 e2e minion agent.", []string{"files", "web", "memory", "history", "escalation", "pane"})), 0o644)
+	m.box.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n[handover]\ndaily = \"03:00\"\n"), 0o644)
+
+	m.box.mustExec(t, "systemctl", "start", "trellis-boot.service")
+	waitUntil(t, 45*time.Second, m.host+" link up", func() bool {
+		raw, err := callBoxRPC(m.box, e9CoreAdminEP, true, "fleet.status", nil)
+		if err != nil {
+			return false
+		}
+		var st fleetd.Status
+		return json.Unmarshal(raw, &st) == nil && st.Link == "up"
+	})
+	startContainerAuxService(t, m.box)
+}
+
+func startContainerAuxService(t *testing.T, box *lxdBox) {
+	t.Helper()
+	unit := fmt.Sprintf(`[Unit]
+Description=Trellis Aux Service
+After=trellis-boot.service
+Requires=trellis-boot.service
+
+[Service]
+Type=simple
+ExecStart=/opt/trellis/bin/node %s/packages/aux-node/src/main.ts --socket %s --aux-socket %s --aux-config /etc/trellis/aux --aux-state /var/lib/trellis/aux-state --interval-ms 1000
+StandardOutput=append:%s
+StandardError=append:%s
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+`, e9AuxSlotDir, e9CoreAuxEP, e9AuxEP, e9AuxLog, e9AuxLog)
+	box.writeFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
+	box.mustExec(t, "systemctl", "daemon-reload")
+	box.mustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
+	waitUntil(t, 30*time.Second, box.name+" aux.v1 socket ready", func() bool {
+		_, err := box.exec("test", "-S", e9AuxEP)
+		return err == nil
+	})
+}
+
+func (r *e9Rig) ovCallAdmin(t *testing.T, method string, params any) json.RawMessage {
+	t.Helper()
+	res, err := callBoxRPC(r.ov, e9CoreAdminEP, true, method, params)
+	if err != nil {
+		t.Fatalf("ov %s: %v", method, err)
+	}
+	return res
+}
+
+// ownerJSON is the owner's browser: the host's own tailnet identity calling the overlord front door on :4443.
+func (r *e9Rig) ownerJSON(t *testing.T, method, path string, body any) (int, []byte) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, r.canvasURL(path), rd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := r.ownerClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+// ownerOK decodes a 2xx owner response into out (nil to ignore the body).
+func (r *e9Rig) ownerOK(t *testing.T, method, path string, body, out any) {
+	t.Helper()
+	code, b := r.ownerJSON(t, method, path, body)
+	if code/100 != 2 {
+		t.Fatalf("%s %s: status %d: %s", method, path, code, string(b))
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatalf("%s %s: decode: %v (%s)", method, path, err, string(b))
+		}
+	}
+}
+
+// openCanvasStream opens the sprint-8 canvas stream of a minion's pane through the front door (the owner's view).
+func (r *e9Rig) openCanvasStream(t *testing.T, ctx context.Context, nodeID, paneID string) (*http.Response, *canvasStreamReader) {
+	t.Helper()
+	u := r.canvasURL(fmt.Sprintf("/canvas/%s/%s/stream?profile=full", url.PathEscape(nodeID), url.PathEscape(paneID)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		t.Fatalf("open stream %s: %v", u, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		t.Fatalf("GET %s status=%d body=%s", u, resp.StatusCode, string(b))
+	}
+	return resp, newCanvasStreamReader(resp.Body)
+}

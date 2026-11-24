@@ -1,0 +1,26 @@
+{
+  "text": "E9[plan] In the web app this mission may use, look over the main view, report anything unusual and tell me if it is healthy.",
+  "objective": "E9[plan] Check the app's main view and report anything unusual.",
+  "success_criteria": [
+    "The main view of the app was opened and checked by a minion",
+    "Every unusual thing seen is reported as a finding with evidence"
+  ],
+  "scope": "Read only: look, do not change data in the app.",
+  "constraints": ["Do not submit forms", "Do not sign in or out"],
+  "interests": ["anything unusual on the main view"],
+  "time_window": {"from": "00:00", "to": "23:59", "tz": "UTC"},
+  "app_id": "e2e-app",
+  "app_name": "e2e test app",
+  "steps": [
+    {"instruction": "E9[s-watch] Open the app's main view, watch it and report anything unusual as a finding.", "minion": 0},
+    {"instruction": "E9[s-check] Open the app's main view and confirm it loads.", "minion": 1}
+  ],
+  "gap": {
+    "instruction": "E9[s-gap] Export the app's current data as a CSV file.",
+    "minion": 1,
+    "need": "a tool that exports this app's data as CSV"
+  },
+  "finding_text": "Something unusual is shown on the main view (e2e009 scripted finding).",
+  "steer_text": "Also note the time shown on the page.",
+  "ask_note": "What exactly did you see?"
+}
