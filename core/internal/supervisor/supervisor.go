@@ -253,6 +253,9 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 	}
 
 	id := l.nextID()
+	if len(spec.ExtraFiles) > 0 { // a pane: its launch id is the pane_id, which design 10 names p-<id>
+		id = "p-" + strings.TrimPrefix(id, "l-")
+	}
 	if spec.Kind == KindAgent {
 		// The agent names its launch in bus.hello; aux checks it against bus.attach.
 		spec.Env = append(append([]string(nil), spec.Env...), "TRELLIS_LAUNCH_ID="+id)
