@@ -1,0 +1,88 @@
+// T107 minion mission runner: ports and payload types (specs/009-missions/spec.md design decisions 2, 3, 9 and 10;
+// scenario 3; spec 008 decisions 1 and 7: the agent drives apps only through the A10 controller and the pane tools).
+// The runner never talks to a socket, a browser or the agent loop itself: every surface is an injected port so
+// aux-node wires the real A10 controller / E16-S08 desktop and the agent runtime, and tests use fakes.
+
+import type { minion } from "@trellis/fleet";
+
+export type TaskAssign = minion.TaskAssign;
+
+/** A mission task's app record (decision 2): a web origin or a desktop launch command; never a fixed app. */
+export type RunnerApp =
+  | { app_id: string; source: "web"; origin: string; name?: string }
+  | { app_id: string; source: "desktop"; command: string; name?: string };
+
+/** What the runner needs from A10: open a canvas (web pane or E16-S08 virtual desktop, one viewer) and close it. */
+export interface AppHost {
+  open(p: {
+    agentId: string;
+    sessionId: string;
+    source: "web" | "desktop";
+    /** web: the app origin. */
+    url?: string;
+    /** desktop: the launch command run on the virtual desktop. */
+    command?: string;
+    /** Stamped on every pane_action appended for this canvas (decision 9). */
+    mission_id: string;
+    task_id: string;
+  }): Promise<{ pane_id: string }>;
+  close(pane_id: string): Promise<void>;
+}
+
+/** One agent step (a tool batch) as the agent loop reports it. */
+export interface AgentStep {
+  /** Tool names called in the batch. */
+  tools?: string[];
+  /** Plain words: what the step did. */
+  summary: string;
+}
+
+/** An E28 steer, appended by the agent loop as event kind `steer` {text, by} after the current tool batch. */
+export interface Steer {
+  text: string;
+  by: string;
+}
+
+/** I/O the runner gives the agent loop for one mission turn. */
+export interface TurnIO {
+  /** Called after each tool batch; returns the steers to append (event kind steer) before the next model call. */
+  step(s: AgentStep): Promise<Steer[]>;
+  signal?: AbortSignal;
+}
+
+export interface MissionTurnRequest {
+  agent: string;
+  session_id: string;
+  turn_id: string;
+  text: string;
+  trigger: string;
+  model?: string;
+  skills?: string[];
+  /** Tool names given to the agent for this turn: pane_* plus mission_finding (T108). */
+  tools: string[];
+  pane_id: string;
+  mission_id: string;
+  task_id: string;
+}
+
+export interface MissionTurnOutcome {
+  /** end | cancelled | error | app_crash | approval_expired | any aux-api turn.run stop_reason. */
+  stop_reason: string;
+  text?: string;
+  /** Set when a step needs a tool the agent lacks: the need in plain words (E36-S16 change-proposal input). */
+  capability_gap?: string;
+  /** Free-form detail for a failure. */
+  detail?: string;
+}
+
+/** Port to the agent runtime for mission turns (tools + step reporting + steer). */
+export interface MissionAgentPort {
+  runTurn(req: MissionTurnRequest, io: TurnIO): Promise<MissionTurnOutcome>;
+}
+
+/** `task.steer` payload (O2M, spec 009 O10a): owner text for a minion's task. */
+export interface TaskSteer {
+  task_id: string;
+  text: string;
+  by: string;
+}

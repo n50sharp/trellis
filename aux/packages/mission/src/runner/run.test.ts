@@ -1,0 +1,242 @@
+// T107 tests: the mission runner on the real A8 TaskRunner with a fake core sender, a fake A10 and a fake agent.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { minion } from "@trellis/fleet";
+import {
+  BLOCK_AGENT_CRASH,
+  BLOCK_CAPABILITY_GAP,
+  BLOCK_ORIGIN_NOT_ALLOWED,
+  MISSION_TOOLS,
+  NOT_RUNNING_NOTE,
+  createMissionRunner,
+} from "./index.ts";
+import type { MissionAgentPort, MissionTurnRequest, TurnIO } from "./types.ts";
+
+type Sent = { kind: string; payload: Record<string, unknown> };
+type Ledger = { kind: string; payload: Record<string, unknown> };
+
+function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Promise<{ stop_reason: string; text?: string; capability_gap?: string }>) {
+  const sent: Sent[] = [];
+  const ledger: Ledger[] = [];
+  const opened: Array<Record<string, unknown>> = [];
+  const closed: string[] = [];
+  const turns: MissionTurnRequest[] = [];
+  const sender: minion.FleetSender = {
+    send: async (kind, payload) => {
+      sent.push({ kind, payload });
+    },
+  };
+  const h = {} as Harness;
+  const agent: MissionAgentPort = {
+    runTurn: (req, io) => {
+      turns.push(req);
+      return agentRun(req, io, h);
+    },
+  };
+  const mr = createMissionRunner({
+    host: {
+      open: async (p) => {
+        opened.push({ ...p });
+        return { pane_id: `pane-${opened.length}` };
+      },
+      close: async (id) => {
+        closed.push(id);
+      },
+    },
+    agent,
+    allowOrigin: (o) => o === "http://app.test:4173",
+    storeBlob: async (text) => `sha256:${Buffer.from(text).toString("hex").slice(0, 16)}`,
+    sender,
+  });
+  const append = mr.wrapAppend((kind, payload) => {
+    ledger.push({ kind, payload });
+  });
+  // Fake A10: an agent action on a pane appends pane_action through the (wrapped) appender.
+  h.act = (pane_id: string, step: number) => append("pane_action", { pane_id, step, actor: "agent", kind: "click" });
+  const blobs = new Map<string, string>();
+  const runner = new minion.TaskRunner({
+    sender: mr.sender(sender),
+    agents: mr.agents({
+      listAgents: async () => [{ agent: "m1" }],
+      runTurn: async () => ({ stop_reason: "end", text: "plain" }),
+      cancelTurn: async () => {},
+    }),
+    defaultAgent: "m1",
+    storeResult: mr.storeResult(async (_t, text) => {
+      blobs.set(text, text);
+      return "sha256:plain";
+    }),
+    scheduleEvery: () => () => {},
+  });
+  mr.install(runner);
+  Object.assign(h, { sent, ledger, opened, closed, turns, mr, runner });
+  return h;
+}
+
+interface Harness {
+  sent: Sent[];
+  ledger: Ledger[];
+  opened: Array<Record<string, unknown>>;
+  closed: string[];
+  turns: MissionTurnRequest[];
+  mr: ReturnType<typeof createMissionRunner>;
+  runner: minion.TaskRunner;
+  act: (pane_id: string, step: number) => void;
+}
+
+function webTask(id: string, origin = "http://app.test:4173") {
+  return {
+    task_id: id,
+    run_id: `run-${id}`,
+    mission_id: "mis-1",
+    app_id: "app-1",
+    app: { app_id: "app-1", source: "web", origin, name: "Tracker" },
+    body: JSON.stringify({
+      mission_id: "mis-1",
+      app_origin: origin,
+      instruction: "track flight SQ-482",
+      objective: "know where SQ-482 is",
+      interests: ["diversions", "delays"],
+    }),
+  };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test("web task: pane opened on the origin, instruction + objective + interests + tools, progress then result blob", async () => {
+  const h = await setup(async (req, io, h) => {
+    h.act(req.pane_id, 1);
+    await io.step({ summary: "opened the flight list", tools: ["pane_snapshot"] });
+    h.act(req.pane_id, 2);
+    await io.step({ summary: "x".repeat(400) });
+    return { stop_reason: "end", text: "SQ-482 on time" };
+  });
+  await h.runner.assign(webTask("t1"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 1);
+  assert.deepEqual(h.opened[0], {
+    agentId: "m1",
+    sessionId: h.turns[0]!.session_id,
+    source: "web",
+    url: "http://app.test:4173",
+    mission_id: "mis-1",
+    task_id: "t1",
+  });
+  const t = h.turns[0]!;
+  assert.deepEqual(t.tools, [...MISSION_TOOLS]);
+  assert.match(t.text, /track flight SQ-482/);
+  assert.match(t.text, /know where SQ-482 is/);
+  assert.match(t.text, /diversions; delays/);
+  assert.equal(t.mission_id, "mis-1");
+  // pane_action under this run carries the mission ids.
+  assert.equal(h.ledger.length, 2);
+  for (const e of h.ledger) {
+    assert.equal(e.payload["mission_id"], "mis-1");
+    assert.equal(e.payload["task_id"], "t1");
+  }
+  // claim → progress (step 1) → progress (step 2, clipped) → result
+  assert.deepEqual(h.sent.map((s) => s.kind), ["task.claim", "task.progress", "task.progress", "task.result"]);
+  assert.equal(h.sent[1]!.payload["text"], "step 1: opened the flight list (pane_snapshot)");
+  assert.equal((h.sent[2]!.payload["text"] as string).length, 200);
+  for (const s of h.sent.slice(1)) assert.equal(s.payload["mission_id"], "mis-1");
+  const ref = h.sent[3]!.payload["result_ref"] as string;
+  assert.match(ref, /^sha256:/);
+  assert.notEqual(ref, "sha256:plain");
+  assert.deepEqual(h.closed, [], "canvas stays open after a good end");
+});
+
+test("desktop task: virtual desktop opened on the launch command, no app name in code", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "ok" }));
+  await h.runner.assign({
+    task_id: "d1",
+    run_id: "run-d1",
+    mission_id: "mis-1",
+    app: { app_id: "cctv", source: "desktop", command: "/opt/some-app --camera 7" },
+    body: JSON.stringify({ mission_id: "mis-1", instruction: "watch camera 7" }),
+  });
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened[0]!["source"], "desktop");
+  assert.equal(h.opened[0]!["command"], "/opt/some-app --camera 7");
+  assert.equal(h.opened[0]!["url"], undefined);
+  assert.equal(h.sent.at(-1)!.kind, "task.result");
+});
+
+test("an origin outside policy is refused before launch", async () => {
+  const h = await setup(async () => ({ stop_reason: "end" }));
+  await h.runner.assign(webTask("t2", "http://other.test:80"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 0);
+  assert.equal(h.turns.length, 0);
+  assert.equal(h.sent.at(-1)!.kind, "task.blocked");
+  assert.equal(h.sent.at(-1)!.payload["block_reason"], BLOCK_ORIGIN_NOT_ALLOWED);
+});
+
+test("task.steer for a running task lands after the current tool batch as an E28 steer", async () => {
+  let inBatch!: () => void;
+  const started = new Promise<void>((r) => (inBatch = r));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const events: Array<{ kind: string; text?: string }> = [];
+  const h = await setup(async (_req, io) => {
+    events.push({ kind: "tool_batch_1" });
+    inBatch();
+    await gate;
+    for (const s of await io.step({ summary: "batch 1" })) events.push({ kind: "steer", text: s.text });
+    events.push({ kind: "tool_batch_2" });
+    for (const s of await io.step({ summary: "batch 2" })) events.push({ kind: "steer", text: s.text });
+    return { stop_reason: "end", text: "done" };
+  });
+  await h.runner.assign(webTask("t3"));
+  await started;
+  assert.equal(await h.mr.steer({ task_id: "t3", text: "look at gate B12", by: "human:owner" }), "steered");
+  release();
+  await h.runner.idle();
+  await tick();
+  assert.deepEqual(events, [
+    { kind: "tool_batch_1" },
+    { kind: "steer", text: "look at gate B12" },
+    { kind: "tool_batch_2" },
+  ]);
+});
+
+test("task.steer for a task that is not running: 'not running, note kept', text goes to the next turn", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "ok" }));
+  assert.equal(await h.mr.steer({ task_id: "t4", text: "also check delays", by: "human:owner" }), "kept");
+  assert.deepEqual(h.sent.at(-1), { kind: "task.progress", payload: { task_id: "t4", text: NOT_RUNNING_NOTE } });
+  await h.runner.assign(webTask("t4"));
+  await h.runner.idle();
+  await tick();
+  assert.match(h.turns[0]!.text, /Owner note: also check delays/);
+});
+
+test("agent crash → task.blocked agent_crash, canvas closed", async () => {
+  const h = await setup(async () => {
+    throw new Error("loop died");
+  });
+  await h.runner.assign(webTask("t5"));
+  await h.runner.idle();
+  await tick();
+  const last = h.sent.at(-1)!;
+  assert.equal(last.kind, "task.blocked");
+  assert.equal(last.payload["block_reason"], BLOCK_AGENT_CRASH);
+  assert.equal(last.payload["mission_id"], "mis-1");
+  assert.deepEqual(h.closed, ["pane-1"]);
+});
+
+test("capability gap → task.blocked capability_gap with the need in plain words", async () => {
+  const h = await setup(async (_r, io) => {
+    await io.step({ summary: "found the camera list" });
+    return { stop_reason: "end", capability_gap: "a tool to read the camera's motion log" };
+  });
+  await h.runner.assign(webTask("t6"));
+  await h.runner.idle();
+  await tick();
+  const last = h.sent.at(-1)!;
+  assert.equal(last.kind, "task.blocked");
+  assert.equal(last.payload["block_reason"], BLOCK_CAPABILITY_GAP);
+  assert.equal(last.payload["detail"], "a tool to read the camera's motion log");
+  assert.deepEqual(h.closed, ["pane-1"]);
+});

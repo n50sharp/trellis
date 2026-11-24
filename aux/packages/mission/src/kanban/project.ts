@@ -1,0 +1,371 @@
+// T109 mission kanban: a read-side projection of the replicated ledger (E36-S04).
+// Specification references:
+// - specs/009-missions/spec.md design decision 5 (the board is a derived projection rebuilt from the ledger, event to
+//   screen within 2 s), decision 6 (columns from E31 task state), decision 9 (pane_action carries mission_id/task_id),
+//   scenario 4 (In progress card with its last progress line; one click opens the minion's app on the canvas)
+// - specs/009-missions/tasks.md sprint 10 wave 0: GET /mission/api/<id>/kanban card shape and column map
+//
+// Nothing here is stored: apply() folds ledger events into memory, so a restart replays the ledger (rebuild()).
+// The app of a card is whatever the task's app record names; no app is known here.
+
+export const COLUMNS = ["todo", "assigned", "in_progress", "needs_you", "done"] as const;
+export type Column = (typeof COLUMNS)[number];
+
+export const PROGRESS_MAX = 200;
+export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000;
+
+export interface KanbanCard {
+  task_id: string;
+  mission_id: string;
+  title: string;
+  /** The minion working (or assigned) the task; null while it waits for "any capable minion". */
+  minion: string | null;
+  /** App name from the task's app record (name, else app_id, else origin). */
+  app: string | null;
+  state: string;
+  block_reason?: string;
+  /** In progress and the minion missed heartbeats. */
+  degraded: boolean;
+  /** Last task.progress text, at most 200 characters. */
+  progress: string;
+  /** Label of the last pane_action under this task. */
+  last_step: string;
+  pane_id?: string;
+  /** Open chat action (alert or approval) waiting on the owner. */
+  msg_id?: string;
+}
+
+export interface MinionStatus {
+  minion: string;
+  online: boolean;
+  /** Milliseconds since its last heartbeat or task activity; null when never seen. */
+  heartbeat_age_ms: number | null;
+  current_task: string | null;
+}
+
+export type Columns = Record<Column, KanbanCard[]>;
+
+export interface KanbanBoard {
+  mission_id?: string;
+  minion?: string;
+  columns: Columns;
+  minions: MinionStatus[];
+}
+
+/** The part of a ledger event the projection reads (a LedgerEvent from @trellis/aux-sdk fits). */
+export interface KanbanEvent {
+  seq?: number;
+  event_id?: string;
+  kind: string;
+  ts?: string;
+  payload?: unknown;
+}
+
+interface TaskRow {
+  task_id: string;
+  mission_id: string;
+  title: string;
+  assignee: string;
+  claimed_by: string | null;
+  app: string | null;
+  state: string;
+  block_reason?: string;
+  block_final: boolean;
+  progress: string;
+  last_step: string;
+  pane_id?: string;
+  seq: number;
+}
+
+type P = Record<string, unknown>;
+
+const s = (p: P, k: string): string | undefined => (typeof p[k] === "string" && p[k] !== "" ? (p[k] as string) : undefined);
+
+/** Column of a task state (decision 6). blockFinal: the block ends the task; openAction: a chat action waits on the owner. */
+export function columnOf(state: string, opts: { blockFinal?: boolean; openAction?: boolean } = {}): Column {
+  if (state === "done" || state === "accepted") return "done";
+  if (state === "blocked") return opts.blockFinal ? "done" : "needs_you";
+  if (opts.openAction || state === "returned" || state === "review") return "needs_you";
+  if (state === "claimed") return "assigned";
+  if (state === "running") return "in_progress";
+  return "todo";
+}
+
+function appName(app: unknown): string | null {
+  if (typeof app === "string") return app;
+  if (app === null || typeof app !== "object") return null;
+  const a = app as P;
+  return s(a, "name") ?? s(a, "app_id") ?? s(a, "origin") ?? null;
+}
+
+function emptyColumns(): Columns {
+  return { todo: [], assigned: [], in_progress: [], needs_you: [], done: [] };
+}
+
+export interface KanbanProjectionOptions {
+  now?: () => number;
+  /** A minion is offline (its running cards degraded) after this many ms without a heartbeat. */
+  heartbeatTimeoutMs?: number;
+}
+
+export class KanbanProjection {
+  private readonly tasks = new Map<string, TaskRow>();
+  private readonly lastSeen = new Map<string, number>();
+  /** task_id -> open chat action msg_id (approvals from the ledger, alerts from the chat via setOpenAction). */
+  private readonly openActions = new Map<string, Map<string, string>>();
+  private readonly approvalTask = new Map<string, string>();
+  private readonly endedMissions = new Set<string>();
+  private readonly listeners = new Set<(missionId: string) => void>();
+  private readonly now: () => number;
+  readonly heartbeatTimeoutMs: number;
+
+  constructor(opts: KanbanProjectionOptions = {}) {
+    this.now = opts.now ?? Date.now;
+    this.heartbeatTimeoutMs = opts.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
+  }
+
+  /** Called with the mission id each time an event changed something on its board. */
+  onChange(fn: (missionId: string) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** Replay events in seq order into a fresh projection state. */
+  rebuild(events: Iterable<KanbanEvent>): void {
+    this.tasks.clear();
+    this.openActions.clear();
+    this.approvalTask.clear();
+    this.endedMissions.clear();
+    const sorted = [...events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    for (const ev of sorted) this.apply(ev);
+  }
+
+  /** A minion's heartbeat (registry/health); task activity counts as one too. */
+  noteHeartbeat(minion: string, atMs: number = this.now()): void {
+    const prev = this.lastSeen.get(minion) ?? -Infinity;
+    if (atMs > prev) this.lastSeen.set(minion, atMs);
+  }
+
+  /** Open (msgId) or close (null) a chat action waiting on the owner for a task. Returns its mission id. */
+  setOpenAction(taskId: string, key: string, msgId: string | null): string | null {
+    const t = this.tasks.get(taskId);
+    let m = this.openActions.get(taskId);
+    if (msgId === null) m?.delete(key);
+    else {
+      if (!m) this.openActions.set(taskId, (m = new Map()));
+      m.set(key, msgId);
+    }
+    if (t) this.emit(t.mission_id);
+    return t?.mission_id ?? null;
+  }
+
+  /** Fold one ledger event. Returns the mission id whose board changed, or null. Never throws on bad payloads. */
+  apply(ev: KanbanEvent): string | null {
+    const p = ev.payload;
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return null;
+    const changed = this.applyInner(ev, p as P);
+    if (changed) this.emit(changed);
+    return changed;
+  }
+
+  private applyInner(ev: KanbanEvent, p: P): string | null {
+    const task_id = s(p, "task_id");
+    const t = task_id ? this.tasks.get(task_id) : undefined;
+    const atMs = ev.ts ? Date.parse(ev.ts) : NaN;
+    const seen = (minion: string | null) => {
+      if (minion) this.noteHeartbeat(minion, Number.isFinite(atMs) ? atMs : this.now());
+    };
+    switch (ev.kind) {
+      case "task_assigned": {
+        if (!task_id) return null;
+        if (p.op === "assign") {
+          if (!t) return null;
+          const a = s(p, "assignee");
+          if (a) t.assignee = a;
+          t.state = "ready";
+          t.claimed_by = null;
+          delete t.block_reason;
+          t.block_final = false;
+          return t.mission_id;
+        }
+        const mission_id = s(p, "mission_id");
+        if (!mission_id || t) return null;
+        const parents = Array.isArray(p.parents) && p.parents.length > 0;
+        this.tasks.set(task_id, {
+          task_id,
+          mission_id,
+          title: s(p, "title") ?? "",
+          assignee: s(p, "assignee") ?? "",
+          claimed_by: null,
+          app: appName(p.app),
+          state: parents ? "todo" : "ready",
+          block_final: false,
+          progress: "",
+          last_step: "",
+          seq: ev.seq ?? this.tasks.size,
+        });
+        return mission_id;
+      }
+      case "task_claimed": {
+        if (!t) return null;
+        const by = s(p, "claimed_by") ?? null;
+        seen(by);
+        if (t.state === "claimed" || t.state === "running") return null; // lease renewal
+        t.claimed_by = by;
+        t.state = "claimed";
+        return t.mission_id;
+      }
+      case "task_progress": {
+        if (!t || p.op === "comment" || p.op === "attach") return null;
+        seen(t.claimed_by);
+        t.state = "running";
+        const text = s(p, "text");
+        if (text !== undefined) t.progress = text.slice(0, PROGRESS_MAX);
+        return t.mission_id;
+      }
+      case "task_result": {
+        const outcome = s(p, "outcome");
+        if (!t || !outcome) return null;
+        t.state = outcome;
+        return t.mission_id;
+      }
+      case "task_blocked": {
+        if (!t) return null;
+        t.state = "blocked";
+        t.block_reason = s(p, "block_reason") ?? "blocked";
+        t.block_final = p.final === true;
+        return t.mission_id;
+      }
+      case "pane_opened":
+      case "pane_action": {
+        const pane_id = s(p, "pane_id");
+        if (!t || !pane_id) return null;
+        t.pane_id = pane_id;
+        if (ev.kind === "pane_action") t.last_step = s(p, "summary") ?? s(p, "kind") ?? "";
+        return t.mission_id;
+      }
+      case "approval_requested": {
+        const req = s(p, "request_id");
+        if (!t || !req) return null;
+        this.approvalTask.set(req, t.task_id);
+        this.setOpenActionQuiet(t.task_id, `approval:${req}`, s(p, "msg_id") ?? req);
+        return t.mission_id;
+      }
+      case "approval_decided":
+      case "approval_expired": {
+        const req = s(p, "request_id");
+        const tid = req ? this.approvalTask.get(req) : undefined;
+        const row = tid ? this.tasks.get(tid) : undefined;
+        if (!req || !row) return null;
+        this.approvalTask.delete(req);
+        this.openActions.get(row.task_id)?.delete(`approval:${req}`);
+        return row.mission_id;
+      }
+      case "mission_state_change": {
+        const mission_id = s(p, "mission_id");
+        if (!mission_id) return null;
+        if (p.to === "done" || p.to === "failed") this.endedMissions.add(mission_id);
+        else this.endedMissions.delete(mission_id);
+        return mission_id;
+      }
+    }
+    return null;
+  }
+
+  private setOpenActionQuiet(taskId: string, key: string, msgId: string): void {
+    let m = this.openActions.get(taskId);
+    if (!m) this.openActions.set(taskId, (m = new Map()));
+    m.set(key, msgId);
+  }
+
+  private emit(missionId: string): void {
+    for (const fn of this.listeners) {
+      try {
+        fn(missionId);
+      } catch {
+        // a listener never breaks the projection
+      }
+    }
+  }
+
+  private minionOf(t: TaskRow): string | null {
+    if (t.claimed_by) return t.claimed_by;
+    return t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : null;
+  }
+
+  private online(minion: string | null): boolean {
+    if (!minion) return false;
+    const at = this.lastSeen.get(minion);
+    return at !== undefined && this.now() - at <= this.heartbeatTimeoutMs;
+  }
+
+  private card(t: TaskRow): { column: Column; card: KanbanCard } {
+    const minion = this.minionOf(t);
+    const actions = this.openActions.get(t.task_id);
+    const msg_id = actions && actions.size > 0 ? [...actions.values()][0] : undefined;
+    const blockFinal = t.block_final || this.endedMissions.has(t.mission_id);
+    const column = columnOf(t.state, { blockFinal, openAction: msg_id !== undefined });
+    const card: KanbanCard = {
+      task_id: t.task_id,
+      mission_id: t.mission_id,
+      title: t.title,
+      minion,
+      app: t.app,
+      state: t.state,
+      degraded: t.state === "running" && !this.online(minion),
+      progress: t.progress,
+      last_step: t.last_step,
+    };
+    if (t.block_reason !== undefined && t.state === "blocked") card.block_reason = t.block_reason;
+    if (t.pane_id) card.pane_id = t.pane_id;
+    if (msg_id !== undefined && column === "needs_you") card.msg_id = msg_id;
+    return { column, card };
+  }
+
+  private boardOf(rows: TaskRow[]): Pick<KanbanBoard, "columns" | "minions"> {
+    const columns = emptyColumns();
+    const current = new Map<string, string | null>();
+    for (const t of [...rows].sort((a, b) => a.seq - b.seq)) {
+      const { column, card } = this.card(t);
+      columns[column].push(card);
+      if (card.minion) {
+        if (!current.has(card.minion)) current.set(card.minion, null);
+        if (column === "assigned" || column === "in_progress") current.set(card.minion, card.task_id);
+      }
+    }
+    const minions: MinionStatus[] = [...current.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([minion, current_task]) => {
+        const at = this.lastSeen.get(minion);
+        return {
+          minion,
+          online: this.online(minion),
+          heartbeat_age_ms: at === undefined ? null : Math.max(0, this.now() - at),
+          current_task,
+        };
+      });
+    return { columns, minions };
+  }
+
+  /** Every task of one mission in exactly one column, plus its minions. */
+  board(missionId: string): KanbanBoard {
+    return { mission_id: missionId, ...this.boardOf([...this.tasks.values()].filter((t) => t.mission_id === missionId)) };
+  }
+
+  /** One minion's cards across missions (the side panel). */
+  minionBoard(minion: string): KanbanBoard {
+    return { minion, ...this.boardOf([...this.tasks.values()].filter((t) => this.minionOf(t) === minion)) };
+  }
+
+  /** Mission ids that have at least one task. */
+  missions(): string[] {
+    return [...new Set([...this.tasks.values()].map((t) => t.mission_id))];
+  }
+}
+
+/** Fold a recorded event list and return one mission's board. */
+export function projectKanban(events: Iterable<KanbanEvent>, missionId: string, opts: KanbanProjectionOptions = {}): KanbanBoard {
+  const k = new KanbanProjection(opts);
+  k.rebuild(events);
+  return k.board(missionId);
+}

@@ -1,0 +1,280 @@
+// T110 step 3: the mission chat API (E36-S05).
+// Specification references:
+// - specs/009-missions/tasks.md O10a: GET /mission/api/<id>/chat?minion=<id>&after=<msg_id> -> [msg];
+//   POST /mission/api/<id>/chat {text, to?}; POST /mission/api/<id>/chat/<msg_id>/<approve|deny|redirect|ask|dismiss>
+//   {note?}; SSE /mission/api/stream event chat carrying the mission id
+// - specs/009-missions/spec.md design decisions 3 (mission_msg, fleet kind task.steer applied as the E28 steer),
+//   6 (chat is the main interaction) and 8 (approve forwards to the pending sprint-8 approval; redirect cancels and
+//   re-issues under the mission with the owner's note; ask is a follow-up task to the same minion; every action is
+//   audited, actor human:<login>), scenario 5
+//
+// Ledger first: a posted message is appended as mission_msg through the core, then applied with its receipt. Every
+// action also appends a mission_msg from the actor (the audit line) after its side effect. Nothing new is invented:
+// approve/deny call the existing approval decide, redirect/ask create ordinary E31 tasks under the mission.
+
+import type http from "node:http";
+import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis/aux-sdk";
+
+import type { AppendFn } from "../store/api.ts";
+import { ulid } from "../store/api.ts";
+import type { Alerts } from "./alerts.ts";
+import { isChatKind, projectChat, type ChatActionName, type ChatContext, type ChatEvent, type ChatMessage, type ChatTaskInfo } from "./project.ts";
+
+/** An E31 task as the chat needs it. */
+export interface ChatTask extends ChatTaskInfo {
+  app?: Record<string, unknown> | null;
+}
+
+/** The E31 queue (FleetTasks from @trellis/fleet/queue, adapted). */
+export interface ChatTasksPort {
+  get(task_id: string): ChatTask | null;
+  list(mission_id: string): ChatTask[];
+  create(p: {
+    idempotency_key: string;
+    title: string;
+    body?: string;
+    assignee: string;
+    mission_id?: string;
+    app?: Record<string, unknown>;
+  }): Promise<{ task: { task_id: string } }>;
+}
+
+/** The core fleet channel (FleetSendPort from @trellis/fleet fits). */
+export interface ChatFleetPort {
+  send(msg: { kind: string; to: string; payload: Record<string, unknown> }): Promise<unknown>;
+}
+
+/** The existing sprint-8 approval decide (POST /canvas/approvals/<id>). */
+export interface ChatApprovalsPort {
+  decide(request_id: string, p: { decision: "approve" | "deny"; note?: string; by: string }): Promise<unknown>;
+}
+
+export interface MissionChatOptions {
+  append: AppendFn;
+  fleet: ChatFleetPort;
+  tasks: ChatTasksPort;
+  approvals: ChatApprovalsPort;
+  alerts: Alerts;
+  /** SSE fan-out on /mission/api/stream (event chat). */
+  publish?: (ev: { event: "chat"; mission_id: string; msg_id?: string }) => void;
+  now?: () => Date;
+  newMsgId?: () => string;
+}
+
+export const CHAT_ACTIONS: readonly ChatActionName[] = ["approve", "deny", "redirect", "ask", "dismiss"];
+
+function fail(code: ErrorCode, message: string): CoreError {
+  return new CoreError({ code, message });
+}
+
+function minionNode(who: string | undefined): string | null {
+  return who && who.startsWith("minion:") ? who.slice("minion:".length) : null;
+}
+
+function taskMinion(t: ChatTask): string | undefined {
+  return t.minion ?? (t.assignee.startsWith("minion:") ? t.assignee : undefined);
+}
+
+export class MissionChat {
+  private readonly o: MissionChatOptions;
+  private readonly events: ChatEvent[] = [];
+  private readonly seen = new Set<string>();
+  private readonly now: () => Date;
+  private readonly newMsgId: () => string;
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(opts: MissionChatOptions) {
+    this.o = opts;
+    this.now = opts.now ?? (() => new Date());
+    this.newMsgId = opts.newMsgId ?? (() => `c-${ulid(this.now().getTime())}`);
+  }
+
+  private context(): ChatContext {
+    return { task: (id) => this.o.tasks.get(id), ...this.o.alerts.context() };
+  }
+
+  private missionOf(ev: ChatEvent): string | null {
+    const p = (ev.payload ?? {}) as Record<string, unknown>;
+    if (typeof p.mission_id === "string") return p.mission_id;
+    if (typeof p.task_id === "string") return this.o.tasks.get(p.task_id)?.mission_id ?? null;
+    return null;
+  }
+
+  /** Feed one ledger event (any kind; only chat kinds are kept). Raises its alert row and publishes chat. */
+  async apply(ev: ChatEvent): Promise<boolean> {
+    if (!isChatKind(ev.kind) || this.seen.has(ev.event_id)) return false;
+    const mission_id = this.missionOf(ev);
+    if (!mission_id) return false;
+    this.seen.add(ev.event_id);
+    this.events.push(ev);
+    await this.o.alerts.observe(ev, mission_id);
+    this.o.publish?.({ event: "chat", mission_id });
+    return true;
+  }
+
+  /** GET /mission/api/<id>/chat */
+  list(mission_id: string, q: { minion?: string; after?: string } = {}): ChatMessage[] {
+    return projectChat(this.events, this.context(), { mission_id, ...q });
+  }
+
+  /** POST /mission/api/<id>/chat {text, to?}: appends mission_msg; to a minion's running task also sends task.steer. */
+  post(mission_id: string, body: { text: string; to?: string }, by: string): Promise<ChatMessage> {
+    return this.serial(async () => {
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) throw fail("E_BAD_REQUEST", "text must be a non-empty string");
+      const to = typeof body.to === "string" && body.to !== "" ? body.to : undefined;
+      let steer: ChatTask | undefined;
+      if (to) {
+        const node = minionNode(to);
+        if (!node) throw fail("E_BAD_REQUEST", "to must be minion:<id>");
+        steer = this.o.tasks.list(mission_id).find((t) => t.state === "running" && taskMinion(t) === to);
+        if (!steer) throw fail("E_CONFLICT", `${to} has no running task in mission ${mission_id}`);
+      }
+      const msg_id = await this.say(mission_id, by, text, to);
+      if (steer) await this.o.fleet.send({ kind: "task.steer", to: minionNode(to)!, payload: { task_id: steer.task_id, text, by } });
+      return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
+    });
+  }
+
+  /** POST /mission/api/<id>/chat/<msg_id>/<action> {note?} */
+  act(mission_id: string, msg_id: string, action: string, body: { note?: string }, by: string): Promise<{ ok: true; msg: ChatMessage }> {
+    return this.serial(async () => {
+      if (!(CHAT_ACTIONS as readonly string[]).includes(action)) throw fail("E_BAD_REQUEST", `unknown chat action ${action}`);
+      const msg = this.list(mission_id).find((m) => m.msg_id === msg_id);
+      if (!msg) throw fail("E_NOT_FOUND", `message ${msg_id} not found in mission ${mission_id}`);
+      const offered = msg.actions.find((a) => a.action === action);
+      if (!offered) throw fail("E_BAD_REQUEST", `${action} is not an action of a ${msg.type} message`);
+      if (offered.done) throw fail("E_CONFLICT", `${action} on ${msg_id} is closed: ${offered.done}`);
+      const note = typeof body.note === "string" && body.note.trim() !== "" ? body.note.trim() : undefined;
+      const key = this.o.alerts.hit(this.eventOf(msg)!, mission_id)?.key;
+      const task = msg.refs.task_id ? this.o.tasks.get(msg.refs.task_id) : null;
+      let audit: string;
+      switch (action as ChatActionName) {
+        case "approve":
+        case "deny":
+          await this.o.approvals.decide(msg.refs.request_id!, { decision: action as "approve" | "deny", ...(note ? { note } : {}), by });
+          audit = `${action} ${msg.refs.request_id}`;
+          break;
+        case "redirect": {
+          if (!task) throw fail("E_CONFLICT", `message ${msg_id} names no task to redirect`);
+          if (!note) throw fail("E_BAD_REQUEST", "redirect needs a note");
+          const node = minionNode(taskMinion(task));
+          if (node) await this.o.fleet.send({ kind: "task.cancel", to: node, payload: { task_id: task.task_id, reason: `redirected by ${by}` } });
+          const created = await this.newTask(mission_id, `redirect/${msg_id}`, task.assignee, note, task.app);
+          audit = `redirect ${task.task_id} -> ${created}: ${note}`;
+          break;
+        }
+        case "ask": {
+          if (!task) throw fail("E_CONFLICT", `message ${msg_id} names no task to ask about`);
+          const what = msg.refs.finding_id ? `finding ${msg.refs.finding_id}` : `task ${task.task_id}`;
+          const instruction = `explain ${what}: ${note ?? ""}`.trim();
+          const created = await this.newTask(mission_id, `ask/${msg_id}`, taskMinion(task) ?? task.assignee, instruction, task.app);
+          audit = `ask ${created}: ${instruction}`;
+          break;
+        }
+        case "dismiss":
+          audit = `dismiss ${msg_id}${note ? `: ${note}` : ""}`;
+          break;
+      }
+      if (key && (action === "redirect" || action === "ask" || action === "dismiss")) {
+        await this.o.alerts.close(key, action === "dismiss" ? "dismissed" : action === "ask" ? "asked" : "redirected", by);
+      }
+      await this.say(mission_id, by, audit);
+      return { ok: true as const, msg: this.list(mission_id).find((m) => m.msg_id === msg_id)! };
+    });
+  }
+
+  private eventOf(msg: ChatMessage): ChatEvent | undefined {
+    return this.events.find((e) => (e.kind === "mission_msg" ? (e.payload as { msg_id?: string })?.msg_id : `ev:${e.event_id}`) === msg.msg_id);
+  }
+
+  private async newTask(mission_id: string, key: string, assignee: string, instruction: string, app?: Record<string, unknown> | null): Promise<string> {
+    const res = await this.o.tasks.create({
+      idempotency_key: `${mission_id}/${key}`,
+      title: `${mission_id}: ${instruction.slice(0, 80)}`,
+      body: JSON.stringify({ mission_id, instruction, ...(app && typeof app.origin === "string" ? { app_origin: app.origin } : {}) }),
+      assignee,
+      mission_id,
+      ...(app ? { app } : {}),
+    });
+    return res.task.task_id;
+  }
+
+  /** Append one mission_msg and apply it with the receipt. */
+  private async say(mission_id: string, from: string, text: string, to?: string): Promise<string> {
+    const msg_id = this.newMsgId();
+    const payload = { mission_id, msg_id, from, ...(to ? { to } : {}), text, at: this.now().toISOString() };
+    const ev: LedgerAppendEventInput = { kind: "mission_msg" as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" };
+    const [r] = await this.o.append([ev]);
+    if (!r) throw fail("E_INTERNAL", "ledger.append returned no receipt");
+    await this.apply({ seq: r.seq, event_id: r.event_id, kind: "mission_msg", ...(r.ts ? { ts: r.ts } : {}), payload });
+    return msg_id;
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+}
+
+// --- HTTP: mounted ahead of the /mission/ routes by the wiring card (web/routes.ts is not this card's file). ---
+
+const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
+
+function json(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw fail("E_BAD_REQUEST", "invalid JSON body");
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw fail("E_BAD_REQUEST", "JSON body must be an object");
+  return v as Record<string, unknown>;
+}
+
+const CHAT_RE = /^\/mission\/api\/([^/]+)\/chat(?:\/([^/]+)\/([^/]+))?$/;
+
+/** Serve the chat routes; false when the path is not a chat route. Actor human:<login> from Trellis-Login. */
+export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  const url = new URL(req.url || "/", "http://mission.local");
+  const m = CHAT_RE.exec(url.pathname);
+  if (!m) return false;
+  try {
+    const mission_id = decodeURIComponent(m[1]!);
+    const login = req.headers["trellis-login"];
+    const by = typeof login === "string" && login.trim() !== "" ? `human:${login.trim()}` : null;
+    if (!m[2] && req.method === "GET") {
+      const q: { minion?: string; after?: string } = {};
+      const minion = url.searchParams.get("minion");
+      const after = url.searchParams.get("after");
+      if (minion) q.minion = minion;
+      if (after) q.after = after;
+      json(res, 200, chat.list(mission_id, q));
+      return true;
+    }
+    if (req.method !== "POST") throw fail("E_BAD_REQUEST", "method not allowed");
+    if (!by) throw fail("E_UNAUTHENTICATED", "no owner login");
+    const b = await body(req);
+    if (!m[2]) {
+      json(res, 201, await chat.post(mission_id, { text: b.text as string, ...(typeof b.to === "string" ? { to: b.to } : {}) }, by));
+      return true;
+    }
+    const note = typeof b.note === "string" ? { note: b.note } : {};
+    json(res, 200, await chat.act(mission_id, decodeURIComponent(m[2]), decodeURIComponent(m[3]!), note, by));
+    return true;
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "E_INTERNAL";
+    json(res, STATUS[code] ?? 500, { error: { code, message: err instanceof Error ? err.message : code, retryable: false } });
+    return true;
+  }
+}

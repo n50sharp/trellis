@@ -1,0 +1,16 @@
+/* Tab shell (T109) for the /mission/ page and side panels. Ember tokens only (theme/ember.css, design 05 section 11). */
+
+.tabs-strip {
+  display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px;
+}
+.tabs-btn {
+  font: inherit; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 6px 12px; cursor: pointer;
+}
+.tabs-btn:hover { color: var(--text-2); }
+.tabs-btn.active { color: var(--text); border-bottom-color: var(--accent); }
+.tabs-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.tabs-panel[hidden] { display: none; }
+.tabs-error { color: var(--block-text); }
+.tabs-later { color: var(--muted); }
+.tabs-later a { color: var(--link); }
