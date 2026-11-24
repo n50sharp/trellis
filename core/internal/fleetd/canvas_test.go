@@ -40,6 +40,7 @@ type fakeLive struct {
 	reqs    []map[string]any
 	timeout time.Duration
 	reply   []byte
+	replies map[string][]byte // per node, when set
 	err     error
 	pubs    []live.Header
 	bodies  []map[string]any
@@ -54,6 +55,9 @@ func (f *fakeLive) Request(_ context.Context, node, kind string, body []byte, to
 	f.reqs, f.timeout = append(f.reqs, m), to
 	if f.err != nil {
 		return live.Message{}, f.err
+	}
+	if r, ok := f.replies[node]; ok {
+		return live.Message{Body: r}, nil
 	}
 	return live.Message{Body: f.reply}, nil
 }
@@ -71,9 +75,13 @@ type fakeApprovals struct {
 	op               broker.Op
 	approver, id     string
 	approve, decided bool
+	missing          bool // Show answers E_NOT_FOUND: the request lives on another node
 }
 
 func (f *fakeApprovals) Show(_ context.Context, id string) (broker.View, error) {
+	if f.missing {
+		return broker.View{}, errs.New(errs.ENotFound, "broker: no request "+id)
+	}
 	return broker.View{Request: broker.Request{ID: id, Op: f.op}}, nil
 }
 
@@ -364,5 +372,37 @@ func TestCanvasRuntimeNodeExposesLoginWhoIs(t *testing.T) {
 	p, login, err := ln.WhoIsLogin(context.Background(), owner.Self().Addrs[0].String())
 	if err != nil || p.Host != "laptop" || login != "cheng@example.com" {
 		t.Fatalf("WhoIsLogin = (%+v, %q, %v)", p, login, err)
+	}
+}
+
+func TestCanvasApprovalForwardsToOwningNode(t *testing.T) {
+	g := newCanvasRig(t)
+	g.ap.missing = true
+	g.lv.replies = map[string][]byte{
+		"m-1": []byte(`{"ok":false,"error":"E_NOT_FOUND","message":"broker: no request r-5"}`),
+		"m-2": []byte(`{"request_id":"r-5","state":"approved","op":"app.act"}`),
+	}
+	g.rt.SetCanvas(Canvas{OwnerLogin: "cheng@example.com", AuxSocket: g.rt.canvas().AuxSocket, Live: g.lv, Approvals: g.ap,
+		Nodes: func(context.Context) []string { return []string{"m-1", "m-2"} }})
+	resp, b := g.do(t, g.owner, "POST", "/canvas/approvals/r-5", map[string]string{"decision": "approve", "reason": "ok"}, nil)
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `"state":"approved"`) || g.ap.decided {
+		t.Fatalf("forward: %d %s decided %v", resp.StatusCode, b, g.ap.decided)
+	}
+	last := g.lv.reqs[len(g.lv.reqs)-1]
+	if len(g.lv.reqs) != 2 || last["_node"] != "m-2" || last["_kind"] != "live.lease" || last["op"] != "decide_approval" ||
+		last["approval_id"] != "r-5" || last["decision"] != "approve" || last["login"] != "cheng@example.com" {
+		t.Fatalf("requests %v", g.lv.reqs)
+	}
+	// the named node is the only one asked, and its refusal keeps the canvas status.
+	g.lv.reqs = nil
+	g.lv.replies["m-2"] = []byte(`{"ok":false,"error":"E_FORBIDDEN","message":"canvas: only app.act approvals"}`)
+	resp, _ = g.do(t, g.owner, "POST", "/canvas/approvals/r-6", map[string]string{"decision": "deny", "node": "m-2"}, nil)
+	if resp.StatusCode != 403 || len(g.lv.reqs) != 1 {
+		t.Fatalf("named node: %d reqs %d", resp.StatusCode, len(g.lv.reqs))
+	}
+	// no node knows the id: the overlord's own 404.
+	g.lv.replies["m-2"] = g.lv.replies["m-1"]
+	if resp, _ = g.do(t, g.owner, "POST", "/canvas/approvals/r-9", map[string]string{"decision": "approve"}, nil); resp.StatusCode != 404 {
+		t.Fatalf("unknown id: %d, want 404", resp.StatusCode)
 	}
 }

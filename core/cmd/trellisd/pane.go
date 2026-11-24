@@ -3,10 +3,12 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -205,6 +207,22 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 	if (pc.Enabled || canvasOV) && liveCfg != nil && srv != nil {
 		if liveCfg.Logf == nil {
 			liveCfg.Logf = srv.Logf
+		}
+		if brokerSvc != nil && liveCfg.Approve == nil {
+			liveCfg.Approve = func(ctx context.Context, approver, id string, approve bool, reason string) ([]byte, error) {
+				v, err := brokerSvc.Show(ctx, id)
+				if err == nil && v.Op != broker.OpAppAct {
+					err = errs.New(errs.EForbidden, "canvas: only app.act approvals")
+				}
+				if err != nil {
+					return nil, err
+				}
+				t, err := brokerSvc.Decide(ctx, approver, id, approve, reason)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(t)
+			}
 		}
 		if lv, err = live.New(*liveCfg); err != nil {
 			return nil, paneConfig{}, err

@@ -24,6 +24,7 @@ import (
 	"trellis.dev/core/internal/broker"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/live"
+	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
 )
 
@@ -56,8 +57,9 @@ type Canvas struct {
 	AuxSocket  string // overlord aux canvas socket (AF_UNIX path)
 	Live       CanvasLive
 	Approvals  CanvasApprovals
-	ConfigPath string // core config file the setup page writes [fleet] owner_login to (spec 010 T121/T123)
-	GetDir     string // resolved get dir (install lines); "" = Config.GetDir, else <parent of state dir>/get
+	Nodes      func(ctx context.Context) []string // active node ids to ask when an approval is not on this core; nil = the registry
+	ConfigPath string                             // core config file the setup page writes [fleet] owner_login to (spec 010 T121/T123)
+	GetDir     string                             // resolved get dir (install lines); "" = Config.GetDir, else <parent of state dir>/get
 }
 
 type canvasCounts struct{ denied, inputRefused atomic.Uint64 }
@@ -88,6 +90,9 @@ func (r *Runtime) SetCanvas(c Canvas) {
 		if info, err := os.Stat(cand); err == nil && info.IsDir() {
 			c.GetDir = cand
 		}
+	}
+	if c.Nodes == nil {
+		c.Nodes = r.activeNodeIDs
 	}
 	st := &canvasState{Canvas: c, canvasCounts: r.canvas().canvasCounts, mux: http.NewServeMux(),
 		leases: map[string]string{}, seqs: map[string]int64{}}
@@ -281,6 +286,7 @@ func (st *canvasState) approve(w http.ResponseWriter, q *http.Request) {
 	var in struct {
 		Decision string `json:"decision"`
 		Reason   string `json:"reason"`
+		Node     string `json:"node"`
 	}
 	if !decodeCanvas(w, q, 4<<10, &in) {
 		return
@@ -290,20 +296,68 @@ func (st *canvasState) approve(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	id := q.PathValue("id")
+	login := q.Header.Get(HeaderLogin)
 	v, err := st.Approvals.Show(q.Context(), id)
 	if err == nil && v.Op != broker.OpAppAct {
 		err = errs.New(errs.EForbidden, "canvas: only app.act approvals")
+	}
+	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.ENotFound {
+		if code, body, ok := st.decideRemote(q.Context(), in.Node, login, id, in.Decision, in.Reason); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			_, _ = w.Write(body)
+			return
+		}
 	}
 	if err != nil {
 		canvasErr(w, err)
 		return
 	}
-	t, err := st.Approvals.Decide(q.Context(), "human:"+q.Header.Get(HeaderLogin), id, in.Decision == "approve", in.Reason)
+	t, err := st.Approvals.Decide(q.Context(), "human:"+login, id, in.Decision == "approve", in.Reason)
 	if err != nil {
 		canvasErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// decideRemote forwards the decision to the node that owns the request (live.lease op decide_approval, answered by
+// that node's live service from its own broker): the named node, else every active node in turn. ok is false when no
+// node knows the id, so the caller keeps its own 404. A node's error comes back with the canvas status for its code.
+func (st *canvasState) decideRemote(ctx context.Context, node, login, id, decision, reason string) (int, []byte, bool) {
+	if st.Live == nil {
+		return 0, nil, false
+	}
+	nodes := []string{node}
+	if node == "" {
+		nodes = nil
+		if st.Nodes != nil {
+			nodes = st.Nodes(ctx)
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"pane_id": "approval", "op": "decide_approval", "login": login, "role": "owner",
+		"approval_id": id, "decision": decision, "reason": reason})
+	for _, n := range nodes {
+		msg, err := st.Live.Request(ctx, n, "live.lease", body, canvasLeaseTimeout)
+		if err != nil {
+			continue
+		}
+		var rep struct {
+			OK    *bool  `json:"ok"`
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(msg.Body, &rep) != nil || (rep.OK != nil && !*rep.OK && rep.Error == errs.ENotFound) {
+			continue
+		}
+		code := http.StatusOK
+		if rep.OK != nil && !*rep.OK {
+			if code = canvasStatus[rep.Error]; code == 0 {
+				code = http.StatusServiceUnavailable
+			}
+		}
+		return code, msg.Body, true
+	}
+	return 0, nil, false
 }
 
 func decodeCanvas(w http.ResponseWriter, q *http.Request, limit int64, v any) bool {
@@ -327,4 +381,18 @@ func canvasErr(w http.ResponseWriter, err error) {
 		code = http.StatusServiceUnavailable
 	}
 	writeJSON(w, code, map[string]any{"ok": false, "error": e.Code, "message": e.Message})
+}
+
+func (r *Runtime) activeNodeIDs(ctx context.Context) []string {
+	if r.reg == nil {
+		return nil
+	}
+	ns, _ := r.reg.List(ctx)
+	var ids []string
+	for _, n := range ns {
+		if n.State == registry.StateActive {
+			ids = append(ids, n.NodeID)
+		}
+	}
+	return ids
 }

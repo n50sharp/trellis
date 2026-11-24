@@ -1,6 +1,6 @@
 {
   "title": "live.lease",
-  "description": "Lease request (design 10.5), request-reply, realm-signed, ttl_s 10 in the header. Reply body (via live.reply): {ok: true, state, holder, lease_id, since, event_id} or {ok: false, error: E_CONFLICT|E_EXPIRED|E_FORBIDDEN|E_NOT_FOUND}.",
+  "description": "Lease request (design 10.5), request-reply, realm-signed, ttl_s 10 in the header. Reply body (via live.reply): {ok: true, state, holder, lease_id, since, event_id} or {ok: false, error: E_CONFLICT|E_EXPIRED|E_FORBIDDEN|E_NOT_FOUND}. Op decide_approval (pane_id \"approval\", login = the human): the minion decides its own app.act broker request approval_id; reply is the broker ticket, or {ok:false,error}.",
   "type": "object",
   "required": [
     "pane_id",
@@ -20,7 +20,8 @@
         "hand_back",
         "pause",
         "resume_agent",
-        "resume_human"
+        "resume_human",
+        "decide_approval"
       ]
     },
     "login": {
@@ -37,6 +38,23 @@
     "lease_id": {
       "type": "string",
       "description": "Current lease, for hand_back and pause."
+    },
+    "approval_id": {
+      "type": "string",
+      "description": "decide_approval only: the broker request id on this node."
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "approve",
+        "deny"
+      ],
+      "description": "decide_approval only."
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 2000,
+      "description": "decide_approval only."
     }
   }
 }

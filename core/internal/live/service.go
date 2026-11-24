@@ -60,6 +60,9 @@ type Config struct {
 	PaneIdle            time.Duration
 	MaxPanes            int
 	Logf                func(string, ...any) // optional: dropped messages (verify failures) for diagnosis
+	// Approve decides a broker approval on this node for a live.lease op decide_approval (the overlord canvas forwards
+	// decisions here); it returns the ticket JSON, or an *errs.Error. nil = this node answers none.
+	Approve func(ctx context.Context, approver, id string, approve bool, reason string) ([]byte, error)
 }
 
 type pendingReply struct {
@@ -485,6 +488,18 @@ func (s *Service) onNATSMsg(m *nats.Msg) {
 		s.pending[*hdr.CorrID] = pendingReply{replyTo: m.Reply, paneID: hdr.PaneID, expires: now.Add(30 * time.Second)}
 	}
 	msg := Message{Subject: m.Subject, From: hdr.Sender, Header: hdr, Body: append([]byte(nil), m.Data...)}
+	if s.cfg.Approve != nil && hdr.Kind == "live.lease" && hdr.CorrID != nil && m.Reply != "" {
+		var d struct {
+			Op, Login, ApprovalID, Decision, Reason string `json:",omitempty"`
+		}
+		var raw map[string]string
+		if json.Unmarshal(m.Data, &raw) == nil && raw["op"] == "decide_approval" {
+			d.Login, d.ApprovalID, d.Decision, d.Reason = raw["login"], raw["approval_id"], raw["decision"], raw["reason"]
+			s.mu.Unlock()
+			go s.decideApproval(*hdr.CorrID, d.Login, d.ApprovalID, d.Decision == "approve", d.Reason)
+			return
+		}
+	}
 	for _, sub := range s.subs {
 		if len(sub.kinds) == 0 || sub.kinds[hdr.Kind] {
 			select {
@@ -585,4 +600,19 @@ func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte,
 		return Message{}, errs.New(errs.EBadSignature, "live: reply corr_id mismatch")
 	}
 	return Message{Subject: rep.Subject, From: repHdr.Sender, Header: repHdr, Body: rep.Data}, nil
+}
+
+// decideApproval answers a live.lease decide_approval request: the broker ticket, or {ok:false,error,message}.
+func (s *Service) decideApproval(corrID, login, id string, approve bool, reason string) {
+	out, err := s.cfg.Approve(context.Background(), "human:"+login, id, approve, reason)
+	if err != nil {
+		e := (*errs.Error)(nil)
+		if !errors.As(err, &e) {
+			e = errs.New(errs.EUnavailable, err.Error())
+		}
+		out, _ = json.Marshal(map[string]any{"ok": false, "error": e.Code, "message": e.Message})
+	}
+	if err := s.Reply(context.Background(), corrID, out); err != nil && s.cfg.Logf != nil {
+		s.cfg.Logf("live: approval reply: %v", err)
+	}
 }
