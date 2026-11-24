@@ -74,7 +74,11 @@ func TestS01_OpenIsolated(t *testing.T) {
 
 	// Chromium processes run as trellis-a-<agent> inside the agent's cgroup and own no listening socket.
 	osUser := "trellis-a-" + rig.agent
-	psOut := strings.TrimSpace(rig.mn.mustExec(t, "sh", "-c", "ps -eo user=,pid=,comm= | grep chrome-headless || true"))
+	// NOTE: ps renders the USER column in a legacy ~8-char width, so long
+	// usernames (e.g. "trellis-a-shopper") are truncated and shown as
+	// "trellis+".  Widen the user field (user:32) so the real username is
+	// compared against, instead of the truncated display.
+	psOut := strings.TrimSpace(rig.mn.mustExec(t, "sh", "-c", "ps -eo 'user:32,pid,comm=' | grep chrome-headless || true"))
 	if psOut == "" {
 		t.Fatalf("no chrome-headless-shell processes running on minion")
 	}
