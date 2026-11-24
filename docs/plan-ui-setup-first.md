@@ -69,7 +69,7 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 **Before sprint 11 (orchestrator, 0 points):** e2e008 green on main (last recorded run `docs/e2e008-linux.txt` still failed S04-S06; fixes since in 4e3ffb4..0cf143a), O10b e2e009 live run, O10c Cheng's live mission on ryzen. Also make God's Eye View reachable from ryzen (today `http://10.33.93.72:4173/` is an LXD bridge address; any http(s) origin is allowed, commit 313c39a).
 
-### Sprint 11: set up and see it (34 points), exit test = owner demo
+### Sprint 11: set up and see it (31 points, desktop only), exit test = owner demo
 | Story | Points | Why |
 |---|---|---|
 | E17-S02 first-run page | 5 | a fresh overlord to a joined minion without a terminal (install line per OS, live join list, writes owner login) |
@@ -82,10 +82,10 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 | E17-S04 approval card + page | 2 | decide in two taps |
 | E29-S02 approval expiry | 3 | expired is shown as expired, never yes |
 | E27 Stop button (new) | 3 | big red stop on every operations page |
-| E17-S07 phone view, operations pages | 3 | use all of it at 375 px |
+| ~~E17-S07 phone view~~ | 0 | moved later (owner 24 Nov: "Push the phone build later. Focus on computer.") |
 | E17-S05 calm cards, operations pages | 2 | one count source |
 
-**Exit test "product in action" (owner, ~30 min):** (1) fresh overlord on the Linux box, open the first-run page; (2) paste the install line on ryzen (Windows), watch it join; (3) Machines page shows 2 nodes online; (4) create the God's Eye View mission in plain words, review the plan, Start; (5) ryzen opens the app, board moves, Live tab shows ryzen's canvas, a finding raises one alert; (6) answer an approval card, let one expire; (7) steer a minion from chat; (8) press Stop, everything halts; (9) repeat steps 3, 6 and 8 on the phone; (10) goal check, confirm or override. Automated companion: e2e008/e2e009 with the Windows lane; `trellisd doctor` and uninstall run on ryzen.
+**Exit test "product in action" (owner, ~30 min):** (1) fresh overlord on the Linux box, open the first-run page; (2) paste the install line on ryzen (Windows), watch it join; (3) Machines page shows 2 nodes online; (4) create the God's Eye View mission in plain words, review the plan, Start; (5) ryzen opens the app, board moves, Live tab shows ryzen's canvas, a finding raises one alert; (6) answer an approval card, let one expire; (7) steer a minion from chat; (8) press Stop, everything halts; (10) goal check, confirm or override. Automated companion: e2e008/e2e009 with the Windows lane; `trellisd doctor` and uninstall run on ryzen.
 
 ### Sprint 12: the mission changes code, Windows permanent, Telegram (50)
 | Story | Points | Why |
