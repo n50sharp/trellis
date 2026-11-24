@@ -1,0 +1,230 @@
+/* /canvas/ side panel and Live/Findings tab styles (T113).
+   Uses ember.css tokens and .card; never sets another page background. */
+
+.sidepanel-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 12px;
+  gap: 8px;
+  color: var(--text);
+}
+
+.sidepanel-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.sidepanel-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidepanel-tasks-head,
+.live-panel-head,
+.live-page-bar,
+.findings-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sidepanel-heading,
+.live-heading,
+.findings-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sidepanel-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidepanel-task-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+
+.sidepanel-task-title,
+.sidepanel-task-link {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.sidepanel-task-title {
+  color: var(--text);
+}
+
+.sidepanel-task-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: var(--card-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.sidepanel-task-status.state-running {
+  color: var(--ok-text);
+  border-color: var(--ok);
+}
+
+.sidepanel-task-status.state-blocked {
+  color: var(--block-text);
+  border-color: var(--block);
+}
+
+.sidepanel-chat {
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidepanel-empty,
+.live-empty,
+.findings-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sidepanel-error,
+.findings-error {
+  margin: 0;
+  color: var(--block-text);
+  font-size: 12px;
+}
+
+.live-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-open-link {
+  color: var(--link);
+  font-size: 12px;
+}
+
+.live-canvas-frame {
+  width: 100%;
+  min-height: 640px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+
+.live-panel,
+.findings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-pane-list,
+.findings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-pane-item {
+  width: 100%;
+  text-align: left;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.live-pane-item:hover {
+  border-color: var(--accent);
+}
+
+.live-pane-head,
+.finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.live-pane-title {
+  font-weight: 600;
+}
+
+.live-pane-id,
+.finding-id,
+.finding-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.live-pane-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.finding-item {
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.finding-minion {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.finding-task {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.finding-text {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.finding-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.finding-evidence-link {
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
