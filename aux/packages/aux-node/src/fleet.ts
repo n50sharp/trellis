@@ -1,17 +1,325 @@
-// Wave-0 hook (specs/009-missions/tasks.md O9d): aux-node main.ts calls startFleet(ctx) at start-up.
-// Empty until wired: the sprint-9 fleet services: on the overlord the A9 queue and dispatch, on a minion the A8 task intake and the log.tail handler (T106).
+// Sprint-9 fleet and mission services of the aux node (card T106; specs/009-missions/tasks.md O9d hook startFleet).
+// Specification references:
+// - docs/spec/03-architecture.md A8 (minion task intake, log.tail) and A9 (overlord work queue, dispatch), flow 6.2
+// - docs/spec/05-design.md section 4 rows task.* and log.tail, section 3.5 (fleet.db task tables, missions)
+// - specs/009-missions/spec.md design decisions (the app of a task is an origin in the task, never a fixed app)
+//
+// On the overlord: the A9 queue (fleet.db), the dispatch loop fed by minion task.* events and the last hello per
+// node, and (config [mission] enabled, default true on the overlord) the mission store, planner and fan-out
+// (mission.db). On a minion: the A8 task runner fed by task.assign/task.cancel, and the log.tail handler.
+// Every service talks to the core through one FleetCorePort, so tests drive it with a fake core.
 
-import type { CoreClient } from "@trellis/aux-sdk";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+import type { CoreClient, LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
+import { LogRing } from "../../aux-sdk/src/log.ts";
+import { FleetTasks, TaskStore, fleetTaskHandlers } from "../../fleet/src/queue/index.ts";
+import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
+import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
+import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
+import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
+import { parseTomlSubset } from "./config.ts";
+import { LOG_TAIL_KIND, attachLogTail, createLogTailHandler, type LogSource, type LogTailReply } from "./logtail.ts";
+
+/** One verified fleet message from core fleet.subscribe (fleetd.Delivery). */
+export interface FleetDelivery {
+  subject?: string;
+  from?: string;
+  envelope: { kind: string; sender?: string; corr_id?: string; payload?: unknown };
+}
+
+/** The core calls the fleet services need. socketFleetCore adapts the real core; tests pass a fake. */
+export interface FleetCorePort {
+  hello(): Promise<{ role: string }>;
+  call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  /** fleet.subscribe: deliveries of the given kinds until the returned function is called. */
+  subscribe(kinds: string[], cb: (d: FleetDelivery) => void): () => void;
+  ledgerAppend(events: LedgerAppendEventInput[]): Promise<LedgerAppendReceipt[]>;
+  /** Answers an O2M request (log.tail) by its corr_id. */
+  reply(corrId: string, payload: unknown): Promise<void>;
+}
 
 export interface FleetContext {
   core: CoreClient | null;
   configDir?: string;
   stateDir?: string;
   onError?: (err: unknown) => void;
+  /** Overrides the socket adapter around `core` (tests). */
+  fleetCore?: FleetCorePort;
+  /** Minion: runs task turns on local agents. Default lists none, so every task is refused as unknown_agent. */
+  agents?: AgentsPort;
+  /** Overlord: starts the planning turn for mission.plan via handle.plan(). */
+  runTurn?: RunTurnFn;
+  /** Minion: records served by log.tail. Default: an in-memory ring. */
+  logSource?: LogSource;
+  /** Dispatch tick (default 5 s). */
+  tickMs?: number;
 }
 
+export interface FleetConfig {
+  mission: { enabled: boolean };
+}
+
+export type Handler = (params: unknown) => Promise<unknown>;
+
 export interface FleetHandle {
+  role: string;
+  /** Overlord aux API methods: fleet.tasks.*, mission.create, mission.plan, mission.plan_edit, mission.start. */
+  handlers: Record<string, Handler>;
+  tasks?: FleetTasks;
+  dispatch?: DispatchLoop;
+  missions?: Missions;
+  runner?: TaskRunner;
+  /** One dispatch pass (overlord). */
+  tick(): Promise<void>;
+  /** Runs the overlord planning turn for a mission (needs ctx.runTurn). */
+  plan?(mission_id: string): Promise<unknown>;
   close(): Promise<void>;
 }
 
-export async function startFleet(_ctx: FleetContext): Promise<FleetHandle | void> {}
+export const DEFAULT_TICK_MS = 5_000;
+
+/** `[mission] enabled` from aux.toml; default true on the overlord, false elsewhere. */
+export function loadFleetConfig(configDir: string | undefined, role: string): FleetConfig {
+  const cfg: FleetConfig = { mission: { enabled: role === "overlord" } };
+  if (!configDir) return cfg;
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(configDir, "aux.toml"), "utf8");
+  } catch {
+    return cfg;
+  }
+  const mission = parseTomlSubset(text).mission as Record<string, unknown> | undefined;
+  if (mission && typeof mission.enabled === "boolean") cfg.mission.enabled = mission.enabled;
+  return cfg;
+}
+
+const noAgents: AgentsPort = {
+  listAgents: async () => [],
+  runTurn: async () => {
+    throw new Error("no agent runner wired for fleet tasks");
+  },
+  cancelTurn: async () => {},
+};
+
+/** Dispatch minion directory: fleet.status online nodes joined with the agents of their last hello. */
+export function minionDirectory(status: unknown, hellos: ReadonlyMap<string, MinionInfo["agents"]>): MinionInfo[] {
+  return onlineMinions(status).map((m) => ({ node_id: m.node_id, online: true, agents: hellos.get(m.node_id) ?? [] }));
+}
+
+function helloAgents(payload: unknown): MinionInfo["agents"] {
+  const agents = (payload as { agents?: unknown } | null)?.agents;
+  if (!Array.isArray(agents)) return [];
+  return agents
+    .filter((a): a is { agent: string; capabilities?: unknown } => typeof a?.agent === "string")
+    .map((a) => ({ agent: a.agent, capabilities: Array.isArray(a.capabilities) ? a.capabilities.filter((c): c is string => typeof c === "string") : [] }));
+}
+
+export async function startFleet(ctx: FleetContext): Promise<FleetHandle | void> {
+  const port = ctx.fleetCore ?? (ctx.core ? socketFleetCore(ctx.core, ctx.onError) : null);
+  if (!port) return;
+  const onError = ctx.onError ?? (() => {});
+  let role: string;
+  try {
+    role = (await port.hello()).role || "minion";
+  } catch (err) {
+    onError(err);
+    return;
+  }
+  return role === "overlord" ? startOverlord(ctx, port, onError) : startMinion(ctx, port, role, onError);
+}
+
+function dbPath(stateDir: string | undefined, name: string): string {
+  if (!stateDir) return ":memory:";
+  fs.mkdirSync(stateDir, { recursive: true });
+  return path.join(stateDir, name);
+}
+
+function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: unknown) => void): FleetHandle {
+  const config = loadFleetConfig(ctx.configDir, "overlord");
+  const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
+  const taskStore = new TaskStore(dbPath(ctx.stateDir, "fleet.db"));
+  const tasks = new FleetTasks({ store: taskStore, append });
+  const hellos = new Map<string, MinionInfo["agents"]>();
+  const fleetStatus = () => port.call("fleet.status", {});
+  const dispatch = new DispatchLoop({
+    queue: tasks as never,
+    fleet: { send: (msg) => port.call("fleet.send", msg) },
+    minions: async () => minionDirectory(await fleetStatus(), hellos),
+  });
+
+  let ticking: Promise<void> | null = null;
+  const tick = (): Promise<void> => {
+    ticking ??= dispatch.tick().then(
+      () => {},
+      (err) => onError(err),
+    ).finally(() => {
+      ticking = null;
+    });
+    return ticking;
+  };
+
+  const unsub = port.subscribe([...MINION_TASK_KINDS, "hello"], (d) => {
+    const from = d.from || d.envelope.sender || "";
+    if (d.envelope.kind === "hello") {
+      if (from) hellos.set(from, helloAgents(d.envelope.payload));
+      return;
+    }
+    void consumeTaskEvent(
+      { kind: d.envelope.kind, from, payload: d.envelope.payload },
+      { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases },
+    ).then((r) => (r.applied ? tick() : undefined), onError);
+  });
+  const timer = setInterval(() => void tick(), ctx.tickMs ?? DEFAULT_TICK_MS);
+  timer.unref?.();
+
+  const handlers: Record<string, Handler> = { ...fleetTaskHandlers(tasks) };
+  let missions: Missions | undefined;
+  let missionStore: MissionStore | undefined;
+  let plan: FleetHandle["plan"];
+  if (config.mission.enabled) {
+    missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
+    missions = new Missions({ store: missionStore, append });
+    const deps = { missions: missions as never, fleetStatus };
+    Object.assign(handlers, missionHandlers(missions), planToolHandlers(deps), fanoutHandlers({ ...deps, tasks }));
+    const runTurn = ctx.runTurn;
+    if (runTurn) plan = (mission_id) => planMission({ ...deps, runTurn }, mission_id);
+  }
+
+  return {
+    role: "overlord",
+    handlers,
+    tasks,
+    dispatch,
+    missions,
+    tick,
+    ...(plan ? { plan } : {}),
+    async close() {
+      clearInterval(timer);
+      unsub();
+      await ticking;
+      taskStore.db.close();
+      missionStore?.db.close();
+    },
+  };
+}
+
+function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onError: (err: unknown) => void): FleetHandle {
+  const runner = new TaskRunner({
+    sender: { send: (kind, payload) => port.call("fleet.send", { kind, payload }) },
+    agents: ctx.agents ?? noAgents,
+    onError,
+  });
+  const unsubTasks = port.subscribe(["task.assign", "task.cancel"], (d) => {
+    runner.handle(d.envelope.kind, d.envelope.payload).catch(onError);
+  });
+  const src: LogSource = ctx.logSource ?? new LogRing();
+  const unsubLog = attachLogTail(
+    {
+      subscribe: (kinds, cb) =>
+        port.subscribe(kinds, (d) => cb({ header: { corr_id: d.envelope.corr_id, kind: d.envelope.kind }, body: d.envelope.payload })),
+      reply: (corrId: string, payload: LogTailReply) => port.reply(corrId, payload),
+    },
+    createLogTailHandler(src),
+    onError,
+  );
+  return {
+    role,
+    handlers: {},
+    runner,
+    tick: async () => {},
+    async close() {
+      unsubTasks();
+      unsubLog();
+      runner.close();
+    },
+  };
+}
+
+// ---- real core adapter ------------------------------------------------------------------------------------------
+
+function rpcLine(method: string, params: unknown): string {
+  const id = randomUUID();
+  const p = params && typeof params === "object" && !Array.isArray(params) ? { ...(params as object), request_id: id } : params;
+  return `${JSON.stringify({ jsonrpc: "2.0", id, request_id: id, method, params: p })}\n`;
+}
+
+function rpcError(method: string, msg: { error?: { message?: string; data?: { code?: string; message?: string } } }): Error {
+  const e = new Error(msg.error?.data?.message || msg.error?.message || `${method} failed`) as Error & { code?: string };
+  e.code = msg.error?.data?.code ?? "E_INTERNAL";
+  return e;
+}
+
+/** Calls and fleet.subscribe streams on the local core socket, one connection each (as panes.ts SocketCoreApi). */
+export function socketFleetCore(core: CoreClient, onError?: (err: unknown) => void): FleetCorePort {
+  const endpoint = core.endpoint;
+  const call = <T>(method: string, params?: unknown): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const socket = net.createConnection({ path: endpoint });
+      let buf = "";
+      let done = false;
+      const finish = (err: unknown, res?: T) => {
+        if (done) return;
+        done = true;
+        socket.destroy();
+        if (err) reject(err);
+        else resolve(res as T);
+      };
+      socket.on("error", (err) => finish(err));
+      socket.on("close", () => finish(new Error(`${method}: core socket closed`)));
+      socket.on("connect", () => socket.write(rpcLine(method, params ?? {})));
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const nl = buf.indexOf("\n");
+        if (nl < 0) return;
+        try {
+          const msg = JSON.parse(buf.slice(0, nl));
+          if (msg.error) finish(rpcError(method, msg));
+          else finish(undefined, msg.result as T);
+        } catch (err) {
+          finish(err);
+        }
+      });
+    });
+  return {
+    hello: () => core.hello({ api: ["core.v1"] }, { timeoutMs: 1000 }).then((h) => ({ role: h.role || "minion" })),
+    call,
+    ledgerAppend: (events) => core.ledgerAppend(events),
+    // The core has no aux-side reply call for O2M requests yet (schema/v1/core-api.json); live.reply is the
+    // pane equivalent. Tried as fleet.reply so a later core card can add it without an aux change.
+    reply: (corrId, payload) => call<void>("fleet.reply", { corr_id: corrId, payload }).then(() => {}),
+    subscribe(kinds, cb) {
+      const socket = net.createConnection({ path: endpoint });
+      let buf = "";
+      let acked = false;
+      socket.on("error", (err) => onError?.(err));
+      socket.on("connect", () => socket.write(rpcLine("fleet.subscribe", { kinds })));
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          try {
+            const msg = JSON.parse(line);
+            if (!acked) {
+              acked = true;
+              if (msg.error) onError?.(rpcError("fleet.subscribe", msg));
+              continue;
+            }
+            if (msg?.envelope?.kind) cb(msg as FleetDelivery);
+          } catch (err) {
+            onError?.(err);
+          }
+        }
+      });
+      return () => socket.destroy();
+    },
+  };
+}
+
+export { LOG_TAIL_KIND };

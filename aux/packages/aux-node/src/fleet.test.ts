@@ -1,0 +1,163 @@
+// T106: aux-node sprint-9 wiring (startFleet) on overlord and minion roles with a fake core; config table.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { assignPayload } from "../../fleet/src/dispatch/index.ts";
+import { loadFleetConfig, startFleet, type FleetCorePort, type FleetDelivery, type FleetHandle } from "./fleet.ts";
+
+function tmp(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "t106-"));
+}
+
+class FakeCore implements FleetCorePort {
+  sent: Array<{ kind: string; to?: string; payload: Record<string, unknown> }> = [];
+  replies: Array<{ corrId: string; payload: unknown }> = [];
+  appended = 0;
+  subs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
+  readonly role: string;
+  readonly status: unknown;
+  constructor(role: string, status: unknown = {}) {
+    this.role = role;
+    this.status = status;
+  }
+  async hello() {
+    return { role: this.role };
+  }
+  async call<T>(method: string, params?: unknown): Promise<T> {
+    if (method === "fleet.status") return this.status as T;
+    if (method === "fleet.send") {
+      this.sent.push(params as never);
+      return { msg_id: `msg-${this.sent.length}` } as T;
+    }
+    throw new Error(`unexpected ${method}`);
+  }
+  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
+    const s = { kinds, cb };
+    this.subs.push(s);
+    return () => {
+      this.subs = this.subs.filter((x) => x !== s);
+    };
+  }
+  async ledgerAppend(events: unknown[]) {
+    return events.map(() => {
+      this.appended++;
+      return { event_id: `ev-${this.appended}`, seq: this.appended, hash: "h" };
+    });
+  }
+  async reply(corrId: string, payload: unknown) {
+    this.replies.push({ corrId, payload });
+  }
+  deliver(kind: string, from: string, payload: unknown, corr_id?: string) {
+    for (const s of this.subs) if (s.kinds.includes(kind)) s.cb({ from, envelope: { kind, sender: from, corr_id, payload } });
+  }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+test("config table: [mission] enabled", () => {
+  const dir = tmp();
+  const cases: Array<[string | null, string, boolean]> = [
+    [null, "overlord", true],
+    [null, "minion", false],
+    ["[mission]\nenabled = false\n", "overlord", false],
+    ["[mission]\nenabled = true\n", "minion", true],
+    ["[other]\nx = 1\n", "overlord", true],
+  ];
+  for (const [toml, role, want] of cases) {
+    const file = path.join(dir, "aux.toml");
+    if (toml === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, toml);
+    assert.equal(loadFleetConfig(dir, role).mission.enabled, want, `${toml} ${role}`);
+  }
+  assert.equal(loadFleetConfig(undefined, "overlord").mission.enabled, true);
+});
+
+test("overlord: queue, dispatch and mission services start; a task reaches its minion and the claim lands", async () => {
+  const core = new FakeCore("overlord", {
+    nodes: [{ node_id: "m1", state: "active" }],
+    health: [{ node_id: "m1", state: "healthy" }],
+  });
+  const h = (await startFleet({ core: null, fleetCore: core, stateDir: tmp(), configDir: tmp(), tickMs: 60_000 })) as FleetHandle;
+  try {
+    assert.equal(h.role, "overlord");
+    for (const m of ["fleet.tasks.create", "fleet.tasks.get", "fleet.tasks.list", "mission.create", "mission.plan", "mission.plan_edit", "mission.start"]) {
+      assert.equal(typeof h.handlers[m], "function", m);
+    }
+    const created = (await h.handlers["fleet.tasks.create"]!({
+      idempotency_key: "k1",
+      title: "look",
+      body: "look at the app",
+      assignee: "minion:m1",
+      app: { origin: "http://app.test:4173" },
+    })) as { task: { task_id: string; state: string } };
+    await h.tick();
+    const assign = core.sent.find((s) => s.kind === "task.assign");
+    assert.ok(assign, "task.assign sent");
+    assert.equal(assign.to, "m1");
+    assert.equal(assign.payload.task_id, created.task.task_id);
+
+    core.deliver("task.claim", "m1", { task_id: created.task.task_id, run_id: assign.payload.run_id, lease_expires: new Date(Date.now() + 60_000).toISOString() });
+    await settle();
+    const got = (await h.handlers["fleet.tasks.get"]!({ task_id: created.task.task_id })) as { task: { state: string } };
+    assert.equal(got.task.state, "claimed");
+
+    const m = (await h.handlers["mission.create"]!({ text: "watch the harbour", fields: { objective: "count ships" } })) as {
+      mission: { mission_id: string; state: string };
+    };
+    assert.equal(m.mission.state, "draft");
+    const ctx = (await h.handlers["mission.plan"]!({ mission_id: m.mission.mission_id })) as { minions: Array<{ node_id: string }> };
+    assert.deepEqual(ctx.minions.map((x) => x.node_id), ["m1"]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("overlord with [mission] enabled = false serves fleet.tasks.* only", async () => {
+  const cfg = tmp();
+  fs.writeFileSync(path.join(cfg, "aux.toml"), "[mission]\nenabled = false\n");
+  const h = (await startFleet({ core: null, fleetCore: new FakeCore("overlord"), configDir: cfg })) as FleetHandle;
+  try {
+    assert.equal(typeof h.handlers["fleet.tasks.create"], "function");
+    assert.equal(h.handlers["mission.create"], undefined);
+    assert.equal(h.missions, undefined);
+  } finally {
+    await h.close();
+  }
+});
+
+test("minion: task intake and log.tail handler start", async () => {
+  const core = new FakeCore("minion");
+  const h = (await startFleet({ core: null, fleetCore: core })) as FleetHandle;
+  try {
+    assert.equal(h.role, "minion");
+    assert.ok(h.runner);
+    assert.deepEqual(h.handlers, {});
+    const kinds = core.subs.flatMap((s) => s.kinds).sort();
+    assert.deepEqual(kinds, ["log.tail", "task.assign", "task.cancel"]);
+
+    core.deliver("log.tail", "overlord", { since: "10m" }, "corr-1");
+    await settle();
+    assert.equal(core.replies.length, 1);
+    assert.equal(core.replies[0]!.corrId, "corr-1");
+
+    // No agent runner wired: the task is refused with a typed block, never silently dropped.
+    const payload = assignPayload(
+      { task_id: "t1", title: "x", body: "do it", assignee: "minion:me", state: "ready", priority: 0, model: null, skills: [], mission_id: null, app: null, failures: 0, block_reason: null, created_seq: 1 },
+      "r1",
+      "q1",
+      "worker",
+    );
+    core.deliver("task.assign", "overlord", payload);
+    await settle();
+    assert.ok(core.sent.some((s) => s.kind === "task.blocked" && s.payload.task_id === "t1"), JSON.stringify(core.sent));
+  } finally {
+    await h.close();
+  }
+});
+
+test("no core: nothing starts", async () => {
+  assert.equal(await startFleet({ core: null }), undefined);
+});
