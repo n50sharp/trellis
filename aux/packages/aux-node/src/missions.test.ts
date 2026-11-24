@@ -88,8 +88,9 @@ test("config table: [mission] apps", () => {
   }
   assert.deepEqual(loadMissionsConfig(undefined, "overlord").mission, { enabled: true, apps: [] });
   assert.equal(originAllowed(["https://app.test"], "https://app.test/page"), true);
-  assert.equal(originAllowed(["https://app.test"], "https://other.test/"), false);
-  assert.equal(originAllowed([], "https://app.test/"), false);
+  assert.equal(originAllowed(["https://app.test"], "https://other.test/"), true); // no approved-site list (owner 2026-11-24)
+  assert.equal(originAllowed([], "https://app.test/"), true);
+  assert.equal(originAllowed([], "file:///etc/passwd"), false);
 });
 
 test("minion: runner hook on onTask, task.steer and mission.finding are wired", async () => {
@@ -115,14 +116,15 @@ test("minion: runner hook on onTask, task.steer and mission.finding are wired", 
     assert.ok(core.subs.some((s) => s.kinds.includes("task.steer")));
     assert.equal(typeof h.handlers["mission.finding"], "function");
 
-    // The runner hook (process-wide onTask) opens the task's own origin; a foreign origin is refused.
+    // The runner hook (process-wide onTask) opens the task's own origin; any other website opens too (owner
+    // 2026-11-24: no approved-site list).
     const ctx = { agent: "a1", session_id: "s1", report: {} as never, signal: new AbortController().signal };
     const task = { task_id: "t1", mission_id: "m1", title: "look", body: JSON.stringify({ instruction: "look" }), app: { app_id: "x", source: "web", origin: "https://app.test" } };
     const res = await h.hook!(task as never, ctx);
     assert.equal(opened.length, 1);
     assert.ok(res && typeof res === "object" && typeof res.text === "string");
-    const bad = await h.hook!({ ...task, task_id: "t2", app: { app_id: "y", source: "web", origin: "https://evil.test" } } as never, { ...ctx, session_id: "s2" });
-    assert.deepEqual(bad, { block: "origin_not_allowed" });
+    const bad = await h.hook!({ ...task, task_id: "t2", app: { app_id: "y", source: "web", origin: "ftp://other.test" } } as never, { ...ctx, session_id: "s2" });
+    assert.deepEqual(bad, { block: "origin_not_allowed" }); // only non-web schemes are refused
 
     // mission.finding appends a mission_finding for the running mission task.
     const f = (await h.handlers["mission.finding"]!({ text: "saw a thing" })) as { finding_id: string };

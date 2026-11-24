@@ -105,10 +105,10 @@ function originOf(u: string): string | null {
   }
 }
 
-/** Whether `url` is on one of the configured origins. */
-export function originAllowed(apps: readonly string[], url: string): boolean {
-  const o = originOf(url);
-  return o !== null && apps.includes(o);
+/** Whether a mission may open `url`: any http(s) website (owner 2026-11-24: no approved-site list). `apps` is
+ * kept as the mission's default app suggestions only. */
+export function originAllowed(_apps: readonly string[], url: string): boolean {
+  return originOf(url) !== null;
 }
 
 /** `[mission] enabled` (default true on the overlord) and `[mission] apps` (origins; default empty) from aux.toml. */

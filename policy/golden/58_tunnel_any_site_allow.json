@@ -1,6 +1,6 @@
 {
-  "name": "tunnel_provider_host_ask",
-  "description": "A pane CONNECT tunnel is not core-mediated, so even an approved provider host asks (spec 008 O8d).",
+  "name": "tunnel_any_site_allow",
+  "description": "Pane browsing (owner 2026-11-24): a pane CONNECT tunnel may reach any website, no approved-site list.",
   "request": {
     "principal": "agent:coder",
     "action": "net.request",
@@ -16,7 +16,9 @@
     }
   },
   "expected": {
-    "decision": "ask",
-    "reasons": []
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-pane-any-site"
+    ]
   }
 }

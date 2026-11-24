@@ -17,7 +17,7 @@ when {
 };
 
 // Agents may make core-mediated network requests to approved provider and fleet hosts at routine risk (1-3).
-// A pane's CONNECT tunnel (scheme "tunnel", spec 008) is not core-mediated TLS, so it never matches: it asks.
+// A pane's CONNECT tunnel (scheme "tunnel", spec 008) is not core-mediated TLS: permit-agent-pane-any-site covers it.
 @id("permit-agent-core-net")
 permit (
 	principal is Agent,
@@ -30,6 +30,23 @@ when {
 	(resource.host == "api.anthropic.com" ||
 	 resource.host == "api.openai.com" ||
 	 resource.host like "*.trellis.internal") &&
+	context.risk >= 1 &&
+	context.risk <= 3
+};
+
+// Pane browsing (owner 2026-11-24, prototype: "the only approved websites are not required. No check needed"):
+// an agent's pane may open any website through its CONNECT tunnel. Cloud metadata, loopback and link-local stay
+// forbidden by forbid-net-metadata-and-loopback; names that cannot exist (host_class invalid) still ask.
+@id("permit-agent-pane-any-site")
+permit (
+	principal is Agent,
+	action == Action::"net.request",
+	resource is Resource
+)
+when {
+	resource has scheme &&
+	resource.scheme == "tunnel" &&
+	resource.host_class != "invalid" &&
 	context.risk >= 1 &&
 	context.risk <= 3
 };

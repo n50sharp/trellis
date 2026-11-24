@@ -321,30 +321,18 @@ func TestTunnelPolicyDeniedForbidAndAskWithDecisionID(t *testing.T) {
 	h := newTunnelHarness(t, "", false, nil)
 	authHdr := map[string]string{"Proxy-Authorization": basicAuth("pane-1", testTunnelToken)}
 
-	// 1. Approved core egress provider (api.openai.com) still asks for scheme:tunnel -> 403 E_POLICY_ASK with decision id.
-	status, hdr, body := rawProxyReq(t, h.tun.Addr(), "CONNECT api.openai.com:443 HTTP/1.1", authHdr)
-	if status != http.StatusForbidden {
-		t.Fatalf("ask status=%d body=%s, want 403", status, body)
+	// 1. Panes may open any website (owner 2026-11-24: no approved-site list): the CONNECT is permitted and the
+	// decision is ledgered as permit with host and port only.
+	status, _, body := rawProxyReq(t, h.tun.Addr(), "CONNECT any-site.example:443 HTTP/1.1", authHdr)
+	if status != http.StatusOK {
+		t.Fatalf("any-site status=%d body=%s, want 200", status, body)
+	}
+	decs := h.ledgerDecisions()
+	if len(decs) != 1 || decs[0].Payload["decision"] != "permit" {
+		t.Fatalf("ledger decisions=%+v, want 1 permit", decs)
 	}
 	var errResp struct {
 		Error errs.Error `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(body), &errResp); err != nil {
-		t.Fatalf("decode error body %q: %v", body, err)
-	}
-	if errResp.Error.Code != errs.EPolicyAsk {
-		t.Fatalf("code=%s, want %s", errResp.Error.Code, errs.EPolicyAsk)
-	}
-	decs := h.ledgerDecisions()
-	if len(decs) != 1 || decs[0].Payload["decision"] != "ask" {
-		t.Fatalf("ledger decisions=%+v, want 1 ask", decs)
-	}
-	decID := decs[0].EventID
-	if decID == "" {
-		t.Fatal("expected non-empty EventID for ask decision")
-	}
-	if !strings.Contains(errResp.Error.Message, decID) || hdr.Get("X-Trellis-Decision-Id") != decID {
-		t.Fatalf("ask response missing decision id %q: hdr=%q msg=%q", decID, hdr.Get("X-Trellis-Decision-Id"), errResp.Error.Message)
 	}
 
 	// 2. Metadata / loopback -> 403 E_POLICY_FORBID.
@@ -442,8 +430,12 @@ permit (principal is Agent, action == Action::"net.request", resource is Resourc
 		})
 	}
 
-	// Under default policy, EVERY fixture category (including secret_in_url and not_metadata) is refused.
+	// Under default policy every guarded category is refused. not_metadata hosts are ordinary websites, which the
+	// default policy now lets a pane open (owner 2026-11-24: no approved-site list), so they are skipped here.
 	for cat, cases := range doc.Cases {
+		if cat == "not_metadata" {
+			continue
+		}
 		for _, c := range cases {
 			t.Run("default/"+cat+"/"+c.Label, func(t *testing.T) {
 				status, _, body := rawProxyReq(t, hDefault.tun.Addr(), "GET "+c.URL+" HTTP/1.1", authHdr)
