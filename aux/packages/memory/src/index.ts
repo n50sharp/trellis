@@ -114,3 +114,8 @@ export type {
 } from "./providers.ts";
 
 export { estimateTokens, normaliseText } from "./text.ts";
+
+// spec 011 stubs (T139)
+export * from "./redact.ts";
+export * from "./propose.ts";
+export * from "./pull.ts";

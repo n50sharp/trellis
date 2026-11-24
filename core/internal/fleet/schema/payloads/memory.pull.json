@@ -1,0 +1,15 @@
+{
+  "title": "memory.pull",
+  "description": "Minion asks for fleet memory items newer than since_version (spec 011); one-way, answered with memory.items.",
+  "type": "object",
+  "required": [
+    "since_version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "since_version": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

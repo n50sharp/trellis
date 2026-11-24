@@ -1,0 +1,89 @@
+{
+  "title": "change.propose",
+  "description": "Minion proposes a T1 change (spec 011); one-way, decided by the owner on the overlord.",
+  "type": "object",
+  "required": [
+    "proposal_id",
+    "tier",
+    "kind",
+    "name",
+    "files",
+    "diff",
+    "rationale",
+    "source_event_ids",
+    "gate_report_ref",
+    "candidate_hash"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "proposal_id": {
+      "type": "string"
+    },
+    "tier": {
+      "type": "string",
+      "enum": [
+        "T1"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "skill",
+        "prompt",
+        "config"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "content"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "diff": {
+      "type": "string"
+    },
+    "rationale": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "source_event_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "gate_report_ref": {
+      "type": "string"
+    },
+    "candidate_hash": {
+      "type": "string"
+    },
+    "mission_id": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "need": {
+      "type": "string"
+    }
+  }
+}

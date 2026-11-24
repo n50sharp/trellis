@@ -358,6 +358,7 @@ func DefaultKnownKinds() map[string]bool {
 		"task.blocked",
 		"memory.propose",
 		"memory.pull",
+		"memory.items",
 		"change.propose",
 		"t1.pull",
 		"cli.exec",

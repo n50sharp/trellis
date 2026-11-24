@@ -42,3 +42,11 @@ export {
   type TransitionParams,
 } from "./store/api.ts";
 export { createOps, type Ops, type OpsDeps } from "./ops/index.ts";
+
+// spec 011 stubs (T142, T148, T149)
+export * as changes from "./changes/index.ts";
+export * as gap from "./gap/index.ts";
+export * as notify from "./notify/index.ts";
+export { createGapHandler } from "./gap/index.ts";
+export { handleChanges, createRollout } from "./changes/index.ts";
+export { createNotifier, createTelegramChannel, parseNotifyConfig } from "./notify/index.ts";

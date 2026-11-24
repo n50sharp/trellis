@@ -18,3 +18,8 @@ export const TASK_KINDS = [
 ] as const;
 
 export type TaskKind = (typeof TASK_KINDS)[number];
+
+// spec 011 stubs (T140, T145, T146)
+export * as fleetmem from "./fleetmem/index.ts";
+export * as changes from "./changes/index.ts";
+export * from "./minion/change.ts";

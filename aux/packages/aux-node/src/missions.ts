@@ -30,7 +30,10 @@ import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
-import { parseTomlSubset } from "./config.ts";
+import { loadNotifyConfig, parseTomlSubset } from "./config.ts";
+import { wireChangesOverlord } from "./wire_changes_overlord.ts";
+import { wireNotify } from "./wire_notify.ts";
+import { decideChange } from "../../fleet/src/changes/index.ts";
 import { socketFleetCore, type FleetCorePort } from "./fleet.ts";
 
 /** One ledger event as ledger.read returns it (the fields the projections read). */
@@ -271,7 +274,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       create: (p) => tasks.create(p) as Promise<{ task: { task_id: string } }>,
     },
     approvals: {
-      decide: (id, p) => port.call("approvals.decide", { id, decision: p.decision, reason: p.note ?? "" }),
+      decide: (id, p) =>
+        id.startsWith("change:")
+          ? decideChange({ port, append }, { proposal_id: id.slice("change:".length), decision: p.decision, note: p.note })
+          : port.call("approvals.decide", { id, decision: p.decision, reason: p.note ?? "" }),
     },
     alerts,
   });
@@ -355,6 +361,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
 
+  // spec 011 wiring points (no-ops until T146 / T151).
+  const unwireChanges = wireChangesOverlord({ port, append, onError });
+  const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
+
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
   timer.unref?.();
 
@@ -377,6 +387,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       clearInterval(timer);
       unsub();
       await polling;
+      await unwireChanges();
+      await unwireNotify();
       kanban.close();
       missionStore.db.close();
       taskStore.db.close();

@@ -245,7 +245,10 @@ type Server struct {
 	OnStop    func(stop.Status)
 	Principal func(Peer) (string, error)
 	Budget    *budget.Budget // T041 budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
-	Fleet     Fleet          // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
+	Gate      GateService    // spec 011 gate.run / gate.report (gate.go); nil = E_UNAVAILABLE
+	// CheckChange vets change_proposed / change_decided appends and change.propose sends; nil = allow.
+	CheckChange func(kind string, payload []byte) error
+	Fleet       Fleet // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
 
 	// FleetStop runs stop.set / stop.clear with scope "fleet" (spec 010 T121/T122): set=false resumes;
 	// nil keeps the fleet scope E_UNAVAILABLE.
@@ -961,12 +964,20 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.handleBudgetStatus(ctx, principal, params)
 	case "budget.set":
 		return s.handleBudgetSet(ctx, params)
-	case "fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
+	case "fleet.send":
+		if e := s.checkFleetSend(params); e != nil {
+			return nil, rpcCodeServerError, e
+		}
+		return s.dispatchFleet(ctx, principal, method, params)
+	case "fleet.status", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
 		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object":
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
 	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list":
 		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
 	default:
+		if method == "gate.run" || method == "gate.report" {
+			return s.dispatchGate(ctx, method, params) // gate.go; stays "planned" in gen until T137
+		}
 		if method == "telemetry.flight_recorder" && s.Redact != nil && s.Recorder != nil && s.Blobs != nil {
 			return s.redactedFlightRecorder(params) // E19-S04; the plain path is in ops.go
 		}
@@ -1121,6 +1132,12 @@ func (s *Server) handleLedgerAppend(ctx context.Context, principal string, rawPa
 			}
 			if agentID == "" {
 				agentID = callerAgentID
+			}
+		}
+
+		if in.Kind == "change_proposed" || in.Kind == "change_decided" {
+			if e := s.checkChange(in.Kind, in.Payload); e != nil {
+				return nil, rpcCodeServerError, e
 			}
 		}
 

@@ -1,0 +1,99 @@
+{
+  "title": "memory.items",
+  "description": "Overlord pushes approved fleet memory items to a minion (spec 011); at most 200 items per message, more=true when the rest follows on the next pull.",
+  "type": "object",
+  "required": [
+    "version",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer"
+    },
+    "more": {
+      "type": "boolean"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "version",
+          "kind",
+          "proposal_id",
+          "approved_by",
+          "valid_from"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "lesson",
+              "skill"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "skill": {
+            "type": "object",
+            "required": [
+              "name",
+              "files"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "proposal_id": {
+            "type": "string"
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "valid_from": {
+            "type": "string"
+          },
+          "supersedes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "mission_id": {
+      "type": "string"
+    }
+  }
+}

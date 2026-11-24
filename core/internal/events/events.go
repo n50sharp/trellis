@@ -7,78 +7,83 @@ type Kind = string
 
 // Ledger event kinds (docs/spec/05-design.md section 3.2).
 const (
-	KindUserMsg            = "user_msg"
-	KindAssistantMsg       = "assistant_msg"
-	KindToolCall           = "tool_call"
-	KindToolResult         = "tool_result"
-	KindSteer              = "steer"
-	KindFollowUp           = "follow_up"
-	KindModelChange        = "model_change"
-	KindUsage              = "usage"
-	KindCompaction         = "compaction"
-	KindCapsuleCreated     = "capsule_created"
-	KindMemoryWrite        = "memory_write"
-	KindSkillWrite         = "skill_write"
-	KindPolicyDecision     = "policy_decision"
-	KindEscalation         = "escalation"
-	KindGrantUsed          = "grant_used"
-	KindApprovalRequested  = "approval_requested"
-	KindApprovalDecided    = "approval_decided"
-	KindApprovalExpired    = "approval_expired"
-	KindJoin               = "join"
-	KindRevoke             = "revoke"
-	KindScopeChange        = "scope_change"
-	KindKeyRotated         = "key_rotated"
-	KindPolicyPublished    = "policy_published"
-	KindPolicyApplied      = "policy_applied"
-	KindChangeProposed     = "change_proposed"
-	KindChangeDecided      = "change_decided"
-	KindReleaseStage       = "release_stage"
-	KindRollback           = "rollback"
-	KindTaskAssigned       = "task_assigned"
-	KindTaskClaimed        = "task_claimed"
-	KindTaskProgress       = "task_progress"
-	KindTaskResult         = "task_result"
-	KindTaskBlocked        = "task_blocked"
-	KindCronJob            = "cron_job"
-	KindCronRun            = "cron_run"
-	KindHookRule           = "hook_rule"
-	KindRuleFired          = "rule_fired"
-	KindPaneAction         = "pane_action"
-	KindPaneOpened         = "pane_opened"
-	KindPaneClosed         = "pane_closed"
-	KindPaneReel           = "pane_reel"
-	KindBlobExpired        = "blob_expired"
-	KindLeaseChange        = "lease_change"
-	KindDegraded           = "degraded"
-	KindRecovered          = "recovered"
-	KindStopSet            = "stop_set"
-	KindStopCleared        = "stop_cleared"
-	KindGuardNotice        = "guard_notice"
-	KindTombstone          = "tombstone"
-	KindConfigChange       = "config_change"
-	KindProcLaunched       = "proc.launched"
-	KindProcExited         = "proc.exited"
-	KindProcRestarted      = "proc.restarted"
-	KindProcCrashloop      = "proc.crashloop"
-	KindAgentCreated       = "agent.created"
-	KindAgentRemoved       = "agent.removed"
-	KindReleaseStaged      = "release.staged"
-	KindReleaseActivated   = "release.activated"
-	KindReleaseRolledBack  = "release.rolled_back"
-	KindReleaseQuarantined = "release.quarantined"
-	KindReleasePromotedLkg = "release.promoted_lkg"
-	KindSecretUsed         = "secret.used"
-	KindSecretChanged      = "secret.changed"
-	KindProcSignaled       = "proc.signaled"
-	KindCheckpoint         = "checkpoint"
-	KindBudgetState        = "budget_state"
-	KindFallback           = "fallback"
-	KindRealmCreated       = "realm_created"
-	KindRoleChange         = "role_change"
-	KindRealmConflict      = "realm_conflict"
-	KindPeerRejected       = "peer_rejected"
-	KindNodeHealth         = "node_health"
+	KindUserMsg              = "user_msg"
+	KindAssistantMsg         = "assistant_msg"
+	KindToolCall             = "tool_call"
+	KindToolResult           = "tool_result"
+	KindSteer                = "steer"
+	KindFollowUp             = "follow_up"
+	KindModelChange          = "model_change"
+	KindUsage                = "usage"
+	KindCompaction           = "compaction"
+	KindCapsuleCreated       = "capsule_created"
+	KindMemoryWrite          = "memory_write"
+	KindSkillWrite           = "skill_write"
+	KindPolicyDecision       = "policy_decision"
+	KindEscalation           = "escalation"
+	KindGrantUsed            = "grant_used"
+	KindApprovalRequested    = "approval_requested"
+	KindApprovalDecided      = "approval_decided"
+	KindApprovalExpired      = "approval_expired"
+	KindJoin                 = "join"
+	KindRevoke               = "revoke"
+	KindScopeChange          = "scope_change"
+	KindKeyRotated           = "key_rotated"
+	KindPolicyPublished      = "policy_published"
+	KindPolicyApplied        = "policy_applied"
+	KindChangeProposed       = "change_proposed"
+	KindChangeDecided        = "change_decided"
+	KindMissionCapabilityGap = "mission_capability_gap"
+	KindMissionChange        = "mission_change"
+	KindMemoryProposed       = "memory_proposed"
+	KindMemoryDecided        = "memory_decided"
+	KindGateReport           = "gate_report"
+	KindReleaseStage         = "release_stage"
+	KindRollback             = "rollback"
+	KindTaskAssigned         = "task_assigned"
+	KindTaskClaimed          = "task_claimed"
+	KindTaskProgress         = "task_progress"
+	KindTaskResult           = "task_result"
+	KindTaskBlocked          = "task_blocked"
+	KindCronJob              = "cron_job"
+	KindCronRun              = "cron_run"
+	KindHookRule             = "hook_rule"
+	KindRuleFired            = "rule_fired"
+	KindPaneAction           = "pane_action"
+	KindPaneOpened           = "pane_opened"
+	KindPaneClosed           = "pane_closed"
+	KindPaneReel             = "pane_reel"
+	KindBlobExpired          = "blob_expired"
+	KindLeaseChange          = "lease_change"
+	KindDegraded             = "degraded"
+	KindRecovered            = "recovered"
+	KindStopSet              = "stop_set"
+	KindStopCleared          = "stop_cleared"
+	KindGuardNotice          = "guard_notice"
+	KindTombstone            = "tombstone"
+	KindConfigChange         = "config_change"
+	KindProcLaunched         = "proc.launched"
+	KindProcExited           = "proc.exited"
+	KindProcRestarted        = "proc.restarted"
+	KindProcCrashloop        = "proc.crashloop"
+	KindAgentCreated         = "agent.created"
+	KindAgentRemoved         = "agent.removed"
+	KindReleaseStaged        = "release.staged"
+	KindReleaseActivated     = "release.activated"
+	KindReleaseRolledBack    = "release.rolled_back"
+	KindReleaseQuarantined   = "release.quarantined"
+	KindReleasePromotedLkg   = "release.promoted_lkg"
+	KindSecretUsed           = "secret.used"
+	KindSecretChanged        = "secret.changed"
+	KindProcSignaled         = "proc.signaled"
+	KindCheckpoint           = "checkpoint"
+	KindBudgetState          = "budget_state"
+	KindFallback             = "fallback"
+	KindRealmCreated         = "realm_created"
+	KindRoleChange           = "role_change"
+	KindRealmConflict        = "realm_conflict"
+	KindPeerRejected         = "peer_rejected"
+	KindNodeHealth           = "node_health"
 	// spec 009 O9b (overlord aux A9 mission store)
 	KindMissionCreated     = "mission_created"
 	KindMissionPlanned     = "mission_planned"
@@ -191,6 +196,11 @@ var orderedKinds = []string{
 	KindPolicyApplied,
 	KindChangeProposed,
 	KindChangeDecided,
+	KindMissionCapabilityGap,
+	KindMissionChange,
+	KindMemoryProposed,
+	KindMemoryDecided,
+	KindGateReport,
 	KindReleaseStage,
 	KindRollback,
 	KindTaskAssigned,
@@ -243,81 +253,86 @@ var orderedKinds = []string{
 }
 
 var payloadFieldsByKind = map[string][]string{
-	KindUserMsg:            {"content", "model", "usage"},
-	KindAssistantMsg:       {"content", "model", "usage"},
-	KindToolCall:           {"tool_call_id", "tool", "args"},
-	KindToolResult:         {"tool_call_id", "ok", "content", "blob_ref", "truncated", "duration_ms"},
-	KindSteer:              {"text", "by"},
-	KindFollowUp:           {"text", "by"},
-	KindModelChange:        {"scope", "from", "to"},
-	KindUsage:              {"provider", "model", "lane", "input", "output", "cache_read", "cache_write", "cost", "billed"},
-	KindCompaction:         {"covers", "capsule_id", "trigger", "tokens_before", "tokens_after", "coverage_ok"},
-	KindCapsuleCreated:     {"capsule_id", "level", "covers", "fields", "model", "prompt_version"},
-	KindMemoryWrite:        {"item_id", "op", "scope", "sensitivity", "text", "valid_from", "valid_to", "source_event_ids"},
-	KindSkillWrite:         {"skill", "op", "diff_ref", "version"},
-	KindPolicyDecision:     {"action", "resource", "decision", "policy_ids", "bundle_version"},
-	KindEscalation:         {"escalation_id", "op", "digest", "justification", "state"},
-	KindGrantUsed:          {"grant_id", "digest", "os_user", "pid", "exe", "exit_code", "transcript_ref"},
-	KindApprovalRequested:  {"request_id", "digest", "risk", "approver", "reason", "expires_at"},
-	KindApprovalDecided:    {"request_id", "digest", "risk", "approver", "reason"},
-	KindApprovalExpired:    {"request_id", "digest", "risk", "approver", "reason"},
-	KindJoin:               {"node_id", "outcome", "reason", "by"},
-	KindRevoke:             {"node_id", "outcome", "reason", "by"},
-	KindScopeChange:        {"node_id", "outcome", "reason", "by"},
-	KindKeyRotated:         {"node_id", "old_pub", "new_pub", "grace_until"},
-	KindPolicyPublished:    {"version", "hash", "by", "parent"},
-	KindPolicyApplied:      {"version", "hash", "by", "parent"},
-	KindChangeProposed:     {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
-	KindChangeDecided:      {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
-	KindReleaseStage:       {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
-	KindRollback:           {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
-	KindTaskAssigned:       {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
-	KindTaskClaimed:        {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
-	KindTaskProgress:       {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
-	KindTaskResult:         {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
-	KindTaskBlocked:        {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
-	KindCronJob:            {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
-	KindCronRun:            {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
-	KindHookRule:           {"rule_id", "pattern", "action", "event_id"},
-	KindRuleFired:          {"rule_id", "pattern", "action", "event_id"},
-	KindPaneAction:         {"pane_id", "tier", "target_ref", "before_hash", "after_hash", "actor", "screenshot_ref", "step", "t_ms", "kind", "point", "box", "label", "summary", "text_preview", "chars", "secret", "irreversible", "approval_request_id", "result", "frame_refs", "scroll", "approval_state", "update_of", "mission_id", "task_id"},
-	KindPaneOpened:         {"pane_id", "agent_id", "app", "source", "reason"},
-	KindPaneClosed:         {"pane_id", "agent_id", "app", "source", "reason"},
-	KindPaneReel:           {"pane_id", "segment", "from_t_ms", "to_t_ms", "manifest_ref", "frames", "bytes", "retain_until"},
-	KindBlobExpired:        {"sha256s", "reason", "manifest_refs"},
-	KindLeaseChange:        {"pane_id", "session_id", "from", "to", "by", "lease_id", "note"},
-	KindDegraded:           {"what", "since", "detail"},
-	KindRecovered:          {"what", "since", "detail"},
-	KindStopSet:            {"scope", "by", "kill_inflight"},
-	KindStopCleared:        {"scope", "by", "kill_inflight"},
-	KindGuardNotice:        {"kind", "detail"},
-	KindTombstone:          {"target_event_id", "reason", "by"},
-	KindConfigChange:       {"file", "key", "old_hash", "new_hash", "by"},
-	KindProcLaunched:       {"launch_id", "principal", "kind", "os_user", "pid", "exe", "caps"},
-	KindProcExited:         {"launch_id", "principal", "pid", "exit_code", "signal", "reason"},
-	KindProcRestarted:      {"launch_id", "prev_launch_id", "principal", "attempt", "backoff_ms", "reason"},
-	KindProcCrashloop:      {"launch_id", "principal", "crashes", "window_s", "reason"},
-	KindAgentCreated:       {"agent", "os_user", "uid", "gid", "home", "workspace", "by"},
-	KindAgentRemoved:       {"agent", "os_user", "home", "workspace", "archived", "archive_path", "by"},
-	KindReleaseStaged:      {"slot", "version", "bundle_hash", "previous_version"},
-	KindReleaseActivated:   {"slot", "version", "bundle_hash", "previous_slot", "probation_until"},
-	KindReleaseRolledBack:  {"from_slot", "to_slot", "from_version", "to_version", "bundle_hash", "reason", "manual"},
-	KindReleaseQuarantined: {"slot", "version", "bundle_hash", "reason"},
-	KindReleasePromotedLkg: {"slot", "version", "bundle_hash"},
-	KindSecretUsed:         {"name", "scope", "principal", "purpose", "profile"},
-	KindSecretChanged:      {"name", "scope", "op", "by"},
-	KindProcSignaled:       {"launch_id", "principal", "signal", "by"},
-	KindCheckpoint:         {"checkpoint_id", "op", "files", "turn_id", "bytes"},
-	KindBudgetState:        {"agent_id", "period", "spent_usd", "limit_usd", "state"},
-	KindFallback:           {"lane", "from", "to", "class", "credential", "reason", "until"},
-	KindRealmCreated:       {"realm_id", "epoch", "pubkey_fp", "node_id"},
-	KindRoleChange:         {"from", "to", "by", "reason"},
-	KindRealmConflict:      {"what", "realm_id", "epoch", "other_node", "other_realm", "other_epoch", "detail"},
-	KindPeerRejected:       {"reason", "sender", "kind", "msg_id", "realm_id", "epoch", "peer_addr", "detail"},
-	KindNodeHealth:         {"node_id", "state", "missed", "last_seen", "detail"},
-	KindMissionCreated:     {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "by"},
-	KindMissionPlanned:     {"mission_id", "revision", "steps", "planned_by", "by"},
-	KindMissionStateChange: {"mission_id", "from", "to", "reason", "by"},
+	KindUserMsg:              {"content", "model", "usage"},
+	KindAssistantMsg:         {"content", "model", "usage"},
+	KindToolCall:             {"tool_call_id", "tool", "args"},
+	KindToolResult:           {"tool_call_id", "ok", "content", "blob_ref", "truncated", "duration_ms"},
+	KindSteer:                {"text", "by"},
+	KindFollowUp:             {"text", "by"},
+	KindModelChange:          {"scope", "from", "to"},
+	KindUsage:                {"provider", "model", "lane", "input", "output", "cache_read", "cache_write", "cost", "billed"},
+	KindCompaction:           {"covers", "capsule_id", "trigger", "tokens_before", "tokens_after", "coverage_ok"},
+	KindCapsuleCreated:       {"capsule_id", "level", "covers", "fields", "model", "prompt_version"},
+	KindMemoryWrite:          {"item_id", "op", "scope", "sensitivity", "text", "valid_from", "valid_to", "source_event_ids"},
+	KindSkillWrite:           {"skill", "op", "diff_ref", "version"},
+	KindPolicyDecision:       {"action", "resource", "decision", "policy_ids", "bundle_version"},
+	KindEscalation:           {"escalation_id", "op", "digest", "justification", "state"},
+	KindGrantUsed:            {"grant_id", "digest", "os_user", "pid", "exe", "exit_code", "transcript_ref"},
+	KindApprovalRequested:    {"request_id", "digest", "risk", "approver", "reason", "expires_at"},
+	KindApprovalDecided:      {"request_id", "digest", "risk", "approver", "reason"},
+	KindApprovalExpired:      {"request_id", "digest", "risk", "approver", "reason"},
+	KindJoin:                 {"node_id", "outcome", "reason", "by"},
+	KindRevoke:               {"node_id", "outcome", "reason", "by"},
+	KindScopeChange:          {"node_id", "outcome", "reason", "by"},
+	KindKeyRotated:           {"node_id", "old_pub", "new_pub", "grace_until"},
+	KindPolicyPublished:      {"version", "hash", "by", "parent"},
+	KindPolicyApplied:        {"version", "hash", "by", "parent"},
+	KindChangeProposed:       {"proposal_id", "tier", "hash", "ring", "metrics", "reason", "mission_id", "task_id", "rationale", "diff_ref", "source_event_ids", "gate_report_ref", "summary"},
+	KindChangeDecided:        {"proposal_id", "tier", "hash", "ring", "metrics", "reason", "mission_id", "task_id", "rationale", "diff_ref", "source_event_ids", "gate_report_ref", "summary", "decision", "decided_by", "note"},
+	KindMissionCapabilityGap: {"mission_id", "task_id", "need", "source", "minion"},
+	KindMissionChange:        {"mission_id", "proposal_id", "tier", "decision", "approved_by", "note", "version"},
+	KindMemoryProposed:       {"proposal_id", "item_id", "text", "sensitivity", "source_event_ids"},
+	KindMemoryDecided:        {"proposal_id", "decision", "reason", "version"},
+	KindGateReport:           {"run_id", "kind", "candidate_hash", "result", "checks"},
+	KindReleaseStage:         {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
+	KindRollback:             {"proposal_id", "tier", "hash", "ring", "metrics", "reason"},
+	KindTaskAssigned:         {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskClaimed:          {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskProgress:         {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskResult:           {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindTaskBlocked:          {"task_id", "run_id", "lease_expires", "result_ref", "block_reason"},
+	KindCronJob:              {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
+	KindCronRun:              {"job_id", "spec", "next_run_at", "outcome", "run_id", "started_at", "finished_at", "agent_id", "session_id", "model", "trigger"},
+	KindHookRule:             {"rule_id", "pattern", "action", "event_id"},
+	KindRuleFired:            {"rule_id", "pattern", "action", "event_id"},
+	KindPaneAction:           {"pane_id", "tier", "target_ref", "before_hash", "after_hash", "actor", "screenshot_ref", "step", "t_ms", "kind", "point", "box", "label", "summary", "text_preview", "chars", "secret", "irreversible", "approval_request_id", "result", "frame_refs", "scroll", "approval_state", "update_of", "mission_id", "task_id"},
+	KindPaneOpened:           {"pane_id", "agent_id", "app", "source", "reason"},
+	KindPaneClosed:           {"pane_id", "agent_id", "app", "source", "reason"},
+	KindPaneReel:             {"pane_id", "segment", "from_t_ms", "to_t_ms", "manifest_ref", "frames", "bytes", "retain_until"},
+	KindBlobExpired:          {"sha256s", "reason", "manifest_refs"},
+	KindLeaseChange:          {"pane_id", "session_id", "from", "to", "by", "lease_id", "note"},
+	KindDegraded:             {"what", "since", "detail"},
+	KindRecovered:            {"what", "since", "detail"},
+	KindStopSet:              {"scope", "by", "kill_inflight"},
+	KindStopCleared:          {"scope", "by", "kill_inflight"},
+	KindGuardNotice:          {"kind", "detail"},
+	KindTombstone:            {"target_event_id", "reason", "by"},
+	KindConfigChange:         {"file", "key", "old_hash", "new_hash", "by"},
+	KindProcLaunched:         {"launch_id", "principal", "kind", "os_user", "pid", "exe", "caps"},
+	KindProcExited:           {"launch_id", "principal", "pid", "exit_code", "signal", "reason"},
+	KindProcRestarted:        {"launch_id", "prev_launch_id", "principal", "attempt", "backoff_ms", "reason"},
+	KindProcCrashloop:        {"launch_id", "principal", "crashes", "window_s", "reason"},
+	KindAgentCreated:         {"agent", "os_user", "uid", "gid", "home", "workspace", "by"},
+	KindAgentRemoved:         {"agent", "os_user", "home", "workspace", "archived", "archive_path", "by"},
+	KindReleaseStaged:        {"slot", "version", "bundle_hash", "previous_version"},
+	KindReleaseActivated:     {"slot", "version", "bundle_hash", "previous_slot", "probation_until"},
+	KindReleaseRolledBack:    {"from_slot", "to_slot", "from_version", "to_version", "bundle_hash", "reason", "manual"},
+	KindReleaseQuarantined:   {"slot", "version", "bundle_hash", "reason"},
+	KindReleasePromotedLkg:   {"slot", "version", "bundle_hash"},
+	KindSecretUsed:           {"name", "scope", "principal", "purpose", "profile"},
+	KindSecretChanged:        {"name", "scope", "op", "by"},
+	KindProcSignaled:         {"launch_id", "principal", "signal", "by"},
+	KindCheckpoint:           {"checkpoint_id", "op", "files", "turn_id", "bytes"},
+	KindBudgetState:          {"agent_id", "period", "spent_usd", "limit_usd", "state"},
+	KindFallback:             {"lane", "from", "to", "class", "credential", "reason", "until"},
+	KindRealmCreated:         {"realm_id", "epoch", "pubkey_fp", "node_id"},
+	KindRoleChange:           {"from", "to", "by", "reason"},
+	KindRealmConflict:        {"what", "realm_id", "epoch", "other_node", "other_realm", "other_epoch", "detail"},
+	KindPeerRejected:         {"reason", "sender", "kind", "msg_id", "realm_id", "epoch", "peer_addr", "detail"},
+	KindNodeHealth:           {"node_id", "state", "missed", "last_seen", "detail"},
+	KindMissionCreated:       {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "by"},
+	KindMissionPlanned:       {"mission_id", "revision", "steps", "planned_by", "by"},
+	KindMissionStateChange:   {"mission_id", "from", "to", "reason", "by"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

@@ -4,3 +4,4 @@ import "./stop.mjs";
 import "./tabs-machines.mjs";
 import "./tabs-approvals.mjs";
 import "./counts.mjs";
+import "./change-card.mjs";

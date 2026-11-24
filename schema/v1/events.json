@@ -183,7 +183,12 @@
         "node_health",
         "mission_created",
         "mission_planned",
-        "mission_state_change"
+        "mission_state_change",
+        "mission_capability_gap",
+        "mission_change",
+        "memory_proposed",
+        "memory_decided",
+        "gate_report"
       ]
     },
     "Point": {
@@ -302,7 +307,12 @@
     "node_health",
     "mission_created",
     "mission_planned",
-    "mission_state_change"
+    "mission_state_change",
+    "mission_capability_gap",
+    "mission_change",
+    "memory_proposed",
+    "memory_decided",
+    "gate_report"
   ],
   "kinds": {
     "user_msg": {
@@ -1123,6 +1133,30 @@
         },
         "reason": {
           "type": "string"
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "diff_ref": {
+          "type": "string"
+        },
+        "source_event_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gate_report_ref": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
         }
       }
     },
@@ -1156,6 +1190,39 @@
           "type": "object"
         },
         "reason": {
+          "type": "string"
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "diff_ref": {
+          "type": "string"
+        },
+        "source_event_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gate_report_ref": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "decided_by": {
+          "type": "string"
+        },
+        "note": {
           "type": "string"
         }
       }
@@ -3135,6 +3202,187 @@
         "by": {
           "type": "string",
           "description": "human:<login>, overlord, or agent:<id>."
+        }
+      }
+    },
+    "mission_capability_gap": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K10",
+      "stories": [
+        "S12"
+      ],
+      "required": [
+        "mission_id",
+        "need",
+        "source"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "need": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "planning",
+            "task"
+          ]
+        },
+        "minion": {
+          "type": "string"
+        }
+      }
+    },
+    "mission_change": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K10",
+      "stories": [
+        "S12"
+      ],
+      "required": [
+        "mission_id",
+        "proposal_id",
+        "tier",
+        "decision",
+        "approved_by"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "rejected"
+          ]
+        },
+        "approved_by": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      }
+    },
+    "memory_proposed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A8",
+      "stories": [
+        "S12"
+      ],
+      "required": [
+        "proposal_id",
+        "item_id",
+        "text",
+        "sensitivity",
+        "source_event_ids"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "sensitivity": {
+          "type": "string"
+        },
+        "source_event_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "memory_decided": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "S12"
+      ],
+      "required": [
+        "proposal_id",
+        "decision",
+        "reason"
+      ],
+      "properties": {
+        "proposal_id": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      }
+    },
+    "gate_report": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "C1",
+      "stories": [
+        "S12"
+      ],
+      "required": [
+        "run_id",
+        "kind",
+        "candidate_hash",
+        "result",
+        "checks"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "candidate_hash": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
         }
       }
     }

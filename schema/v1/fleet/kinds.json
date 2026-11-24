@@ -281,6 +281,38 @@
       "origin": "X",
       "scope": "view",
       "payload": "payloads/log.tail.reply.json"
+    },
+    {
+      "kind": "memory.propose",
+      "subject": "trellis.v1.m.<id>.req.memory.propose",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/memory.propose.json"
+    },
+    {
+      "kind": "memory.pull",
+      "subject": "trellis.v1.m.<id>.req.memory.pull",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/memory.pull.json"
+    },
+    {
+      "kind": "memory.items",
+      "subject": "trellis.v1.m.<id>.cmd.memory.items",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/memory.items.json"
+    },
+    {
+      "kind": "change.propose",
+      "subject": "trellis.v1.m.<id>.req.change.propose",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/change.propose.json"
     }
   ]
 }

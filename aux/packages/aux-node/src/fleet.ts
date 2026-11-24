@@ -21,7 +21,9 @@ import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type MinionInfo } fr
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
-import { parseTomlSubset } from "./config.ts";
+import { loadChangesConfig, parseTomlSubset } from "./config.ts";
+import { wireFleetMemory } from "./wire_fleetmem.ts";
+import { wireChangesMinion } from "./wire_changes_minion.ts";
 import { LOG_TAIL_KIND, attachLogTail, createLogTailHandler, type LogSource, type LogTailReply } from "./logtail.ts";
 
 /** One verified fleet message from core fleet.subscribe (fleetd.Delivery). */
@@ -216,6 +218,9 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const unsubTasks = port.subscribe(["task.assign", "task.cancel"], (d) => {
     runner.handle(d.envelope.kind, d.envelope.payload).catch(onError);
   });
+  // spec 011 wiring points (no-ops until T140 / T145 / T147).
+  const fleetmem = wireFleetMemory({ port, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
+  const unwireChanges = wireChangesMinion({ port, fleetmem, config: loadChangesConfig(ctx.configDir), onError });
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {
@@ -235,6 +240,8 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       unsubTasks();
       unsubLog();
       runner.close();
+      await unwireChanges();
+      await fleetmem.dispose();
     },
   };
 }

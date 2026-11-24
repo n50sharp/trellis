@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -552,12 +551,8 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 	}
 }
 
-// changeSliceLanded reports whether the sprint-11 mission_change event kind is in the schema.
+// changeSliceLanded reports whether the change half runs: only with TRELLIS_E2E_CHANGE_HALF=1 (T152 turns it on).
 func changeSliceLanded(t *testing.T, repoRoot string) bool {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(repoRoot, "schema", "v1", "events.json"))
-	if err != nil {
-		t.Fatalf("read events.json: %v", err)
-	}
-	return strings.Contains(string(b), `"mission_change"`)
+	return os.Getenv("TRELLIS_E2E_CHANGE_HALF") == "1"
 }

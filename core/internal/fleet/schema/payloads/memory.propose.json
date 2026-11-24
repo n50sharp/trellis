@@ -1,0 +1,44 @@
+{
+  "title": "memory.propose",
+  "description": "Minion proposes a fleet memory item (spec 011); one-way, the overlord answers with memory.items.",
+  "type": "object",
+  "required": [
+    "proposal_id",
+    "item_id",
+    "text",
+    "sensitivity",
+    "scope",
+    "source_event_ids"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "proposal_id": {
+      "type": "string"
+    },
+    "item_id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "sensitivity": {
+      "type": "string",
+      "enum": [
+        "public",
+        "internal"
+      ]
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "fleet"
+      ]
+    },
+    "source_event_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

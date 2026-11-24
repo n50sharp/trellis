@@ -27,3 +27,9 @@ export function createAgentFiles(opts: SkillsOptions & Pick<NotesOptions, "budge
   const notes = new Notes(opts);
   return { skills, notes, tools: [...skillTools(skills), notes.tool()] };
 }
+
+// spec 011 stubs (T136, T138, T141, T147)
+export * from "./risk.ts";
+export * from "./gate.ts";
+export * from "./driver.ts";
+export * from "./adopt.ts";

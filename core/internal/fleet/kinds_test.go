@@ -93,6 +93,11 @@ func TestKindTable(t *testing.T) {
 		"task.blocked":   {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.blocked", "work", "payloads/task.blocked.json"},
 		"log.tail":       {DirO2M, OriginX, "trellis.v1.m.<id>.req.log.tail", "view", "payloads/log.tail.json"},
 		"log.tail.reply": {DirM2O, OriginX, "_INBOX.<id>", "view", "payloads/log.tail.reply.json"},
+		// sprint 12 kinds (spec 011): fleet memory and T1 change proposals (X, work scope)
+		"memory.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.propose", "work", "payloads/memory.propose.json"},
+		"memory.pull":    {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.pull", "work", "payloads/memory.pull.json"},
+		"memory.items":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.memory.items", "work", "payloads/memory.items.json"},
+		"change.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.change.propose", "work", "payloads/change.propose.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))

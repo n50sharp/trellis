@@ -634,6 +634,22 @@
       ],
       "notes": "operations page Approvals tab (spec 010 T126); decide with POST /mission/api/<mission_id>/chat/<msg_id>/<approve|deny> {note?}; T121 stub answers 501 E_UNAVAILABLE",
       "implemented": true
+    },
+    "GET /mission/api/changes": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "mission_id": "string (optional)",
+        "state": "pending|all"
+      },
+      "result": {
+        "changes": "[{proposal_id, mission_id?, task_id?, minion, tier, what, summary: {files, added, removed}, gate: {result: pass|fail, checks: [{name, ok, detail}]}, rationale, state: pending|approved|rejected, decided_by?, note?, requested_at, rollout?: {minions_updated, minions_total}}] (newest first)"
+      },
+      "stories": [
+        "E36-S16"
+      ],
+      "notes": "decide is the existing POST /mission/api/<mission_id>/chat/<msg_id>/<approve|deny> on the approval message whose refs.request_id is change:<proposal_id>; spec 011 tasks.md 'HTTP shapes'",
+      "implemented": false
     }
   },
   "bus": {

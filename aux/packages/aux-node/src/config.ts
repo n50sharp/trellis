@@ -902,3 +902,51 @@ export function loadBusProfile(configDir: string, agent: string): BusProfile | n
     lanes,
   };
 }
+
+/** One `[[notify.rules]]` entry (spec 011 tasks.md 'Node config'). */
+export interface NotifyRule {
+  kind?: "approval" | "alert" | "change" | "stopped";
+  severity_min?: "low" | "medium" | "high";
+  channel: "dashboard" | "telegram" | "none";
+}
+
+export interface NotifyConfig {
+  link_base: string;
+  quiet_start: string;
+  quiet_end: string;
+  tz: string;
+  rules: NotifyRule[];
+  telegram: { token_file: string; chat_id: string };
+}
+
+export interface ChangesConfig {
+  opt_out: string[];
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** `[notify]` of aux.toml; every key optional, defaults off (no rules, no telegram). */
+export function loadNotifyConfig(configDir: string | undefined): NotifyConfig {
+  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
+  const n = table(parsed.notify);
+  const tg = table(n.telegram);
+  const rules = (Array.isArray(n.rules) ? n.rules : []).map((r) => table(r)).filter((r) => typeof r.channel === "string").map((r) => ({
+    ...(typeof r.kind === "string" ? { kind: r.kind } : {}),
+    ...(typeof r.severity_min === "string" ? { severity_min: r.severity_min } : {}),
+    channel: r.channel,
+  })) as NotifyRule[];
+  return {
+    link_base: str(n.link_base),
+    quiet_start: str(n.quiet_start),
+    quiet_end: str(n.quiet_end),
+    tz: str(n.tz),
+    rules,
+    telegram: { token_file: str(tg.token_file), chat_id: str(tg.chat_id) },
+  };
+}
+
+/** `[changes]` of aux.toml: opt_out lists skill names this node never adopts from fleet memory. */
+export function loadChangesConfig(configDir: string | undefined): ChangesConfig {
+  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
+  return { opt_out: asStringArray(table(parsed.changes).opt_out) };
+}

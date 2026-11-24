@@ -24,6 +24,7 @@ import (
 	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/stop"
@@ -570,6 +571,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	egressH, err := serveEgress(srv, *egressPath, rec, v)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
+		return 1
+	}
+	srv.CheckChange = fleetd.CheckChange // spec 011: T1 change guard (overlord and minion alike)
+	if err := serveGate(srv, stateDir); err != nil {
+		fmt.Fprintf(stderr, "trellisd serve: gate: %v\n", err)
 		return 1
 	}
 	procSvc, err := setupProc(ctx, fs, procOpts, srv, launcher, w, stopStore, stateDir, stderr)
