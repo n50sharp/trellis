@@ -55,3 +55,5 @@ func (*lxdBox) writeFile(t *testing.T, _ string, _ []byte, _ os.FileMode) {
 }
 func logoutContainerTSNet(_ *testing.T, _ *lxdBox, _, _, _ string) {}
 func logoutTailnetState(_, _ string)                               {}
+
+func (*lxdBox) diag() string { return "" }

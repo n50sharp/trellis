@@ -65,7 +65,7 @@ export class CorePaneHost implements PaneToolHost {
  * not up yet) is retried a few times so an agent started together with aux-node still gets its pane tools.
  */
 export async function probePaneHost(core: PaneCore, agentId: string, opts: { attempts?: number; delayMs?: number } = {}): Promise<CorePaneHost | undefined> {
-  const attempts = Math.max(1, opts.attempts ?? 10);
+  const attempts = Math.max(1, opts.attempts ?? 40);
   const delayMs = opts.delayMs ?? 500;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -74,7 +74,10 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
     } catch (e) {
       const err = e as { code?: unknown; retryable?: unknown };
       const retry = err?.code === "E_UNAVAILABLE" && err.retryable !== false;
-      if (!retry || i === attempts - 1) return undefined;
+      if (!retry || i === attempts - 1) {
+        console.error(`[trellis-agent] pane tools off: pane.list failed after ${i + 1} try(s): ${(e as Error)?.message ?? e}`);
+        return undefined;
+      }
       await new Promise((r) => setTimeout(r, delayMs));
     }
   }

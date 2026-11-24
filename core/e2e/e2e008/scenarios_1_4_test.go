@@ -25,10 +25,13 @@ import (
 func TestS01_OpenIsolated(t *testing.T) {
 	rig := setupE8Rig(t)
 
-	var paneA, paneB string
+	var paneA, paneB, lastToolA string
 	rig.upstream.setScript(func(req *upstreamRequest, nth int) upstreamReply {
 		switch req.Marker {
 		case "s01-open-a":
+			if n := len(req.ToolResults); n > 0 {
+				lastToolA = req.ToolResults[n-1]
+			}
 			if nth == 1 {
 				return upstreamReply{Calls: []upstreamCall{{
 					ID: "tc-open-a", Name: "pane_open", Args: map[string]any{"url": rig.appOriginA + "/"},
@@ -52,7 +55,7 @@ func TestS01_OpenIsolated(t *testing.T) {
 	start := time.Now()
 	rig.chat(t, "", "E8[s01-open-a] open shop A")
 	if paneA == "" {
-		t.Fatal("s01-open-a did not return a pane_id")
+		t.Fatalf("s01-open-a did not return a pane_id; tool result: %q\nminion diag:\n%s", lastToolA, rig.mn.diag())
 	}
 
 	// Within 10 s: pane_opened in minion ledger.

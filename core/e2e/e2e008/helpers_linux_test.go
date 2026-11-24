@@ -267,3 +267,9 @@ func logoutTailnetState(stateDir, hostname string) {
 	}
 	_ = lc.Logout(ctx)
 }
+
+// diag returns the aux/agent journals and the aux socket dir of the box, for failure messages.
+func (b *lxdBox) diag() string {
+	out, _ := b.exec("sh", "-c", "journalctl -u trellis-aux --no-pager -n 40 -o cat 2>&1; ls -la /run/trellis/aux 2>&1; journalctl --no-pager -n 30 -o cat -t trellis-agent 2>&1")
+	return out
+}
