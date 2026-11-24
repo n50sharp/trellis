@@ -1,17 +1,392 @@
-// Wave-0 hook (specs/009-missions/tasks.md O9d): aux-node main.ts calls startMissions(ctx) at start-up.
-// Empty until wired: the sprint-9 mission services on the overlord: mission store, planner and the /mission/ routes (T106).
+// Sprint-10 mission services of the aux node (card T115; specs/009-missions/tasks.md O9d hook startMissions, O10a).
+// Specification references:
+// - specs/009-missions/spec.md design decisions 1 (state machine on the overlord, driven by ledger events), 2 (the app
+//   of a task is an origin in the task, never a fixed app), 3 (mission_finding, task.steer as the E28 steer), 5 and 7
+//   (kanban/chat are read-side projections served under /mission/api/*), 10 (failures end visible)
+// - specs/009-missions/tasks.md sprint 10 wave 0 (API shapes) and waves 1-2 (T107-T114)
+//
+// On a minion: the T107 mission runner registered on the process-wide T100 onTask hook, the O2M `task.steer`
+// subscription applied by the runner, and the T108 `mission.finding` tool (handlers["mission.finding"]) bound to the
+// running mission task. On the overlord ([mission] enabled): the T108 findings consumer, the T109 kanban projection,
+// the T110 chat, the T112 goal judge and the T114 degraded pass, all fed by one ledger.read cursor; handle.http()
+// answers /mission/api/<id>/kanban, /mission/api/kanban, /mission/api/stream, chat and confirm/override.
+// [mission] apps (aux.toml) lists the origins a mission task may open on this node by default; empty by default.
 
-import type { CoreClient } from "@trellis/aux-sdk";
+import fs from "node:fs";
+import type http from "node:http";
+import path from "node:path";
+
+import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
+import { onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
+import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
+import { MissionStore, Missions } from "../../mission/src/index.ts";
+import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner } from "../../mission/src/runner/index.ts";
+import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
+import { KanbanProjection } from "../../mission/src/kanban/project.ts";
+import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
+import { Alerts, memoryNotifications } from "../../mission/src/chat/alerts.ts";
+import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
+import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
+import type { RunTurnFn } from "../../mission/src/plan/index.ts";
+import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
+import { parseTomlSubset } from "./config.ts";
+import { socketFleetCore, type FleetCorePort } from "./fleet.ts";
+
+/** One ledger event as ledger.read returns it (the fields the projections read). */
+export interface MissionLedgerEvent {
+  seq: number;
+  event_id: string;
+  kind: string;
+  ts?: string;
+  node_id?: string;
+  payload?: unknown;
+}
+
+/** FleetCorePort plus ledger.read: everything the mission services need from the core. */
+export interface MissionsCorePort extends FleetCorePort {
+  ledgerRead(from_seq: number, limit: number): Promise<MissionLedgerEvent[]>;
+}
 
 export interface MissionsContext {
   core: CoreClient | null;
   configDir?: string;
   stateDir?: string;
   onError?: (err: unknown) => void;
+  /** Overrides the socket adapter around `core` (tests). */
+  missionsCore?: MissionsCorePort;
+  /** Minion: opens a task's app (A10 web pane / E16-S08 desktop). Default refuses, so the task blocks app_crash. */
+  appHost?: AppHost;
+  /** Minion: mission agent turns (used by a TaskRunner wrapped with runner.agents()). */
+  missionAgent?: MissionAgentPort;
+  /** Minion: pane frames and text for mission.finding evidence. */
+  pane?: FindingPane;
+  /** Overlord: runs the goal judgement turn when a mission reaches judging. */
+  runTurn?: RunTurnFn;
+  /** Overlord ledger poll and degraded tick (default 1 s). */
+  pollMs?: number;
 }
 
+export interface MissionsConfig {
+  mission: { enabled: boolean; apps: string[] };
+}
+
+export type Handler = (params: unknown) => Promise<unknown>;
+
 export interface MissionsHandle {
+  role: string;
+  /** Minion: mission.finding. */
+  handlers: Record<string, Handler>;
+  runner?: MissionRunner;
+  /** Minion: the hook registered on onTask (the runner hook plus the finding context). */
+  hook?: TaskHook;
+  consumer?: FindingsConsumer;
+  kanban?: KanbanHandler;
+  chat?: MissionChat;
+  judge?: GoalJudge;
+  /** Overlord: serves the kanban, chat and judge routes; false when the path is not one of them. */
+  http?(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+  /** Overlord: reads new ledger events into every projection. */
+  poll(): Promise<void>;
+  /** Overlord: one offline-minion pass (degraded tasks, blocked missions). */
+  degradedTick(): Promise<void>;
   close(): Promise<void>;
 }
 
-export async function startMissions(_ctx: MissionsContext): Promise<MissionsHandle | void> {}
+export const DEFAULT_POLL_MS = 1_000;
+const READ_BATCH = 500;
+
+/** `http(s)://host[:port]` of a URL, or null. */
+function originOf(u: string): string | null {
+  try {
+    const url = new URL(u);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `url` is on one of the configured origins. */
+export function originAllowed(apps: readonly string[], url: string): boolean {
+  const o = originOf(url);
+  return o !== null && apps.includes(o);
+}
+
+/** `[mission] enabled` (default true on the overlord) and `[mission] apps` (origins; default empty) from aux.toml. */
+export function loadMissionsConfig(configDir: string | undefined, role: string): MissionsConfig {
+  const cfg: MissionsConfig = { mission: { enabled: role === "overlord", apps: [] } };
+  if (!configDir) return cfg;
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(configDir, "aux.toml"), "utf8");
+  } catch {
+    return cfg;
+  }
+  const mission = parseTomlSubset(text).mission as Record<string, unknown> | undefined;
+  if (mission && typeof mission.enabled === "boolean") cfg.mission.enabled = mission.enabled;
+  if (mission && Array.isArray(mission.apps)) {
+    cfg.mission.apps = mission.apps.flatMap((a) => (typeof a === "string" ? (originOf(a) ?? []) : []));
+  }
+  return cfg;
+}
+
+export async function startMissions(ctx: MissionsContext): Promise<MissionsHandle | void> {
+  const port = ctx.missionsCore ?? (ctx.core ? socketMissionsCore(ctx.core, ctx.onError) : null);
+  if (!port) return;
+  const onError = ctx.onError ?? (() => {});
+  let role: string;
+  try {
+    role = (await port.hello()).role || "minion";
+  } catch (err) {
+    onError(err);
+    return;
+  }
+  const config = loadMissionsConfig(ctx.configDir, role);
+  return role === "overlord" ? startOverlord(ctx, port, config, onError) : startMinion(ctx, port, role, config, onError);
+}
+
+function dbPath(stateDir: string | undefined, name: string): string {
+  if (!stateDir) return ":memory:";
+  fs.mkdirSync(stateDir, { recursive: true });
+  return path.join(stateDir, name);
+}
+
+const noHost: AppHost = {
+  open: async () => {
+    throw new Error("no app host wired for mission tasks on this node");
+  },
+  close: async () => {},
+};
+
+const noAgent: MissionAgentPort = {
+  runTurn: async () => ({ stop_reason: "error", detail: "no mission agent wired on this node" }),
+};
+
+// ---- minion -----------------------------------------------------------------------------------------------------
+
+function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
+  const runner = createMissionRunner({
+    host: ctx.appHost ?? noHost,
+    agent: ctx.missionAgent ?? noAgent,
+    allowOrigin: (origin) => originAllowed(config.mission.apps, origin),
+    storeBlob: async (text) => {
+      const r = await port.call<{ sha256?: string }>("blob.put", {
+        content_type: "application/json",
+        encoding: "base64",
+        data: Buffer.from(text, "utf8").toString("base64"),
+      });
+      if (!r?.sha256) throw new Error("blob.put returned no hash");
+      return r.sha256.startsWith("sha256:") ? r.sha256 : `sha256:${r.sha256}`;
+    },
+    sender: { send: (kind, payload) => port.call("fleet.send", { kind, payload }) },
+    onError,
+  });
+
+  // The finding tool reports for the mission task whose turn started last and is not cancelled.
+  const running = new Map<string, FindingContext>();
+  let current: FindingContext | null = null;
+  const hook: TaskHook = async (task, tctx: TaskContext) => {
+    const res = await runner.hook(task, tctx);
+    const mission_id = typeof task.mission_id === "string" ? task.mission_id : "";
+    if (mission_id && !(res && "block" in res && res.block)) {
+      const fc: FindingContext = { mission_id, task_id: task.task_id, agent_id: tctx.agent, session_id: tctx.session_id };
+      running.set(tctx.session_id, fc);
+      current = fc;
+      tctx.signal.addEventListener("abort", () => {
+        running.delete(tctx.session_id);
+        if (current === fc) current = [...running.values()].at(-1) ?? null;
+      });
+    }
+    return res;
+  };
+  const unhook = onTask(hook);
+  const unsteer = port.subscribe(["task.steer"], (d) => {
+    runner.steer(d.envelope.payload as never).catch(onError);
+  });
+  const handlers: Record<string, Handler> = {
+    ...findingToolHandlers({ core: port, ...(ctx.pane ? { pane: ctx.pane } : {}), context: () => current }),
+  };
+  return {
+    role,
+    handlers,
+    runner,
+    hook,
+    poll: async () => {},
+    degradedTick: async () => {},
+    async close() {
+      unhook();
+      unsteer();
+    },
+  };
+}
+
+// ---- overlord ---------------------------------------------------------------------------------------------------
+
+function chatTask(t: { task_id: string; mission_id: string | null; assignee: string; state: string; title: string; app: Record<string, unknown> | null }): ChatTask {
+  return {
+    task_id: t.task_id,
+    mission_id: t.mission_id,
+    assignee: t.assignee,
+    ...(t.assignee.startsWith("minion:") ? { minion: t.assignee } : {}),
+    state: t.state,
+    instruction: t.title,
+    app: t.app,
+  };
+}
+
+function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
+  if (!config.mission.enabled) {
+    return { role: "overlord", handlers: {}, poll: async () => {}, degradedTick: async () => {}, close: async () => {} };
+  }
+  const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
+  // The same mission.db and fleet.db files the T106 fleet services keep (a second connection each).
+  const missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
+  const missions = new Missions({ store: missionStore, append });
+  const taskStore = new TaskStore(dbPath(ctx.stateDir, "fleet.db"));
+  const tasks = new FleetTasks({ store: taskStore, append });
+
+  const consumer = new FindingsConsumer(missionStore);
+  const projection = new KanbanProjection();
+  const kanban = createKanbanHandler({ projection });
+  const notifications = memoryNotifications();
+  const alerts = new Alerts({
+    notifications,
+    interests: (mission_id) => {
+      try {
+        return missions.get({ mission_id }).mission.interests ?? [];
+      } catch {
+        return [];
+      }
+    },
+  });
+  const chat = new MissionChat({
+    append,
+    fleet: { send: (msg) => port.call("fleet.send", msg) },
+    tasks: {
+      get: (task_id) => {
+        const t = taskStore.get(task_id);
+        return t ? chatTask(t) : null;
+      },
+      list: (mission_id) => taskStore.list({ mission_id }).map(chatTask),
+      create: (p) => tasks.create(p) as Promise<{ task: { task_id: string } }>,
+    },
+    approvals: {
+      decide: (id, p) => port.call("approvals.decide", { id, decision: p.decision, reason: p.note ?? "" }),
+    },
+    alerts,
+  });
+  const judge = new GoalJudge({ missions: missions as never, append });
+
+  const runJudge = (mission_id: string) => {
+    const runTurn = ctx.runTurn;
+    if (!runTurn) return;
+    judgeMission(
+      {
+        missions: missions as never,
+        findings: (id) => consumer.findings(id) as never,
+        runTurn,
+        append,
+        notifications,
+        onEvent: (ev) => void judge.book.apply(ev),
+      },
+      mission_id,
+    ).catch(onError);
+  };
+
+  let cursor = 0;
+  let polling: Promise<void> | null = null;
+  const pollOnce = async () => {
+    for (;;) {
+      const batch = await port.ledgerRead(cursor + 1, READ_BATCH);
+      for (const ev of batch) {
+        cursor = Math.max(cursor, ev.seq);
+        const res = consumer.apply(ev as never);
+        projection.apply(ev);
+        await chat.apply(ev as never);
+        if ((JUDGE_EVENT_KINDS as readonly string[]).includes(ev.kind)) {
+          judge.book.apply({ kind: ev.kind, event_id: ev.event_id, seq: ev.seq, payload: (ev.payload ?? {}) as Record<string, unknown> });
+        }
+        const toJudging = res.mission_id && res.changes?.some((c) => c.to === "judging");
+        if (toJudging) runJudge(res.mission_id!);
+      }
+      if (batch.length < READ_BATCH) return;
+    }
+  };
+  const poll = (): Promise<void> => {
+    polling ??= pollOnce()
+      .catch(onError)
+      .finally(() => {
+        polling = null;
+      });
+    return polling;
+  };
+
+  // Heartbeats and task activity per minion node (E18-S02 hello; any task.* from it counts too).
+  const lastSeen: Record<string, number> = {};
+  const unsub = port.subscribe(["hello", "task.claim", "task.progress", "task.result", "task.blocked"], (d) => {
+    const from = d.from || d.envelope.sender || "";
+    if (!from) return;
+    lastSeen[from] = Date.now();
+    projection.noteHeartbeat(`minion:${from}`);
+  });
+  const offlineBlocked = new Set<string>();
+  const degradedTick = async () => {
+    try {
+      const running = taskStore.list({ state: "running" }).filter((t) => t.mission_id);
+      const ms: Record<string, { state: never; reason?: string }> = {};
+      for (const m of missions.list({}).missions) {
+        ms[m.mission_id] = { state: m.state as never, ...(offlineBlocked.has(m.mission_id) ? { reason: REASON_OFFLINE } : {}) };
+      }
+      const out = degraded({
+        tasks: running.map((t) => ({ task_id: t.task_id, mission_id: t.mission_id!, state: t.state, minion: t.assignee })),
+        lastSeen,
+        missions: ms,
+        now: Date.now(),
+      });
+      for (const mv of out.missions) {
+        await missions.transition({ mission_id: mv.mission_id, to: mv.to, reason: mv.reason, by: "overlord" });
+        if (mv.to === "blocked") offlineBlocked.add(mv.mission_id);
+        else offlineBlocked.delete(mv.mission_id);
+      }
+    } catch (err) {
+      onError(err);
+    }
+  };
+
+  const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
+  timer.unref?.();
+
+  return {
+    role: "overlord",
+    handlers: {},
+    consumer,
+    kanban,
+    chat,
+    judge,
+    async http(req, res) {
+      if (kanban.handle(req, res)) return true;
+      if (await handleChatHttp(chat, req, res)) return true;
+      return handleJudgeHttp(judge, req, res);
+    },
+    poll,
+    degradedTick,
+    async close() {
+      clearInterval(timer);
+      unsub();
+      await polling;
+      kanban.close();
+      missionStore.db.close();
+      taskStore.db.close();
+    },
+  };
+}
+
+// ---- real core adapter ------------------------------------------------------------------------------------------
+
+/** socketFleetCore plus ledger.read on the core client. */
+export function socketMissionsCore(core: CoreClient, onError?: (err: unknown) => void): MissionsCorePort {
+  const base = socketFleetCore(core, onError);
+  return {
+    ...base,
+    ledgerRead: async (from_seq, limit) => (await core.ledgerRead({ from_seq, limit })).events as MissionLedgerEvent[],
+  };
+}

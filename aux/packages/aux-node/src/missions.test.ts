@@ -1,0 +1,199 @@
+// T115: aux-node sprint-10 wiring (startMissions) on minion and overlord roles with a fake core; config table.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import type { FleetDelivery } from "./fleet.ts";
+import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+
+function tmp(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "t115-"));
+}
+
+interface Ev {
+  seq: number;
+  event_id: string;
+  kind: string;
+  ts: string;
+  payload: Record<string, unknown>;
+}
+
+class FakeCore implements MissionsCorePort {
+  sent: Array<Record<string, unknown>> = [];
+  calls: Array<{ method: string; params: unknown }> = [];
+  ledger: Ev[] = [];
+  subs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
+  readonly role: string;
+  constructor(role: string) {
+    this.role = role;
+  }
+  async hello() {
+    return { role: this.role };
+  }
+  async call<T>(method: string, params?: unknown): Promise<T> {
+    this.calls.push({ method, params });
+    if (method === "fleet.send") {
+      this.sent.push(params as Record<string, unknown>);
+      return { msg_id: `msg-${this.sent.length}` } as T;
+    }
+    if (method === "fleet.status") return { nodes: [] } as T;
+    if (method === "ledger.append") {
+      const events = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
+      return (await this.ledgerAppend(events)) as T;
+    }
+    throw new Error(`unexpected ${method}`);
+  }
+  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
+    const s = { kinds, cb };
+    this.subs.push(s);
+    return () => {
+      this.subs = this.subs.filter((x) => x !== s);
+    };
+  }
+  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+    return events.map((e) => {
+      const seq = this.ledger.length + 1;
+      const ev: Ev = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
+      this.ledger.push(ev);
+      return { event_id: ev.event_id, seq, hash: "h" };
+    });
+  }
+  async ledgerRead(from_seq: number, limit: number) {
+    return this.ledger.filter((e) => e.seq >= from_seq).slice(0, limit);
+  }
+  async reply() {}
+  deliver(kind: string, from: string, payload: unknown) {
+    for (const s of this.subs) if (s.kinds.includes(kind)) s.cb({ from, envelope: { kind, sender: from, payload } });
+  }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+test("config table: [mission] apps", () => {
+  const dir = tmp();
+  const cases: Array<[string | null, string[]]> = [
+    [null, []],
+    ["[mission]\nenabled = true\n", []],
+    ['[mission]\napps = ["https://app.test", "http://10.0.0.5:8080/x"]\n', ["https://app.test", "http://10.0.0.5:8080"]],
+    ['[mission]\napps = ["not a url", "ftp://x.test"]\n', []],
+  ];
+  for (const [toml, want] of cases) {
+    const file = path.join(dir, "aux.toml");
+    if (toml === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, toml);
+    assert.deepEqual(loadMissionsConfig(dir, "minion").mission.apps, want, String(toml));
+  }
+  assert.deepEqual(loadMissionsConfig(undefined, "overlord").mission, { enabled: true, apps: [] });
+  assert.equal(originAllowed(["https://app.test"], "https://app.test/page"), true);
+  assert.equal(originAllowed(["https://app.test"], "https://other.test/"), false);
+  assert.equal(originAllowed([], "https://app.test/"), false);
+});
+
+test("minion: runner hook on onTask, task.steer and mission.finding are wired", async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "aux.toml"), '[mission]\napps = ["https://app.test"]\n');
+  const core = new FakeCore("minion");
+  const opened: unknown[] = [];
+  const h = (await startMissions({
+    core: null,
+    configDir: dir,
+    missionsCore: core,
+    appHost: {
+      open: async (p) => {
+        opened.push(p);
+        return { pane_id: "p-1" };
+      },
+      close: async () => {},
+    },
+  })) as MissionsHandle;
+  try {
+    assert.equal(h.role, "minion");
+    assert.ok(h.runner);
+    assert.ok(core.subs.some((s) => s.kinds.includes("task.steer")));
+    assert.equal(typeof h.handlers["mission.finding"], "function");
+
+    // The runner hook (process-wide onTask) opens the task's own origin; a foreign origin is refused.
+    const ctx = { agent: "a1", session_id: "s1", report: {} as never, signal: new AbortController().signal };
+    const task = { task_id: "t1", mission_id: "m1", title: "look", body: JSON.stringify({ instruction: "look" }), app: { app_id: "x", source: "web", origin: "https://app.test" } };
+    const res = await h.hook!(task as never, ctx);
+    assert.equal(opened.length, 1);
+    assert.ok(res && typeof res === "object" && typeof res.text === "string");
+    const bad = await h.hook!({ ...task, task_id: "t2", app: { app_id: "y", source: "web", origin: "https://evil.test" } } as never, { ...ctx, session_id: "s2" });
+    assert.deepEqual(bad, { block: "origin_not_allowed" });
+
+    // mission.finding appends a mission_finding for the running mission task.
+    const f = (await h.handlers["mission.finding"]!({ text: "saw a thing" })) as { finding_id: string };
+    assert.ok(f.finding_id);
+    const ev = core.ledger.find((e) => e.kind === "mission_finding");
+    assert.equal(ev?.payload.mission_id, "m1");
+    assert.equal(ev?.payload.task_id, "t1");
+
+    // task.steer for a task this runner knows is applied (kept as a note while not running).
+    core.deliver("task.steer", "overlord", { task_id: "t1", text: "check the map too", by: "human:owner" });
+    await settle();
+  } finally {
+    await h.close();
+  }
+});
+
+test("overlord: findings consume, kanban, chat and judge are served; degraded runs", async () => {
+  const core = new FakeCore("overlord");
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const server = http.createServer((req, res) => {
+    void h.http!(req, res).then((done) => {
+      if (!done) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const get = async (p: string, init?: RequestInit) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, { ...init, headers: { "Trellis-Login": "owner", "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+    return { status: r.status, body: r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text() };
+  };
+  try {
+    assert.equal(h.role, "overlord");
+    assert.ok(h.consumer && h.kanban && h.chat && h.judge);
+
+    await core.ledgerAppend([
+      {
+        kind: "mission_created",
+        payload: { mission_id: "m1", text: "watch the app", objective: "o", success_criteria: ["c1"], scope: "", apps: [], constraints: [], interests: ["fire"], state: "draft" },
+      },
+      { kind: "task_assigned", payload: { task_id: "t1", mission_id: "m1", assignee: "minion:n1", state: "ready", title: "look" } },
+      { kind: "mission_finding", payload: { mission_id: "m1", task_id: "t1", finding_id: "f1", text: "a fire near the river", evidence_refs: [] } },
+      { kind: "mission_msg", payload: { mission_id: "m1", msg_id: "c1", from: "human:owner", text: "hello minions" } },
+    ]);
+    await h.poll();
+    assert.equal(h.consumer!.findings("m1").length, 1);
+
+    const board = await get("/mission/api/m1/kanban");
+    assert.equal(board.status, 200);
+    assert.ok("columns" in (board.body as object));
+
+    const chat = await get("/mission/api/m1/chat");
+    assert.equal(chat.status, 200);
+    assert.ok(Array.isArray(chat.body));
+    assert.ok((chat.body as Array<{ text: string }>).some((m) => m.text.includes("hello minions")));
+
+    // The judge routes answer with their own JSON error (no judgement yet), not the server's bare 404.
+    const confirm = await get("/mission/api/m1/confirm", { method: "POST", body: "{}" });
+    assert.equal((confirm.body as { error: { code: string } }).error.code, "E_NOT_FOUND");
+
+    // A heartbeat feeds the kanban and the degraded pass runs without a minion online.
+    core.deliver("hello", "n1", { agents: [] });
+    await h.degradedTick();
+  } finally {
+    server.close();
+    await h.close();
+  }
+});
+
+test("no core: startMissions returns nothing", async () => {
+  assert.equal(await startMissions({ core: null }), undefined);
+});

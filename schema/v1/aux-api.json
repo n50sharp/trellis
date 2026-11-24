@@ -539,6 +539,73 @@
       ],
       "notes": "creates one E31 task per step (idempotency key mission_id/step_no, so a repeat returns the same ids) and appends mission_state_change to running",
       "implemented": true
+    },
+    "mission.finding": {
+      "by": "agent",
+      "params": {
+        "text": "string",
+        "evidence": "[screenshot|page_text]?",
+        "matched_interest": "string|true?",
+        "goal_at_risk": "string|true?",
+        "pane_id": "string?"
+      },
+      "result": {
+        "finding_id": "string",
+        "evidence_refs": "[sha256:<hex>]",
+        "event_id": "string"
+      },
+      "stories": [
+        "E36-S03"
+      ],
+      "notes": "minion agent tool inside a running mission task: evidence stored with blob.put and linked by sha256 ref, appends mission_finding {mission_id, task_id, finding_id, text, evidence_refs[], matched_interest?, goal_at_risk?}; spec 009 design decision 3",
+      "implemented": true
+    },
+    "GET /mission/api/<id>/kanban": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "columns": "{todo, assigned, in_progress, needs_you, done}: [{task_id, minion, app, state, block_reason?, degraded, progress, last_step, pane_id?, msg_id?}]"
+      },
+      "stories": [
+        "E36-S04"
+      ],
+      "notes": "also GET /mission/api/kanban?minion=<id> (that minion's cards) and SSE /mission/api/stream (events kanban and chat carrying the mission id); column map in specs/009-missions/tasks.md O10a",
+      "implemented": true
+    },
+    "GET /mission/api/<id>/chat": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "minion": "string?",
+        "after": "msg_id?"
+      },
+      "result": {
+        "messages": "[{msg_id, mission_id, from, type: text|instruction|report|finding|alert|approval|judgement, refs: {task_id?, finding_id?, request_id?}, text, actions: [{action, label, done?}]}]"
+      },
+      "stories": [
+        "E36-S05"
+      ],
+      "notes": "also POST /mission/api/<id>/chat {text, to?} (appends mission_msg; to a minion's running task also sends task.steer) and POST /mission/api/<id>/chat/<msg_id>/<approve|deny|redirect|ask|dismiss> {note?}; chat is a ledger projection",
+      "implemented": true
+    },
+    "POST /mission/api/<id>/confirm": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "note": "string?"
+      },
+      "result": {
+        "mission_id": "string",
+        "judgement_id": "string",
+        "rows": "[{criterion, text, verdict, evidence_refs[], reason}]",
+        "state": "judging|done|failed"
+      },
+      "stories": [
+        "E36-S06"
+      ],
+      "notes": "goal judgement: appends mission_goal_confirmed (actor human:<login>); also POST /mission/api/<id>/override {criterion?, verdict, note?} appending mission_goal_overridden",
+      "implemented": true
     }
   },
   "bus": {
