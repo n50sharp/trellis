@@ -185,6 +185,28 @@ describe("A10 pane controller", () => {
     assert.equal(out.steps?.length, 1);
   });
 
+  test("e2e008 S03: a ref taken before the page navigated fails with stale_ref; the ref from the new snapshot works", async () => {
+    const { core, ctl, id, refOf } = await opened();
+    const search = await refOf("Search orders");
+    const typed = await ctl.act(id, AGENT, { kind: "type", ref: search, text: "1042" });
+    assert.equal(typed.ok, true, JSON.stringify(typed.error));
+    const view = await refOf("View order");
+    assert.equal((await ctl.act(id, AGENT, { kind: "click", ref: view })).ok, true);
+    // The click followed an order link: the main frame navigates to a new document.
+    core.browser.emit("Page.frameNavigated", { frame: { id: "main", url: "https://shop.example/orders/1042" } });
+    await new Promise((r) => setTimeout(r, 20));
+    await ctl.snapshot(id, AGENT);
+    const start = core.sink.log.length;
+    const stale = await ctl.act(id, AGENT, { kind: "click", ref: search });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.error?.code, "stale_ref");
+    assert.ok(!core.sink.log.slice(start).some((l) => l.startsWith("cdp:Input.")), "no input dispatched");
+    const fresh = await refOf("Search orders");
+    assert.notEqual(fresh, search);
+    const ok = await ctl.act(id, AGENT, { kind: "click", ref: fresh });
+    assert.equal(ok.ok, true, JSON.stringify(ok.error));
+  });
+
   test("a node gone since the snapshot fails with stale_ref and a fresh snapshot, never a click at old coordinates", async () => {
     const { core, ctl, id, refOf } = await opened();
     const ref = await refOf("View order");

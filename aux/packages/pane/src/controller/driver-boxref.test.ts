@@ -83,6 +83,21 @@ describe("PaneDriver live box for a ref (T090 review fix)", () => {
     assert.ok(mock.methods.includes("Input.dispatchMouseEvent"));
   });
 
+  test("a ref taken before a navigation fails with stale_ref; the ref from the new snapshot works (e2e008 S03)", async () => {
+    const { driver, ref: old, mock } = await setup();
+    driver.notifyNavigation("https://shop.example/orders/1042");
+    const fresh = (await driver.snapshot()).refs.find((r) => r.name === "View order")!.ref;
+    assert.notEqual(fresh, old, "a new document never reissues an old ref name");
+    const start = mock.methods.length;
+    const stale = await driver.act({ kind: "click", ref: old });
+    assert.equal(stale.ok, false);
+    if (stale.ok || stale.kind === "batch") return;
+    assert.equal(stale.error.code, "stale_ref");
+    assert.ok(!mock.methods.slice(start).some((m) => m.startsWith("Input.")), "no input dispatched");
+    const ok = await driver.act({ kind: "click", ref: fresh });
+    assert.equal(ok.ok, true);
+  });
+
   for (const [mode, code] of [["error", "stale_ref"], ["empty", "stale_ref"], ["hang", "timeout"]] as const) {
     test(`getBoxModel ${mode} fails the click with ${code} and dispatches no input at the snapshot box`, async () => {
       const { driver, ref, mock } = await setup();

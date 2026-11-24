@@ -205,7 +205,10 @@ export class RefStore {
   private readonly maxRefsPerDocument: number;
   private readonly maxDocuments: number;
   private readonly documents = new Map<string, StoredDoc>();
-  private readonly issuedByPane = new Map<string, Set<string>>();
+  // ref -> document generation it was minted in (e2e008 S03: a ref from an older document is stale_ref).
+  private readonly issuedByPane = new Map<string, Map<string, number>>();
+  // Ref numbers are pane-wide and never reused, so a new document never reissues an old ref name.
+  private readonly nextByPane = new Map<string, number>();
 
   constructor(options: { maxRefsPerDocument?: number; maxDocuments?: number } = {}) {
     this.maxRefsPerDocument = Math.max(1, Math.floor(options.maxRefsPerDocument ?? MAX_REFS_PER_DOCUMENT));
@@ -222,13 +225,13 @@ export class RefStore {
     const key = scopeKey(scope);
     const previous = this.documents.get(key);
     const known = previous?.numbers ?? new Map<string, number>();
-    let next = previous?.next ?? 1;
+    let next = Math.max(previous?.next ?? 1, this.nextByPane.get(scope.paneId) ?? 1);
     const seen = new Map<string, number>();
     const numbers = new Map<string, number>();
 
     let paneIssued = this.issuedByPane.get(scope.paneId);
     if (!paneIssued) {
-      paneIssued = new Set<string>();
+      paneIssued = new Map<string, number>();
       this.issuedByPane.set(scope.paneId, paneIssued);
     }
 
@@ -243,7 +246,7 @@ export class RefStore {
       if (!numbers.has(identity)) numbers.set(identity, number);
 
       const ref = `e${number}`;
-      paneIssued.add(ref);
+      paneIssued.set(ref, scope.documentGeneration);
       const sensitive = isSensitiveTarget(node);
       const role = compactText(node.role || "generic", 80) || "generic";
       const rawName = compactText(node.name || node.label, 300);
@@ -279,6 +282,7 @@ export class RefStore {
     const byRef = new Map<string, BoundRef>(visible.map((r) => [r.ref, r]));
     this.documents.delete(key);
     this.documents.set(key, { scope, byRef, numbers, next });
+    this.nextByPane.set(scope.paneId, next);
     while (this.documents.size > this.maxDocuments) {
       const oldest = this.documents.keys().next().value;
       if (oldest !== undefined) this.documents.delete(oldest);
@@ -309,6 +313,11 @@ export class RefStore {
     const target = doc.byRef.get(ref);
     if (!target) {
       return issued?.has(ref) ? { ok: false, error: "stale_ref" } : { ok: false, error: "unknown_ref" };
+    }
+    // Document-bound: a ref minted in an older document generation never resolves on the current one.
+    const mintedIn = issued?.get(ref);
+    if (target.documentGeneration !== scope.documentGeneration || (mintedIn !== undefined && mintedIn !== scope.documentGeneration)) {
+      return { ok: false, error: "stale_ref" };
     }
     return { ok: true, target: { ...target } };
   }

@@ -253,6 +253,10 @@ export class PaneActor {
     // (never the snapshot-time box, T090 review).
     if (ctx.target_ref) {
       const r = this.driver.refs.resolve(this.driver.getScope(), ctx.target_ref);
+      // A ref taken before a navigation (older document generation) or a lease change (e2e008 S03).
+      if (!r.ok && r.error === "stale_ref") {
+        return { ok: false, step, kind: ctx.kind, summary: `${ctx.kind} failed (stale_ref)`, error: { code: "stale_ref", message: `ref ${ctx.target_ref} was taken before a navigation or a lease change; use the fresh snapshot` } };
+      }
       if (r.ok) {
         const b = r.target;
         ctx.secret = b.sensitive;
