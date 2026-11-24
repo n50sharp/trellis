@@ -10,6 +10,9 @@ import { memoryNotifications } from "../chat/alerts.ts";
 import type { TurnRequest, TurnReply } from "../plan/turn.ts";
 import { Missions } from "../store/api.ts";
 import { MissionStore } from "../store/store.ts";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { GoalJudge, handleJudgeHttp } from "./confirm.ts";
 import { judgeMission, parseJudgementReply, type JudgeFinding } from "./turn.ts";
 
 class FakeCore {
@@ -30,14 +33,14 @@ const FINDINGS: JudgeFinding[] = [
   { finding_id: "f-1", task_id: "t-1", text: "flight SQ-482 landed 20 min late", evidence_refs: ["sha256:aa"] },
 ];
 
-export interface Harness {
+interface Harness {
   api: Missions;
   core: FakeCore;
   mission_id: string;
 }
 
 /** A real mission store in a temp dir with one running mission of two criteria. */
-export async function withMission(fn: (h: Harness) => Promise<void>): Promise<void> {
+async function withMission(fn: (h: Harness) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "mission-judge-"));
   const core = new FakeCore();
   const api = new Missions({ store: new MissionStore(join(dir, "fleet.db")), append: (e) => core.append(e) });
@@ -55,14 +58,14 @@ export async function withMission(fn: (h: Harness) => Promise<void>): Promise<vo
   }
 }
 
-export const REPLY_MET = JSON.stringify({
+const REPLY_MET = JSON.stringify({
   rows: [
     { criterion: 1, verdict: "met", evidence_refs: ["sha256:aa"], reason: "landing reported" },
     { criterion: 2, verdict: "met", evidence_refs: ["sha256:aa"], reason: "20 min delay reported" },
   ],
 });
 
-export const REPLY_UNMET = JSON.stringify({
+const REPLY_UNMET = JSON.stringify({
   rows: [
     { criterion: 1, verdict: "met", evidence_refs: ["sha256:aa"], reason: "landing reported" },
     { criterion: 2, verdict: "unmet", evidence_refs: [], reason: "no delay finding" },
@@ -129,4 +132,83 @@ test("parseJudgementReply refuses unknown verdicts and out-of-range criteria", (
   assert.equal(parseJudgementReply('{"rows":[{"criterion":1,"verdict":"maybe"}]}', ["a"]).ok, false);
   assert.equal(parseJudgementReply('{"rows":[{"criterion":3,"verdict":"met"}]}', ["a"]).ok, false);
   assert.equal(parseJudgementReply('{"rows":[{"criterion":1,"verdict":"unknown"}]}', ["a"]).ok, true);
+});
+
+/** Judge the mission with a fake reply and return a GoalJudge whose book saw the judgement. */
+async function judged(h: Harness, reply: string): Promise<GoalJudge> {
+  const judge = new GoalJudge({ missions: h.api, append: (e) => h.core.append(e) });
+  const out = await judgeMission(
+    { missions: h.api, findings: () => FINDINGS, runTurn: fakeTurn([{ text: reply }]).run, append: (e) => h.core.append(e), onEvent: (ev) => judge.book.apply(ev) },
+    h.mission_id,
+  );
+  assert.equal(out.state, "judged");
+  return judge;
+}
+
+test("confirm with every criterion met -> done, actor human:<login>", async () => {
+  await withMission(async (h) => {
+    const judge = await judged(h, REPLY_MET);
+    await assert.rejects(judge.confirm(h.mission_id, {}, "overlord"), /human:<login>/);
+    const r = await judge.confirm(h.mission_id, { note: "looks right" }, "human:cheng");
+    assert.equal(r.state, "done");
+    assert.equal(h.api.get({ mission_id: h.mission_id }).mission.state, "done");
+    const c = h.core.events.find((e) => e.kind === "mission_goal_confirmed")!;
+    assert.equal(c.payload.by, "human:cheng");
+    assert.equal(c.payload.outcome, "done");
+    const last = h.core.events.at(-1)!;
+    assert.deepEqual([last.kind, last.payload.to, last.payload.by], ["mission_state_change", "done", "human:cheng"]);
+    await assert.rejects(judge.confirm(h.mission_id, {}, "human:cheng"), /not judging/);
+  });
+});
+
+test("confirm with an unmet criterion -> failed", async () => {
+  await withMission(async (h) => {
+    const judge = await judged(h, REPLY_UNMET);
+    const r = await judge.confirm(h.mission_id, {}, "human:cheng");
+    assert.equal(r.state, "failed");
+    assert.equal(h.api.get({ mission_id: h.mission_id }).mission.state, "failed");
+  });
+});
+
+test("override flips one row (still judging), then confirm -> done; over HTTP", async () => {
+  await withMission(async (h) => {
+    const judge = await judged(h, REPLY_UNMET);
+    const srv = http.createServer((req, res) => {
+      void handleJudgeHttp(judge, req, res).then((ok) => {
+        if (!ok) res.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mission/api/${h.mission_id}`;
+    const post = (path: string, body: unknown, login = "cheng") =>
+      fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", ...(login ? { "Trellis-Login": login } : {}) }, body: JSON.stringify(body) });
+    try {
+      assert.equal((await post("/confirm", {}, "")).status, 401);
+      const o = await post("/override", { criterion: 2, verdict: "met", note: "delay seen on the canvas" });
+      assert.equal(o.status, 200);
+      const ob = (await o.json()) as { state: string; rows: { criterion: number; verdict: string }[] };
+      assert.equal(ob.state, "judging");
+      assert.deepEqual(ob.rows.map((r) => r.verdict), ["met", "met"]);
+      assert.equal(h.api.get({ mission_id: h.mission_id }).mission.state, "judging", "override of one row does not end the mission");
+      const ov = h.core.events.find((e) => e.kind === "mission_goal_overridden")!;
+      assert.deepEqual([ov.payload.criterion, ov.payload.verdict, ov.payload.by], [2, "met", "human:cheng"]);
+      const c = await post("/confirm", {});
+      assert.equal(((await c.json()) as { state: string }).state, "done");
+      assert.equal(h.api.get({ mission_id: h.mission_id }).mission.state, "done");
+    } finally {
+      await new Promise((r) => srv.close(r));
+    }
+  });
+});
+
+test("override of the whole verdict ends the mission; the book replays to the same rows", async () => {
+  await withMission(async (h) => {
+    const judge = await judged(h, REPLY_MET);
+    const r = await judge.override(h.mission_id, { verdict: "unmet", note: "wrong flight" }, "human:cheng");
+    assert.equal(r.state, "failed");
+    const replay = new GoalJudge({ missions: h.api, append: (e) => h.core.append(e) });
+    for (const ev of h.core.events) replay.book.apply(ev);
+    assert.deepEqual(replay.book.get(h.mission_id)?.rows.map((x) => x.verdict), ["unmet", "unmet"]);
+    assert.equal(replay.book.get(h.mission_id)?.outcome, "failed");
+  });
 });
