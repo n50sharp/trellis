@@ -108,3 +108,20 @@ test("pane_lease yields only; pane_list shows the holder; the snapshot after han
   assert.doesNotMatch(text(second), /handed control back/);
   s.done();
 });
+
+test("pane_act: a host rejection that is a plain {code, message} object or has no message still names code and message (e2e008 S06)", async () => {
+  const s = setup();
+  const reject = (e: unknown) => {
+    s.f.host.act = async () => {
+      throw e;
+    };
+  };
+  reject({ code: "E_FORBIDDEN", message: "pane p-1 is held by human:owner@x (lease human)" });
+  assert.equal(text(await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e1" })), "E_FORBIDDEN pane p-1 is held by human:owner@x (lease human)");
+  reject({ code: -32000, message: "", data: { code: "E_FORBIDDEN", message: "pane p-1 is held by human:owner@x" } });
+  assert.equal(text(await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e2" })), "E_FORBIDDEN pane p-1 is held by human:owner@x");
+  reject(Object.assign(new Error(""), { code: "E_FORBIDDEN" }));
+  const bare = text(await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e3" }));
+  assert.match(bare, /^E_FORBIDDEN \S/, "never an empty message");
+  s.done();
+});

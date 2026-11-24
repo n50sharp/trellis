@@ -68,10 +68,14 @@ const actionFields = {
   load: opt(bool()),
 };
 
+/** Any host rejection becomes a ToolError whose text names the code and the message (card t_2b450745, e2e008 S06). */
 function err(e: unknown): never {
   if (e instanceof ToolError) throw e;
-  const code = (e as { code?: unknown })?.code;
-  throw new ToolError(typeof code === "string" && code ? code : "E_INTERNAL", e instanceof Error ? e.message : String(e));
+  const o = e as { code?: unknown; message?: unknown; data?: { code?: unknown; message?: unknown } } | null | undefined;
+  const pick = (...vs: unknown[]) => vs.find((v): v is string => typeof v === "string" && v.trim() !== "");
+  const code = pick(o?.code, o?.data?.code);
+  const message = pick(o?.message, o?.data?.message) ?? (typeof e === "string" && e.trim() ? e : undefined);
+  throw new ToolError(code ?? "E_INTERNAL", message ?? (code ? `pane controller failed with ${code}` : "pane controller failed without a message"));
 }
 
 function stepLine(s: PaneStepView): string {

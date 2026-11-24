@@ -338,8 +338,9 @@ class LivePaneController extends PaneController {
   private readonly liveRuntimes = new Map<string, PaneLiveRuntime>();
   private readonly liveCore: SocketCoreApi;
   private readonly publisher: SerialPublisher;
+  private readonly onError: ((err: unknown) => void) | undefined;
 
-  constructor(opts: ControllerOptions, liveCore: SocketCoreApi, publisher: SerialPublisher) {
+  constructor(opts: ControllerOptions, liveCore: SocketCoreApi, publisher: SerialPublisher, onError?: (err: unknown) => void) {
     super({
       ...opts,
       onOverlay: (paneId, item) => {
@@ -349,6 +350,7 @@ class LivePaneController extends PaneController {
     });
     this.liveCore = liveCore;
     this.publisher = publisher;
+    this.onError = onError;
   }
 
   override async open(params: OpenParams): Promise<{ pane: PaneInfo; snapshot?: string }> {
@@ -418,9 +420,13 @@ class LivePaneController extends PaneController {
     const rt = this.liveRuntimes.get(paneId);
     if (!rt) return;
     const kind = item.item;
-    if (kind === "action") void rt.overlay.action(item as unknown as OverlayAction).catch(() => {});
-    else if (kind === "action_update") void rt.overlay.actionUpdate(item as unknown as OverlayActionUpdate).catch(() => {});
-    else if (kind === "lease") void rt.overlay.lease(item as unknown as OverlayLease).catch(() => {});
+    // A rejected live.publish never fails the action, but it must reach the aux log (e2e008 S04/S05: an agent act
+    // produced no overlay item and nothing said why).
+    const report = (err: unknown) =>
+      this.onError?.(new Error(`pane ${paneId}: live.overlay ${String(kind)} publish failed: ${err instanceof Error ? err.message : String(err)}`));
+    if (kind === "action") void rt.overlay.action(item as unknown as OverlayAction).catch(report);
+    else if (kind === "action_update") void rt.overlay.actionUpdate(item as unknown as OverlayActionUpdate).catch(report);
+    else if (kind === "lease") void rt.overlay.lease(item as unknown as OverlayLease).catch(report);
   }
 }
 
@@ -621,7 +627,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   let paneSocket: PaneSocketHandle | null = null;
   if (paneEnabled) {
     const publisher = new SerialPublisher(coreApi);
-    controller = new LivePaneController({ api: coreApi }, coreApi, publisher);
+    controller = new LivePaneController({ api: coreApi }, coreApi, publisher, ctx.onError);
     unsubLease = coreApi.subscribe(["live.lease"], (m) => {
       void (async () => {
         try {

@@ -277,3 +277,39 @@ describe("startPanes", () => {
     assert.equal(fs.existsSync(canvasSocketPath), true);
   });
 });
+
+describe("pane tools socket overlay (card t_2b450745, e2e008 S04/S05)", () => {
+  it("an agent pane.act arriving over the socket emits an overlay action item with the pane_action event_id", async () => {
+    const { PaneController } = await import("../../pane/src/index.ts");
+    const { fakeCore } = await import("../../pane/src/controller/fake.ts");
+    const core = fakeCore();
+    const overlay: Array<{ paneId: string; item: Record<string, unknown> }> = [];
+    const ctl = new PaneController({ api: core.api, onOverlay: (paneId, item) => overlay.push({ paneId, item: item as Record<string, unknown> }) });
+    const dir = makeTempDir("trellis-panesock-ov-");
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket(ctl, socketPath);
+    try {
+      const open = await paneCall(socketPath, "pane.open", { agent_id: "coder", session_id: "s1", url: "https://shop.example/orders" });
+      const paneId = (open.result as { pane: { pane_id: string } }).pane.pane_id;
+      const snap = (open.result as { snapshot?: string }).snapshot ?? "";
+      const ref = /\[(e\d+)\][^\n]*Search orders/.exec(snap)?.[1];
+      assert.ok(ref, `search box ref in snapshot:\n${snap}`);
+      const act = await paneCall(socketPath, "pane.act", { agent_id: "coder", pane_id: paneId, request: { kind: "type", ref, text: "1042" }, intent: "Search orders" });
+      assert.equal(act.error, undefined, JSON.stringify(act.error));
+      const out = act.result as { ok: boolean; event_id?: string };
+      assert.equal(out.ok, true, JSON.stringify(out));
+      const action = overlay.find((o) => o.item.item === "action");
+      assert.ok(action, `overlay items: ${JSON.stringify(overlay.map((o) => o.item.item))}`);
+      assert.equal(action.paneId, paneId);
+      assert.equal(typeof action.item.event_id, "string");
+      assert.notEqual(action.item.event_id, "");
+      const pa = core.sink.events.find((e) => e.kind === "pane_action");
+      assert.equal(action.item.event_id, pa?.event_id);
+      assert.equal(action.item.kind, "type");
+    } finally {
+      await ctl.closeAll("stop");
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
