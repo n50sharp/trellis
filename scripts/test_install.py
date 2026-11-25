@@ -262,6 +262,29 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class AuxStagingStructureTest(unittest.TestCase):
+    """T178: both installers stage the aux bundle before the core starts (one ledger writer) and check it against SHA256SUMS."""
+
+    def test_install_sh_stages_aux_after_core_start(self):
+        text = INSTALL_SH.read_text()
+        self.assertLess(text.index("\tstage_aux\n"), text.index('systemctl_ restart "$UNIT"'))
+        self.assertIn('trellisd" ctl stage', text)
+        self.assertIn("aux-linux-$ARCH.tar", text)
+        self.assertIn("owner-keys.json", text[text.index("stage_aux() {"):])
+        self.assertIn('--owner-keys "$WORK/owner-keys.json"', text)
+        self.assertIn("sha256_of", text[text.index("stage_aux() {"):])
+        self.assertIn("core-only install", text)
+
+    def test_install_ps1_stages_aux_after_core_start(self):
+        text = (INSTALL_SH.parent / "install.ps1").read_text()
+        self.assertLess(text.index("ctl stage"), text.index("Start-Service -Name $ServiceName"))
+        self.assertIn("aux-windows-amd64.tar", text)
+        self.assertIn("--owner-keys", text)
+        self.assertIn("Test-TrellisFile $sums $auxKeys", text)
+        self.assertIn("Test-TrellisFile $sums $auxTar", text)
+        self.assertIn("core-only install", text)
+
+
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass

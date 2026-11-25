@@ -154,6 +154,29 @@ write_secret() {
 	mv -f "$tmp" "$1"
 }
 
+# T178: stage the signed aux bundle (aux-<os>-<arch>.tar + .sig.json, both checked against the pinned SHA256SUMS)
+# while the core is stopped, before it starts; a missing bundle prints one line and the core-only install carries on.
+stage_aux() {
+	for f in aux-linux-$ARCH.tar aux-linux-$ARCH.sig.json owner-keys.json; do
+		want=$(awk -v f="$f" '{ n = $2; sub(/^\*/, "", n); if (n == f) print tolower($1) }' "$WORK/SHA256SUMS")
+		if [ -z "$want" ]; then
+			say "no aux bundle in SHA256SUMS; core-only install"
+			return 0
+		fi
+		if [ -n "$FROM" ]; then cp "$FROM/$f" "$WORK/$f" 2>/dev/null || want=
+		elif command -v curl >/dev/null 2>&1; then curl -fsSL --proto '=http,https' -o "$WORK/$f" "$GET_URL/$f" || want=
+		elif command -v wget >/dev/null 2>&1; then wget -q -O "$WORK/$f" "$GET_URL/$f" || want=
+		else want=; fi
+		if [ -z "$want" ]; then
+			say "cannot fetch $f; core-only install"
+			return 0
+		fi
+		[ "$(sha256_of "$WORK/$f")" = "$want" ] || die 5 "$f does not match SHA256SUMS; aux not staged"
+	done
+	"$BIN/trellisd" ctl stage "$WORK/aux-linux-$ARCH.tar" "$WORK/aux-linux-$ARCH.sig.json" --activate --state-dir "$STATE" --owner-keys "$WORK/owner-keys.json" ||
+		say "aux bundle not staged (trellisd ctl stage failed); core-only install"
+}
+
 install_main() {
 	[ -n "$JOIN_ARG" ] || die 2 "usage: sh install.sh [--from <dir>] <join-arg> | --uninstall [--purge]"
 	parse_join_arg "$JOIN_ARG"
@@ -204,6 +227,9 @@ install_main() {
 	# 5. Start the unit and wait for the join.
 	systemctl_ daemon-reload || true
 	systemctl_ enable "$UNIT" || die 6 "cannot enable $UNIT"
+	# T178: stage aux while the core is stopped: ctl stage takes the ledger lock, and a second writer beside a running serve breaks its head.
+	systemctl_ stop "$UNIT" >/dev/null 2>&1 || true
+	stage_aux
 	systemctl_ restart "$UNIT" || die 6 "cannot start $UNIT"
 	say "installed; waiting up to ${WAIT_S}s for the link to $OV_HOST"
 	i=0

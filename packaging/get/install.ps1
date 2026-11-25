@@ -309,6 +309,25 @@ function Install-Trellis {
             & $boot install --bin-dir $Bin --state-dir $State --log $bootLog -- @serveArgs | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "trellis-boot install exited $LASTEXITCODE" }
         } catch { Fail 6 "cannot register the $ServiceName service: $($_.Exception.Message)" }
+        # T178: stage the signed aux bundle (aux-windows-<arch>.tar + .sig.json, checked against the pinned SHA256SUMS)
+        # BEFORE the service starts (ctl stage needs the ledger lock, and a second writer beside a running serve corrupts its head);
+        # a missing bundle prints one line and the core-only install carries on.
+        $auxTar = 'aux-windows-amd64.tar'; $auxSig = 'aux-windows-amd64.sig.json'; $auxKeys = 'owner-keys.json'
+        if (-not ($sums.ContainsKey($auxTar) -and $sums.ContainsKey($auxSig) -and $sums.ContainsKey($auxKeys))) {
+            Write-Host 'trellis install: no aux bundle in SHA256SUMS; core-only install'
+        } else {
+            try {
+                Get-TrellisFile $j $auxTar (Join-TrellisPath $work $auxTar)
+                Get-TrellisFile $j $auxSig (Join-TrellisPath $work $auxSig)
+                Test-TrellisFile $sums $auxTar (Join-TrellisPath $work $auxTar)
+                Test-TrellisFile $sums $auxSig (Join-TrellisPath $work $auxSig)
+                Get-TrellisFile $j $auxKeys (Join-TrellisPath $work $auxKeys)
+                Test-TrellisFile $sums $auxKeys (Join-TrellisPath $work $auxKeys)
+                Invoke-Trellisd ctl stage (Join-TrellisPath $work $auxTar) (Join-TrellisPath $work $auxSig) --activate --state-dir $State --owner-keys (Join-TrellisPath $work $auxKeys) | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Host 'trellis install: aux bundle not staged (trellisd ctl stage failed); core-only install' }
+            } catch { Write-Host "trellis install: aux bundle not staged ($($_.Exception.Message)); core-only install" }
+        }
+
         # Start-Service blocks and throws when the service stays StartPending: report the state and the boot.log tail.
         try { Start-Service -Name $ServiceName }
         catch { Fail 7 "the $ServiceName service did not start ($($_.Exception.Message)); service state $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)" }

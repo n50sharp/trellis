@@ -22,5 +22,26 @@
     "binary_path": "chrome-headless-shell-win64/chrome-headless-shell.exe",
     "binary_sha256": "c8522395b1e3c0cb9c86308b4a963abf6a2bb49d28acddb76ca26fe8b68a3be5",
     "note": "same pinned version as the linux64 entry; zip cached on the orchestrator at ~/trellis-cache/chs-win64.zip"
+  },
+  "node_linux64": {
+    "platform": "linux64",
+    "version": "26.0.0",
+    "cache_file": "node-linux-x64",
+    "sha256": "",
+    "note": "cache_file is the extracted node executable in TRELLIS_RELEASE_CACHE; the orchestrator fills sha256 (empty = not checked)"
+  },
+  "node_linux_arm64": {
+    "platform": "linux-arm64",
+    "version": "26.0.0",
+    "cache_file": "node-linux-arm64",
+    "sha256": "",
+    "note": "cache_file is the extracted node executable in TRELLIS_RELEASE_CACHE; the orchestrator fills sha256 (empty = not checked)"
+  },
+  "node_win64": {
+    "platform": "win64",
+    "version": "26.0.0",
+    "cache_file": "node-win-x64.exe",
+    "sha256": "",
+    "note": "cache_file is the extracted node executable in TRELLIS_RELEASE_CACHE; the orchestrator fills sha256 (empty = not checked)"
   }
 }

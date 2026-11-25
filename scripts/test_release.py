@@ -57,7 +57,7 @@ class ReleaseTests(unittest.TestCase):
         cls.out = cls.tmp / "dist"
         env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(cls.key), TRELLIS_RELEASE_KEY_ID=KEY_ID)
         # --allow-dirty: the suite runs from a working tree that may hold uncommitted work.
-        cls.res = run(["bash", RELEASE_SH, VERSION, "--out", cls.out, "--targets", "linux/amd64", "--allow-dirty"], env=env)
+        cls.res = run(["bash", RELEASE_SH, VERSION, "--out", cls.out, "--targets", "linux/amd64", "--allow-dirty", "--no-aux"], env=env)
 
     @classmethod
     def tearDownClass(cls):
@@ -160,9 +160,43 @@ class ReleaseTests(unittest.TestCase):
     def test_no_deb_flag(self):
         out = self.tmp / "nodeb"
         env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_KEY_ID=KEY_ID)
-        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-deb"], env=env)
+        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-aux", "--no-deb"], env=env)
         self.assertEqual(list(out.glob("*.deb")), [])
         self.assertNotIn(".deb", (out / "SHA256SUMS").read_text())
+
+    def test_aux_bundle_signed_tarred_and_summed(self):
+        """T178: a fake runtime in a temp cache gives aux-linux-amd64.tar + .sig.json, both in SHA256SUMS; --no-aux skips."""
+        cache = self.tmp / "aux-cache"
+        cache.mkdir()
+        (cache / "node-linux-x64").write_bytes(b"#!/bin/sh\necho fake-node\n")
+        out = self.tmp / "dist-aux"
+        env = clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_KEY_ID=KEY_ID, TRELLIS_RELEASE_CACHE=str(cache))
+        run(["bash", RELEASE_SH, VERSION, "--out", out, "--targets", "linux/amd64", "--allow-dirty", "--no-deb"], env=env)
+        tarf, sig = out / "aux-linux-amd64.tar", out / "aux-linux-amd64.sig.json"
+        self.assertTrue(tarf.is_file() and sig.is_file())
+        sums = (out / "SHA256SUMS").read_text()
+        self.assertIn("aux-linux-amd64.tar", sums)
+        self.assertIn("aux-linux-amd64.sig.json", sums)
+        self.assertIn("owner-keys.json", sums)
+        self.assertIn("owner-release-test", json.loads((out / "owner-keys.json").read_text())["keys"])
+        meta = json.loads(sig.read_text())
+        self.assertEqual(meta["kind"], "aux")
+        ex = self.tmp / "aux-extract"
+        ex.mkdir()
+        run(["tar", "-C", ex, "-xf", tarf])
+        run(["node", SIGNER, "verify", ex / "manifest.json", "--sig", sig, "--pub", self.pub])
+        manifest = json.loads((ex / "manifest.json").read_text())
+        self.assertEqual(manifest["kind"], "aux")
+        self.assertIn("node", [f["path"] for f in manifest["files"]])
+        # A runtime missing from the cache is a plain message naming the file.
+        res = run(["bash", RELEASE_SH, VERSION, "--out", self.tmp / "dist-aux2", "--targets", "linux/amd64", "--allow-dirty", "--no-deb"],
+                  env=clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_CACHE=str(self.tmp / "empty-aux")), check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("node-linux-x64", res.stderr)
+        # --no-aux skips the bundle.
+        out3 = self.tmp / "dist-noaux"
+        run(["bash", RELEASE_SH, VERSION, "--out", out3, "--targets", "linux/amd64", "--allow-dirty", "--no-deb", "--no-aux"], env=env)
+        self.assertFalse((out3 / "aux-linux-amd64.tar").exists())
 
 
 @unittest.skipIf(tools_missing(), f"missing tools: {tools_missing()}")
@@ -204,7 +238,7 @@ class ReleaseRefusalTests(unittest.TestCase):
         self.assertNotIn("nope.pem", res.stderr)
 
     def test_unsigned_writes_no_signatures(self):
-        res = self.release("--unsigned", "--targets", "linux/amd64")
+        res = self.release("--unsigned", "--targets", "linux/amd64", "--no-aux")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("UNSIGNED", res.stdout)
         out = self.tmp / "out"
@@ -234,7 +268,7 @@ class ReleaseBrowserCacheTests(unittest.TestCase):
         (cache / "chs-win64.zip").write_bytes(zip_bytes)
         out_with = self.tmp / "with-cache"
         run(
-            ["bash", RELEASE_SH, VERSION, "--out", out_with, "--targets", "windows/amd64", "--unsigned", "--allow-dirty"],
+            ["bash", RELEASE_SH, VERSION, "--out", out_with, "--targets", "windows/amd64", "--unsigned", "--allow-dirty", "--no-aux"],
             env=clean_env(TRELLIS_RELEASE_CACHE=str(cache)),
         )
         copied = out_with / "chrome-headless-shell-win64.zip"
@@ -249,7 +283,7 @@ class ReleaseBrowserCacheTests(unittest.TestCase):
         empty_cache.mkdir()
         out_without = self.tmp / "without-cache"
         run(
-            ["bash", RELEASE_SH, VERSION, "--out", out_without, "--targets", "windows/amd64", "--unsigned", "--allow-dirty"],
+            ["bash", RELEASE_SH, VERSION, "--out", out_without, "--targets", "windows/amd64", "--unsigned", "--allow-dirty", "--no-aux"],
             env=clean_env(TRELLIS_RELEASE_CACHE=str(empty_cache)),
         )
         self.assertFalse((out_without / "chrome-headless-shell-win64.zip").exists())

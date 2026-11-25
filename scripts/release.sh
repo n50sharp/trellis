@@ -14,6 +14,8 @@
 #   policy/...                    the policy bundle (policy/)
 #   get/...                       packaging/get, when present
 #   chrome-headless-shell-win64.zip  pinned win64 browser when present in TRELLIS_RELEASE_CACHE (~/trellis-cache)
+#   aux-<os>-<arch>.tar          T178: the aux bundle (manifest.json, aux packages, the pinned Node runtime as node[.exe])
+#   aux-<os>-<arch>.sig.json     kind aux over its manifest.json; both skipped by --no-aux
 #   trellis_<version>_<arch>.deb  per linux target (packaging/linux/build-deb.sh), unless --no-deb
 #   SHA256SUMS                    sha256sum format over every other file (signature files and .debs included),
 #                                 so the installer checks the .deb against the pinned, signed list (decision 4)
@@ -25,7 +27,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIGNER="${ROOT}/aux/scripts/sign-artifact.mts"
 
-usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb]" >&2; exit 2; }
+usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb] [--no-aux]" >&2; exit 2; }
 die() { echo "release: $*" >&2; exit 1; }
 
 VERSION=""
@@ -35,6 +37,7 @@ UNSIGNED=0
 ALLOW_DIRTY=0
 EXPIRES=""
 NO_DEB=0
+NO_AUX=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) [[ $# -ge 2 ]] || usage; OUT="$2"; shift 2 ;;
@@ -43,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --unsigned) UNSIGNED=1; shift ;;
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
     --no-deb) NO_DEB=1; shift ;;
+    --no-aux) NO_AUX=1; shift ;;
     -h|--help) usage ;;
     -*) echo "release: unknown flag $1" >&2; usage ;;
     *) [[ -z "${VERSION}" ]] || usage; VERSION="$1"; shift ;;
@@ -153,6 +157,70 @@ if [[ "${UNSIGNED}" == "0" ]]; then
   for entry in "${binaries[@]}"; do
     sign "${entry%%|*}" core "${entry#*|}"
   done
+fi
+
+# T178: per target, the aux bundle dir (like core/e2e/e2e009 stageAuxBundle009: manifest.json, the aux packages, the
+# Node runtime named by platform-pack.json), its manifest signed with kind aux, tarred as aux-<os>-<arch>.tar.
+if [[ "${NO_AUX}" == "0" ]]; then
+  command -v node >/dev/null || die "node is required for the aux bundle (pass --no-aux to skip it)"
+  pack_get() { node -e 'const p=require(process.argv[1])[process.argv[2]];console.log((p&&p[process.argv[3]])||"")' "${ROOT}/packaging/platform-pack.json" "$1" "$2"; }
+  for target in "${targets[@]}"; do
+    os="${target%/*}"; arch="${target#*/}"
+    case "${os}/${arch}" in
+      linux/amd64) pack_key=node_linux64; exe=node ;;
+      linux/arm64) pack_key=node_linux_arm64; exe=node ;;
+      windows/amd64) pack_key=node_win64; exe=node.exe ;;
+      *) die "no Node runtime pinned for ${os}/${arch} in packaging/platform-pack.json (pass --no-aux)" ;;
+    esac
+    cache_file="$(pack_get "${pack_key}" cache_file)"
+    want_sha="$(pack_get "${pack_key}" sha256)"
+    [[ -n "${cache_file}" ]] || die "platform-pack.json has no ${pack_key} entry"
+    [[ -f "${CACHE_DIR}/${cache_file}" ]] || die "Node runtime ${CACHE_DIR}/${cache_file} is missing (${pack_key} in packaging/platform-pack.json); put it there or pass --no-aux"
+    if [[ -n "${want_sha}" ]]; then
+      [[ "$(sha256sum "${CACHE_DIR}/${cache_file}" | cut -d' ' -f1)" == "${want_sha}" ]] || die "${CACHE_DIR}/${cache_file} does not match the pinned sha256 ${want_sha}"
+    fi
+    bdir="$(mktemp -d)"
+    for pkg in "${ROOT}"/aux/packages/*/; do
+      name="$(basename "${pkg}")"
+      mkdir -p "${bdir}/packages/${name}"
+      for part in src static package.json node_modules; do
+        if [[ -e "${pkg}${part}" ]]; then cp -RL "${pkg}${part}" "${bdir}/packages/${name}/${part}"; fi
+      done
+    done
+    if [[ -d "${ROOT}/aux/node_modules" ]]; then
+      if command -v pnpm >/dev/null; then
+        # production dependencies only: a workspace skeleton in the bundle dir, installed with --prod from the lockfile
+        cp "${ROOT}/aux/package.json" "${ROOT}/aux/pnpm-lock.yaml" "${ROOT}/aux/pnpm-workspace.yaml" "${bdir}/"
+        cp -R "${ROOT}/aux/vendor" "${bdir}/vendor"
+        (cd "${bdir}" && pnpm install --prod --frozen-lockfile --offline >/dev/null) || die "pnpm install --prod for the aux bundle failed"
+        rm -rf "${bdir}/vendor" "${bdir}/pnpm-lock.yaml" "${bdir}/pnpm-workspace.yaml"
+      else
+        cp -RL "${ROOT}/aux/node_modules" "${bdir}/node_modules"
+      fi
+    fi
+    cp "${CACHE_DIR}/${cache_file}" "${bdir}/${exe}"
+    chmod 0755 "${bdir}/${exe}"
+    node -e '
+      const fs=require("fs"),path=require("path"),crypto=require("crypto");
+      const root=process.argv[1],files=[];
+      (function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);
+        if(e.isDirectory())walk(p);else if(e.isFile()){const b=fs.readFileSync(p);
+        files.push({path:path.relative(root,p).split(path.sep).join("/"),sha256:"sha256:"+crypto.createHash("sha256").update(b).digest("hex"),size:b.length});}}})(root);
+      files.sort((a,b)=>a.path<b.path?-1:1);
+      fs.writeFileSync(path.join(root,"manifest.json"),JSON.stringify({v:1,kind:"aux",version:process.argv[2],files},null,2));' "${bdir}" "${VERSION}"
+    if [[ "${UNSIGNED}" == "0" ]]; then
+      sargs=(sign "${bdir}/manifest.json" --kind aux --name "trellis-aux-${os}-${arch}" --version "${VERSION}" --key-id "${KEY_ID}" --key-file "${KEY_FILE}" --out "${OUT}/aux-${os}-${arch}.sig.json")
+      if [[ -n "${EXPIRES}" ]]; then sargs+=(--expires "${EXPIRES}"); fi
+      node "${SIGNER}" "${sargs[@]}" >/dev/null || die "signing the aux manifest for ${os}/${arch} failed"
+    fi
+    tar -C "${bdir}" -cf "${OUT}/aux-${os}-${arch}.tar" .
+    echo "release: aux bundle aux-${os}-${arch}.tar"
+  done
+fi
+
+# The installers pin this public key set (owner-keys.json) for `trellisd ctl stage`; it is checked against SHA256SUMS.
+if [[ "${UNSIGNED}" == "0" && "${NO_AUX}" == "0" ]]; then
+  printf '{"keys":{"%s":"%s"}}\n' "${KEY_ID}" "$(node "${SIGNER}" pubkey --key-file "${KEY_FILE}")" > "${OUT}/owner-keys.json"
 fi
 
 # The .deb carries the signed binaries, so it is built after they are signed and before SHA256SUMS.
