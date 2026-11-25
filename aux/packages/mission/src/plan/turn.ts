@@ -115,7 +115,7 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
       return { ok: false, error: `step ${n}: assignee must be minion:<id> or capability:<c>` };
     }
     if (s.assignee.startsWith("minion:") && !ctx.minions.some((m) => `minion:${m.node_id}` === s.assignee)) {
-      return { ok: false, error: `step ${n}: ${s.assignee} is not an online minion` };
+      return { ok: false, error: `step ${n}: ${s.assignee} is not an online minion with the work scope: no minion with the work scope can do this step` };
     }
     if (typeof s.app_origin !== "string") return { ok: false, error: `step ${n}: app_origin is required` };
     const app = appFor(ctx.mission.apps, s.app_origin);

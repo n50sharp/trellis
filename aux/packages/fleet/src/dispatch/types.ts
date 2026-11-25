@@ -66,6 +66,8 @@ export interface MinionAgent {
 export interface MinionInfo {
   node_id: string;
   online: boolean;
+  /** Registry scopes when known; when present and lacking `work` the minion is never sent a task. */
+  scopes?: string[];
   agents: MinionAgent[];
 }
 

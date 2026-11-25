@@ -140,6 +140,9 @@ export function onlineMinions(status: unknown): MinionInfo[] {
   for (const n of nodes) {
     if (typeof n?.node_id !== "string") continue;
     if (typeof n.state === "string" && n.state !== "active") continue;
+    // Only nodes granted the `work` scope may be planned onto or sent tasks (a node without it refuses task.assign).
+    // A row with no `scopes` field at all is an older registry shape (real rows always carry the defaults): not filtered.
+    if (Array.isArray(n.scopes) && !strings(n.scopes).includes("work")) continue;
     const h = health.get(n.node_id);
     const hs = typeof h?.state === "string" ? h.state : "online";
     if (hs === "offline" || hs === "lost" || hs === "dead") continue;

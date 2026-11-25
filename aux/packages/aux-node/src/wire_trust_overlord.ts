@@ -9,6 +9,7 @@ import { CoreError } from "@trellis/aux-sdk";
 
 import { setTrustProjector } from "../../mission/src/chat/project.ts";
 import { createCorrelator, type Correlator } from "../../mission/src/trust/correlate.ts";
+import { onlineMinions } from "../../mission/src/plan/parse.ts";
 import { createModes, type Modes, type ResolvedSop } from "../../mission/src/trust/modes.ts";
 import { createOrderGrouping } from "../../mission/src/trust/orders.ts";
 import { createRecommendations, type Recommendations } from "../../mission/src/trust/recommend.ts";
@@ -151,6 +152,7 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
     push: (minion, payload) => port.call("fleet.send", { kind: "mission.mode", to: minion, payload }),
     defaults: deps.config,
     now,
+    canWork: async (minion) => onlineMinions(await port.call("fleet.status", {})).some((m) => m.node_id === minion),
   });
 
   // Steer = the chat task.steer path: a task.steer to the node of the task's assignee.

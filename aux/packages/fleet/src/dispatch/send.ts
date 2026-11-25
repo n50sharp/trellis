@@ -21,6 +21,8 @@ export interface Resolved {
 }
 
 /** Resolve an assignee against the online minions; null when nobody fits right now (the task stays ready). */
+const canWork = (m: MinionInfo): boolean => m.online && (m.scopes === undefined || m.scopes.includes("work"));
+
 export function resolveAssignee(assignee: string, minions: readonly MinionInfo[], running: ReadonlyMap<string, number>): Resolved | null {
   const i = assignee.indexOf(":");
   if (i <= 0) return null;
@@ -29,12 +31,12 @@ export function resolveAssignee(assignee: string, minions: readonly MinionInfo[]
   if (value === "") return null;
   if (form === "minion") {
     const m = minions.find((x) => x.node_id === value);
-    return m && m.online ? { node_id: m.node_id } : null;
+    return m && canWork(m) ? { node_id: m.node_id } : null;
   }
   if (form !== "capability") return null;
   let best: { node_id: string; agent: string; load: number } | null = null;
   for (const m of minions) {
-    if (!m.online) continue;
+    if (!canWork(m)) continue;
     const agent = (m.agents ?? []).find((a) => Array.isArray(a.capabilities) && a.capabilities.includes(value));
     if (!agent) continue;
     const load = running.get(m.node_id) ?? 0;
@@ -100,7 +102,7 @@ export interface InFlight {
 export interface DispatchOutcome {
   sent: Array<{ task_id: string; run_id: string; node_id: string; agent?: string }>;
   /** Ready tasks nobody can take right now (named minion offline, no online minion with the capability). */
-  skipped: Array<{ task_id: string; assignee: string }>;
+  skipped: Array<{ task_id: string; assignee: string; reason?: string }>;
   /** fleet.send refused or the link is down; retried on the next pass. */
   failed: Array<{ task_id: string; node_id: string; error: string }>;
 }
@@ -169,7 +171,8 @@ export class Dispatcher {
       }
       const to = resolveAssignee(task.assignee, minions, load);
       if (!to) {
-        out.skipped.push({ task_id: task.task_id, assignee: task.assignee });
+        const lacksWork = minions.some((m) => m.online && m.scopes !== undefined && !m.scopes.includes("work") && (task.assignee === `minion:${m.node_id}` || (task.assignee.startsWith("capability:") && (m.agents ?? []).some((a) => a.capabilities?.includes(task.assignee.slice(11))))));
+        out.skipped.push({ task_id: task.task_id, assignee: task.assignee, ...(lacksWork ? { reason: "no minion with the work scope can do this step" } : {}) });
         continue;
       }
       const run_id = this.newId();

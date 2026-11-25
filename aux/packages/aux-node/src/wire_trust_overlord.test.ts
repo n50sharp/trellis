@@ -17,6 +17,7 @@ class FakeCore implements MissionsCorePort {
   sent: Array<Record<string, unknown>> = [];
   ledger: Ev[] = [];
   imported: Ev[] = [];
+  nodes: Array<Record<string, unknown>> = [{ node_id: "n1", state: "active", scopes: ["view", "work"] }];
   async hello() {
     return { role: "overlord" };
   }
@@ -25,7 +26,7 @@ class FakeCore implements MissionsCorePort {
       this.sent.push(params as Record<string, unknown>);
       return { msg_id: `m${this.sent.length}` } as T;
     }
-    if (method === "fleet.status") return { nodes: [] } as T;
+    if (method === "fleet.status") return { nodes: this.nodes } as T;
     if (method === "ledger.append") return (await this.ledgerAppend((params as { events: Array<{ kind: string; payload?: unknown }> }).events)) as T;
     if (method === "ledger.query") return { events: this.ledger, has_more: false } as T;
     if (method === "ledger.read") return { events: [] } as T;
@@ -112,6 +113,27 @@ test("overlord trust wiring: mode set pushes mission.mode, audit answers, a reco
     const chat = await get("/mission/api/m1/chat");
     const msgs = Array.isArray(chat.body) ? chat.body : chat.body.messages;
     assert.ok(msgs.some((m: { text: string }) => m.text.includes("Click Acknowledge on the console")), JSON.stringify(chat.body));
+  } finally {
+    server.close();
+    await h.close();
+  }
+});
+
+test("mode set skips a minion without the work scope instead of failing the whole mission", async () => {
+  const core = new FakeCore();
+  core.nodes.push({ node_id: "n2", state: "active", scopes: ["view"] });
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const { server, get } = await serve(h);
+  try {
+    await core.ledgerAppend([
+      { kind: "mission_created", payload: { mission_id: "m1", text: "t", objective: "o", success_criteria: ["c"], scope: "", apps: [], constraints: [], interests: [], state: "draft" } },
+      { kind: "mission_planned", payload: { mission_id: "m1", revision: 1, planned_by: "overlord", steps: [{ step_no: 1, assignee: "minion:n1", instruction: "a" }, { step_no: 2, assignee: "minion:n2", instruction: "b" }] } },
+    ]);
+    await h.poll();
+    const set = await get("/mission/api/m1/mode", { method: "POST", body: JSON.stringify({ mode: "operator" }) });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.deepEqual(core.sent.filter((m) => m.kind === "mission.mode").map((m) => m.to), ["n1"]);
+    assert.equal((await get("/mission/api/m1/mode")).body.mode, "operator"); // stored for everyone
   } finally {
     server.close();
     await h.close();

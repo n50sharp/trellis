@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { onlineMinions } from "./parse.ts";
 import {
   missionPlan,
   missionStart,
@@ -75,7 +76,8 @@ function fakeTasks(): TasksPort & { created: Record<string, unknown>[] } {
 
 const status = async () => ({
   nodes: [
-    { node_id: "n1", state: "active", capabilities: ["web"], pane_apps: [APP] },
+    { node_id: "n1", state: "active", scopes: ["view", "work"], capabilities: ["web"], pane_apps: [APP] },
+    { node_id: "n3", state: "active", scopes: ["view"], capabilities: ["web"], pane_apps: [APP] },
     { node_id: "n2", state: "revoked" },
   ],
   health: [{ node_id: "n1", state: "online", info: {} }],
@@ -214,4 +216,14 @@ test("fan-out body carries the assignee's mode and sop_allow", async () => {
   assert.equal(b0.mode, "supervisor");
   assert.deepEqual(b0.sop_allow, allow);
   assert.equal(JSON.parse(String(tasks.created[1]!.body)).mode, "operator");
+});
+
+test("onlineMinions drops active nodes whose scopes lack work (no scopes field = older shape, kept)", () => {
+  const got = onlineMinions({ nodes: [
+    { node_id: "a", state: "active", scopes: ["work"] },
+    { node_id: "b", state: "active", scopes: ["view"] },
+    { node_id: "c", state: "active" },
+    { node_id: "d", state: "revoked", scopes: ["work"] },
+  ] });
+  assert.deepEqual(got.map((m) => m.node_id), ["a", "c"]);
 });

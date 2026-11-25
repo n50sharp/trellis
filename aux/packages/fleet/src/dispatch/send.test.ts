@@ -181,3 +181,13 @@ test("a claim that lands while a pass waits for the minion directory is not re-d
   assert.deepEqual(out.sent, []);
   assert.equal(send.sent.length, 1);
 });
+
+test("a minion without the work scope is never resolved, by id or capability; skip carries a plain reason", async () => {
+  const ms: MinionInfo[] = [
+    { node_id: "n-nowork", online: true, scopes: ["view"], agents: [{ agent: "main", capabilities: ["shell"] }] },
+    { node_id: "n-work", online: true, scopes: ["view", "work"], agents: [{ agent: "main", capabilities: ["browser"] }] },
+  ];
+  assert.equal(resolveAssignee("minion:n-nowork", ms, new Map()), null);
+  assert.equal(resolveAssignee("capability:shell", ms, new Map()), null);
+  assert.deepEqual(resolveAssignee("capability:browser", ms, new Map()), { node_id: "n-work", agent: "main" });
+});

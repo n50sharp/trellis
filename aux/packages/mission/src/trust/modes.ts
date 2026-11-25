@@ -27,6 +27,8 @@ export interface ModesDeps {
   push: (minion: string, payload: Record<string, unknown>) => Promise<unknown> | unknown;
   defaults: { default_mode: Mode; default_sops: string[] };
   now: () => Date;
+  /** Whether the minion holds the `work` scope (fleet registry, active). Minions without it are not pushed to; they get the mode on their next task.assign. Absent: push to all. */
+  canWork?: (minion: string) => Promise<boolean> | boolean;
 }
 
 export interface SetParams {
@@ -143,6 +145,7 @@ export function createModes(deps: ModesDeps): Modes {
       const targets = scope === "minion" ? [p.minion!] : minionsOf(p.mission_id).filter((x) => !overridden.has(x));
       const at = deps.now().toISOString();
       for (const minion of targets) {
+        if (deps.canWork && !(await deps.canWork(minion))) continue;
         const s = scopeOf(p.mission_id, minion);
         await deps.push(minion, {
           mission_id: p.mission_id,
