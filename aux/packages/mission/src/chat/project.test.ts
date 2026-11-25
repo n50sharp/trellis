@@ -52,7 +52,7 @@ test("projection: one message per listed kind, oldest first, typed", () => {
     ],
   );
   const seen = new Set(EVENTS.slice(0, 12).map((e) => e.kind));
-  assert.deepEqual([...seen].sort(), [...CHAT_KINDS].sort());
+  assert.deepEqual([...seen].sort(), CHAT_KINDS.filter((k) => !k.startsWith("change_")).sort());
   const by = Object.fromEntries(msgs.map((m) => [m.msg_id, m]));
   assert.equal(by["ev:e2"]!.text, "watch the flight");
   assert.equal(by["ev:e2"]!.to, "minion:m-a");
@@ -74,4 +74,19 @@ test("projection: an open approval shows its buttons; minion and after filters",
 
   const after = projectChat(EVENTS, ctx, { mission_id: "m1", after: "ev:e10" });
   assert.deepEqual(after.map((m) => m.msg_id), ["ev:e11", "ev:e12"]);
+});
+
+test("change_proposed T1 is one approval message, closed by change_decided", () => {
+  const evs = [
+    { seq: 1, event_id: "e1", kind: "change_proposed", payload: { proposal_id: "p1", mission_id: "m1", tier: "T1", what: "skill x.test", gate: { result: "pass" }, diff_summary: { files: 1, added: 2, removed: 0 } } },
+    { seq: 2, event_id: "e2", kind: "change_proposed", payload: { proposal_id: "p2", mission_id: "m1", tier: "T2" } },
+  ];
+  let msgs = projectChat(evs, { task: () => null }, { mission_id: "m1" });
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0]!.type, "approval");
+  assert.equal(msgs[0]!.refs.request_id, "change:p1");
+  assert.equal(msgs[0]!.text, "To do this I need to add skill x.test; approve? tier T1, gate pass");
+  assert.deepEqual(msgs[0]!.actions.map((a) => a.action), ["approve", "deny"]);
+  msgs = projectChat([...evs, { seq: 3, event_id: "e3", kind: "change_decided", payload: { proposal_id: "p1", mission_id: "m1", decision: "approved", decided_by: "human:cheng" } }], { task: () => null }, { mission_id: "m1" });
+  assert.ok(msgs[0]!.actions.every((a) => a.done));
 });

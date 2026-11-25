@@ -22,6 +22,8 @@ export const CHAT_KINDS = [
   "approval_decided",
   "approval_expired",
   "mission_goal_judgement",
+  "change_proposed",
+  "change_decided",
 ] as const;
 export type ChatKind = (typeof CHAT_KINDS)[number];
 
@@ -43,6 +45,8 @@ export interface ChatRefs {
   task_id?: string;
   finding_id?: string;
   request_id?: string;
+  /** Mission change approval (spec 011): the proposal's diff summary. */
+  diff_summary?: { files: number; added: number; removed: number };
 }
 
 export interface ChatMessage {
@@ -239,6 +243,28 @@ function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
         text: `approval ${request_id ?? ""} ${verb}${what ? `: ${what}` : ""}`,
       };
     }
+    case "change_proposed":
+    case "change_decided": {
+      const proposal_id = s(p, "proposal_id");
+      if (!proposal_id) return null;
+      if (ev.kind === "change_proposed" && s(p, "tier") !== "T1") return null;
+      const request_id = `change:${proposal_id}`;
+      if (ev.kind === "change_decided") {
+        const d = first(p, "decision", "outcome") ?? "decided";
+        return { ...base, from: s(p, "decided_by") ?? "overlord", type: "approval", refs: { ...refs, request_id }, text: `change ${proposal_id} ${d}` };
+      }
+      const g = p.gate_result ?? p.gate;
+      const gate = typeof g === "string" ? g : ((g as P | undefined)?.result === "pass" ? "pass" : g ? "fail" : "pass");
+      const what = first(p, "what", "summary_text", "name") ?? (typeof p.summary === "string" ? p.summary : "a change");
+      const ds = p.diff_summary ?? (p.summary && typeof p.summary === "object" ? p.summary : undefined);
+      return {
+        ...base,
+        from: minionOf(ev, p, t),
+        type: "approval",
+        refs: { ...refs, request_id, ...(ds ? { diff_summary: ds as ChatRefs["diff_summary"] } : {}) },
+        text: `To do this I need to add ${what}; approve? tier T1, gate ${gate}`,
+      };
+    }
     case "mission_goal_judgement":
       return { ...base, from: s(p, "by") ?? "overlord", type: "judgement", refs, text: first(p, "text", "summary", "verdict") ?? "goal judgement" };
   }
@@ -268,7 +294,7 @@ export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts:
     if (m.type === "approval" && m.refs.request_id) {
       const p = (ev.payload ?? {}) as P;
       const open = approvals.get(m.refs.request_id);
-      if (ev.kind === "approval_requested") {
+      if (ev.kind === "approval_requested" || ev.kind === "change_proposed") {
         m.actions = APPROVAL_ACTIONS.map((a) => ({ ...a }));
         approvals.set(m.refs.request_id, m);
       } else if (open) {
