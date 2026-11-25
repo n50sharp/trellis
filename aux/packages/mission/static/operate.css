@@ -1,0 +1,288 @@
+/* Trellis Operation page (spec 015 scenario 4, design decisions 8 & 9; T206).
+   Linked after theme/ember.css; uses ember tokens and .card, never another page background. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 24px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+
+.topbar-brand,
+.topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topbar-brand h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.topbar-brand h1 span {
+  color: var(--accent);
+}
+
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--grad);
+}
+
+.picker-label,
+.muted-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+select {
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 9px;
+  font: inherit;
+  min-width: 170px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--elev);
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--grad-btn);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.status-pill,
+.sample-tag,
+.owner-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-2);
+}
+
+.status-pill.state-running {
+  color: var(--ok-text);
+  border-color: var(--ok);
+}
+
+.status-pill.state-blocked,
+.status-pill.state-aborted {
+  color: var(--block-text);
+  border-color: var(--block);
+}
+
+.status-pill.state-planned,
+.status-pill.state-judging {
+  color: var(--attn-text);
+  border-color: var(--attn);
+}
+
+.sample-tag {
+  color: var(--attn-text);
+  border-color: var(--attn);
+}
+
+.stage-slot,
+.mode-slot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feedback-line {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--block-text);
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.operate-shell {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 14px;
+  align-items: start;
+  min-height: 0;
+}
+
+.operate-left {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.operate-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(340px, 1.25fr) minmax(260px, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.panel {
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-header h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.canvas-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.canvas-controls select {
+  max-width: 240px;
+  min-width: 140px;
+}
+
+.canvas-view {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  background: var(--bg-2);
+}
+
+.canvas-view iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+}
+
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.terminal-slot,
+.assist-slot,
+.ops-tabs {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.kanban-panel {
+  padding-bottom: 8px;
+}
+
+.kanban-panel .kanban-board {
+  padding: 8px 10px;
+  overflow: auto;
+}
+
+.assist-panel {
+  min-height: 620px;
+  position: sticky;
+  top: 12px;
+}
+
+.ops-drawer {
+  padding: 10px 12px;
+}
+
+.alerts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.slot-placeholder {
+  padding: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
