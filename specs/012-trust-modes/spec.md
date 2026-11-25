@@ -1,0 +1,72 @@
+# Spec 012: The three trust modes: Advisor, Operator, Supervisor (sprint 13)
+
+Milestone: sprint 13 of the re-ordered plan `docs/plan-ui-setup-first.md` ("Sprint 13: the three trust modes", 31 points). Owner decision, Cheng 25 Nov 2026, after reviewing the Trellis pitch deck (Command Governance, "Graduated Trust with Tamper-Evident Accountability"): **"put the three trust mode first, any-screen next release"**. Standing owner orders: desktop only; never hard-code an app (Trellis is app-agnostic); "ignore all the risk, too much safeguards" (no gate beyond what a mode itself means); core size budget 45,000 lines. Plan: `plan.md`; cards: `tasks.md` and `../../scripts/s13_trust_cards.py` (dry-run). Builds on sprint 8 (pane approvals for irreversible acts, take-over lease), sprint 10 (mission core, chat, steer), sprint 11 (`specs/010-ops-setup/`: Approvals page, expiry, fleet Stop) and sprint 12 (`specs/011-mission-changes-code/`: risk ladder, change card, ledger replication fix).
+
+## Outcome
+
+Every mission runs in one of three **trust modes**, chosen by the owner on the mission page with one click, for the whole mission and, when he wants, differently for one minion of that mission:
+
+- **Advisor.** The agents observe the screens, correlate what they see across consoles and **draft recommended actions**. The human executes 100% of the actions. Every pane act that would change the app is refused before it reaches the app and becomes a **recommended-action card** in the mission chat: Take over (do it yourself on the live canvas), Mark done, Dismiss. The overlord's agent also reads the findings and observations of all the mission's minions and drafts recommendations from them.
+- **Operator.** The agents execute, but **every act that changes the app waits for one tap** from the owner, through the approval flow that already exists. Pending confirmations of one mission group into **one order card** ("Confirm 3 actions on 2 consoles"), so a multi-console order is one tap.
+- **Supervisor.** The agents run the routine **SOP workflows** the owner named without asking. An SOP is a skill whose frontmatter lists what it allows (app origins, act kinds, target labels, irreversible classes). Anything outside the named SOPs falls back to Operator. Take over, Stop and Switch to Operator are on screen the whole time and always work.
+
+Every mode change is a ledger event (who, when, from, to, and in Supervisor the SOP allowlist itself). The mode shows on the mission page and on both side panels. The **Audit tab** lists the mission's screen observations, orders, overrides and executions with their timestamps, actor, node and hash, says whether the ledger chain verifies, and exports CSV or JSON. That is the "audit-ready ledger" of the deck: every observation, mission order, human override and execution, logged in the hash-chained ledger (minion events replicated to the overlord).
+
+## Not in this sprint
+- **Any-screen control, release 2 (owner 25 Nov: "any-screen next release").** The vision and virtual-desktop fallback (E16-S08), the Windows virtual desktop (E16-S16, moved R3 to R2 in PRD v0.6.5), desktop and native consoles (mission app records with source `desktop`), and camera walls. The trust modes govern the web pane in this release; the same gate is meant to sit in front of the desktop source when it lands.
+- Verifying a minion's own ledger chain from the overlord (minion ledger heads anchored on the overlord, E22-S03): release 2. The audit view verifies the overlord chain and shows the hash of every replicated minion event.
+- Modes for an agent's actions outside the app pane (shell, files, HTTP tools): unchanged, governed by the existing policy. The deck's modes are about executing orders on consoles.
+- Approving from Telegram or any push channel: the notifier is deferred (owner 25 Nov). The phone view and every narrow-screen work: later (owner 24 Nov, desktop only).
+- The old sprint 13 "fleet and safety tail" (rules, traces, backups, signed updates, Windows overlord, coexistence): now sprint 14 (`docs/plan-ui-setup-first.md`).
+
+## Before this sprint (orchestrator, 0 points)
+Sprint 12 merged and e2e009 scenarios 1 to 6 green on main, Linux lane (today the recorded log `docs/e2e009-linux.txt` is an unfinished run, `docs/e2e009-windows.txt` fails `TestWinLane_Defender`); `bash scripts/core_size.sh` re-measured (plan.md uses 42,222 at 0240d18); the owner's answers to plan.md "Owner questions" 1 and 2 in hand before wave 1 (the default mode and Supervisor with irreversible acts).
+
+## Environment
+The e2e009 rig (LXD overlord and two Linux minions, scripted fake model, the env app `TRELLIS_E2E_APP_ORIGIN`) for the automated proof, and the sprint-11 demo machines (the Linux box as overlord, ryzen as minion) for the owner's exit test. No app name, origin or button label appears in any card or code: SOP rules and the e2e label (`TRELLIS_E2E_SOP_LABEL`) are data. Every accept line runs on the Linux box (no pwsh, ssh or lxc); the live runs are orchestrator work (plan.md O13e).
+
+## Scenarios (acceptance)
+1. **Mode setting.** A new mission gets the configured default mode (`[mission] default_mode`, default operator) and one `mission_mode_set` {from null, to, by} right after `mission_created`. The owner switches the mission mode with one click on the mission page (`POST /mission/api/<id>/mode`), or sets an override for one minion (scope minion). Each change appends ONE `mission_mode_set` {mission_id, scope, minion?, from, to, sops?, by human:<login>, at}, reaches the mission's minions as `mission.mode` and applies from their next act. The mode chip on the overlord and minion side panels shows the effective mode.
+2. **Advisor.** In advisor mode the agent may open, snapshot, screenshot and scroll; every other pane act returns `mode_drafted` before any input reaches the page (the app is unchanged), the minion appends `pane_action` result `drafted` and ONE `mission_recommendation`, and the chat shows one recommended-action card. The owner takes over on the live canvas and does it, then taps Mark done: `mission_recommendation_done` {outcome done, by} and a steer "The owner did: ..." reach the agent's running turn. Dismiss closes the card. A finding in an advisor mission triggers one overlord correlation turn over the recent events of all its minions, which drafts at most 3 recommendations.
+3. **Operator.** In operator mode every state-changing pane act escalates `app.act` (class `none` for a reversible act, its own class for an irreversible one: one confirmation, never two) and waits as today (120 s, then expired, never yes). Pending confirmations of a mission form ONE order card listing each row; Confirm all is one tap and approves every pending row on its own minion through the core canvas route; each `pane_action` ends ok with `mode_rule` operator_confirm. A pane batch asks one confirmation for all its steps.
+4. **Supervisor.** In supervisor mode with named SOPs, an act that matches an SOP entry runs without a card (`mode_rule` sop:<name>); an irreversible act runs without a card only when the matching entry lists its class (owner question 2), else it asks; an act outside the SOPs asks like Operator (`operator_fallback`). The override strip shows the SOP actions of the last 5 minutes with Take over, Switch to Operator and Stop; take over, hand back and Stop work exactly as in the other modes.
+5. **SOP skills.** A skill with frontmatter `sop_allow` (list of {app_origins?, kinds, labels?, irreversible?}) is an SOP; a malformed entry makes the SOP invalid, never wider. `GET /mission/api/sops` lists the SOPs the overlord knows (its skills and fleet-memory skill items); the mode event stores the resolved allow entries inline.
+6. **Audit view.** Every agent snapshot and screenshot appends `pane_observed`. `GET /mission/api/<id>/audit` lists the mission's events in four categories (observations, orders, overrides, executions; tasks.md), minion events included with their node id and hash, with `verified` from `ledger.verify`; the Audit tab shows them newest first with filters and exports CSV and JSON.
+7. **Exit test "graduated trust" (owner, about 30 min):** (1) overlord and ryzen up; (2) give a mission, review the plan, start it in **Advisor**: watch ryzen observe, get a recommended action, take over and do it, mark it done; (3) switch to **Operator**: the next actions wait for you, confirm a two-action order in one tap; (4) switch to **Supervisor** with an SOP for the routine part: it runs alone, a step outside the SOP asks you; take over once and press Stop once; (5) open the Audit tab: every observation, order, override and execution is there with its time, export it. Automated companion: e2e009 trust-mode subtests M1 to M4 (T167).
+
+## Design decisions
+1. **A mode is mission data, enforced where the agent acts.** The mode lives in the mission (a ledger replay like the rest of the mission store, `mission_mode_set`), reaches each minion in the task body at fan-out and in the O2M `mission.mode` kind on a change, and is enforced in the minion's aux pane driver at the same point that already classifies SAFE / APPROVAL / BLOCKED (`aux/packages/pane/src/driver/actions.ts`). Logic in aux, per the core budget order; the core keeps doing what it does today (approval escalation, single-use consume, human lease, Stop, ledger). A pane with no mission stamp keeps today's behaviour.
+2. **One setting per mission, an override per minion.** "Per role" in the deck is the minion that holds the role in the mission (missions have no other role record): effective mode = the minion's override, else the mission's. A change applies from the next act; a confirmation already pending stays pending until the owner decides or it expires.
+3. **What each mode means for an act** (the whole rule; no other gate):
+
+   | Act | No mode | Advisor | Operator | Supervisor |
+   |---|---|---|---|---|
+   | snapshot, screenshot, scroll, wait (read-only) | run | run | run | run |
+   | reversible state change (click, type, select, key, navigate) | run | draft | one tap | SOP hit: run; else one tap |
+   | irreversible (pay, delete, send, accept terms, unknown form) | asks (E16-S05) | draft | one tap (the same one) | SOP hit listing the class: run; else one tap |
+   | BLOCKED (agent typing into a secret field) | refused | refused | refused | refused |
+
+4. **SOPs are skills.** An SOP is a skill with `sop_allow` frontmatter, matched by data (origin exact or host wildcard, reusing the driver-skill matcher; act kind; target label glob; irreversible classes). It is added as a file on the overlord or proposed by an agent through the sprint-12 change card; the mode event inlines the resolved entries, so the ledger says exactly what was allowed and the minions need no skill files.
+5. **One click, no confirm sheets.** Mode switch, Mark done, Confirm all: one tap each (owner: "1-click confirmation"; "too much safeguards"). Stop keeps its existing sprint-11 control.
+6. **Reuse the paths that exist.** Advisor drafts are minion ledger events that reach the overlord by ledger replication (no new fleet kind); the owner executes through the existing take-over lease; Mark done answers through the existing steer. Operator uses the existing `app.act` escalation (class `none` is already accepted, `core/internal/broker/appact.go:39`) and the order card approves each row through the existing core canvas route that forwards to the owning minion (`POST /canvas/approvals/<id>`, bccc932). The order card is a chat approval message (`order:<mission>:<n>`) rendered through the sprint-12 renderer registry.
+7. **Audit from the ledger, not a new store.** The audit view reads `ledger.query` on the overlord (minion events are there as imported events since c034372) and `ledger.verify`; it adds one event, `pane_observed`, for agent observations (live canvas frames are not observations and are not logged).
+8. **Prototype mode.** Normal path plus a few tests per card, no hardening, no rare edge cases. Desktop only.
+9. **Core budget.** Core lines only in the contracts card (event payload tables and one known fleet kind, ~40); everything else is aux. Projected 42,302 of 45,000 at the x2 overrun.
+10. **Every card names its wiring.** Owner 25 Nov: several features were built but never wired. Each card states where its code is reached from on the real entry point (`aux-node/src/main.ts` chain or fleetd), the two wiring cards prove it with tests through the real start functions, and the finish card proves the modes end to end from `main.ts` and greps that no wave-0 stub is left.
+
+## Reused (need -> reuses)
+| Need | Reuses |
+|---|---|
+| Operator confirmation | pane APPROVAL branch and `PaneActor.approve` (`pane/src/controller/act.ts:330`, escalate `app.act`, consume once, 120 s), broker `app.act` with class `none` (`core/internal/broker/appact.go:39`), approval expiry (E29-S02, sprint 11) |
+| Confirm on a minion from the overlord | core canvas route `POST /canvas/approvals/<id>` with `decideRemote` (`core/internal/fleetd/canvas.go:284,324`, live.lease `decide_approval`, bccc932) |
+| Order card | chat approval messages and the renderer registry (`mission/static/change-card.mjs:32`, `registerApprovalRenderer`), approvals rows (`mission/src/ops/approvals.ts`) |
+| Human executes (Advisor) and override | take-over / hand-back lease (`core/internal/fleetd/canvas.go:179`, `pane/src/controller/lease.ts`; the agent may act only under an agent lease, `act.ts:178`) |
+| Mark done reaches the agent | mission chat steer (`mission/src/chat/api.ts:134` task.steer, `turn.steer` in agent-runtime since 0240d18) |
+| Stop | node and fleet Stop (`core/internal/api/api.go:171-173`, `core/internal/fleetd/stop_fleet.go`, `mission/static/stop.mjs`) |
+| Mode store | mission store as a ledger replay (`mission/src/store/{store,projection,api}.ts`), fan-out task body (`plan/fanout.ts`) |
+| SOP format | skills frontmatter parser (block lists of maps, `skills/src/yaml.ts`), driver-skill origin matcher (`skills/src/driver.ts:137`) |
+| Correlation turn | overlord runTurn for planner and goal judge (`aux-node/src/missions.ts`, e00ca1f) |
+| Audit | hash-chained ledger (`core/internal/audit`, `core/internal/ledger`), minion replication (c034372), `ledger.query` / `ledger.verify` (aux principal, `core/internal/api/api.go:117-121`), `pane_action` stamped with mission and task (bcf0cd0) |
+
+## Result
+(filled after the exit test)
