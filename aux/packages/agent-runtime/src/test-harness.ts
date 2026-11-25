@@ -248,6 +248,8 @@ async function playStep(
       idx++;
     }
     if (step.type === "anthropic_tool_calls") {
+      // delayMs paces text chunks; a tool-call step with no text still holds the call this long (a steer test needs the model call to stay open).
+      if (textChunks.length === 0 && step.delayMs) await sleep(step.delayMs);
       for (const call of step.calls) {
         if (!alive()) return;
         sse(res, "content_block_start", {
@@ -294,6 +296,7 @@ async function playStep(
     await sleep(step.delayMs ?? 5);
   }
   if (step.type === "openai_tool_calls") {
+    if (textChunks.length === 0 && step.delayMs) await sleep(step.delayMs);
     for (const [i, call] of step.calls.entries()) {
       const argsJson = JSON.stringify(call.arguments);
       chunk({ tool_calls: [{ index: i, id: call.id, type: "function", function: { name: call.name, arguments: "" } }] });
