@@ -54,3 +54,5 @@ Uninstall removes the service, the programs, the agent OS users and their home f
 removes the state. To check on its own, run `--check` (Linux) or `-Check` (Windows): it exits 0 when nothing is left
 and 1 when it finds leftovers (it lists them). After a plain uninstall the kept state counts as a leftover, so only
 expect exit 0 after a purge.
+
+Running the overlord on Windows: see `docs/windows-overlord.md`.

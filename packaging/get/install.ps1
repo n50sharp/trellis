@@ -40,7 +40,9 @@ param(
     [string]$From = '',
     [switch]$Uninstall,
     [switch]$Purge,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$Overlord,
+    [string]$AuthKeyFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -204,8 +206,19 @@ function Test-Admin {
 function Invoke-Trellisd { & (Join-TrellisPath $Bin 'trellisd.exe') @args }
 
 function Install-Trellis {
-    if ($JoinArg -eq '') { Fail 2 'usage: install.ps1 [-From <dir>] <join-arg> | -Uninstall [-Purge]' }
-    $j = ConvertFrom-TrellisJoinArg $JoinArg
+    # -Overlord (spec 013 decision 7, E24-S08): the same signed artifact, role overlord, no join argument; -From is the dist dir.
+    if ($Overlord) {
+        if ($JoinArg -ne '') { Fail 2 '-Overlord takes no join argument' }
+        if ($From -eq '') { Fail 2 'usage: install.ps1 -Overlord -From <dist dir> [-AuthKeyFile <file>]' }
+        $j = @{ get_url = ''; authkey = '' }
+        if ($AuthKeyFile -ne '') {
+            if (-not (Test-Path -LiteralPath $AuthKeyFile -PathType Leaf)) { Fail 2 "-AuthKeyFile $AuthKeyFile is not a file" }
+            $j.authkey = ([System.IO.File]::ReadAllText($AuthKeyFile)).Trim()
+        }
+    } else {
+        if ($JoinArg -eq '') { Fail 2 'usage: install.ps1 [-From <dir>] <join-arg> | -Overlord -From <dir> | -Uninstall [-Purge]' }
+        $j = ConvertFrom-TrellisJoinArg $JoinArg
+    }
     if ($From -ne '' -and -not (Test-Path -LiteralPath $From -PathType Container)) { Fail 2 "-From $From is not a directory" }
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if (-not $WhatIfPreference) {
@@ -218,7 +231,8 @@ function Install-Trellis {
     try {
         # 1. SHA256SUMS against the join argument, then every file against SHA256SUMS, all before installing.
         Get-TrellisFile $j 'SHA256SUMS' (Join-TrellisPath $work 'SHA256SUMS')
-        $sums = Read-TrellisSums (Join-TrellisPath $work 'SHA256SUMS') $j.sums_sha256
+        $wantSums = if ($Overlord) { Get-TrellisSha256 (Join-TrellisPath $work 'SHA256SUMS') } else { $j.sums_sha256 }
+        $sums = Read-TrellisSums (Join-TrellisPath $work 'SHA256SUMS') $wantSums
         $names = @('windows-amd64/trellisd.exe', 'windows-amd64/trellis-boot.exe') +
             @($sums.Keys | Where-Object { $_ -like 'policy/*' -and $_ -notlike '*.sig.json' } | Sort-Object)
         foreach ($n in $names) {
@@ -280,13 +294,32 @@ function Install-Trellis {
         $existing = if (Test-Path -LiteralPath $ConfigFile) { [System.IO.File]::ReadAllText($ConfigFile) } else { '' }
         if ($existing -ne '') { [System.IO.File]::Copy($ConfigFile, "$ConfigFile.bak-$(Get-Date -Format yyyyMMdd-HHmmss)", $true) }
         $cfgText = Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey')
+        $GetDir = Join-TrellisPath $DataDir 'get'
+        if ($Overlord) {
+            $cfgText = Set-TomlTable $existing 'fleet' @('enabled = true', ('authkey_file = "' + (Join-TrellisPath $Fleetd 'authkey').Replace('\', '\\') + '"'), ('get_dir = "' + $GetDir.Replace('\', '\\') + '"'))
+        }
         if ($hasBrowser) {
             $chromeExe = Join-TrellisPath $BrowserDir ($BrowserBinRel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
             $cfgText = Set-PaneConfig $cfgText $chromeExe $wantBinSha
         }
         Write-TrellisFile $ConfigFile $cfgText
-        Write-TrellisFile (Join-TrellisPath $Fleetd 'authkey') ($j.authkey + "`n")
-        if ($j.invite -ne '') { Write-TrellisFile (Join-TrellisPath $Fleetd 'invite') ($j.invite + "`n") }
+        if (-not $Overlord -or $j.authkey -ne '') { Write-TrellisFile (Join-TrellisPath $Fleetd 'authkey') ($j.authkey + "`n") }
+        if ($Overlord) {
+            # Same pin-less path as the minion up to here; the overlord sets its role and fills the get dir from -From.
+            Set-VaultAcl $State
+            Invoke-Trellisd role set overlord --state-dir $State | Out-Host
+            if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd role set overlord failed' }
+            [void][System.IO.Directory]::CreateDirectory($GetDir)
+            Copy-Item -Path (Join-TrellisPath $From '*') -Destination $GetDir -Recurse -Force
+            # release.sh puts the installer scripts under dist/get/; minions fetch <get_url>/install.ps1 and
+            # fleetd.BuildInstallLine hashes <GetDir>/install.sh|install.ps1, so they must sit at the top of the get dir.
+            $distGet = Join-TrellisPath $From 'get'
+            if (Test-Path -LiteralPath $distGet -PathType Container) {
+                Copy-Item -Path (Join-TrellisPath $distGet '*') -Destination $GetDir -Recurse -Force
+            }
+        }
+        elseif ($j.invite -ne '') { Write-TrellisFile (Join-TrellisPath $Fleetd 'invite') ($j.invite + "`n") }
+        if (-not $Overlord) {
         $pin = '{"realm_id":"' + $j.realm_id + '","realm_pub":"' + $j.realm_pub + '","epoch":' + $j.epoch +
             ',"overlord_node_key":"' + $j.overlord_node_key + '","overlord_host":"' + $j.overlord_host + '"}' + "`n"
         $pinFile = Join-TrellisPath $Fleetd 'pin.json'
@@ -294,6 +327,7 @@ function Install-Trellis {
         Set-VaultAcl $State
         Invoke-Trellisd realm pin $pinFile --state-dir $State | Out-Host
         if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd realm pin failed (pinned to another realm? run -Uninstall -Purge first)' }
+        }
 
         # 4. SCM service TrellisBoot (LocalSystem, automatic, restart forever) via `trellis-boot.exe install`, then start.
         #    `trellisd serve` needs its aux endpoint (the default pipe `trellis ctl` and aux use), like --socket in the Linux unit.
@@ -332,6 +366,13 @@ function Install-Trellis {
         try { Start-Service -Name $ServiceName }
         catch { Fail 7 "the $ServiceName service did not start ($($_.Exception.Message)); service state $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)" }
 
+        if ($Overlord) {
+            # aux was staged above by the shared T178 block (before Start-Service); print the one-time first-run link.
+            Invoke-Trellisd setup --state-dir $State --core-config $ConfigFile | Out-Host
+            if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd setup failed' }
+            Write-Host 'trellis install: overlord installed; open the link above to finish setup'
+            return 0
+        }
         # 5. Wait for the join.
         Write-Host "trellis install: installed; waiting up to ${WaitS}s for the link to $($j.overlord_host)"
         $st = $null
@@ -537,6 +578,7 @@ function Uninstall-Trellis {
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         if ($Purge -and -not $Uninstall) { Fail 2 '-Purge goes with -Uninstall' }
+        if ($Overlord -and ($Uninstall -or $Check)) { Fail 2 '-Overlord is an install switch' }
         if ($Check -and ($Uninstall -or $JoinArg -ne '')) { Fail 2 '-Check takes no -Uninstall or join argument' }
         if ($Check) {
             $chk = Test-TrellisClean

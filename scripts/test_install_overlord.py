@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Structural checks of install.ps1 -Overlord (spec 013 decision 7, T181). No pwsh needed."""
+import pathlib, re, unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TEXT = (ROOT / "packaging/get/install.ps1").read_text()
+
+
+class OverlordInstall(unittest.TestCase):
+    def test_switch_and_no_join_argument(self):
+        self.assertIn("[switch]$Overlord", TEXT)
+        self.assertIn("[string]$AuthKeyFile", TEXT)
+        self.assertIn("-Overlord takes no join argument", TEXT)
+        self.assertRegex(TEXT, r"if \(\$Overlord\) \{\s+if \(\$JoinArg -ne ''\)")
+
+    def test_role_before_setup(self):
+        role = TEXT.index("role set overlord")
+        setup = TEXT.index("Invoke-Trellisd setup")
+        self.assertLess(role, setup)
+
+    def test_get_dir_filled_from_from(self):
+        self.assertIn("get_dir = ", TEXT)
+        self.assertRegex(TEXT, r"Copy-Item -Path \(Join-TrellisPath \$From '\*'\) -Destination \$GetDir")
+
+    def test_aux_staged_by_shared_t178_block_before_start(self):
+        # one staging site, shared with the minion path, run before Start-Service with --activate and --owner-keys
+        self.assertEqual(len(re.findall(r"Invoke-Trellisd ctl stage ", TEXT)), 1)
+        stage = TEXT.index("Invoke-Trellisd ctl stage ")
+        self.assertLess(stage, TEXT.index("Start-Service -Name"))
+        self.assertLess(TEXT.index("Start-Service -Name"), TEXT.index("Invoke-Trellisd setup"))
+        line = TEXT[stage:TEXT.index("\n", stage)]
+        for want in ("--activate", "--state-dir", "--owner-keys"):
+            self.assertIn(want, line)
+        self.assertIn("aux-windows-amd64.sig.json", TEXT)
+
+    def test_service_shared_with_minion(self):
+        # one registration site: the minion path's `trellis-boot.exe install`
+        self.assertEqual(len(re.findall(r"& \$boot install ", TEXT)), 1)
+        self.assertLess(TEXT.index("& $boot install "), TEXT.index("Invoke-Trellisd setup"))
+
+    def test_uninstall_unchanged(self):
+        self.assertIn("function Uninstall-Trellis", TEXT)
+        self.assertIn("-Overlord is an install switch", TEXT)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -121,3 +121,19 @@ func TestSetupCommand(t *testing.T) {
 		t.Fatalf("unexpected ready --status output:\n%s", s)
 	}
 }
+
+// T181: Windows wording and paths (no sudo, ProgramData), goos injected.
+func TestSetupWindowsWording(t *testing.T) {
+	if h := setupHint("windows"); !strings.Contains(h, "Administrator") || strings.Contains(h, "sudo") {
+		t.Fatalf("windows hint %q", h)
+	}
+	if h := setupHint("linux"); strings.Contains(h, "Administrator") {
+		t.Fatalf("linux hint %q", h)
+	}
+	if d := setupDataDir("windows"); d != `C:\ProgramData\Trellis` {
+		t.Fatalf("windows data dir %q", d)
+	}
+	if d := setupDataDir("linux"); d != "" {
+		t.Fatalf("linux data dir %q", d)
+	}
+}

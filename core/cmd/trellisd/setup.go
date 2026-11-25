@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"trellis.dev/core/internal/accounts"
@@ -19,6 +20,22 @@ import (
 )
 
 const setupClaimTTL = 15 * time.Minute
+
+// setupHint is the wording of the "run this" lines: Windows has no sudo, so it says to use an Administrator shell.
+func setupHint(goos string) string {
+	if goos == "windows" {
+		return "run as Administrator:"
+	}
+	return "run:"
+}
+
+// setupDataDir is where the get dir and the authkey file live on Windows ("" elsewhere: the usual paths) (install.ps1 -Overlord writes them there).
+func setupDataDir(goos string) string {
+	if goos == "windows" {
+		return `C:\ProgramData\Trellis`
+	}
+	return ""
+}
 
 func runSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !currentIsAdmin() {
@@ -38,7 +55,7 @@ func runSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	role, err := realm.LoadRole(*stateDir)
 	if err != nil || role != realm.RoleOverlord {
-		fmt.Fprintf(stderr, "trellisd setup: role is %q (not overlord); run:\n  trellisd role set overlord\n", cmp.Or(string(role), "unset"))
+		fmt.Fprintf(stderr, "trellisd setup: role is %q (not overlord); %s\n  trellisd role set overlord\n", cmp.Or(string(role), "unset"), setupHint(runtime.GOOS))
 		return 1
 	}
 	fc, err := budget.LoadFleetConfig(*cfgPath)
@@ -61,6 +78,9 @@ func runSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		fmt.Fprintf(stdout, "owner_login: %s\nauthkey_present: %t\nget_dir_ok: %t\noverlord_host: %s\n",
 			cmp.Or(st.OwnerLogin, "(unset)"), st.AuthKeyPresent, st.GetDirOK, st.OverlordHost)
+		if d := setupDataDir(runtime.GOOS); d != "" && (!st.GetDirOK || !st.AuthKeyPresent) {
+			fmt.Fprintf(stdout, "data_dir: %s\n", d)
+		}
 		return 0
 	}
 	tok, _, err := fleetd.MintSetupClaim(*stateDir, setupClaimTTL)
