@@ -209,3 +209,40 @@ test("SOP skills under an overlord agent's <home>/skills are found through agent
     await w();
   }
 });
+
+test("replicated minion approvals (request_id only) join the order card through the pane_action", async () => {
+  const core = new FakeCore();
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const { server, get } = await serve(h);
+  try {
+    await core.ledgerAppend([
+      {
+        kind: "mission_created",
+        payload: { mission_id: "m1", text: "two consoles", objective: "o", success_criteria: ["c"], scope: "", apps: [], constraints: [], interests: [], state: "draft" },
+      },
+    ]);
+    await h.poll();
+    const ts = new Date().toISOString();
+    let n = 0;
+    for (const node of ["n1", "n2"]) {
+      // The minion broker's approval_requested carries no mission or task (core audit.Approval); the waiting
+      // pane_action after it names the mission and the approval_request_id.
+      n += 1;
+      core.imported.push({ seq: 10, event_id: `a-${node}`, kind: "approval_requested", ts, node_id: node, imported: 1, import_seq: n, payload: { request_id: `req-${node}`, digest: "d", risk: "routine", reason: "", expires_at: ts } });
+      n += 1;
+      core.imported.push({
+        seq: 11, event_id: `p-${node}`, kind: "pane_action", ts, node_id: node, imported: 1, import_seq: n,
+        payload: { mission_id: "m1", task_id: `t-${node}`, pane_id: "p", kind: "key", result: "waiting", mode: "operator", mode_rule: "operator_confirm", approval_request_id: `req-${node}` },
+      });
+    }
+    await h.poll();
+    const chat = await get("/mission/api/m1/chat");
+    const msgs = (Array.isArray(chat.body) ? chat.body : chat.body.messages) as Array<{ msg_id: string; rows?: Array<{ request_id: string; node: string }> }>;
+    const cards = msgs.filter((m) => m.msg_id.startsWith("order:"));
+    assert.equal(cards.length, 1, JSON.stringify(chat.body));
+    assert.deepEqual(cards[0]!.rows!.map((r) => [r.request_id, r.node]).sort(), [["req-n1", "n1"], ["req-n2", "n2"]]);
+  } finally {
+    server.close();
+    await h.close();
+  }
+});

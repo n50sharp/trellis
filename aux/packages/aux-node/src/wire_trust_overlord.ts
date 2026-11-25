@@ -54,6 +54,9 @@ type CorePort = FleetCorePort & {
 
 const RECENT = 40;
 const TRUST_CHAT_KINDS = new Set(["mission_recommendation", "mission_recommendation_done", "pane_action"]);
+// A minion's broker writes approval_* with request_id only (audit.Approval has no mission or task), so MissionChat
+// cannot place them; the order grouping joins them to the mission through the pane_action's approval_request_id.
+const APPROVAL_KINDS = new Set(["approval_requested", "approval_decided", "approval_expired"]);
 
 function asSkill(name: string, text: string): Skill {
   const p = parseSkillText(text);
@@ -184,7 +187,13 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
         c.o?.publish?.({ event: "chat", mission_id: e.payload.mission_id });
         return true;
       }
-      return orig(ev);
+      if (await orig(ev)) return true;
+      if (APPROVAL_KINDS.has(e.kind) && typeof e.payload?.request_id === "string" && !c.seen!.has(e.event_id)) {
+        c.seen!.add(e.event_id);
+        c.events!.push(e);
+        return true;
+      }
+      return false;
     };
   }
 
