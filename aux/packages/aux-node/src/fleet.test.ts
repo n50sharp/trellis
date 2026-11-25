@@ -16,6 +16,7 @@ class FakeCore implements FleetCorePort {
   sent: Array<{ kind: string; to?: string; payload: Record<string, unknown> }> = [];
   replies: Array<{ corrId: string; payload: unknown }> = [];
   appended = 0;
+  events: Array<{ kind: string; payload?: unknown }> = [];
   subs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
   readonly role: string;
   readonly status: unknown;
@@ -41,7 +42,8 @@ class FakeCore implements FleetCorePort {
       this.subs = this.subs.filter((x) => x !== s);
     };
   }
-  async ledgerAppend(events: unknown[]) {
+  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+    this.events.push(...events);
     return events.map(() => {
       this.appended++;
       return { event_id: `ev-${this.appended}`, seq: this.appended, hash: "h" };
@@ -156,6 +158,51 @@ test("minion: task intake and log.tail handler start", async () => {
   } finally {
     await h.close();
   }
+});
+
+test("minion: a named-minion assign (no agent) runs on the default agent; task_claimed with mission_id is on the minion ledger first", async () => {
+  const core = new FakeCore("minion");
+  const turns: string[] = [];
+  const agents = {
+    listAgents: async () => [{ agent: "worker" }],
+    runTurn: async (req: { agent: string }) => {
+      turns.push(req.agent);
+      return { stop_reason: "end", text: "ok" };
+    },
+    cancelTurn: async () => {},
+  };
+  const h = (await startFleet({ core: null, fleetCore: core, agents })) as FleetHandle;
+  try {
+    const payload = assignPayload(
+      { task_id: "t2", title: "x", body: "do it", assignee: "minion:me", state: "ready", priority: 0, model: null, skills: [], mission_id: "m-1", app: null, failures: 0, block_reason: null, created_seq: 1 },
+      "r2",
+      "q2",
+    );
+    assert.equal(payload.agent, undefined);
+    core.deliver("task.assign", "overlord", payload);
+    await settle();
+    const claim = core.sent.find((s) => s.kind === "task.claim");
+    assert.ok(claim, JSON.stringify(core.sent));
+    assert.equal(claim.payload.task_id, "t2");
+    const ledgerClaim = core.events.find((e) => e.kind === "task_claimed") as { payload: Record<string, unknown> } | undefined;
+    assert.ok(ledgerClaim, JSON.stringify(core.events));
+    assert.equal(ledgerClaim.payload.mission_id, "m-1");
+    assert.equal(ledgerClaim.payload.run_id, "r2");
+    assert.deepEqual(turns, ["worker"]);
+    await h.runner!.idle();
+    const ledgerKinds = core.events.map((e) => e.kind);
+    assert.ok(ledgerKinds.includes("task_result"), JSON.stringify(ledgerKinds));
+    assert.ok(!core.sent.some((s) => s.kind === "task.blocked"), JSON.stringify(core.sent));
+  } finally {
+    await h.close();
+  }
+});
+
+test("config: [fleet] agent names the minion default agent", () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "aux.toml"), '[fleet]\nagent = "ops"\n');
+  assert.equal(loadFleetConfig(dir, "minion").agent, "ops");
+  assert.equal(loadFleetConfig(undefined, "minion").agent, undefined);
 });
 
 test("no core: nothing starts", async () => {

@@ -63,6 +63,8 @@ export interface FleetContext {
 
 export interface FleetConfig {
   mission: { enabled: boolean };
+  /** Minion: `[fleet] agent`, the local agent that runs tasks naming none (default: the first local agent). */
+  agent?: string;
 }
 
 export type Handler = (params: unknown) => Promise<unknown>;
@@ -96,6 +98,8 @@ export function loadFleetConfig(configDir: string | undefined, role: string): Fl
   }
   const mission = parseTomlSubset(text).mission as Record<string, unknown> | undefined;
   if (mission && typeof mission.enabled === "boolean") cfg.mission.enabled = mission.enabled;
+  const fleet = parseTomlSubset(text).fleet as Record<string, unknown> | undefined;
+  if (fleet && typeof fleet.agent === "string" && fleet.agent !== "") cfg.agent = fleet.agent;
   return cfg;
 }
 
@@ -154,9 +158,18 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   });
 
   let ticking: Promise<void> | null = null;
+  const skipNoted = new Set<string>();
   const tick = (): Promise<void> => {
     ticking ??= dispatch.tick().then(
-      () => {},
+      (out) => {
+        // No silent drops (design error rule 1): a refused fleet.send stays visible in the aux log.
+        for (const f of out.dispatch.failed) onError(new Error(`task.assign ${f.task_id} to ${f.node_id} failed: ${f.error}`));
+        for (const s of out.dispatch.skipped) {
+          if (skipNoted.has(s.task_id)) continue;
+          skipNoted.add(s.task_id);
+          onError(new Error(`task ${s.task_id} waits: no online minion fits ${s.assignee}`));
+        }
+      },
       (err) => onError(err),
     ).finally(() => {
       ticking = null;
@@ -173,7 +186,11 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     void consumeTaskEvent(
       { kind: d.envelope.kind, from, payload: d.envelope.payload },
       { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases },
-    ).then((r) => (r.applied ? tick() : undefined), onError);
+    ).then((r) => {
+      if (r.applied) return tick();
+      onError(new Error(`${d.envelope.kind} from ${from} not applied: ${r.reason ?? "unknown"}`));
+      return undefined;
+    }, onError);
   });
   const fleetmem = wireFleetMemory({ port, role: "overlord", ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
   const timer = setInterval(() => void tick(), ctx.tickMs ?? DEFAULT_TICK_MS);
@@ -211,14 +228,69 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   };
 }
 
+/** Minion task kinds sent to the overlord and the ledger kind the minion records for each (work is ledger first). */
+export const MINION_LEDGER_KIND: Readonly<Record<string, LedgerAppendEventInput["kind"]>> = {
+  "task.claim": "task_claimed",
+  "task.progress": "task_progress",
+  "task.result": "task_result",
+  "task.blocked": "task_blocked",
+};
+
 function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onError: (err: unknown) => void): FleetHandle {
-  const runner = new TaskRunner({
-    sender: { send: (kind, payload) => port.call("fleet.send", { kind, payload }) },
-    agents: ctx.agents ?? noAgents,
-    onError,
-  });
+  const config = loadFleetConfig(ctx.configDir, role);
+  const agents = ctx.agents ?? noAgents;
+  // mission_id of each held task (task.assign carries it; task.claim/progress/result/blocked payloads do not).
+  const missionOf = new Map<string, string>();
+  // Flow 6.2 "work is ledger events first": each task.* the minion sends is first a task_* event on its own ledger,
+  // with mission_id for a mission task (docs/e2e009.md S2: task_claimed with mission_id on the minion's ledger).
+  const sender = {
+    async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
+      const ledgerKind = MINION_LEDGER_KIND[kind];
+      const task_id = typeof payload.task_id === "string" ? payload.task_id : "";
+      if (ledgerKind) {
+        const mission_id = typeof payload.mission_id === "string" ? payload.mission_id : missionOf.get(task_id);
+        try {
+          await port.ledgerAppend([
+            { kind: ledgerKind, sensitivity: "internal", payload: { ...payload, ...(mission_id ? { mission_id } : {}), at: new Date().toISOString() } },
+          ]);
+        } catch (err) {
+          onError(err);
+        }
+        if (kind === "task.result" || kind === "task.blocked") missionOf.delete(task_id);
+      }
+      return port.call("fleet.send", { kind, payload });
+    },
+  };
+  const runner = new TaskRunner({ sender, agents, onError });
+  // A task.assign for a named minion carries no agent (send.ts resolveAssignee): it runs on the node's default
+  // agent, `[fleet] agent` in aux.toml, else the first local agent.
+  const defaultAgent = async (): Promise<string | undefined> => {
+    if (config.agent) return config.agent;
+    try {
+      return (await agents.listAgents())[0]?.agent;
+    } catch (err) {
+      onError(err);
+      return undefined;
+    }
+  };
+  const intake = async (payload: unknown): Promise<void> => {
+    let p = payload;
+    if (p && typeof p === "object" && !Array.isArray(p)) {
+      const o = p as Record<string, unknown>;
+      if (typeof o.task_id === "string" && typeof o.mission_id === "string" && o.mission_id) missionOf.set(o.task_id, o.mission_id);
+      if (o.agent === undefined) {
+        const agent = await defaultAgent();
+        if (agent) p = { ...o, agent };
+      }
+    }
+    const res = await runner.assign(p);
+    if (res === "refused" || res === "invalid") {
+      onError(new Error(`task.assign ${String((p as { task_id?: unknown })?.task_id)} ${res} (agent ${String((p as { agent?: unknown })?.agent)})`));
+    }
+  };
   const unsubTasks = port.subscribe(["task.assign", "task.cancel"], (d) => {
-    runner.handle(d.envelope.kind, d.envelope.payload).catch(onError);
+    const work = d.envelope.kind === "task.assign" ? intake(d.envelope.payload) : runner.handle(d.envelope.kind, d.envelope.payload);
+    work.catch(onError);
   });
   // spec 011 wiring points (no-ops until T140 / T145 / T147).
   const fleetmem = wireFleetMemory({ port, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
