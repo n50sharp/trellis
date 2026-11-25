@@ -341,6 +341,9 @@ export class PaneActor {
         args: { pane_id: this.o.paneId, step: ctx.step, digest: req.digest, class: req.irreversible_class, label: req.label ?? "", origin: req.origin },
         justification: ctx.summary,
         ttl_s: Math.ceil(waitMs / 1000),
+        // Return at once (pending): the "waiting" pane_action and lock overlay must appear when the request is
+        // raised, not after the core's default 30 s park; the loop below waits on escalation.status (e2e008 S05).
+        wait_ms: 0,
         ...(this.o.ev.sessionId ? { session_id: this.o.ev.sessionId } : {}),
       });
     } catch (err) {
