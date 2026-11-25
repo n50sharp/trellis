@@ -58,6 +58,9 @@ func Apply(m *Manager, blobs *blob.Store, owner []ed25519.PublicKey, targets []A
 		}
 		switch t.Kind {
 		case BundleKindAux:
+			if m == nil {
+				return res, errs.New(errs.EUnavailable, "release.apply: no aux release manager on this node")
+			}
 			dir, err := os.MkdirTemp("", "trellis-aux-")
 			if err != nil {
 				return res, err

@@ -160,7 +160,9 @@
       "params": {
         "content_type": "string",
         "data": "string",
-        "encoding": "string"
+        "encoding": "string",
+        "final": "bool",
+        "upload_id": "string"
       },
       "result": {
         "sha256": "string",
@@ -238,6 +240,7 @@
       },
       "result": {
         "api_versions": "[]string",
+        "aux_version": "string",
         "core_version": "string",
         "node_id": "string",
         "principal": "string",
@@ -1227,7 +1230,9 @@
     "BlobPutParams": {
       "content_type": "string",
       "data": "string",
-      "encoding": "string"
+      "encoding": "string",
+      "final": "bool",
+      "upload_id": "string"
     },
     "BlobPutResult": {
       "sha256": "string",
@@ -1284,6 +1289,7 @@
     },
     "HelloResult": {
       "api_versions": "[]string",
+      "aux_version": "string",
       "core_version": "string",
       "node_id": "string",
       "principal": "string",

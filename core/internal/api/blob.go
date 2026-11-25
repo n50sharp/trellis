@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"trellis.dev/core/internal/blob"
@@ -33,6 +35,10 @@ type BlobPutParams struct {
 	Data        string `json:"data"`
 	ContentType string `json:"content_type"`
 	Encoding    string `json:"encoding,omitempty"` // "base64" (the only one)
+	// UploadID turns the call into one chunk of a larger blob: chunks with the same id are appended in call order
+	// and the one with Final set stores the whole and answers its hash (a release bundle is tens of MiB).
+	UploadID string `json:"upload_id,omitempty"`
+	Final    bool   `json:"final,omitempty"`
 }
 type BlobPutResult struct {
 	SHA256 string `json:"sha256"` // sha256:<hex>
@@ -165,9 +171,59 @@ func (s *Server) handleBlobPut(rawParams json.RawMessage) (any, int, *errs.Error
 	if len(data) > MaxBlobGetBytes {
 		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, fmt.Sprintf("blob.put data exceeds %d-byte JSON-RPC cap; use HTTP /blob/put", MaxBlobGetBytes))
 	}
+	if params.UploadID != "" {
+		return s.handleBlobPutChunk(params, data)
+	}
 	h, err := s.Blobs.Put(bytes.NewReader(data))
 	if err != nil {
 		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	return BlobPutResult{SHA256: h.String(), Size: int64(len(data))}, 0, nil
+}
+
+// MaxBlobUploadBytes caps a chunked blob.put upload (a signed aux bundle with its runtime).
+const MaxBlobUploadBytes = 512 * 1024 * 1024
+
+var blobUploadID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+
+// handleBlobPutChunk appends data to the upload's staging file under the blob root and, on the final chunk,
+// stores the whole as one blob. A final chunk without earlier ones is a plain put.
+func (s *Server) handleBlobPutChunk(params BlobPutParams, data []byte) (any, int, *errs.Error) {
+	if !blobUploadID.MatchString(params.UploadID) {
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, "blob.put upload_id must be 8 to 64 letters, digits, - or _")
+	}
+	path := filepath.Join(s.Blobs.Root(), ".upload-"+params.UploadID)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	st, serr := f.Stat()
+	if serr == nil && st.Size()+int64(len(data)) > MaxBlobUploadBytes {
+		f.Close()
+		_ = os.Remove(path)
+		return nil, rpcCodeInvalidParams, errs.New(CodeInvalid, fmt.Sprintf("blob.put upload exceeds %d bytes", MaxBlobUploadBytes))
+	}
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, werr.Error())
+	}
+	if !params.Final {
+		return BlobPutResult{Size: st.Size() + int64(len(data))}, 0, nil
+	}
+	defer os.Remove(path)
+	rf, err := os.Open(path)
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	defer rf.Close()
+	h, err := s.Blobs.Put(rf)
+	if err != nil {
+		return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+	}
+	size, _ := s.Blobs.Size(h)
+	return BlobPutResult{SHA256: h.String(), Size: size}, 0, nil
 }

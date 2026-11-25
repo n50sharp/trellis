@@ -256,6 +256,7 @@ type Server struct {
 	Gate      GateService    // spec 011 gate.run / gate.report (gate.go); nil = E_UNAVAILABLE
 	// CheckChange vets change_proposed / change_decided appends and change.propose sends; nil = allow.
 	CheckChange func(kind string, payload []byte) error
+	tailMu      sync.Mutex   // guards Tail.Release (built on the first release.apply)
 	Tail        TailConfig   // spec 013 policy.check, policy.versions, release.apply, backup.* (tail.go)
 	Term        *term.Runner // spec 015 term.run (ui.go); nil = E_UNAVAILABLE
 	Invites     InviteLister // spec 015 fleet.invites (ui.go); nil = E_UNAVAILABLE
@@ -1017,6 +1018,9 @@ type HelloResult struct {
 	NodeID      string   `json:"node_id"`
 	Role        string   `json:"role"`
 	Principal   string   `json:"principal"`
+	// AuxVersion is the version of the active aux slot ("" when no aux was staged); the overlord's rollout reads
+	// its own aux version from here, as minions report theirs in the heartbeat.
+	AuxVersion string `json:"aux_version,omitempty"`
 }
 
 func (s *Server) handleHello(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
@@ -1049,6 +1053,7 @@ func (s *Server) handleHello(principal string, rawParams json.RawMessage) (any, 
 		NodeID:      nodeID,
 		Role:        role,
 		Principal:   principal,
+		AuxVersion:  s.activeAuxVersion(),
 	}, 0, nil
 }
 

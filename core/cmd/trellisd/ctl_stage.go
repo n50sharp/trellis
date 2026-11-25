@@ -17,6 +17,7 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/release"
 )
 
@@ -172,4 +173,25 @@ func writeTarFile(name string, r io.Reader, mode os.FileMode) error {
 		err = cerr
 	}
 	return err
+}
+
+// serveReleaseManager is what release.apply needs on a serving node: the aux slots next to the state dir (the parent,
+// as ctl stage does with --state-dir) trusting the system owner keys. Built on the first update, not at start.
+func serveReleaseManager(stateDir string, w *ledger.Writer) (*release.Manager, []ed25519.PublicKey, error) {
+	keys, err := stageOwnerKeys("")
+	if err != nil {
+		return nil, nil, err
+	}
+	ids := make([]string, 0, len(keys))
+	pubs := make([]ed25519.PublicKey, 0, len(keys))
+	for id, k := range keys {
+		ids = append(ids, id)
+		pubs = append(pubs, k)
+	}
+	sort.Strings(ids)
+	mgr, err := release.NewManager(release.Config{
+		Root: filepath.Dir(filepath.Clean(stateDir)), Ledger: w, Principal: "core",
+		Trust: &envelope.ArtifactTrust{Keys: keys, AllowedSigners: map[string][]string{release.BundleKindAux: ids}},
+	})
+	return mgr, pubs, err
 }

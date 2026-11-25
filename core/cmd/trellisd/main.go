@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"flag"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
+	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/stop"
 	"trellis.dev/core/internal/supervisor"
 	"trellis.dev/core/internal/telemetry"
@@ -560,8 +562,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		CoreVersion:  version.Version,
 		BundleHash:   bundleHash,
 		PolicySource: policySource,
-		Tail:         api.TailConfig{StateDir: stateDir, Restart: restartServe},
-		Principal:    servePrincipalFn(os.Getuid()),
+		Tail: api.TailConfig{StateDir: stateDir, Restart: restartServe, ReleaseInit: func() (*release.Manager, []ed25519.PublicKey, error) {
+			return serveReleaseManager(stateDir, w)
+		}},
+		Principal: servePrincipalFn(os.Getuid()),
 		Logf: func(format string, args ...any) {
 			msg := fmt.Sprintf(format, args...)
 			rec.Record("core", msg)
