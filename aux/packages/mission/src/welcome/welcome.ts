@@ -1,6 +1,11 @@
-// Welcome step state (spec 015, tasks.md 'HTTP shapes' GET/PUT /mission/api/welcome).
-// STUB(T196): the store is filled by T196.
-import type { ProviderPreset } from "./providers.ts";
+// Welcome step state (spec 015 design decisions 1-3, tasks.md 'HTTP shapes' GET/PUT /mission/api/welcome).
+// Writes [model.<id>] into models.toml, sets the overlord agent models, keeps {name,...} in <state>/welcome.json.
+// The key is NOT handled here (it goes to the core). Nothing secret is ever returned.
+import fs from "node:fs";
+import path from "node:path";
+import { CoreError } from "@trellis/aux-sdk";
+import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
+import { PROVIDER_PRESETS, type ProviderPreset } from "./providers.ts";
 
 export interface WelcomeState {
   name: string;
@@ -14,18 +19,167 @@ export interface WelcomeState {
 
 export interface WelcomeDeps {
   stateDir?: string;
-  /** models.toml directory used to pre-fill when nothing was saved */
+  /** aux config dir holding models.toml and agents/ */
   configDir?: string;
+  now?: () => Date;
+  /** overlord agent profiles whose model is set on save (missing files are skipped) */
+  agents?: string[];
+  presets?: ProviderPreset[];
+}
+
+export interface SaveInput {
+  name: string;
+  provider: string;
+  model: string;
+  by?: string;
 }
 
 export interface Welcome {
   get(): Promise<WelcomeState>;
-  put(input: { name: string; provider: string; model: string }): Promise<WelcomeState>;
+  save(input: SaveInput): Promise<WelcomeState>;
+  put(input: SaveInput): Promise<WelcomeState>;
 }
 
-export function createWelcome(_deps: WelcomeDeps): Welcome {
-  const notBuilt = (): never => {
-    throw new Error("welcome not built");
+interface Saved {
+  name: string;
+  provider: string;
+  model: string;
+  by: string;
+  at: string;
+}
+
+function bad(message: string): CoreError {
+  return new CoreError({ code: "E_BAD_REQUEST", message });
+}
+
+function atomicWrite(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+}
+
+/** Replace (or append) the [model.<id>] section, keeping every other line. */
+function upsertModelSection(raw: string, id: string, section: string): string {
+  const header = `[model.${JSON.stringify(id)}]`;
+  const bare = `[model.${id}]`;
+  const lines = raw.split("\n");
+  const out: string[] = [];
+  let skipping = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith("[")) skipping = t === header || t === bare;
+    if (!skipping) out.push(line);
+  }
+  let text = out.join("\n").replace(/\n+$/, "");
+  if (text.length > 0) text += "\n\n";
+  return text + section;
+}
+
+export function createWelcome(deps: WelcomeDeps): Welcome {
+  const presets = deps.presets ?? PROVIDER_PRESETS;
+  const now = deps.now ?? (() => new Date());
+  const agents = deps.agents ?? ["overlord", "assistant"];
+  const stateFile = deps.stateDir ? path.join(deps.stateDir, "welcome.json") : null;
+  const modelsFile = deps.configDir ? path.join(deps.configDir, "models.toml") : null;
+
+  const readSaved = (): Saved | null => {
+    if (!stateFile) return null;
+    try {
+      return JSON.parse(fs.readFileSync(stateFile, "utf8")) as Saved;
+    } catch {
+      return null;
+    }
   };
-  return { get: notBuilt, put: notBuilt };
+
+  const prefill = (): { provider: string; model: string } => {
+    const def = presets.find((p) => p.default) ?? presets[0];
+    let model = "";
+    if (deps.configDir) {
+      for (const a of agents) {
+        try {
+          const prof = loadAgentProfile(deps.configDir, a);
+          if (prof?.model) {
+            model = prof.model;
+            break;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    let provider = "";
+    if (model && modelsFile) {
+      try {
+        const models = (parseTomlSubset(fs.readFileSync(modelsFile, "utf8")).model ?? {}) as Record<string, Record<string, unknown>>;
+        const p = models[model]?.egress_profile ?? models[model]?.provider;
+        if (typeof p === "string") provider = p;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!provider) {
+      provider = def?.id ?? "";
+      if (!model) model = def?.models[0]?.id ?? "";
+    }
+    return { provider, model };
+  };
+
+  const view = (s: Saved | null): WelcomeState => {
+    const { provider, model } = s ? { provider: s.provider, model: s.model } : prefill();
+    const preset = presets.find((p) => p.id === provider);
+    return {
+      name: s?.name ?? "",
+      provider,
+      model,
+      base_url: preset?.base_url ?? "",
+      api: preset?.api ?? "",
+      done: s !== null,
+      providers: presets,
+    };
+  };
+
+  const save = async (input: SaveInput): Promise<WelcomeState> => {
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    if (!name) throw bad("name is required");
+    const preset = presets.find((p) => p.id === input.provider);
+    if (!preset) throw bad(`unknown provider ${String(input.provider)}`);
+    const model = typeof input.model === "string" ? input.model.trim() : "";
+    if (!model) throw bad("model is required");
+    const known = preset.models.find((m) => m.id === model);
+    const cost = known?.cost ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    if (deps.configDir && modelsFile) {
+      let raw = "";
+      try {
+        raw = fs.readFileSync(modelsFile, "utf8");
+      } catch {
+        /* new file */
+      }
+      const section =
+        `[model.${JSON.stringify(model)}]\n` +
+        `provider = ${JSON.stringify(preset.id)}\n` +
+        `api = ${JSON.stringify(preset.api)}\n` +
+        `egress_profile = ${JSON.stringify(preset.id)}\n` +
+        `context_window = ${known?.context_window ?? 128000}\n` +
+        `max_output = ${known?.max_output ?? 8192}\n` +
+        `cost_input = ${cost.input}\n` +
+        `cost_output = ${cost.output}\n` +
+        `cost_cache_read = ${cost.cache_read}\n` +
+        `cost_cache_write = ${cost.cache_write}\n` +
+        `capabilities = ["text", "tools"]\n`;
+      atomicWrite(modelsFile, upsertModelSection(raw, model, section));
+      for (const a of agents) {
+        try {
+          rewriteAgentModel(deps.configDir, a, model);
+        } catch (err) {
+          if ((err as { code?: string }).code !== "E_NOT_FOUND") throw err;
+        }
+      }
+    }
+    const saved: Saved = { name, provider: preset.id, model, by: input.by ?? "", at: now().toISOString() };
+    if (stateFile) atomicWrite(stateFile, JSON.stringify(saved) + "\n");
+    return view(saved);
+  };
+
+  return { get: async () => view(readSaved()), save, put: save };
 }
