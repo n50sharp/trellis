@@ -247,13 +247,6 @@ func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []
 	r.ov.writeFile(t, filepath.Join(e9StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
 	r.ov.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
 	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\ndefault_mode = \"supervisor\"\ndefault_sops = [\"sop-e2e-all\"]\n"), 0o644)
-	sopMD, err := os.ReadFile(filepath.Join("testdata", "sop-e2e-all", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Spec 012: the rig keeps scenarios 1 to 6 as they were by running every mission in supervisor with an allow-all SOP.
-	r.ov.mustExec(t, "mkdir", "-p", "/var/lib/trellis/agents/"+e9PlannerAgent+"/skills/sop-e2e-all")
-	r.ov.writeFile(t, "/var/lib/trellis/agents/"+e9PlannerAgent+"/skills/sop-e2e-all/SKILL.md", sopMD, 0o644)
 	r.ov.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
 
 	coreToml := fmt.Sprintf(`[fleet]
@@ -272,6 +265,16 @@ require_cred = true
 
 	// The overlord planner is an ordinary agent turn (design decision 4) on the fake model.
 	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9PlannerAgent)
+	// Spec 012: the rig keeps scenarios 1 to 6 as they were by running every mission in supervisor with an allow-all SOP.
+	// Seeded only after `ctl agent create`: agent creation owns the agent home and refuses one that already exists.
+	sopMD, err := os.ReadFile(filepath.Join("testdata", "sop-e2e-all", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plannerHome := "/var/lib/trellis/agents/" + e9PlannerAgent
+	r.ov.mustExec(t, "mkdir", "-p", plannerHome+"/skills/sop-e2e-all")
+	r.ov.writeFile(t, plannerHome+"/skills/sop-e2e-all/SKILL.md", sopMD, 0o644)
+	r.ov.mustExec(t, "chown", "-R", "--reference="+plannerHome, plannerHome+"/skills")
 	r.ov.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
 	cedar, egress, models := modelEgressConfig(r.bridgeIP, r.upstream.port(), e9PlannerAgent)
 	basePolicy, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
