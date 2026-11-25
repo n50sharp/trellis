@@ -56,8 +56,8 @@ if [[ "${DRY}" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$(id -u)" -ne 0 ]]; then
-  echo "e2e009 requires root (run with sudo -E bash scripts/e2e009.sh)" >&2
+if [[ "$(id -u)" -ne 0 && "${TRELLIS_E2E_NONROOT:-}" != "1" ]]; then
+  echo "e2e009 requires root (sudo -E bash scripts/e2e009.sh) or TRELLIS_E2E_NONROOT=1 as an lxd group member" >&2
   exit 1
 fi
 
