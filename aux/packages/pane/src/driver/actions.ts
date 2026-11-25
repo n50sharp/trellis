@@ -781,9 +781,12 @@ export class PaneDriver {
     // Trust-mode gate (spec 012): BLOCKED has returned above and stays blocked in every mode.
     let needsApproval = classification.risk === ACTION_RISK.APPROVAL;
     if (this.modeGate) {
+      // SOP labels are globs on the target's accessible name (spec 012 tasks.md), not the display label
+      // (role "name"); a sensitive target's name is never handed out.
+      const accName = targetMeta && !targetMeta.sensitive && !isSensitiveTarget(targetMeta) ? compactText(targetMeta.name, 120) : "";
       const info: ActInfo = {
         kind,
-        ...(label ? { label } : {}),
+        ...(accName ? { label: accName } : {}),
         origin: beforeOrigin || originOf(this.state.currentUrl),
         irreversible: isIrreversible,
         irreversible_class: classification.irreversibleClass,

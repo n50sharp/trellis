@@ -29,8 +29,10 @@ describe("PaneDriver mode gate", () => {
     const { driver, refs } = await pane((a) => (seen.push(a), { decision: "confirm", rule: "t" }));
     const r = (await driver.act({ kind: "click", ref: refs.find((x) => x.name === "View order")!.ref })) as { error?: { code: string } };
     assert.equal(r.error?.code, "approval_denied");
-    const a = seen[0] as { kind: string; state_changing: boolean; origin: string; irreversible: boolean };
+    const a = seen[0] as { kind: string; state_changing: boolean; origin: string; irreversible: boolean; label?: string };
     assert.deepEqual([a.kind, a.state_changing, a.origin, a.irreversible], ["click", true, "https://shop.example.test", false]);
+    // the accessible name, which SOP labels glob on, not the display label 'button "View order"'
+    assert.equal(a.label, "View order");
   });
   test("BLOCKED stays blocked even when the gate allows", async () => {
     const { driver, refs } = await pane(g("allow"));
