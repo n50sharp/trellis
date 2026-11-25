@@ -171,6 +171,58 @@ func uiJoinAsksPolicy(p []byte) []byte {
 	return []byte(s[:i] + s[i+j+2:])
 }
 
+// uiJoinPermit is the rule uiJoinAsksPolicy drops (the shipped invited-join permit), "" when p has none.
+func uiJoinPermit(p []byte) string {
+	s := string(p)
+	i := strings.Index(s, "@id(\"permit-node-join-invited\")")
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(s[i:], "};")
+	if j < 0 {
+		return ""
+	}
+	return s[i : i+j+2]
+}
+
+// uiRestoreJoinPermit runs before the fleet tail: the team has joined, so the owner puts the shipped invited-join rule
+// back (published like any rules change). Until then the golden case join_invited_permit stays flipped and the publish
+// gate refuses every draft and every rollback to the version without it.
+func (r *e9Rig) uiRestoreJoinPermit(t *testing.T) {
+	t.Helper()
+	if !uiFlowOn() {
+		return
+	}
+	cur := r.rulesView(t).Current
+	var ver struct {
+		Files map[string]json.RawMessage `json:"files"`
+	}
+	r.ownerOK(t, "GET", fmt.Sprintf("/mission/api/rules/versions/%d", cur.Version), nil, &ver)
+	var base string
+	if err := json.Unmarshal(ver.Files["policies"], &base); err != nil || strings.TrimSpace(base) == "" {
+		t.Fatalf("current version %d has no policies text: %v", cur.Version, err)
+	}
+	if strings.Contains(base, "permit-node-join-invited") {
+		return
+	}
+	orig, err := os.ReadFile(filepath.Join(r.env.policyDir, "default.cedar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := r.saveDraft(t, []json.RawMessage{}, base+"\n"+uiJoinPermit(orig)+"\n", "put the invited-join rule back after the team joined")
+	var chk checkAnswer
+	r.ownerOK(t, "POST", "/mission/api/rules/check", map[string]any{}, &chk)
+	if len(chk.Golden.Flipped) != 0 || len(chk.Errors) != 0 {
+		t.Fatalf("check of the restored join rule: %+v", chk)
+	}
+	var pub publishAnswer
+	r.ownerOK(t, "POST", "/canvas/policy/publish", map[string]any{"policies": put.Cedar, "note": "put the invited-join rule back after the team joined"}, &pub)
+	if !pub.OK || pub.Hash == "" {
+		t.Fatalf("publish of the restored join rule answered %+v", pub)
+	}
+	waitUntil(t, 30*time.Second, "both minions applied the restored join rule", func() bool { return r.minionsApplied(t, pub.Hash) })
+}
+
 // uiApprove runs after the minion joined with a labelled line: the team shows it pending, the owner approves, joined.
 func (r *e9Rig) uiApprove(t *testing.T, i int, nodeID string) {
 	t.Helper()
@@ -209,7 +261,16 @@ func (r *run) uiScript(spec uiFlowSpec) scriptFunc {
 		CriterionRefs []int  `json:"criterion_refs"`
 	}
 	return func(req *upstreamRequest, nth int) upstreamReply {
-		switch req.Marker {
+		// The planner's memory can put an older marker (S1's E9[plan], the assist's E9[uassist]) ahead of the mission's own
+		// in the prompt, so the UI flow's two markers are looked for anywhere in it, the plan one first.
+		marker := req.Marker
+		switch {
+		case strings.Contains(req.AllText, "E9[uplan]"):
+			marker = "uplan"
+		case strings.Contains(req.AllText, "E9[uassist]"):
+			marker = "uassist"
+		}
+		switch marker {
 		case "uassist":
 			return upstreamReply{Text: []string{string(assist)}}
 		case "uplan":
@@ -238,6 +299,18 @@ func (p *headerProxy) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	p.next.ServeHTTP(w, q)
 }
 
+// shapes is the scheme word and length of every Authorization header seen (never the value).
+func (p *headerProxy) shapes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := []string{}
+	for _, a := range p.auth {
+		w, _, _ := strings.Cut(a, " ")
+		out = append(out, fmt.Sprintf("%q/%d", w, len(a)))
+	}
+	return out
+}
+
 func (p *headerProxy) seen(want string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -254,6 +327,7 @@ func (p *headerProxy) seen(want string) bool {
 type uiState struct {
 	spec  uiFlowSpec
 	proxy *headerProxy
+	srv   *http.Server
 	// mission is the UI flow mission (U2); steps are its plan.
 	missionID string
 }
@@ -266,7 +340,12 @@ func (r *run) uiFlow(t *testing.T) {
 	u := &uiState{spec: loadUIFlow(t)}
 	ur := &run{rig: r.rig, script: r.script, taskOf: map[string]string{}}
 	r.rig.upstream.setScript(ur.uiScript(u.spec))
-	t.Cleanup(func() { r.rig.upstream.setScript(r.script.reply) })
+	t.Cleanup(func() {
+		r.rig.upstream.setScript(r.script.reply)
+		if u.srv != nil {
+			_ = u.srv.Close()
+		}
+	})
 	for _, sc := range []struct {
 		name string
 		fn   func(*testing.T, *run, *uiState)
@@ -313,9 +392,8 @@ func u1Welcome(t *testing.T, r *run, u *uiState) {
 		t.Fatalf("header proxy listen: %v", err)
 	}
 	u.proxy = &headerProxy{next: rig.upstream}
-	srv := &http.Server{Handler: u.proxy, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	u.srv = &http.Server{Handler: u.proxy, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = u.srv.Serve(ln) }() // closed with the whole UI flow (uiFlow's cleanup), U2 and later still call it
 	base := "http://" + ln.Addr().String()
 
 	w := u.spec.Welcome
@@ -360,17 +438,17 @@ func u1Welcome(t *testing.T, r *run, u *uiState) {
 		t.Fatalf("egress.toml lacks the profile or holds the key:\n%s", toml)
 	}
 
-	// A model call through /egress/<provider> reaches the scripted upstream with the injected header.
-	out, err := rig.ov.exec("curl", "-sS", "-m", "30", "-o", "/dev/null", "-w", "%{http_code}", "--unix-socket", e9CoreAdminEP,
-		"-X", "POST", "-H", "content-type: application/json", "-d",
-		`{"model":"e9","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"E9[uegress] ping"}]}`,
-		"http://core/egress/"+w.Provider+"/v1/messages")
-	if err != nil || strings.TrimSpace(out) != "200" {
-		t.Fatalf("model call through /egress/%s: %v status %q", w.Provider, err, out)
-	}
-	if !u.proxy.seen("Bearer " + w.Key) {
-		t.Fatalf("the scripted upstream saw no Authorization: Bearer <key> (saw %v)", u.proxy.auth)
-	}
+	// An agent holds the profile and the model catalog it was launched with (they come in its bus hello), so a planner
+	// that already ran in S1 to S6 takes the owner's new model when aux starts it again; on a first run no agent
+	// has started yet. The restart stands for that: aux comes back and answers.
+	rig.ov.mustExec(t, "systemctl", "restart", "trellis-aux.service")
+	waitUntil(t, 90*time.Second, "aux answers again after the restart", func() bool {
+		code, _ := rig.ownerJSON(t, "GET", "/mission/api/flow", nil)
+		return code == 200
+	})
+
+	// The model call itself is proven in U2: the planner's assist turn goes out through this profile (the admin
+	// principal holds no net.request permit, so a bare curl from the host would be refused by policy, as it should).
 }
 
 func u2MissionSetup(t *testing.T, r *run, u *uiState) {
@@ -382,6 +460,14 @@ func u2MissionSetup(t *testing.T, r *run, u *uiState) {
 	rig.ownerOK(t, "POST", "/mission/api/assist", map[string]any{"screen": "mission", "text": u.spec.Assist.Text}, &as)
 	if as.Say != u.spec.Assist.Say || !strings.Contains(string(as.Patch), "sub_objectives") {
 		t.Fatalf("assist answered %+v, want the scripted say and a patch with sub_objectives", as)
+	}
+	// The assist turn reached the scripted upstream through the provider the welcome saved, with the injected header.
+	if !u.proxy.seen("Bearer " + u.spec.Welcome.Key) {
+		shapes := u.proxy.shapes()
+		models, _ := r.rig.ov.exec("cat", "/etc/trellis/aux/models.toml")
+		egress, _ := r.rig.ov.exec("cat", "/etc/trellis/egress.toml")
+		agent, _ := r.rig.ov.exec("cat", "/etc/trellis/aux/agents/overlord.toml")
+		t.Fatalf("the scripted upstream saw no Authorization: Bearer *** on the assist turn; header shapes seen %v\nmodels.toml:\n%s\negress.toml:\n%s\nagents/overlord.toml:\n%s", shapes, models, egress, agent)
 	}
 
 	m := u.spec.Mission
@@ -400,7 +486,18 @@ func u2MissionSetup(t *testing.T, r *run, u *uiState) {
 	if r.missionID == "" || created.Mission.State != "draft" {
 		t.Fatalf("created mission %+v, want an id and state draft", created.Mission)
 	}
-	waitUntil(t, 60*time.Second, "ui mission planned", func() bool { return r.mission(t).State == "planned" })
+	if !waitSoft(60*time.Second, func() bool { return r.mission(t).State == "planned" }) {
+		t.Logf("ui mission %+v; scripted model saw uplan x%d, uassist x%d", r.mission(t), len(rig.upstream.byMarker("uplan")), len(rig.upstream.byMarker("uassist")))
+		t.Logf("last scripted model requests: %q", rig.upstream.tail(6))
+		jl, _ := rig.ov.exec("sh", "-c", "journalctl -u trellis-boot.service -n 40 --no-pager -o cat | cut -c1-300; echo ---; ls /var/lib/trellis/aux-state | head -20")
+		t.Logf("overlord journal:\n%s", jl)
+		for _, ev := range rig.boxLedgerAll(t, rig.ov) {
+			if ev.Kind == "policy_decision" || strings.HasPrefix(ev.Kind, "mission_") {
+				t.Logf("ledger %s %.300v", ev.Kind, payloadOf(ev))
+			}
+		}
+		t.Fatal("ui mission planned: timed out after 1m")
+	}
 
 	var plan struct {
 		Plan *struct {
@@ -622,10 +719,13 @@ func u5Terminal(t *testing.T, r *run, u *uiState) {
 
 	// Ledger: requested and decided on the overlord, result by replication; command text only in the requested event,
 	// no output text anywhere.
-	waitUntil(t, 60*time.Second, "terminal_result replicated for the approved command", func() bool {
+	if !waitSoft(60*time.Second, func() bool {
 		_, k := r.termLedger(t)
 		return hasKind(k[askID], "terminal_result")
-	})
+	}) {
+		_, k := r.termLedger(t)
+		t.Fatalf("no terminal_result for the approved command %s; ledger terminal kinds by request: %v (ask %s deny %s forbid %s stop %s)", askID, k, askID, denyID, forbidID, stopID)
+	}
 	evs, kinds := r.termLedger(t)
 	for _, id := range []string{askID, denyID} {
 		if !hasKind(kinds[id], "terminal_requested") || !hasKind(kinds[id], "terminal_decided") {

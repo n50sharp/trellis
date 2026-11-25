@@ -341,6 +341,7 @@ func (r *run) fleetTail(t *testing.T, ts *tailScript) {
 func f1Rules(t *testing.T, fr *run, ts *tailScript, st *tailState) {
 	rig := fr.rig
 	spec := loadRulesDraft(t)
+	rig.uiRestoreJoinPermit(t)
 	before := rig.rulesView(t)
 	st.prevVersion, st.prevHash = int(before.Current.Version), before.Current.Hash
 
@@ -687,6 +688,9 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 	tarFile := filepath.Join(relDir, fmt.Sprintf("aux-linux-%s.tar", arch))
 	if out, err := exec.Command("tar", "-C", bundle, "-cf", tarFile, ".").CombinedOutput(); err != nil {
 		t.Fatalf("tar the bundle: %v\n%s", err, out)
+	}
+	if st, err := os.Stat(tarFile); err == nil {
+		t.Logf("aux bundle %d bytes: a minion gets it in %d parts of at most 16 MiB", st.Size(), (st.Size()+16<<20-1)/(16<<20))
 	}
 	for _, f := range []string{tarFile + ".sig.json", strings.TrimSuffix(tarFile, ".tar") + ".sig.json"} {
 		if err := os.WriteFile(f, sig, 0o644); err != nil {

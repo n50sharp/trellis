@@ -460,6 +460,14 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 
 func startContainerAuxService(t *testing.T, box *lxdBox) {
 	t.Helper()
+	// The unit starts aux from the slot the core says is current, as trellis-boot does: after a signed rollout flips
+	// the pointer, a restart must not bring back the old slot (core refuses agent argv outside the active slot).
+	run := fmt.Sprintf(`#!/bin/sh
+slot=$(cat %[1]s 2>/dev/null || true)
+case "$slot" in a|b) ;; *) slot=a ;; esac
+exec /opt/trellis/bin/node %[2]s/$slot/packages/aux-node/src/main.ts --socket %[3]s --aux-socket %[4]s --aux-config /etc/trellis/aux --aux-state /var/lib/trellis/aux-state --interval-ms 1000
+`, strings.TrimSuffix(e9AuxSlotDir, "/a")+"/current", strings.TrimSuffix(e9AuxSlotDir, "/a"), e9CoreAuxEP, e9AuxEP)
+	box.writeFile(t, "/opt/trellis/bin/aux-run.sh", []byte(run), 0o755)
 	unit := fmt.Sprintf(`[Unit]
 Description=Trellis Aux Service
 After=trellis-boot.service
@@ -467,7 +475,7 @@ Requires=trellis-boot.service
 
 [Service]
 Type=simple
-ExecStart=/opt/trellis/bin/node %s/packages/aux-node/src/main.ts --socket %s --aux-socket %s --aux-config /etc/trellis/aux --aux-state /var/lib/trellis/aux-state --interval-ms 1000
+ExecStart=/opt/trellis/bin/aux-run.sh
 StandardOutput=append:%s
 StandardError=append:%s
 Restart=always
@@ -475,7 +483,7 @@ RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
-`, e9AuxSlotDir, e9CoreAuxEP, e9AuxEP, e9AuxLog, e9AuxLog)
+`, e9AuxLog, e9AuxLog)
 	box.writeFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
 	box.mustExec(t, "systemctl", "daemon-reload")
 	box.mustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")

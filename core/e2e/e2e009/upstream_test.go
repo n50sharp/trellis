@@ -76,6 +76,18 @@ func (u *fakeUpstream) setScript(fn scriptFunc) {
 	u.mu.Unlock()
 }
 
+// tail describes the last n requests: model, marker, size and the start of the last user text (diagnostics).
+func (u *fakeUpstream) tail(n int) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	from := max(0, len(u.reqs)-n)
+	var out []string
+	for _, r := range u.reqs[from:] {
+		out = append(out, fmt.Sprintf("%s model=%s marker=%q all=%d last=%.100q", r.At.Format("15:04:05"), r.Model, r.Marker, len(r.AllText), r.LastUserText))
+	}
+	return out
+}
+
 func (u *fakeUpstream) byMarker(marker string) []upstreamRequest {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -117,7 +129,50 @@ func (u *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, reply.Body)
 		return
 	}
+	if strings.HasSuffix(r.URL.Path, "/chat/completions") { // an openai-completions model (the Welcome preset for nous)
+		writeOpenAISSE(w, req.Model, reply)
+		return
+	}
 	writeAnthropicSSE(w, req.Model, reply)
+}
+
+// writeOpenAISSE answers a streamed chat completion with the scripted text and calls (the shape the openai-completions
+// adapter reads: delta chunks, a finish chunk with usage, [DONE]).
+func writeOpenAISSE(w http.ResponseWriter, model string, reply upstreamReply) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	fl, _ := w.(http.Flusher)
+	emit := func(delta map[string]any, finish any, usage any) {
+		chunk := map[string]any{
+			"id": "chatcmpl-e9", "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": model,
+			"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
+		}
+		if usage != nil {
+			chunk["usage"] = usage
+		}
+		b, _ := json.Marshal(chunk)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", string(b))
+		if fl != nil {
+			fl.Flush()
+		}
+	}
+	emit(map[string]any{"role": "assistant", "content": ""}, nil, nil)
+	for _, txt := range reply.Text {
+		emit(map[string]any{"content": txt}, nil, nil)
+	}
+	finish := "stop"
+	for i, c := range reply.Calls {
+		argsJSON, _ := json.Marshal(c.Args)
+		emit(map[string]any{"tool_calls": []any{map[string]any{
+			"index": i, "id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": string(argsJSON)},
+		}}}, nil, nil)
+		finish = "tool_calls"
+	}
+	emit(map[string]any{}, finish, map[string]any{"prompt_tokens": 120, "completion_tokens": 35, "total_tokens": 155})
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	if fl != nil {
+		fl.Flush()
+	}
 }
 
 func parseAnthropicRequest(body []byte) upstreamRequest {
