@@ -29,7 +29,7 @@ type InviteInput struct {
 	AuthKeyFile string             // path to pending.authkey (0600 on Unix)
 	TTL         time.Duration      // positive invite TTL
 	Registry    *registry.Registry // mints the single-use invite token
-	Label       string             // owner label for the invite; ignored until T194
+	Label       string             // owner label for the invite (T194)
 }
 
 // ResolveGetDir picks the first existing directory from explicit, <releaseRoot>/get, or <parent of stateDir>/get.
@@ -65,6 +65,10 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	targetOS := cmp.Or(strings.TrimSpace(in.OS), "linux")
 	if targetOS != "linux" && targetOS != "windows" {
 		return "", time.Time{}, errs.New(errs.EBadRequest, "os must be linux or windows")
+	}
+	label := strings.TrimSpace(in.Label)
+	if len(label) > 64 || strings.Trim(label, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._ -") != "" {
+		return "", time.Time{}, errs.New(errs.EBadRequest, "label must be at most 64 characters of letters, digits, . _ - and space")
 	}
 	if in.TTL <= 0 {
 		return "", time.Time{}, errs.New(errs.EBadRequest, "ttl must be positive")
@@ -109,7 +113,7 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	u := cmp.Or(strings.TrimRight(strings.TrimSpace(in.GetURL), "/"), fmt.Sprintf("http://%s:%s/get", in.Realm.Host, PortFrontDoor))
 	ctx := cmp.Or(in.Ctx, context.Background())
 	expires := time.Now().UTC().Add(in.TTL)
-	tok, err := in.Registry.MintInvite(ctx, in.TTL)
+	tok, err := in.Registry.MintInviteLabeled(ctx, in.TTL, label)
 	if err != nil {
 		return "", time.Time{}, err
 	}

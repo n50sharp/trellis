@@ -51,7 +51,7 @@ var DefaultScopes = []string{"view", "pause_kill"}
 
 var validScopes = map[string]bool{"view": true, "pause_kill": true, "work": true}
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const nodesDDL = `CREATE TABLE nodes (
   node_id TEXT PRIMARY KEY, tailnet_node_key TEXT NOT NULL UNIQUE, node_pub TEXT NOT NULL,
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS node_keys (
 CREATE INDEX IF NOT EXISTS node_keys_pub ON node_keys (pub);
 CREATE TABLE IF NOT EXISTS invites (
   token_hash TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-  used_by TEXT NOT NULL DEFAULT '', used_at TEXT NOT NULL DEFAULT ''
+  used_by TEXT NOT NULL DEFAULT '', used_at TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS join_nonces (nonce TEXT PRIMARY KEY, seen_at TEXT NOT NULL);`
 
@@ -85,6 +85,14 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	if v == 2 { // user_version 3 (spec 015) only adds invites.label
+		for _, q := range []string{`ALTER TABLE invites ADD COLUMN label TEXT NOT NULL DEFAULT ''`, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
 	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'nodes'`).Scan(&old); err != nil {
 		return err
 	}
@@ -338,16 +346,54 @@ func (r *Registry) KeyRevoked(ctx context.Context, pub string) (bool, error) {
 
 // MintInvite stores a single-use invite valid for ttl and returns its plain token once (design decision 3).
 func (r *Registry) MintInvite(ctx context.Context, ttl time.Duration) (string, error) {
+	return r.MintInviteLabeled(ctx, ttl, "")
+}
+
+// MintInviteLabeled is MintInvite with an owner label stored next to the invite (spec 015).
+func (r *Registry) MintInviteLabeled(ctx context.Context, ttl time.Duration, label string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", errs.New(errs.EInternal, "registry: crypto/rand failed")
 	}
 	tok, now := base64.RawURLEncoding.EncodeToString(b), r.now()
-	if _, err := r.db.ExecContext(ctx, `INSERT INTO invites (token_hash, created_at, expires_at) VALUES (?, ?, ?)`,
-		tokenHash(tok), fmtTime(now), fmtTime(now.Add(ttl))); err != nil {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO invites (token_hash, created_at, expires_at, label) VALUES (?, ?, ?, ?)`,
+		tokenHash(tok), fmtTime(now), fmtTime(now.Add(ttl)), label); err != nil {
 		return "", errs.New(errs.EInternal, fmt.Sprintf("registry: mint invite: %v", err))
 	}
 	return tok, nil
+}
+
+// InviteInfo is one invite as listed to the owner; never the token or its hash.
+type InviteInfo struct {
+	Label     string
+	State     string // valid | used | expired
+	CreatedAt string
+	ExpiresAt string
+	UsedBy    string
+}
+
+// Invites lists every invite, newest first.
+func (r *Registry) Invites(ctx context.Context) ([]InviteInfo, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT label, created_at, expires_at, used_by FROM invites ORDER BY created_at DESC, rowid DESC`)
+	if err != nil {
+		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: list invites: %v", err))
+	}
+	defer rows.Close()
+	now, out := fmtTime(r.now()), []InviteInfo{}
+	for rows.Next() {
+		var i InviteInfo
+		if err := rows.Scan(&i.Label, &i.CreatedAt, &i.ExpiresAt, &i.UsedBy); err != nil {
+			return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: list invites: %v", err))
+		}
+		switch i.State = "valid"; {
+		case i.UsedBy != "":
+			i.State = "used"
+		case i.ExpiresAt <= now:
+			i.State = "expired"
+		}
+		out = append(out, i)
+	}
+	return out, rows.Err()
 }
 
 func tokenHash(tok string) string { h := sha256.Sum256([]byte(tok)); return hex.EncodeToString(h[:]) }
