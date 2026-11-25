@@ -952,8 +952,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T196)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "GET /mission/api/welcome": {
       "by": "owner",
@@ -971,8 +971,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T196)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "PUT /mission/api/welcome": {
       "by": "owner",
@@ -988,8 +988,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T196)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "POST /mission/api/assist": {
       "by": "owner",
@@ -1008,8 +1008,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T197)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "GET /mission/api/assist": {
       "by": "owner",
@@ -1024,8 +1024,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T197)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "GET /mission/api/team": {
       "by": "owner",
@@ -1038,8 +1038,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T199)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "PUT /mission/api/team": {
       "by": "owner",
@@ -1053,8 +1053,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T199)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "POST /mission/api/terminal": {
       "by": "owner",
@@ -1073,8 +1073,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T200)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "POST /mission/api/terminal/<id>/decide": {
       "by": "owner",
@@ -1089,8 +1089,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T200)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     },
     "GET /mission/api/terminal": {
       "by": "owner",
@@ -1104,8 +1104,8 @@
       "stories": [
         "E36-S01"
       ],
-      "notes": "STUB(T200)",
-      "implemented": false
+      "notes": "wired in wire_ui_overlord.ts (T211)",
+      "implemented": true
     }
   },
   "bus": {

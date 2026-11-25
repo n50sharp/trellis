@@ -561,7 +561,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
-    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError }); // spec 015 T192 (T211 fills)
+    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError,
+    ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 015 T211
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -578,6 +579,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     async http(req, res) {
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
+      if (await unwireUi.http(req, res)) return true;
       if (kanban.handle(req, res)) return true;
       if (await handleChatHttp(chat, req, res)) return true;
       return handleJudgeHttp(judge, req, res);

@@ -1,5 +1,13 @@
-// Overlord wiring of the spec 015 UI flow (welcome, assist, team, terminal). Reached from missions.ts startMissions
-// next to wireTailOverlord. STUB(T211): a no-op until T211 builds the services and routes.
+// Overlord wiring of the spec 015 UI flow (tasks.md 'HTTP shapes'; T211): welcome, flow, assist, team and terminal
+// services. Reached from missions.ts startMissions next to wireTailOverlord; missions.ts chains http() into its own.
+// Each service is built on its own: one that throws at start is reported through onError and the others stay mounted.
+import fs from "node:fs";
+import type http from "node:http";
+import path from "node:path";
+import { createAssist, handleAssist } from "../../mission/src/assist/index.ts";
+import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
+import { createTerminalService, handleTerminal, type TerminalState } from "../../mission/src/terminal/index.ts";
+import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
@@ -17,8 +25,131 @@ export interface UiOverlordDeps {
   runTurn?: RunTurnFn;
   config: unknown;
   onError: (err: unknown) => void;
+  /** aux config dir (models.toml, agents/) and state dir (welcome.json, assist.json, team.json). */
+  configDir?: string;
+  stateDir?: string;
+  /** Receives the `terminal` SSE event {request_id, state}. */
+  publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
 }
 
-export function wireUiOverlord(_deps: UiOverlordDeps): Disposer {
-  return async () => {};
+export interface UiOverlordHandle extends Disposer {
+  /** The UI routes; true when one answered. */
+  http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+}
+
+const ASSIST_PROFILE = "overlord-assist";
+const ASSIST_PERSONA =
+  "You are the Trellis setup assistant. Answer briefly and in plain words about the screen the owner is on: " +
+  "what to fill in, what a button does, what to do next. You have no tools; never claim to have changed anything.";
+
+function ensureAssistProfile(configDir: string): void {
+  const file = path.join(configDir, "agents", `${ASSIST_PROFILE}.toml`);
+  if (fs.existsSync(file)) return;
+  let model = "";
+  try {
+    const m = /^\s*model\s*=\s*"([^"]*)"/m.exec(fs.readFileSync(path.join(configDir, "agents", "overlord.toml"), "utf8"));
+    model = m?.[1] ?? "";
+  } catch { /* no planner profile yet: the Welcome save sets the model */ }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lines = [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...(model ? [`model = ${JSON.stringify(model)}`] : []), "toolsets = []", ""];
+  fs.writeFileSync(file, lines.join("\n"));
+}
+
+type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
+
+export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
+  const { port, onError } = deps;
+  const owner = (req: http.IncomingMessage): string | null => {
+    const raw = req.headers["trellis-login"];
+    return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
+  };
+  const web = deps.router as { listMissions?: () => Promise<Array<{ mission_id: string }>> | Array<{ mission_id: string }> } | undefined;
+  const handlers: Handler[] = [];
+  const disposers: Array<() => void> = [];
+  const mount = (name: string, build: () => Handler): void => {
+    try { handlers.push(build()); } catch (err) { onError(Object.assign(new Error(`ui ${name}: ${(err as Error).message}`), { cause: err })); }
+  };
+
+  const team = (() => {
+    try {
+      return createTeam({
+        ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+        invites: () => port.call("fleet.invites", {}),
+        fleetStatus: deps.fleetStatus,
+      });
+    } catch (err) { onError(err); return null; }
+  })();
+
+  mount("welcome", () => {
+    if (deps.configDir) { try { ensureAssistProfile(deps.configDir); } catch (err) { onError(err); } }
+    const welcome = createWelcome({
+      ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+      ...(deps.configDir ? { configDir: deps.configDir } : {}),
+      agents: ["overlord", ASSIST_PROFILE],
+    });
+    const flow = createFlow({
+      welcomeDone: async () => (await welcome.get()).done,
+      missionId: async () => {
+        const list = (await web?.listMissions?.()) ?? [];
+        return list.length ? list[list.length - 1]!.mission_id : null;
+      },
+      team: async () => {
+        const t = team ? await team.list() : { size: 0, members: [] as Array<{ state: string }> };
+        return { size: t.size, joined: t.members.filter((m) => m.state === "joined").length };
+      },
+      machinesOnline: async () => {
+        const st = ((await deps.fleetStatus()) ?? {}) as { nodes?: Array<{ role?: string; state?: string }> };
+        return (st.nodes ?? []).filter((n) => n.role === "minion" && n.state === "active").length;
+      },
+    });
+    return (req, res) => handleWelcome({ welcome, flow, owner }, req, res);
+  });
+
+  mount("assist", () => {
+    const runTurn = deps.runTurn;
+    const assist = createAssist({
+      ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+      ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
+    });
+    return (req, res) => handleAssist({ assist, owner }, req, res);
+  });
+
+  mount("team", () => {
+    if (!team) throw new Error("team service unavailable");
+    return (req, res) => handleTeam({ team }, req, res);
+  });
+
+  mount("terminal", () => {
+    let self = "";
+    void Promise.resolve(port.call("core.hello", {})).then((h) => { self = String((h as { node_id?: string } | undefined)?.node_id ?? ""); }).catch(() => {});
+    const terminal = createTerminalService({
+      append: (events) => deps.append(events as never),
+      sendRun: (node, msg) => port.call("fleet.send", { kind: "terminal.run", to: node, payload: msg }),
+      localRun: async (msg) => {
+        const out = await port.call("term.run", { ...msg, agent: "overlord" });
+        if (out && typeof out === "object") terminal.onOut({ ...(out as object), request_id: msg.request_id } as never);
+        return out;
+      },
+      get selfNode() { return self || undefined; },
+      isKnownNode: async (node) => {
+        const st = ((await deps.fleetStatus()) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string }> };
+        return (st.nodes ?? []).some((n) => n.node_id === node && n.state !== "revoked");
+      },
+      emit: (ev) => deps.publish?.({ event: "terminal", ...ev }),
+    } as never);
+    disposers.push(port.subscribe(["terminal.out"], (d) => {
+      try { terminal.onOut({ ...(d.envelope.payload as object) } as never); } catch (err) { onError(err); }
+    }));
+    return (req, res) => handleTerminal({ terminal, owner }, req, res);
+  });
+
+  const dispose: Disposer = async () => { for (const d of disposers.splice(0)) d(); };
+  return Object.assign(dispose, {
+    async http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+      const p = new URL(req.url ?? "/", "http://x").pathname;
+      if (!p.startsWith("/mission/api/")) return false;
+      for (const h of handlers) if (await h(req, res)) return true;
+      return false;
+    },
+  }) as UiOverlordHandle;
 }
