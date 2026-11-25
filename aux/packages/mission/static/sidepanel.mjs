@@ -142,7 +142,7 @@ function renderTaskAndChatTab(el, ctx, mode) {
   head.append(node(doc, "h2", "sidepanel-heading", mode === "minion" ? "My tasks" : "Current tasks"));
   const countPill = node(doc, "span", "count-pill sidepanel-task-count", "0");
   head.append(countPill);
-  renderModeChip(head, { missionId: ctx.missionId ?? "", minionId, apiBase: base }); // STUB(T159): no-op until then
+  renderModeChip(head, { missionId: ctx.missionId ?? "", minionId, apiBase: base });
 
   const listEl = node(doc, "ul", "sidepanel-task-list");
   tasksSec.append(head, listEl);
