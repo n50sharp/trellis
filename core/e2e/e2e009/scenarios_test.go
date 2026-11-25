@@ -72,12 +72,18 @@ type chatMsg struct {
 	From    string            `json:"from"`
 	To      string            `json:"to"`
 	Type    string            `json:"type"`
-	Refs    map[string]string `json:"refs"`
+	Refs    map[string]any    `json:"refs"`
 	Text    string            `json:"text"`
 	Actions []struct {
 		Action string `json:"action"`
 		Done   string `json:"done"`
 	} `json:"actions"`
+}
+
+// ref is a string ref of the message ("" when absent or not a string; diff_summary is an object).
+func (m chatMsg) ref(k string) string {
+	v, _ := m.Refs[k].(string)
+	return v
 }
 
 func (m chatMsg) offers(action string) bool {
@@ -423,7 +429,7 @@ func (r *run) s5ChatAlerts(t *testing.T) {
 	waitUntil(t, 60*time.Second, "finding alert in the mission chat", func() bool {
 		n := 0
 		for _, m := range r.chat(t) {
-			if m.Type == "alert" && m.Refs["finding_id"] != "" && m.Refs["task_id"] == r.watchedTask() {
+			if m.Type == "alert" && m.ref("finding_id") != "" && m.ref("task_id") == r.watchedTask() {
 				alert = m
 				n++
 			}
@@ -519,7 +525,7 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 	need := r.rig.mission.Gap.Need
 	waitUntil(t, 20*time.Second, "capability_gap alert in the chat", func() bool {
 		for _, m := range r.chat(t) {
-			if m.Type == "alert" && m.Refs["task_id"] == r.gapTask() && strings.Contains(m.Text, "capability_gap") {
+			if m.Type == "alert" && m.ref("task_id") == r.gapTask() && strings.Contains(m.Text, "capability_gap") {
 				return true
 			}
 		}
@@ -533,7 +539,7 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 	var proposal chatMsg
 	waitUntil(t, 120*time.Second, "change proposal approve message", func() bool {
 		for _, m := range r.chat(t) {
-			if m.Type == "approval" && m.Refs["task_id"] == r.gapTask() && m.offers("approve") {
+			if m.Type == "approval" && m.ref("task_id") == r.gapTask() && m.offers("approve") {
 				proposal = m
 				return true
 			}
