@@ -68,12 +68,12 @@ func (b kanbanBoard) find(taskID string) (string, kanbanCard, bool) {
 }
 
 type chatMsg struct {
-	MsgID   string            `json:"msg_id"`
-	From    string            `json:"from"`
-	To      string            `json:"to"`
-	Type    string            `json:"type"`
-	Refs    map[string]any    `json:"refs"`
-	Text    string            `json:"text"`
+	MsgID   string         `json:"msg_id"`
+	From    string         `json:"from"`
+	To      string         `json:"to"`
+	Type    string         `json:"type"`
+	Refs    map[string]any `json:"refs"`
+	Text    string         `json:"text"`
 	Actions []struct {
 		Action string `json:"action"`
 		Done   string `json:"done"`
