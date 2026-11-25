@@ -31,9 +31,13 @@ test("approve: push to the mission's minions only, task re-issued once after rep
   assert.equal(created[0].idempotency_key, "change:p1");
   // A mission task body (the minion mission runner reads mission_id and instruction from it).
   assert.deepEqual(JSON.parse(created[0].body), { mission_id: "m1", instruction: "do X" });
-  assert.equal(events.length, 1);
+  assert.equal(events.length, 2);
   assert.equal(events[0].kind, "mission_change");
   assert.equal(events[0].payload.approved_by, "human:cheng");
+  // The waiting task is closed by its re-issue: a final block naming the new task.
+  assert.equal(events[1].kind, "task_blocked");
+  assert.equal(events[1].payload.final, true);
+  assert.equal(events[1].payload.reissued_as, "t9");
 });
 
 test("reject: task stays blocked, event carries the note, nothing pushed", async () => {

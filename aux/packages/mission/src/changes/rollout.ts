@@ -1,6 +1,7 @@
 // T149: mission change rollout (spec 011 design decision 6, scenarios 5 and 6).
 // Approved: push the new fleet-memory items to the mission's minions, then, once a minion has reported the version
-// (task.progress, or memory.pull since >= version, or 60 s), re-issue the blocked needs_change task as a fresh task.
+// (task.progress, or memory.pull since >= version, or 60 s), re-issue the blocked needs_change task as a fresh task
+// and close the waiting one with a final task_blocked {final: true, reissued_as}.
 // Rejected: append mission_change with the note; the task stays blocked.
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 
@@ -84,7 +85,7 @@ export function createRollout(deps: RolloutDeps): Rollout {
       // The same step again: its app record and a mission body (the minion's mission runner opens the task's app).
       const instruction = blocked.instruction ?? `task ${blocked.task_id}`;
       const origin = blocked.app && typeof blocked.app.origin === "string" ? blocked.app.origin : undefined;
-      await deps.tasks.create({
+      const created = await deps.tasks.create({
         idempotency_key: `change:${p.proposal_id}`,
         title: instruction,
         body: JSON.stringify({ mission_id: p.mission_id, instruction, ...(origin ? { app_origin: origin } : {}) }),
@@ -92,6 +93,24 @@ export function createRollout(deps: RolloutDeps): Rollout {
         mission_id: p.mission_id,
         ...(blocked.app ? { app: blocked.app } : {}),
       });
+      // The waiting task is closed by its re-issue (a final block naming the new task): the mission state follows the
+      // re-issued step (findings/consume.ts drive, kanban Done), not a needs_change block nobody will lift.
+      const reissued = created?.task?.task_id;
+      await deps.append([
+        {
+          kind: "task_blocked" as LedgerAppendEventInput["kind"],
+          payload: {
+            task_id: blocked.task_id,
+            run_id: "",
+            block_reason: "needs_change",
+            detail: reissued ? `re-issued as ${reissued} after change ${p.proposal_id}` : `re-issued after change ${p.proposal_id}`,
+            final: true,
+            mission_id: p.mission_id,
+            ...(reissued ? { reissued_as: reissued } : {}),
+          },
+          sensitivity: "internal",
+        },
+      ]);
     },
   };
 }

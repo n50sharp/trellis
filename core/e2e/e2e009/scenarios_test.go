@@ -568,9 +568,13 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 		}
 		return false
 	})
-	if st := r.mission(t).State; st != "running" && st != "done" {
-		t.Fatalf("mission state %q after the change, want running or done", st)
-	}
+	// Spec 011 sc. 6 says "running or done"; with every step done the state machine (aux mission/src/store/states.ts)
+	// goes running -> judging, the only way to done (the goal judgement is scenario 7), so judging is the mission
+	// continuing too. blocked (the needs_change task never lifted) is the failure this guards.
+	waitUntil(t, 20*time.Second, "mission running, judging or done after the change", func() bool {
+		st := r.mission(t).State
+		return st == "running" || st == "judging" || st == "done"
+	})
 }
 
 // dumpEvidence logs, after a failed scenario, each node's aux.log tail, its ledger kind counts and the overlord
