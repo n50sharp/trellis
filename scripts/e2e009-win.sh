@@ -188,7 +188,7 @@ lxc file push -q -r "${TRELLIS_E2E_RELEASE_DIR}" "${CTR}/c/"
 lxc exec "${CTR}" -- sh -c "rmdir /c/rel; mv /c/$(basename "${TRELLIS_E2E_RELEASE_DIR}") /c/rel"
 lxc exec "${CTR}" -- sh -c 'chmod 755 /c/coord.test /c/trellisd; chmod 600 /c/keys/*; ls /c/rel | head -3' 
 lxc config device add "${CTR}" coordport proxy listen="tcp:${HOST_IP}:${COORD_PORT}" connect="tcp:127.0.0.1:${COORD_PORT}" bind=host >/dev/null
-lxc exec "${CTR}" --env TRELLIS_E2E_CHANGE_HALF="${TRELLIS_E2E_CHANGE_HALF:-1}" --env TRELLIS_E2E_COORDINATOR=1 --env TRELLIS_E2E_MINION_OS=windows --env "TRELLIS_E2E_COORD_LISTEN=127.0.0.1:${COORD_PORT}" \
+lxc exec "${CTR}" --env TRELLIS_E2E_CHANGE_HALF="${TRELLIS_E2E_CHANGE_HALF:-1}" --env TRELLIS_E2E_TRUST_MODES="${TRELLIS_E2E_TRUST_MODES:-1}" --env TRELLIS_E2E_SOP_LABEL="${TRELLIS_E2E_SOP_LABEL:-}" --env TRELLIS_E2E_COORDINATOR=1 --env TRELLIS_E2E_MINION_OS=windows --env "TRELLIS_E2E_COORD_LISTEN=127.0.0.1:${COORD_PORT}" \
   --env TRELLIS_E2E_COORD_TOKEN_FILE=/c/keys/coord-token --env TRELLIS_E2E_OVERLORD_AUTHKEY_FILE=/c/keys/authkey-overlord --env TRELLIS_E2E_AUTHKEY_FILE=/c/keys/authkey \
   --env TRELLIS_E2E_REPO_ROOT=/c --env TRELLIS_E2E_TRELLISD_BIN=/c/trellisd --env TRELLIS_E2E_POLICY_DIR=/c/policy \
   --env TRELLIS_E2E_RELEASE_DIR=/c/rel -- /c/coord.test -test.v -test.timeout=45m -test.run='^TestWinLane_Coordinator$' > "${COORD_TMP}/coord.log" 2>&1 &
@@ -228,9 +228,9 @@ fi
 if [[ "${E2E_WIN_SYSTEM:-0}" == "1" ]]; then
   # As SYSTEM via Task Scheduler: launching agent processes as their own OS user (CreateProcessAsUser) needs
   # SeAssignPrimaryTokenPrivilege, which only a LocalSystem context holds. Output goes to a file, polled below.
-  ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E009 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}' -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1}${SKILL_ARGS_TR}\" && schtasks /Run /TN TrellisE2E009"
+  ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E009 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}' -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1} -TrustModes ${TRELLIS_E2E_TRUST_MODES:-1}${SKILL_ARGS_TR}\" && schtasks /Run /TN TrellisE2E009"
 else
-  ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\" -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1}${SKILL_ARGS}" || true
+  ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\" -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1} -TrustModes ${TRELLIS_E2E_TRUST_MODES:-1}${SKILL_ARGS}" || true
 fi
 for _ in $(seq 1 1500); do # up to 50 min (SYSTEM runs are polled; ssh runs have already finished)
   if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" (exit 0) else (exit 1)" >/dev/null 2>&1; then

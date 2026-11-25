@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$CoordURL,
     [string]$Pattern = '^TestWinLane_(Defender|Minion|ChangeHalf)$',
     [string]$ChangeHalf = '1',
+    [string]$TrustModes = '1',
+    [string]$SopLabel = '',
     [string]$WinSkillsDir = '',
     [string]$DriverSkill = 'driver-e2e-app'
 )
@@ -24,6 +26,8 @@ try {
     $env:TRELLIS_E2E_ROLE = 'minion'
     $env:TRELLIS_E2E_MINION_OS = 'windows'
     $env:TRELLIS_E2E_CHANGE_HALF = $ChangeHalf
+    $env:TRELLIS_E2E_TRUST_MODES = $TrustModes
+    $env:TRELLIS_E2E_SOP_LABEL = $SopLabel
     if ($WinSkillsDir -ne '') {
         $env:TRELLIS_E2E_WIN_SKILLS_DIR = $WinSkillsDir
         $env:TRELLIS_E2E_DRIVER_SKILL = $DriverSkill

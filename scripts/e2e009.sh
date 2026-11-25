@@ -40,6 +40,7 @@ if [[ "${DRY}" -eq 1 ]]; then
   echo "  app_origin:    ${TRELLIS_E2E_APP_ORIGIN:-<required in live run; set by the orchestrator>}"
   echo "  app_cmd:       ${TRELLIS_E2E_APP_CMD:-<unset: web source only>}"
   echo "  change_half:   ${TRELLIS_E2E_CHANGE_HALF:-1} (0 skips the change half of S6)"
+  echo "  trust_modes:   ${TRELLIS_E2E_TRUST_MODES:-1} (0 skips the trust modes subtests M1 to M4); sop_label: ${TRELLIS_E2E_SOP_LABEL:-<unset: M3 skips>}"
   echo "  mission_file:  ${TRELLIS_E2E_MISSION_FILE:-core/e2e/e2e009/testdata/mission.json}"
   echo "  chrome_dir:    ${TRELLIS_E2E_CHROME_DIR:-<required in live run>}"
   echo "  owner_login:   ${TRELLIS_E2E_OWNER_LOGIN:-<auto-detected from tailscale status --json>}"
@@ -109,7 +110,7 @@ mkdir -p "$(dirname "${LOG_OUT}")"
 : > "${LOG_OUT}"
 cd "${REPO_ROOT}/core"
 set +e
-TRELLIS_E2E_CHANGE_HALF="${TRELLIS_E2E_CHANGE_HALF:-1}" CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 45m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee -a "${LOG_OUT}"
+TRELLIS_E2E_CHANGE_HALF="${TRELLIS_E2E_CHANGE_HALF:-1}" TRELLIS_E2E_TRUST_MODES="${TRELLIS_E2E_TRUST_MODES:-1}" TRELLIS_E2E_SOP_LABEL="${TRELLIS_E2E_SOP_LABEL:-}" CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 45m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee -a "${LOG_OUT}"
 rc=${PIPESTATUS[0]}
 set -e
 exit "${rc}"

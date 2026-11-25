@@ -43,6 +43,13 @@ type missionSpec struct {
 	FindingText string `json:"finding_text"`
 	SteerText   string `json:"steer_text"`
 	AskNote     string `json:"ask_note"`
+	// Trust is the second mission the trust-mode subtests run (spec 012 scenario 7): its steps wait on gates in the
+	// scripted model until the subtest that needs them has set the mode.
+	Trust struct {
+		Text      string        `json:"text"`
+		Objective string        `json:"objective"`
+		Steps     []missionStep `json:"steps"`
+	} `json:"trust"`
 }
 
 func loadMissionSpec(path string) (missionSpec, error) {
@@ -90,6 +97,13 @@ func (s missionSpec) validate() error {
 	}
 	if markerOf(s.Text) != "plan" && markerOf(s.Objective) != "plan" {
 		return errors.New("text or objective must carry E9[plan] (the planner turn marker)")
+	}
+	for i, st := range s.Trust.Steps {
+		if m := markerOf(st.Instruction); m == "" || seen[m] || st.Minion < 0 || st.Minion > 1 {
+			return fmt.Errorf("trust step %d needs its own E9[<marker>] tag and minion 0 or 1", i+1)
+		} else {
+			seen[m] = true
+		}
 	}
 	if s.Gap.Need == "" || s.FindingText == "" || s.SteerText == "" {
 		return errors.New("gap.need, finding_text and steer_text are required")
@@ -153,6 +167,22 @@ func (s missionSpec) planReply(nodeIDs []string, origin string) string {
 	return string(b)
 }
 
+// trustPlanReply is the planner's answer for the trust mission: the same format as planReply, over Trust.Steps.
+func (s missionSpec) trustPlanReply(nodeIDs []string, origin string) string {
+	type step struct {
+		Instruction   string `json:"instruction"`
+		Assignee      string `json:"assignee"`
+		AppOrigin     string `json:"app_origin"`
+		CriterionRefs []int  `json:"criterion_refs"`
+	}
+	var steps []step
+	for _, st := range s.Trust.Steps {
+		steps = append(steps, step{Instruction: st.Instruction, Assignee: "minion:" + nodeIDs[st.Minion], AppOrigin: origin, CriterionRefs: []int{1}})
+	}
+	b, _ := json.Marshal(map[string]any{"steps": steps})
+	return string(b)
+}
+
 // gate holds a minion turn on a tool call until the scenario that watches it opens the gate.
 type gate struct {
 	once sync.Once
@@ -180,6 +210,8 @@ type missionScript struct {
 	nodeIDs func() []string
 	hold4   *gate
 	hold5   *gate
+	// trust is the scripted M1 to M3 turns of the trust mission (trust_modes_test.go); nil until M1 sets it up.
+	trust *trustScript
 
 	mu        sync.Mutex
 	steerSeen bool
@@ -189,6 +221,14 @@ type missionScript struct {
 func (ms *missionScript) reply(req *upstreamRequest, nth int) upstreamReply {
 	watched := markerOf(ms.spec.Steps[0].Instruction)
 	gapMarker := markerOf(ms.spec.Gap.Instruction)
+	if ms.trust != nil {
+		if req.Marker == "tplan" {
+			return upstreamReply{Text: []string{ms.spec.trustPlanReply(ms.nodeIDs(), ms.origin)}}
+		}
+		if ms.trust.handles(req.Marker) {
+			return ms.trust.reply(req, nth)
+		}
+	}
 	switch req.Marker {
 	case "plan":
 		return upstreamReply{Text: []string{ms.planText()}}

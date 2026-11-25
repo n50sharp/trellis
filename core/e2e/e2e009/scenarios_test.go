@@ -112,8 +112,9 @@ func TestE2E009MissionCore(t *testing.T) {
 		spec: rig.mission, origin: rig.env.appOrigin, hold4: newGate(), hold5: newGate(),
 		nodeIDs: func() []string { return []string{rig.mns[0].nodeID, rig.mns[1].nodeID} },
 	}
+	ms.trust = newTrustScript()
 	rig.upstream.setScript(ms.reply)
-	t.Cleanup(func() { ms.hold4.open(); ms.hold5.open() })
+	t.Cleanup(func() { ms.hold4.open(); ms.hold5.open(); ms.trust.openAll() })
 	r := &run{rig: rig, script: ms, taskOf: map[string]string{}}
 
 	for _, sc := range []struct {
@@ -132,6 +133,8 @@ func TestE2E009MissionCore(t *testing.T) {
 			t.Fatalf("%s failed; later scenarios depend on it", sc.name)
 		}
 	}
+	// Spec 012 scenario 7: the trust modes on a second mission (trust_modes_test.go), after S6.
+	t.Run("TrustModes", func(t *testing.T) { r.trustModes(t, ms.trust) })
 }
 
 // --- read side helpers --------------------------------------------------------------------------------------
