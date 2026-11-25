@@ -71,7 +71,8 @@ func TestTermRunOverRPC(t *testing.T) {
 	call := func(cmd string, maxBytes int) (map[string]any, string) {
 		id++
 		params := map[string]any{"request_id": fmt.Sprintf("r%d", id), "command": cmd, "approved_by": "human:owner@example.test", "max_bytes": maxBytes}
-		r := sendRPC(t, conn, rd, map[string]any{"jsonrpc": "2.0", "id": id, "method": "term.run", "params": params})
+		r := sendRPC(t, conn, rd, map[string]any{"jsonrpc": "2.0", "id": id, "method": "term.run", "params": params,
+			"request_id": fmt.Sprintf("transport-%d", id)}) // the aux client sends its own idempotency key too
 		if r.Error != nil {
 			t.Fatalf("term.run %q: %+v", cmd, r.Error)
 		}

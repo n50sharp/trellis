@@ -811,8 +811,10 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 	}
 
 	reqID, cleanParams := extractRequestIDAndCleanParams(req.RequestID, req.Params)
-	if reqID != "" {
-		ctx = context.WithValue(ctx, requestIDKey{}, reqID) // handlers that record the call (term.run) keep the caller's id
+	if pid := paramRequestID(req.Params); pid != "" {
+		// handlers that record the call (term.run) keep the id the caller named in params, which the aux client sends
+		// next to its own top-level idempotency key
+		ctx = context.WithValue(ctx, requestIDKey{}, pid)
 	}
 	if reqID == "" {
 		return withID(s.execute(ctx, principal, req.Method, cleanParams), id)
@@ -908,8 +910,19 @@ func marshalNoEscape(v any) (json.RawMessage, error) {
 	return json.RawMessage(bytes.TrimRight(buf.Bytes(), "\n")), nil
 }
 
-// requestIDKey carries the call's request_id (the idempotency key, already stripped from params) to its handler.
+// requestIDKey carries the request_id named in the call's params (stripped before dispatch) to its handler.
 type requestIDKey struct{}
+
+// paramRequestID is the request_id named inside params ("" when there is none).
+func paramRequestID(raw json.RawMessage) string {
+	var p struct {
+		RequestID string `json:"request_id"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.RequestID)
+}
 
 func requestIDFrom(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey{}).(string)
