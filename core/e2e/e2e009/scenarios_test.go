@@ -138,6 +138,8 @@ func TestE2E009MissionCore(t *testing.T) {
 	t.Run("TrustModes", func(t *testing.T) { r.trustModes(t, ms.trust) })
 	// Spec 013 scenario 8: the fleet tail (fleet_tail_test.go), after the trust modes.
 	t.Run("FleetTail", func(t *testing.T) { r.fleetTail(t, ms.tail) })
+	// Spec 015 scenarios 1 to 6 and 8: the UI flow (ui_flow_test.go), after the fleet tail.
+	t.Run("UIFlow", func(t *testing.T) { r.uiFlow(t) })
 }
 
 // --- read side helpers --------------------------------------------------------------------------------------

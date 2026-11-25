@@ -51,6 +51,8 @@ type e9Rig struct {
 	auxPriv ed25519.PrivateKey
 	// coexist is testdata/coexist.json: the neighbour service started on the overlord container before the install.
 	coexist coexistSpec
+	// ui records what the team showed for each minion while it joined with a labelled front-door line (ui_flow_test.go).
+	ui uiJoinLog
 }
 
 func setupE9Rig(t *testing.T) *e9Rig {
@@ -288,6 +290,7 @@ require_cred = true
 	if err != nil {
 		t.Fatal(err)
 	}
+	basePolicy = uiJoinAsksPolicy(basePolicy)
 	r.ov.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
 	r.ov.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
 	r.ov.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
@@ -350,11 +353,21 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.ov.writeFile(t, "/tmp/e9-mn-authkey", keyRaw, 0o600)
-	line := strings.TrimSpace(r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
-		"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP,
-		"--authkey-file", "/tmp/e9-mn-authkey"))
-	r.ov.mustExec(t, "rm", "-f", "/tmp/e9-mn-authkey")
+	idx := 0
+	for i, mm := range r.mns {
+		if mm == m {
+			idx = i
+		}
+	}
+	// Spec 015 U3: with the UI flow on, the line is minted by the front door with the team member's label.
+	line := r.uiInstallLine(t, idx, strings.TrimSpace(string(keyRaw)))
+	if line == "" {
+		r.ov.writeFile(t, "/tmp/e9-mn-authkey", keyRaw, 0o600)
+		line = strings.TrimSpace(r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "invite", "--os", "linux",
+			"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP,
+			"--authkey-file", "/tmp/e9-mn-authkey"))
+		r.ov.mustExec(t, "rm", "-f", "/tmp/e9-mn-authkey")
+	}
 
 	_, jarg, err := extractJoinArg(line)
 	if err != nil {
@@ -392,6 +405,7 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	if m.nodeID == "" {
 		t.Fatalf("%s missing fleetd/node_id after join", m.host)
 	}
+	r.uiApprove(t, idx, m.nodeID)
 	r.ov.mustExec(t, "/opt/trellis/bin/trellisd", "node", "scope", m.nodeID, "add", "work",
 		"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP)
 

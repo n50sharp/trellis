@@ -1,0 +1,63 @@
+{
+  "welcome": {
+    "name": "Example Owner",
+    "provider": "nous",
+    "model": "deepseek/deepseek-v4-flash-0731",
+    "key": "test-key-ui-flow-0001"
+  },
+  "assist": {
+    "text": "E9[uassist] Help me set up a mission for the example app.",
+    "say": "Here is a draft of the objectives.",
+    "patch": {
+      "objective": "Check the example app main view",
+      "sub_objectives": [
+        "Open the main view",
+        "Report what is shown"
+      ]
+    }
+  },
+  "mission": {
+    "text": "E9[uplan] Review the example app main view.",
+    "objective": "Review the example app main view and report what is on it",
+    "success_criteria": [
+      "The main view was opened and described"
+    ],
+    "sub_objectives": [
+      "Open the main view of the example app",
+      "Describe the main view in one sentence"
+    ],
+    "roles": [
+      {
+        "name": "Viewer",
+        "does": "opens the main view"
+      },
+      {
+        "name": "Reporter",
+        "does": "describes what is shown"
+      }
+    ],
+    "steps": [
+      "E9[u1] Open the main view of the example app and list the panes.",
+      "E9[u2] Describe the main view in one sentence."
+    ]
+  },
+  "team": [
+    {
+      "member_id": "ui-agent-1",
+      "name": "Example agent one"
+    },
+    {
+      "member_id": "ui-agent-2",
+      "name": "Example agent two"
+    }
+  ],
+  "terminal": {
+    "approve_command": "echo ui-flow-ok-$((40+2))",
+    "approve_output": "ui-flow-ok-42",
+    "deny_command": "echo ui-flow-no-$((90+9))",
+    "deny_output": "ui-flow-no-99",
+    "stop_command": "echo ui-flow-stop-$((1+1))",
+    "stop_output": "ui-flow-stop-2",
+    "forbidden": "cat /root/.ssh/id_ed25519"
+  }
+}
