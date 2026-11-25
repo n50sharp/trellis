@@ -1409,13 +1409,29 @@ func (r *e8Rig) boxLedgerAll(t *testing.T, box *lxdBox) []api.EventRecord {
 	var out []api.EventRecord
 	from := int64(1)
 	for {
-		raw, err := callBoxRPC(box, e8CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": from, "limit": 500})
-		if err != nil {
-			t.Fatalf("%s ledger.read: %v", box.name, err)
-		}
+		// The rig polls the ledger many times a second through lxc exec; under load an exec now and then returns
+		// no output. Retry a few times before failing the scenario on a harness read.
 		var res api.LedgerReadResult
-		if err := json.Unmarshal(raw, &res); err != nil {
-			t.Fatalf("decode ledger.read: %v", err)
+		var rerr error
+		for attempt := 0; attempt < 4; attempt++ {
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt) * 250 * time.Millisecond)
+			}
+			raw, err := callBoxRPC(box, e8CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": from, "limit": 500})
+			if err != nil {
+				rerr = fmt.Errorf("%s ledger.read: %v", box.name, err)
+				continue
+			}
+			res = api.LedgerReadResult{}
+			if err := json.Unmarshal(raw, &res); err != nil {
+				rerr = fmt.Errorf("decode ledger.read: %v", err)
+				continue
+			}
+			rerr = nil
+			break
+		}
+		if rerr != nil {
+			t.Fatal(rerr)
 		}
 		out = append(out, res.Events...)
 		if len(res.Events) < 500 {
