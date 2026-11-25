@@ -24,6 +24,7 @@ function release() {
 
 function setup(failNode?: string) {
   const sends: any[] = [];
+  const applied: any[] = [];
   const events: any[] = [];
   let n = 0;
   const nodes = [
@@ -39,6 +40,7 @@ function setup(failNode?: string) {
     call: async (m, p: any) => {
       if (m === "core.hello") return { node_id: "self", role: "overlord", core_version: "1.1.0", aux_version: "1.1.0" };
       if (m === "fleet.status") return { role: "overlord", nodes, health };
+      if (m === "release.apply") { applied.push(p); return { ok: true, restart: false }; }
       if (m === "blob.put") return { sha256: "sha256:" + ++n, size: 3 };
       if (m === "fleet.send") {
         sends.push(p);
@@ -50,7 +52,7 @@ function setup(failNode?: string) {
     },
     append: async (k, p) => (events.push({ k, ...(p as object) }), {}),
   });
-  return { ro, sends, events };
+  return { ro, sends, events, applied };
 }
 
 test("lists releases with their targets", () => {
@@ -60,10 +62,12 @@ test("lists releases with their targets", () => {
 });
 
 test("node by node, overlord last, artifacts picked per os/arch, bare node gets aux", async () => {
-  const { ro, sends, events } = setup();
+  const { ro, sends, events, applied } = setup();
   const r = await ro.rollout({ version: "1.2.0", by: "owner" });
   assert.equal(r.ok, true);
-  assert.deepEqual(sends.map((s) => s.to), ["a.example.test", "w.example.test", "self"]);
+  // the overlord (last) applies locally: no bus offer to itself, release.apply instead, the core part restarts it
+  assert.deepEqual(sends.map((s) => s.to), ["a.example.test", "w.example.test"]);
+  assert.equal(applied.length, 1);
   assert.equal(sends[1].payload.targets[0].os, "windows");
   assert.deepEqual(events.map((e) => e.k), ["update_offered", "update_offered", "update_offered"]);
   assert.equal(r.offer_ids.length, 3);

@@ -139,10 +139,31 @@ export function createRollout(opts: {
     if (ev.phase === "done" || ev.phase === "failed") waiters.get(ev.offer_id)?.(ev);
   }
 
+  // blob.put takes at most 4 MiB a call, so a bundle goes up in chunks of one upload (core stores the whole on the last).
+  const CHUNK = 2 * 1024 * 1024;
   async function blob(file: string): Promise<{ ref: string; size: number }> {
-    const data = fs.readFileSync(file).toString("base64");
-    const r = (await opts.call("blob.put", { data, content_type: "application/octet-stream", encoding: "base64" })) as { sha256: string; size: number };
-    return { ref: r.sha256, size: r.size };
+    const fd = fs.openSync(file, "r");
+    try {
+      const total = fs.fstatSync(fd).size;
+      const uploadId = "up-" + crypto.randomUUID();
+      const buf = Buffer.alloc(CHUNK);
+      let off = 0;
+      for (;;) {
+        const n = fs.readSync(fd, buf, 0, CHUNK, off);
+        off += n;
+        const final = off >= total;
+        const r = (await opts.call("blob.put", {
+          data: buf.subarray(0, n).toString("base64"), content_type: "application/octet-stream", encoding: "base64",
+          upload_id: uploadId, final,
+        })) as { sha256?: string; size: number };
+        if (final) {
+          if (!r.sha256) throw new Error("blob.put returned no hash");
+          return { ref: r.sha256, size: r.size };
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   async function rollout(req: { version: string; nodes?: string[]; by?: string }) {
@@ -164,13 +185,41 @@ export function createRollout(opts: {
       for (const a of picked) {
         const art = await blob(a.file);
         const sig = await blob(a.file + ".sig.json");
-        await opts.call("fleet.send_object", { to: n.node, ref: art.ref });
-        await opts.call("fleet.send_object", { to: n.node, ref: sig.ref });
+        if (n.node !== self) {
+          await opts.call("fleet.send_object", { to: n.node, ref: art.ref });
+          await opts.call("fleet.send_object", { to: n.node, ref: sig.ref });
+        }
         targets.push({ name: a.name, kind: a.kind, os: a.os, arch: a.arch, ref: art.ref, sig_ref: sig.ref, size: art.size, sha256: art.ref });
       }
       const offer_id = crypto.randomUUID();
       const by = req.by ?? "owner";
       offerNode.set(offer_id, n.node);
+      if (n.node === self) {
+        // The overlord does not offer to itself over the fleet bus (it holds no work scope on itself): it applies
+        // the signed targets here, last, and records the same update_offered / update_result a minion would.
+        phases.set(n.node, { phase: "applying" });
+        await opts.append("update_offered", {
+          offer_id, version: req.version, node: n.node, targets: targets.map((t) => ({ name: t["name"], kind: t["kind"] })), by,
+        });
+        offer_ids.push(offer_id);
+        const hasCore = targets.some((t) => t["kind"] === "core");
+        try {
+          const r = (await opts.call("release.apply", {
+            targets: targets.map((t) => ({ name: t["name"], kind: t["kind"], ref: t["ref"], sig_ref: t["sig_ref"] })),
+          })) as { ok?: boolean; restart?: boolean };
+          if (r && r.ok === false) throw new Error("release.apply refused");
+          if (!hasCore && !r?.restart) {
+            phases.set(n.node, { phase: "done" });
+            await opts.append("update_result", { offer_id, version: req.version, phase: "done", kind: "aux" });
+          }
+        } catch (e) {
+          const error = String((e as Error).message ?? e);
+          phases.set(n.node, { phase: "failed", error });
+          await opts.append("update_result", { offer_id, version: req.version, phase: "failed", error });
+          return { ok: false, offer_ids, error: `${n.node}: ${error}` };
+        }
+        continue;
+      }
       phases.set(n.node, { phase: "offered" });
       const waiting = waitResult(offer_id);
       await opts.call("fleet.send", {
