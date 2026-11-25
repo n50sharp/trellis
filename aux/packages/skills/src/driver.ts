@@ -134,7 +134,7 @@ export function compareDriverVersions(a: string | null | undefined, b: string | 
   return (b ?? "").localeCompare(a ?? "");
 }
 
-function matchOrigin(pattern: string, target: string): boolean {
+export function matchOrigin(pattern: string, target: string): boolean {
   if (!pattern || !target) return false;
   const p = pattern.trim();
   const t = target.trim();
