@@ -88,14 +88,7 @@ func (r *Runtime) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ops/setup/install-line", r.handleSetupInstallLine)
 	mux.HandleFunc("POST /ops/setup/approve/{node_id}", r.handleSetupApprove)
 	mux.HandleFunc("POST /ops/setup/provider", r.handleSetupProvider)
-}
-
-// handleSetupProvider is owner only. STUB(T193): answers 503 until T193 stores the provider and its key.
-func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
-	if _, ok := r.missionOwner(w, q); !ok {
-		return
-	}
-	canvasErr(w, errs.New(errs.EUnavailable, "provider setup not built"))
+	mux.HandleFunc("GET /ops/setup/provider", r.handleSetupProviderGet)
 }
 
 func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
@@ -132,7 +125,7 @@ func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
 	c := st.Canvas
 	c.OwnerLogin = login
 	r.SetCanvas(c)
-	http.Redirect(w, q, "/mission/static/setup.html", http.StatusFound)
+	http.Redirect(w, q, "/mission/static/welcome.html", http.StatusFound)
 }
 
 func (r *Runtime) handleSetupStatus(w http.ResponseWriter, q *http.Request) {

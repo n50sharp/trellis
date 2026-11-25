@@ -57,6 +57,7 @@ type Handler struct {
 	Budget   BudgetGate          // T041: stop gate for model profiles (nil = not gated)
 	Pool     *budget.Pool        // T041: credential pool (nil = one is made on first use)
 
+	profMu    sync.RWMutex // guards Profiles after start (SetProfiles)
 	auditOnce sync.Once
 	poolOnce  sync.Once
 	audit     *audit.Recorder
@@ -78,6 +79,14 @@ func (h *Handler) Refresh() {
 	}
 	h.redact.Set(named)
 	std.Set(named)
+}
+
+// SetProfiles swaps the profile set without a restart (T193) and refreshes the redaction set.
+func (h *Handler) SetProfiles(p map[string]*Profile) {
+	h.profMu.Lock()
+	h.Profiles = p
+	h.profMu.Unlock()
+	h.Refresh()
 }
 
 // Redact redacts b with this handler's current secret set.
@@ -124,7 +133,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		return http.StatusNotFound, errs.New(errs.ENotFound, "not an egress path")
 	}
 	name, rest, _ := strings.Cut(rest, "/")
+	h.profMu.RLock()
 	p := h.Profiles[name]
+	h.profMu.RUnlock()
 	if p == nil {
 		return http.StatusNotFound, errs.New(errs.ENotFound, fmt.Sprintf("unknown egress profile %q", name))
 	}

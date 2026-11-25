@@ -84,6 +84,27 @@ func TestGoldenCases(t *testing.T) {
 	}
 }
 
+// T193: every provider host is permitted for an agent at risk 1 to 3; an unlisted host still asks.
+func TestProviderHostsPermitted(t *testing.T) {
+	t.Parallel()
+	eng, _ := loadDefaultEngine(t)
+	decide := func(host string, risk int) policy.Effect {
+		d := eng.Decide(policy.Request{Principal: "agent:coder", Action: "net.request",
+			Resource: policy.Resource{Host: host}, Context: policy.Context{Risk: risk, WorkspaceRoot: "/srv/trellis/ws/coder"}})
+		return d.Effect
+	}
+	for _, h := range []string{"inference-api.nousresearch.com", "generativelanguage.googleapis.com", "openrouter.ai"} {
+		for risk := 1; risk <= 3; risk++ {
+			if e := decide(h, risk); e != policy.Permit {
+				t.Fatalf("%s risk %d = %s, want permit", h, risk, e)
+			}
+		}
+	}
+	if e := decide("unlisted.example.test", 2); e == policy.Permit {
+		t.Fatalf("unlisted host = %s, want not permit", e)
+	}
+}
+
 func TestSwapAtomicAndBrokenBundle(t *testing.T) {
 	t.Parallel()
 	eng, defaultBundle := loadDefaultEngine(t)

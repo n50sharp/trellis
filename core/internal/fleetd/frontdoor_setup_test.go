@@ -123,8 +123,8 @@ func TestFrontDoorSetupClaimAndOpsFlow(t *testing.T) {
 
 	// Untagged device claims once -> writes owner_login, sets live owner, consumes token, 302.
 	resp, _ := setupDo(t, ov, owner, "GET", "/setup/claim?t="+tok, nil)
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/mission/static/setup.html" {
-		t.Fatalf("claim = %d Location=%q, want 302 /mission/static/setup.html", resp.StatusCode, resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/mission/static/welcome.html" {
+		t.Fatalf("claim = %d Location=%q, want 302 /mission/static/welcome.html", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	// Second claim with the same token is refused.
 	if resp, _ := setupDo(t, ov, owner, "GET", "/setup/claim?t="+tok, nil); resp.StatusCode != http.StatusForbidden {

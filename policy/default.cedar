@@ -29,6 +29,9 @@ when {
 	resource.host_class != "invalid" &&
 	(resource.host == "api.anthropic.com" ||
 	 resource.host == "api.openai.com" ||
+	 resource.host == "inference-api.nousresearch.com" ||
+	 resource.host == "generativelanguage.googleapis.com" ||
+	 resource.host == "openrouter.ai" ||
 	 resource.host like "*.trellis.internal") &&
 	context.risk >= 1 &&
 	context.risk <= 3
@@ -62,6 +65,9 @@ when {
 	resource.host_class != "invalid" &&
 	(resource.host == "api.anthropic.com" ||
 	 resource.host == "api.openai.com" ||
+	 resource.host == "inference-api.nousresearch.com" ||
+	 resource.host == "generativelanguage.googleapis.com" ||
+	 resource.host == "openrouter.ai" ||
 	 resource.host like "*.trellis.internal") &&
 	context.risk >= 1 &&
 	context.risk <= 2

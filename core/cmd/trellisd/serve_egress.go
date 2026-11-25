@@ -6,10 +6,14 @@ package main
 import (
 	"flag"
 	"fmt"
+	"maps"
+	"net/url"
+	"slices"
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/egress"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/telemetry"
 	"trellis.dev/core/internal/vault"
 )
@@ -35,6 +39,9 @@ func serveEgress(srv *api.Server, path string, rec *telemetry.Recorder, v *vault
 		h.Policy = srv.Policy
 	}
 	h.Refresh()
+	if v != nil {
+		fleetd.SetProviderBackend(providerBackend(v, h, path)) // T193 POST /ops/setup/provider
+	}
 	srv.HTTP = h
 	srv.Redact = egress.Redact
 	return h, nil
@@ -48,3 +55,38 @@ func (noVault) Use(_, name, _, _, _ string) ([]byte, error) {
 }
 
 func (noVault) Values() [][]byte { return nil }
+
+// providerBackend lets the front door route write a provider profile into egress.toml and reload h.
+func providerBackend(v *vault.Vault, h *egress.Handler, path string) *fleetd.ProviderBackend {
+	return &fleetd.ProviderBackend{Vault: v,
+		Upsert: func(name string, u *url.URL, secret, header, scheme string) error {
+			if err := egress.UpsertProfile(path, &egress.Profile{Name: name, BaseURL: u, Secret: secret, Header: header,
+				Scheme: scheme, TimeoutS: 120, Model: true, Provider: name}); err != nil {
+				return err
+			}
+			ps, err := egress.Load(path)
+			if err != nil {
+				return err
+			}
+			h.SetProfiles(ps)
+			return nil
+		},
+		Show: func(name string) (string, string, error) {
+			ps, err := egress.Load(path)
+			if err != nil {
+				return "", "", err
+			}
+			if name == "" {
+				for _, n := range slices.Sorted(maps.Keys(ps)) {
+					if ps[n].Model {
+						name = n
+						break
+					}
+				}
+			}
+			if p := ps[name]; p != nil {
+				return name, p.BaseURL.String(), nil
+			}
+			return name, "", nil
+		}}
+}

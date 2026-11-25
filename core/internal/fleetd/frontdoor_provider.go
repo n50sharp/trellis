@@ -1,0 +1,113 @@
+// POST and GET /ops/setup/provider: the AI key goes into the vault, the provider profile into egress.toml,
+// and the running egress handler is reloaded (spec 015 design decision 2 and scenario 1; T193).
+package fleetd
+
+import (
+	"cmp"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/vault"
+)
+
+// ProviderBackend is what the route needs from the running core (fleetd cannot import egress: egress -> api -> fleetd).
+type ProviderBackend struct {
+	Vault *vault.Vault
+	// Upsert writes [profile.<name>] to egress.toml and makes the running egress handler use it.
+	Upsert func(name string, baseURL *url.URL, secret, header, scheme string) error
+	// Show returns the named profile (or, for "", the first model profile): its name and base_url.
+	Show func(name string) (provider, baseURL string, err error)
+}
+
+var (
+	providerBackend atomic.Pointer[ProviderBackend]
+	providerMu      sync.Mutex
+	providerName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+)
+
+// SetProviderBackend is called by trellisd serve once the vault and the egress handler exist.
+func SetProviderBackend(b *ProviderBackend) { providerBackend.Store(b) }
+
+func providerKeySet(v *vault.Vault, provider string) bool {
+	for _, m := range v.List(vault.ScopeNode) {
+		if m.Name == "provider."+provider && m.Revoked == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
+	login, ok := r.missionOwner(w, q)
+	if !ok {
+		return
+	}
+	b := providerBackend.Load()
+	if b == nil || b.Vault == nil || b.Upsert == nil {
+		canvasErr(w, errs.New(errs.EUnavailable, "provider setup: vault or egress not running"))
+		return
+	}
+	var in struct {
+		Provider  string `json:"provider"`
+		BaseURL   string `json:"base_url"`
+		API       string `json:"api"`
+		Model     string `json:"model"`
+		Key       string `json:"key"`
+		KeyHeader string `json:"key_header"`
+		KeyScheme string `json:"key_scheme"`
+	}
+	if !decodeCanvas(w, q, 4<<10, &in) {
+		return
+	}
+	name := strings.TrimSpace(in.Provider)
+	u, err := url.Parse(strings.TrimSpace(in.BaseURL))
+	if !providerName.MatchString(name) || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		canvasErr(w, errs.New(errs.EBadRequest, "setup: provider name and an http(s)://host[/path] base_url are required"))
+		return
+	}
+	header, scheme := strings.TrimSpace(in.KeyHeader), strings.TrimSpace(in.KeyScheme)
+	if header == "" {
+		header, scheme = "Authorization", cmp.Or(scheme, "Bearer")
+	}
+	providerMu.Lock()
+	defer providerMu.Unlock()
+	secret := "provider." + name
+	key := strings.TrimSpace(in.Key)
+	switch {
+	case key != "" && providerKeySet(b.Vault, name):
+		err = b.Vault.Rotate(vault.ScopeNode, secret, []byte(key), login)
+	case key != "":
+		err = b.Vault.Put(vault.ScopeNode, secret, []byte(key), login)
+	}
+	if err == nil {
+		err = b.Upsert(name, u, secret, header, scheme)
+	}
+	if err != nil {
+		canvasErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_set": providerKeySet(b.Vault, name)})
+}
+
+// handleSetupProviderGet answers {provider, base_url, key_set} for ?provider=<name>, else the first model profile.
+func (r *Runtime) handleSetupProviderGet(w http.ResponseWriter, q *http.Request) {
+	if _, ok := r.missionOwner(w, q); !ok {
+		return
+	}
+	b := providerBackend.Load()
+	if b == nil || b.Vault == nil {
+		canvasErr(w, errs.New(errs.EUnavailable, "provider setup: vault or egress not running"))
+		return
+	}
+	name, base, err := b.Show(q.URL.Query().Get("provider"))
+	if err != nil {
+		canvasErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"provider": name, "base_url": base, "key_set": name != "" && providerKeySet(b.Vault, name)})
+}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -220,4 +221,42 @@ func unquote(s string) (string, error) {
 		return s[1 : len(s)-1], nil
 	}
 	return "", fmt.Errorf("expected quoted string, got %q", s)
+}
+
+// UpsertProfile writes or replaces the [profile.<p.Name>] section of the file at path atomically (temp
+// file, rename) and keeps every other line byte for byte (T193). The file is created when missing.
+func UpsertProfile(path string, p *Profile) error {
+	old, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	head := "[profile." + p.Name + "]"
+	var kept []string
+	skip := false
+	for _, ln := range strings.SplitAfter(string(old), "\n") {
+		if t := strings.TrimSpace(ln); strings.HasPrefix(t, "[") {
+			skip = t == head
+		}
+		if !skip && ln != "" {
+			kept = append(kept, ln)
+		}
+	}
+	body := strings.TrimRight(strings.Join(kept, ""), "\n")
+	if body != "" {
+		body += "\n\n"
+	}
+	q := strconv.Quote
+	sec := head + "\nbase_url = " + q(p.BaseURL.String()) + "\nsecret = " + q(p.Secret) + "\nheader = " + q(p.Header) + "\n"
+	if p.Scheme != "" {
+		sec += "scheme = " + q(p.Scheme) + "\n"
+	}
+	sec += "model = " + strconv.FormatBool(p.Model) + "\nprovider = " + q(p.Provider) + "\nagents = [" + q("*") + "]\ntimeout_s = " + strconv.Itoa(p.TimeoutS) + "\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body+sec), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

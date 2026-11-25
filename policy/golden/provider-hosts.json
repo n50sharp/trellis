@@ -1,0 +1,21 @@
+{
+  "name": "agent_net_request_nous_host_permit",
+  "description": "Agent net.request to the default Nous provider host is permitted (T193)",
+  "request": {
+    "principal": "agent:coder",
+    "action": "net.request",
+    "resource": {
+      "host": "inference-api.nousresearch.com"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "permit",
+    "reasons": [
+      "permit-agent-core-net"
+    ]
+  }
+}
