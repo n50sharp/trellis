@@ -1,4 +1,4 @@
-// T206 Operation page tests (DOM-free, run through src/ui/operate.static.test.ts).
+// T206b Operation page tests (DOM-free, run through src/ui/operate.static.test.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -33,48 +33,64 @@ function makeOperateDom() {
   sampleTag.hidden = true;
   const missionPicker = make("select", "mission-picker");
   const refreshBtn = make("button", "refresh-missions-btn");
-  const stageSlot = make("div", "stage-slot");
-  const modeSlot = make("div", "mode-slot");
+  const stageBar = make("div", "stage-bar", "stage-slot");
+  const modeSlot = make("div", "mode-slot", "mode-slot");
+  modeSlot.hidden = true;
+  const drawerToggleBtn = make("button", "drawer-toggle-btn");
+  drawerToggleBtn.setAttribute("aria-expanded", "false");
+  const approvalsBadge = make("span", "approvals-badge", "count-pill");
+  approvalsBadge.hidden = true;
+  drawerToggleBtn.append(approvalsBadge);
   const ownerLogin = make("span", "owner-login");
   const stopSlot = make("div", "stop-slot");
-  header.append(missionState, sampleTag, missionPicker, refreshBtn, stageSlot, modeSlot, ownerLogin, stopSlot);
+  header.append(
+    missionState,
+    sampleTag,
+    stageBar,
+    modeSlot,
+    missionPicker,
+    refreshBtn,
+    drawerToggleBtn,
+    ownerLogin,
+    stopSlot,
+  );
 
   const feedback = make("p", "operate-feedback", "feedback-line");
   feedback.hidden = true;
 
-  const main = make("main", "operate-root");
+  const main = make("main", "operate-root", "operate-shell");
+  const left = make("div", "", "operate-left");
   const panePickerMain = make("select", "pane-picker-main");
   const openMainBtn = make("button", "open-main-btn");
   const frameMain = make("iframe", "canvas-frame-main");
   frameMain.hidden = true;
   const emptyMain = make("div", "canvas-empty-main");
 
+  const bottom = make("div", "", "operate-bottom");
+  const terminalSlot = make("div", "terminal-slot");
   const panePickerSecond = make("select", "pane-picker-second");
   const openSecondBtn = make("button", "open-second-btn");
   const frameSecond = make("iframe", "canvas-frame-second");
   frameSecond.hidden = true;
   const emptySecond = make("div", "canvas-empty-second");
 
-  const terminalSlot = make("div", "terminal-slot");
+  bottom.append(terminalSlot, panePickerSecond, openSecondBtn, frameSecond, emptySecond);
+  left.append(panePickerMain, openMainBtn, frameMain, emptyMain, bottom);
+
+  const assistPanel = make("aside", "assist-panel", "assist-panel");
+  const assistSlot = make("div", "assist-slot");
+  assistPanel.append(assistSlot);
+  main.append(left, assistPanel);
+
+  const opsDrawer = make("aside", "ops-drawer", "ops-drawer");
+  opsDrawer.hidden = true;
+  opsDrawer.setAttribute("aria-hidden", "true");
+  const drawerCloseBtn = make("button", "drawer-close-btn");
   const kanban = make("section", "kanban");
   const opsTabs = make("div", "ops-tabs");
-  const assistSlot = make("div", "assist-slot");
+  opsDrawer.append(drawerCloseBtn, kanban, opsTabs);
 
-  main.append(
-    panePickerMain,
-    openMainBtn,
-    frameMain,
-    emptyMain,
-    panePickerSecond,
-    openSecondBtn,
-    frameSecond,
-    emptySecond,
-    terminalSlot,
-    kanban,
-    opsTabs,
-    assistSlot,
-  );
-  doc.body.append(flowSlot, header, feedback, main);
+  doc.body.append(flowSlot, header, feedback, main, opsDrawer);
   return doc;
 }
 
@@ -97,9 +113,10 @@ function makeFakeFetch(routes) {
   return { fetch, calls };
 }
 
-test("operate.html and operate.mjs follow ember.css, textContent-only, and layout slots", () => {
+test("operate.html and operate.mjs follow ember.css, textContent-only, mockup grid, and side drawer", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
   assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|localStorage/);
   assert.doesNotMatch(html, /ryzen/i);
   assert.doesNotMatch(js, /ryzen/i);
@@ -114,8 +131,12 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, and layou
     "#refresh-missions-btn",
     "#new-mission-btn",
     "#mission-state",
-    "#stage-slot",
+    "#stage-bar",
     "#mode-slot",
+    "#drawer-toggle-btn",
+    "#approvals-badge",
+    "#ops-drawer",
+    "#drawer-close-btn",
     "#owner-login",
     "#stop-slot",
     "#canvas-main",
@@ -128,18 +149,29 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, and layou
     assert.ok(html.includes(`id="${id.slice(1)}"`), `missing ${id}`);
   }
   assert.ok(html.includes('href="./mission-setup.html"'), "New mission must link to mission-setup.html");
+  assert.ok(html.includes("Plan &amp; approvals") || html.includes("Plan & approvals"), "drawer button label");
 
+  // Grid order: Main Canvas, Terminal, Canvas 2 in left column; Agent Chat right; Plan & tabs in drawer
   const mainIdx = html.indexOf('id="canvas-main"');
-  const kanbanIdx = html.indexOf('id="kanban"');
   const termIdx = html.indexOf('id="terminal-panel"');
   const secondIdx = html.indexOf('id="canvas-second"');
+  const chatIdx = html.indexOf('id="assist-panel"');
+  const drawerIdx = html.indexOf('id="ops-drawer"');
+  const kanbanIdx = html.indexOf('id="kanban"');
+  const tabsIdx = html.indexOf('id="ops-tabs"');
   assert.ok(
-    mainIdx >= 0 && kanbanIdx > mainIdx && termIdx > kanbanIdx && secondIdx > termIdx,
-    "2x2 grid must place Main Canvas top-left, Mission Plan top-right, Terminal and Canvas 2 below",
+    mainIdx >= 0 && termIdx > mainIdx && secondIdx > termIdx && chatIdx > secondIdx,
+    "grid must place Main Canvas top-left, Terminal and Canvas 2 below, Agent Chat right",
   );
+  assert.ok(
+    drawerIdx > chatIdx && kanbanIdx > drawerIdx && tabsIdx > kanbanIdx,
+    "Mission Plan and ops tabs must live inside the side drawer outside the main grid",
+  );
+  assert.match(css, /grid-template-rows:\s*3fr\s+2fr/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
 });
 
-test("mission picker reads ?mission= first, remembers picked mission, and mounts Stop, mode, approvals and audit", async () => {
+test("mission picker reads ?mission= first, mounts Stop, drawer tabs, and loads live panes only when probe succeeds", async () => {
   const doc = makeOperateDom();
   const storage = makeMemoryStorage();
   const { fetch } = makeFakeFetch({
@@ -179,6 +211,8 @@ test("mission picker reads ?mission= first, remembers picked mission, and mounts
         ],
       },
     }),
+    "GET /canvas/?pane=n1%00p1&embed=1": () => ({ status: 200, body: {} }),
+    "GET /canvas/?pane=n2%00p2&embed=1": () => ({ status: 200, body: {} }),
     "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
     "GET /mission/api/m-2/mode": () => ({ status: 200, body: { mode: "advisor", scope: "mission" } }),
     "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
@@ -200,6 +234,9 @@ test("mission picker reads ?mission= first, remembers picked mission, and mounts
   assert.equal(doc.getElementById("owner-login").textContent, "owner@example.test");
   assert.equal(storage.getItem("trellis.operate.mission"), "m-2");
 
+  // stage-bar.mjs is on main -> the stage bar is the only mode control; the old chip slot is hidden
+  assert.equal(doc.getElementById("mode-slot").hidden, true);
+
   // Main Canvas defaults to first pane, Canvas 2 to second (different from Main)
   const mainFrame = doc.getElementById("canvas-frame-main");
   const secondFrame = doc.getElementById("canvas-frame-second");
@@ -209,9 +246,8 @@ test("mission picker reads ?mission= first, remembers picked mission, and mounts
   assert.equal(secondFrame.src, embedCanvasHref("n2\0p2"));
   assert.notEqual(mainFrame.src, secondFrame.src);
 
-  // Stop, mode, and drawer tabs (Approvals, Alerts, Audit, Findings) are mounted
+  // Stop and drawer tabs (Approvals, Alerts, Audit, Findings) are mounted
   assert.equal(doc.getElementById("stop-slot").dataset.stopMounted, "1");
-  assert.equal(doc.getElementById("mode-slot").dataset.modeMounted, "1");
   const tabIds = op.drawerTabs().ids;
   assert.deepEqual(tabIds, ["approvals", "alerts", "audit", "findings"]);
   assert.ok(op.drawerTabs().open("audit"));
@@ -221,6 +257,7 @@ test("mission picker reads ?mission= first, remembers picked mission, and mounts
   const mainPicker = doc.getElementById("pane-picker-main");
   mainPicker.value = "n2\0p2";
   mainPicker.dispatch("change");
+  await new Promise((r) => setTimeout(r, 10));
   assert.equal(mainFrame.src, embedCanvasHref("n2\0p2"));
   assert.equal(storage.getItem("trellis.operate.pane.m-2.main"), "n2\0p2");
 
@@ -234,17 +271,97 @@ test("mission picker reads ?mission= first, remembers picked mission, and mounts
   op.close();
 });
 
-test("mission without panes shows empty line and pane choice is remembered per mission", async () => {
+test("side drawer is closed by default, opens on button click, closes on close button and Escape, and shows pending approvals badge", async () => {
   const doc = makeOperateDom();
   const storage = makeMemoryStorage();
   const { fetch } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
-      body: { login: "owner@example.test", missions: [{ mission_id: "m-empty", objective: "Empty", state: "draft" }] },
+      body: { login: "owner@example.test", missions: [{ mission_id: "m-1", objective: "First", state: "running" }] },
     }),
-    "GET /mission/api/m-empty/kanban": () => ({ status: 200, body: { mission_id: "m-empty", columns: {}, minions: [] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
     "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
-    "GET /mission/api/m-empty/mode": () => ({ status: 200, body: { mode: "advisor" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({
+      status: 200,
+      body: {
+        approvals: [
+          { request_id: "a1", msg_id: "msg-1", mission_id: "m-1", state: "pending", what: "Run deploy" },
+          { request_id: "a2", msg_id: "msg-2", mission_id: "m-1", state: "pending", what: "Restart db" },
+        ],
+      },
+    }),
+    "GET /mission/api/approvals?state=all": () => ({
+      status: 200,
+      body: {
+        approvals: [
+          { request_id: "a1", msg_id: "msg-1", mission_id: "m-1", state: "pending", what: "Run deploy" },
+          { request_id: "a2", msg_id: "msg-2", mission_id: "m-1", state: "pending", what: "Restart db" },
+        ],
+      },
+    }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: storage,
+    location: { search: "", hash: "" },
+  });
+  await op.ready;
+
+  const drawer = doc.getElementById("ops-drawer");
+  const toggleBtn = doc.getElementById("drawer-toggle-btn");
+  const closeBtn = doc.getElementById("drawer-close-btn");
+  const badge = doc.getElementById("approvals-badge");
+
+  assert.equal(drawer.hidden, true);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, "2");
+
+  toggleBtn.dispatch("click");
+  assert.equal(drawer.hidden, false);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+
+  closeBtn.dispatch("click");
+  assert.equal(drawer.hidden, true);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
+
+  toggleBtn.dispatch("click");
+  assert.equal(drawer.hidden, false);
+  doc.body.dispatch("keydown", { key: "Escape" });
+  assert.equal(drawer.hidden, true);
+
+  op.close();
+});
+
+test("failing pane URL shows clean empty state and never loads an iframe", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { login: "owner@example.test", missions: [{ mission_id: "m-fail", objective: "Fail", state: "running" }] },
+    }),
+    "GET /mission/api/m-fail/kanban": () => ({
+      status: 200,
+      body: {
+        mission_id: "m-fail",
+        columns: {
+          in_progress: [{ task_id: "t1", title: "Broken", minion: "n1", pane_id: "p-bad", state: "in_progress" }],
+        },
+        minions: [],
+      },
+    }),
+    "GET /api/panes": () => ({
+      status: 200,
+      body: { panes: [{ pane_id: "p-bad", node_id: "n1", node_name: "node-1", title: "Broken App" }] },
+    }),
+    "GET /canvas/?pane=n1%00p-bad&embed=1": () => ({
+      status: 502,
+      body: { error: { code: "E_UNAVAILABLE", message: "bad gateway" } },
+    }),
     "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
     "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
   });
@@ -257,15 +374,17 @@ test("mission without panes shows empty line and pane choice is remembered per m
   });
   await op.ready;
 
-  assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
-  assert.equal(doc.getElementById("canvas-empty-main").textContent, EMPTY_PANE_TEXT);
-  assert.equal(doc.getElementById("canvas-frame-second").hidden, true);
-  assert.equal(doc.getElementById("canvas-empty-second").textContent, EMPTY_PANE_TEXT);
+  const mainFrame = doc.getElementById("canvas-frame-main");
+  const mainEmpty = doc.getElementById("canvas-empty-main");
+  assert.equal(mainFrame.hidden, true);
+  assert.equal(mainFrame.src || "", "");
+  assert.equal(mainEmpty.hidden, false);
+  assert.equal(mainEmpty.textContent, EMPTY_PANE_TEXT);
 
   op.close();
 });
 
-test("falls back to sample fixture, shows Sample data tag, and surfaces error envelope code when backend fails", async () => {
+test("sample-data mode shows only Sample data tag, no HTTP 404 banners, and clean empty canvas", async () => {
   const doc = makeOperateDom();
   const storage = makeMemoryStorage();
   const { fetch } = makeFakeFetch({
@@ -284,11 +403,99 @@ test("falls back to sample fixture, shows Sample data tag, and surfaces error en
   await op.ready;
 
   assert.equal(doc.getElementById("sample-tag").hidden, false);
-  assert.match(doc.getElementById("operate-feedback").textContent, /E_UNAVAILABLE/);
+  assert.equal(doc.getElementById("operate-feedback").hidden, true);
+  assert.equal(doc.getElementById("operate-feedback").textContent, "");
+  assert.match(op.state().lastError, /E_UNAVAILABLE/);
   assert.equal(doc.getElementById("mission-picker").value, "m-sample-1");
-  assert.equal(doc.getElementById("canvas-frame-main").hidden, false);
+  assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-empty-main").hidden, false);
+  assert.equal(doc.getElementById("canvas-empty-main").textContent, EMPTY_PANE_TEXT);
 
   op.close();
+});
+
+test("approvals tab works when HTMLCollection lacks .some", async () => {
+  class FakeHTMLCollection {
+    #items;
+    constructor(items) {
+      this.#items = items;
+    }
+    get length() {
+      return this.#items.length;
+    }
+    item(i) {
+      return this.#items[i] ?? null;
+    }
+    flatMap(fn) {
+      return this.#items.flatMap(fn);
+    }
+    map(fn) {
+      return this.#items.map(fn);
+    }
+    push(...args) {
+      return this.#items.push(...args);
+    }
+    splice(...args) {
+      return this.#items.splice(...args);
+    }
+    [Symbol.iterator]() {
+      return this.#items[Symbol.iterator]();
+    }
+  }
+  const prevHTMLCollection = globalThis.HTMLCollection;
+  globalThis.HTMLCollection = FakeHTMLCollection;
+
+  try {
+    const doc = makeOperateDom();
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const el = origCreate(tag);
+      let raw = el.children;
+      Object.defineProperty(el, "children", {
+        get() {
+          return new FakeHTMLCollection(raw);
+        },
+        set(v) {
+          raw = v;
+        },
+      });
+      return el;
+    };
+
+    const opsTabs = doc.createElement("div");
+    opsTabs.id = "ops-tabs";
+    const oldTabs = doc.getElementById("ops-tabs");
+    oldTabs.parentNode.append(opsTabs);
+    oldTabs.remove();
+
+    const { fetch } = makeFakeFetch({
+      "GET /mission/api/missions": () => ({
+        status: 200,
+        body: { login: "owner@example.test", missions: [{ mission_id: "m-1", objective: "First", state: "running" }] },
+      }),
+      "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+      "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+      "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+      "GET /mission/api/approvals?state=all": () => ({ status: 200, body: { approvals: [] } }),
+    });
+
+    const op = mountOperate(doc, {
+      fetch,
+      EventSource: null,
+      sessionStorage: makeMemoryStorage(),
+      location: { search: "", hash: "" },
+    });
+    await op.ready;
+
+    assert.ok(op.drawerTabs().open("approvals"));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.doesNotMatch(doc.getElementById("ops-tabs").textContent, /This tab failed/);
+
+    op.close();
+  } finally {
+    globalThis.HTMLCollection = prevHTMLCollection;
+  }
 });
 
 test("alerts drawer tab reads bare array from /chat and terminal slot remounts on mission switch", async () => {

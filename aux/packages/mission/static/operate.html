@@ -21,14 +21,23 @@
       </div>
 
       <div class="topbar-controls">
+        <div id="stage-bar" class="stage-slot"></div>
+        <div id="mode-slot" class="mode-slot" hidden></div>
         <label class="picker-label" for="mission-picker">Mission</label>
         <select id="mission-picker" aria-label="Select mission">
           <option value="">No missions yet</option>
         </select>
-        <button id="refresh-missions-btn" type="button" class="btn">Refresh</button>
-        <a id="new-mission-btn" href="./mission-setup.html" class="btn btn-primary">New mission</a>
-        <div id="stage-slot" class="stage-slot"></div>
-        <div id="mode-slot" class="mode-slot"></div>
+        <button id="refresh-missions-btn" type="button" class="btn btn-small">Refresh</button>
+        <a id="new-mission-btn" href="./mission-setup.html" class="btn btn-small btn-primary">New mission</a>
+        <button
+          id="drawer-toggle-btn"
+          type="button"
+          class="btn btn-small"
+          aria-expanded="false"
+          aria-controls="ops-drawer"
+        >
+          Plan &amp; approvals <span id="approvals-badge" class="count-pill" hidden>0</span>
+        </button>
         <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
         <div id="stop-slot"></div>
       </div>
@@ -38,29 +47,23 @@
 
     <main id="operate-root" class="operate-shell">
       <div class="operate-left">
-        <div class="operate-grid">
-          <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
-            <div class="panel-header canvas-bar">
-              <h2>Main Canvas</h2>
-              <div class="canvas-controls">
-                <select id="pane-picker-main" aria-label="Main Canvas pane">
-                  <option value="">No pane</option>
-                </select>
-                <button id="open-main-btn" type="button" class="btn btn-small">Open</button>
-              </div>
+        <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
+          <div class="panel-header canvas-bar">
+            <h2>Main Canvas</h2>
+            <div class="canvas-controls">
+              <select id="pane-picker-main" aria-label="Main Canvas pane">
+                <option value="">No pane</option>
+              </select>
+              <button id="open-main-btn" type="button" class="btn btn-small">Open</button>
             </div>
-            <div id="canvas-view-main" class="canvas-view">
-              <iframe id="canvas-frame-main" title="Main Canvas" hidden></iframe>
-              <div id="canvas-empty-main" class="canvas-empty">No pane is open for this mission yet</div>
-            </div>
-          </section>
+          </div>
+          <div id="canvas-view-main" class="canvas-view">
+            <iframe id="canvas-frame-main" title="Main Canvas" hidden></iframe>
+            <div id="canvas-empty-main" class="canvas-empty">No pane is open for this mission yet</div>
+          </div>
+        </section>
 
-          <section id="kanban" class="card panel kanban-panel" aria-label="Mission plan">
-            <div class="panel-header">
-              <h2>Mission Plan</h2>
-            </div>
-          </section>
-
+        <div class="operate-bottom">
           <section id="terminal-panel" class="card panel terminal-panel" aria-label="Terminal">
             <div id="terminal-slot" class="terminal-slot"></div>
           </section>
@@ -81,16 +84,27 @@
             </div>
           </section>
         </div>
-
-        <section id="ops-drawer" class="card panel ops-drawer" aria-label="Operations drawer">
-          <div id="ops-tabs" class="ops-tabs"></div>
-        </section>
       </div>
 
       <aside id="assist-panel" class="card panel assist-panel" aria-label="Agent Chat">
         <div id="assist-slot" class="assist-slot"></div>
       </aside>
     </main>
+
+    <aside id="ops-drawer" class="card ops-drawer" aria-label="Plan and approvals" aria-hidden="true" hidden>
+      <div class="ops-drawer-head">
+        <h2>Plan &amp; approvals</h2>
+        <button id="drawer-close-btn" type="button" class="btn btn-small" aria-label="Close plan and approvals">
+          Close
+        </button>
+      </div>
+      <section id="kanban" class="card panel kanban-panel" aria-label="Mission plan">
+        <div class="panel-header">
+          <h3>Mission Plan</h3>
+        </div>
+      </section>
+      <div id="ops-tabs" class="ops-tabs"></div>
+    </aside>
 
     <script type="module" src="./operate.mjs"></script>
   </body>

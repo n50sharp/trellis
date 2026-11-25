@@ -1,4 +1,5 @@
-// Trellis Operation page (spec 015 scenario 4, design decisions 8 & 9; tasks.md T206).
+// Trellis Operation page (spec 015 scenario 4, design decisions 8 & 9; tasks.md T206 / T206b).
+// Layout matches docs/ui-mockups-2026-11-25/4-operation.html; Mission Plan & tabs live in #ops-drawer.
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
 import { renderAudit } from "./audit-tab.mjs";
@@ -15,6 +16,18 @@ const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
 
 export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
+
+/** Ensure HTMLCollection supports .some() for modules (tabs-approvals.mjs) that call children.some(). */
+function ensureHtmlCollectionSome() {
+  if (typeof HTMLCollection !== "undefined" && typeof HTMLCollection.prototype?.some !== "function") {
+    Object.defineProperty(HTMLCollection.prototype, "some", {
+      value: Array.prototype.some,
+      configurable: true,
+      writable: true,
+    });
+  }
+}
+ensureHtmlCollectionSome();
 
 export const SAMPLE_FIXTURE = {
   login: "owner@example.test",
@@ -130,6 +143,34 @@ async function apiJson(doFetch, url, init = {}) {
   return data;
 }
 
+function makeSampleFetch(board) {
+  return async (url) => {
+    const path = String(url || "");
+    if (path.includes("/kanban")) {
+      return { ok: true, status: 200, json: async () => board };
+    }
+    if (path.includes("/ops/stop")) {
+      return { ok: true, status: 200, json: async () => ({ stopped: false }) };
+    }
+    if (path.includes("/approvals")) {
+      return { ok: true, status: 200, json: async () => ({ approvals: [] }) };
+    }
+    if (path.includes("/audit")) {
+      return { ok: true, status: 200, json: async () => ({ rows: [], verified: { ok: true, count: 0 } }) };
+    }
+    if (path.includes("/findings")) {
+      return { ok: true, status: 200, json: async () => ({ findings: [] }) };
+    }
+    if (path.includes("/chat")) {
+      return { ok: true, status: 200, json: async () => [] };
+    }
+    if (path.includes("/mode")) {
+      return { ok: true, status: 200, json: async () => ({ mode: "operator", scope: "mission" }) };
+    }
+    return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "sample mode" } }) };
+  };
+}
+
 function setStatePill(node, missionState) {
   if (!node) return;
   const label = missionState || "No mission";
@@ -202,6 +243,7 @@ async function loadOptionalModule(specifier, exportName) {
 }
 
 export function mountOperate(rootOrDoc, opts = {}) {
+  ensureHtmlCollectionSome();
   const doc = rootOrDoc?.ownerDocument ?? rootOrDoc ?? (typeof document !== "undefined" ? document : null);
   if (!doc) throw new Error("document is required");
   const getById = (id) => doc.getElementById?.(id) ?? null;
@@ -224,8 +266,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     sampleTag: getById("sample-tag"),
     missionPicker: getById("mission-picker"),
     refreshBtn: getById("refresh-missions-btn"),
-    stageSlot: getById("stage-slot"),
+    stageSlot: getById("stage-bar") ?? getById("stage-slot"),
     modeSlot: getById("mode-slot"),
+    drawerToggleBtn: getById("drawer-toggle-btn"),
+    approvalsBadge: getById("approvals-badge"),
+    opsDrawer: getById("ops-drawer"),
+    drawerCloseBtn: getById("drawer-close-btn"),
     ownerLogin: getById("owner-login"),
     stopSlot: getById("stop-slot"),
     feedback: getById("operate-feedback"),
@@ -251,8 +297,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panes: [],
     sampleMode: false,
     lastError: "",
+    drawerOpen: false,
   };
 
+  const probeSeq = { main: 0, second: 0 };
   let kanbanHandle = null;
   let modeHandle = null;
   let stopHandle = null;
@@ -261,32 +309,71 @@ export function mountOperate(rootOrDoc, opts = {}) {
   let terminalHandle = null;
   let drawerTabs = null;
 
+  function activeFetch() {
+    return state.sampleMode ? makeSampleFetch(state.board) : doFetch;
+  }
+
+  function activeES() {
+    return state.sampleMode ? null : ES;
+  }
+
   function setFeedback(text) {
     state.lastError = text || "";
     if (!el.feedback) return;
+    if (state.sampleMode) {
+      el.feedback.textContent = "";
+      el.feedback.hidden = true;
+      return;
+    }
     el.feedback.textContent = text || "";
     el.feedback.hidden = !text;
   }
 
-  function applyCanvasChoice(slot, picker, frame, emptyEl, key) {
-    if (picker) picker.value = key;
-    if (!frame || !emptyEl) return;
-    if (!key) {
-      frame.hidden = true;
-      frame.removeAttribute?.("src");
-      if ("src" in frame) frame.src = "";
-      emptyEl.textContent = EMPTY_PANE_TEXT;
-      emptyEl.hidden = false;
-      return;
+  function setDrawerOpen(open) {
+    state.drawerOpen = Boolean(open);
+    if (el.opsDrawer) {
+      el.opsDrawer.hidden = !state.drawerOpen;
+      el.opsDrawer.setAttribute?.("aria-hidden", state.drawerOpen ? "false" : "true");
     }
-    const src = embedCanvasHref(key);
-    frame.setAttribute?.("src", src);
-    frame.src = src;
-    frame.hidden = false;
-    emptyEl.hidden = true;
+    if (el.drawerToggleBtn) {
+      el.drawerToggleBtn.setAttribute?.("aria-expanded", state.drawerOpen ? "true" : "false");
+    }
   }
 
-  function renderPanePickers() {
+  setDrawerOpen(false);
+
+  function showEmptyCanvas(frame, emptyEl) {
+    frame.hidden = true;
+    frame.removeAttribute?.("src");
+    if ("src" in frame) frame.src = "";
+    emptyEl.textContent = EMPTY_PANE_TEXT;
+    emptyEl.hidden = false;
+  }
+
+  async function applyCanvasChoice(slot, picker, frame, emptyEl, key) {
+    if (picker) picker.value = key;
+    if (!frame || !emptyEl) return;
+    const seq = ++probeSeq[slot];
+    showEmptyCanvas(frame, emptyEl);
+    if (!key) return;
+
+    const src = embedCanvasHref(key);
+    const probeFetch = doFetch;
+    if (!probeFetch) return;
+
+    try {
+      const res = await probeFetch(src, { headers: { Accept: "text/html" } });
+      if (seq !== probeSeq[slot] || !res?.ok) return;
+      frame.setAttribute?.("src", src);
+      frame.src = src;
+      frame.hidden = false;
+      emptyEl.hidden = true;
+    } catch {
+      if (seq === probeSeq[slot]) showEmptyCanvas(frame, emptyEl);
+    }
+  }
+
+  async function renderPanePickers() {
     const livePanes = filterPanelPanes({
       board: state.board,
       panes: state.panes,
@@ -323,8 +410,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const secondKey =
       savedSecond === "__none__" ? "" : savedSecond && keys.includes(savedSecond) ? savedSecond : defaultSecond;
 
-    applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey);
-    applyCanvasChoice("second", el.panePickerSecond, el.frameSecond, el.emptySecond, secondKey);
+    await Promise.all([
+      applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey),
+      applyCanvasChoice("second", el.panePickerSecond, el.frameSecond, el.emptySecond, secondKey),
+    ]);
   }
 
   function renderMissionPicker() {
@@ -348,9 +437,30 @@ export function mountOperate(rootOrDoc, opts = {}) {
     el.missionPicker.value = state.selectedId;
   }
 
+  async function refreshApprovalsBadge() {
+    if (!el.approvalsBadge) return;
+    if (state.sampleMode || !doFetch) {
+      el.approvalsBadge.textContent = "0";
+      el.approvalsBadge.hidden = true;
+      return;
+    }
+    try {
+      const data = await apiJson(doFetch, `${apiBase}/approvals`, { headers: { Accept: "application/json" } });
+      const rows = Array.isArray(data?.approvals) ? data.approvals : [];
+      const pendingCount = rows.filter((r) => r && r.state === "pending").length;
+      el.approvalsBadge.textContent = String(pendingCount);
+      el.approvalsBadge.hidden = pendingCount === 0;
+    } catch {
+      el.approvalsBadge.textContent = "0";
+      el.approvalsBadge.hidden = true;
+    }
+  }
+
   function mountDrawerTabs() {
     if (!el.opsTabs) return;
     el.opsTabs.textContent = "";
+    const tabFetch = activeFetch();
+    const tabES = activeES();
     const reg = createTabRegistry();
     reg.registerTab({ id: "approvals", label: "Approvals", surfaces: ["page"], order: 10, render: renderApprovals });
     reg.registerTab({ id: "alerts", label: "Alerts", surfaces: ["page"], order: 20, render: renderAlertsTab });
@@ -364,14 +474,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
         board: state.board,
         api: { base: apiBase },
         apiBase,
-        fetch: doFetch,
-        EventSource: ES,
+        fetch: tabFetch,
+        EventSource: tabES,
       },
       { location: loc },
     );
   }
 
   async function mountDynamicSlots() {
+    const slotFetch = activeFetch();
+    const slotES = activeES();
+
     const mountStage = opts.mountStageBar ?? (await loadOptionalModule("./stage-bar.mjs", "mountStageBar"));
     if (el.stageSlot) {
       if (mountStage) {
@@ -380,11 +493,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
           mission: state.selectedMission,
           missionId: state.selectedId,
           apiBase,
-          fetch: doFetch,
-          EventSource: ES,
+          fetch: slotFetch,
+          EventSource: slotES,
         });
+        // One mode control only (owner): the stage bar replaces the old mode chip.
+        if (el.modeSlot) el.modeSlot.hidden = true;
       } else {
-        renderPlaceholder(doc, el.stageSlot, "Stage bar");
+        // No stage bar module: fall back to the old mode chip so the owner can still switch modes.
+        if (el.modeSlot) el.modeSlot.hidden = false;
       }
     }
 
@@ -395,8 +511,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
         terminalHandle = mountTerm(el.terminalSlot, {
           missionId: state.selectedId,
           apiBase,
-          fetch: doFetch,
-          EventSource: ES,
+          fetch: slotFetch,
+          EventSource: slotES,
         });
       } else {
         renderPlaceholder(doc, el.terminalSlot, "Terminal ready in T209");
@@ -412,7 +528,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           missionId: state.selectedId,
           mission: state.selectedMission,
           apiBase,
-          fetch: doFetch,
+          fetch: slotFetch,
         });
       } else {
         renderPlaceholder(doc, el.assistSlot, "Agent Chat ready in T205");
@@ -421,25 +537,29 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
     const mountFlowFn = opts.mountFlowNav ?? (await loadOptionalModule("./flow-nav.mjs", "mountFlowNav"));
     if (el.flowSlot && mountFlowFn) {
-      mountFlowFn(el.flowSlot, { current: "operate", missionId: state.selectedId, apiBase, fetch: doFetch });
+      mountFlowFn(el.flowSlot, { current: "operate", missionId: state.selectedId, apiBase, fetch: slotFetch });
     }
   }
 
   function mountStaticControls() {
+    const ctrlFetch = activeFetch();
+    const ctrlES = activeES();
     if (el.stopSlot && !el.stopSlot.dataset?.stopMounted) {
       const stopFn = opts.mountStop ?? mountStop;
-      stopHandle = stopFn(el.stopSlot, { doc, fetch: doFetch, EventSource: ES });
+      stopHandle = stopFn(el.stopSlot, { doc, fetch: ctrlFetch, EventSource: ctrlES });
     }
-    if (el.modeSlot && !el.modeSlot.dataset?.modeMounted) {
-      modeHandle = renderModeControl(el.modeSlot, {
-        missionId: state.selectedId,
-        apiBase,
-        fetch: doFetch,
-        EventSource: ES,
-        autoRefresh: !state.sampleMode && Boolean(state.selectedId),
-      });
-    } else if (modeHandle?.setMission && state.selectedId) {
-      modeHandle.setMission(state.selectedId);
+    if (el.modeSlot && !el.modeSlot.hidden) {
+      if (!el.modeSlot.dataset?.modeMounted) {
+        modeHandle = renderModeControl(el.modeSlot, {
+          missionId: state.selectedId,
+          apiBase,
+          fetch: ctrlFetch,
+          EventSource: ctrlES,
+          autoRefresh: !state.sampleMode && Boolean(state.selectedId),
+        });
+      } else if (modeHandle?.setMission && state.selectedId) {
+        modeHandle.setMission(state.selectedId);
+      }
     }
   }
 
@@ -467,7 +587,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       state.panes = [];
     }
 
-    renderPanePickers();
+    await renderPanePickers();
 
     if (el.kanban) {
       kanbanHandle?.close?.();
@@ -475,16 +595,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
       kanbanHandle = kanbanFn(el.kanban, {
         missionId: state.selectedId,
         apiBase,
-        fetch: state.sampleMode
-          ? async () => ({ ok: true, status: 200, json: async () => state.board })
-          : doFetch,
-        EventSource: state.sampleMode ? null : ES,
+        fetch: activeFetch(),
+        EventSource: activeES(),
       });
     }
 
+    await mountDynamicSlots();
     mountStaticControls();
     mountDrawerTabs();
-    await mountDynamicSlots();
+    await refreshApprovalsBadge();
   }
 
   async function refresh(preferId = "") {
@@ -494,6 +613,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
     if (!doFetch) {
       state.sampleMode = true;
+      setFeedback("");
       state.missions = SAMPLE_FIXTURE.missions;
       if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
       if (el.sampleTag) el.sampleTag.hidden = false;
@@ -537,14 +657,23 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const commit = () => {
       const val = picker?.value || "";
       writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
-      applyCanvasChoice(slot, picker, frame, emptyEl, val);
+      void applyCanvasChoice(slot, picker, frame, emptyEl, val);
     };
     picker?.addEventListener("change", commit);
     openBtn?.addEventListener("click", commit);
+    frame?.addEventListener?.("error", () => showEmptyCanvas(frame, emptyEl));
   }
 
   wirePaneControl("main", el.panePickerMain, el.openMainBtn, el.frameMain, el.emptyMain);
   wirePaneControl("second", el.panePickerSecond, el.openSecondBtn, el.frameSecond, el.emptySecond);
+
+  el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
+  el.drawerCloseBtn?.addEventListener("click", () => setDrawerOpen(false));
+  const keyTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
+  const onKeyDown = (ev) => {
+    if (ev?.key === "Escape" && state.drawerOpen) setDrawerOpen(false);
+  };
+  keyTarget?.addEventListener?.("keydown", onKeyDown);
 
   el.missionPicker?.addEventListener("change", () => {
     void selectMission(el.missionPicker.value);
@@ -559,9 +688,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     ready,
     refresh,
     selectMission,
+    setDrawerOpen,
     state: () => ({ ...state }),
     drawerTabs: () => drawerTabs,
     close() {
+      keyTarget?.removeEventListener?.("keydown", onKeyDown);
       kanbanHandle?.close?.();
       modeHandle?.destroy?.();
       stopHandle?.close?.();
