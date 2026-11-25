@@ -122,6 +122,7 @@ func TestE2E009MissionCore(t *testing.T) {
 		{"S6_CapabilityGapChange", r.s6CapabilityGap},
 	} {
 		if !t.Run(sc.name, sc.fn) {
+			r.dumpEvidence(t)
 			t.Fatalf("%s failed; later scenarios depend on it", sc.name)
 		}
 	}
@@ -316,20 +317,29 @@ func (r *run) s3Execute(t *testing.T) {
 		t.Fatalf("pane_action under the mission has no task_id: %s", string(acts[0].Payload))
 	}
 
-	// The gap step ends blocked, reason capability_gap, with the need in plain words.
+	// The gap step ends blocked, reason capability_gap, with the need in plain words. spec 011 scenario 6: the
+	// overlord's gap handler then raises mission_capability_gap and re-blocks the waiting task needs_change, so by the
+	// time this looks the card may already read needs_change; the capability_gap block is on the gap minion's ledger.
+	gapBox := r.rig.mns[r.rig.mission.Gap.Minion].box
+	need := r.rig.mission.Gap.Need
+	gapBlocked := func() bool {
+		for _, ev := range append(r.missionEvents(t, gapBox, "task_blocked"), r.missionEvents(t, r.rig.ov, "task_blocked")...) {
+			p := payloadOf(ev)
+			if stringVal(p["task_id"]) == r.gapTask() && stringVal(p["block_reason"]) == "capability_gap" && strings.Contains(string(ev.Payload), need) {
+				return true
+			}
+		}
+		return false
+	}
 	waitUntil(t, 60*time.Second, "gap task blocked capability_gap", func() bool {
 		col, c, ok := r.board(t).find(r.gapTask())
-		return ok && col == "needs_you" && c.BlockReason == "capability_gap"
-	})
-	need := r.rig.mission.Gap.Need
-	found := false
-	for _, ev := range append(r.missionEvents(t, mn1, "task_blocked"), r.missionEvents(t, r.rig.ov, "task_blocked")...) {
-		if strings.Contains(string(ev.Payload), need) {
-			found = true
+		if !ok || col != "needs_you" {
+			return false
 		}
-	}
-	if !found {
-		t.Fatalf("no task_blocked carries the need %q", need)
+		return c.BlockReason == "capability_gap" || (c.BlockReason == "needs_change" && gapBlocked())
+	})
+	if !gapBlocked() {
+		t.Fatalf("no task_blocked capability_gap for the gap task carries the need %q", need)
 	}
 }
 
@@ -555,4 +565,48 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 	if st := r.mission(t).State; st != "running" && st != "done" {
 		t.Fatalf("mission state %q after the change, want running or done", st)
 	}
+}
+
+// dumpEvidence logs, after a failed scenario, each node's aux.log tail, its ledger kind counts and the overlord
+// board, so a failure carries its evidence (the containers are deleted at the end of the run).
+func (r *run) dumpEvidence(t *testing.T) {
+	t.Helper()
+	boxes := []*lxdBox{r.rig.ov}
+	for _, m := range r.rig.mns {
+		boxes = append(boxes, m.box)
+	}
+	for _, b := range boxes {
+		tail, _ := b.exec("sh", "-c", "tail -n 60 "+e9AuxLog+" 2>&1")
+		t.Logf("=== %s aux.log tail ===\n%s", b.name, tail)
+		counts := map[string]int{}
+		for from := int64(1); ; {
+			raw, err := callBoxRPC(b, e9CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": from, "limit": 500})
+			if err != nil {
+				t.Logf("%s ledger.read: %v", b.name, err)
+				break
+			}
+			var res api.LedgerReadResult
+			if json.Unmarshal(raw, &res) != nil {
+				break
+			}
+			for _, ev := range res.Events {
+				counts[ev.Kind]++
+			}
+			if len(res.Events) < 500 {
+				break
+			}
+			from = res.Events[len(res.Events)-1].Seq + 1
+		}
+		t.Logf("=== %s ledger kinds === %v", b.name, counts)
+	}
+	if code, body := r.rig.ownerJSON(t, "GET", "/mission/api/"+url.PathEscape(r.missionID)+"/kanban", nil); code == 200 {
+		t.Logf("=== overlord board === %s", truncate(string(body), 4000))
+	}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
 }
