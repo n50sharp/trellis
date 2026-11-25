@@ -1,14 +1,201 @@
-// Update rollout, node by node (spec 013). Filled by T176.
+// Update rollout, node by node (spec 013 design decision 6, scenario 5; PRD E25-S01 and E25-S03; tasks.md Contracts
+// update.offer / update_offered / update_result). Release dirs are scripts/release.sh output: VERSION, <os>-<arch>/
+// trellisd[.exe] (+ .sig.json) and aux-<os>-<arch>.tar (+ .sig.json). The overlord aux offers a signed release to one
+// node at a time (the overlord itself last), then waits for that node's replicated update_result.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+type Call = (method: string, params?: unknown) => Promise<unknown>;
+
+export interface ReleaseTarget { name: string; kind: "core" | "aux"; os: string; arch: string }
+export interface Release { version: string; targets: ReleaseTarget[] }
+export interface NodeUpdateStatus {
+  node: string; os: string; arch: string; core_version: string; aux_version: string;
+  on_target: boolean; phase?: string; error?: string;
+}
+export interface UpdateResultEvent { offer_id: string; version?: string; phase: string; kind?: string; error?: string }
+
 export interface UpdateRollout {
-  rollout(version: string, nodes?: string[]): Promise<{ ok: boolean; offer_ids: string[] }>;
+  releases(): Release[];
+  rollout(req: { version: string; nodes?: string[]; by?: string }): Promise<{ ok: boolean; offer_ids: string[]; error?: string }>;
+  status(): Promise<{ releases: Release[]; target: string | null; nodes: NodeUpdateStatus[] }>;
+  /** Feed a replicated update_result event (the wire file calls this for each one it sees). */
+  feed(ev: UpdateResultEvent): void;
 }
 
-/** STUB(T176) */
-export function createRollout(_opts: {
-  call: (method: string, params?: unknown) => Promise<unknown>;
+interface Artifact extends ReleaseTarget { file: string }
+
+export function createRollout(opts: {
+  call: Call;
   append: (kind: string, payload: unknown) => Promise<unknown>;
   releasesDir: string;
   now: () => Date;
+  /** drain_s put in each offer (default 600) */
+  drainS?: number;
+  /** wait for a node's result (default 15 min) */
+  timeoutMs?: number;
 }): UpdateRollout {
-  throw Object.assign(new Error("E_UNAVAILABLE: createRollout (T176)"), { code: "E_UNAVAILABLE" });
+  const timeoutMs = opts.timeoutMs ?? 15 * 60_000;
+  const waiters = new Map<string, (e: UpdateResultEvent) => void>();
+  const phases = new Map<string, { phase?: string; error?: string }>();
+  const offerNode = new Map<string, string>();
+  let target: string | null = null;
+
+  function artifacts(version: string): Artifact[] {
+    const out: Artifact[] = [];
+    let dirs: fs.Dirent[] = [];
+    try { dirs = fs.readdirSync(opts.releasesDir, { withFileTypes: true }); } catch { return out; }
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      const root = path.join(opts.releasesDir, d.name);
+      let v = d.name;
+      try { v = fs.readFileSync(path.join(root, "VERSION"), "utf8").trim() || d.name; } catch { /* dir name */ }
+      if (v !== version) continue;
+      for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+        const aux = /^aux-([a-z0-9]+)-([a-z0-9_]+)\.tar$/.exec(e.name);
+        if (e.isFile() && aux) out.push({ name: "aux", kind: "aux", os: aux[1]!, arch: aux[2]!, file: path.join(root, e.name) });
+        const dir = /^([a-z0-9]+)-([a-z0-9_]+)$/.exec(e.name);
+        if (e.isDirectory() && dir) {
+          for (const bin of ["trellisd", "trellisd.exe"]) {
+            const f = path.join(root, e.name, bin);
+            if (fs.existsSync(f)) out.push({ name: "trellisd", kind: "core", os: dir[1]!, arch: dir[2]!, file: f });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  function releases(): Release[] {
+    let dirs: fs.Dirent[] = [];
+    try { dirs = fs.readdirSync(opts.releasesDir, { withFileTypes: true }); } catch { return []; }
+    const byVersion = new Map<string, Release>();
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      let v = d.name;
+      try { v = fs.readFileSync(path.join(opts.releasesDir, d.name, "VERSION"), "utf8").trim() || d.name; } catch { /* dir name */ }
+      if (byVersion.has(v)) continue;
+      byVersion.set(v, {
+        version: v,
+        targets: artifacts(v).map(({ name, kind, os, arch }) => ({ name, kind, os, arch })),
+      });
+    }
+    return [...byVersion.values()].sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+  }
+
+  async function nodeList(): Promise<{ self: string; nodes: NodeUpdateStatus[] }> {
+    const st = ((await opts.call("fleet.status")) ?? {}) as Record<string, any>;
+    const health = new Map<string, any>();
+    for (const h of st["health"] ?? []) health.set(h.node_id ?? h.node, h);
+    // an overlord's fleet.status carries no node_id or arch: core.hello names this node and its core version
+    let hello: Record<string, any> = {};
+    try { hello = ((await opts.call("core.hello", {})) ?? {}) as Record<string, any>; } catch { /* no hello */ }
+    const self = (hello["node_id"] as string | undefined) ?? "";
+    const selfArch = process.arch === "x64" ? "amd64" : process.arch;
+    const nodes: NodeUpdateStatus[] = [];
+    for (const n of st["nodes"] ?? []) {
+      if (["revoked", "pending", "denied"].includes(n.state)) continue;
+      const id = n.node_id as string;
+      const info = health.get(id)?.info ?? {};
+      const p = phases.get(id) ?? {};
+      nodes.push({
+        node: id,
+        os: n.os ?? "",
+        arch: n.arch ?? info.arch ?? (id === self ? selfArch : ""),
+        core_version: info.core_version ?? n.core_version ?? (id === self ? hello["core_version"] ?? "" : ""),
+        aux_version: info.aux_version ?? n.aux_version ?? "",
+        on_target: false,
+        ...(p.phase ? { phase: p.phase } : {}),
+        ...(p.error ? { error: p.error } : {}),
+      });
+    }
+    // the overlord is not in its own registry: add it from core.hello, last
+    if (self && !nodes.some((n) => n.node === self)) {
+      nodes.push({
+        node: self,
+        os: process.platform === "win32" ? "windows" : process.platform,
+        arch: selfArch,
+        core_version: (hello["core_version"] as string | undefined) ?? "",
+        aux_version: (hello["aux_version"] as string | undefined) ?? "",
+        on_target: false,
+        ...(phases.get(self)?.phase ? { phase: phases.get(self)!.phase } : {}),
+        ...(phases.get(self)?.error ? { error: phases.get(self)!.error } : {}),
+      });
+    }
+    return { self, nodes };
+  }
+
+  function waitResult(offerId: string): Promise<UpdateResultEvent | null> {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { waiters.delete(offerId); resolve(null); }, timeoutMs);
+      waiters.set(offerId, (e) => { clearTimeout(t); waiters.delete(offerId); resolve(e); });
+    });
+  }
+
+  function feed(ev: UpdateResultEvent): void {
+    const node = offerNode.get(ev.offer_id);
+    if (node) phases.set(node, { phase: ev.phase, ...(ev.error ? { error: ev.error } : {}) });
+    if (ev.phase === "done" || ev.phase === "failed") waiters.get(ev.offer_id)?.(ev);
+  }
+
+  async function blob(file: string): Promise<{ ref: string; size: number }> {
+    const data = fs.readFileSync(file).toString("base64");
+    const r = (await opts.call("blob.put", { data, content_type: "application/octet-stream", encoding: "base64" })) as { sha256: string; size: number };
+    return { ref: r.sha256, size: r.size };
+  }
+
+  async function rollout(req: { version: string; nodes?: string[]; by?: string }) {
+    const arts = artifacts(req.version);
+    const offer_ids: string[] = [];
+    if (arts.length === 0) return { ok: false, offer_ids, error: "unknown release " + req.version };
+    target = req.version;
+    const { self, nodes } = await nodeList();
+    let list = nodes.filter((n) => !req.nodes || req.nodes.includes(n.node));
+    list = [...list.filter((n) => n.node !== self), ...list.filter((n) => n.node === self)];
+    for (const n of list) {
+      // no arch reported: the only arch released for this os, else amd64
+      const archs = [...new Set(arts.filter((a) => a.os === n.os).map((a) => a.arch))];
+      const arch = n.arch || (archs.length === 1 ? archs[0]! : "amd64");
+      const mine = arts.filter((a) => a.os === n.os && a.arch === arch);
+      const picked = mine.filter((a) => (a.kind === "core" ? n.core_version !== req.version : n.aux_version !== req.version));
+      if (picked.length === 0) continue;
+      const targets: Record<string, unknown>[] = [];
+      for (const a of picked) {
+        const art = await blob(a.file);
+        const sig = await blob(a.file + ".sig.json");
+        await opts.call("fleet.send_object", { to: n.node, ref: art.ref });
+        await opts.call("fleet.send_object", { to: n.node, ref: sig.ref });
+        targets.push({ name: a.name, kind: a.kind, os: a.os, arch: a.arch, ref: art.ref, sig_ref: sig.ref, size: art.size, sha256: art.ref });
+      }
+      const offer_id = crypto.randomUUID();
+      const by = req.by ?? "owner";
+      offerNode.set(offer_id, n.node);
+      phases.set(n.node, { phase: "offered" });
+      const waiting = waitResult(offer_id);
+      await opts.call("fleet.send", {
+        kind: "update.offer", to: n.node,
+        payload: { offer_id, version: req.version, targets, drain_s: opts.drainS ?? 600, by, at: opts.now().toISOString() },
+      });
+      await opts.append("update_offered", {
+        offer_id, version: req.version, node: n.node, targets: targets.map((t) => ({ name: t["name"], kind: t["kind"] })), by,
+      });
+      offer_ids.push(offer_id);
+      const res = await waiting;
+      if (!res) {
+        phases.set(n.node, { phase: "failed", error: "timeout" });
+        return { ok: false, offer_ids, error: `${n.node}: no result in time` };
+      }
+      if (res.phase === "failed") return { ok: false, offer_ids, error: `${n.node}: ${res.error ?? "failed"}` };
+    }
+    return { ok: true, offer_ids };
+  }
+
+  async function status() {
+    const { nodes } = await nodeList();
+    for (const n of nodes) n.on_target = target !== null && n.core_version === target && n.aux_version === target;
+    return { releases: releases(), target, nodes };
+  }
+
+  return { releases, rollout, status, feed };
 }

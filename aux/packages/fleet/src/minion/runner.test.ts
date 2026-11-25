@@ -346,3 +346,25 @@ test("task.steer passes the owner text to the agent session of the task, running
   await tick();
   assert.equal(await f.runner.steer({ task_id: "m1", text: "x", by: "owner" }), false, "mission tasks are the mission runner's");
 });
+
+test("T176 pause stops new starts, resume restarts them, running counts and cancelRunning cancels", async () => {
+  const f = setup(["alice"]);
+  await f.runner.assign(task("p1"));
+  await tick();
+  assert.equal(f.runner.running(), 1);
+  f.runner.pause();
+  assert.equal(await f.runner.assign(task("p2")), "refused", "paused: no claim");
+  f.turns[0]!.resolve({ stop_reason: "end", text: "ok" });
+  await tick();
+  await tick();
+  assert.equal(f.runner.running(), 0);
+  assert.equal(f.turns.length, 1, "paused: p2 not started");
+  f.runner.resume();
+  assert.equal(await f.runner.assign(task("p2")), "claimed");
+  await tick();
+  assert.equal(f.turns.length, 2);
+  assert.equal(f.runner.running(), 1);
+  assert.equal(await f.runner.cancelRunning(), 1);
+  await tick();
+  assert.equal(f.runner.running(), 0);
+});

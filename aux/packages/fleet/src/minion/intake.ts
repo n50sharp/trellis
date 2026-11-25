@@ -118,6 +118,7 @@ export class TaskRunner {
   readonly #queues = new Map<string, string[]>();
   readonly #busy = new Set<string>();
   readonly #idle = new Set<() => void>();
+  #paused = false;
 
   constructor(opts: TaskRunnerOptions) {
     this.#sender = opts.sender;
@@ -195,6 +196,7 @@ export class TaskRunner {
       return "invalid";
     }
     const task = payload;
+    if (this.#paused) return "refused"; // updating: claim nothing, the overlord redelivers after the lease
     const held = this.#tasks.get(task.task_id);
     if (held && held.task.run_id === task.run_id) return "duplicate"; // redelivery of the run we already hold
     const agent = task.agent ?? this.#defaultAgent;
@@ -245,6 +247,32 @@ export class TaskRunner {
     }
     // The running turn resolves with stop_reason cancelled (or anything); #run reports blocked "cancelled".
     return true;
+  }
+
+  /** T176 update drain: stop starting queued tasks (running ones finish). */
+  pause(): void {
+    this.#paused = true;
+  }
+
+  /** Ends a pause and starts queued tasks again. */
+  resume(): void {
+    this.#paused = false;
+    for (const agent of this.#queues.keys()) this.#pump(agent);
+  }
+
+  /** Number of tasks running now. */
+  running(): number {
+    let n = 0;
+    for (const e of this.#tasks.values()) if (e.state === "running") n++;
+    return n;
+  }
+
+  /** Cancels every running task the way task.cancel does; returns how many. */
+  async cancelRunning(): Promise<number> {
+    const ids = [...this.#tasks.values()].filter((e) => e.state === "running").map((e) => e.task.task_id);
+    let n = 0;
+    for (const id of ids) if (await this.cancel({ task_id: id })) n++;
+    return n;
   }
 
   /** Resolves once no task is queued or running. */
@@ -298,7 +326,7 @@ export class TaskRunner {
   }
 
   #pump(agent: string): void {
-    if (this.#busy.has(agent)) return;
+    if (this.#busy.has(agent) || this.#paused) return;
     const q = this.#queues.get(agent);
     const next = q?.shift();
     if (next === undefined) {
