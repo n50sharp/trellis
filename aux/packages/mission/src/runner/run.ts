@@ -185,6 +185,7 @@ export class MissionRunner {
     return {
       listAgents: () => inner.listAgents(),
       cancelTurn: (agent, session_id) => inner.cancelTurn(agent, session_id),
+      ...(inner.steerTurn ? { steerTurn: (agent: string, session_id: string, text: string, by: string) => inner.steerTurn!(agent, session_id, text, by) } : {}),
       runTurn: (req) => {
         const run = this.#bySession.get(req.session_id);
         return run ? this.#runMission(run, req) : inner.runTurn(req);

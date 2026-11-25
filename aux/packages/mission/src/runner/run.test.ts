@@ -253,3 +253,24 @@ test("capability gap calls onGap once with the need (T148)", async () => {
   assert.equal(gaps[0]!["task_id"], "t7");
   assert.equal(gaps[0]!["minion"], "ryzen");
 });
+
+test("agents() wrapper forwards steerTurn of the inner port for non-mission turns", async () => {
+  const mr = createMissionRunner({
+    host: { open: async () => ({ pane_id: "p" }), close: async () => {} },
+    agent: { runTurn: async () => ({ stop_reason: "end" }) },
+    allowOrigin: () => true,
+    storeBlob: async () => "sha256:x",
+    sender: { send: async () => {} },
+  });
+  const got: string[] = [];
+  const wrapped = mr.agents({
+    listAgents: async () => [],
+    runTurn: async () => ({ stop_reason: "end" }),
+    cancelTurn: async () => {},
+    steerTurn: async (a, s, t, by) => {
+      got.push(`${a}|${s}|${t}|${by}`);
+    },
+  });
+  await wrapped.steerTurn!("m1", "s1", "hello", "owner");
+  assert.deepEqual(got, ["m1|s1|hello|owner"]);
+});

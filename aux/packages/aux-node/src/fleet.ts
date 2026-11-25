@@ -306,7 +306,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       onError(new Error(`task.assign ${String((p as { task_id?: unknown })?.task_id)} ${res} (agent ${String((p as { agent?: unknown })?.agent)})`));
     }
   };
-  const unsubTasks = port.subscribe(["task.assign", "task.cancel"], (d) => {
+  const unsubTasks = port.subscribe(["task.assign", "task.cancel", "task.steer"], (d) => {
     const work = d.envelope.kind === "task.assign" ? intake(d.envelope.payload) : runner.handle(d.envelope.kind, d.envelope.payload);
     work.catch(onError);
   });

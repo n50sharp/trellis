@@ -45,7 +45,7 @@ import {
   type ViewItem,
 } from "@trellis/context";
 import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, isClarifyResult, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
+import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { agentPaneTools } from "./pane-host.ts";
@@ -74,6 +74,7 @@ import {
   type ModelSetParams,
   type TurnCancelParams,
   type TurnRunParams,
+  type TurnSteerParams,
   type TurnRunResult,
   type TurnStopReason,
   type TurnUsageSummary,
@@ -172,7 +173,13 @@ interface SessionEntry {
     turnId: string;
     onGuardNotice?: (n: GuardNotice) => void;
     pendingGuardPromises: Promise<void>[];
+    /** The mission task of the running turn (turn.run `mission`); mission_finding reads it. */
+    mission?: MissionTurnContext;
   };
+  /** Owner steers waiting for the next model call of the running turn (turn.steer). */
+  steerQueue: Array<{ text: string; by: string }>;
+  /** Owner follow-ups kept for the next turn when no turn was running (turn.steer). */
+  followUps: Array<{ text: string; by: string }>;
 }
 
 function sleepWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -333,6 +340,7 @@ export class AgentRuntime {
         unattended: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.unattended === true,
       }),
       ...agentPaneTools(opts.paneHost),
+      ...missionTools(),
     ]) {
       this.registry.register(tool);
     }
@@ -432,6 +440,8 @@ export class AgentRuntime {
         return this.runTurn(params as unknown as TurnRunParams);
       case "turn.cancel":
         return this.cancelTurn(params as unknown as TurnCancelParams);
+      case "turn.steer":
+        return this.steerTurn(params as unknown as TurnSteerParams);
       case "model.set":
         return this.setModel(params as unknown as ModelSetParams);
       case "skills.list":
@@ -533,7 +543,7 @@ export class AgentRuntime {
     return capsules;
   }
 
-  private async getOrCreateSession(sessionId: string): Promise<SessionEntry> {
+  private async getOrCreateSession(sessionId: string, mission?: MissionTurnContext): Promise<SessionEntry> {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
 
@@ -552,9 +562,12 @@ export class AgentRuntime {
     const toolCtxState: SessionEntry["toolCtxState"] = {
       turnId: "",
       pendingGuardPromises: [],
+      ...(mission ? { mission } : {}),
     };
 
-    const toolsets = this.resolved.toolsets.includes(ESCALATION_TOOLSET) ? this.resolved.toolsets : [...this.resolved.toolsets, ESCALATION_TOOLSET];
+    let toolsets = this.resolved.toolsets.includes(ESCALATION_TOOLSET) ? this.resolved.toolsets : [...this.resolved.toolsets, ESCALATION_TOOLSET];
+    // mission_finding is offered to every agent; its `available` hides it unless the turn carries a mission task.
+    if (!toolsets.includes(MISSION_TOOLSET)) toolsets = [...toolsets, MISSION_TOOLSET];
     const hasWebToolset = toolsets.includes("web");
     const toolCtx: ToolContext = {
       agentId: this.agentId,
@@ -562,11 +575,20 @@ export class AgentRuntime {
       get turnId() {
         return toolCtxState.turnId;
       },
+      get mission() {
+        return toolCtxState.mission;
+      },
       workspace: this.workspace,
       home: this.home,
       ...(hasWebToolset ? { fetch: makeCoreFetch(this.coreEndpoint, "web", "tool") as ToolContext["fetch"] } : {}),
       // T078: every tool with a policy asks the core's policy.decide before it runs.
-      core: { policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>> },
+      core: {
+        policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>>,
+        ledgerAppend: async (events) =>
+          (await this.core.ledgerAppend(
+            events.map((e) => ({ ...e, agent_id: this.agentId, session_id: e.session_id ?? null, turn_id: e.turn_id ?? null, sensitivity: "internal" })) as never,
+          )) as Array<{ event_id?: string }>,
+      },
       onGuardNotice(notice) {
         if (toolCtxState.onGuardNotice) {
           toolCtxState.onGuardNotice(notice);
@@ -589,7 +611,9 @@ export class AgentRuntime {
         tools,
         messages: rebuilt.messages,
       },
-      convertToLlm: () => {
+      convertToLlm: async () => {
+        // Owner steers queued during this turn become user messages before this model call.
+        if (entry.steerQueue.length > 0) await this.injectSteers(entry);
         const turnInput = entry.activeTurn?.currentTurnInput ?? { turn_id: entry.lastTurnId ?? "" };
         const built = this.compiler.build(entry.ctxState, turnInput);
         if (built.length > 0 && built[0]!.role === "system") {
@@ -727,6 +751,8 @@ export class AgentRuntime {
       lastTurnId: rebuilt.lastTurnId,
       sessionModelOverride: rebuilt.sessionModelOverride,
       toolCtxState,
+      steerQueue: [],
+      followUps: [],
     };
 
     agent.subscribe((ev) => this.onAgentEvent(entry, ev));
@@ -1161,7 +1187,8 @@ export class AgentRuntime {
       throw new CoreError({ code: "E_BAD_REQUEST", message: "turn.run requires session_id, turn_id, and text" });
     }
 
-    const session = await this.getOrCreateSession(params.session_id);
+    const session = await this.getOrCreateSession(params.session_id, params.mission);
+    session.toolCtxState.mission = params.mission;
     if (session.activeTurn) {
       throw new CoreError({ code: "E_CONFLICT", message: `turn already running for session ${params.session_id}` });
     }
@@ -1245,7 +1272,12 @@ export class AgentRuntime {
       // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
       const fromFleet = params.trigger === FLEET_TRIGGER;
       const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
-      const promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
+      let promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
+      // Follow-ups the owner sent while no turn was running ride in front of this turn's prompt.
+      if (session.followUps.length > 0) {
+        const kept = session.followUps.splice(0);
+        promptText = `${kept.map((f) => `Follow-up from ${f.by}: ${f.text}`).join("\n")}\n\n${promptText}`;
+      }
 
       // Ledger first: user_msg before any bus event or model call
       const userReceipt = await this.appendLedgerReceipt(
@@ -1347,6 +1379,12 @@ export class AgentRuntime {
       if (wallTimer) clearTimeout(wallTimer);
       session.toolCtxState.onGuardNotice = undefined;
       session.activeTurn = undefined;
+      // A steer that arrived after the last model call has no next call to reach: keep it as a follow-up.
+      if (session.steerQueue.length > 0) {
+        const late = session.steerQueue.splice(0);
+        session.followUps.push(...late);
+        for (const l of late) void this.appendLedger("follow_up", { text: l.text, by: l.by }, session.sessionId, null).catch(() => {});
+      }
       session.lastTurnEndedAt = Date.now();
       if (unattended) {
         // The per-job model (and any fallback made during the job) holds for this turn only.
@@ -1779,6 +1817,40 @@ export class AgentRuntime {
     turn.lastAssistantText = text;
     this.emitBusEvent(turn.sessionId, turn.turnId, "message_update", { delta: text });
     this.emitBusEvent(turn.sessionId, turn.turnId, "message_end", { content }, receipt.event_id);
+  }
+
+  /** turn.steer: text for a turn already running (next model call) or, with none running, a follow-up for the next turn. */
+  async steerTurn(params: TurnSteerParams): Promise<{ ok: boolean; queued: "steer" | "follow_up" }> {
+    if (!params.session_id || typeof params.text !== "string" || params.text === "") {
+      throw new CoreError({ code: "E_BAD_REQUEST", message: "turn.steer requires session_id and text" });
+    }
+    const session = await this.getOrCreateSession(params.session_id);
+    const item = { text: params.text, by: params.by || "owner" };
+    if (session.activeTurn) {
+      session.steerQueue.push(item);
+      return { ok: true, queued: "steer" };
+    }
+    session.followUps.push(item);
+    await this.appendLedger("follow_up", item, session.sessionId, null);
+    return { ok: true, queued: "follow_up" };
+  }
+
+  /** Ledger each queued steer (kind steer), then ingest it as a user message so the next model call sees it. */
+  private async injectSteers(session: SessionEntry): Promise<void> {
+    const turnId = session.activeTurn?.turnId ?? session.lastTurnId ?? null;
+    for (const st of session.steerQueue.splice(0)) {
+      const receipt = await this.appendLedgerReceipt("steer", { text: st.text, by: st.by }, session.sessionId, turnId);
+      session.viewSeq = Math.max(session.viewSeq + 1, receipt.seq);
+      await this.compiler.ingest(session.ctxState, {
+        event_id: receipt.event_id,
+        seq: session.viewSeq,
+        kind: "user_msg",
+        session_id: session.sessionId,
+        // no turn_id: ingest would otherwise swap in the turn's own prompt message for this one
+        ts: new Date().toISOString(),
+        payload: { content: [{ type: "text", text: `Message from ${st.by} while you work: ${st.text}` }] },
+      } as never);
+    }
   }
 
   async cancelTurn(params: TurnCancelParams): Promise<{ ok: boolean }> {

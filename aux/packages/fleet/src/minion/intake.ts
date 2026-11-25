@@ -159,6 +159,29 @@ export class TaskRunner {
   async handle(kind: string, payload: unknown): Promise<void> {
     if (kind === "task.assign") await this.assign(payload);
     else if (kind === "task.cancel") await this.cancel(payload);
+    else if (kind === "task.steer") await this.steer(payload);
+  }
+
+  /**
+   * task.steer (E28 steer): owner text for a task of ours goes to its agent session; the agent adds it before the next
+   * model call of the running turn, or keeps it as a follow-up when no turn runs. Mission tasks are the mission
+   * runner's (it paces steers by tool batch), so they are skipped here.
+   */
+  async steer(payload: unknown): Promise<boolean> {
+    if (typeof payload !== "object" || payload === null) return false;
+    const { task_id, text, by } = payload as { task_id?: unknown; text?: unknown; by?: unknown };
+    if (typeof task_id !== "string" || typeof text !== "string" || text === "") return false;
+    const e = this.#tasks.get(task_id);
+    if (!e || e.state === "done" || e.state === "blocked" || e.cancelled) return false;
+    if (typeof e.task.mission_id === "string" && e.task.mission_id !== "") return false;
+    if (!this.#agents.steerTurn) return false;
+    try {
+      await this.#agents.steerTurn(e.agent, e.session_id, text, typeof by === "string" && by !== "" ? by : "owner");
+    } catch (err) {
+      this.#onError(err);
+      return false;
+    }
+    return true;
   }
 
   /** task.assign intake: refuse unknown agent, else claim at once and queue (one running task per agent). */

@@ -72,6 +72,15 @@ export interface TurnRunParams {
   skills?: string[];
   /** T046: "cron" runs the turn unattended (no clarify, escalations parked, final text in the result). */
   trigger?: string;
+  /** The mission task this turn works on (mission_finding reports for it). Set by the node, never the model. */
+  mission?: { mission_id: string; task_id: string };
+}
+
+/** `turn.steer`: owner text for a running turn (next model call) or a follow-up for the next turn. */
+export interface TurnSteerParams {
+  session_id: string;
+  text: string;
+  by?: string;
 }
 
 export interface TurnUsageSummary {

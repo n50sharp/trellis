@@ -76,10 +76,11 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     });
     return turns;
   };
-  const lazy: Pick<AuxTurns, "turn" | "cancel" | "listAgents"> = {
+  const lazy: Pick<AuxTurns, "turn" | "cancel" | "listAgents" | "steer"> = {
     turn: async (a, t, o) => (await getTurns()).turn(a, t, o),
     cancel: async (a, s) => (await getTurns()).cancel(a, s),
     listAgents: async () => (await getTurns()).listAgents(),
+    steer: async (a, s, t, by) => (await getTurns()).steer(a, s, t, by),
   };
   const runTurn = overlordRunTurn(lazy, opts.plannerAgent);
   const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };

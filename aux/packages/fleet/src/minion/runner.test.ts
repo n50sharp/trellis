@@ -44,7 +44,11 @@ interface PendingTurn {
 function fakeAgents(names: string[]) {
   const turns: PendingTurn[] = [];
   const cancels: Array<{ agent: string; session_id: string }> = [];
+  const steers: Array<{ agent: string; session_id: string; text: string; by: string }> = [];
   const agents: AgentsPort = {
+    async steerTurn(agent, session_id, text, by) {
+      steers.push({ agent, session_id, text, by });
+    },
     async listAgents() {
       return names.map((agent) => ({ agent }));
     },
@@ -57,7 +61,7 @@ function fakeAgents(names: string[]) {
       t?.resolve({ stop_reason: "cancelled" });
     },
   };
-  return { agents, turns, cancels };
+  return { agents, turns, cancels, steers };
 }
 
 function manualTimer() {
@@ -319,4 +323,26 @@ test("a malformed body with valid ids is reported as task.blocked invalid_task, 
   assert.equal(await f.runner.assign({ task_id: "b1", run_id: "rb", agent: "alice", body: 42 }), "invalid");
   assert.deepEqual(f.sent, [{ kind: "task.blocked", payload: { task_id: "b1", run_id: "rb", block_reason: "invalid_task" } }]);
   f.runner.close();
+});
+
+test("task.steer passes the owner text to the agent session of the task, running or queued; ended tasks and mission tasks are skipped", async () => {
+  const f = setup();
+  await f.runner.handle("task.assign", task("s1"));
+  await f.runner.handle("task.assign", task("s2"));
+  await tick();
+  await f.runner.handle("task.steer", { task_id: "s1", text: "use the blue one", by: "owner" });
+  assert.deepEqual(f.steers, [{ agent: "alice", session_id: f.turns[0]!.req.session_id, text: "use the blue one", by: "owner" }]);
+  // queued: same path, the agent keeps it as a follow-up for the task's first turn
+  assert.equal(await f.runner.steer({ task_id: "s2", text: "also this", by: "owner" }), true);
+  assert.equal(f.steers.length, 2);
+  assert.equal(await f.runner.steer({ task_id: "nope", text: "x", by: "owner" }), false);
+  f.turns[0]!.resolve({ stop_reason: "end", text: "done" });
+  await tick();
+  f.turns[1]!.resolve({ stop_reason: "end", text: "done" });
+  await f.runner.idle();
+  await tick();
+  assert.equal(await f.runner.steer({ task_id: "s1", text: "late", by: "owner" }), false, "ended task");
+  await f.runner.handle("task.assign", { ...task("m1"), mission_id: "mis-1" });
+  await tick();
+  assert.equal(await f.runner.steer({ task_id: "m1", text: "x", by: "owner" }), false, "mission tasks are the mission runner's");
 });

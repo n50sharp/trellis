@@ -34,6 +34,14 @@ export type AgentFetch = (
 export interface ToolCore {
   blobPut?(data: string | Uint8Array, opts?: { mediaType?: string }): Promise<unknown>;
   policyDecide?(req: PolicyRequest): Promise<PolicyAnswer>;
+  /** Appends ledger events as this agent (core `ledger.append`); mission_finding uses it. */
+  ledgerAppend?(events: Array<{ kind: string; payload: unknown; session_id?: string; turn_id?: string }>): Promise<Array<{ event_id?: string }>>;
+}
+
+/** The mission task a turn works on, set by the node for a mission task turn (never by the model). */
+export interface MissionTurnContext {
+  mission_id: string;
+  task_id: string;
 }
 
 export interface ToolContext {
@@ -49,6 +57,8 @@ export interface ToolContext {
   /** The agent's socket fetch (spike X1). web_fetch is hidden without it; global fetch is never used. */
   fetch?: AgentFetch;
   core?: ToolCore;
+  /** Present only while a mission task turn runs; mission_finding is offered only then. */
+  mission?: MissionTurnContext;
   /** Called with a `guard_notice` payload (schema/v1/events.json) when the loop guard refuses a call. */
   onGuardNotice?(n: GuardNotice): void;
   emit?(e: { type: string; [k: string]: unknown }): void;

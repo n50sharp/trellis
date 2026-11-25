@@ -61,6 +61,8 @@ export interface AgentsPort {
   listAgents(): Promise<ReadonlyArray<{ agent: string }>>;
   runTurn(req: TurnRequest): Promise<TurnOutcome>;
   cancelTurn(agent: string, session_id: string): Promise<void>;
+  /** Owner text for the turn running on this session (next model call), or a follow-up for its next turn. */
+  steerTurn?(agent: string, session_id: string, text: string, by: string): Promise<void>;
 }
 
 /** Timer seam so lease renewal is deterministic in tests. Returns a cancel function. */

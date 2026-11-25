@@ -38,6 +38,8 @@ export interface TurnEvent {
 export interface TurnOptions {
   session_id?: string;
   model?: string;
+  /** The mission task this turn works on (mission_finding reports for it). */
+  mission?: { mission_id: string; task_id: string };
   /** Sees every event of this turn, in order, before the turn resolves. */
   onEvent?: (ev: TurnEvent) => void;
 }
@@ -46,6 +48,8 @@ export interface AuxTurns {
   /** One turn on `agent`: resolves with the last message text and the stop reason. */
   turn(agent: string, text: string, opts?: TurnOptions): Promise<TurnOutcome>;
   cancel(agent: string, session_id: string): Promise<void>;
+  /** Owner text for the running turn of `session_id` (next model call), or a follow-up when none runs. */
+  steer(agent: string, session_id: string, text: string, by: string): Promise<void>;
   listAgents(): Promise<string[]>;
   close(): Promise<void>;
 }
@@ -128,6 +132,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
         text,
         ...(opts?.session_id ? { session_id: opts.session_id } : {}),
         ...(opts?.model ? { model: opts.model } : {}),
+        ...(opts?.mission ? { mission: opts.mission } : {}),
       });
       return new Promise<TurnOutcome>((resolve, reject) => {
         const w: Waiter = { text: "", resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };
@@ -142,6 +147,9 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
     },
     async cancel(agent, session_id) {
       await rpc.call("chat.cancel", { agent, session_id });
+    },
+    async steer(agent, session_id, text, by) {
+      await rpc.call("chat.steer", { agent, session_id, text, by });
     },
     async listAgents() {
       const r = await rpc.call<{ agents?: Array<{ agent: string }> }>("agent.list", {});
@@ -165,11 +173,12 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
 }
 
 /** Minion task turns on the local agents (fleet TaskRunner AgentsPort). */
-export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "listAgents">): AgentsPort {
+export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "listAgents" | "steer">): AgentsPort {
   return {
     listAgents: async () => (await turns.listAgents()).map((agent) => ({ agent })),
     runTurn: (req: FleetTurnRequest) => turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}) }),
     cancelTurn: (agent, session_id) => turns.cancel(agent, session_id),
+    steerTurn: (agent, session_id, text, by) => turns.steer(agent, session_id, text, by),
   };
 }
 
@@ -178,7 +187,7 @@ export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "list
  * pane toolset drives the app the runner opened; the pane id is in the turn text), and every finished tool call is
  * one step for io.step, which the runner turns into a task.progress line.
  */
-export function missionAgentPort(turns: Pick<AuxTurns, "turn">): MissionAgentPort {
+export function missionAgentPort(turns: Pick<AuxTurns, "turn" | "steer">): MissionAgentPort {
   return {
     async runTurn(req, io) {
       const names = new Map<string, string>();
@@ -192,10 +201,20 @@ export function missionAgentPort(turns: Pick<AuxTurns, "turn">): MissionAgentPor
           const tool = names.get(id) ?? (typeof d.tool === "string" ? d.tool : "tool");
           names.delete(id);
           const summary = typeof d.summary === "string" && d.summary !== "" ? d.summary : `${tool} ${d.ok === false ? "failed" : "done"}`;
-          steps = steps.then(() => io.step({ tools: [tool], summary })).catch(() => undefined);
+          // Steers the owner sent while the task runs (E28): handed to the agent for its next model call.
+          steps = steps
+            .then(async () => {
+              for (const st of await io.step({ tools: [tool], summary })) await turns.steer(req.agent, req.session_id, st.text, st.by);
+            })
+            .catch(() => undefined);
         }
       };
-      const out = await turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}), onEvent });
+      const out = await turns.turn(req.agent, req.text, {
+        session_id: req.session_id,
+        ...(req.model ? { model: req.model } : {}),
+        mission: { mission_id: req.mission_id, task_id: req.task_id },
+        onEvent,
+      });
       await steps;
       // docs/e2e009.md (T115 contract): a final answer starting `CAPABILITY_GAP: <need>` ends the task blocked
       // capability_gap with the need as detail.

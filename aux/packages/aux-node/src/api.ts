@@ -281,6 +281,12 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       const model = optionalString(p, "model");
       const session_id = optionalString(p, "session_id") ?? generateUuidV7();
       const turn_id = generateUuidV7();
+      // A mission task turn: the node (fleet mission runner), never the model, says which task it works on.
+      const missionP = p["mission"];
+      const mission =
+        missionP && typeof missionP === "object" && typeof (missionP as Record<string, unknown>).mission_id === "string" && typeof (missionP as Record<string, unknown>).task_id === "string"
+          ? { mission_id: (missionP as Record<string, string>).mission_id!, task_id: (missionP as Record<string, string>).task_id! }
+          : undefined;
 
       await agents.checkStopStatus(agent);
       await agents.startAgent(agent);
@@ -312,6 +318,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
         if (model !== undefined) {
           turnParams.model = model;
         }
+        if (mission) turnParams.mission = mission;
         running.peer
           .call<Record<string, unknown>>("turn.run", turnParams, { timeoutMs: 0 })
           .then(
@@ -360,6 +367,21 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       }
       const res = await running.peer.call<{ ok?: boolean }>("turn.cancel", { session_id });
       return { ok: res?.ok !== false };
+    });
+
+    // Owner text for a turn already running on the agent (next model call) or, with none running, a follow-up.
+    peer.handle("chat.steer", async (rawParams) => {
+      const p = asObj(rawParams);
+      const agent = requireString(p, "agent");
+      validateAgentName(agent);
+      const session_id = requireString(p, "session_id");
+      const text = requireString(p, "text");
+      const by = optionalString(p, "by");
+      const running = agents.getRunningEntry(agent);
+      if (!running) {
+        throw new CoreError({ code: "E_NOT_FOUND", message: `agent "${agent}" is not running` });
+      }
+      return running.peer.call<{ ok: boolean; queued: string }>("turn.steer", { session_id, text, ...(by ? { by } : {}) });
     });
 
     peer.handle("session.list", async (rawParams) => {
