@@ -188,7 +188,9 @@ function buildNodeStatuses(
   for (const ev of events) {
     if (ev.kind && ev.kind !== "policy_applied") continue;
     const p = parsePayload(ev.payload);
-    const nodeId = str(ev.node_id) || (!ev.imported ? overlordId : "");
+    // The overlord's own events carry the core's local placeholder id (n-local), not the id the fleet roster
+    // names it by, so a local event always belongs to the overlord row; only imported events name another node.
+    const nodeId = !ev.imported ? overlordId : str(ev.node_id);
     if (!nodeId) continue;
     const at = str(ev.ts) || str(p.at);
     const tsMs = Date.parse(at) || 0;

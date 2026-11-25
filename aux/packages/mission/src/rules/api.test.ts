@@ -284,3 +284,37 @@ test("GET /mission/api/rules/versions/<v> passes files through and GET /mission/
   assert.ok(diffBody.lines.some((l) => l.op === "-" && l.text === "permit(principal, action, resource);"));
   assert.ok(diffBody.lines.some((l) => l.op === "+" && l.text === "forbid(principal, action, resource);"));
 });
+
+test("GET /mission/api/rules puts the overlord's local policy_applied (placeholder node id) on the overlord row", async () => {
+  const deps: RulesDeps = {
+    drafts: memDrafts(),
+    fleetStatus: async () => ({ nodes: [{ node_id: "m-1", role: "minion", state: "active" }] }),
+    queryLedger: async () => ({
+      events: [
+        {
+          seq: 3,
+          node_id: "n-local",
+          ts: "2026-11-25T10:00:00Z",
+          kind: "policy_applied",
+          payload: { version: "1", hash: "sha256:v1", result: "applied" },
+        },
+      ],
+      has_more: false,
+    }),
+    call: async (method) => {
+      if (method === "policy.versions") {
+        return { current: { version: "1", hash: "sha256:v1" }, versions: [{ version: "1", hash: "sha256:v1" }] };
+      }
+      return { events: [] };
+    },
+  };
+  const base = await startTestServer(deps);
+  const res = await fetch(`${base}/mission/api/rules`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const nodes = (body as { nodes: Array<{ node: string; on_latest: boolean; version: string | null }> }).nodes;
+  const ov = nodes.find((n) => n.node === "overlord");
+  assert.equal(ov?.on_latest, true);
+  assert.equal(ov?.version, "1");
+  assert.equal(nodes.some((n) => n.node === "n-local"), false);
+});
