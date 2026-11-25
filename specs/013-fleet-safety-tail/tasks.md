@@ -95,7 +95,7 @@ T169's own: `schema/v1/fleet/payloads/policy.bundle.json`, `core/internal/api/ta
   policy/versions/..., policy/current
   aux/config/...                              (aux toml files and the agents' skills dirs)
 ```
-Owner key: `trellisd backup init-key --out <file>` writes the X25519 private key (PEM, 0600) to `<file>` and the public key to `<state>/backup/owner.pub`. Target: `backup.run` target, else `[backup] target`, else `<state parent>/backups`; keep the newest 7.
+Owner key: `trellisd backup init-key --out <file>` writes the X25519 private key (PEM, 0600) to `<file>` and the public key to `<state>/backup/owner.pub`. Target: `backup.run` target, else `[backup] target`, else `<state parent>/backup` (owner 25 Nov); keep the newest 7.
 
 ### Rule rows (aux, T171)
 ```
@@ -123,7 +123,7 @@ Draft = {rows: RuleRow[], raw: string, note?, updated_by, updated_at}
 Aux (`aux.toml`, optional):
 ```
 [backup]
-target = ""                 # owner question 1; empty = <state parent>/backups
+target = ""                 # owner question 1; empty = <state parent>/backup (owner 25 Nov: trellis/backup on the main machine)
 schedule = "daily 03:00"
 keep = 7
 [updates]

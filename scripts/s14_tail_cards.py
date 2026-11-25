@@ -399,7 +399,7 @@ their backup; aux databases are not copied (the restore deletes them and aux reb
 1. core/internal/backup/crypt.go: owner key pair X25519 (crypto/ecdh); `Seal(pub, plaintext)` = ephemeral X25519,
    HKDF-SHA256 (crypto/hkdf), AES-256-GCM; `Open(priv, sealed)`. Stdlib only.
 2. backup.go (replace the stub) `Run(cfg, req) (Result, error)`: target = req.target, else [backup] target from
-   <state parent>/backup.json, else <state parent>/backups; writes trellis-backup-<UTC stamp>/ per tasks.md: ledger.db
+   <state parent>/backup.json, else <state parent>/backup (owner 25 Nov: the trellis/backup subfolder on the main machine; on Windows %ProgramData%\\Trellis\\backup); writes trellis-backup-<UTC stamp>/ per tasks.md: ledger.db
    and registry.db through sqlite `VACUUM INTO` (modernc.org/sqlite is in go.mod), the blob dir, policy versions,
    the realm id and epoch files (not the key), the aux config dir (aux toml and the agents' skills dirs: find the
    paths with trail ask "aux config dir"), and core/realm.key.enc sealed to <state>/backup/owner.pub. Without an
