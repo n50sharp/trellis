@@ -197,6 +197,10 @@ export function missionAgentPort(turns: Pick<AuxTurns, "turn">): MissionAgentPor
       };
       const out = await turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}), onEvent });
       await steps;
+      // docs/e2e009.md (T115 contract): a final answer starting `CAPABILITY_GAP: <need>` ends the task blocked
+      // capability_gap with the need as detail.
+      const gap = /^\s*CAPABILITY_GAP:\s*([\s\S]*)$/.exec(out.text ?? "");
+      if (out.stop_reason === "end" && gap) return { stop_reason: "end", capability_gap: gap[1]!.trim() || "a tool this agent does not have", text: out.text ?? "" };
       return { stop_reason: out.stop_reason, ...(out.text !== undefined ? { text: out.text } : {}) };
     },
   };

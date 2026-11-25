@@ -226,7 +226,8 @@ test("real wiring, minion: a mission task opens its app pane, runs the turn and 
           const ev = (type: string, data: Record<string, unknown>) => notify({ agent: p.agent, session_id: p.session_id, turn_id, type, data });
           ev("tool_execution_start", { tool_call_id: "c1", tool: "pane_list", args: {} });
           ev("tool_execution_end", { tool_call_id: "c1", ok: true, summary: "1 pane" });
-          ev("message_end", { content: [{ type: "text", text: "done: main view checked" }] });
+          const answer = p.text.includes("Export the data") ? "CAPABILITY_GAP: export the table as CSV" : "done: main view checked";
+          ev("message_end", { content: [{ type: "text", text: answer }] });
           ev("turn_end", { stop_reason: "end" });
         });
         return { session_id: p.session_id, turn_id } as T;
@@ -237,11 +238,11 @@ test("real wiring, minion: a mission task opens its app pane, runs the turn and 
       if (m === "event") notify = cb;
     },
   };
-  const opened: Array<{ agentId: string; url: string }> = [];
+  const opened: Array<{ agentId: string; url: string; stamp?: Record<string, string> }> = [];
   const paneController = {
-    async open(p: { agentId: string; url: string }) {
+    async open(p: { agentId: string; url: string; stamp?: Record<string, string> }) {
       opened.push(p);
-      return { pane: { pane_id: "p-1" } };
+      return { pane: { pane_id: `p-${opened.length}` } };
     },
     async close() {},
   };
@@ -269,6 +270,18 @@ test("real wiring, minion: a mission task opens its app pane, runs the turn and 
     const kinds = core.ledger.map((e) => e.kind);
     for (const k of ["task_claimed", "task_progress", "task_result"]) assert.ok(kinds.includes(k), `${k} on the minion ledger: ${kinds}`);
     assert.ok(core.ledger.filter((e) => e.kind.startsWith("task_")).every((e) => e.payload.mission_id === "m-9"), JSON.stringify(core.ledger));
+    assert.deepEqual(opened[0]!.stamp, { mission_id: "m-9", task_id: "t-m1" }, "pane_action of the canvas carry mission and task");
+    const result = core.sent.find((m) => m.kind === "task.result") as { payload: Record<string, unknown> };
+    assert.equal(result.payload.outcome, "done", "a mission task result ends done, judged with the mission");
+
+    // A final answer CAPABILITY_GAP: <need> ends the task blocked capability_gap with the need as detail.
+    const gapAssign = { ...assign, task_id: "t-m2", run_id: "r-2", request_id: "r-2", body: JSON.stringify({ instruction: "Export the data", app_origin: APP }) };
+    for (const s of core.cbs.filter((c) => c.kinds.includes("task.assign"))) s.cb({ from: "ov", envelope: { kind: "task.assign", sender: "ov", payload: gapAssign } });
+    await until(() => core.sent.some((m) => m.kind === "task.blocked"), "task.blocked");
+    const blocked = core.sent.find((m) => m.kind === "task.blocked") as { payload: Record<string, unknown> };
+    assert.equal(blocked.payload.block_reason, "capability_gap", JSON.stringify(blocked));
+    assert.equal(blocked.payload.detail, "export the table as CSV");
+    assert.ok(core.ledger.some((e) => e.kind === "task_blocked" && JSON.stringify(e.payload).includes("export the table as CSV")), "need on the minion ledger");
     assert.deepEqual(errors, []);
   } finally {
     await services.close();

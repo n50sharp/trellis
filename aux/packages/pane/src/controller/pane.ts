@@ -20,6 +20,8 @@ export interface OpenParams {
   /** First URL; its origin is the pane's app (design decision 2: origin only goes to the core). */
   url: string;
   viewport?: { w: number; h: number };
+  /** Added to every pane_action of this pane (EventCtx.stamp). */
+  stamp?: Record<string, string>;
 }
 
 export interface PaneInfo {
@@ -99,7 +101,7 @@ export class PaneController {
       const page = await attachPage(cdp);
       await proxyAuth(page, this.o.proxyUser ?? PROXY_USER, launch.proxy_token);
       await page.send("Page.enable").catch(() => {});
-      const ev: EventCtx = { agentId: params.agentId, sessionId: params.sessionId };
+      const ev: EventCtx = { agentId: params.agentId, sessionId: params.sessionId, ...(params.stamp ? { stamp: { ...params.stamp } } : {}) };
       const t0 = performance.now();
       const lease = new Lease({ paneId: id, idleMs: this.o.idleMs, record: (payload) => appendEvent(api, ev, "lease_change", payload) });
       const pane: Pane = {

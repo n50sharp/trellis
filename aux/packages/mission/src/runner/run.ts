@@ -208,6 +208,9 @@ export class MissionRunner {
         const run = typeof task_id === "string" ? this.#byTask.get(task_id) : undefined;
         if (!run) return inner.send(kind, payload);
         const p: Record<string, unknown> = { ...payload, mission_id: run.mission_id };
+        // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
+        // reviewed one by one: it ends done (Done column) unless the turn named another outcome.
+        if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
         if (kind === "task.blocked") {
           if (run.detail) p["detail"] = run.detail;
           await this.#closeCanvas(run);

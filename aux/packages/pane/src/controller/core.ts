@@ -32,6 +32,8 @@ export function errCode(err: unknown): string {
 export interface EventCtx {
   agentId: string;
   sessionId?: string;
+  /** Fields added to every pane_action of this pane (spec 009 decision 9: mission_id and task_id of a mission canvas). */
+  stamp?: Record<string, string>;
 }
 
 /** Appends one event and returns its event_id (ledger.append returns one receipt per event). */
@@ -43,7 +45,7 @@ export async function appendEvent(api: CoreApi, ctx: EventCtx, kind: string, pay
         ...(ctx.sessionId ? { session_id: ctx.sessionId } : {}),
         kind,
         sensitivity: "internal",
-        payload: dropUndefined(payload),
+        payload: dropUndefined(kind === "pane_action" && ctx.stamp ? { ...payload, ...ctx.stamp } : payload),
       },
     ],
   });

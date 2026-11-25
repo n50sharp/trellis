@@ -27,6 +27,23 @@ const human = (pane_id: string, op: string, extra: Record<string, unknown> = {})
   ({ pane_id, op, login: "owner@x", role: "owner", ...extra }) as never;
 
 describe("A10 pane controller", () => {
+  test("open with a stamp: every pane_action of the pane carries it (mission canvas, spec 009 decision 9)", async () => {
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const res = await ctl.open({ agentId: AGENT, sessionId: "s-1", url: "https://shop.example/orders", stamp: { mission_id: "m-1", task_id: "t-1" } });
+    const id = res.pane.pane_id;
+    const snap = await ctl.get(id)!.actor.driver.snapshot();
+    const ref = snap.refs.find((x) => x.name === "View order")!.ref;
+    const out = await ctl.act(id, AGENT, { kind: "click", ref }, { intent: "Open order 1042" });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    const acts = core.sink.events.filter((e) => e.kind === "pane_action");
+    assert.ok(acts.length > 0);
+    for (const a of acts) assert.deepEqual([a.payload.mission_id, a.payload.task_id], ["m-1", "t-1"], JSON.stringify(a.payload));
+    const openedEv = core.sink.events.find((e) => e.kind === "pane_opened")!;
+    assert.equal(openedEv.payload.mission_id, undefined, "only pane_action is stamped");
+    await ctl.closeAll("stop");
+  });
+
   test("open: proc.launch kind pane, pane.cdp, proxy auth with the token, pane_opened; close writes pane_closed", async () => {
     const { core, ctl, id, res } = await opened();
     const launch = core.calls.find((c) => c.method === "proc.launch")!;

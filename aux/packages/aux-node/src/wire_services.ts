@@ -23,7 +23,7 @@ import type { AppHost } from "../../mission/src/runner/index.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
-  open(p: { agentId: string; sessionId?: string; url: string }): Promise<{ pane: { pane_id: string } }>;
+  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string } }>;
   close(paneId: string, reason: string): Promise<void>;
 }
 
@@ -32,7 +32,8 @@ export function paneAppHost(panes: PaneOpener): AppHost {
   return {
     async open(p) {
       if (p.source !== "web" || !p.url) throw new Error(`no ${p.source} app host on this node`);
-      const opened = await panes.open({ agentId: p.agentId, sessionId: p.sessionId, url: p.url });
+      // Every pane_action on this canvas carries the mission and task (decision 9).
+      const opened = await panes.open({ agentId: p.agentId, sessionId: p.sessionId, url: p.url, stamp: { mission_id: p.mission_id, task_id: p.task_id } });
       return { pane_id: opened.pane.pane_id };
     },
     close: (pane_id) => panes.close(pane_id, "task_end"),
