@@ -15,7 +15,7 @@ export interface Updater {
   resume(): Promise<void>;
 }
 
-interface Target { name: string; kind: "core" | "aux"; ref: string; sig_ref: string }
+interface Target { name: string; kind: "core" | "aux"; ref: string; sig_ref: string; parts?: string[] }
 interface Offer { offer_id: string; version: string; targets: Target[]; drain_s?: number }
 
 export function createUpdater(opts: {
@@ -48,7 +48,7 @@ export function createUpdater(opts: {
       const hasCore = o.targets.some((t) => t.kind === "core");
       if (hasCore) fs.writeFileSync(opts.stateFile, JSON.stringify(o));
       const r = (await opts.call("release.apply", {
-        targets: o.targets.map((t) => ({ name: t.name, kind: t.kind, ref: t.ref, sig_ref: t.sig_ref })),
+        targets: o.targets.map((t) => ({ name: t.name, kind: t.kind, ref: t.ref, sig_ref: t.sig_ref, ...(t.parts ? { parts: t.parts } : {}) })),
       })) as { ok?: boolean; restart?: boolean };
       if (r && r.ok === false) throw new Error("release.apply refused");
       if (hasCore || r?.restart) return; // the core restarts; resume() reports after the next start

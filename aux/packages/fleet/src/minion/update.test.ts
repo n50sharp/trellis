@@ -39,6 +39,14 @@ test("aux offer: draining, pause, waits, applying, release.apply, done, resume",
   assert.deepEqual(f.calls[0].p.targets[0], { name: "x", kind: "aux", ref: "sha256:a", sig_ref: "sha256:b" });
 });
 
+test("a target cut into parts reaches release.apply with its parts", async () => {
+  const f = setup({ running: [0] });
+  const o = offer("aux");
+  (o.targets[0] as any).parts = ["sha256:p1", "sha256:p2"];
+  await f.u.onOffer(o);
+  assert.deepEqual(f.calls[0].p.targets[0], { name: "x", kind: "aux", ref: "sha256:a", sig_ref: "sha256:b", parts: ["sha256:p1", "sha256:p2"] });
+});
+
 test("cancels the running task when drain_s passes", async () => {
   const f = setup({ running: [1] });
   await f.u.onOffer(offer("aux"));

@@ -116,3 +116,39 @@ func TestApplyAux(t *testing.T) {
 	}
 	_ = errs.EBadSignature
 }
+
+// A target larger than fleet.send_object's cap arrives as parts: Ref is the hash of the whole, Parts the delivered
+// pieces in order. Apply joins them, checks the whole against Ref, and stages the same as a one-piece target.
+func TestApplyCorePartsJoinAndCheck(t *testing.T) {
+	pub, priv := mustKeyPair(t)
+	bin := t.TempDir()
+	old := BinDir
+	BinDir = func() string { return bin }
+	defer func() { BinDir = old }()
+	version.Version = "1.0.0"
+	blobs, _ := blob.New(t.TempDir())
+	art := []byte("a core binary split in three parts")
+	name := "trellisd-" + runtime.GOOS + "-" + runtime.GOARCH
+	sigRef := putBlob(t, blobs, signCore(t, priv, name, "1.1.0", art))
+	whole := blob.Sum256(art)
+	parts := []string{putBlob(t, blobs, art[:10]), putBlob(t, blobs, art[10:20]), putBlob(t, blobs, art[20:])}
+	tg := ApplyTarget{Name: name, Kind: "core", Ref: whole.String(), SigRef: sigRef, Parts: []string{parts[1], parts[0], parts[2]}}
+	if _, err := Apply(nil, blobs, []ed25519.PublicKey{pub}, []ApplyTarget{tg}); err == nil || !strings.Contains(err.Error(), "parts") {
+		t.Fatalf("parts out of order must be refused, got %v", err)
+	}
+	if ents, _ := os.ReadDir(bin); len(ents) != 0 {
+		t.Fatalf("refusal wrote %v", ents)
+	}
+	tg.Parts = parts
+	res, err := Apply(nil, blobs, []ed25519.PublicKey{pub}, []ApplyTarget{tg})
+	if err != nil || !res.Restart || len(res.Staged) != 1 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(bin, "trellisd.next")); !bytes.Equal(b, art) {
+		t.Fatalf("next = %q", b)
+	}
+	tg.Parts = parts[:2]
+	if _, err := Apply(nil, blobs, []ed25519.PublicKey{pub}, []ApplyTarget{tg}); err == nil {
+		t.Fatal("a missing part must be refused")
+	}
+}

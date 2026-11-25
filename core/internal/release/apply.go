@@ -31,6 +31,9 @@ type ApplyTarget struct {
 	Kind   string `json:"kind"` // "core" | "aux"
 	Ref    string `json:"ref"`
 	SigRef string `json:"sig_ref"`
+	// Parts is set when the artifact is bigger than one fleet object (64 MiB by default): the blobs it was cut into,
+	// in order. Ref stays the hash of the whole, which the joined parts must match.
+	Parts []string `json:"parts,omitempty"`
 }
 
 // ApplyResult is the release.apply answer; Restart true = the core exits cleanly after the reply.
@@ -99,25 +102,38 @@ func Apply(m *Manager, blobs *blob.Store, owner []ed25519.PublicKey, targets []A
 }
 
 func readTarget(blobs *blob.Store, t ApplyTarget) (art, sig []byte, err error) {
-	for i, ref := range []string{t.Ref, t.SigRef} {
+	read := func(ref string) ([]byte, error) {
 		h, e := blob.ParseHash(ref)
 		if e != nil {
-			return nil, nil, errs.New(errs.EBadRequest, "release.apply: bad blob ref "+ref)
+			return nil, errs.New(errs.EBadRequest, "release.apply: bad blob ref "+ref)
 		}
 		rc, e := blobs.Get(h)
 		if e != nil {
-			return nil, nil, errs.New(errs.EBadRequest, "release.apply: blob not delivered: "+ref)
+			return nil, errs.New(errs.EBadRequest, "release.apply: blob not delivered: "+ref)
 		}
-		b, e := io.ReadAll(rc)
-		_ = rc.Close()
+		defer rc.Close()
+		return io.ReadAll(rc)
+	}
+	if len(t.Parts) > 0 {
+		whole, e := blob.ParseHash(t.Ref)
 		if e != nil {
-			return nil, nil, e
+			return nil, nil, errs.New(errs.EBadRequest, "release.apply: bad blob ref "+t.Ref)
 		}
-		if i == 0 {
-			art = b
-		} else {
-			sig = b
+		for _, p := range t.Parts {
+			b, e := read(p)
+			if e != nil {
+				return nil, nil, e
+			}
+			art = append(art, b...)
 		}
+		if blob.Sum256(art) != whole {
+			return nil, nil, errs.New(errs.EBadRequest, "release.apply: the parts do not join to "+t.Ref)
+		}
+	} else if art, err = read(t.Ref); err != nil {
+		return nil, nil, err
+	}
+	if sig, err = read(t.SigRef); err != nil {
+		return nil, nil, err
 	}
 	return art, sig, nil
 }

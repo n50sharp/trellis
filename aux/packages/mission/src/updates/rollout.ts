@@ -35,6 +35,8 @@ export function createRollout(opts: {
   drainS?: number;
   /** wait for a node's result (default 15 min) */
   timeoutMs?: number;
+  /** largest object sent to a minion in one piece (default 16 MiB, under fleet.send_object's 64 MiB cap) */
+  partBytes?: number;
 }): UpdateRollout {
   const timeoutMs = opts.timeoutMs ?? 15 * 60_000;
   const waiters = new Map<string, (e: UpdateResultEvent) => void>();
@@ -139,31 +141,68 @@ export function createRollout(opts: {
     if (ev.phase === "done" || ev.phase === "failed") waiters.get(ev.offer_id)?.(ev);
   }
 
-  // blob.put takes at most 4 MiB a call, so a bundle goes up in chunks of one upload (core stores the whole on the last).
+  // blob.put takes at most 4 MiB a call, so a blob goes up in chunks of one upload (core stores the whole on the last).
   const CHUNK = 2 * 1024 * 1024;
-  async function blob(file: string): Promise<{ ref: string; size: number }> {
-    const fd = fs.openSync(file, "r");
-    try {
-      const total = fs.fstatSync(fd).size;
-      const uploadId = "up-" + crypto.randomUUID();
-      const buf = Buffer.alloc(CHUNK);
-      let off = 0;
-      for (;;) {
-        const n = fs.readSync(fd, buf, 0, CHUNK, off);
-        off += n;
-        const final = off >= total;
-        const r = (await opts.call("blob.put", {
-          data: buf.subarray(0, n).toString("base64"), content_type: "application/octet-stream", encoding: "base64",
-          upload_id: uploadId, final,
-        })) as { sha256?: string; size: number };
-        if (final) {
-          if (!r.sha256) throw new Error("blob.put returned no hash");
-          return { ref: r.sha256, size: r.size };
-        }
+  // fleet.send_object carries 64 MiB at most (fleetd MaxObjectBytes), a signed bundle with its runtime is more: a
+  // file over PART goes to a minion cut into parts of at most PART, each its own object (the minion's core joins them).
+  const PART = opts.partBytes ?? 16 * 1024 * 1024;
+  type Blob = { ref: string; size: number; parts?: string[] };
+  const cache = new Map<string, Promise<Blob>>();
+
+  /** upload bytes [start, end) of the file as one blob, in chunks of one upload */
+  async function upload(fd: number, start: number, end: number): Promise<{ ref: string; size: number }> {
+    const uploadId = "up-" + crypto.randomUUID();
+    const buf = Buffer.alloc(Math.min(CHUNK, Math.max(end - start, 1)));
+    let off = start;
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, end - off), off);
+      off += n;
+      const final = off >= end || n === 0;
+      const r = (await opts.call("blob.put", {
+        data: buf.subarray(0, n).toString("base64"), content_type: "application/octet-stream", encoding: "base64",
+        upload_id: uploadId, final,
+      })) as { sha256?: string; size: number };
+      if (final) {
+        if (!r.sha256) throw new Error("blob.put returned no hash");
+        return { ref: r.sha256, size: r.size };
       }
-    } finally {
-      fs.closeSync(fd);
     }
+  }
+
+  function sha256Of(fd: number, total: number): string {
+    const h = crypto.createHash("sha256");
+    const buf = Buffer.alloc(CHUNK);
+    for (let off = 0; off < total;) {
+      const n = fs.readSync(fd, buf, 0, Math.min(CHUNK, total - off), off);
+      if (n === 0) break;
+      h.update(buf.subarray(0, n));
+      off += n;
+    }
+    return "sha256:" + h.digest("hex");
+  }
+
+  /** the file as one blob, or (toPeer and bigger than PART) as parts with the hash of the whole as ref; once per file */
+  function blob(file: string, toPeer: boolean): Promise<Blob> {
+    const total = fs.statSync(file).size;
+    const cut = toPeer && total > PART;
+    const key = (cut ? "parts:" : "whole:") + file;
+    let p = cache.get(key);
+    if (!p) {
+      p = (async () => {
+        const fd = fs.openSync(file, "r");
+        try {
+          if (!cut) return await upload(fd, 0, total);
+          const parts: string[] = [];
+          for (let start = 0; start < total; start += PART) parts.push((await upload(fd, start, Math.min(start + PART, total))).ref);
+          return { ref: sha256Of(fd, total), size: total, parts };
+        } finally {
+          fs.closeSync(fd);
+        }
+      })();
+      p.catch(() => cache.delete(key));
+      cache.set(key, p);
+    }
+    return p;
   }
 
   async function rollout(req: { version: string; nodes?: string[]; by?: string }) {
@@ -171,6 +210,7 @@ export function createRollout(opts: {
     const offer_ids: string[] = [];
     if (arts.length === 0) return { ok: false, offer_ids, error: "unknown release " + req.version };
     target = req.version;
+    cache.clear();
     const { self, nodes } = await nodeList();
     let list = nodes.filter((n) => !req.nodes || req.nodes.includes(n.node));
     list = [...list.filter((n) => n.node !== self), ...list.filter((n) => n.node === self)];
@@ -183,13 +223,15 @@ export function createRollout(opts: {
       if (picked.length === 0) continue;
       const targets: Record<string, unknown>[] = [];
       for (const a of picked) {
-        const art = await blob(a.file);
-        const sig = await blob(a.file + ".sig.json");
+        const art = await blob(a.file, n.node !== self);
+        const sig = await blob(a.file + ".sig.json", false);
         if (n.node !== self) {
-          await opts.call("fleet.send_object", { to: n.node, ref: art.ref });
-          await opts.call("fleet.send_object", { to: n.node, ref: sig.ref });
+          for (const ref of [...(art.parts ?? [art.ref]), sig.ref]) await opts.call("fleet.send_object", { to: n.node, ref });
         }
-        targets.push({ name: a.name, kind: a.kind, os: a.os, arch: a.arch, ref: art.ref, sig_ref: sig.ref, size: art.size, sha256: art.ref });
+        targets.push({
+          name: a.name, kind: a.kind, os: a.os, arch: a.arch, ref: art.ref, sig_ref: sig.ref, size: art.size, sha256: art.ref,
+          ...(art.parts ? { parts: art.parts } : {}),
+        });
       }
       const offer_id = crypto.randomUUID();
       const by = req.by ?? "owner";
