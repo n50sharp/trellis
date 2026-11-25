@@ -17,6 +17,8 @@ On the first-run page, pick **Linux** or **Windows**. The page shows an install 
 
 - **Linux** (Debian or Ubuntu, as root): paste the line into a terminal on that machine.
 - **Windows**: paste the line into an administrator PowerShell on that machine.
+  Trellis installs as a Windows **service** at a stable path and the installer is a **signed release**, so it keeps running
+  after a reboot and after updates. Details: `docs/windows-permanent.md` (written by a later card, not in the tree yet).
 
 The machine joins and appears on the page. Press **Approve** next to it. Then open the **mission page** (`/mission/`):
 Mission, Live, Findings, Machines and Approvals are there.
