@@ -1,0 +1,253 @@
+/* Rules tab styles (spec 013 T184; mockup S06-guardrails-editor).
+   Uses ember.css tokens and .card; never sets page background. Desktop only. */
+
+.rules-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--text);
+}
+
+.rules-header,
+.rules-editor,
+.rules-versions {
+  padding: 14px 16px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rules-header-top,
+.rules-editor-head,
+.rules-versions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rules-version-info {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rules-behind {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rules-behind.is-ok {
+  color: var(--ok-text);
+}
+
+.rules-behind.is-warn {
+  color: var(--attn-text);
+}
+
+.rules-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rules-node-chip {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.rules-node-chip.is-ok {
+  color: var(--ok-text);
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.rules-node-chip.is-behind {
+  color: var(--attn-text);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.rules-subtabs,
+.rules-actions,
+.rules-diff-controls,
+.rules-row-actions,
+.rules-form-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rules-subtab,
+.rules-btn {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.rules-subtab.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.rules-btn-primary {
+  background: var(--grad-btn);
+  color: var(--text);
+  border-color: var(--border-2);
+}
+
+.rules-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rules-btn-sm {
+  font-size: 12px;
+  padding: 3px 8px;
+}
+
+.rules-list,
+.rules-versions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rules-row,
+.rules-version-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.rules-row-main,
+.rules-version-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rules-row-sentence {
+  font-size: 14px;
+}
+
+.rules-row-error,
+.rules-status.is-error {
+  color: var(--block-text);
+  font-size: 12.5px;
+}
+
+.rules-status {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.rules-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.rules-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rules-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rules-input,
+.rules-raw {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.rules-raw {
+  width: 100%;
+  font-family: var(--font-mono);
+}
+
+.rules-checkgroup {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.rules-checklabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.rules-check-ok {
+  color: var(--ok-text);
+  font-size: 13px;
+}
+
+.rules-check-fail {
+  color: var(--block-text);
+  font-size: 13px;
+}
+
+.rules-diff {
+  margin: 0;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.rules-diff-add {
+  color: var(--ok-text);
+}
+
+.rules-diff-del {
+  color: var(--block-text);
+}
+
+.rules-diff-ctx,
+.rules-muted,
+.rules-empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.rules-heading {
+  margin: 0;
+  font-size: 15px;
+}
