@@ -25,6 +25,8 @@ import type { AppHost } from "../../mission/src/runner/index.ts";
 export interface PaneOpener {
   open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string } }>;
   close(paneId: string, reason: string): Promise<void>;
+  /** Spec 012: wireTrustMinion installs the trust-mode gate here. */
+  setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void;
 }
 
 /** Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. */
@@ -101,6 +103,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     agents: minionAgentsPort(lazy),
     fleetCore: opts.fleetCore,
     tickMs: opts.tickMs,
+    ...(opts.paneController ? { paneController: opts.paneController } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
   mountMissionHttp(opts.canvas, missions);

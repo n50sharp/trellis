@@ -50,6 +50,12 @@ const ERROR_STATUS_MAP: Record<string, number> = {
 };
 
 import { handleChanges, type ChangesDeps } from "../changes/api.ts";
+import { handleMode, type ModeApiDeps } from "../trust/api.ts";
+import { handleRecommendation } from "../trust/recommend.ts";
+import { handleAudit, type AuditDeps } from "../trust/audit.ts";
+
+/** Trust service the mission service may carry (spec 012); the trust routes answer 503 without it. */
+type TrustService = { mode?: ModeApiDeps; recommendations?: Parameters<typeof handleRecommendation>[0]; audit?: AuditDeps };
 
 export interface MountMissionRoutesOptions {
   service?: MissionWebService | null;
@@ -438,6 +444,18 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         const svc = resolveService();
         const started = await svc.startMission(missionId, actor);
         sendJson(res, 200, started);
+        return true;
+      }
+
+      const trustMatch = /^\/mission\/api\/(?:sops|([^/]+)\/(mode|audit|recommendations\/[^/]+\/(?:done|dismiss)))$/.exec(pathname);
+      if (trustMatch) {
+        const trust = (resolveService() as MissionWebService & { trust?: TrustService }).trust;
+        const part = trustMatch[2] ?? "mode"; // /mission/api/sops is answered by handleMode too
+        const deps = part === "audit" ? trust?.audit : part.startsWith("recommendations") ? trust?.recommendations : trust?.mode;
+        if (!deps) throw new MissionWebError("E_UNAVAILABLE", "trust service not configured", true);
+        if (part === "audit") await handleAudit(deps as AuditDeps, req, res);
+        else if (part.startsWith("recommendations")) await handleRecommendation(deps as Parameters<typeof handleRecommendation>[0], req, res);
+        else await handleMode(deps as ModeApiDeps, req, res);
         return true;
       }
 

@@ -36,6 +36,7 @@ export const PANE_ERROR_CODES = [
   "navigation_failed",
   "url_blocked", // metadata address, secret in URL, or a host the policy refuses
   "action_blocked", // BLOCKED class: agent typing into a password, payment or one-time-code field
+  "mode_drafted", // advisor mode: the act was refused and drafted as a recommendation (spec 012)
   "action_disabled", // target is disabled or not interactable
   "unsupported_action",
   "approval_denied",
@@ -275,6 +276,24 @@ export interface ActionExecutionOptions {
   timeoutMs?: number;
 }
 
+/** Trust-mode hook (spec 012, tasks.md Contracts). */
+export interface ActInfo {
+  kind: ActionKind;
+  label?: string;
+  origin: string;
+  irreversible: boolean;
+  irreversible_class: AppActClass;
+  state_changing: boolean;
+  batch_index?: number;
+  mission_id?: string;
+  task_id?: string;
+}
+export interface ModeDecision {
+  decision: "allow" | "confirm" | "draft";
+  rule: string;
+}
+export type ModeGate = (act: ActInfo) => ModeDecision;
+
 export interface PaneDriverOptions {
   cdp: CdpCaller & {
     waitForEvent?: (
@@ -292,6 +311,8 @@ export interface PaneDriverOptions {
   defaultTimeoutMs?: number;
   getPageState?: () => Promise<Partial<DriverPageState>> | Partial<DriverPageState>;
   onApproval?: (req: ApprovalRequest) => Promise<ApprovalResponse>;
+  /** Trust-mode gate; not called yet (STUB(T157) wires it into the act path). */
+  modeGate?: ModeGate;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;

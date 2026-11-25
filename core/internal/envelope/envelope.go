@@ -360,6 +360,7 @@ func DefaultKnownKinds() map[string]bool {
 		"memory.pull",
 		"memory.items",
 		"change.propose",
+		"mission.mode",
 		"t1.pull",
 		"cli.exec",
 		"cli.result",

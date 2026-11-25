@@ -25,6 +25,7 @@ import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunT
 import { loadChangesConfig, parseTomlSubset } from "./config.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
+import { wireTrustMinion } from "./wire_trust_minion.ts";
 import { LOG_TAIL_KIND, attachLogTail, createLogTailHandler, type LogSource, type LogTailReply } from "./logtail.ts";
 
 /** One verified fleet message from core fleet.subscribe (fleetd.Delivery). */
@@ -57,6 +58,8 @@ export interface FleetContext {
   /** Minion: the T107 mission runner (missions.ts); its agents/sender/storeResult wrap the TaskRunner's, so a mission
    * turn runs with the app it opened, reports each step as task.progress and carries mission_id. */
   missionRunner?: Pick<MissionRunner, "agents" | "sender" | "storeResult">;
+  /** Minion: the A10 pane controller (main.ts startPanes); wireTrustMinion installs the mode gate on it. */
+  paneController?: { setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void } | null;
   /** Overlord: starts the planning turn for mission.plan via handle.plan(). */
   runTurn?: RunTurnFn;
   /** Minion: records served by log.tail. Default: an in-memory ring. */
@@ -324,6 +327,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       busHandlers[method] = fn;
     },
   });
+  const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {
@@ -345,6 +349,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       unsubLog();
       runner.close();
       await unwireChanges();
+      await unwireTrust();
       await fleetmem.dispose();
     },
   };

@@ -40,7 +40,7 @@ describe("A10 pane controller", () => {
     assert.ok(acts.length > 0);
     for (const a of acts) assert.deepEqual([a.payload.mission_id, a.payload.task_id], ["m-1", "t-1"], JSON.stringify(a.payload));
     const openedEv = core.sink.events.find((e) => e.kind === "pane_opened")!;
-    assert.equal(openedEv.payload.mission_id, undefined, "only pane_action is stamped");
+    assert.deepEqual([openedEv.payload.mission_id, openedEv.payload.task_id], ["m-1", "t-1"], "pane_opened is stamped too (spec 012)");
     await ctl.closeAll("stop");
   });
 

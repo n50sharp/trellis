@@ -950,3 +950,19 @@ export function loadChangesConfig(configDir: string | undefined): ChangesConfig 
   const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
   return { opt_out: asStringArray(table(parsed.changes).opt_out) };
 }
+
+/** `[mission]` trust settings of aux.toml (spec 012): default_mode and default_sops. */
+export interface TrustConfig {
+  default_mode: "advisor" | "operator" | "supervisor";
+  default_sops: string[];
+}
+
+export function loadTrustConfig(configDir: string | undefined): TrustConfig {
+  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
+  const m = table(parsed.mission);
+  const mode = str(m.default_mode);
+  return {
+    default_mode: mode === "advisor" || mode === "supervisor" ? mode : "operator",
+    default_sops: asStringArray(m.default_sops),
+  };
+}

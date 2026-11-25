@@ -5,3 +5,7 @@ import "./tabs-machines.mjs";
 import "./tabs-approvals.mjs";
 import "./counts.mjs";
 import "./change-card.mjs";
+import "./mode.mjs";
+import "./recommend-card.mjs";
+import "./confirm-card.mjs";
+import "./audit-tab.mjs";

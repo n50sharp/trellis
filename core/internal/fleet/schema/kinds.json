@@ -313,6 +313,14 @@
       "origin": "X",
       "scope": "work",
       "payload": "payloads/change.propose.json"
+    },
+    {
+      "kind": "mission.mode",
+      "subject": "trellis.v1.m.<id>.cmd.mission.mode",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/mission.mode.json"
     }
   ]
 }

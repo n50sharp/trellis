@@ -281,6 +281,16 @@ function forMinion(m: ChatMessage, minion: string, ctx: ChatContext): boolean {
   return false;
 }
 
+/**
+ * Trust-mode hook (spec 012; T164 fills it): called with every event of the projection, before the chat-kind
+ * mapping, and may push messages onto `out` or replace entries already there. Default: none.
+ */
+export type TrustProjector = (ev: ChatEvent, out: ChatMessage[], ctx: ChatContext, opts: ProjectOptions) => void;
+let trustProjector: TrustProjector | null = null;
+export function setTrustProjector(fn: TrustProjector | null): void {
+  trustProjector = fn;
+}
+
 /** The mission conversation, oldest first: one message per chat-kind event of this mission. */
 export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts: ProjectOptions): ChatMessage[] {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
@@ -289,6 +299,7 @@ export function projectChat(events: Iterable<ChatEvent>, ctx: ChatContext, opts:
   const approvals = new Map<string, ChatMessage>();
   const muted = ctx.muted?.(opts.mission_id) ?? false;
   for (const ev of sorted) {
+    trustProjector?.(ev, out, ctx, opts);
     const m = toMessage(ev, ctx);
     if (!m || m.mission_id !== opts.mission_id) continue;
     if (m.type === "approval" && m.refs.request_id) {

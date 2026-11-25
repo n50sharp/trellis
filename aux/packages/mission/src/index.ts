@@ -49,4 +49,6 @@ export * as gap from "./gap/index.ts";
 export * as notify from "./notify/index.ts";
 export { createGapHandler } from "./gap/index.ts";
 export { handleChanges, createRollout } from "./changes/index.ts";
+// spec 012 trust-mode stubs (T156 to T162, T164)
+export * from "./trust/index.ts";
 export { createNotifier, createTelegramChannel, parseNotifyConfig } from "./notify/index.ts";

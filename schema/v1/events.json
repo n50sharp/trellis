@@ -186,6 +186,10 @@
         "mission_state_change",
         "mission_capability_gap",
         "mission_change",
+        "mission_mode_set",
+        "mission_recommendation",
+        "mission_recommendation_done",
+        "pane_observed",
         "memory_proposed",
         "memory_decided",
         "gate_report"
@@ -310,6 +314,10 @@
     "mission_state_change",
     "mission_capability_gap",
     "mission_change",
+    "mission_mode_set",
+    "mission_recommendation",
+    "mission_recommendation_done",
+    "pane_observed",
     "memory_proposed",
     "memory_decided",
     "gate_report"
@@ -1697,7 +1705,8 @@
             "ok",
             "failed",
             "waiting",
-            "denied"
+            "denied",
+            "drafted"
           ]
         },
         "frame_refs": {
@@ -1742,6 +1751,17 @@
         "task_id": {
           "type": "string",
           "description": "E31 task the step runs for."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "advisor",
+            "operator",
+            "supervisor"
+          ]
+        },
+        "mode_rule": {
+          "type": "string"
         }
       },
       "description": "One pane step (design 3 plus 10.3). A follow-up record for an overlay action_update sets update_of to the original event_id and repeats the original's fields with the new result, approval_state and after_hash."
@@ -1778,6 +1798,12 @@
           ]
         },
         "reason": {
+          "type": "string"
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
           "type": "string"
         }
       }
@@ -1938,6 +1964,12 @@
           "type": "string",
           "maxLength": 2000,
           "description": "Hand-back note (design 10.5)."
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
         }
       }
     },
@@ -3278,6 +3310,251 @@
         },
         "version": {
           "type": "integer"
+        }
+      }
+    },
+    "mission_mode_set": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K10",
+      "stories": [
+        "S13"
+      ],
+      "required": [
+        "mission_id",
+        "scope",
+        "from",
+        "to",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "mission",
+            "minion"
+          ]
+        },
+        "minion": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "advisor",
+            "operator",
+            "supervisor",
+            null
+          ]
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "advisor",
+            "operator",
+            "supervisor",
+            null
+          ]
+        },
+        "sops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "version",
+              "allow"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "allow": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kinds"
+                  ],
+                  "properties": {
+                    "app_origins": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kinds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "irreversible": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "by": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "mission_recommendation": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10, K10",
+      "stories": [
+        "S13"
+      ],
+      "required": [
+        "rec_id",
+        "mission_id",
+        "minion",
+        "text",
+        "source"
+      ],
+      "properties": {
+        "rec_id": {
+          "type": "string"
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "minion": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "pane",
+            "correlate"
+          ]
+        }
+      }
+    },
+    "mission_recommendation_done": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K10",
+      "stories": [
+        "S13"
+      ],
+      "required": [
+        "rec_id",
+        "mission_id",
+        "outcome",
+        "by"
+      ],
+      "properties": {
+        "rec_id": {
+          "type": "string"
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "done",
+            "dismissed"
+          ]
+        },
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "pane_observed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A10",
+      "stories": [
+        "S13"
+      ],
+      "required": [
+        "pane_id",
+        "kind",
+        "origin"
+      ],
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "snapshot",
+            "screenshot"
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "frame_hash": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
         }
       }
     },

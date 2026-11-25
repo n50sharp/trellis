@@ -60,6 +60,10 @@ export {
   PANE_ERROR_CODES,
   isPaneErrorCode,
   type PaneErrorCode,
+  type ActInfo,
+  type ModeDecision,
+  type ModeGate,
 } from "./driver/actions.ts";
+export { modeDecision } from "./controller/trust.ts";
 
 export * from "./controller/index.ts";

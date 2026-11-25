@@ -1,0 +1,82 @@
+{
+  "title": "mission.mode",
+  "description": "Overlord tells one minion the effective trust mode of a mission (spec 012); seq is the ledger seq of the mission_mode_set so the minion keeps the newest.",
+  "type": "object",
+  "required": [
+    "mission_id",
+    "minion",
+    "mode",
+    "sop_names",
+    "sop_allow",
+    "set_by",
+    "at",
+    "seq"
+  ],
+  "properties": {
+    "mission_id": {
+      "type": "string"
+    },
+    "minion": {
+      "type": "string"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "advisor",
+        "operator",
+        "supervisor"
+      ]
+    },
+    "sop_names": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sop_allow": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "app_origins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "irreversible": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "set_by": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

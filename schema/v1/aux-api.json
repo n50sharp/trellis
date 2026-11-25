@@ -650,6 +650,95 @@
       ],
       "notes": "decide is the existing POST /mission/api/<mission_id>/chat/<msg_id>/<approve|deny> on the approval message whose refs.request_id is change:<proposal_id>; spec 011 tasks.md 'HTTP shapes'",
       "implemented": true
+    },
+    "GET /mission/api/<id>/mode": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "mission_id": "string",
+        "mode": "advisor|operator|supervisor",
+        "sops": "[{name, version}]",
+        "set_by": "string",
+        "set_at": "string",
+        "minions": "[{minion, mode, override: boolean, sops}]",
+        "counts": "{sop_acts_5m, pending_confirmations, open_recommendations}"
+      },
+      "stories": [
+        "S13"
+      ],
+      "notes": "spec 012 tasks.md 'HTTP shapes'; STUB(T156) answers 503 E_UNAVAILABLE",
+      "implemented": false
+    },
+    "POST /mission/api/<id>/mode": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "mode": "advisor|operator|supervisor|null (null with scope minion removes the override)",
+        "scope": "mission|minion (optional, default mission)",
+        "minion": "string (scope minion)",
+        "sops": "string[] (optional)"
+      },
+      "result": {
+        "ok": "true",
+        "event_id": "string",
+        "from": "mode|null",
+        "to": "mode|null"
+      },
+      "stories": [
+        "S13"
+      ],
+      "notes": "one click, no confirm step; appends one mission_mode_set; STUB(T156)",
+      "implemented": false
+    },
+    "GET /mission/api/sops": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "sops": "[{name, description, version, entries: number, valid: boolean, reason?}]"
+      },
+      "stories": [
+        "S13"
+      ],
+      "notes": "SOP skills the overlord knows; STUB(T156)",
+      "implemented": false
+    },
+    "POST /mission/api/<id>/recommendations/<rec_id>/<done|dismiss>": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "note": "string (optional)"
+      },
+      "result": {
+        "ok": "true"
+      },
+      "stories": [
+        "S13"
+      ],
+      "notes": "appends mission_recommendation_done; done also steers the agent; STUB(T160)",
+      "implemented": false
+    },
+    "GET /mission/api/<id>/audit": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "category": "observations|orders|overrides|executions (optional)",
+        "since": "string (optional)",
+        "until": "string (optional)",
+        "format": "json|csv"
+      },
+      "result": {
+        "mission_id": "string",
+        "verified": "{ok, head_seq, checked_at}",
+        "rows": "[{category, ts, seq, node_id, imported, actor, kind, summary, mode?, mode_rule?, hash}]",
+        "has_more": "boolean"
+      },
+      "stories": [
+        "S13"
+      ],
+      "notes": "CSV carries the same columns with a header line; STUB(T162)",
+      "implemented": false
     }
   },
   "bus": {

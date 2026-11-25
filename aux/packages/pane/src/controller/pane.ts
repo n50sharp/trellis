@@ -8,7 +8,7 @@
 
 import { performance } from "node:perf_hooks";
 import { CdpClient, type CdpSession } from "../driver/cdp.ts";
-import type { PaneActionRequest } from "../driver/actions.ts";
+import type { ModeGate, PaneActionRequest } from "../driver/actions.ts";
 import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
 import { type ActOutcome, type OverlayItem, PaneActor, resolveNavigateUrl } from "./act.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
@@ -48,6 +48,8 @@ export interface Pane {
   /** The core's proc.launch id: only for pane.cdp and proc.signal, never the public pane id. */
   launchId: string;
   closed: boolean;
+  /** Trust-mode gate the pane was opened under (spec 012); not used yet, STUB(T157). */
+  modeGate?: ModeGate;
   /** Pane clock: ms since pane_opened (design 10). */
   clock(): number;
 }
@@ -67,9 +69,15 @@ const PROXY_USER = "pane";
 export class PaneController {
   private readonly o: ControllerOptions;
   private readonly panes = new Map<string, Pane>();
+  private modeGate: ModeGate | null = null;
 
   constructor(o: ControllerOptions) {
     this.o = o;
+  }
+
+  /** Stores the trust-mode gate and hands it to panes opened after this call (spec 012; STUB(T157) uses it). */
+  setModeGate(gate: ModeGate | null): void {
+    this.modeGate = gate;
   }
 
   get(paneId: string): Pane | undefined {
@@ -116,6 +124,7 @@ export class PaneController {
         openedAt: new Date().toISOString(),
         launchId,
         closed: false,
+        ...(this.modeGate ? { modeGate: this.modeGate } : {}),
         clock: () => performance.now() - t0,
         actor: undefined as unknown as PaneActor,
       };

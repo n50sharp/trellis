@@ -36,6 +36,8 @@ export interface EventCtx {
   stamp?: Record<string, string>;
 }
 
+const STAMPED_KINDS = new Set(["pane_action", "pane_opened", "lease_change", "pane_observed"]);
+
 /** Appends one event and returns its event_id (ledger.append returns one receipt per event). */
 export async function appendEvent(api: CoreApi, ctx: EventCtx, kind: string, payload: Record<string, unknown>): Promise<string> {
   const receipts = await api.call<Array<{ event_id: string }>>("ledger.append", {
@@ -45,7 +47,7 @@ export async function appendEvent(api: CoreApi, ctx: EventCtx, kind: string, pay
         ...(ctx.sessionId ? { session_id: ctx.sessionId } : {}),
         kind,
         sensitivity: "internal",
-        payload: dropUndefined(kind === "pane_action" && ctx.stamp ? { ...payload, ...ctx.stamp } : payload),
+        payload: dropUndefined(STAMPED_KINDS.has(kind) && ctx.stamp ? { ...payload, ...ctx.stamp } : payload),
       },
     ],
   });

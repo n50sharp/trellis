@@ -16,6 +16,7 @@ import {
 import "./tabs-approvals.mjs";
 import "./tabs-findings.mjs";
 import "./tabs-live.mjs";
+import { renderModeChip } from "./mode.mjs";
 import { mountTabs, registerTab as sharedRegisterTab } from "./tabs.mjs";
 
 const API_BASE = "/mission/api";
@@ -141,6 +142,7 @@ function renderTaskAndChatTab(el, ctx, mode) {
   head.append(node(doc, "h2", "sidepanel-heading", mode === "minion" ? "My tasks" : "Current tasks"));
   const countPill = node(doc, "span", "count-pill sidepanel-task-count", "0");
   head.append(countPill);
+  renderModeChip(head, { missionId: ctx.missionId ?? "", minionId, apiBase: base }); // STUB(T159): no-op until then
 
   const listEl = node(doc, "ul", "sidepanel-task-list");
   tasksSec.append(head, listEl);

@@ -30,8 +30,9 @@ import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
-import { loadNotifyConfig, parseTomlSubset } from "./config.ts";
+import { loadNotifyConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
+import { wireTrustOverlord } from "./wire_trust_overlord.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { planEdit, missionStart, planMission } from "../../mission/src/plan/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
@@ -544,6 +545,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   // spec 011 wiring point (no-op until T151).
+  const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: loadTrustConfig(ctx.configDir), onError });
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -570,6 +572,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       unsub();
       await polling;
       await changes();
+      await unwireTrust();
       await unwireNotify();
       kanban.close();
       missionStore.db.close();

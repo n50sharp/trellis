@@ -98,6 +98,7 @@ func TestKindTable(t *testing.T) {
 		"memory.pull":    {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.pull", "work", "payloads/memory.pull.json"},
 		"memory.items":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.memory.items", "work", "payloads/memory.items.json"},
 		"change.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.change.propose", "work", "payloads/change.propose.json"},
+		"mission.mode":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.mission.mode", "work", "payloads/mission.mode.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))
@@ -196,6 +197,7 @@ func TestSprint9PayloadSchemas(t *testing.T) {
 		"ledger.batch":   `{"from_seq":3,"events":[` + ev + `]}`,
 		"ledger.ack":     `{"acked_seq":3}`,
 		"task.assign":    `{"task_id":"t1","run_id":"r1","body":{"instruction":"watch"},"skills":[],"caps":{},"request_id":"q1","mission_id":"m-1"}`,
+		"mission.mode":   `{"mission_id":"m-1","minion":"n1","mode":"advisor","sop_names":[],"sop_allow":[],"set_by":"human:o","at":"2026-11-25T10:00:00Z","seq":4}`,
 		"task.cancel":    `{"task_id":"t1","reason":"owner"}`,
 		"task.claim":     `{"task_id":"t1","run_id":"r1","lease_expires":"2026-11-23T10:05:00Z"}`,
 		"task.progress":  `{"task_id":"t1","run_id":"r1","text":"step 2"}`,
