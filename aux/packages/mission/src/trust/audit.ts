@@ -16,6 +16,15 @@ export interface AuditRow {
   mode?: string;
   mode_rule?: string;
   hash: string;
+  /** kind "terminal" rows (spec 015 scenario 6): one row per request_id, never any command output. */
+  request_id?: string;
+  machine?: string;
+  command?: string;
+  state?: "requested" | "approved" | "denied" | "expired" | "done";
+  decision?: string;
+  exit_code?: number;
+  bytes?: number;
+  result_actor?: string;
 }
 
 /** Ports: both optional lookups; the mission window and task ids only widen what counts as "this mission". */
@@ -37,8 +46,9 @@ const CATEGORY_KINDS: Record<AuditCategory, string[]> = {
     "approval_decided", "mission_recommendation", "mission_recommendation_done",
   ],
   overrides: ["mission_mode_set", "lease_change", "steer", "stop_set", "stop_cleared", "approval_decided", "approval_expired"],
-  executions: ["pane_action"],
+  executions: ["pane_action", "terminal_requested", "terminal_decided", "terminal_result"],
 };
+const TERMINAL_KINDS = ["terminal_requested", "terminal_decided", "terminal_result"];
 const CATEGORIES = Object.keys(CATEGORY_KINDS) as AuditCategory[];
 export const AUDIT_CAP = 5000;
 const PAGE = 1000;
@@ -83,6 +93,33 @@ function summarize(e: Ev): string {
     .filter((k) => p[k] != null && typeof p[k] !== "object")
     .map((k) => `${k.replace("_", " ")} ${str(p[k])}`);
   return `${e.kind.replace(/_/g, " ")}${bits.length ? ": " + bits.join(", ") : ""}`;
+}
+
+/** request_id joins requested -> decided -> result into one row (a result without a request still shows). */
+function terminalRow(id: string, evs: Ev[]): AuditRow {
+  evs.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts) || a.seq - b.seq);
+  const of = (k: string): Ev | undefined => evs.findLast((e) => e.kind === k);
+  const req = of("terminal_requested"), dec = of("terminal_decided"), res = of("terminal_result");
+  const last = evs[evs.length - 1]!;
+  const d = dec ? str(dec.payload?.decision) : "";
+  const state: NonNullable<AuditRow["state"]> = res ? "done" : d === "deny" ? "denied" : d === "expire" ? "expired" : d ? "approved" : "requested";
+  const decision = d || (res ? str(res.payload?.decision) : "");
+  const machine = str(req?.payload?.node ?? res?.payload?.node ?? dec?.payload?.node);
+  const command = req ? str(req.payload?.command) : "";
+  const actorEv = req ?? dec ?? res!;
+  const actor = str(actorEv.principal) || (actorEv.payload?.by ? `human:${str(actorEv.payload.by)}` : "");
+  const rp = res?.payload ?? {};
+  return {
+    category: "executions", ts: last.ts, seq: last.seq, node_id: machine || str(last.node_id),
+    imported: (last.imported ?? 0) > 0, actor, kind: "terminal",
+    summary: `terminal ${command ? "`" + command + "` " : ""}${state}${decision && decision !== state ? " (" + decision + ")" : ""}` +
+      (res && rp.exit_code != null ? `, exit ${str(rp.exit_code)}` : "") + (res && rp.bytes != null ? `, ${str(rp.bytes)} bytes` : ""),
+    hash: str(last.hash), request_id: id, machine, ...(req ? { command } : {}), state,
+    ...(decision ? { decision } : {}),
+    ...(res && rp.exit_code != null ? { exit_code: Number(rp.exit_code) } : {}),
+    ...(res && rp.bytes != null ? { bytes: Number(rp.bytes) } : {}),
+    ...(res ? { result_actor: str(res.principal) } : {}),
+  };
 }
 
 const q = (s: string): string => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
@@ -146,8 +183,16 @@ export async function handleAudit(deps: AuditDeps, req: http.IncomingMessage, re
     if (p.mission_id === missionId && p.task_id) taskIds.add(str(p.task_id));
   }
   const rows: AuditRow[] = [];
+  const terminal = new Map<string, Ev[]>();
   for (const e of events) {
     const p = e.payload ?? {};
+    if (TERMINAL_KINDS.includes(e.kind)) {
+      // not tied to a mission: every mission's audit and the unscoped export show it; category executions only
+      if (wanted && wanted !== "executions") continue;
+      const id = str(p.request_id);
+      terminal.set(id, [...(terminal.get(id) ?? []), e]);
+      continue;
+    }
     const t = Date.parse(e.ts);
     const mine = p.mission_id === missionId || str(p.request_id).startsWith(`order:${missionId}:`) || (p.task_id != null && taskIds.has(str(p.task_id))) ||
       (p.pane_id != null && paneIds.has(str(p.pane_id))) ||
@@ -161,6 +206,7 @@ export async function handleAudit(deps: AuditDeps, req: http.IncomingMessage, re
       hash: str(e.hash),
     });
   }
+  for (const [id, evs] of terminal) rows.push(terminalRow(id, evs));
   // imported events keep their origin's seq, so order by time with seq as tiebreak
   rows.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts) || b.seq - a.seq);
   if (rows.length > AUDIT_CAP) { rows.length = AUDIT_CAP; more = true; }

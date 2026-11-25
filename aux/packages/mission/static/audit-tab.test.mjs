@@ -284,3 +284,25 @@ test("renderAudit mounts tab UI, toggles filter chips, updates export links, and
   assert.equal(jsonLink.getAttribute("aria-disabled"), "true");
   assert.ok(csvLink.classList.contains("is-disabled"));
 });
+
+test("terminal row renders as one line and filters by kind terminal", async () => {
+  const host = new FakeDocument().createElement("div");
+  const doc = host.ownerDocument;
+  const payload = {
+    mission_id: "m-1", verified: { ok: true, head_seq: 3 }, has_more: false,
+    rows: [
+      { category: "executions", ts: "2026-11-25T10:00:03.000Z", seq: 3, node_id: "box.example.test", kind: "terminal", machine: "box.example.test",
+        command: "ls -l", state: "done", decision: "approve", exit_code: 0, bytes: 5, hash: "h3" },
+      { category: "orders", ts: "2026-11-25T10:00:01.000Z", seq: 1, node_id: "", kind: "mission_created", summary: "mission created", hash: "h1" },
+    ],
+  };
+  const m = buildAuditTableModel(payload, { categories: AUDIT_CATEGORIES });
+  assert.equal(m.rows[0].terminal.line, "box.example.test `ls -l` done exit 0");
+  renderAudit(host, { missionId: "m-1", EventSource: null, fetch: async () => jsonResponse(200, payload) });
+  await flushMicrotasks();
+  assert.equal(host.querySelector("tbody").querySelectorAll("tr").length, 2);
+  host.querySelector('[data-kind="terminal"]').click();
+  assert.equal(host.querySelector("tbody").querySelectorAll("tr").length, 1);
+  assert.match(host.querySelector(".audit-col-what").textContent, /`ls -l` done exit 0/);
+  void doc;
+});

@@ -185,6 +185,15 @@ export function shortHash(hash) {
   return { short: full.slice(0, 12), full };
 }
 
+/** One-line model of a kind=terminal row: time, machine, `command`, decision, exit code (never output). */
+function terminalModel(r) {
+  const decision = String(r.state ?? r.decision ?? "");
+  const exit = r.exit_code != null ? `exit ${r.exit_code}` : "";
+  const machine = String(r.machine || r.node_id || "");
+  const command = r.command ? "`" + r.command + "`" : "";
+  return { machine, command, decision, exit, line: [machine, command, decision, exit].filter(Boolean).join(" ") };
+}
+
 /** Build the newest-first table view model from a GET /mission/api/<id>/audit response. */
 export function buildAuditTableModel(payload, filters = {}) {
   const filtered = filterAuditRows(payload, filters);
@@ -205,6 +214,7 @@ export function buildAuditTableModel(payload, filters = {}) {
       shortHash: h.short,
       fullHash: h.full,
       seq: Number(r.seq ?? 0),
+      terminal: r.kind === "terminal" ? terminalModel(r) : null,
     };
   });
 
@@ -239,7 +249,8 @@ function renderTableRows(doc, tbody, rows, emptyText) {
 
     const nodeTd = node(doc, "td", "audit-col-node", r.node);
     const actorTd = node(doc, "td", "audit-col-actor", r.actor || "—");
-    const whatTd = node(doc, "td", "audit-col-what", r.what || r.kind);
+    const whatTd = node(doc, "td", "audit-col-what", r.terminal ? r.terminal.line : r.what || r.kind);
+    if (r.terminal) tr.dataset.kind = "terminal";
 
     const modeTd = node(doc, "td", "audit-col-mode");
     if (r.mode || r.modeRule) {
@@ -275,6 +286,7 @@ export function renderAudit(el, ctx = {}) {
   let activeRange = "mission";
   let activeMissionId = String(ctx.missionId ?? "");
   let lastPayload = null;
+  let terminalOnly = false;
 
   const root = node(doc, "div", "audit-root");
 
@@ -305,6 +317,19 @@ export function renderAudit(el, ctx = {}) {
     chipButtons.set(cat, btn);
     chipsGroup.append(btn);
   }
+
+  const kindBtn = node(doc, "button", "audit-chip", "Terminal");
+  kindBtn.type = "button";
+  kindBtn.dataset.kind = "terminal";
+  kindBtn.setAttribute("data-kind", "terminal");
+  kindBtn.setAttribute("aria-pressed", "false");
+  kindBtn.addEventListener("click", () => {
+    terminalOnly = !terminalOnly;
+    kindBtn.classList.toggle("is-active", terminalOnly);
+    kindBtn.setAttribute("aria-pressed", terminalOnly ? "true" : "false");
+    if (lastPayload) renderModel();
+  });
+  chipsGroup.append(kindBtn);
 
   const rangeGroup = node(doc, "div", "audit-ranges");
   rangeGroup.setAttribute("role", "group");
@@ -427,6 +452,13 @@ export function renderAudit(el, ctx = {}) {
     }
   }
 
+  function renderModel() {
+    const model = buildAuditTableModel(lastPayload, currentFilters());
+    applyVerified(model.verified);
+    const rows = terminalOnly ? model.rows.filter((r) => r.terminal) : model.rows;
+    renderTableRows(doc, tbody, rows, "No audit events in this view.");
+  }
+
   async function refresh() {
     const missionId = await resolveMissionId();
     updateExportLinks();
@@ -451,9 +483,7 @@ export function renderAudit(el, ctx = {}) {
       const payload = await res.json();
       lastPayload = payload;
       updateExportLinks();
-      const model = buildAuditTableModel(payload, currentFilters());
-      applyVerified(model.verified);
-      renderTableRows(doc, tbody, model.rows, "No audit events in this view.");
+      renderModel();
     } catch (err) {
       applyVerified({ ok: false, text: `Audit unavailable: ${err?.message ?? err}` });
       renderTableRows(doc, tbody, [], "Could not load audit events.");
