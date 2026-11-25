@@ -1,0 +1,181 @@
+/* Welcome page (T202, mockup 1-welcome.html, ember theme tokens).
+   Linked after ./theme/ember.css; uses ember tokens and .card, never another background. */
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding: 16px 24px 48px;
+}
+
+.welcome-wrap {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+
+.welcome-card {
+  width: 460px;
+  padding: 36px 32px;
+  border-radius: 18px;
+  border-color: rgba(224, 162, 74, 0.24);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.welcome-head h1 {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.welcome-head h1 span {
+  color: var(--accent);
+}
+
+.welcome-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 24px;
+}
+
+.welcome-head .sub {
+  margin: 0;
+  font-size: 17px;
+  color: var(--muted);
+}
+
+.sample-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-2);
+  background: var(--card-2);
+  color: var(--attn-text);
+}
+
+.welcome-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.field input,
+.field select {
+  width: 100%;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  outline: none;
+}
+
+.field input:focus,
+.field select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(224, 162, 74, 0.2);
+}
+
+.field select option {
+  background: var(--card);
+  color: var(--text);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 1.2em;
+  word-break: break-all;
+}
+
+.mono-text {
+  font-family: var(--font-mono);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 8px;
+  padding: 11px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-2);
+  background: var(--elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn.pri {
+  background: var(--grad-btn);
+  border-color: transparent;
+  color: #fff;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  filter: brightness(1.06);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.feedback-line {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.feedback-line.err {
+  color: var(--block-text);
+}
+
+.feedback-line.ok {
+  color: var(--ok-text);
+}

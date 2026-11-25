@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis · Welcome</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./welcome.css" />
+  </head>
+  <body>
+    <div id="flow-slot"></div>
+
+    <main id="welcome-root" class="welcome-wrap">
+      <section class="card welcome-card" aria-label="Welcome setup">
+        <header class="welcome-head">
+          <h1>Trellis<span>.</span></h1>
+          <div class="welcome-sub-row">
+            <p class="sub">Welcome</p>
+            <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
+          </div>
+        </header>
+
+        <form id="welcome-form" class="welcome-form" novalidate>
+          <div class="field">
+            <label for="name">How should I address you?</label>
+            <input
+              id="name"
+              type="text"
+              placeholder="Give me a name"
+              autocomplete="nickname"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="provider">LLM model provider</label>
+            <select id="provider" required></select>
+            <p id="provider-base-url" class="field-hint mono-text"></p>
+          </div>
+
+          <div class="field">
+            <label for="model">Model</label>
+            <select id="model" required></select>
+            <input
+              id="model-other"
+              type="text"
+              placeholder="Other model id"
+              aria-label="Other model id"
+              hidden
+            />
+          </div>
+
+          <div class="field">
+            <label for="ai-key">AI key</label>
+            <input
+              id="ai-key"
+              type="password"
+              autocomplete="off"
+              placeholder="Paste your API key"
+            />
+            <p id="key-hint" class="field-hint" hidden>A key is stored. Leave empty to keep it.</p>
+          </div>
+
+          <button id="continue-btn" type="submit" class="btn pri">Continue</button>
+          <p id="welcome-error" class="feedback-line" aria-live="polite"></p>
+        </form>
+      </section>
+    </main>
+
+    <script type="module" src="./welcome.mjs"></script>
+  </body>
+</html>

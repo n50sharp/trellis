@@ -1,0 +1,320 @@
+// T202 welcome page tests (DOM-free, run through src/ui/welcome.static.test.ts).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { FakeDocument } from "../src/kanban/fakedom.ts";
+import { OTHER_MODEL_VALUE, STORED_KEY_HINT, mountWelcome } from "./welcome.mjs";
+
+const SAMPLE_PROVIDERS = [
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    base_url: "https://api.anthropic.com",
+    api: "anthropic-messages",
+    key_header: "x-api-key",
+    key_scheme: "",
+    models: [
+      { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
+      { id: "claude-opus-4-5", label: "Claude Opus 4.5" },
+    ],
+  },
+  {
+    id: "nous",
+    label: "Nous Research",
+    base_url: "https://inference-api.nousresearch.com/v1",
+    api: "openai-completions",
+    key_header: "Authorization",
+    key_scheme: "Bearer",
+    default: true,
+    models: [
+      { id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" },
+      { id: "hermes-4-70b", label: "Hermes 4 70B" },
+    ],
+  },
+];
+
+function makeWelcomeDom() {
+  const doc = new FakeDocument();
+  const root = doc.createElement("main");
+  root.id = "welcome-root";
+
+  const make = (tag, id, cls = "") => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    el.value = "";
+    return el;
+  };
+
+  const form = make("form", "welcome-form");
+  const sampleTag = make("span", "sample-tag", "sample-tag");
+  sampleTag.hidden = true;
+  const nameInput = make("input", "name");
+  const providerSelect = make("select", "provider");
+  const baseUrlLine = make("p", "provider-base-url", "field-hint mono-text");
+  const modelSelect = make("select", "model");
+  const modelOther = make("input", "model-other");
+  modelOther.hidden = true;
+  const keyInput = make("input", "ai-key");
+  keyInput.type = "password";
+  const keyHint = make("p", "key-hint", "field-hint");
+  keyHint.hidden = true;
+  const continueBtn = make("button", "continue-btn", "btn pri");
+  const errorLine = make("p", "welcome-error", "feedback-line");
+
+  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, keyInput, keyHint, continueBtn, errorLine);
+  root.append(sampleTag, form);
+  doc.body.append(root);
+  return { doc, root };
+}
+
+function makeFakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    const handler = routes[`${method} ${url}`];
+    if (!handler) {
+      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
+    }
+    const res = await handler(body, calls);
+    return {
+      ok: res.status >= 200 && res.status < 300,
+      status: res.status,
+      json: async () => res.body,
+    };
+  };
+  return { fetch, calls };
+}
+
+test("welcome.mjs and welcome.html use textContent only, link ember.css first, and include #flow-slot", () => {
+  const js = readFileSync(new URL("./welcome.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|localStorage/);
+  const html = readFileSync(new URL("./welcome.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /ryzen/i);
+  assert.doesNotMatch(js, /ryzen/i);
+
+  const emberIdx = html.indexOf("./theme/ember.css");
+  const welcomeCssIdx = html.indexOf("./welcome.css");
+  assert.notEqual(emberIdx, -1, "must link ./theme/ember.css");
+  assert.notEqual(welcomeCssIdx, -1, "must link ./welcome.css");
+  assert.ok(emberIdx < welcomeCssIdx, "theme/ember.css must come before welcome.css");
+  assert.match(html, /<div\s+id="flow-slot"\s*><\/div>/);
+  assert.match(html, /id="ai-key"[^>]*type="password"[^>]*autocomplete="off"/);
+});
+
+test("model list follows provider, Nous is first and selected, and base URL updates", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: { name: "", provider: "", model: "", base_url: "", api: "", done: false, providers: SAMPLE_PROVIDERS },
+    }),
+    "GET /ops/setup/provider": () => ({
+      status: 200,
+      body: { provider: "", base_url: "", key_set: false },
+    }),
+    "GET /mission/api/flow": () => ({
+      status: 200,
+      body: { login: "alice@example.test", step: "welcome", welcome_done: false, mission_id: null, team: { size: 0, joined: 0 }, machines_online: 1 },
+    }),
+  });
+
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+
+  const providerSelect = doc.getElementById("provider");
+  const providerValues = providerSelect.children.map((o) => o.value);
+  assert.deepEqual(providerValues, ["nous", "anthropic"]);
+  assert.equal(providerSelect.value, "nous");
+  assert.equal(doc.getElementById("provider-base-url").textContent, "https://inference-api.nousresearch.com/v1");
+
+  const modelSelect = doc.getElementById("model");
+  assert.deepEqual(
+    modelSelect.children.map((o) => o.value),
+    ["deepseek/deepseek-v4-flash-0731", "hermes-4-70b", OTHER_MODEL_VALUE],
+  );
+  assert.equal(modelSelect.value, "deepseek/deepseek-v4-flash-0731");
+
+  providerSelect.value = "anthropic";
+  providerSelect.dispatch("change");
+  assert.equal(doc.getElementById("provider-base-url").textContent, "https://api.anthropic.com");
+  assert.deepEqual(
+    modelSelect.children.map((o) => o.value),
+    ["claude-sonnet-4-5", "claude-opus-4-5", OTHER_MODEL_VALUE],
+  );
+  assert.equal(modelSelect.value, "claude-sonnet-4-5");
+
+  modelSelect.value = OTHER_MODEL_VALUE;
+  modelSelect.dispatch("change");
+  assert.equal(doc.getElementById("model-other").hidden, false);
+});
+
+test("empty name is blocked without network calls", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: { name: "", provider: "", model: "", base_url: "", api: "", done: false, providers: SAMPLE_PROVIDERS },
+    }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: false } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome" } }),
+  });
+
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  const countBefore = calls.length;
+
+  doc.getElementById("name").value = "   ";
+  const ok = await ctrl.submit();
+  assert.equal(ok, false);
+  assert.equal(calls.length, countBefore);
+  assert.match(doc.getElementById("welcome-error").textContent, /address you/i);
+});
+
+test("Continue posts provider first (with key), clears key input, then puts welcome, then navigates", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const navigated = [];
+  const secretKey = "sk-test-secret-value-123";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: { name: "", provider: "", model: "", base_url: "", api: "", done: false, providers: SAMPLE_PROVIDERS },
+    }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: false } }),
+    "POST /ops/setup/provider": (body) => {
+      assert.equal(body.key, secretKey);
+      return { status: 200, body: { ok: true, key_set: true } };
+    },
+    "PUT /mission/api/welcome": (body) => {
+      assert.equal("key" in body, false);
+      return {
+        status: 200,
+        body: { name: body.name, provider: body.provider, model: body.model, done: true, providers: SAMPLE_PROVIDERS },
+      };
+    },
+    "GET /mission/api/flow": () => ({
+      status: 200,
+      body: { step: "mission", welcome_done: true },
+    }),
+  });
+
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: (url) => navigated.push(url) });
+  await ctrl.ready;
+
+  doc.getElementById("name").value = "Alice";
+  doc.getElementById("ai-key").value = secretKey;
+  const ok = await ctrl.submit();
+  assert.equal(ok, true);
+
+  // Key cleared from input and never written anywhere in the DOM
+  assert.equal(doc.getElementById("ai-key").value, "");
+  assert.equal(root.textContent.includes(secretKey), false);
+  assert.equal(root.all().reduce((n, e) => n + e.innerHTMLWrites, 0), 0);
+
+  // Order: POST /ops/setup/provider before PUT /mission/api/welcome
+  const mutating = calls.filter((c) => c.method === "POST" || c.method === "PUT");
+  assert.equal(mutating.length, 2);
+  assert.equal(mutating[0].method, "POST");
+  assert.equal(mutating[0].url, "/ops/setup/provider");
+  assert.deepEqual(mutating[0].body, {
+    provider: "nous",
+    base_url: "https://inference-api.nousresearch.com/v1",
+    api: "openai-completions",
+    model: "deepseek/deepseek-v4-flash-0731",
+    key_header: "Authorization",
+    key_scheme: "Bearer",
+    key: secretKey,
+  });
+  assert.equal(mutating[1].method, "PUT");
+  assert.equal(mutating[1].url, "/mission/api/welcome");
+  assert.deepEqual(mutating[1].body, {
+    name: "Alice",
+    provider: "nous",
+    model: "deepseek/deepseek-v4-flash-0731",
+  });
+
+  assert.deepEqual(navigated, ["/mission/static/mission-setup.html"]);
+});
+
+test("stored key shows keep-it line, omits key on empty submit, and clears key even on provider error", async () => {
+  const { doc, root } = makeWelcomeDom();
+  let failProvider = false;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: {
+        name: "Alice",
+        provider: "anthropic",
+        model: "custom/my-model",
+        base_url: "https://api.anthropic.com",
+        api: "anthropic-messages",
+        done: true,
+        providers: SAMPLE_PROVIDERS,
+      },
+    }),
+    "GET /ops/setup/provider": () => ({
+      status: 200,
+      body: { provider: "anthropic", base_url: "https://api.anthropic.com", key_set: true },
+    }),
+    "GET /mission/api/flow": () => ({
+      status: 200,
+      body: { step: "team", welcome_done: true },
+    }),
+    "POST /ops/setup/provider": () => {
+      if (failProvider) {
+        return { status: 400, body: { error: { code: "E_BAD_REQUEST", message: "bad key" } } };
+      }
+      return { status: 200, body: { ok: true, key_set: true } };
+    },
+    "PUT /mission/api/welcome": (body) => ({
+      status: 200,
+      body: { name: body.name, provider: body.provider, model: body.model, done: true, providers: SAMPLE_PROVIDERS },
+    }),
+  });
+
+  const navigated = [];
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: (u) => navigated.push(u) });
+  await ctrl.ready;
+
+  assert.equal(doc.getElementById("name").value, "Alice");
+  assert.equal(doc.getElementById("provider").value, "anthropic");
+  assert.equal(doc.getElementById("model").value, OTHER_MODEL_VALUE);
+  assert.equal(doc.getElementById("model-other").hidden, false);
+  assert.equal(doc.getElementById("model-other").value, "custom/my-model");
+  assert.equal(doc.getElementById("ai-key").value, "");
+  assert.equal(doc.getElementById("key-hint").hidden, false);
+  assert.equal(doc.getElementById("key-hint").textContent, STORED_KEY_HINT);
+
+  // Submit with empty key -> key omitted from POST /ops/setup/provider
+  assert.equal(await ctrl.submit(), true);
+  const postCall = calls.find((c) => c.method === "POST" && c.url === "/ops/setup/provider");
+  assert.equal("key" in postCall.body, false);
+  assert.deepEqual(navigated, ["/mission/static/team.html"]);
+
+  // On provider error, key input is still cleared and PUT is not called
+  failProvider = true;
+  doc.getElementById("ai-key").value = "sk-should-clear";
+  const putCountBefore = calls.filter((c) => c.method === "PUT").length;
+  assert.equal(await ctrl.submit(), false);
+  assert.equal(doc.getElementById("ai-key").value, "");
+  assert.equal(calls.filter((c) => c.method === "PUT").length, putCountBefore);
+  assert.equal(doc.getElementById("welcome-error").textContent, "bad key");
+});
+
+test("falls back to built-in sample fixture and shows Sample data tag when backend is unavailable", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch({});
+
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+
+  assert.equal(doc.getElementById("sample-tag").hidden, false);
+  assert.equal(doc.getElementById("sample-tag").textContent, "Sample data");
+  assert.equal(doc.getElementById("provider").value, "nous");
+  assert.equal(doc.getElementById("provider-base-url").textContent, "https://inference-api.nousresearch.com/v1");
+  assert.equal(doc.getElementById("model").value, "deepseek/deepseek-v4-flash-0731");
+  assert.equal(doc.getElementById("welcome-error").textContent, "");
+});

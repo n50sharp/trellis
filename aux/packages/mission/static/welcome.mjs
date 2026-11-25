@@ -1,0 +1,436 @@
+// Trellis welcome page (/mission/static/welcome.html).
+// Implements specs/015-ui-flow/spec.md scenario 1 and specs/015-ui-flow/tasks.md "HTTP shapes" (welcome, flow, POST /ops/setup/provider).
+// Plain ES module, no build step. All DOM text updates use textContent only.
+
+export const OTHER_MODEL_VALUE = "__other__";
+export const STORED_KEY_HINT = "A key is stored. Leave empty to keep it.";
+
+// Built-in sample fixture used only when GET /mission/api/welcome is not yet available.
+export const SAMPLE_WELCOME = {
+  name: "",
+  provider: "nous",
+  model: "deepseek/deepseek-v4-flash-0731",
+  base_url: "https://inference-api.nousresearch.com/v1",
+  api: "openai-completions",
+  done: false,
+  providers: [
+    {
+      id: "nous",
+      label: "Nous Research",
+      base_url: "https://inference-api.nousresearch.com/v1",
+      api: "openai-completions",
+      key_header: "Authorization",
+      key_scheme: "Bearer",
+      default: true,
+      models: [
+        { id: "deepseek/deepseek-v4-flash-0731", label: "deepseek/deepseek-v4-flash-0731" },
+        { id: "hermes-4-70b", label: "hermes-4-70b" },
+      ],
+    },
+    {
+      id: "anthropic",
+      label: "Anthropic",
+      base_url: "https://api.anthropic.com",
+      api: "anthropic-messages",
+      key_header: "x-api-key",
+      key_scheme: "",
+      models: [
+        { id: "claude-opus-4-5", label: "claude-opus-4-5" },
+        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5" },
+      ],
+    },
+    {
+      id: "openai",
+      label: "OpenAI",
+      base_url: "https://api.openai.com/v1",
+      api: "openai-completions",
+      key_header: "Authorization",
+      key_scheme: "Bearer",
+      models: [
+        { id: "gpt-5", label: "gpt-5" },
+        { id: "gpt-5-mini", label: "gpt-5-mini" },
+      ],
+    },
+    {
+      id: "google",
+      label: "Google",
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+      api: "openai-completions",
+      key_header: "Authorization",
+      key_scheme: "Bearer",
+      models: [
+        { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
+        { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
+      ],
+    },
+    {
+      id: "openrouter",
+      label: "OpenRouter",
+      base_url: "https://openrouter.ai/api/v1",
+      api: "openai-completions",
+      key_header: "Authorization",
+      key_scheme: "Bearer",
+      models: [
+        { id: "openrouter/auto", label: "openrouter/auto" },
+      ],
+    },
+  ],
+};
+
+const STEP_URLS = {
+  welcome: "/mission/static/welcome.html",
+  mission: "/mission/static/mission-setup.html",
+  team: "/mission/static/team.html",
+  operate: "/mission/static/operate.html",
+};
+
+export function stepToUrl(step) {
+  return STEP_URLS[step] || STEP_URLS.mission;
+}
+
+function setFeedback(node, text, tone = "") {
+  if (!node) return;
+  node.textContent = text;
+  node.className = tone ? `feedback-line ${tone}` : "feedback-line";
+}
+
+async function readJsonSafe(res) {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function errorMessage(data, fallback) {
+  return data?.error?.message || data?.message || fallback;
+}
+
+/**
+ * Order providers so the default (or "nous") comes first, keeping remaining order intact.
+ */
+export function orderProviders(providers) {
+  const list = Array.isArray(providers) ? providers.slice() : [];
+  list.sort((a, b) => {
+    const aDef = Boolean(a?.default) || a?.id === "nous" ? 0 : 1;
+    const bDef = Boolean(b?.default) || b?.id === "nous" ? 0 : 1;
+    return aDef - bDef;
+  });
+  return list;
+}
+
+function defaultNavigate(url) {
+  if (typeof globalThis.location === "undefined") return;
+  if (typeof globalThis.location.assign === "function") {
+    globalThis.location.assign(url);
+  } else {
+    globalThis.location.href = url;
+  }
+}
+
+/**
+ * Mount the interactive welcome controller onto root.
+ */
+export function mountWelcome(root, opts = {}) {
+  const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const navigate = opts.navigate ?? defaultNavigate;
+
+  const byId = (id) => root.querySelector(`#${id}`) ?? doc?.getElementById?.(id) ?? null;
+  const dom = {
+    sampleTag: byId("sample-tag"),
+    form: byId("welcome-form"),
+    nameInput: byId("name"),
+    providerSelect: byId("provider"),
+    baseUrlLine: byId("provider-base-url"),
+    modelSelect: byId("model"),
+    modelOther: byId("model-other"),
+    keyInput: byId("ai-key"),
+    keyHint: byId("key-hint"),
+    continueBtn: byId("continue-btn"),
+    errorLine: byId("welcome-error"),
+  };
+
+  const state = {
+    providers: [],
+    selectedProviderId: "",
+    selectedModel: "",
+    keySet: false,
+    flow: null,
+    submitting: false,
+  };
+
+  function currentProvider() {
+    return state.providers.find((p) => p.id === state.selectedProviderId) || state.providers[0] || null;
+  }
+
+  function renderProviders() {
+    if (!dom.providerSelect || !doc) return;
+    const optsEls = state.providers.map((p) => {
+      const opt = doc.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label || p.id;
+      opt.selected = p.id === state.selectedProviderId;
+      return opt;
+    });
+    dom.providerSelect.replaceChildren(...optsEls);
+    dom.providerSelect.value = state.selectedProviderId;
+    const active = currentProvider();
+    if (dom.baseUrlLine) dom.baseUrlLine.textContent = active?.base_url || "";
+  }
+
+  function renderModels(preferredModel) {
+    if (!dom.modelSelect || !doc) return;
+    const active = currentProvider();
+    const models = Array.isArray(active?.models) ? active.models : [];
+    const optsEls = models.map((m) => {
+      const opt = doc.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.label || m.id;
+      return opt;
+    });
+    const otherOpt = doc.createElement("option");
+    otherOpt.value = OTHER_MODEL_VALUE;
+    otherOpt.textContent = "Other model id";
+    optsEls.push(otherOpt);
+
+    const hasPreset = Boolean(preferredModel) && models.some((m) => m.id === preferredModel);
+    let selectValue = models[0]?.id || OTHER_MODEL_VALUE;
+    let otherValue = "";
+    if (preferredModel) {
+      if (hasPreset) {
+        selectValue = preferredModel;
+      } else {
+        selectValue = OTHER_MODEL_VALUE;
+        otherValue = preferredModel;
+      }
+    }
+
+    for (const opt of optsEls) {
+      opt.selected = opt.value === selectValue;
+    }
+    dom.modelSelect.replaceChildren(...optsEls);
+    dom.modelSelect.value = selectValue;
+    state.selectedModel = selectValue;
+
+    if (dom.modelOther) {
+      const showOther = selectValue === OTHER_MODEL_VALUE;
+      dom.modelOther.hidden = !showOther;
+      if (showOther && otherValue) dom.modelOther.value = otherValue;
+      else if (!showOther) dom.modelOther.value = "";
+    }
+  }
+
+  function renderKeyHint() {
+    if (!dom.keyHint) return;
+    dom.keyHint.hidden = !state.keySet;
+    dom.keyHint.textContent = state.keySet ? STORED_KEY_HINT : "";
+  }
+
+  function onProviderChange(nextId) {
+    state.selectedProviderId = nextId;
+    const active = currentProvider();
+    if (dom.baseUrlLine) dom.baseUrlLine.textContent = active?.base_url || "";
+    renderModels("");
+    setFeedback(dom.errorLine, "");
+  }
+
+  function onModelChange(nextVal) {
+    state.selectedModel = nextVal;
+    if (dom.modelOther) {
+      const showOther = nextVal === OTHER_MODEL_VALUE;
+      dom.modelOther.hidden = !showOther;
+      if (!showOther) dom.modelOther.value = "";
+    }
+    setFeedback(dom.errorLine, "");
+  }
+
+  function applyWelcomeData(welcomeData, isSample) {
+    if (dom.sampleTag) {
+      dom.sampleTag.hidden = !isSample;
+      dom.sampleTag.textContent = isSample ? "Sample data" : "";
+    }
+
+    state.providers = orderProviders(welcomeData?.providers);
+    const savedProvider = welcomeData?.provider || "";
+    const hasSaved = Boolean(savedProvider) && state.providers.some((p) => p.id === savedProvider);
+    state.selectedProviderId = hasSaved ? savedProvider : state.providers[0]?.id || "";
+
+    if (dom.nameInput && welcomeData?.name) {
+      dom.nameInput.value = welcomeData.name;
+    }
+    if (dom.keyInput) {
+      dom.keyInput.value = "";
+    }
+
+    renderProviders();
+    renderModels(welcomeData?.model || "");
+    renderKeyHint();
+  }
+
+  async function load() {
+    if (!doFetch) {
+      applyWelcomeData(SAMPLE_WELCOME, true);
+      return;
+    }
+    try {
+      const [welcomeRes, providerRes, flowRes] = await Promise.all([
+        doFetch("/mission/api/welcome", { headers: { Accept: "application/json" } }).catch(() => null),
+        doFetch("/ops/setup/provider", { headers: { Accept: "application/json" } }).catch(() => null),
+        doFetch("/mission/api/flow", { headers: { Accept: "application/json" } }).catch(() => null),
+      ]);
+
+      if (!welcomeRes?.ok) {
+        applyWelcomeData(SAMPLE_WELCOME, true);
+        return;
+      }
+
+      const welcomeData = await readJsonSafe(welcomeRes);
+      if (!welcomeData || !Array.isArray(welcomeData.providers)) {
+        applyWelcomeData(SAMPLE_WELCOME, true);
+        return;
+      }
+
+      if (providerRes?.ok) {
+        const providerData = await readJsonSafe(providerRes);
+        state.keySet = Boolean(providerData?.key_set);
+      }
+      if (flowRes?.ok) {
+        state.flow = await readJsonSafe(flowRes);
+      }
+
+      applyWelcomeData(welcomeData, false);
+    } catch {
+      applyWelcomeData(SAMPLE_WELCOME, true);
+    }
+  }
+
+  function chosenModelId() {
+    const sel = dom.modelSelect?.value || state.selectedModel || "";
+    if (sel === OTHER_MODEL_VALUE) {
+      return String(dom.modelOther?.value || "").trim();
+    }
+    return String(sel).trim();
+  }
+
+  async function submit() {
+    if (!doFetch || state.submitting) return false;
+    const name = String(dom.nameInput?.value || "").trim();
+    if (!name) {
+      setFeedback(dom.errorLine, "Please enter how I should address you.", "err");
+      return false;
+    }
+
+    const preset = currentProvider();
+    if (!preset) {
+      setFeedback(dom.errorLine, "Please select an LLM model provider.", "err");
+      return false;
+    }
+
+    const model = chosenModelId();
+    if (!model) {
+      setFeedback(dom.errorLine, "Please select or enter a model id.", "err");
+      return false;
+    }
+
+    const rawKey = String(dom.keyInput?.value || "").trim();
+    const providerPayload = {
+      provider: preset.id,
+      base_url: preset.base_url,
+      api: preset.api,
+      model,
+      key_header: preset.key_header,
+      key_scheme: preset.key_scheme,
+    };
+    if (rawKey) {
+      providerPayload.key = rawKey;
+    }
+
+    state.submitting = true;
+    if (dom.continueBtn) dom.continueBtn.disabled = true;
+    setFeedback(dom.errorLine, "Saving setup…");
+
+    try {
+      let providerRes;
+      try {
+        providerRes = await doFetch("/ops/setup/provider", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(providerPayload),
+        });
+      } finally {
+        if (dom.keyInput) dom.keyInput.value = "";
+      }
+
+      const providerData = await readJsonSafe(providerRes);
+      if (!providerRes.ok) {
+        setFeedback(dom.errorLine, errorMessage(providerData, `Provider setup failed (${providerRes.status})`), "err");
+        return false;
+      }
+
+      const welcomeRes = await doFetch("/mission/api/welcome", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ name, provider: preset.id, model }),
+      });
+      const welcomeData = await readJsonSafe(welcomeRes);
+      if (!welcomeRes.ok) {
+        setFeedback(dom.errorLine, errorMessage(welcomeData, `Welcome save failed (${welcomeRes.status})`), "err");
+        return false;
+      }
+
+      let nextStep = "mission";
+      try {
+        const flowRes = await doFetch("/mission/api/flow", { headers: { Accept: "application/json" } });
+        if (flowRes?.ok) {
+          const flowData = await readJsonSafe(flowRes);
+          if (flowData?.step) nextStep = flowData.step;
+        }
+      } catch {
+        // Fall back to mission-setup.html if flow lookup fails.
+      }
+
+      setFeedback(dom.errorLine, "");
+      navigate(stepToUrl(nextStep));
+      return true;
+    } catch (err) {
+      setFeedback(dom.errorLine, `Save failed: ${err?.message ?? err}`, "err");
+      return false;
+    } finally {
+      state.submitting = false;
+      if (dom.continueBtn) dom.continueBtn.disabled = false;
+    }
+  }
+
+  if (dom.providerSelect) {
+    dom.providerSelect.addEventListener("change", () => {
+      onProviderChange(dom.providerSelect.value);
+    });
+  }
+  if (dom.modelSelect) {
+    dom.modelSelect.addEventListener("change", () => {
+      onModelChange(dom.modelSelect.value);
+    });
+  }
+  if (dom.form) {
+    dom.form.addEventListener("submit", (ev) => {
+      ev?.preventDefault?.();
+      void submit();
+    });
+  }
+
+  const ready = load();
+
+  return {
+    ready,
+    submit,
+    onProviderChange,
+    onModelChange,
+    state: () => ({ ...state }),
+  };
+}
+
+if (typeof document !== "undefined") {
+  const root = document.getElementById("welcome-root");
+  if (root) mountWelcome(root);
+}
