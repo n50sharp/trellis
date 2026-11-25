@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trellis · Team</title>
+<style>
+  :root { --bg1:#0f1f17; --bg2:#1d3a2a; --card:rgba(255,255,255,.07); --border:rgba(255,255,255,.14); --accent:#6ee7a8; --text:#eef7f1; --muted:#a7c4b3; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--text); background:radial-gradient(circle at 20% 10%,var(--bg2),var(--bg1) 70%); }
+  header { padding:16px 28px; border-bottom:1px solid var(--border); display:flex; align-items:baseline; gap:12px; }
+  header h1 { margin:0; font-size:1.5rem; } header h1 span { color:var(--accent); }
+  header small { color:var(--muted); }
+  .layout { flex:1; display:grid; grid-template-columns:1fr 360px; gap:20px; padding:20px 28px; min-height:0; }
+  @media (max-width:860px){ .layout{grid-template-columns:1fr; overflow:auto;} body{height:auto;min-height:100vh;} }
+  .panel { background:var(--card); border:1px solid var(--border); border-radius:16px; backdrop-filter:blur(10px); min-height:0; }
+  .form { display:flex; flex-direction:column; }
+  .scroll { flex:1; overflow-y:auto; padding:24px 28px; }
+  h2 { margin:26px 0 4px; font-size:1.05rem; } h2:first-child { margin-top:0; }
+  .hint { margin:0 0 10px; font-size:.82rem; color:var(--muted); }
+  input, textarea, select { width:100%; padding:11px 13px; font:inherit; color:var(--text); background:rgba(0,0,0,.28); border:1px solid var(--border); border-radius:10px; outline:none; }
+  input:focus, textarea:focus, select:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(110,231,168,.2); }
+  textarea { resize:vertical; min-height:70px; }
+  select option { background:#14281d; }
+  .row { display:flex; gap:8px; margin-bottom:8px; }
+  .row .grow { flex:1; } .row .sel { width:130px; flex:none; }
+  .del { flex:none; width:40px; border:1px solid var(--border); background:transparent; color:var(--muted); border-radius:10px; cursor:pointer; }
+  .del:hover { color:#ff8a8a; border-color:#ff8a8a; }
+  .add { background:transparent; border:1px dashed var(--accent); color:var(--accent); padding:8px 14px; border-radius:10px; cursor:pointer; font:inherit; font-size:.9rem; }
+  .add:hover { background:rgba(110,231,168,.1); }
+  .footer { padding:14px 28px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }
+  #status { color:var(--muted); font-size:.85rem; }
+  .next { padding:12px 28px; font:inherit; font-weight:600; color:#0f1f17; background:var(--accent); border:0; border-radius:10px; cursor:pointer; }
+  .next:hover { filter:brightness(1.08); }
+  .bad { border-color:#ff8a8a !important; }
+  /* chat */
+  .chat { display:flex; flex-direction:column; }
+  .chat h3 { margin:0; padding:16px 18px; border-bottom:1px solid var(--border); font-size:1rem; }
+  .chat h3 span { color:var(--accent); }
+  #log { flex:1; overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:88%; padding:9px 12px; border-radius:12px; font-size:.9rem; line-height:1.4; white-space:pre-wrap; }
+  .bot { background:rgba(255,255,255,.1); align-self:flex-start; }
+  .me { background:var(--accent); color:#0f1f17; align-self:flex-end; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; padding:0 14px 8px; }
+  .chip { font-size:.75rem; padding:5px 10px; border-radius:99px; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer; }
+  .chip:hover { color:var(--accent); border-color:var(--accent); }
+  .ask { display:flex; gap:8px; padding:12px; border-top:1px solid var(--border); }
+  .ask button { flex:none; padding:0 16px; border:0; border-radius:10px; background:var(--accent); color:#0f1f17; font-weight:600; cursor:pointer; }
+
+  .counter { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+  .counter input { width:90px; text-align:center; font-size:1.2rem; }
+  .counter button { width:40px; height:40px; border-radius:10px; border:1px solid var(--border); background:transparent; color:var(--text); font-size:1.2rem; cursor:pointer; }
+  .counter button:hover { border-color:var(--accent); color:var(--accent); }
+  .pair { display:grid; grid-template-columns:1fr 28px 1fr 130px; gap:10px; align-items:center; padding:12px; margin-bottom:10px; background:rgba(0,0,0,.2); border:1px solid var(--border); border-radius:12px; }
+  .pair .link { text-align:center; color:var(--accent); }
+  .agentbox { padding:11px 13px; border:1px dashed var(--border); border-radius:10px; color:var(--muted); font-size:.95rem; }
+  .agentbox b { color:var(--text); font-weight:600; }
+  .badge { text-align:center; padding:6px 8px; border-radius:99px; font-size:.78rem; cursor:pointer; border:1px solid; user-select:none; }
+  .pending { color:#ffd479; border-color:#ffd479; background:rgba(255,212,121,.08); }
+  .joined { color:var(--accent); border-color:var(--accent); background:rgba(110,231,168,.1); }
+  .summary { font-size:.85rem; color:var(--muted); margin:6px 0 14px; }
+  @media (max-width:560px){ .pair{grid-template-columns:1fr;} .pair .link{display:none;} }
+</style>
+</head>
+<body>
+<header><h1>Trellis<span>.</span></h1><small>Team</small></header>
+
+<div class="layout">
+  <section class="panel form">
+    <div class="scroll">
+      <h2>1. Team Size</h2>
+      <p class="hint">Number of team members. Every member is automatically paired with one agent, so agents = members.</p>
+      <div class="counter">
+        <button type="button" onclick="step(-1)">−</button>
+        <input id="n" type="number" min="1" max="50" value="2" oninput="rebuild()">
+        <button type="button" onclick="step(1)">+</button>
+        <span class="hint" style="margin:0 0 0 8px">members + agents</span>
+      </div>
+      <div class="summary" id="sum"></div>
+
+      <h2>2. Member &amp; Agent Pairs</h2>
+      <p class="hint">Enter each member's name or email. A join request is sent to them; the status turns <b>Joined</b> once they accept (click a badge to simulate acceptance for now).</p>
+      <div id="pairs"></div>
+    </div>
+    <div class="footer">
+      <span id="status"></span>
+      <button class="next" onclick="next()">Next →</button>
+    </div>
+  </section>
+
+    <aside class="panel chat">
+    <h3>Agent Chat <span>●</span></h3>
+    <div id="log"></div>
+    <div class="chips" id="chips"></div>
+    <form class="ask" onsubmit="send(event)">
+      <input id="q" placeholder="Ask how to fill this in…" autocomplete="off">
+      <button>Send</button>
+    </form>
+  </aside>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let members = [];   // [{who, state}]  state: 'pending' | 'joined'
+
+function step(d){ $('n').value = Math.max(1, Math.min(50, (+$('n').value||1)+d)); rebuild(); }
+
+function rebuild(){
+  const n = Math.max(1, Math.min(50, +$('n').value||1));
+  // keep what was already typed, grow/shrink the list
+  members = Array.from({length:n}, (_,i)=> members[i] || {who:'', state:'pending'});
+  render();
+}
+
+function render(){
+  const box = $('pairs'); box.innerHTML='';
+  members.forEach((m,i)=>{
+    const d = document.createElement('div'); d.className='pair';
+    d.innerHTML = `
+      <input placeholder="Member name or email" value="${m.who}" oninput="members[${i}].who=this.value">
+      <span class="link">⇄</span>
+      <div class="agentbox">Agent <b>#${i+1}</b> · paired automatically</div>
+      <span class="badge ${m.state}" onclick="toggle(${i})" title="Click to simulate join">${m.state==='joined'?'✓ Joined':'⏳ Request sent'}</span>`;
+    box.append(d);
+  });
+  const j = members.filter(m=>m.state==='joined').length;
+  $('sum').textContent = `${members.length} members · ${members.length} agents · ${j} joined · ${members.length-j} pending`;
+}
+
+function toggle(i){ members[i].state = members[i].state==='joined'?'pending':'joined'; render(); }
+
+function next(){
+  const missing = members.findIndex(m=>!m.who.trim());
+  if(missing>=0){ $('status').textContent=`Enter a name/email for member ${missing+1}.`; document.querySelectorAll('.pair input')[missing].classList.add('bad'); return; }
+  const data = members.map((m,i)=>({member:m.who.trim(), agent:'Agent #'+(i+1), status:m.state}));
+  localStorage.setItem('trellis_team', JSON.stringify(data));
+  $('status').textContent='Saved ✓ (ready for next step)';
+  console.log(data);
+}
+
+/* ---------- agent chat (canned helper; swap for real LLM later) ---------- */
+const HELP = [
+ [/pair|agent/i, "Each team member gets exactly one agent. Set the member count and the agent count follows automatically."],
+ [/request|invite|join|accept|pending/i, "When you add a member, a join request is sent. It shows 'Request sent' until they accept, then flips to 'Joined'. Click the badge to simulate it for now."],
+ [/how many|number|size|member|team/i, "Enter how many people will work on this mission. You can change it any time; entries you already typed are kept."],
+ [/next|continue|save/i, "Next saves the team in this browser. Every member needs a name or email first."],
+];
+const FALLBACK = "I can help with team size, member-agent pairing, or join requests. What are you stuck on?";
+function say(t,cls){ const d=document.createElement('div'); d.className='msg '+cls; d.textContent=t; $('log').append(d); $('log').scrollTop=1e9; }
+function reply(q){ const hit=HELP.find(([re])=>re.test(q)); setTimeout(()=>say(hit?hit[1]:FALLBACK,'bot'),350); }
+function send(e){ e.preventDefault(); const q=$('q').value.trim(); if(!q) return; say(q,'me'); $('q').value=''; reply(q); }
+say("Hi! Ask me anything about setting up your team.",'bot');
+['How many members?','Why is an agent paired?','How do join requests work?'].forEach(t=>{
+  const b=document.createElement('button'); b.className='chip'; b.textContent=t; b.onclick=()=>{say(t,'me');reply(t)}; $('chips').append(b);
+});
+rebuild();
+</script>
+</body>
+</html>

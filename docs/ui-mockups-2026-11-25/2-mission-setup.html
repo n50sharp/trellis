@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trellis · Mission Setup</title>
+<style>
+  :root { --bg1:#0f1f17; --bg2:#1d3a2a; --card:rgba(255,255,255,.07); --border:rgba(255,255,255,.14); --accent:#6ee7a8; --text:#eef7f1; --muted:#a7c4b3; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--text); background:radial-gradient(circle at 20% 10%,var(--bg2),var(--bg1) 70%); }
+  header { padding:16px 28px; border-bottom:1px solid var(--border); display:flex; align-items:baseline; gap:12px; }
+  header h1 { margin:0; font-size:1.5rem; } header h1 span { color:var(--accent); }
+  header small { color:var(--muted); }
+  .layout { flex:1; display:grid; grid-template-columns:1fr 360px; gap:20px; padding:20px 28px; min-height:0; }
+  @media (max-width:860px){ .layout{grid-template-columns:1fr; overflow:auto;} body{height:auto;min-height:100vh;} }
+  .panel { background:var(--card); border:1px solid var(--border); border-radius:16px; backdrop-filter:blur(10px); min-height:0; }
+  .form { display:flex; flex-direction:column; }
+  .scroll { flex:1; overflow-y:auto; padding:24px 28px; }
+  h2 { margin:26px 0 4px; font-size:1.05rem; } h2:first-child { margin-top:0; }
+  .hint { margin:0 0 10px; font-size:.82rem; color:var(--muted); }
+  input, textarea, select { width:100%; padding:11px 13px; font:inherit; color:var(--text); background:rgba(0,0,0,.28); border:1px solid var(--border); border-radius:10px; outline:none; }
+  input:focus, textarea:focus, select:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(110,231,168,.2); }
+  textarea { resize:vertical; min-height:70px; }
+  select option { background:#14281d; }
+  .row { display:flex; gap:8px; margin-bottom:8px; }
+  .row .grow { flex:1; } .row .sel { width:130px; flex:none; }
+  .del { flex:none; width:40px; border:1px solid var(--border); background:transparent; color:var(--muted); border-radius:10px; cursor:pointer; }
+  .del:hover { color:#ff8a8a; border-color:#ff8a8a; }
+  .add { background:transparent; border:1px dashed var(--accent); color:var(--accent); padding:8px 14px; border-radius:10px; cursor:pointer; font:inherit; font-size:.9rem; }
+  .add:hover { background:rgba(110,231,168,.1); }
+  .footer { padding:14px 28px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }
+  #status { color:var(--muted); font-size:.85rem; }
+  .next { padding:12px 28px; font:inherit; font-weight:600; color:#0f1f17; background:var(--accent); border:0; border-radius:10px; cursor:pointer; }
+  .next:hover { filter:brightness(1.08); }
+  .bad { border-color:#ff8a8a !important; }
+  /* chat */
+  .chat { display:flex; flex-direction:column; }
+  .chat h3 { margin:0; padding:16px 18px; border-bottom:1px solid var(--border); font-size:1rem; }
+  .chat h3 span { color:var(--accent); }
+  #log { flex:1; overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:88%; padding:9px 12px; border-radius:12px; font-size:.9rem; line-height:1.4; white-space:pre-wrap; }
+  .bot { background:rgba(255,255,255,.1); align-self:flex-start; }
+  .me { background:var(--accent); color:#0f1f17; align-self:flex-end; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; padding:0 14px 8px; }
+  .chip { font-size:.75rem; padding:5px 10px; border-radius:99px; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer; }
+  .chip:hover { color:var(--accent); border-color:var(--accent); }
+  .ask { display:flex; gap:8px; padding:12px; border-top:1px solid var(--border); }
+  .ask button { flex:none; padding:0 16px; border:0; border-radius:10px; background:var(--accent); color:#0f1f17; font-weight:600; cursor:pointer; }
+</style>
+</head>
+<body>
+<header><h1>Trellis<span>.</span></h1><small>Mission Setup</small></header>
+
+<div class="layout">
+  <section class="panel form">
+    <div class="scroll">
+      <h2>1. Main Mission Objective</h2>
+      <p class="hint">The one big outcome this mission must achieve.</p>
+      <textarea id="main" placeholder="e.g. Launch a customer support dashboard by end of Q1"></textarea>
+
+      <h2>2. Sub Mission Objectives</h2>
+      <p class="hint">Smaller steps that together deliver the main objective.</p>
+      <div id="subs"></div>
+      <button type="button" class="add" onclick="addSub()">+ Add sub objective</button>
+
+      <h2>3. User Roles</h2>
+      <p class="hint">Who is involved, and what do they do?</p>
+      <div id="roles"></div>
+      <button type="button" class="add" onclick="addRole()">+ Add role</button>
+
+      <h2>4. Systems / Applications</h2>
+      <p class="hint">A URL (https://…) or a directory / application name.</p>
+      <div id="systems"></div>
+      <button type="button" class="add" onclick="addSystem()">+ Add system</button>
+    </div>
+    <div class="footer">
+      <span id="status"></span>
+      <button class="next" onclick="next()">Next →</button>
+    </div>
+  </section>
+
+  <aside class="panel chat">
+    <h3>Agent Chat <span>●</span></h3>
+    <div id="log"></div>
+    <div class="chips" id="chips"></div>
+    <form class="ask" onsubmit="send(event)">
+      <input id="q" placeholder="Ask how to fill this in…" autocomplete="off">
+      <button>Send</button>
+    </form>
+  </aside>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+/* ---------- dynamic rows ---------- */
+function row(html){ const d=document.createElement('div'); d.className='row'; d.innerHTML=html+'<button type="button" class="del" title="Remove" onclick="this.parentNode.remove()">✕</button>'; return d; }
+function addSub(v=''){ $('subs').append(row(`<input class="grow sub" placeholder="Sub objective" value="${v}">`)); }
+function addRole(){ $('roles').append(row(`<input class="sel rname" placeholder="Role (e.g. Admin)"><input class="grow rdesc" placeholder="What this role does / is responsible for">`)); }
+function addSystem(){ $('systems').append(row(`<input class="grow sys" placeholder="https://example.com  or  /home/me/apps/crm  or  Salesforce">`)); }
+addSub(); addRole(); addSystem();
+
+/* ---------- validation + next ---------- */
+function next(){
+  document.querySelectorAll('.bad').forEach(e=>e.classList.remove('bad'));
+  const main=$('main').value.trim();
+  const subs=[...document.querySelectorAll('.sub')].map(e=>e.value.trim()).filter(Boolean);
+  const roles=[...document.querySelectorAll('#roles .row')].map(r=>({name:r.querySelector('.rname').value.trim(),desc:r.querySelector('.rdesc').value.trim()})).filter(r=>r.name);
+  const systems=[...document.querySelectorAll('.sys')].map(e=>e.value.trim()).filter(Boolean);
+  if(!main){ $('main').classList.add('bad'); $('status').textContent='Main objective is required.'; return; }
+  if(!subs.length){ document.querySelector('.sub').classList.add('bad'); $('status').textContent='Add at least one sub objective.'; return; }
+  const data={main,subs,roles,systems};
+  localStorage.setItem('trellis_mission',JSON.stringify(data));   // hand-off to next page
+  $('status').textContent='Saved ✓ (ready for next step)';
+  console.log(data);
+}
+
+/* ---------- agent chat (local canned helper; swap for a real LLM call later) ---------- */
+const HELP = [
+ [/main|big|goal|overall/i, "Main objective: one clear sentence with an outcome and ideally a deadline.\nGood: \"Launch customer support dashboard by end of Q1\".\nAvoid vague: \"Improve support\"."],
+ [/sub/i, "Sub objectives: break the main goal into 3-7 concrete steps, each finishable on its own.\nExample: \"Design ticket list view\", \"Connect helpdesk API\", \"User testing\"."],
+ [/role|user|who/i, "Roles: name the kind of person (Admin, Reviewer, Viewer) and what they do.\nExample: Admin - manages settings and access."],
+ [/system|app|url|http|director|path|location/i, "Systems: enter a full URL (https://app.example.com) or a folder/app name (/home/me/apps/crm or \"Jira\").\nList every tool the mission touches."],
+ [/next|continue|save/i, "Next saves your answers in this browser. Main objective and at least one sub objective are required."],
+];
+const FALLBACK = "I can help with: main objective, sub objectives, roles, or systems/applications. Which one are you stuck on?";
+function say(t,cls){ const d=document.createElement('div'); d.className='msg '+cls; d.textContent=t; $('log').append(d); $('log').scrollTop=1e9; }
+function reply(q){ const hit=HELP.find(([re])=>re.test(q)); setTimeout(()=>say(hit?hit[1]:FALLBACK,'bot'),350); }
+function send(e){ e.preventDefault(); const q=$('q').value.trim(); if(!q) return; say(q,'me'); $('q').value=''; reply(q); }
+say("Hi! I'm your setup guide. Ask me how to fill any section.",'bot');
+['What is a main objective?','How many sub objectives?','What are roles?','What can I enter for systems?'].forEach(t=>{
+  const b=document.createElement('button'); b.className='chip'; b.textContent=t; b.onclick=()=>{say(t,'me');reply(t)}; $('chips').append(b);
+});
+</script>
+</body>
+</html>

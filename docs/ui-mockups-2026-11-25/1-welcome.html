@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trellis · Welcome</title>
+<style>
+  :root { --bg1:#0f1f17; --bg2:#1d3a2a; --card:rgba(255,255,255,.07); --border:rgba(255,255,255,.14); --accent:#6ee7a8; --text:#eef7f1; --muted:#a7c4b3; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--text); background:radial-gradient(circle at 20% 10%,var(--bg2),var(--bg1) 70%); }
+  .card { width:min(92vw,440px); padding:40px 32px; background:var(--card); border:1px solid var(--border); border-radius:20px; backdrop-filter:blur(10px); box-shadow:0 20px 60px rgba(0,0,0,.4); }
+  h1 { margin:0; font-size:2.6rem; letter-spacing:-.02em; }
+  h1 span { color:var(--accent); }
+  .sub { margin:4px 0 28px; font-size:1.2rem; color:var(--muted); }
+  label { display:block; margin:18px 0 6px; font-size:.85rem; color:var(--muted); }
+  input, select { width:100%; padding:12px 14px; font-size:1rem; color:var(--text); background:rgba(0,0,0,.28); border:1px solid var(--border); border-radius:10px; outline:none; transition:border-color .15s, box-shadow .15s; }
+  input:focus, select:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(110,231,168,.2); }
+  select option { background:#14281d; color:var(--text); }
+  select:disabled { opacity:.5; }
+  button { width:100%; margin-top:28px; padding:13px; font-size:1rem; font-weight:600; color:#0f1f17; background:var(--accent); border:0; border-radius:10px; cursor:pointer; }
+  button:hover { filter:brightness(1.08); }
+  #greet { margin-top:18px; min-height:1.4em; text-align:center; color:var(--accent); }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Trellis<span>.</span></h1>
+    <p class="sub">Welcome</p>
+    <form id="f">
+      <label for="name">How should I address you?</label>
+      <input id="name" type="text" placeholder="Give me a name" autocomplete="nickname" required>
+      <label for="provider">LLM model provider</label>
+      <select id="provider" required>
+        <option value="" selected disabled>Select a provider…</option>
+        <option value="anthropic">Anthropic</option>
+        <option value="openai">OpenAI</option>
+        <option value="google">Google</option>
+        <option value="openrouter">OpenRouter</option>
+      </select>
+      <label for="model">Model</label>
+      <select id="model" required disabled>
+        <option value="" selected disabled>Select a provider first…</option>
+      </select>
+      <button type="submit">Continue</button>
+      <div id="greet"></div>
+    </form>
+  </main>
+<script>
+  const MODELS = {
+    anthropic:["claude-opus-4","claude-sonnet-4","claude-haiku-4"],
+    openai:["gpt-5","gpt-5-mini","o4-mini"],
+    google:["gemini-2.5-pro","gemini-2.5-flash"],
+    openrouter:["auto","meta-llama/llama-3.3-70b","deepseek/deepseek-chat"]
+  };
+  const provider=document.getElementById("provider"), model=document.getElementById("model");
+  provider.addEventListener("change",()=>{
+    model.innerHTML='<option value="" selected disabled>Select a model…</option>';
+    MODELS[provider.value].forEach(m=>model.add(new Option(m,m)));
+    model.disabled=false;
+  });
+  document.getElementById("f").addEventListener("submit",e=>{
+    e.preventDefault();
+    document.getElementById("greet").textContent=`Hello, ${document.getElementById("name").value.trim()}. Using ${provider.value} / ${model.value}.`;
+  });
+</script>
+</body>
+</html>
