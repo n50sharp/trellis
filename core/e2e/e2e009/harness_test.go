@@ -791,9 +791,11 @@ s.on("data", (d) => {
       continue;
     }
     if (msg.error) { console.error(JSON.stringify(msg.error)); process.exit(1); }
-    process.stdout.write(JSON.stringify(msg.result ?? null));
+    // Exit only after stdout drains: on a pipe a large write is async, and process.exit() right after it cut
+    // ledger.read pages over ~64 KiB (truncated JSON once the S05 ledger grew).
     s.end();
-    process.exit(0);
+    process.stdout.write(JSON.stringify(msg.result ?? null), () => process.exit(0));
+    return;
   }
 });
 s.on("error", (e) => { console.error(e.message); process.exit(1); });
