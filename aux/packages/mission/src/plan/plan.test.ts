@@ -193,3 +193,25 @@ test("edit then start creates the tasks once; start twice returns the same ids",
   assert.equal(missions.kinds.filter((k) => k === "state:planned->running").length, 1);
   await assert.rejects(planEdit(deps, { mission_id: "m-1", steps: [] }), /only a planned mission/);
 });
+
+test("fan-out body carries the assignee's mode and sop_allow", async () => {
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  const a = agent([{ text: goodPlan }]);
+  const allow = [{ kinds: ["click"] }];
+  const modes = { effective: (_id: string, minion?: string) => (minion === "n1" ? "supervisor" : "operator"), allow: (_id: string, minion?: string) => (minion === "n1" ? allow : []) };
+  const deps = { missions, fleetStatus: status, runTurn: a.runTurn, tasks, modes };
+  await planMission(deps, "m-1");
+  await planEdit(deps, {
+    mission_id: "m-1",
+    steps: [
+      { instruction: "List ships", assignee: "minion:n1", app_origin: APP, criterion_refs: [1] },
+      { instruction: "Check", assignee: "capability:web", app_origin: APP, criterion_refs: [2] },
+    ],
+  });
+  await missionStart(deps, { mission_id: "m-1" });
+  const b0 = JSON.parse(String(tasks.created[0]!.body));
+  assert.equal(b0.mode, "supervisor");
+  assert.deepEqual(b0.sop_allow, allow);
+  assert.equal(JSON.parse(String(tasks.created[1]!.body)).mode, "operator");
+});

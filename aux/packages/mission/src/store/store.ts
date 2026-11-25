@@ -24,6 +24,25 @@ export interface TimeWindow {
   tz?: string;
 }
 
+/** Trust mode (spec 012); null on a mission whose mode was never set (the configured default applies). */
+export type TrustMode = "advisor" | "operator" | "supervisor";
+
+/** A resolved SOP as the mode event inlines it. */
+export interface ModeSop {
+  name: string;
+  version: string;
+  allow: Array<Record<string, unknown>>;
+}
+
+export interface MinionMode {
+  mission_id: string;
+  minion: string;
+  mode: TrustMode;
+  sops: ModeSop[];
+  set_by: string | null;
+  set_at: string;
+}
+
 export interface Mission {
   mission_id: string;
   text: string;
@@ -36,6 +55,10 @@ export interface Mission {
   constraints: string[];
   interests: string[];
   state: MissionState;
+  mode: TrustMode | null;
+  sops: ModeSop[];
+  mode_by: string | null;
+  mode_at: string | null;
   plan_revision: number;
   planned_by: string | null;
   created_by: string | null;
@@ -63,7 +86,7 @@ CREATE TABLE IF NOT EXISTS projection_cursor (
 );
 `;
 
-const DERIVED_TABLES = ["mission_tasks", "missions", "mission_seen_events"] as const;
+const DERIVED_TABLES = ["mission_modes", "mission_tasks", "missions", "mission_seen_events"] as const;
 
 const STATE_CHECK = MISSION_STATES.map((s) => `'${s}'`).join(",");
 
@@ -80,6 +103,10 @@ CREATE TABLE IF NOT EXISTS missions (
   constraints TEXT NOT NULL DEFAULT '[]',
   interests TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL CHECK (state IN (${STATE_CHECK})),
+  mode TEXT,
+  sops_json TEXT NOT NULL DEFAULT '[]',
+  mode_by TEXT,
+  mode_at TEXT,
   plan_revision INTEGER NOT NULL DEFAULT 0,
   planned_by TEXT,
   created_by TEXT,
@@ -100,6 +127,15 @@ CREATE TABLE IF NOT EXISTS mission_tasks (
   PRIMARY KEY (mission_id, step_no)
 );
 CREATE INDEX IF NOT EXISTS mission_tasks_task ON mission_tasks(task_id);
+CREATE TABLE IF NOT EXISTS mission_modes (
+  mission_id TEXT NOT NULL,
+  minion TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  sops_json TEXT NOT NULL DEFAULT '[]',
+  set_by TEXT,
+  set_at TEXT NOT NULL,
+  PRIMARY KEY (mission_id, minion)
+);
 CREATE TABLE IF NOT EXISTS mission_seen_events (
   event_id TEXT PRIMARY KEY,
   seq INTEGER NOT NULL
@@ -129,6 +165,10 @@ function toMission(r: Row): Mission {
     constraints: json(r.constraints, []),
     interests: json(r.interests, []),
     state: String(r.state) as MissionState,
+    mode: (strOrNull(r.mode) as TrustMode | null),
+    sops: json(r.sops_json, []),
+    mode_by: strOrNull(r.mode_by),
+    mode_at: strOrNull(r.mode_at),
     plan_revision: Number(r.plan_revision),
     planned_by: strOrNull(r.planned_by),
     created_by: strOrNull(r.created_by),
@@ -148,6 +188,17 @@ function toMissionTask(r: Row): MissionTask {
     app_origin: strOrNull(r.app_origin),
     app: json(r.app_json, null),
     instruction: String(r.instruction),
+  };
+}
+
+function toMinionMode(r: Row): MinionMode {
+  return {
+    mission_id: String(r.mission_id),
+    minion: String(r.minion),
+    mode: String(r.mode) as TrustMode,
+    sops: json(r.sops_json, []),
+    set_by: strOrNull(r.set_by),
+    set_at: String(r.set_at),
   };
 }
 
@@ -182,6 +233,11 @@ export class MissionStore {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
     this.db.exec(BASE_SQL);
     this.db.exec(DERIVED_SQL);
+    // A fleet.db made before spec 012 has a missions table without the mode columns.
+    const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
+    for (const [c, ddl] of [["mode", "TEXT"], ["sops_json", "TEXT NOT NULL DEFAULT '[]'"], ["mode_by", "TEXT"], ["mode_at", "TEXT"]] as const) {
+      if (!cols.includes(c)) this.db.exec(`ALTER TABLE missions ADD COLUMN ${c} ${ddl}`);
+    }
   }
 
   close(): void {
@@ -247,13 +303,18 @@ export class MissionStore {
     return (this.stmt("SELECT * FROM mission_tasks WHERE mission_id = ? ORDER BY step_no").all(missionId) as Row[]).map(toMissionTask);
   }
 
+  /** Per-minion overrides of a mission. */
+  minionModes(missionId: string): MinionMode[] {
+    return (this.stmt("SELECT * FROM mission_modes WHERE mission_id = ? ORDER BY minion").all(missionId) as Row[]).map(toMinionMode);
+  }
+
   seen(eventId: string): boolean {
     return this.stmt("SELECT 1 FROM mission_seen_events WHERE event_id = ?").get(eventId) !== undefined;
   }
 
   /** Every derived row in a stable order (rebuild equality checks, debugging). */
   dump(): Record<string, Row[]> {
-    const order: Record<string, string> = { missions: "mission_id", mission_tasks: "mission_id, step_no" };
+    const order: Record<string, string> = { missions: "mission_id", mission_tasks: "mission_id, step_no", mission_modes: "mission_id, minion" };
     const out: Record<string, Row[]> = {};
     for (const [t, o] of Object.entries(order)) {
       out[t] = (this.db.prepare(`SELECT * FROM ${t} ORDER BY ${o}`).all() as Row[]).map((r) => ({ ...r }));
@@ -304,6 +365,30 @@ export class MissionStore {
     for (const s of steps) {
       ins.run(missionId, s.step_no, s.task_id, s.assignee, s.app_id, s.app_origin, s.app ? JSON.stringify(s.app) : null, s.instruction);
     }
+  }
+
+  setMissionMode(missionId: string, mode: TrustMode, sops: ModeSop[], by: string | null, at: string): void {
+    this.stmt("UPDATE missions SET mode = ?, sops_json = ?, mode_by = ?, mode_at = ?, updated_at = ? WHERE mission_id = ?").run(
+      mode,
+      JSON.stringify(sops),
+      by,
+      at,
+      at,
+      missionId,
+    );
+  }
+
+  /** mode null removes the minion's override. */
+  setMinionMode(missionId: string, minion: string, mode: TrustMode | null, sops: ModeSop[], by: string | null, at: string): void {
+    if (mode === null) {
+      this.stmt("DELETE FROM mission_modes WHERE mission_id = ? AND minion = ?").run(missionId, minion);
+      return;
+    }
+    this.stmt(
+      `INSERT INTO mission_modes(mission_id, minion, mode, sops_json, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(mission_id, minion) DO UPDATE SET mode = excluded.mode, sops_json = excluded.sops_json,
+         set_by = excluded.set_by, set_at = excluded.set_at`,
+    ).run(missionId, minion, mode, JSON.stringify(sops), by, at);
   }
 
   markSeen(eventId: string, seq: number): void {

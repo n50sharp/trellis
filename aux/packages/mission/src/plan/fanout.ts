@@ -20,8 +20,15 @@ export interface TasksPort {
   }): Promise<{ task: { task_id: string }; created: boolean }>;
 }
 
+/** What fan-out reads from trust/modes.ts: the assignee's effective mode and resolved allow entries. */
+export interface ModesPort {
+  effective(mission_id: string, minion?: string): string;
+  allow(mission_id: string, minion?: string): unknown[];
+}
+
 export interface FanoutDeps extends PlanToolDeps {
   tasks: TasksPort;
+  modes?: ModesPort;
 }
 
 export interface PlanEditParams {
@@ -78,10 +85,14 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
   const started: StartedStep[] = [];
   for (const row of [...rows].sort((a, b) => a.step_no - b.step_no)) {
     const app_origin = row.app_origin ?? row.app_id ?? "";
+    const minion = row.assignee.startsWith("minion:") ? row.assignee.slice("minion:".length) : undefined;
+    const trust = deps.modes
+      ? { mode: deps.modes.effective(mission_id, minion), sop_allow: deps.modes.allow(mission_id, minion) }
+      : {};
     const res = await deps.tasks.create({
       idempotency_key: stepKey(mission_id, row.step_no),
       title: `${mission_id} step ${row.step_no}: ${row.instruction.slice(0, 80)}`,
-      body: JSON.stringify({ mission_id, app_origin, instruction: row.instruction }),
+      body: JSON.stringify({ mission_id, app_origin, instruction: row.instruction, ...trust }),
       assignee: row.assignee,
       mission_id,
       app: appRecord(appFor(mission.apps, app_origin), app_origin),

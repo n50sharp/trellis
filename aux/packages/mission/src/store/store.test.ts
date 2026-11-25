@@ -162,3 +162,22 @@ test("rebuild(events) gives the same missions and mission_tasks tables as the li
     assert.deepEqual(api.store.dump(), live);
   });
 });
+
+test("projection: mission and minion mode scope, override removal, rebuild equality", async () => {
+  await withApi(async (api, core) => {
+    const { mission } = await api.create({ text: "x" });
+    const id = mission.mission_id;
+    const sop = [{ name: "s", version: "1", allow: [{ kinds: ["click"] }] }];
+    await api.record("mission_mode_set", { mission_id: id, scope: "mission", from: null, to: "supervisor", sops: sop, by: "overlord" });
+    await api.record("mission_mode_set", { mission_id: id, scope: "minion", minion: "n1", from: null, to: "advisor", by: "human:o" });
+    assert.equal(api.store.get(id)!.mode, "supervisor");
+    assert.deepEqual(api.store.get(id)!.sops, sop);
+    assert.deepEqual(api.store.minionModes(id).map((r) => [r.minion, r.mode]), [["n1", "advisor"]]);
+    const before = api.store.dump();
+    api.projection.rebuild(core.events);
+    assert.deepEqual(api.store.dump(), before);
+    await api.record("mission_mode_set", { mission_id: id, scope: "minion", minion: "n1", from: "advisor", to: null, by: "human:o" });
+    assert.deepEqual(api.store.minionModes(id), []);
+    assert.equal(api.store.get(id)!.mode, "supervisor");
+  });
+});

@@ -7,11 +7,11 @@
 // Every row here is derived: apply() is the only writer, rebuild() drops the tables and replays in seq order.
 
 import { canTransition, isMissionState } from "./states.ts";
-import type { AppRecord, MissionStore, MissionTask, TimeWindow } from "./store.ts";
+import type { AppRecord, MissionStore, ModeSop, MissionTask, TimeWindow } from "./store.ts";
 
 export { canTransition } from "./states.ts";
 
-export const MISSION_EVENT_KINDS = ["mission_created", "mission_planned", "mission_state_change"] as const;
+export const MISSION_EVENT_KINDS = ["mission_created", "mission_planned", "mission_state_change", "mission_mode_set"] as const;
 export type MissionEventKind = (typeof MISSION_EVENT_KINDS)[number];
 
 export function isMissionEventKind(k: unknown): k is MissionEventKind {
@@ -166,6 +166,9 @@ export class MissionProjection {
         case "mission_state_change":
           this.change(mission_id, payload, at);
           break;
+        case "mission_mode_set":
+          this.modeSet(mission_id, payload, at);
+          break;
       }
       return { applied: true, mission_id };
     } catch (err) {
@@ -206,6 +209,23 @@ export class MissionProjection {
     if (!Array.isArray(p.steps) || p.steps.length === 0) throw new Reject("steps must be a non-empty list");
     const steps = p.steps.map(stepRow);
     this.store.setPlan(mission_id, revision, str(p, "planned_by") ?? str(p, "by") ?? null, steps, at);
+  }
+
+  private modeSet(mission_id: string, p: P, at: string): void {
+    if (!this.store.get(mission_id)) throw new Reject(`mission ${mission_id} not found`);
+    const to = p.to ?? null;
+    if (to !== null && to !== "advisor" && to !== "operator" && to !== "supervisor") throw new Reject("to must be a mode");
+    const sops = p.sops === undefined ? [] : (p.sops as ModeSop[]);
+    if (!Array.isArray(sops)) throw new Reject("sops must be a list");
+    const by = str(p, "by") ?? null;
+    if (p.scope === "minion") {
+      const minion = str(p, "minion");
+      if (!minion) throw new Reject("minion is required for scope minion");
+      this.store.setMinionMode(mission_id, minion, to, sops, by, at);
+    } else {
+      if (to === null) throw new Reject("a mission mode cannot be removed");
+      this.store.setMissionMode(mission_id, to, sops, by, at);
+    }
   }
 
   private change(mission_id: string, p: P, at: string): void {

@@ -46,7 +46,13 @@ export interface CreateParams {
   fields?: MissionFields;
   /** human:<login>, overlord, or agent:<id>. */
   by?: string;
+  /** Trust mode and SOP names (spec 012); absent means `[mission] default_mode` / `default_sops`. */
+  mode?: "advisor" | "operator" | "supervisor";
+  sops?: string[];
 }
+
+/** Sets the first mission_mode_set right after mission_created (trust/modes.ts `init`, wired by T164). */
+export type ModeInit = (mission_id: string, p: { mode?: CreateParams["mode"]; sops?: string[]; by?: string }) => Promise<unknown>;
 
 export interface TransitionParams {
   mission_id: string;
@@ -100,6 +106,8 @@ export class Missions {
   private readonly now: () => Date;
   private readonly newId: () => string;
   private chain: Promise<unknown> = Promise.resolve();
+  /** Set by the trust wiring; without it a mission is created with no mode event (the default applies by read). */
+  modeInit: ModeInit | undefined;
 
   constructor(opts: MissionsOptions) {
     this.store = opts.store;
@@ -118,6 +126,13 @@ export class Missions {
     for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
     if (typeof p.by === "string" && p.by !== "") payload.by = p.by;
     const res = await this.record("mission_created", payload);
+    if (this.modeInit) {
+      const init: Parameters<ModeInit>[1] = {};
+      if (p.mode !== undefined) init.mode = p.mode as CreateParams["mode"];
+      if (p.sops !== undefined) init.sops = p.sops as string[];
+      if (typeof p.by === "string" && p.by !== "") init.by = p.by;
+      await this.modeInit(res.mission_id!, init);
+    }
     return { mission: this.store.get(res.mission_id!)! };
   }
 

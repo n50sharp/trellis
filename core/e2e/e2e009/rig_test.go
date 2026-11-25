@@ -246,7 +246,14 @@ func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []
 	}
 	r.ov.writeFile(t, filepath.Join(e9StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
 	r.ov.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
-	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\n"), 0o644)
+	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\ndefault_mode = \"supervisor\"\ndefault_sops = [\"sop-e2e-all\"]\n"), 0o644)
+	sopMD, err := os.ReadFile(filepath.Join("testdata", "sop-e2e-all", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Spec 012: the rig keeps scenarios 1 to 6 as they were by running every mission in supervisor with an allow-all SOP.
+	r.ov.mustExec(t, "mkdir", "-p", "/var/lib/trellis/agents/"+e9PlannerAgent+"/skills/sop-e2e-all")
+	r.ov.writeFile(t, "/var/lib/trellis/agents/"+e9PlannerAgent+"/skills/sop-e2e-all/SKILL.md", sopMD, 0o644)
 	r.ov.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
 
 	coreToml := fmt.Sprintf(`[fleet]
