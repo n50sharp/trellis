@@ -175,6 +175,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
       { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases },
     ).then((r) => (r.applied ? tick() : undefined), onError);
   });
+  const fleetmem = wireFleetMemory({ port, role: "overlord", ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
   const timer = setInterval(() => void tick(), ctx.tickMs ?? DEFAULT_TICK_MS);
   timer.unref?.();
 
@@ -202,6 +203,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     async close() {
       clearInterval(timer);
       unsub();
+      await fleetmem.dispose();
       await ticking;
       taskStore.db.close();
       missionStore?.db.close();
