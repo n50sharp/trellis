@@ -15,7 +15,7 @@ import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
 import { startFleet } from "./fleet.ts";
-import { startMissions } from "./missions.ts";
+import { mountMissionHttp, startMissions } from "./missions.ts";
 import { startPanes } from "./panes.ts";
 
 interface CliConfig {
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
   }
 
   // Pane controller, live loop and canvas: errors go to the aux log (they were silently dropped, e2e008 S04-S06).
-  await startPanes({
+  const panes = await startPanes({
     core: auxCoreClient,
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
@@ -156,7 +156,9 @@ async function main(): Promise<void> {
     stateDir: auxApiServer?.stateDir,
   };
   await startFleet(serviceCtx); // spec 009 O9d hook; empty until T106
-  await startMissions(serviceCtx); // spec 009 O9d hook; empty until T106
+  const missions = await startMissions(serviceCtx);
+  // The /mission/ routes live on the overlord canvas server (the front door proxies /mission/ and /canvas/ to it).
+  mountMissionHttp(panes ? panes.canvas : null, missions);
 
   const cleanupListeners = (): void => {
     process.removeListener("SIGINT", onSigint);

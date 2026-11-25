@@ -43,7 +43,7 @@ import {
   SocketCoreBridge,
   startCanvasServer,
   type CanvasLogger,
-  type CanvasServerHandle,
+  type MissionMountableCanvasHandle,
 } from "../../canvas/src/server/index.ts";
 
 export interface PanesContext {
@@ -58,7 +58,7 @@ export interface PanesContext {
 export interface PanesHandle {
   role: string;
   controller: PaneController | null;
-  canvas: CanvasServerHandle | null;
+  canvas: MissionMountableCanvasHandle | null;
   paneSocket: PaneSocketHandle | null;
   close(): Promise<void>;
 }
@@ -591,7 +591,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   }
   const endpoint = ctx.core.endpoint;
 
-  let canvas: CanvasServerHandle | null = null;
+  let canvas: MissionMountableCanvasHandle | null = null;
   if (role === "overlord") {
     const log: CanvasLogger = (_level, msg, fields) => {
       if (_level === "error" || _level === "warn") ctx.onError?.(new Error(`canvas ${_level}: ${msg}${fields ? ` ${JSON.stringify(fields)}` : ""}`));

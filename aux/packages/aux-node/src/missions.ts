@@ -33,6 +33,10 @@ import { createOps } from "../../mission/src/ops/index.ts";
 import { loadNotifyConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { wireNotify } from "./wire_notify.ts";
+import { planEdit, missionStart } from "../../mission/src/plan/index.ts";
+import { createMissionHandler } from "../../mission/src/web/routes.ts";
+import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
+import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
 import { decideChange } from "../../fleet/src/changes/index.ts";
 import { socketFleetCore, type FleetCorePort } from "./fleet.ts";
 
@@ -89,6 +93,8 @@ export interface MissionsHandle {
   judge?: GoalJudge;
   /** Overlord: serves the kanban, chat and judge routes; false when the path is not one of them. */
   http?(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+  /** Overlord: the real service behind the /mission/ web router (list, create, plan, plan edit, start). */
+  web?: MissionWebService;
   /** Overlord: reads new ledger events into every projection. */
   poll(): Promise<void>;
   /** Overlord: one offline-minion pass (degraded tasks, blocked missions). */
@@ -285,6 +291,50 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
   const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
+  const planDeps = { missions: missions as never, fleetStatus: () => port.call("fleet.status", {}), tasks: tasks as never };
+  const webErr = (err: unknown): never => {
+    if (err instanceof MissionWebError) throw err;
+    const code = (err as { code?: unknown })?.code;
+    throw new MissionWebError(typeof code === "string" ? code : "E_BAD_REQUEST", err instanceof Error ? err.message : String(err));
+  };
+  const web: MissionWebService = {
+    listMissions: () => missions.list({}).missions as never,
+    async createMission(input, actor) {
+      try {
+        return (await missions.create({ text: input.text, fields: input.fields as never, by: actor })) as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    getPlan(missionId) {
+      try {
+        const { mission, tasks: rows } = missions.get({ mission_id: missionId });
+        const steps = [...rows].sort((a, b) => a.step_no - b.step_no) as never as Array<Record<string, unknown>>;
+        return { mission: mission as never, plan: mission.plan_revision > 0 ? ({ mission_id: missionId, revision: mission.plan_revision, steps } as never) : null };
+      } catch (err) {
+        if ((err as { code?: unknown })?.code === "E_NOT_FOUND") return null;
+        return webErr(err);
+      }
+    },
+    async editPlan(input, actor) {
+      try {
+        const steps = input.steps.map(({ step_no: _n, app_id: _a, task_id: _t, ...rest }) => rest);
+        const r = await planEdit(planDeps as never, { mission_id: input.mission_id, steps: steps as never, by: actor });
+        return { revision: r.revision, plan: { mission_id: input.mission_id, revision: r.revision, steps: r.steps } as never };
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    async startMission(missionId, actor) {
+      try {
+        const r = await missionStart(planDeps as never, { mission_id: missionId, by: actor });
+        return { mission_id: missionId, state: r.state as never, task_ids: r.steps.map((s) => s.task_id) };
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+  };
+
   const runJudge = (mission_id: string) => {
     const runTurn = ctx.runTurn;
     if (!runTurn) return;
@@ -375,6 +425,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     kanban,
     chat,
     judge,
+    web,
     async http(req, res) {
       if (await ops.http(req, res)) return true;
       if (kanban.handle(req, res)) return true;
@@ -394,6 +445,18 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       taskStore.db.close();
     },
   };
+}
+
+/**
+ * Mounts every /mission/ route on the overlord canvas server (the one the front door proxies to over the aux
+ * socket): first the missions http() chain (ops, kanban, chat, judge), then the mission web router (pages,
+ * /mission/api/missions, plan, start, changes) over the real service; everything else falls to the canvas routes.
+ */
+export function mountMissionHttp(canvas: { mountMission(h: MissionRequestHandler | null): void } | null | undefined, missions: MissionsHandle | void): void {
+  if (!canvas || !missions || !missions.http || !missions.web) return;
+  const router = createMissionHandler({ service: missions.web });
+  const chain = missions.http.bind(missions);
+  canvas.mountMission(async (req, res) => (await chain(req, res)) || router.handle(req, res));
 }
 
 // ---- real core adapter ------------------------------------------------------------------------------------------

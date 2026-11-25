@@ -43,11 +43,8 @@ export type {
   WatchProfile,
 } from "./types.ts";
 
-/**
- * Wave-0 hook (specs/009-missions/tasks.md O9d): mounts the /mission/ page and API routes on the canvas server.
- * Empty until T105/T106 fill it; startCanvasServer calls it once the server exists.
- */
-export function mountMissionRoutes(_server: http.Server): void {}
+/** A mounted /mission/ handler: resolves true when it answered the request (see CanvasServerHandle.mountMission). */
+export type MissionRequestHandler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean> | boolean;
 
 const DEFAULT_WATCH_INTERVAL_MS = 5_000;
 const DEFAULT_WATCH_TTL_MS = 15_000;
@@ -151,7 +148,12 @@ function prepareUnixSocket(socketPath: string): void {
   }
 }
 
-export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<CanvasServerHandle> {
+/** The canvas handle plus the /mission/ mount point (aux-node mounts the missions chain and the mission web router here). */
+export interface MissionMountableCanvasHandle extends CanvasServerHandle {
+  mountMission(handler: MissionRequestHandler | null): void;
+}
+
+export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<MissionMountableCanvasHandle> {
   const socketPath = resolveCanvasSocketPath({
     socketPath: options.socketPath,
     configDir: options.configDir,
@@ -219,8 +221,12 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
 
   void connectLiveSubscribe();
 
+  let missionHandler: MissionRequestHandler | null = null;
+
   const server = http.createServer(async (req, res) => {
     try {
+      // Mounted /mission/ handlers (ops, kanban, chat, judge, web router) go first; canvas routes stay GET-only.
+      if (missionHandler && (await missionHandler(req, res))) return;
       if (req.method !== "GET" && req.method !== "HEAD") {
         sendJson(res, 405, { error: { code: "E_BAD_REQUEST", message: "method not allowed" } });
         return;
@@ -291,7 +297,9 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
     }
   });
 
-  mountMissionRoutes(server);
+  function mountMission(handler: MissionRequestHandler | null): void {
+    missionHandler = handler;
+  }
 
   async function closeServer(): Promise<void> {
     if (closing) return;
@@ -332,6 +340,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
       socketPath,
       address,
       cache,
+      mountMission,
       close: closeServer,
     };
   }
@@ -357,6 +366,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
     socketPath,
     address: socketPath,
     cache,
+    mountMission,
     close: closeServer,
   };
 }
