@@ -1,6 +1,6 @@
 {
-  "trellisd": 45000,
-  "trellisd_ceiling": 45000,
+  "trellisd": 50000,
+  "trellisd_ceiling": 50000,
   "trellis_boot": 600,
-  "_reason": "Owner 2026-11-23 review decision 1 ('yes to all'): raised from 40,000 to 45,000 so the mission core (sprints 9-10) is not squeezed; sprint-8 core cards ran ~2x estimate (36,736 after T086)."
+  "_reason": "Owner 2026-11-25 (Cheng: 'I approved the limit now to 50,000'): raised from 45,000 to 50,000 during sprint 14 (core at 43,896 after T174, with T179 policy publish and T180 restore still to come). Previous: owner 2026-11-23 raised 40,000 -> 45,000."
 }
