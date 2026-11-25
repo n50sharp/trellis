@@ -5,13 +5,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-
-	"trellis.dev/core/internal/errs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 )
+
+// PackagedDir is the shipped policy directory (schema.cedarschema, default.cedar, golden/); trellisd sets it.
+var PackagedDir = "policy"
 
 // GoldenCase is one golden case as in policy/golden/*.json.
 type GoldenCase struct {
 	Name     string          `json:"name"`
+	Bundle   string          `json:"bundle,omitempty"` // "" the checked bundle, "broad", "none"
 	Request  json.RawMessage `json:"request"`
 	Expected json.RawMessage `json:"expected"`
 }
@@ -78,12 +84,51 @@ func BundleHash(b Bundle) string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// Check compiles the request and runs the golden cases. STUB(T170).
-func Check(stateDir string, req CheckRequest) (CheckResult, error) {
-	return CheckResult{}, errs.New(errs.EUnavailable, "policy.check is not implemented yet")
+var lineRe = regexp.MustCompile(`:(\d+):\d+`)
+
+func checkError(file string, err error) CheckError {
+	ce := CheckError{File: file, Msg: err.Error()}
+	if m := lineRe.FindStringSubmatch(ce.Msg); m != nil {
+		ce.Line, _ = strconv.Atoi(m[1])
+	}
+	return ce
 }
 
-// Versions lists the published bundle versions. STUB(T170).
-func Versions(stateDir, version string) (VersionsResult, error) {
-	return VersionsResult{}, errs.New(errs.EUnavailable, "policy.versions is not implemented yet")
+// Check compiles the request (schema defaults to the packaged one) and runs its golden cases plus the packaged set.
+func Check(stateDir string, req CheckRequest) (CheckResult, error) {
+	return CheckIn(req, PackagedDir)
+}
+
+// CheckIn is Check with an explicit packaged policy directory. Pure: no ledger, no state.
+func CheckIn(req CheckRequest, packagedDir string) (CheckResult, error) {
+	res := CheckResult{Errors: []CheckError{}, Golden: GoldenResult{Flipped: []GoldenFlip{}}}
+	schema := []byte(req.Schema)
+	if req.Schema == "" {
+		b, err := os.ReadFile(filepath.Join(packagedDir, "schema.cedarschema"))
+		if err != nil {
+			return res, err
+		}
+		schema = b
+	}
+	rs, err := compileSchema(schema)
+	if err != nil {
+		res.Errors = append(res.Errors, checkError("schema.cedarschema", err))
+		return res, nil
+	}
+	if _, err := compilePolicySet(rs, "policies.cedar", []byte(req.Policies)); err != nil {
+		res.Errors = append(res.Errors, checkError("policies.cedar", err))
+		return res, nil
+	}
+	eng, err := NewEngine(Bundle{Version: "draft", Schema: schema, Policies: []byte(req.Policies)})
+	if err != nil {
+		res.Errors = append(res.Errors, checkError("policies.cedar", err))
+		return res, nil
+	}
+	cases, err := LoadGolden(filepath.Join(packagedDir, "golden"))
+	if err != nil {
+		return res, err
+	}
+	res.Golden = RunGolden(eng, append(cases, req.Golden...))
+	res.OK = len(res.Golden.Flipped) == 0
+	return res, nil
 }

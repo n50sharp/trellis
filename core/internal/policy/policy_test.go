@@ -58,69 +58,27 @@ func broadEngine(t *testing.T, defaultBundle policy.Bundle) *policy.Engine {
 
 func TestGoldenCases(t *testing.T) {
 	t.Parallel()
-	eng, defaultBundle := loadDefaultEngine(t)
-	engines := map[string]*policy.Engine{"": eng, "broad": broadEngine(t, defaultBundle), "none": policy.NewNoBundleEngine()}
-
-	goldenGlob := filepath.Join(policyDir(t), "golden", "*.json")
-	files, err := filepath.Glob(goldenGlob)
+	eng, _ := loadDefaultEngine(t)
+	cases, err := policy.LoadGolden(filepath.Join(policyDir(t), "golden"))
 	if err != nil {
-		t.Fatalf("Glob(%q) failed: %v", goldenGlob, err)
+		t.Fatalf("LoadGolden: %v", err)
 	}
-	slices.Sort(files)
-
-	if len(files) < 20 {
-		t.Fatalf("expected at least 20 golden test files, found %d", len(files))
+	if len(cases) < 20 {
+		t.Fatalf("expected at least 20 golden test files, found %d", len(cases))
 	}
-
-	seenDecisions := map[policy.Effect]int{}
-
-	for _, file := range files {
-		file := file
-		base := filepath.Base(file)
-		t.Run(base, func(t *testing.T) {
-			data, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatalf("ReadFile(%s): %v", file, err)
-			}
-			var tc goldenCase
-			if err := json.Unmarshal(data, &tc); err != nil {
-				t.Fatalf("Unmarshal(%s): %v", file, err)
-			}
-
-			e, ok := engines[tc.Bundle]
-			if !ok {
-				t.Fatalf("%s: unknown bundle %q", tc.Name, tc.Bundle)
-			}
-			got := e.Decide(tc.Request)
-			if got.Hardline != tc.Expected.Hardline {
-				t.Fatalf("%s: got hardline %v, want %v (reasons=%v)", tc.Name, got.Hardline, tc.Expected.Hardline, got.Reasons)
-			}
-			if got.Effect != tc.Expected.Decision {
-				t.Fatalf("%s (%s): got decision %q (reasons=%v), want %q (reasons=%v)",
-					tc.Name, tc.Description, got.Effect, got.Reasons, tc.Expected.Decision, tc.Expected.Reasons)
-			}
-
-			wantReasons := slices.Clone(tc.Expected.Reasons)
-			slices.Sort(wantReasons)
-			if !slices.Equal(got.Reasons, wantReasons) {
-				t.Fatalf("%s: got reasons %v, want %v", tc.Name, got.Reasons, wantReasons)
-			}
-			if !slices.Equal(got.PolicyIDs, wantReasons) {
-				t.Fatalf("%s: got policy_ids %v, want %v", tc.Name, got.PolicyIDs, wantReasons)
-			}
-		})
-
-		data, err := os.ReadFile(file)
-		if err == nil {
-			var tc goldenCase
-			if json.Unmarshal(data, &tc) == nil {
-				seenDecisions[tc.Expected.Decision]++
-			}
+	res := policy.RunGolden(eng, cases)
+	if len(res.Flipped) != 0 || res.Passed != res.Total {
+		t.Fatalf("golden cases flipped: %+v", res.Flipped)
+	}
+	seen := map[policy.Effect]int{}
+	for _, c := range cases {
+		var tc goldenCase
+		if json.Unmarshal(c.Expected, &tc.Expected) == nil {
+			seen[tc.Expected.Decision]++
 		}
 	}
-
 	for _, eff := range []policy.Effect{policy.Permit, policy.Forbid, policy.Ask} {
-		if seenDecisions[eff] == 0 {
+		if seen[eff] == 0 {
 			t.Fatalf("golden suite did not cover decision outcome %q", eff)
 		}
 	}
