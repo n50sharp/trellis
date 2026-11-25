@@ -400,7 +400,7 @@ func stageAuxBundle008(t *testing.T, auxDir, dst, version string, priv ed25519.P
 		t.Fatal(err)
 	}
 	c := &e8DepCopier{t: t, root: dst, packagesDir: filepath.Join(auxReal, "packages"), placed: map[string]string{}, nodeExe: nodeExe}
-	for _, pkg := range []string{"aux-node", "agent-runtime", "cli", "scheduler", "checkpoints", "aux-sdk", "fleet", "mission", "pane", "canvas", "tools"} {
+	for _, pkg := range []string{"aux-node", "agent-runtime", "cli", "scheduler", "checkpoints", "aux-sdk", "fleet", "mission", "pane", "canvas", "tools", "skills", "memory", "context"} {
 		src := filepath.Join(auxReal, "packages", pkg)
 		dstPkg := filepath.Join(dst, "packages", pkg)
 		e8CopyTree(t, filepath.Join(src, "src"), filepath.Join(dstPkg, "src"))
@@ -414,7 +414,7 @@ func stageAuxBundle008(t *testing.T, auxDir, dst, version string, priv ed25519.P
 		c.placeDeps(src, dstPkg)
 	}
 	// Ensure @trellis/pane, @trellis/canvas, and @trellis/tools are resolvable via node_modules/@trellis/*.
-	for _, wsPkg := range []string{"pane", "canvas", "tools"} {
+	for _, wsPkg := range []string{"pane", "canvas", "tools", "skills", "memory", "context"} {
 		realPkg := filepath.Join(auxReal, "packages", wsPkg)
 		loc := filepath.Join(dst, "node_modules", "@trellis", wsPkg)
 		if _, ok := c.placed[loc]; !ok {
