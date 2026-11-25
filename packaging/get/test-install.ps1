@@ -117,6 +117,12 @@ try {
     & $exe -NoProfile -File $install -From $bundleB (New-JoinArg @{ sums_sha256 = $bSumsSha }) -WhatIf 2>&1 | Out-Null
     Check ($LASTEXITCODE -eq 5) "tampered browser binary_sha256 refused with 5 ($LASTEXITCODE)"
 
+    # 4b. T143: the installer registers the TrellisBoot service (no PowerShell cmdlets needed to check this).
+    $psText = [System.IO.File]::ReadAllText($install)
+    Check ($psText -match 'boot install --bin-dir' -and $psText -match 'Start-Service') 'install.ps1 installs and starts the TrellisBoot service'
+    Check ($psText -match 'Remove-OldBootTask' -and $psText -match 'Stop-BootService') 'install.ps1 migrates the old boot task and stops the service for an upgrade'
+    Check ($psText -match "boot.exe' ?uninstall|\`$bootExe uninstall") 'install.ps1 -Uninstall deletes the service'
+
     # 5. -Check on clean and dirty temp ProgramData/ProgramFiles.
     $env:TRELLIS_BROWSER_SHA256 = ''; $env:TRELLIS_BROWSER_BIN_SHA256 = ''
     $chk0 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String

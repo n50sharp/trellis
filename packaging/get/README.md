@@ -53,8 +53,15 @@ When `SHA256SUMS` lists `chrome-headless-shell-win64.zip`, `install.ps1` downloa
 `C:\Program Files\Trellis\browser`, checks `binary_sha256`, and writes `[pane]` (`enabled = true`, `chromium_path`,
 `chromium_sha256`) into `core.toml`; otherwise it skips the browser step.
 
+Service: the core runs as the Windows service `TrellisBoot` (LocalSystem, automatic start, restart without limit),
+registered by `trellis-boot.exe install`. The binaries live at the same path on every install and upgrade
+(`C:\Program Files\Trellis\bin\trellisd.exe` and `trellis-boot.exe`); an upgrade stops the service, swaps the files
+in place and starts it again. A `TrellisBoot` scheduled task from an older install is stopped and unregistered first;
+state and pin are not touched. A service still `StartPending` after the wait fails with exit 7 and the service state
+plus the last `boot.log` lines.
+
 Uninstall: `powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\trellis-install.ps1 -Uninstall` removes the
-boot task, binaries, browser, and `trellis-a-*` local users and profile dirs (add `-Purge` to remove
+`TrellisBoot` service (and an old boot task), binaries, browser, and `trellis-a-*` local users and profile dirs (add `-Purge` to remove
 `%ProgramData%\Trellis`). Pass `-Check` to verify nothing is left (exit 0 when clean, 1 with one line per leftover).
 Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\` and `policy\`. `-WhatIf` parses the argument and checks every
 checksum without changing anything.
@@ -69,7 +76,7 @@ checksum without changing anything.
 | 3 | not root or Administrator, unsupported OS or architecture, missing tool |
 | 4 | download failed |
 | 5 | checksum mismatch (`SHA256SUMS` or an artifact); nothing installed |
-| 6 | install failed (package or files, config, key files, `trellisd realm pin`, unit or boot task) |
+| 6 | install failed (package or files, config, key files, `trellisd realm pin`, unit or the `TrellisBoot` service) |
 | 7 | the link was not up within 60 s |
 | 8 | quarantined: running, waiting for `trellisd node approve <id>` on the overlord (printed with the reason) |
 

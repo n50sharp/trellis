@@ -6,7 +6,7 @@ docs/spec/03-architecture.md 6.1 (Minion join).
 Usage:
   install.ps1 <join-arg>                  install, configure, pin the realm, start, wait for the join
   install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
-  install.ps1 -Uninstall [-Purge]         remove the boot task, binaries, browser, agent users/homes; -Purge removes state
+  install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service (and an old boot task), binaries, browser, agent users/homes; -Purge removes state
   install.ps1 -Check                      exit 0 when no service, binary, user or state is left, else 1
   -WhatIf                                 parse the argument and check every checksum; change nothing
 
@@ -18,8 +18,10 @@ is written before every check passes. The auth key and the invite are never prin
 
 Layout: binaries in C:\Program Files\Trellis\bin; state in %ProgramData%\Trellis\core with the vault DACL
 (protected, SYSTEM and Administrators only, inherited); config %ProgramData%\Trellis\config\core.toml; policy
-%ProgramData%\Trellis\policy. The scheduled task TrellisBoot runs trellis-boot as SYSTEM at startup and restarts
-on failure (until the SCM service of E24-S03).
+%ProgramData%\Trellis\policy. The Windows service TrellisBoot (LocalSystem, automatic start, restart without limit; registered by
+`trellis-boot.exe install`) runs trellis-boot. The binaries sit at the same path on every install and upgrade: an
+upgrade stops the service, swaps the files in place and starts it again. A boot task left by sprint 7-11 is
+stopped and unregistered first (migration); state and pin are untouched.
 
 Exit codes (same as install.sh):
   0  joined (link up), uninstall done, -Check found nothing left, or -WhatIf checks passed
@@ -47,7 +49,8 @@ $ProgressPreference = 'SilentlyContinue'
 # Join-Path needs the drive to exist; Combine does not (pwsh on Linux runs the -WhatIf test).
 function Join-TrellisPath([string]$A, [string]$B) { [System.IO.Path]::Combine($A, $B) }
 
-$TaskName = 'TrellisBoot'
+$TaskName = 'TrellisBoot'      # the sprint 7-11 scheduled task, only migrated away
+$ServiceName = 'TrellisBoot'   # the SCM service (E24-S03)
 $WaitS = 60
 $ProgramFilesDir = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
 $ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
@@ -248,10 +251,11 @@ function Install-Trellis {
             Write-Host "trellis install: browser ok: $BrowserZipName"
         }
 
-        if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, 'install Trellis, write config and key files, pin the realm, register and start TrellisBoot')) { return 0 }
+        if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, 'install Trellis, write config and key files, pin the realm, register and start the TrellisBoot service')) { return 0 }
 
         # 2. Binaries, browser, and policy.
-        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $TaskName }
+        Remove-OldBootTask
+        Stop-BootService
         Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         foreach ($d in $Bin, $State, $Fleetd, $ConfigDir, $PolicyDir) { [void][System.IO.Directory]::CreateDirectory($d) }
         Set-VaultAcl $State
@@ -291,20 +295,23 @@ function Install-Trellis {
         Invoke-Trellisd realm pin $pinFile --state-dir $State | Out-Host
         if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd realm pin failed (pinned to another realm? run -Uninstall -Purge first)' }
 
-        # 4. Boot task as SYSTEM at startup, restart on failure, no time limit; start it. `trellisd serve` needs its
-        #    aux endpoint (the default pipe `trellis ctl` and aux use), like --socket in the Linux unit.
+        # 4. SCM service TrellisBoot (LocalSystem, automatic, restart forever) via `trellis-boot.exe install`, then start.
+        #    `trellisd serve` needs its aux endpoint (the default pipe `trellis ctl` and aux use), like --socket in the Linux unit.
         $boot = Join-TrellisPath $Bin 'trellis-boot.exe'
-        $argline = "run --bin-dir `"$Bin`" --state-dir `"$State`" --log `"$(Join-TrellisPath $DataDir 'logs\boot.log')`" -- --ledger `"$(Join-TrellisPath $State 'ledger.db')`" --policy `"$PolicyDir`" --pipe \\.\pipe\trellis-core"
-        $action = New-ScheduledTaskAction -Execute $boot -Argument $argline
-        $trigger = New-ScheduledTaskTrigger -AtStartup
-        $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-        $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-            -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-            -MultipleInstances IgnoreNew
+        $bootLog = Join-TrellisPath $DataDir 'logs\boot.log'
+        $serveArgs = @('--ledger', (Join-TrellisPath $State 'ledger.db'), '--policy', $PolicyDir, '--pipe', '\\.\pipe\trellis-core')
         try {
-            Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-            Start-ScheduledTask -TaskName $TaskName
-        } catch { Fail 6 "cannot register or start the $TaskName task: $($_.Exception.Message)" }
+            # Upgrade: the service already exists (CreateService would fail with ERROR_SERVICE_EXISTS), so delete it first.
+            if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+                & $boot uninstall | Out-Host
+                if ($LASTEXITCODE -ne 0) { & sc.exe delete $ServiceName | Out-Null }
+            }
+            & $boot install --bin-dir $Bin --state-dir $State --log $bootLog -- @serveArgs | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "trellis-boot install exited $LASTEXITCODE" }
+        } catch { Fail 6 "cannot register the $ServiceName service: $($_.Exception.Message)" }
+        # Start-Service blocks and throws when the service stays StartPending: report the state and the boot.log tail.
+        try { Start-Service -Name $ServiceName }
+        catch { Fail 7 "the $ServiceName service did not start ($($_.Exception.Message)); service state $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)" }
 
         # 5. Wait for the join.
         Write-Host "trellis install: installed; waiting up to ${WaitS}s for the link to $($j.overlord_host)"
@@ -326,9 +333,40 @@ function Install-Trellis {
             Start-Sleep -Seconds 1
         }
         $last = if ($null -ne $st) { $st.state } else { 'unknown' }
-        Fail 7 "the link is not up after ${WaitS}s (last state $last); see Get-ScheduledTaskInfo $TaskName"
+        Fail 7 "the link is not up after ${WaitS}s (last state $last); service $ServiceName is $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)"
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue -WhatIf:$false
+    }
+}
+
+# --- TrellisBoot service helpers (T143) ---
+function Get-BootServiceState {
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($null -eq $svc) { return 'absent' }
+    return [string]$svc.Status
+}
+
+function Get-BootLogTail {
+    $log = Join-TrellisPath $DataDir 'logs\boot.log'
+    if (-not (Test-Path -LiteralPath $log)) { return "(no $log)" }
+    return ((Get-Content -LiteralPath $log -Tail 20 -ErrorAction SilentlyContinue) -join "`n")
+}
+
+# Migration: a TrellisBoot scheduled task from sprint 7-11 is stopped and unregistered; state and pin are untouched.
+function Remove-OldBootTask {
+    if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) { return }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        Write-Host "trellis install: migrated: removed the old $TaskName scheduled task"
+    }
+}
+
+# Upgrade in place: stop the service so the exe files can be swapped at the same path (never renamed).
+function Stop-BootService {
+    if (-not (Get-Command Get-Service -ErrorAction SilentlyContinue)) { return }
+    if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+        Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -374,6 +412,10 @@ function Test-TrellisClean {
             Write-Host "leftover service: scheduled task $TaskName"
             $left++; $nonState++
         }
+    }
+    if ((Get-Command Get-Service -ErrorAction SilentlyContinue) -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+        Write-Host "leftover service: $ServiceName"
+        $left++; $nonState++
     }
     $binHit = $false
     foreach ($b in (Join-TrellisPath $Bin 'trellisd.exe'), (Join-TrellisPath $Bin 'trellis-boot.exe')) {
@@ -441,27 +483,31 @@ function Test-TrellisClean {
 
 function Uninstall-Trellis {
     if (-not $WhatIfPreference -and -not (Test-Admin)) { Fail 3 'run as Administrator' }
-    $what = if ($Purge) { 'remove the TrellisBoot task, binaries, browser, agent users, config and state' } else { 'remove the TrellisBoot task, binaries, browser and agent users; keep the state' }
+    $what = if ($Purge) { 'remove the TrellisBoot service, binaries, browser, agent users, config and state' } else { 'remove the TrellisBoot service, binaries, browser and agent users; keep the state' }
     if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, $what)) { return 0 }
-    if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
-        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-        }
+    # Uninstall: stop and delete the service (`trellis-boot.exe uninstall`), unregister the old task when present.
+    Stop-BootService
+    $bootExe = Join-TrellisPath $Bin 'trellis-boot.exe'
+    if ((Test-Path -LiteralPath $bootExe) -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+        & $bootExe uninstall | Out-Host
     }
+    if ((Get-Command Get-Service -ErrorAction SilentlyContinue) -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+        & sc.exe delete $ServiceName | Out-Null
+    }
+    Remove-OldBootTask
     Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Remove-AgentUsers
     Remove-TrellisTree $TrellisPF
     if ($Purge) {
         Remove-TrellisTree $DataDir
-        Write-Host 'trellis install: removed the boot task, binaries, browser, agent users, config and state'
+        Write-Host 'trellis install: removed the boot service, binaries, browser, agent users, config and state'
     } else {
         Remove-Item -LiteralPath $ConfigFile, $PolicyDir, $LogsDir -Recurse -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath $ConfigDir -Filter 'core.toml.bak-*' -ErrorAction SilentlyContinue | Remove-Item -Force
         if ((Test-Path -LiteralPath $ConfigDir) -and @(Get-ChildItem -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
             Remove-Item -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue
         }
-        Write-Host "trellis install: removed the boot task, binaries, browser and agent users; state kept in $State (-Purge removes it)"
+        Write-Host "trellis install: removed the boot service, binaries, browser and agent users; state kept in $State (-Purge removes it)"
     }
     $chk = Test-TrellisClean
     if ($Purge) { if ($chk.Left -gt 0) { return 1 } } elseif ($chk.NonState -gt 0) { return 1 }
