@@ -8,20 +8,44 @@
 //   overlord  runTurn (local agent over the aux socket) -> fleet handle.plan and the mission goal judge;
 //             web.createMission starts the planning turn (missions.ts); the dispatch tick runs inside startFleet;
 //             /mission/ routes are mounted on the canvas server.
-//   minion    AgentsPort (local agents over the aux socket) -> TaskRunner task turns.
+//   minion    AgentsPort (local agents over the aux socket) -> TaskRunner task turns; the T107 mission runner gets
+//             the A10 pane controller as its AppHost (a web pane on the task's origin) and missionAgentPort (each tool
+//             call is a task.progress step), and its agents/sender/storeResult wrap the TaskRunner (fleet.ts), so the
+//             missions service starts first.
 // handlers (fleet.tasks.*, mission.*, plan tools) are served on the aux API through AuxApiServerOptions.extraHandlers
 // (api.ts), passed from main.ts.
 
 import type { CoreClient } from "@trellis/aux-sdk";
 import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-import { createAuxTurns, minionAgentsPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
+import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
+import type { AppHost } from "../../mission/src/runner/index.ts";
+
+/** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
+export interface PaneOpener {
+  open(p: { agentId: string; sessionId?: string; url: string }): Promise<{ pane: { pane_id: string } }>;
+  close(paneId: string, reason: string): Promise<void>;
+}
+
+/** Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. */
+export function paneAppHost(panes: PaneOpener): AppHost {
+  return {
+    async open(p) {
+      if (p.source !== "web" || !p.url) throw new Error(`no ${p.source} app host on this node`);
+      const opened = await panes.open({ agentId: p.agentId, sessionId: p.sessionId, url: p.url });
+      return { pane_id: opened.pane.pane_id };
+    },
+    close: (pane_id) => panes.close(pane_id, "task_end"),
+  };
+}
 
 export interface ServicesOptions {
   core: CoreClient | null;
   configDir?: string;
   stateDir?: string;
   onError?: (err: unknown) => void;
+  /** Minion: the A10 pane controller (panes.controller); mission tasks open their app on it. */
+  paneController?: PaneOpener | null;
   /** The overlord canvas server (panes.canvas); /mission/ routes are mounted on it. */
   canvas?: Parameters<typeof mountMissionHttp>[0];
   /** Opens the aux.v1 turn client on first use (main.ts: connect to the aux socket). */
@@ -59,8 +83,22 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   const runTurn = overlordRunTurn(lazy, opts.plannerAgent);
   const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };
 
-  const fleet = await startFleet({ ...base, runTurn, agents: minionAgentsPort(lazy), fleetCore: opts.fleetCore, tickMs: opts.tickMs });
-  const missions = await startMissions({ ...base, runTurn, missionsCore: opts.missionsCore, pollMs: opts.pollMs });
+  const missions = await startMissions({
+    ...base,
+    runTurn,
+    missionsCore: opts.missionsCore,
+    pollMs: opts.pollMs,
+    missionAgent: missionAgentPort(lazy),
+    ...(opts.paneController ? { appHost: paneAppHost(opts.paneController) } : {}),
+  });
+  const fleet = await startFleet({
+    ...base,
+    runTurn,
+    agents: minionAgentsPort(lazy),
+    fleetCore: opts.fleetCore,
+    tickMs: opts.tickMs,
+    ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
+  });
   mountMissionHttp(opts.canvas, missions);
 
   return {

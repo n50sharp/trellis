@@ -38,7 +38,7 @@ import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
 import { decideChange } from "../../fleet/src/changes/index.ts";
-import { socketFleetCore, type FleetCorePort } from "./fleet.ts";
+import { ledgerFirstSender, socketFleetCore, type FleetCorePort } from "./fleet.ts";
 
 /** One ledger event as ledger.read returns it (the fields the projections read). */
 export interface MissionLedgerEvent {
@@ -187,7 +187,8 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
       if (!r?.sha256) throw new Error("blob.put returned no hash");
       return r.sha256.startsWith("sha256:") ? r.sha256 : `sha256:${r.sha256}`;
     },
-    sender: { send: (kind, payload) => port.call("fleet.send", { kind, payload }) },
+    // Steer answers and step progress of mission tasks are task.* too: ledger first, as the TaskRunner's (fleet.ts).
+    sender: ledgerFirstSender(port, onError),
     onError,
   });
 

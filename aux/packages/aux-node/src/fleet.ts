@@ -19,6 +19,7 @@ import { LogRing } from "../../aux-sdk/src/log.ts";
 import { FleetTasks, TaskStore, fleetTaskHandlers } from "../../fleet/src/queue/index.ts";
 import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
+import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { loadChangesConfig, parseTomlSubset } from "./config.ts";
@@ -53,6 +54,9 @@ export interface FleetContext {
   fleetCore?: FleetCorePort;
   /** Minion: runs task turns on local agents. Default lists none, so every task is refused as unknown_agent. */
   agents?: AgentsPort;
+  /** Minion: the T107 mission runner (missions.ts); its agents/sender/storeResult wrap the TaskRunner's, so a mission
+   * turn runs with the app it opened, reports each step as task.progress and carries mission_id. */
+  missionRunner?: Pick<MissionRunner, "agents" | "sender" | "storeResult">;
   /** Overlord: starts the planning turn for mission.plan via handle.plan(). */
   runTurn?: RunTurnFn;
   /** Minion: records served by log.tail. Default: an in-memory ring. */
@@ -236,15 +240,19 @@ export const MINION_LEDGER_KIND: Readonly<Record<string, LedgerAppendEventInput[
   "task.blocked": "task_blocked",
 };
 
-function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onError: (err: unknown) => void): FleetHandle {
-  const config = loadFleetConfig(ctx.configDir, role);
-  const agents = ctx.agents ?? noAgents;
-  // mission_id of each held task (task.assign carries it; task.claim/progress/result/blocked payloads do not).
-  const missionOf = new Map<string, string>();
-  // Flow 6.2 "work is ledger events first": each task.* the minion sends is first a task_* event on its own ledger,
-  // with mission_id for a mission task (docs/e2e009.md S2: task_claimed with mission_id on the minion's ledger).
-  const sender = {
-    async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
+/**
+ * Flow 6.2 "work is ledger events first": each task.* a minion sends is first a task_* event on its own ledger, with
+ * mission_id for a mission task (docs/e2e009.md S2: task_claimed with mission_id on the minion's ledger), then
+ * fleet.send. `missionOf` (task_id -> mission_id, filled from task.assign) covers payloads that carry no mission_id.
+ * Every minion sender of task.* goes through this (the TaskRunner and the T107 mission runner in missions.ts).
+ */
+export function ledgerFirstSender(
+  port: Pick<FleetCorePort, "call" | "ledgerAppend">,
+  onError: (err: unknown) => void,
+  missionOf: Map<string, string> = new Map(),
+): { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } {
+  return {
+    async send(kind, payload) {
       const ledgerKind = MINION_LEDGER_KIND[kind];
       const task_id = typeof payload.task_id === "string" ? payload.task_id : "";
       if (ledgerKind) {
@@ -261,7 +269,17 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       return port.call("fleet.send", { kind, payload });
     },
   };
-  const runner = new TaskRunner({ sender, agents, onError });
+}
+
+function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onError: (err: unknown) => void): FleetHandle {
+  const config = loadFleetConfig(ctx.configDir, role);
+  const mr = ctx.missionRunner;
+  const agents = mr ? mr.agents(ctx.agents ?? noAgents) : (ctx.agents ?? noAgents);
+  // mission_id of each held task (task.assign carries it; task.claim/progress/result/blocked payloads do not).
+  const missionOf = new Map<string, string>();
+  const ledgerSender = ledgerFirstSender(port, onError, missionOf);
+  const sender = mr ? mr.sender(ledgerSender) : ledgerSender;
+  const runner = new TaskRunner({ sender, agents, onError, ...(mr ? { storeResult: mr.storeResult() } : {}) });
   // A task.assign for a named minion carries no agent (send.ts resolveAssignee): it runs on the node's default
   // agent, `[fleet] agent` in aux.toml, else the first local agent.
   const defaultAgent = async (): Promise<string | undefined> => {

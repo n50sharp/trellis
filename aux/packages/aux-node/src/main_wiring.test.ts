@@ -18,11 +18,12 @@ import { createAuxTurns, type AuxRpc } from "./wire_turns.ts";
 const APP = "https://example.org";
 
 class FakeCore implements MissionsCorePort {
+  role = "overlord";
   ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
   sent: Array<{ kind?: string; payload?: unknown; to?: unknown }> = [];
   cbs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
   async hello() {
-    return { role: "overlord" };
+    return { role: this.role };
   }
   async call<T>(method: string, params?: unknown): Promise<T> {
     if (method === "fleet.status") {
@@ -32,6 +33,7 @@ class FakeCore implements MissionsCorePort {
       this.sent.push(params as never);
       return {} as T;
     }
+    if (method === "blob.put") return { sha256: "sha256:" + "a".repeat(64) } as T;
     throw new Error(`unexpected ${method}`);
   }
   subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
@@ -203,5 +205,72 @@ test("aux API serves the service handlers (mission.create, fleet.tasks.list) to 
     await srv.close();
     await auxClient.close();
     await fakeCore.close();
+  }
+});
+
+test("real wiring, minion: a mission task opens its app pane, runs the turn and reports steps as task.progress", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mwire-mn-"));
+  const core = new FakeCore();
+  core.role = "minion";
+  let notify: (p: unknown) => void = () => {};
+  const texts: string[] = [];
+  const rpc: AuxRpc = {
+    async call<T>(method: string, params?: unknown): Promise<T> {
+      if (method === "agent.list") return { agents: [{ agent: "worker" }] } as T;
+      if (method === "events.subscribe") return { ok: true } as T;
+      if (method === "chat.send") {
+        const p = params as { agent: string; text: string; session_id: string };
+        texts.push(p.text);
+        const turn_id = `t${texts.length}`;
+        setImmediate(() => {
+          const ev = (type: string, data: Record<string, unknown>) => notify({ agent: p.agent, session_id: p.session_id, turn_id, type, data });
+          ev("tool_execution_start", { tool_call_id: "c1", tool: "pane_list", args: {} });
+          ev("tool_execution_end", { tool_call_id: "c1", ok: true, summary: "1 pane" });
+          ev("message_end", { content: [{ type: "text", text: "done: main view checked" }] });
+          ev("turn_end", { stop_reason: "end" });
+        });
+        return { session_id: p.session_id, turn_id } as T;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+    onNotification(m, cb) {
+      if (m === "event") notify = cb;
+    },
+  };
+  const opened: Array<{ agentId: string; url: string }> = [];
+  const paneController = {
+    async open(p: { agentId: string; url: string }) {
+      opened.push(p);
+      return { pane: { pane_id: "p-1" } };
+    },
+    async close() {},
+  };
+  const errors: unknown[] = [];
+  const services = await startServices({
+    core: null,
+    stateDir: path.join(dir, "state"),
+    fleetCore: core,
+    missionsCore: core,
+    paneController,
+    onError: (e) => errors.push(e),
+    connectTurns: () => createAuxTurns(rpc),
+  });
+  try {
+    const assign = { task_id: "t-m1", run_id: "r-1", body: JSON.stringify({ instruction: "Open the main view", app_origin: APP }), mission_id: "m-9", app: { app_id: "site", origin: APP }, skills: [], caps: {}, request_id: "r-1" };
+    for (const s of core.cbs.filter((c) => c.kinds.includes("task.assign"))) s.cb({ from: "ov", envelope: { kind: "task.assign", sender: "ov", payload: assign } });
+    await until(() => core.sent.some((m) => m.kind === "task.result"), "task.result");
+    assert.equal(opened.length, 1, JSON.stringify(opened));
+    assert.equal(opened[0]!.agentId, "worker");
+    assert.ok(opened[0]!.url.startsWith(APP), opened[0]!.url);
+    assert.ok(texts[0]!.includes("pane p-1"), texts[0]);
+    const progress = core.sent.find((m) => m.kind === "task.progress") as { payload: Record<string, unknown> } | undefined;
+    assert.ok(progress, JSON.stringify(core.sent));
+    assert.equal(progress.payload.mission_id, "m-9");
+    const kinds = core.ledger.map((e) => e.kind);
+    for (const k of ["task_claimed", "task_progress", "task_result"]) assert.ok(kinds.includes(k), `${k} on the minion ledger: ${kinds}`);
+    assert.ok(core.ledger.filter((e) => e.kind.startsWith("task_")).every((e) => e.payload.mission_id === "m-9"), JSON.stringify(core.ledger));
+    assert.deepEqual(errors, []);
+  } finally {
+    await services.close();
   }
 });

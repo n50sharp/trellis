@@ -162,6 +162,7 @@ async function main(): Promise<void> {
     configDir: auxApiServer?.configDir,
     stateDir: auxApiServer?.stateDir,
     canvas: panes ? panes.canvas : null,
+    paneController: panes ? panes.controller : null,
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) }),
     connectTurns: async () => {

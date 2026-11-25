@@ -12,6 +12,7 @@ import net from "node:net";
 import { JsonRpcPeer } from "@trellis/aux-sdk";
 import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from "../../fleet/src/minion/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
+import type { MissionAgentPort } from "../../mission/src/runner/index.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
 export interface AuxRpc {
@@ -28,9 +29,22 @@ interface BusEvent {
   data?: Record<string, unknown>;
 }
 
+/** One streamed agent event of a turn (aux-api.json `event`: tool_execution_start/end, message_end, turn_end...). */
+export interface TurnEvent {
+  type?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface TurnOptions {
+  session_id?: string;
+  model?: string;
+  /** Sees every event of this turn, in order, before the turn resolves. */
+  onEvent?: (ev: TurnEvent) => void;
+}
+
 export interface AuxTurns {
   /** One turn on `agent`: resolves with the last message text and the stop reason. */
-  turn(agent: string, text: string, opts?: { session_id?: string; model?: string }): Promise<TurnOutcome>;
+  turn(agent: string, text: string, opts?: TurnOptions): Promise<TurnOutcome>;
   cancel(agent: string, session_id: string): Promise<void>;
   listAgents(): Promise<string[]>;
   close(): Promise<void>;
@@ -65,12 +79,17 @@ export async function connectAuxRpc(socketPath: string): Promise<AuxRpc> {
 }
 
 export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
-  type Waiter = { text: string; final?: boolean; resolve: (o: TurnOutcome) => void; reject: (e: Error) => void };
+  type Waiter = { text: string; final?: boolean; onEvent?: (ev: TurnEvent) => void; resolve: (o: TurnOutcome) => void; reject: (e: Error) => void };
   const waiters = new Map<string, Waiter>();
   // Events can arrive before chat.send's response is processed: buffer by turn_id until a waiter exists.
   const early = new Map<string, BusEvent[]>();
 
   const apply = (turn_id: string, w: Waiter, ev: BusEvent): void => {
+    try {
+      w.onEvent?.({ ...(ev.type !== undefined ? { type: ev.type } : {}), ...(ev.data ? { data: ev.data } : {}) });
+    } catch {
+      // an observer never breaks the turn
+    }
     if (ev.type === "message_end") {
       const t = blocksText(ev.data?.content);
       if (t) {
@@ -111,7 +130,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
         ...(opts?.model ? { model: opts.model } : {}),
       });
       return new Promise<TurnOutcome>((resolve, reject) => {
-        const w: Waiter = { text: "", resolve, reject };
+        const w: Waiter = { text: "", resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };
         waiters.set(sent.turn_id, w);
         const buffered = early.get(sent.turn_id);
         early.delete(sent.turn_id);
@@ -151,5 +170,34 @@ export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "list
     listAgents: async () => (await turns.listAgents()).map((agent) => ({ agent })),
     runTurn: (req: FleetTurnRequest) => turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}) }),
     cancelTurn: (agent, session_id) => turns.cancel(agent, session_id),
+  };
+}
+
+/**
+ * Minion mission turns (T107 MissionAgentPort) on the local agents: the turn runs like any task turn (the agent's
+ * pane toolset drives the app the runner opened; the pane id is in the turn text), and every finished tool call is
+ * one step for io.step, which the runner turns into a task.progress line.
+ */
+export function missionAgentPort(turns: Pick<AuxTurns, "turn">): MissionAgentPort {
+  return {
+    async runTurn(req, io) {
+      const names = new Map<string, string>();
+      let steps: Promise<unknown> = Promise.resolve();
+      const onEvent = (ev: TurnEvent): void => {
+        const d = ev.data ?? {};
+        const id = typeof d.tool_call_id === "string" ? d.tool_call_id : "";
+        if (ev.type === "tool_execution_start") {
+          if (id && typeof d.tool === "string") names.set(id, d.tool);
+        } else if (ev.type === "tool_execution_end") {
+          const tool = names.get(id) ?? (typeof d.tool === "string" ? d.tool : "tool");
+          names.delete(id);
+          const summary = typeof d.summary === "string" && d.summary !== "" ? d.summary : `${tool} ${d.ok === false ? "failed" : "done"}`;
+          steps = steps.then(() => io.step({ tools: [tool], summary })).catch(() => undefined);
+        }
+      };
+      const out = await turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}), onEvent });
+      await steps;
+      return { stop_reason: out.stop_reason, ...(out.text !== undefined ? { text: out.text } : {}) };
+    },
   };
 }
