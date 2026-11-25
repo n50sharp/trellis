@@ -24,6 +24,6 @@ test("missionAgentPort sends the task's mission ids with the turn and steers the
     { step: async () => [{ text: "use the blue one", by: "owner" }] },
   );
   assert.equal(out.stop_reason, "end");
-  assert.deepEqual(seen?.mission, { mission_id: "m-1", task_id: "task-1" });
+  assert.deepEqual(seen?.mission, { mission_id: "m-1", task_id: "task-1", pane_id: "p1" }); // pane_id: finding evidence
   assert.deepEqual(steers, [["alice", "s-1", "use the blue one", "owner"]]);
 });

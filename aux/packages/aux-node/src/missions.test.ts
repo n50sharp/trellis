@@ -64,6 +64,15 @@ class FakeCore implements MissionsCorePort {
   async ledgerRead(from_seq: number, limit: number) {
     return this.ledger.filter((e) => e.seq >= from_seq).slice(0, limit);
   }
+  /** Events replicated from minions (own seq space; import_seq is the arrival order). */
+  imported: Array<Ev & { node_id: string; import_seq: number; imported: number }> = [];
+  importFrom(node_id: string, seq: number, kind: string, payload: Record<string, unknown>) {
+    const import_seq = this.imported.length + 1;
+    this.imported.push({ seq, event_id: `${node_id}-${seq}`, kind, ts: new Date().toISOString(), payload, node_id, import_seq, imported: 1 });
+  }
+  async ledgerReadImported(from_import_seq: number, limit: number) {
+    return this.imported.filter((e) => e.import_seq >= from_import_seq).slice(0, limit);
+  }
   async reply() {}
   deliver(kind: string, from: string, payload: unknown) {
     for (const s of this.subs) if (s.kinds.includes(kind)) s.cb({ from, envelope: { kind, sender: from, payload } });
@@ -192,6 +201,64 @@ test("overlord: findings consume, kanban, chat and judge are served; degraded ru
     await h.degradedTick();
   } finally {
     server.close();
+    await h.close();
+  }
+});
+
+test("overlord: minion events replicated as imported events reach the kanban card and the findings", async () => {
+  const core = new FakeCore("overlord");
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  try {
+    // The overlord's own ledger is far ahead of the minion's seq space (as on the live rig).
+    for (let i = 0; i < 40; i++) await core.ledgerAppend([{ kind: "note", payload: {} }]);
+    await core.ledgerAppend([
+      { kind: "mission_created", payload: { mission_id: "m1", text: "watch", objective: "o", success_criteria: ["c1"], scope: "", apps: [], constraints: [], interests: ["fire"], state: "draft" } },
+      { kind: "task_assigned", payload: { task_id: "t1", mission_id: "m1", assignee: "minion:n1", state: "ready", title: "look" } },
+      { kind: "task_claimed", payload: { task_id: "t1", run_id: "r1", claimed_by: "n1" } },
+      { kind: "task_progress", payload: { task_id: "t1", run_id: "r1", text: "step 1: opened the app" } },
+    ]);
+    await h.poll();
+    // Minion n1's own ledger (seq 3..5) arrives later, replicated.
+    core.importFrom("n1", 3, "pane_action", { pane_id: "p-1", mission_id: "m1", task_id: "t1", summary: "clicked map" });
+    core.importFrom("n1", 4, "mission_finding", { mission_id: "m1", task_id: "t1", finding_id: "f1", text: "a fire near the river", evidence_refs: [] });
+    // A late minion copy of a task_* event never overrides the overlord queue's own record.
+    core.importFrom("n1", 5, "task_progress", { task_id: "t1", run_id: "r1", text: "stale minion copy" });
+    await h.poll();
+    const board = await new Promise<{ columns: Record<string, Array<Record<string, string>>> }>((resolve, reject) => {
+      const req = Object.assign(new http.IncomingMessage(null as never), { method: "GET", url: "/mission/api/m1/kanban", headers: { "trellis-login": "owner" } });
+      let body = "";
+      const res = { writeHead: () => res, setHeader: () => {}, write: (c: string) => (body += c), end: (c?: string) => resolve(JSON.parse(body + (c ?? ""))) };
+      void h.http!(req, res as never).then((done) => done || reject(new Error("kanban route not served")));
+    });
+    // The finding matches the interest: its alert holds the card in Needs you (decision 8, scenario 5).
+    const card = board.columns.needs_you?.find((c) => c.task_id === "t1");
+    assert.ok(card, JSON.stringify(board));
+    assert.equal(card.pane_id, "p-1");
+    assert.equal(card.last_step, "clicked map");
+    assert.equal(card.progress, "step 1: opened the app");
+    assert.equal(card.msg_id, "ev:n1-4");
+    assert.equal(h.consumer!.findings("m1").length, 1);
+    // The E29 notification row is written as a ledger event on the overlord.
+    const rows = core.ledger.filter((e) => e.kind === "notification");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.payload.mission_id, "m1");
+    assert.equal(rows[0]!.payload.state, "open");
+    // Polling again re-applies nothing.
+    await h.poll();
+    assert.equal(h.consumer!.findings("m1").length, 1);
+    assert.equal(core.ledger.filter((e) => e.kind === "notification").length, 1);
+    // Dismissing the alert closes the row and the card leaves Needs you.
+    await h.chat!.act("m1", "ev:n1-4", "dismiss", {}, "human:owner");
+    await h.poll();
+    const after = await new Promise<{ columns: Record<string, Array<Record<string, string>>> }>((resolve, reject) => {
+      const req = Object.assign(new http.IncomingMessage(null as never), { method: "GET", url: "/mission/api/m1/kanban", headers: { "trellis-login": "owner" } });
+      let body = "";
+      const res = { writeHead: () => res, setHeader: () => {}, write: (c: string) => (body += c), end: (c?: string) => resolve(JSON.parse(body + (c ?? ""))) };
+      void h.http!(req, res as never).then((done) => done || reject(new Error("kanban route not served")));
+    });
+    assert.ok(after.columns.in_progress?.some((c) => c.task_id === "t1"), JSON.stringify(after));
+    assert.equal(core.ledger.filter((e) => e.kind === "notification").at(-1)!.payload.state, "dismissed");
+  } finally {
     await h.close();
   }
 });

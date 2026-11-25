@@ -105,6 +105,9 @@ test("minion filter returns that minion's cards across missions", () => {
   ]);
   const ids = Object.values(k.minionBoard("m1").columns).flat().map((c) => c.task_id).sort();
   assert.deepEqual(ids, ["a1", "b1", "d1"]);
+  // The side panel asks with the assignee form (?minion=minion:<id>, scenario 4): same cards.
+  const prefixed = Object.values(k.minionBoard("minion:m1").columns).flat().map((c) => c.task_id).sort();
+  assert.deepEqual(prefixed, ["a1", "b1", "d1"]);
 });
 
 test("columnOf maps the E31 states", () => {

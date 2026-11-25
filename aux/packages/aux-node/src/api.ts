@@ -285,7 +285,11 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       const missionP = p["mission"];
       const mission =
         missionP && typeof missionP === "object" && typeof (missionP as Record<string, unknown>).mission_id === "string" && typeof (missionP as Record<string, unknown>).task_id === "string"
-          ? { mission_id: (missionP as Record<string, string>).mission_id!, task_id: (missionP as Record<string, string>).task_id! }
+          ? {
+              mission_id: (missionP as Record<string, string>).mission_id!,
+              task_id: (missionP as Record<string, string>).task_id!,
+              ...(typeof (missionP as Record<string, unknown>).pane_id === "string" ? { pane_id: (missionP as Record<string, string>).pane_id! } : {}),
+            }
           : undefined;
 
       await agents.checkStopStatus(agent);

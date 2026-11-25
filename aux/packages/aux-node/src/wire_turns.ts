@@ -39,7 +39,7 @@ export interface TurnOptions {
   session_id?: string;
   model?: string;
   /** The mission task this turn works on (mission_finding reports for it). */
-  mission?: { mission_id: string; task_id: string };
+  mission?: { mission_id: string; task_id: string; pane_id?: string };
   /** Sees every event of this turn, in order, before the turn resolves. */
   onEvent?: (ev: TurnEvent) => void;
 }
@@ -212,7 +212,7 @@ export function missionAgentPort(turns: Pick<AuxTurns, "turn" | "steer">): Missi
       const out = await turns.turn(req.agent, req.text, {
         session_id: req.session_id,
         ...(req.model ? { model: req.model } : {}),
-        mission: { mission_id: req.mission_id, task_id: req.task_id },
+        mission: { mission_id: req.mission_id, task_id: req.task_id, ...(req.pane_id ? { pane_id: req.pane_id } : {}) },
         onEvent,
       });
       await steps;

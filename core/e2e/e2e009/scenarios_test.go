@@ -338,6 +338,11 @@ func (r *run) s3Execute(t *testing.T) {
 func (r *run) s4KanbanPanelsCanvas(t *testing.T) {
 	// The watched task is held on its hold-4 tool call: In progress with its last progress line.
 	var card kanbanCard
+	defer func() {
+		if t.Failed() {
+			t.Logf("S4 watched card at failure: %+v", card) // diagnostic only
+		}
+	}()
 	waitUntil(t, 30*time.Second, "watched card in progress with a progress line and a pane", func() bool {
 		col, c, ok := r.board(t).find(r.watchedTask())
 		card = c

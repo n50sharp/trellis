@@ -42,6 +42,8 @@ export interface ToolCore {
 export interface MissionTurnContext {
   mission_id: string;
   task_id: string;
+  /** The pane the node opened for the task (finding evidence is captured from it). */
+  pane_id?: string;
 }
 
 export interface ToolContext {

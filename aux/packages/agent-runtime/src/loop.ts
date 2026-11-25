@@ -48,7 +48,7 @@ import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore }
 import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
-import { agentPaneTools } from "./pane-host.ts";
+import { agentPaneTools, paneCoreFrom } from "./pane-host.ts";
 import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
 import type { JsonRpcPeer } from "./bus.ts";
 import {
@@ -340,7 +340,7 @@ export class AgentRuntime {
         unattended: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.unattended === true,
       }),
       ...agentPaneTools(opts.paneHost),
-      ...missionTools(),
+      ...missionTools(() => opts.paneHost),
     ]) {
       this.registry.register(tool);
     }
@@ -584,6 +584,13 @@ export class AgentRuntime {
       // T078: every tool with a policy asks the core's policy.decide before it runs.
       core: {
         policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>>,
+        // core blob.put (agent permission G): finding evidence and cut tool results.
+        blobPut: (data, o) =>
+          paneCoreFrom(this.core).call("blob.put", {
+            content_type: o?.mediaType ?? "application/octet-stream",
+            encoding: "base64",
+            data: Buffer.from(data).toString("base64"),
+          }, { timeoutMs: 30_000 }),
         ledgerAppend: async (events) =>
           (await this.core.ledgerAppend(
             events.map((e) => ({ ...e, agent_id: this.agentId, session_id: e.session_id ?? null, turn_id: e.turn_id ?? null, sensitivity: "internal" })) as never,

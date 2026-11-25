@@ -88,6 +88,8 @@ export async function consumeTaskEvent(ev: MinionTaskEvent, opts: ConsumeOptions
       kind = "task_blocked";
       rec.block_reason = nonEmpty(payload.block_reason) ? payload.block_reason : BLOCK_UNKNOWN_ERROR;
       if (payload.failure === true) rec.failure = true;
+      // The need in plain words (a capability_gap's detail): the overlord's gap handler and chat alert read it.
+      if (nonEmpty(payload.detail)) rec.detail = payload.detail.slice(0, 500);
     }
   }
 

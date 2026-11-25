@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { CoreClient } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
-import { startFakeCoreAndUpstream } from "./test-harness.ts";
+import { RPC_UNHANDLED, startFakeCoreAndUpstream } from "./test-harness.ts";
 import type { AgentProfile, CatalogModel } from "./types.ts";
 
 const CATALOG: CatalogModel[] = [
@@ -36,7 +36,7 @@ function profile(extra: Record<string, unknown> = {}): AgentProfile {
   } as AgentProfile;
 }
 
-async function harness(p: AgentProfile = profile()) {
+async function harness(p: AgentProfile = profile(), paneHost?: unknown) {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-t080-ws-"));
   const home = mkdtempSync(join(tmpdir(), "trellis-t080-home-"));
   const fake = await startFakeCoreAndUpstream();
@@ -55,6 +55,7 @@ async function harness(p: AgentProfile = profile()) {
     profile: hello.profile,
     catalog: hello.catalog,
     retryBackoffsMs: [10, 20, 40],
+    ...(paneHost ? { paneHost: paneHost as never } : {}),
   });
   const cleanup = async () => {
     await runtime.close();
@@ -111,6 +112,38 @@ describe("mission turn tools and steer", () => {
     assert.equal(p.text, "price dropped to 9");
     assert.equal(p.matched_interest, "price");
     assert.match(String(p.finding_id), /^f-/);
+  });
+
+  test("mission_finding evidence: page_text from the task's pane is stored as a blob and linked by sha256: ref", async () => {
+    const snaps: string[] = [];
+    const paneHost = {
+      open: async () => ({ pane: {} }),
+      snapshot: async (pane_id: string) => (snaps.push(pane_id), { text: "Prices: 9 (was 12)", url: "http://app.test/" }),
+      act: async () => ({}),
+      yieldLease: async () => ({}),
+      list: () => [],
+    };
+    const h = await harness(profile(), paneHost);
+    cleanups.push(h.cleanup);
+    const puts: Array<Record<string, unknown>> = [];
+    h.fake.setRpcHandler((method, params) => {
+      if (method !== "blob.put") return RPC_UNHANDLED;
+      puts.push(params);
+      return { sha256: "a".repeat(64) };
+    });
+    h.fake.enqueueStep({
+      type: "anthropic_tool_calls",
+      calls: [{ id: "tc-e", name: "mission_finding", input: { text: "price dropped", evidence: ["page_text"], matched_interest: "price" } }],
+    });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["done"] });
+    const out = await h.turn("s-e", "t-1", "watch the price", { mission: { mission_id: "m-1", task_id: "task-1", pane_id: "p-1" } });
+    assert.equal(out.stop_reason, "end");
+    assert.deepEqual(snaps, ["p-1"]);
+    assert.equal(puts.length, 1);
+    assert.equal(Buffer.from(String(puts[0]!.data), "base64").toString("utf8"), "Prices: 9 (was 12)");
+    const ev = h.fake.ledgerEvents.find((e) => e.kind === "mission_finding");
+    assert.ok(ev, "a mission_finding event was appended");
+    assert.deepEqual((ev.payload as Record<string, unknown>).evidence_refs, [`sha256:${"a".repeat(64)}`]);
   });
 
   test("a turn without a mission does not offer mission_finding", async () => {

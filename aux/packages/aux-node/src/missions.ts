@@ -24,7 +24,7 @@ import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionR
 import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
 import { KanbanProjection } from "../../mission/src/kanban/project.ts";
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
-import { Alerts, memoryNotifications } from "../../mission/src/chat/alerts.ts";
+import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
@@ -48,11 +48,27 @@ export interface MissionLedgerEvent {
   ts?: string;
   node_id?: string;
   payload?: unknown;
+  /** 1: replicated from a minion's ledger (seq is the minion's own). */
+  imported?: number;
+  /** Arrival order of an imported event on the overlord (ledger.read filter.imported). */
+  import_seq?: number;
 }
 
 /** FleetCorePort plus ledger.read: everything the mission services need from the core. */
 export interface MissionsCorePort extends FleetCorePort {
+  /** This node's own events from seq from_seq. */
   ledgerRead(from_seq: number, limit: number): Promise<MissionLedgerEvent[]>;
+  /** Overlord: events replicated from minions, in arrival order from import_seq (core ledger.read filter.imported). */
+  ledgerReadImported?(from_import_seq: number, limit: number): Promise<MissionLedgerEvent[]>;
+}
+
+/**
+ * Kinds of a minion's replicated ledger the overlord projections skip: the overlord's E31 queue records its
+ * own task_* from the minion's task.* messages (the authority for task state); the minion's copies arrive
+ * later and would move a card back (a stale task_progress after the task_result).
+ */
+export function skipImported(kind: string): boolean {
+  return kind.startsWith("task_");
 }
 
 export interface MissionsContext {
@@ -258,7 +274,19 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const consumer = new FindingsConsumer(missionStore);
   const projection = new KanbanProjection();
   const kanban = createKanbanHandler({ projection });
-  const notifications = memoryNotifications();
+  // Alert rows (E29 notifications, decision 8): kept in memory for reads, written as a `notification` ledger
+  // event on the overlord (replayed into memory on restart), and an open row holds its task's card in Needs you.
+  const memRows = memoryNotifications();
+  const eventTask = new Map<string, string>(); // event_id -> task_id of chat events, to place an alert row's card
+  const notifications: NotificationsPort = {
+    get: memRows.get,
+    put: async (row) => {
+      await memRows.put(row);
+      await append([{ kind: "notification" as LedgerAppendEventInput["kind"], payload: row, sensitivity: "internal" }]);
+      const task_id = eventTask.get(row.event_id);
+      if (task_id) projection.setOpenAction(task_id, `alert:${row.id}`, row.state === "open" ? `ev:${row.event_id}` : null);
+    },
+  };
   const alerts = new Alerts({
     notifications,
     interests: (mission_id) => {
@@ -357,21 +385,45 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ).catch(onError);
   };
 
+  const applyEvent = async (ev: MissionLedgerEvent) => {
+    const res = consumer.apply(ev as never);
+    projection.apply(ev);
+    const p = (ev.payload ?? {}) as Record<string, unknown>;
+    if (typeof p.task_id === "string") eventTask.set(ev.event_id, p.task_id);
+    if (ev.kind === "notification" && typeof p.id === "string" && !memRows.get(p.id)) {
+      // restart: the row was written before; replay it (and its card's open action) without a new event
+      await memRows.put(p as never);
+      const task_id = typeof p.event_id === "string" ? eventTask.get(p.event_id) : undefined;
+      if (task_id && p.state === "open") projection.setOpenAction(task_id, `alert:${p.id}`, `ev:${p.event_id}`);
+    }
+    await chat.apply(ev as never);
+    if ((JUDGE_EVENT_KINDS as readonly string[]).includes(ev.kind)) {
+      judge.book.apply({ kind: ev.kind, event_id: ev.event_id, seq: ev.seq, payload: (ev.payload ?? {}) as Record<string, unknown> });
+    }
+    const toJudging = res.mission_id && res.changes?.some((c) => c.to === "judging");
+    if (toJudging) runJudge(res.mission_id!);
+  };
+
+  // Two cursors: the overlord's own ledger by seq, and the minions' replicated ledgers (pane_opened,
+  // pane_action, mission_finding are only recorded there) by import_seq, since each minion has its own seq.
   let cursor = 0;
+  let importCursor = 0;
   let polling: Promise<void> | null = null;
   const pollOnce = async () => {
     for (;;) {
       const batch = await port.ledgerRead(cursor + 1, READ_BATCH);
       for (const ev of batch) {
         cursor = Math.max(cursor, ev.seq);
-        const res = consumer.apply(ev as never);
-        projection.apply(ev);
-        await chat.apply(ev as never);
-        if ((JUDGE_EVENT_KINDS as readonly string[]).includes(ev.kind)) {
-          judge.book.apply({ kind: ev.kind, event_id: ev.event_id, seq: ev.seq, payload: (ev.payload ?? {}) as Record<string, unknown> });
-        }
-        const toJudging = res.mission_id && res.changes?.some((c) => c.to === "judging");
-        if (toJudging) runJudge(res.mission_id!);
+        await applyEvent(ev);
+      }
+      if (batch.length < READ_BATCH) break;
+    }
+    if (!port.ledgerReadImported) return;
+    for (;;) {
+      const batch = await port.ledgerReadImported(importCursor + 1, READ_BATCH);
+      for (const ev of batch) {
+        importCursor = Math.max(importCursor, ev.import_seq ?? 0);
+        if (!skipImported(ev.kind)) await applyEvent(ev);
       }
       if (batch.length < READ_BATCH) return;
     }
@@ -473,5 +525,7 @@ export function socketMissionsCore(core: CoreClient, onError?: (err: unknown) =>
   return {
     ...base,
     ledgerRead: async (from_seq, limit) => (await core.ledgerRead({ from_seq, limit })).events as MissionLedgerEvent[],
+    ledgerReadImported: async (from_seq, limit) =>
+      (await core.ledgerRead({ from_seq, limit, filter: { imported: true } })).events as MissionLedgerEvent[],
   };
 }

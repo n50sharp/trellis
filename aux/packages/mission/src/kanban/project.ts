@@ -352,9 +352,10 @@ export class KanbanProjection {
     return { mission_id: missionId, ...this.boardOf([...this.tasks.values()].filter((t) => t.mission_id === missionId)) };
   }
 
-  /** One minion's cards across missions (the side panel). */
+  /** One minion's cards across missions (the side panel); minion is a node id or the assignee form minion:<id>. */
   minionBoard(minion: string): KanbanBoard {
-    return { minion, ...this.boardOf([...this.tasks.values()].filter((t) => this.minionOf(t) === minion)) };
+    const id = minion.startsWith("minion:") ? minion.slice("minion:".length) : minion;
+    return { minion, ...this.boardOf([...this.tasks.values()].filter((t) => this.minionOf(t) === id)) };
   }
 
   /** Mission ids that have at least one task. */
