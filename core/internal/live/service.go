@@ -53,13 +53,17 @@ type Config struct {
 	Role, NodeID, Realm string
 	Epoch               func() int64
 	NodeKey, RealmKey   ed25519.PrivateKey
-	Pins                func() envelope.Pins
-	Conn                *nats.Conn
-	Bus                 Bus
-	Now                 func() time.Time
-	PaneIdle            time.Duration
-	MaxPanes            int
-	Logf                func(string, ...any) // optional: dropped messages (verify failures) for diagnosis
+	// Node, when set, is asked for the fleet identity each time it is needed (a minion that joined quarantined only
+	// learns its fleet node id and key once the owner approves it, long after the service started). A non-empty id
+	// with a full-size key wins over NodeID and NodeKey.
+	Node     func() (string, ed25519.PrivateKey)
+	Pins     func() envelope.Pins
+	Conn     *nats.Conn
+	Bus      Bus
+	Now      func() time.Time
+	PaneIdle time.Duration
+	MaxPanes int
+	Logf     func(string, ...any) // optional: dropped messages (verify failures) for diagnosis
 	// Approve decides a broker approval on this node for a live.lease op decide_approval (the overlord canvas forwards
 	// decisions here); it returns the ticket JSON, or an *errs.Error. nil = this node answers none.
 	Approve func(ctx context.Context, approver, id string, approve bool, reason string) ([]byte, error)
@@ -212,8 +216,8 @@ func (s *Service) Publish(_ context.Context, targetNode string, h Header, body [
 		return false, err
 	}
 	nodeID := targetNode
-	if spec.Direction == fleet.DirM2O && s.cfg.NodeID != "" {
-		nodeID = s.cfg.NodeID
+	if self, _ := s.self(); spec.Direction == fleet.DirM2O && self != "" {
+		nodeID = self
 	}
 	subj, err := SubjectFor(h.Kind, nodeID, h.PaneID)
 	if err != nil {
@@ -234,6 +238,16 @@ func (s *Service) Publish(_ context.Context, targetNode string, h Header, body [
 	return s.enqueue(paneKey, msg), nil
 }
 
+// self is this node's live identity: Config.Node when it has one, else NodeID and NodeKey.
+func (s *Service) self() (string, ed25519.PrivateKey) {
+	if s.cfg.Node != nil {
+		if id, k := s.cfg.Node(); id != "" && len(k) == ed25519.PrivateKeySize {
+			return id, k
+		}
+	}
+	return s.cfg.NodeID, s.cfg.NodeKey
+}
+
 func (s *Service) signerFor(origin, direction string) (ed25519.PrivateKey, string, error) {
 	if origin == envelope.OriginCore || direction == fleet.DirO2M {
 		if len(s.cfg.RealmKey) != ed25519.PrivateKeySize {
@@ -241,8 +255,8 @@ func (s *Service) signerFor(origin, direction string) (ed25519.PrivateKey, strin
 		}
 		return s.cfg.RealmKey, realm.KeyFingerprint(s.cfg.RealmKey.Public().(ed25519.PublicKey)), nil
 	}
-	if len(s.cfg.NodeKey) == ed25519.PrivateKeySize && s.cfg.NodeID != "" && !strings.HasPrefix(s.cfg.NodeID, "realm:") {
-		return s.cfg.NodeKey, s.cfg.NodeID, nil
+	if id, nk := s.self(); len(nk) == ed25519.PrivateKeySize && id != "" && !strings.HasPrefix(id, "realm:") {
+		return nk, id, nil
 	}
 	return nil, "", errs.New(errs.EUnavailable, "live: node signing key not configured")
 }
@@ -439,7 +453,8 @@ func (s *Service) ensureNATS(b Bus) error {
 	if s.cfg.Role == "minion" {
 		subjects = nil
 		for _, k := range roleKinds["minion"] {
-			subj, err := s.kinds.SubjectFor(k, s.cfg.NodeID)
+			self, _ := s.self()
+			subj, err := s.kinds.SubjectFor(k, self)
 			if err != nil {
 				return err
 			}
@@ -526,7 +541,8 @@ func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error 
 	if s.cfg.Now().After(p.expires) {
 		return errs.New(errs.EExpired, "live.reply: corr_id expired")
 	}
-	if len(s.cfg.NodeKey) != ed25519.PrivateKeySize || s.cfg.NodeID == "" || strings.HasPrefix(s.cfg.NodeID, "realm:") {
+	selfID, selfKey := s.self()
+	if len(selfKey) != ed25519.PrivateKeySize || selfID == "" || strings.HasPrefix(selfID, "realm:") {
 		return errs.New(errs.EUnavailable, "live.reply: node key not configured")
 	}
 	b := s.getBus()
@@ -535,7 +551,7 @@ func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error 
 	}
 	msg, err := s.buildMsg(p.replyTo, Header{
 		Kind: "live.lease", Origin: envelope.OriginAux, PaneID: p.paneID, CorrID: &corrID, BodyType: "application/json",
-	}, payload, s.cfg.NodeKey, s.cfg.NodeID)
+	}, payload, selfKey, selfID)
 	if err != nil {
 		return err
 	}

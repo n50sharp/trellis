@@ -174,6 +174,8 @@ func paneLiveConfig(rt *fleetd.Runtime, role, nodeID, stateDir string) *live.Con
 	if id, key := rt.LiveNode(); id != "" && len(key) == ed25519.PrivateKeySize { // minion: its fleet identity
 		cfg.NodeID, cfg.NodeKey = id, key
 	}
+	// A minion that joined quarantined has no fleet node id yet: the live service asks again on every publish.
+	cfg.Node = rt.LiveNode
 	if b, err := os.ReadFile(filepath.Join(stateDir, realm.Dir, realm.RealmKeyFile)); err == nil {
 		if seed, err := hex.DecodeString(strings.TrimSpace(string(b))); err == nil && len(seed) == ed25519.SeedSize {
 			cfg.RealmKey = ed25519.NewKeyFromSeed(seed)

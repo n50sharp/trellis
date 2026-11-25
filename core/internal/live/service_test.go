@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -632,5 +633,44 @@ func TestPublisherPaneIdleCleanupAndMaxPanes(t *testing.T) {
 	// After idle cleanup, p-4 succeeds.
 	if d, err := svc.Publish(context.Background(), "", live.Header{Kind: "live.frame", PaneID: "p-4", BodyType: "image/jpeg"}, []byte("p-4-ok")); err != nil || d {
 		t.Fatalf("p-4 after cleanup: dropped=%v err=%v", d, err)
+	}
+}
+
+// A minion that joined quarantined learns its fleet node id and key only when the owner approves it, after the live
+// service started: Config.Node is read on every publish, so the first frame after the approval goes out signed.
+func TestPublishUsesTheNodeIdentityOnceItIsKnown(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	var mu sync.Mutex
+	id, key := "", ed25519.PrivateKey(nil)
+	bus := newFakeBus(true)
+	svc, err := live.New(live.Config{
+		Role: "minion", NodeID: "n-local", Realm: "r_01", Epoch: func() int64 { return 3 },
+		Node: func() (string, ed25519.PrivateKey) { mu.Lock(); defer mu.Unlock(); return id, key },
+		Pins: func() envelope.Pins { return envelope.Pins{Realm: "r_01", MinEpoch: 3} },
+		Bus:  bus,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	h := live.Header{Kind: "live.frame", PaneID: "p-1", BodyType: "image/jpeg"}
+	if _, err := svc.Publish(context.Background(), "", h, []byte("jpg")); err == nil || !strings.Contains(err.Error(), "signing key") {
+		t.Fatalf("before the approval: want the signing key refusal, got %v", err)
+	}
+	mu.Lock()
+	id, key = "n_approved", priv
+	mu.Unlock()
+	if d, err := svc.Publish(context.Background(), "", h, []byte("jpg")); err != nil || d {
+		t.Fatalf("after the approval: dropped=%v err=%v", d, err)
+	}
+	select {
+	case <-bus.notify:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no frame published after the approval")
+	}
+	bus.mu.Lock()
+	defer bus.mu.Unlock()
+	if len(bus.published) != 1 || !strings.Contains(bus.published[0].Subject, "n_approved") {
+		t.Fatalf("published %d, subject %q: want one frame on the approved node's subject", len(bus.published), bus.published[0].Subject)
 	}
 }
