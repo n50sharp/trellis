@@ -203,6 +203,52 @@ test("task.steer for a running task lands after the current tool batch as an E28
   ]);
 });
 
+test("task.steer for a running task goes straight to the agent's turn.steer when the agents port has one", async () => {
+  let started!: () => void;
+  const inTurn = new Promise<void>((r) => (started = r));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const steered: Array<{ agent: string; session_id: string; text: string; by: string }> = [];
+  const mr = createMissionRunner({
+    host: { open: async () => ({ pane_id: "pane-1" }), close: async () => {} },
+    agent: {
+      runTurn: async (_req, io) => {
+        started();
+        await gate;
+        assert.deepEqual(await io.step({ summary: "batch 1" }), [], "no steer left for the tool batch");
+        return { stop_reason: "end", text: "done" };
+      },
+    },
+    allowOrigin: () => true,
+    storeBlob: async () => "sha256:x",
+    sender: { send: async () => {} },
+  } as never);
+  const runner = new minion.TaskRunner({
+    sender: mr.sender({ send: async () => {} } as never),
+    agents: mr.agents({
+      listAgents: async () => [{ agent: "m1" }],
+      runTurn: async () => ({ stop_reason: "end", text: "plain" }),
+      cancelTurn: async () => {},
+      steerTurn: async (agent, session_id, text, by) => {
+        steered.push({ agent, session_id, text, by });
+      },
+    }),
+    defaultAgent: "m1",
+    storeResult: mr.storeResult(async () => "sha256:plain"),
+    scheduleEvery: () => () => {},
+  });
+  mr.install(runner);
+  await runner.assign(webTask("t5"));
+  await inTurn;
+  assert.equal(await mr.steer({ task_id: "t5", text: "look at gate B12", by: "human:owner" }), "steered");
+  assert.equal(steered.length, 1);
+  assert.equal(steered[0]!.agent, "m1");
+  assert.equal(steered[0]!.text, "look at gate B12");
+  assert.equal(steered[0]!.by, "human:owner");
+  release();
+  await runner.idle();
+});
+
 test("task.steer for a task that is not running: 'not running, note kept', text goes to the next turn", async () => {
   const h = await setup(async () => ({ stop_reason: "end", text: "ok" }));
   assert.equal(await h.mr.steer({ task_id: "t4", text: "also check delays", by: "human:owner" }), "kept");

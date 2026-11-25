@@ -55,6 +55,9 @@ interface Run {
   steps: number;
   steers: Steer[];
   detail?: string;
+  /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
+  agent?: string;
+  session_id?: string;
 }
 
 type Body = Record<string, unknown>;
@@ -130,6 +133,8 @@ export class MissionRunner {
   /** Steer text kept for a task that was not running; given to its next turn. */
   readonly #notes = new Map<string, string[]>();
   #onError: (err: unknown) => void;
+  /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
+  #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
 
   constructor(opts: MissionRunnerOptions) {
     this.#o = opts;
@@ -182,6 +187,7 @@ export class MissionRunner {
 
   /** Wraps the agents port: mission turns go through the MissionAgentPort, others pass through. */
   agents(inner: minion.AgentsPort): minion.AgentsPort {
+    if (inner.steerTurn) this.#steerTurn = (agent, session_id, text, by) => inner.steerTurn!(agent, session_id, text, by);
     return {
       listAgents: () => inner.listAgents(),
       cancelTurn: (agent, session_id) => inner.cancelTurn(agent, session_id),
@@ -236,6 +242,16 @@ export class MissionRunner {
   async steer(payload: TaskSteer): Promise<"steered" | "kept"> {
     const run = this.#byTask.get(payload.task_id);
     if (run?.running) {
+      // Straight to the running turn: the agent ledgers kind steer on receipt and adds it before its next model call
+      // (a turn waiting on a long model call would otherwise not see it until the next tool batch).
+      if (this.#steerTurn && run.agent && run.session_id) {
+        try {
+          await this.#steerTurn(run.agent, run.session_id, payload.text, payload.by || "owner");
+          return "steered";
+        } catch (err) {
+          this.#onError(err);
+        }
+      }
       run.steers.push({ text: payload.text, by: payload.by });
       return "steered";
     }
@@ -270,6 +286,8 @@ export class MissionRunner {
 
   async #runMission(run: Run, req: minion.TurnRequest): Promise<minion.TurnOutcome> {
     run.running = true;
+    run.agent = req.agent;
+    run.session_id = req.session_id;
     const report = this.#reporter(run);
     const io = {
       step: async (s: AgentStep): Promise<Steer[]> => {

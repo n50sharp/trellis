@@ -178,7 +178,7 @@ interface SessionEntry {
     mission?: MissionTurnContext;
   };
   /** Owner steers waiting for the next model call of the running turn (turn.steer). */
-  steerQueue: Array<{ text: string; by: string }>;
+  steerQueue: Array<{ text: string; by: string; receipt?: { event_id: string; seq: number } }>;
   /** Owner follow-ups kept for the next turn when no turn was running (turn.steer). */
   followUps: Array<{ text: string; by: string }>;
 }
@@ -1839,7 +1839,11 @@ export class AgentRuntime {
     const session = await this.getOrCreateSession(params.session_id);
     const item = { text: params.text, by: params.by || "owner" };
     if (session.activeTurn) {
-      session.steerQueue.push(item);
+      // Ledgered on receipt (E28 steer): the owner sees it landed even while the current model call still runs; the
+      // user message is ingested before the next model call (injectSteers).
+      const turnId = session.activeTurn.turnId ?? null;
+      const receipt = await this.appendLedgerReceipt("steer", item, session.sessionId, turnId);
+      session.steerQueue.push({ ...item, receipt: { event_id: receipt.event_id, seq: receipt.seq } });
       return { ok: true, queued: "steer" };
     }
     session.followUps.push(item);
@@ -1851,7 +1855,7 @@ export class AgentRuntime {
   private async injectSteers(session: SessionEntry): Promise<void> {
     const turnId = session.activeTurn?.turnId ?? session.lastTurnId ?? null;
     for (const st of session.steerQueue.splice(0)) {
-      const receipt = await this.appendLedgerReceipt("steer", { text: st.text, by: st.by }, session.sessionId, turnId);
+      const receipt = st.receipt ?? (await this.appendLedgerReceipt("steer", { text: st.text, by: st.by }, session.sessionId, turnId));
       session.viewSeq = Math.max(session.viewSeq + 1, receipt.seq);
       await this.compiler.ingest(session.ctxState, {
         event_id: receipt.event_id,

@@ -162,7 +162,10 @@ describe("mission turn tools and steer", () => {
     while (h.fake.upstreamRequests.length < 1) await new Promise((r) => setTimeout(r, 10));
     const ack = await h.auxBus.call<{ queued: string }>("turn.steer", { session_id: "s-s", text: "use the blue one", by: "owner" });
     assert.equal(ack.queued, "steer");
+    // Ledgered on receipt, while the first model call is still running.
+    assert.ok(h.fake.ledgerEvents.some((e) => e.kind === "steer"), "steer ledgered on receipt");
     assert.equal((await run).stop_reason, "end");
+    assert.equal(h.fake.ledgerEvents.filter((e) => e.kind === "steer").length, 1, "one steer event");
     assert.ok(!userTexts(h, 0).some((t) => t.includes("use the blue one")), "not in the first call");
     assert.ok(userTexts(h, 1).some((t) => t.includes("use the blue one")), `second call saw: ${userTexts(h, 1).join(" | ")}`);
     const st = h.fake.ledgerEvents.find((e) => e.kind === "steer");
