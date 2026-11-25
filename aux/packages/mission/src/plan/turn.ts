@@ -40,6 +40,8 @@ export interface PlanTurnDeps extends PlanToolDeps {
   runTurn: RunTurnFn;
   /** Agent id of the overlord planning turn, recorded as planned_by. */
   planned_by?: string;
+  /** T148: a plan step no minion can do (the gap handler's onPlanGap). */
+  onPlanGap?: (mission_id: string, gap: { step?: number; need: string }) => unknown;
 }
 
 export type PlanOutcome =
@@ -127,6 +129,19 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
   return { ok: true, steps };
 }
 
+/** The planner's optional `gaps: [{step, need}]`. */
+export function planGaps(text: string): Array<{ step?: number; need: string }> {
+  try {
+    const g = (extractJson(text) as { gaps?: unknown })?.gaps;
+    if (!Array.isArray(g)) return [];
+    return g.flatMap((x: { step?: unknown; need?: unknown }) =>
+      typeof x?.need === "string" && x.need.trim() !== "" ? [{ ...(Number.isInteger(x.step) ? { step: x.step as number } : {}), need: x.need }] : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
 /** The E20 cap that stopped a turn, or null (a thrown E_CAP_REACHED or a budget-stop reply). */
 function capHit(r: { reply?: TurnReply; error?: unknown }): string | null {
   if (r.error) {
@@ -174,6 +189,13 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
         by: "overlord",
       });
       await deps.missions.transition({ mission_id, to: "planned", reason: "plan ready", by: "overlord" });
+      for (const g of planGaps(text)) {
+        try {
+          await deps.onPlanGap?.(mission_id, g);
+        } catch {
+          /* the plan itself still saves */
+        }
+      }
       return { state: "planned", revision, steps: parsed.steps };
     }
     error = parsed.error;

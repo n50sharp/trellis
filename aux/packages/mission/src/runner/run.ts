@@ -40,6 +40,10 @@ export interface MissionRunnerOptions {
   /** Raw fleet sender, used for steer answers on tasks this runner does not run. */
   sender: minion.FleetSender;
   onError?: (err: unknown) => void;
+  /** T148: called once when a mission task ends blocked with capability_gap (the gap handler's onTaskBlocked). */
+  onGap?: (ev: { task_id: string; mission_id: string; need: string; run_id?: string; minion?: string }) => unknown;
+  /** This minion's node id (task.assign carries none); names the minion that hit a gap. */
+  node?: string;
 }
 
 interface Run {
@@ -209,7 +213,17 @@ export class MissionRunner {
           await this.#closeCanvas(run);
         }
         if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
-        return inner.send(kind, p);
+        const sent = await inner.send(kind, p);
+        // After the send: the needs_change block must land after the minion's own capability_gap block.
+        if (kind === "task.blocked" && payload["block_reason"] === BLOCK_CAPABILITY_GAP && this.#o.onGap) {
+          const minion = this.#o.node ?? str(run.task["minion"]);
+          try {
+            await this.#o.onGap({ task_id: run.task.task_id, mission_id: run.mission_id, need: run.detail ?? "", ...(str(run.task.run_id) ? { run_id: str(run.task.run_id)! } : {}), ...(minion ? { minion } : {}) });
+          } catch (err) {
+            this.#onError(err);
+          }
+        }
+        return sent;
       },
     };
   }

@@ -15,7 +15,7 @@ import type { MissionAgentPort, MissionTurnRequest, TurnIO } from "./types.ts";
 type Sent = { kind: string; payload: Record<string, unknown> };
 type Ledger = { kind: string; payload: Record<string, unknown> };
 
-function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Promise<{ stop_reason: string; text?: string; capability_gap?: string }>) {
+function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Promise<{ stop_reason: string; text?: string; capability_gap?: string }>, extra: Record<string, unknown> = {}) {
   const sent: Sent[] = [];
   const ledger: Ledger[] = [];
   const opened: Array<Record<string, unknown>> = [];
@@ -34,6 +34,7 @@ function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Pr
     },
   };
   const mr = createMissionRunner({
+    ...(extra as object),
     host: {
       open: async (p) => {
         opened.push({ ...p });
@@ -239,4 +240,16 @@ test("capability gap → task.blocked capability_gap with the need in plain word
   assert.equal(last.payload["block_reason"], BLOCK_CAPABILITY_GAP);
   assert.equal(last.payload["detail"], "a tool to read the camera's motion log");
   assert.deepEqual(h.closed, ["pane-1"]);
+});
+
+test("capability gap calls onGap once with the need (T148)", async () => {
+  const gaps: Array<Record<string, unknown>> = [];
+  const h = await setup(async () => ({ stop_reason: "end", capability_gap: "read the pdf" }), { node: "ryzen", onGap: (g: Record<string, unknown>) => void gaps.push(g) });
+  await h.runner.assign(webTask("t7"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0]!["need"], "read the pdf");
+  assert.equal(gaps[0]!["task_id"], "t7");
+  assert.equal(gaps[0]!["minion"], "ryzen");
 });
