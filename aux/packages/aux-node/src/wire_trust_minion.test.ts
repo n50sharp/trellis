@@ -110,3 +110,12 @@ test("main.ts passes the pane controller into the services context", () => {
   const src = fs.readFileSync(new URL("./main.ts", import.meta.url), "utf8");
   assert.match(src, /startServices\(\{[\s\S]*paneController: panes \? panes\.controller : null/);
 });
+
+test("supervisor: a hit names the SOP the entry came from (mode_rule sop:<name>)", () => {
+  const { emit, gate } = setup();
+  emit("mission.mode", { mission_id: "m1", mode: "supervisor", sop_names: ["sop-a"], sop_allow: [{ kinds: ["click"], labels: ["Acknowledge"], sop: "sop-a" }], seq: 2 });
+  const hit = gate()(act({ mission_id: "m1", label: "Acknowledge" }));
+  assert.deepEqual([hit.decision, hit.rule], ["allow", "sop:sop-a"]);
+  const miss = gate()(act({ mission_id: "m1", label: "Refresh" }));
+  assert.deepEqual([miss.decision, miss.rule], ["confirm", "operator_fallback"]);
+});

@@ -13,6 +13,8 @@ export interface SopEntry {
   kinds: string[];
   labels?: string[];
   irreversible?: string[];
+  /** Resolved entries (allow(), the mission.mode push): the SOP the entry comes from. */
+  sop?: string;
 }
 export type ResolvedSop = { name: string; version: string; allow: SopEntry[] };
 
@@ -62,6 +64,8 @@ function bad(message: string): CoreError {
 }
 
 const names = (s: ModeSop[]) => s.map((x) => ({ name: x.name, version: x.version }));
+// Each resolved entry carries the name of its SOP, so the minion's pane_action can say mode_rule "sop:<name>" (tasks.md).
+const tagged = (s: ModeSop[]): SopEntry[] => s.flatMap((x) => (x.allow as unknown as SopEntry[]).map((e) => ({ ...e, sop: x.name })));
 
 export function createModes(deps: ModesDeps): Modes {
   const store = deps.missions.store;
@@ -84,7 +88,7 @@ export function createModes(deps: ModesDeps): Modes {
 
   const self: Modes = {
     effective: (id, minion) => scopeOf(id, minion).mode,
-    allow: (id, minion) => scopeOf(id, minion).sops.flatMap((s) => s.allow as unknown as SopEntry[]),
+    allow: (id, minion) => tagged(scopeOf(id, minion).sops),
     sopNames: (id, minion) => scopeOf(id, minion).sops.map((s) => s.name),
 
     get(id) {
@@ -145,7 +149,7 @@ export function createModes(deps: ModesDeps): Modes {
           minion,
           mode: s.mode,
           sop_names: s.sops.map((x) => x.name),
-          sop_allow: s.sops.flatMap((x) => x.allow),
+          sop_allow: tagged(s.sops),
           set_by: by,
           at,
           seq: rec.seq,

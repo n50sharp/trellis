@@ -66,7 +66,8 @@ test("set appends one event with from and to and pushes to the mission's minions
     assert.deepEqual(pushed.map((p) => p[0]), ["n1", "n2"]);
     assert.equal(pushed[0]![1].mode, "supervisor");
     assert.deepEqual(pushed[0]![1].sop_names, ["sop-a"]);
-    assert.deepEqual(pushed[0]![1].sop_allow, SOP.allow);
+    // each entry names its SOP so the minion rules a hit "sop:<name>"
+    assert.deepEqual(pushed[0]![1].sop_allow, SOP.allow.map((e) => ({ ...e, sop: "sop-a" })));
   });
 });
 

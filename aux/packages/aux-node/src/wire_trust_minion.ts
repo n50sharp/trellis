@@ -40,7 +40,13 @@ export function wireTrustMinion(deps: TrustMinionDeps): Disposer {
   const gate: ModeGate = (act: ActInfo): ModeDecision => {
     const m = act.mission_id ? modes.get(act.mission_id) : undefined;
     if (!m) return modeDecision({ mode: null, act, sop: { hit: false } });
-    const sop = sopMatch([{ name: "task", allow: m.sop_allow }], act);
+    // Entries carry their SOP's name (mission/src/trust/modes.ts tagged), so a hit is ruled "sop:<name>".
+    const groups = new Map<string, SopEntry[]>();
+    for (const e of m.sop_allow) {
+      const name = typeof (e as { sop?: unknown }).sop === "string" && (e as { sop: string }).sop ? (e as { sop: string }).sop : "task";
+      groups.set(name, [...(groups.get(name) ?? []), e]);
+    }
+    const sop = sopMatch([...groups].map(([name, allow]) => ({ name, allow })), act);
     return modeDecision({ mode: m.mode, act, sop });
   };
 
