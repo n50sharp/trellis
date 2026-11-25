@@ -405,11 +405,10 @@ func stageAuxBundle008(t *testing.T, auxDir, dst, version string, priv ed25519.P
 		dstPkg := filepath.Join(dst, "packages", pkg)
 		e8CopyTree(t, filepath.Join(src, "src"), filepath.Join(dstPkg, "src"))
 		e8CopyFile(t, filepath.Join(src, "package.json"), filepath.Join(dstPkg, "package.json"), 0o644)
-		if pkg == "canvas" {
-			staticSrc := filepath.Join(src, "static")
-			if fi, serr := os.Stat(staticSrc); serr == nil && fi.IsDir() {
-				e8CopyTree(t, staticSrc, filepath.Join(dstPkg, "static"))
-			}
+		// Web packages (canvas, mission pages) serve their static/ dir: stage it for any package that has one.
+		staticSrc := filepath.Join(src, "static")
+		if fi, serr := os.Stat(staticSrc); serr == nil && fi.IsDir() {
+			e8CopyTree(t, staticSrc, filepath.Join(dstPkg, "static"))
 		}
 		c.placeDeps(src, dstPkg)
 	}
