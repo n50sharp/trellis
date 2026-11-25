@@ -668,7 +668,7 @@
         "S13"
       ],
       "notes": "spec 012 tasks.md 'HTTP shapes'; STUB(T156) answers 503 E_UNAVAILABLE",
-      "implemented": false
+      "implemented": true
     },
     "POST /mission/api/<id>/mode": {
       "by": "owner",
@@ -689,7 +689,7 @@
         "S13"
       ],
       "notes": "one click, no confirm step; appends one mission_mode_set; STUB(T156)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/sops": {
       "by": "owner",
@@ -702,7 +702,7 @@
         "S13"
       ],
       "notes": "SOP skills the overlord knows; STUB(T156)",
-      "implemented": false
+      "implemented": true
     },
     "POST /mission/api/<id>/recommendations/<rec_id>/<done|dismiss>": {
       "by": "owner",
@@ -717,7 +717,7 @@
         "S13"
       ],
       "notes": "appends mission_recommendation_done; done also steers the agent; STUB(T160)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/<id>/audit": {
       "by": "owner",
@@ -738,7 +738,7 @@
         "S13"
       ],
       "notes": "CSV carries the same columns with a header line; STUB(T162)",
-      "implemented": false
+      "implemented": true
     }
   },
   "bus": {
