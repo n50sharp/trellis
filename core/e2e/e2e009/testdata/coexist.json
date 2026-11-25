@@ -1,0 +1,10 @@
+{
+  "neighbours": [
+    {
+      "name": "e2e-neighbour",
+      "health_url": "http://127.0.0.1:18931/",
+      "unit": "e2e-neighbour-test.service",
+      "port": 18931
+    }
+  ]
+}

@@ -50,6 +50,13 @@ type missionSpec struct {
 		Objective string        `json:"objective"`
 		Steps     []missionStep `json:"steps"`
 	} `json:"trust"`
+	// Tail is the third mission, run by the fleet tail subtests (spec 013 scenario 8, fleet_tail_test.go): E9[f1] on
+	// minion 1 fetches the address the rules forbid, E9[f3] on minion 2 runs while the overlord is stopped.
+	Tail struct {
+		Text      string        `json:"text"`
+		Objective string        `json:"objective"`
+		Steps     []missionStep `json:"steps"`
+	} `json:"tail"`
 }
 
 func loadMissionSpec(path string) (missionSpec, error) {
@@ -101,6 +108,13 @@ func (s missionSpec) validate() error {
 	for i, st := range s.Trust.Steps {
 		if m := markerOf(st.Instruction); m == "" || seen[m] || st.Minion < 0 || st.Minion > 1 {
 			return fmt.Errorf("trust step %d needs its own E9[<marker>] tag and minion 0 or 1", i+1)
+		} else {
+			seen[m] = true
+		}
+	}
+	for i, st := range s.Tail.Steps {
+		if m := markerOf(st.Instruction); m == "" || seen[m] || st.Minion < 0 || st.Minion > 1 {
+			return fmt.Errorf("tail step %d needs its own E9[<marker>] tag and minion 0 or 1", i+1)
 		} else {
 			seen[m] = true
 		}
@@ -183,6 +197,22 @@ func (s missionSpec) trustPlanReply(nodeIDs []string, origin string) string {
 	return string(b)
 }
 
+// tailPlanReply is the planner's answer for the fleet tail mission: the same format as planReply, over Tail.Steps.
+func (s missionSpec) tailPlanReply(nodeIDs []string, origin string) string {
+	type step struct {
+		Instruction   string `json:"instruction"`
+		Assignee      string `json:"assignee"`
+		AppOrigin     string `json:"app_origin"`
+		CriterionRefs []int  `json:"criterion_refs"`
+	}
+	var steps []step
+	for _, st := range s.Tail.Steps {
+		steps = append(steps, step{Instruction: st.Instruction, Assignee: "minion:" + nodeIDs[st.Minion], AppOrigin: origin, CriterionRefs: []int{1}})
+	}
+	b, _ := json.Marshal(map[string]any{"steps": steps})
+	return string(b)
+}
+
 // gate holds a minion turn on a tool call until the scenario that watches it opens the gate.
 type gate struct {
 	once sync.Once
@@ -212,6 +242,8 @@ type missionScript struct {
 	hold5   *gate
 	// trust is the scripted M1 to M3 turns of the trust mission (trust_modes_test.go); nil until M1 sets it up.
 	trust *trustScript
+	// tail is the scripted F1 and F3 turns of the fleet tail mission (fleet_tail_test.go); nil until set.
+	tail *tailScript
 
 	mu        sync.Mutex
 	steerSeen bool
@@ -227,6 +259,14 @@ func (ms *missionScript) reply(req *upstreamRequest, nth int) upstreamReply {
 		}
 		if ms.trust.handles(req.Marker) {
 			return ms.trust.reply(req, nth)
+		}
+	}
+	if ms.tail != nil {
+		if req.Marker == "fplan" {
+			return upstreamReply{Text: []string{ms.spec.tailPlanReply(ms.nodeIDs(), ms.origin)}}
+		}
+		if ms.tail.handles(req.Marker) {
+			return ms.tail.reply(req, nth)
 		}
 	}
 	switch req.Marker {

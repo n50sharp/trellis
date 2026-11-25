@@ -1,0 +1,23 @@
+{
+  "note": "e2e009 fleet tail: block one example.test endpoint",
+  "fetch_url": "http://blocked.example.test/",
+  "rows": [
+    {
+      "id": "e2e-block-endpoint",
+      "effect": "forbid",
+      "who": {"any_agent": true},
+      "kind": "endpoint",
+      "endpoint": {"host": "blocked.example.test"},
+      "note": "no agent may reach blocked.example.test"
+    },
+    {
+      "id": "e2e-flip-golden",
+      "effect": "forbid",
+      "who": {"any_agent": true},
+      "kind": "path",
+      "path": {"actions": ["fs.read"], "prefix": "/"},
+      "note": "forbids every read: flips a shipped golden case, so publish must be refused"
+    }
+  ],
+  "flip_row_id": "e2e-flip-golden"
+}

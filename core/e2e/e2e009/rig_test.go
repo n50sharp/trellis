@@ -47,6 +47,10 @@ type e9Rig struct {
 	upstream    *fakeUpstream
 	ownerClient *http.Client
 	mission     missionSpec
+	// auxPriv is the rig's release key (the aux slot pins its public half); the fleet tail signs its second bundle with it.
+	auxPriv ed25519.PrivateKey
+	// coexist is testdata/coexist.json: the neighbour service started on the overlord container before the install.
+	coexist coexistSpec
 }
 
 func setupE9Rig(t *testing.T) *e9Rig {
@@ -112,7 +116,7 @@ func setupE9Rig(t *testing.T) *e9Rig {
 
 	rig := &e9Rig{
 		t: t, env: env, root: root, ovHost: ovName, bridgeIP: bridgeIP, upstream: upstream,
-		ownerClient: &http.Client{Timeout: 30 * time.Second}, mission: spec,
+		ownerClient: &http.Client{Timeout: 30 * time.Second}, mission: spec, auxPriv: priv, coexist: loadCoexist(t),
 		mns: []*e9Minion{{host: mnNames[0]}, {host: mnNames[1]}},
 	}
 
@@ -222,6 +226,7 @@ wall_s = 240
 
 func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []byte) {
 	t.Helper()
+	r.startNeighbour(t) // spec 013 scenario 6: the neighbour runs before Trellis is installed
 	deb := findLinuxDeb(t, r.env.releaseDir)
 	r.ov.pushFile(t, deb, "/tmp/trellis.deb")
 	r.ov.mustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
@@ -246,7 +251,9 @@ func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []
 	}
 	r.ov.writeFile(t, filepath.Join(e9StateDir, "fleetd", "authkey"), ovKeyRaw, 0o600)
 	r.ov.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
-	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\ndefault_mode = \"supervisor\"\ndefault_sops = [\"sop-e2e-all\"]\n"), 0o644)
+	r.ov.writeFile(t, "/etc/trellis/aux/aux.toml", []byte("schema_version = 1\n[canvas]\nsocket = \""+e9CanvasSock+"\"\n[mission]\nenabled = true\ndefault_mode = \"supervisor\"\ndefault_sops = [\"sop-e2e-all\"]\n[updates]\ndir = \""+e9ReleasesDir+"\"\ndrain_s = 30\n"), 0o644)
+	r.ov.mustExec(t, "mkdir", "-p", e9ReleasesDir)
+	r.writeCoexist(t)
 	r.ov.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n"), 0o644)
 
 	coreToml := fmt.Sprintf(`[fleet]
@@ -530,4 +537,57 @@ func (r *e9Rig) openCanvasStream(t *testing.T, ctx context.Context, nodeID, pane
 		t.Fatalf("GET %s status=%d body=%s", u, resp.StatusCode, string(b))
 	}
 	return resp, newCanvasStreamReader(resp.Body)
+}
+
+// --- spec 013 fleet tail rig parts: the coexistence neighbour and the releases dir -------------------------------------
+
+// e9ReleasesDir is the overlord's [updates] dir: signed releases (scripts/release.sh output dirs) are dropped here.
+const e9ReleasesDir = "/var/lib/trellis/releases"
+
+type coexistNeighbour struct {
+	Name   string `json:"name"`
+	Health string `json:"health_url"`
+	Unit   string `json:"unit"`
+	Port   int    `json:"port"`
+}
+
+// coexistSpec is testdata/coexist.json, the file `trellisd doctor` reads (/etc/trellis/coexist.json). The neighbour is
+// data: no card or test names a real service.
+type coexistSpec struct {
+	Neighbours []coexistNeighbour `json:"neighbours"`
+}
+
+func loadCoexist(t *testing.T) coexistSpec {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "coexist.json"))
+	if err != nil {
+		t.Fatalf("coexist testdata: %v", err)
+	}
+	var c coexistSpec
+	if err := json.Unmarshal(raw, &c); err != nil || len(c.Neighbours) == 0 {
+		t.Fatalf("coexist testdata: %v (%d neighbours)", err, len(c.Neighbours))
+	}
+	return c
+}
+
+// startNeighbour runs each listed neighbour on the overlord container as a loopback HTTP server in a transient unit.
+func (r *e9Rig) startNeighbour(t *testing.T) {
+	t.Helper()
+	for _, n := range r.coexist.Neighbours {
+		unit := strings.TrimSuffix(n.Unit, ".service")
+		r.ov.mustExec(t, "sh", "-c", fmt.Sprintf(
+			"command -v python3 >/dev/null || (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null); "+
+				"mkdir -p /srv/%[1]s && systemd-run --quiet --unit %[1]s python3 -m http.server %[2]d --bind 127.0.0.1 --directory /srv/%[1]s", unit, n.Port))
+		waitUntil(t, 30*time.Second, "neighbour "+n.Name+" answers", func() bool {
+			_, err := r.ov.exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "3", n.Health)
+			return err == nil
+		})
+	}
+}
+
+// writeCoexist puts the neighbour list next to core.toml for `trellisd doctor`.
+func (r *e9Rig) writeCoexist(t *testing.T) {
+	t.Helper()
+	b, _ := json.Marshal(r.coexist)
+	r.ov.writeFile(t, "/etc/trellis/coexist.json", b, 0o644)
 }

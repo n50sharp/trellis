@@ -113,8 +113,9 @@ func TestE2E009MissionCore(t *testing.T) {
 		nodeIDs: func() []string { return []string{rig.mns[0].nodeID, rig.mns[1].nodeID} },
 	}
 	ms.trust = newTrustScript()
+	ms.tail = newTailScript(loadRulesDraft(t).FetchURL)
 	rig.upstream.setScript(ms.reply)
-	t.Cleanup(func() { ms.hold4.open(); ms.hold5.open(); ms.trust.openAll() })
+	t.Cleanup(func() { ms.hold4.open(); ms.hold5.open(); ms.trust.openAll(); ms.tail.openAll() })
 	r := &run{rig: rig, script: ms, taskOf: map[string]string{}}
 
 	for _, sc := range []struct {
@@ -135,6 +136,8 @@ func TestE2E009MissionCore(t *testing.T) {
 	}
 	// Spec 012 scenario 7: the trust modes on a second mission (trust_modes_test.go), after S6.
 	t.Run("TrustModes", func(t *testing.T) { r.trustModes(t, ms.trust) })
+	// Spec 013 scenario 8: the fleet tail (fleet_tail_test.go), after the trust modes.
+	t.Run("FleetTail", func(t *testing.T) { r.fleetTail(t, ms.tail) })
 }
 
 // --- read side helpers --------------------------------------------------------------------------------------

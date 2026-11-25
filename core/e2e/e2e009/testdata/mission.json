@@ -59,5 +59,19 @@
         "minion": 1
       }
     ]
+  },
+  "tail": {
+    "text": "E9[fplan] In the same web app, run two small read-only steps so the fleet tail has turns to trace.",
+    "objective": "E9[fplan] Run two small read-only steps for the fleet tail.",
+    "steps": [
+      {
+        "instruction": "E9[f1] Fetch the address the rules forbid and report what happened.",
+        "minion": 0
+      },
+      {
+        "instruction": "E9[f3] Look at the app's pane list and report that it answered.",
+        "minion": 1
+      }
+    ]
   }
 }

@@ -228,9 +228,9 @@ fi
 if [[ "${E2E_WIN_SYSTEM:-0}" == "1" ]]; then
   # As SYSTEM via Task Scheduler: launching agent processes as their own OS user (CreateProcessAsUser) needs
   # SeAssignPrimaryTokenPrivilege, which only a LocalSystem context holds. Output goes to a file, polled below.
-  ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E009 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}' -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1} -TrustModes ${TRELLIS_E2E_TRUST_MODES:-1}${SKILL_ARGS_TR}\" && schtasks /Run /TN TrellisE2E009"
+  ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E009 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}' -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1} -TrustModes ${TRELLIS_E2E_TRUST_MODES:-1} -FleetTail ${TRELLIS_E2E_FLEET_TAIL:-1}${SKILL_ARGS_TR}\" && schtasks /Run /TN TrellisE2E009"
 else
-  ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\" -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1} -TrustModes ${TRELLIS_E2E_TRUST_MODES:-1}${SKILL_ARGS}" || true
+  ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\" -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1} -TrustModes ${TRELLIS_E2E_TRUST_MODES:-1} -FleetTail ${TRELLIS_E2E_FLEET_TAIL:-1}${SKILL_ARGS}" || true
 fi
 for _ in $(seq 1 1500); do # up to 50 min (SYSTEM runs are polled; ssh runs have already finished)
   if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" (exit 0) else (exit 1)" >/dev/null 2>&1; then
