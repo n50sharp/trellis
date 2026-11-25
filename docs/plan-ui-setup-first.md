@@ -1,7 +1,7 @@
 # Plan: operations pages and setup first (APPROVED by owner 24 Nov 2026: "start" = yes to all recommended answers)
 
 Cheng, 24 Nov: "I wanted to see the product in action first, the extra capability can come later. That mean ui and setup first." and "dont give me the full dashboard. I want to focus on operations pages."
-**Owner change 25 Nov 2026** (after reviewing the Trellis pitch deck, Command Governance): "put the three trust mode first, any-screen next release". Sprint 13 is now **the three trust modes** (Advisor, Operator, Supervisor, and the audit-ready mission ledger; new epic E37, 31 points, `specs/012-trust-modes/`). The old sprint 13 "fleet and safety tail" (46) becomes sprint 14 and the admin pages with the M2 exit test (31) become sprint 15. Any-screen control (E16-S08 vision and virtual-desktop fallback, E16-S16 Windows virtual desktop, desktop and native consoles, camera walls) is release 2, explicitly. Also recorded here: Telegram (E29-S01) left sprint 12 on 25 Nov ("skip the telegram bot features to much later"), so sprint 12 is 45, and the phone view (E17-S07o) left sprint 11 on 24 Nov. Totals in section 5 recomputed by its script.
+**Owner change 25 Nov 2026** (after reviewing the Trellis pitch deck, Command Governance): "put the three trust mode first, any-screen next release". Sprint 13 is now **the three trust modes** (Advisor, Operator, Supervisor, and the audit-ready mission ledger; new epic E37, 31 points, `specs/012-trust-modes/`). The old sprint 13 "fleet and safety tail" (46) becomes sprint 14 and the admin pages with the M2 exit test (31) become sprint 15. Any-screen control (E16-S08 vision and virtual-desktop fallback, E16-S16 Windows virtual desktop, desktop and native consoles, camera walls) is release 2, explicitly. Also recorded here: Telegram (E29-S01) left sprint 12 on 25 Nov ("skip the telegram bot features to much later"), so sprint 12 is 45, and the phone view (E17-S07o) left sprint 11 on 24 Nov. Totals in section 5 recomputed by its script. **Sprint 14 recount (25 Nov, kit `specs/013-fleet-safety-tail/`):** 46 -> 40 (built credit 12, plus 3 for the signed aux bundle in the install lines, found while mapping, and 3 for the live e2e scenarios).
 
 Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-the-fleet/plan.md` (table at lines 25-37) if you say yes. Nothing else was edited.
 
@@ -18,7 +18,7 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 **Sprint 12 (45 points; 50 approved, Telegram deferred 25 Nov):** the mission can change code to meet the goal, with the fleet memory it needs; Windows made permanent (signed, survives Defender).
 **Sprint 13 (31 points, new 25 Nov):** the three trust modes. Advisor (agents observe, correlate and draft; you execute every action), Operator (agents act after your one-tap confirmation, one card per multi-console order), Supervisor (agents run the routine SOPs you name; everything else asks; take over and Stop always on), and the Audit tab (every observation, order, override and execution with its time).
-**Sprint 14 (46 points, was 13):** rules, traces, backups, signed updates, Windows as overlord, coexistence with Hermes.
+**Sprint 14 (40 points, was 13; 46 before the recount of 25 Nov):** rules, traces, backups, signed updates, Windows as overlord, coexistence with Hermes, plus the signed aux bundle in the install lines (a gap found while planning it: today the install line installs the core only). Kit: `specs/013-fleet-safety-tail/`.
 **Sprint 15 (31 points, was 14):** the admin pages (full navigation, general chat page, per-minion diagnostics, alert rules, old screens), then the final exit test.
 **Release 2, explicitly (owner 25 Nov):** any-screen control: desktop and native consoles, camera walls, the virtual-desktop fallback on Linux and Windows.
 
@@ -114,8 +114,9 @@ Exit test: e2e009 scenario 6 change half on ryzen and a Linux minion; the owner 
 | E2E-TRUST (new) | 3 | e2e009: one live scenario per mode plus the audit read |
 Built credit 6: approvals with expiry and the approve route to the minion, take over, Stop, steer, the replicated hash-chained ledger (evidence in `specs/012-trust-modes/plan.md`). Exit test: the owner runs one mission through Advisor, Operator and Supervisor on the demo pair and reads it back in the Audit tab (spec 012 scenario 7).
 
-### Sprint 14 (was 13): fleet and safety tail (46)
+### Sprint 14 (was 13): fleet and safety tail (46 as planned, 40 after the recount of 25 Nov)
 E10-S02, S03, S04 (16, rules form, publish with golden tests, rollback), E18-S01 (5), E18-S07 (2), E24-S08 (5, Windows overlord), E23-S01, S02 (8), E25-S01, S03 (7), E34-S01 (3). Exit: e2e007 and e2e006 green on both overlord OSes.
+Recount in the sprint-14 kit (`specs/013-fleet-safety-tail/plan.md` "Evidence", main 1b056bd): built credit 12 (hot policy swap, golden cases and the publish/applied event kinds; the replicated ledger as the span source and the telemetry buffer; signed exe and service; rebuildable aux state; epoch bump and fencing; owner-signature checks in trellis-boot and the aux slots; versions in the heartbeat; prefixed identifiers and no host port), so E10-S02 7, E10-S03 4, E10-S04 2, E18-S01 4, E18-S07 1, E24-S08 4, E23-S01 4, E23-S02 2, E25-S01 3, E25-S03 1, E34-S01 2; plus AUX-PKG 3 (new: the install lines install no aux, every e2e runner stages it by hand) and E2E-TAIL 3 (e2e009 fleet-tail subtests on the live rig) = 40, 21 cards T169-T189 (`scripts/s14_tail_cards.py`).
 
 ### Sprint 15 (was 14): admin pages and the M2 exit test (31)
 E17-S01 (5), E17-S03 (8), E17-S06 (2), E18-S03 (8), E18-S05 (5), E36-S08b (3). Exit: M2 exit test (overlord plus Linux and Windows minion, once per overlord OS; a skill learned on one minion approved and used by the other), then the postponed 7-day soak.
@@ -130,6 +131,7 @@ E17-S01 (5), E17-S03 (8), E17-S06 (2), E18-S03 (8), E18-S05 (5), E36-S08b (3). E
 | E18-S01 traces, E18-S07 telemetry buffer | sprint 11 | sprint 14 | stays in |
 | E24-S03 Windows signed service | sprint 12 | 12, remaining 8 | stays in |
 | E24-S08 Windows overlord, E23, E25, E34-S01 | sprint 12 | sprint 14 | stays in |
+| AUX-PKG signed aux bundle staged by the install lines (new, found 25 Nov) | - | sprint 14 | in (MVP) |
 | E29-S01 Telegram | sprint 12 | later (owner 25 Nov) | stays in, not scheduled |
 | E37-S01..S05 trust modes (new, owner 25 Nov) | - | sprint 13 | in (MVP) |
 | E16-S08 vision and virtual-desktop fallback, E16-S16 Windows virtual desktop (any-screen) | R2 / R3 | release 2 (owner 25 Nov: "any-screen next release") | no: release 2 |
@@ -181,18 +183,20 @@ ROWS = [
  ("E37-S04", "Supervisor: SOP allowlists, override",       "missing", 5, 4, 0, 13, "trust"),
  ("E37-S05", "audit-ready mission ledger view",            "missing", 5, 5, 0, 13, "trust"),
  ("E2E-TRUST","e2e009 one scenario per mode (new)",         "missing", 0, 3, 0, 13, "trust"),
- # ---- sprint 14 (was 13): fleet and safety tail ----
- ("E10-S02", "rules form",                                 "missing", 8, 8, 8, 14, "policy"),
- ("E10-S03", "rules publish with golden tests",            "missing", 5, 5, 5, 14, "policy"),
- ("E10-S04", "rules diff and rollback",                    "missing", 3, 3, 3, 14, "policy"),
- ("E18-S01", "traces and metrics",                         "missing", 5, 5, 5, 14, "fleet tail"),
- ("E18-S07", "telemetry buffer",                           "missing", 2, 2, 2, 14, "fleet tail"),
- ("E24-S08", "Windows as overlord",                        "missing", 5, 5, 5, 14, "fleet tail"),
- ("E23-S01", "scheduled backups",                          "missing", 5, 5, 5, 14, "fleet tail"),
- ("E23-S02", "restore with epoch bump",                    "missing", 3, 3, 3, 14, "fleet tail"),
- ("E25-S01", "signed updates, staged",                     "missing", 5, 5, 5, 14, "fleet tail"),
- ("E25-S03", "version drift view",                         "missing", 2, 2, 2, 14, "fleet tail"),
- ("E34-S01", "coexist with Hermes and Squads",             "missing", 3, 3, 3, 14, "fleet tail"),
+ # ---- sprint 14 (was 13): fleet and safety tail (recount in specs/013-fleet-safety-tail/plan.md) ----
+ ("E10-S02", "rules form",                                 "partial", 8, 7, 8, 14, "policy"),
+ ("E10-S03", "rules publish with golden tests",            "partial", 5, 4, 5, 14, "policy"),
+ ("E10-S04", "rules diff and rollback",                    "partial", 3, 2, 3, 14, "policy"),
+ ("E18-S01", "traces and metrics",                         "partial", 5, 4, 5, 14, "fleet tail"),
+ ("E18-S07", "telemetry buffer",                           "partial", 2, 1, 2, 14, "fleet tail"),
+ ("E24-S08", "Windows as overlord",                        "partial", 5, 4, 5, 14, "fleet tail"),
+ ("E23-S01", "scheduled backups",                          "partial", 5, 4, 5, 14, "fleet tail"),
+ ("E23-S02", "restore with epoch bump",                    "partial", 3, 2, 3, 14, "fleet tail"),
+ ("E25-S01", "signed updates, staged",                     "partial", 5, 3, 5, 14, "fleet tail"),
+ ("E25-S03", "version drift view",                         "partial", 2, 1, 2, 14, "fleet tail"),
+ ("E34-S01", "coexist with Hermes and Squads",             "partial", 3, 2, 3, 14, "fleet tail"),
+ ("AUX-PKG", "signed aux bundle staged by the install lines (new, found)", "missing", 0, 3, 0, 14, "fleet tail"),
+ ("E2E-TAIL","e2e009 fleet-tail subtests (new)",          "missing", 0, 3, 0, 14, "fleet tail"),
  # ---- sprint 15 (was 14): admin pages, then the M2 exit test ----
  ("E17-S01", "full navigation",                            "missing", 5, 5, 5, 15, "admin page"),
  ("E17-S03", "general chat page (streaming, tool cards)",  "missing", 8, 8, 8, 15, "admin page"),
@@ -233,6 +237,8 @@ print("\nstatus of rows by story count:", {k: sum(1 for r in ROWS if r[2] == k) 
 print("sprint 11 setup:", sum(r[4] for r in s11 if r[7] == 'setup'), " ops pages:", sum(r[4] for r in s11 if r[7] == 'ops page'))
 # sprint 13 must match the card factory (scripts/s13_trust_cards.py PLAN_POINTS)
 assert tot[13] == 31, tot[13]
+# sprint 14 must match the card factory (scripts/s14_tail_cards.py PLAN_POINTS)
+assert tot[14] == 40, tot[14]
 ```
 
 Output:
@@ -242,10 +248,10 @@ sprint  new_points  old_points
     11          31          60
     12          45          51
     13          31          56
-    14          46           -
+    14          40           -
     15          31           -
  later           8           -
-total          192         167
+total          186         167
 
 by sprint and group:
   sprint 11    ops page    17
@@ -253,15 +259,15 @@ by sprint and group:
   sprint 12    change      37
   sprint 12    harden      8
   sprint 13    trust       31
-  sprint 14    fleet tail  30
-  sprint 14    policy      16
+  sprint 14    fleet tail  27
+  sprint 14    policy      13
   sprint 15    admin page  31
   sprint later later       8
 
 reconcile: old sprints 11-13 = 167; old points found in rows = 159; dropped = 8 (sum 167)
-new total 192 = carried 145 + new/pulled-in 47  (built credit 14, dropped 8)
+new total 186 = carried 133 + new/pulled-in 53  (built credit 26, dropped 8)
 
-status of rows by story count: {'missing': 38, 'partial': 8}
+status of rows by story count: {'missing': 29, 'partial': 19}
 sprint 11 setup: 14  ops pages: 17
 ```
 
