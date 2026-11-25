@@ -1,7 +1,10 @@
-// Minion trust-mode wiring (spec 012 design decisions 1 and 2). STUB(T163): no-op until that card.
-// Will: subscribe to mission.mode, keep the newest mode per mission and minion, and install the pane mode gate
-// on the controller (setModeGate); also records recommendations drafted by the gate.
-import type { ModeGate } from "../../pane/src/index.ts";
+// Minion trust-mode wiring (spec 012 design decisions 1, 3 and 4; T163). Keeps mission_id -> {mode, sop_allow} for this
+// minion, seeded from the body of each claimed mission task (task.assign) and updated by the O2M mission.mode kind
+// (newest seq wins), and installs ONE ModeGate on the pane controller. A mode change applies to the next act.
+// The gate reads ActInfo.mission_id; an act without one (an unstamped pane) gets no mode (today's behaviour).
+import type { ActInfo, ModeDecision, ModeGate } from "../../pane/src/index.ts";
+import { modeDecision, type Mode, type SopEntry } from "../../pane/src/controller/trust.ts";
+import { sopMatch } from "../../skills/src/sop.ts";
 import type { FleetCorePort } from "./fleet.ts";
 
 export type Disposer = () => void | Promise<void>;
@@ -13,6 +16,54 @@ export interface TrustMinionDeps {
   onError: (err: unknown) => void;
 }
 
-export function wireTrustMinion(_deps: TrustMinionDeps): Disposer {
-  return () => {};
+interface MissionMode {
+  mode: Mode;
+  sop_allow: SopEntry[];
+  seq: number;
+}
+
+const MODES = new Set(["advisor", "operator", "supervisor"]);
+const isMode = (v: unknown): v is Mode => typeof v === "string" && MODES.has(v);
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+const entries = (v: unknown): SopEntry[] => (Array.isArray(v) ? (v as SopEntry[]) : []);
+
+export function wireTrustMinion(deps: TrustMinionDeps): Disposer {
+  const modes = new Map<string, MissionMode>();
+
+  const set = (missionId: unknown, mode: unknown, sopAllow: unknown, seq: number): void => {
+    if (typeof missionId !== "string" || !missionId || !isMode(mode)) return;
+    const cur = modes.get(missionId);
+    if (cur && seq < cur.seq) return;
+    modes.set(missionId, { mode, sop_allow: entries(sopAllow), seq });
+  };
+
+  const gate: ModeGate = (act: ActInfo): ModeDecision => {
+    const m = act.mission_id ? modes.get(act.mission_id) : undefined;
+    if (!m) return modeDecision({ mode: null, act, sop: { hit: false } });
+    const sop = sopMatch([{ name: "task", allow: m.sop_allow }], act);
+    return modeDecision({ mode: m.mode, act, sop });
+  };
+
+  const unsub = deps.port.subscribe(["task.assign", "mission.mode"], (d) => {
+    try {
+      const p = obj(d.envelope.payload);
+      if (!p) return;
+      if (d.envelope.kind === "mission.mode") {
+        set(p.mission_id, p.mode, p.sop_allow, typeof p.seq === "number" ? p.seq : 0);
+        return;
+      }
+      let raw: unknown = p.body;
+      if (typeof raw === "string") raw = JSON.parse(raw);
+      const body = obj(raw);
+      if (body) set(p.mission_id, body.mode, body.sop_allow, 0);
+    } catch (err) {
+      deps.onError(err);
+    }
+  });
+
+  deps.paneController?.setModeGate?.(gate);
+  return () => {
+    unsub();
+    deps.paneController?.setModeGate?.(null);
+  };
 }

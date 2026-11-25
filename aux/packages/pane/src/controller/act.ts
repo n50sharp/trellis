@@ -187,7 +187,10 @@ export class PaneActor {
     this.gated = !!gate;
     this.driver.setModeGate(
       gate
-        ? (info: ActInfo): ModeDecision => {
+        ? (raw: ActInfo): ModeDecision => {
+            // The pane's stamp names its mission and task (spec 012): the gate looks the mode up by them.
+            const st = this.o.ev.stamp;
+            const info: ActInfo = { ...raw, ...(raw.mission_id || !st?.mission_id ? {} : { mission_id: st.mission_id }), ...(raw.task_id || !st?.task_id ? {} : { task_id: st.task_id }) };
             let d = gate(info);
             // Operator batch: one confirmation was given before the first step; its steps run without asking again.
             if (this.batchOk && d.decision === "confirm" && d.mode === "operator") d = { ...d, decision: "allow", rule: "operator_batch_confirmed" };

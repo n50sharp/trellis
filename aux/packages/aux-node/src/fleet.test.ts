@@ -138,7 +138,8 @@ test("minion: task intake and log.tail handler start", async () => {
     assert.ok(h.runner);
     assert.deepEqual(h.handlers, {});
     const kinds = core.subs.flatMap((s) => s.kinds).sort();
-    assert.deepEqual(kinds, ["log.tail", "memory.items", "task.assign", "task.cancel", "task.steer"]);
+    // T163: wireTrustMinion adds mission.mode and a second task.assign subscription (mode seed from the task body).
+    assert.deepEqual(kinds, ["log.tail", "memory.items", "mission.mode", "task.assign", "task.assign", "task.cancel", "task.steer"]);
 
     core.deliver("log.tail", "overlord", { since: "10m" }, "corr-1");
     await settle();
