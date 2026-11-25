@@ -1,0 +1,246 @@
+/* Trust mode control, SOP picker, per-minion overrides, override strip, and mode chip (T159).
+   Uses ember.css tokens and .card; never sets page background. */
+
+#mode-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mode-control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+.mode-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+}
+
+.mode-seg-btn {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.mode-seg-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.mode-seg-btn.is-active[data-mode="advisor"] {
+  background: rgba(166, 210, 226, 0.14);
+  border-color: rgba(166, 210, 226, 0.36);
+  color: var(--text);
+}
+
+.mode-seg-btn.is-active[data-mode="operator"] {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: var(--attn-text);
+}
+
+.mode-seg-btn.is-active[data-mode="supervisor"] {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.42);
+  color: var(--ok-text);
+}
+
+.mode-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.mode-error {
+  font-size: 12px;
+  color: var(--block-text);
+}
+
+.mode-sop-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+}
+
+.mode-sop-picker[hidden],
+.mode-override-strip[hidden] {
+  display: none;
+}
+
+.mode-sop-heading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.mode-sop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mode-sop-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mode-sop-name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.mode-sop-desc {
+  color: var(--muted);
+}
+
+.mode-per-minion {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.mode-per-minion summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.mode-minion-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mode-minion-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+}
+
+.mode-minion-name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.mode-minion-eff {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.mode-minion-select {
+  min-width: 140px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+
+.mode-override-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(34, 197, 94, 0.36);
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.1), rgba(30, 14, 4, 0.72)), var(--card-glass);
+}
+
+.mode-strip-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ok-text);
+}
+
+.mode-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mode-takeover-link,
+.mode-switch-operator-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border-2);
+  background: var(--elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mode-takeover-link:hover,
+.mode-switch-operator-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: var(--card-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mode-chip-advisor {
+  border-color: rgba(166, 210, 226, 0.36);
+  color: var(--text);
+}
+
+.mode-chip-operator {
+  border-color: rgba(245, 158, 11, 0.42);
+  color: var(--attn-text);
+}
+
+.mode-chip-supervisor {
+  border-color: rgba(34, 197, 94, 0.42);
+  color: var(--ok-text);
+}
