@@ -578,3 +578,31 @@ input[type="text"]:disabled {
     border-top: 1px solid var(--border);
   }
 }
+
+body.embed .topbar,
+body.embed #pane-picker,
+body.embed .side-panel {
+  display: none;
+}
+
+body.embed .workspace {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+body.embed .canvas-pane {
+  padding: 6px;
+  gap: 6px;
+}
+
+body.embed .lease-controls {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 4px 8px;
+}
+
+body.embed .handback-row {
+  flex: 1;
+  min-width: 180px;
+}

@@ -7,8 +7,10 @@ import { parseFrameStream } from "./lib/stream-parser.mjs";
 import { OverlayScheduler } from "./lib/overlay-scheduler.mjs";
 import { formatStepText, StepListModel } from "./lib/step-list.mjs";
 import { canvasToCss, cdpMods, InputBatcher, mouseButton } from "./lib/input-batcher.mjs";
+import { parseEmbed, pickEmbedPane } from "./lib/embed.mjs";
 
 const BASE_PREFIX = window.location.pathname.startsWith("/canvas") ? "/canvas" : "";
+const embedOpts = parseEmbed(window.location?.search ?? "");
 const APPROVAL_DEFAULT_TTL_MS = 120_000;
 const LEASE_TIMEOUT_MS = 5_000;
 
@@ -20,7 +22,9 @@ const el = {
   leaseState: document.getElementById("lease-state"),
   leaseHolder: document.getElementById("lease-holder"),
   inputModeBadge: document.getElementById("input-mode-badge"),
+  canvasPane: document.getElementById("canvas-pane"),
   canvasStage: document.getElementById("canvas-stage"),
+  leaseControls: document.getElementById("lease-controls"),
   frameCanvas: document.getElementById("frame-canvas"),
   overlayCanvas: document.getElementById("overlay-canvas"),
   canvasEmpty: document.getElementById("canvas-empty"),
@@ -757,8 +761,10 @@ async function refreshPanes() {
       el.panePicker.appendChild(opt);
     }
 
+    const hasSelected = Boolean(state.selectedNode && state.selectedPane);
     const match = state.panes.find((p) => `${p.node_id}\0${p.pane_id}` === prevValue);
-    const chosen = match ?? state.panes[0];
+    const requested = !hasSelected ? pickEmbedPane(embedOpts.pane, state.panes) : null;
+    const chosen = match ?? requested ?? state.panes[0];
     const chosenVal = `${chosen.node_id}\0${chosen.pane_id}`;
     el.panePicker.value = chosenVal;
     if (chosenVal !== prevValue) {
@@ -1014,6 +1020,13 @@ el.chatForm.addEventListener("submit", (ev) => {
 el.btnChatSend.addEventListener("click", (ev) => {
   ev.preventDefault();
 });
+
+if (embedOpts.embed) {
+  document.body?.classList?.add("embed");
+  if (el.leaseControls && el.canvasPane && el.canvasStage && typeof el.canvasPane.insertBefore === "function") {
+    el.canvasPane.insertBefore(el.leaseControls, el.canvasStage);
+  }
+}
 
 window.setInterval(updateApprovalCountdown, 1000);
 state.rafId = window.requestAnimationFrame(drawOverlayFrame);
