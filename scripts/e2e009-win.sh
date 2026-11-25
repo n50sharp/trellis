@@ -10,7 +10,7 @@ STAGE_WIN='C:\ProgramData\trellis-e2e009-run'
 STAGE_SCP='/C:/ProgramData/trellis-e2e009-run'
 LOG_OUT="${REPO_ROOT}/docs/e2e009-windows.txt"
 DRY=0
-PATTERN='^TestWinLane_(Defender|Minion)$' # pattern has '|' inside parens; the ps1 passes it as one argv element
+PATTERN='^TestWinLane_(Defender|Minion|ChangeHalf)$' # pattern has '|' inside parens; the ps1 passes it as one argv element
 COORD_PID=""
 COORD_TMP=""
 
@@ -188,7 +188,7 @@ lxc file push -q -r "${TRELLIS_E2E_RELEASE_DIR}" "${CTR}/c/"
 lxc exec "${CTR}" -- sh -c "rmdir /c/rel; mv /c/$(basename "${TRELLIS_E2E_RELEASE_DIR}") /c/rel"
 lxc exec "${CTR}" -- sh -c 'chmod 755 /c/coord.test /c/trellisd; chmod 600 /c/keys/*; ls /c/rel | head -3' 
 lxc config device add "${CTR}" coordport proxy listen="tcp:${HOST_IP}:${COORD_PORT}" connect="tcp:127.0.0.1:${COORD_PORT}" bind=host >/dev/null
-lxc exec "${CTR}" --env TRELLIS_E2E_COORDINATOR=1 --env TRELLIS_E2E_MINION_OS=windows --env "TRELLIS_E2E_COORD_LISTEN=127.0.0.1:${COORD_PORT}" \
+lxc exec "${CTR}" --env TRELLIS_E2E_CHANGE_HALF="${TRELLIS_E2E_CHANGE_HALF:-1}" --env TRELLIS_E2E_COORDINATOR=1 --env TRELLIS_E2E_MINION_OS=windows --env "TRELLIS_E2E_COORD_LISTEN=127.0.0.1:${COORD_PORT}" \
   --env TRELLIS_E2E_COORD_TOKEN_FILE=/c/keys/coord-token --env TRELLIS_E2E_OVERLORD_AUTHKEY_FILE=/c/keys/authkey-overlord --env TRELLIS_E2E_AUTHKEY_FILE=/c/keys/authkey \
   --env TRELLIS_E2E_REPO_ROOT=/c --env TRELLIS_E2E_TRELLISD_BIN=/c/trellisd --env TRELLIS_E2E_POLICY_DIR=/c/policy \
   --env TRELLIS_E2E_RELEASE_DIR=/c/rel -- /c/coord.test -test.v -test.timeout=45m -test.run='^TestWinLane_Coordinator$' > "${COORD_TMP}/coord.log" 2>&1 &
@@ -217,12 +217,20 @@ ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\" rmdir /S /Q \"${STAGE_WIN}\" & mk
 scp -r "${STAGE_LOCAL}/." "${RYZEN_HOST}:${STAGE_SCP}"
 ssh "${RYZEN_HOST}" "set \"PATH=C:\\Users\\ngomc\\AppData\\Roaming\\npm\\node_modules\\pnpm\\node_modules\\@pnpm\\exe.win32-x64;D:\\Program Files\\nodejs;C:\\Program Files\\nodejs;%PATH%\" && cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\aux\" && (pnpm install --offline || pnpm install)"
 
+# Windows-side driver skill check (win_lane_test.go): only passed when the orchestrator names the dir, else the
+# test skips. The remote shell is cmd.exe, which does not strip single quotes, so use double quotes.
+SKILL_ARGS=""; SKILL_ARGS_TR=""
+if [[ -n "${TRELLIS_E2E_WIN_SKILLS_DIR:-}" ]]; then
+  SKILL_ARGS=" -WinSkillsDir \"${TRELLIS_E2E_WIN_SKILLS_DIR}\" -DriverSkill \"${TRELLIS_E2E_DRIVER_SKILL:-driver-e2e-app}\""
+  SKILL_ARGS_TR=" -WinSkillsDir \\\"${TRELLIS_E2E_WIN_SKILLS_DIR}\\\" -DriverSkill \\\"${TRELLIS_E2E_DRIVER_SKILL:-driver-e2e-app}\\\""
+fi
+
 if [[ "${E2E_WIN_SYSTEM:-0}" == "1" ]]; then
   # As SYSTEM via Task Scheduler: launching agent processes as their own OS user (CreateProcessAsUser) needs
   # SeAssignPrimaryTokenPrivilege, which only a LocalSystem context holds. Output goes to a file, polled below.
-  ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E009 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}'\" && schtasks /Run /TN TrellisE2E009"
+  ssh "${RYZEN_HOST}" "schtasks /Create /TN TrellisE2E009 /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern '${PATTERN}' -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1}${SKILL_ARGS_TR}\" && schtasks /Run /TN TrellisE2E009"
 else
-  ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\"" || true
+  ssh "${RYZEN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\scripts\\e2e009.ps1 -StageDir ${STAGE_WIN} -CoordURL http://${HOST_IP}:${COORD_PORT} -Pattern \"${PATTERN}\" -ChangeHalf ${TRELLIS_E2E_CHANGE_HALF:-1}${SKILL_ARGS}" || true
 fi
 for _ in $(seq 1 1500); do # up to 50 min (SYSTEM runs are polled; ssh runs have already finished)
   if ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\\done.flag\" (exit 0) else (exit 1)" >/dev/null 2>&1; then

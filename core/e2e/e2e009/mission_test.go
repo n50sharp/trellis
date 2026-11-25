@@ -202,6 +202,9 @@ func (ms *missionScript) reply(req *upstreamRequest, nth int) upstreamReply {
 		}
 		return upstreamReply{Text: []string{"done: the step ran with the new capability"}}
 	case "":
+		if strings.Contains(req.AllText, buildTaskMarker) {
+			return ms.buildReply(req)
+		}
 		return upstreamReply{Text: []string{"ok: noted"}}
 	}
 	paneID := extractPaneID(req.AllText)
@@ -235,6 +238,29 @@ func (ms *missionScript) reply(req *upstreamRequest, nth int) upstreamReply {
 		}
 		return upstreamReply{Text: []string{"done: reported the finding and followed the owner's note"}}
 	}
+}
+
+// buildTaskMarker is the text of the build task the gap handler gives the minion (aux mission gap buildInstruction).
+const buildTaskMarker = "build the change that closes this gap"
+
+// driverSkillName is the app driver skill the scripted model writes; it is named after the mission's app id, never a fixed app.
+func (ms *missionScript) driverSkillName() string { return "driver-" + strings.ToLower(ms.spec.AppID) }
+
+// buildReply answers the build task: skill_manage create (an app driver for the env origin), then change_propose, then done.
+func (ms *missionScript) buildReply(req *upstreamRequest) upstreamReply {
+	name := ms.driverSkillName()
+	switch len(req.ToolResults) {
+	case 0:
+		md := fmt.Sprintf("---\nname: %s\ndescription: Driver for %s: %s\nversion: 1\napp_kind: web\napp_origins:\n  - %s\n---\n# %s\n\n1. Open %s/ in the app pane.\n2. %s.\n",
+			name, ms.origin, ms.spec.Gap.Need, ms.origin, name, ms.origin, ms.spec.Gap.Need)
+		return upstreamReply{Calls: []upstreamCall{{ID: "tc-skill", Name: "skill_manage", Args: map[string]any{"action": "create", "name": name, "content": md}}}}
+	case 1:
+		return upstreamReply{Calls: []upstreamCall{{ID: "tc-change", Name: "change_propose", Args: map[string]any{
+			"kind": "skill", "name": name, "need": ms.spec.Gap.Need,
+			"rationale": "The mission needs this and no tool covers it; the driver skill for the app closes the gap.",
+		}}}}
+	}
+	return upstreamReply{Text: []string{"done: proposed the driver skill " + name}}
 }
 
 func (ms *missionScript) planText() string { return ms.spec.planReply(ms.nodeIDs(), ms.origin) }

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -511,8 +510,8 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 		}
 		return false
 	})
-	if !changeSliceLanded(t, r.rig.env.repoRoot) {
-		t.Skipf("change proposal half of scenario 6 needs the sprint-11 T1 slice (E36-S16/S17): no mission_change kind in schema/v1/events.json yet; the gap (%q) is blocked and alerted", need)
+	if !changeHalfOn() {
+		t.Skipf("change half of scenario 6 is off (TRELLIS_E2E_CHANGE_HALF=0); the gap (%q) is blocked and alerted", need)
 	}
 
 	// One approve message: "To do this I need to add X; approve?" with tier, diff summary and gate result.
@@ -536,6 +535,8 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 	waitUntil(t, 120*time.Second, "mission_change recorded", func() bool {
 		return len(r.missionEvents(t, r.rig.ov, "mission_change")) > 0
 	})
+	// The driver skill reaches the minion that reruns the step (adopted by pull, or pushed by the rollout).
+	waitSkillOn(t, r.rig.mns[r.rig.mission.Gap.Minion].box, r.driverSkillName(), 180*time.Second)
 	// The blocked task is re-issued and the mission continues.
 	waitUntil(t, 120*time.Second, "re-issued gap step done", func() bool {
 		b := r.board(t)
@@ -549,10 +550,4 @@ func (r *run) s6CapabilityGap(t *testing.T) {
 	if st := r.mission(t).State; st != "running" && st != "done" {
 		t.Fatalf("mission state %q after the change, want running or done", st)
 	}
-}
-
-// changeSliceLanded reports whether the change half runs: only with TRELLIS_E2E_CHANGE_HALF=1 (T152 turns it on).
-func changeSliceLanded(t *testing.T, repoRoot string) bool {
-	t.Helper()
-	return os.Getenv("TRELLIS_E2E_CHANGE_HALF") == "1"
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -112,4 +113,27 @@ func TestWinLane_Minion(t *testing.T) {
 	if code, err := winLaneGet(base+"/done", tok); err != nil || code != 200 {
 		t.Fatalf("coordinator done: %d %v", code, err)
 	}
+}
+
+// TestWinLane_ChangeHalf is the Windows side of scenario 6's change half: ryzen is the minion that hit the gap, the
+// Linux minion adopts the driver by pull. The overlord and the approval run on the coordinator side; here the
+// Windows minion proves the skill landed in its skills directory (TRELLIS_E2E_WIN_SKILLS_DIR, passed by e2e009-win.sh to e2e009.ps1 when the caller exports it)
+// when the coordinator reports the mission change. Linux-only assertions stay skipped with the reason.
+func TestWinLane_ChangeHalf(t *testing.T) {
+	if !winLaneOn() {
+		t.Skip("TRELLIS_E2E_MINION_OS != windows")
+	}
+	if !changeHalfOn() {
+		t.Skip("TRELLIS_E2E_CHANGE_HALF=0")
+	}
+	t.Log("skipped on Windows minion (Linux-only assertions): bwrap sandbox, cgroup limits, ss listener scan, find(1) skill lookup")
+	dir := os.Getenv("TRELLIS_E2E_WIN_SKILLS_DIR")
+	name := os.Getenv("TRELLIS_E2E_DRIVER_SKILL")
+	if dir == "" || name == "" {
+		t.Skip("TRELLIS_E2E_WIN_SKILLS_DIR / TRELLIS_E2E_DRIVER_SKILL not set: the driver skill check runs when the orchestrator names them")
+	}
+	waitUntil(t, 180*time.Second, "driver skill "+name+" present on the Windows minion", func() bool {
+		st, err := os.Stat(filepath.Join(dir, name, "SKILL.md"))
+		return err == nil && st.Size() > 0
+	})
 }

@@ -2,7 +2,10 @@
 param(
     [Parameter(Mandatory = $true)][string]$StageDir,
     [Parameter(Mandatory = $true)][string]$CoordURL,
-    [string]$Pattern = '^TestWinLane_(Defender|Minion)$'
+    [string]$Pattern = '^TestWinLane_(Defender|Minion|ChangeHalf)$',
+    [string]$ChangeHalf = '1',
+    [string]$WinSkillsDir = '',
+    [string]$DriverSkill = 'driver-e2e-app'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +23,11 @@ try {
 
     $env:TRELLIS_E2E_ROLE = 'minion'
     $env:TRELLIS_E2E_MINION_OS = 'windows'
+    $env:TRELLIS_E2E_CHANGE_HALF = $ChangeHalf
+    if ($WinSkillsDir -ne '') {
+        $env:TRELLIS_E2E_WIN_SKILLS_DIR = $WinSkillsDir
+        $env:TRELLIS_E2E_DRIVER_SKILL = $DriverSkill
+    }
     $env:TRELLIS_E2E_AUTHKEY_FILE = Join-Path $StageDir 'authkey'
     $env:TRELLIS_E2E_COORD_URL = $CoordURL
     $env:TRELLIS_E2E_COORD_TOKEN_FILE = Join-Path $StageDir 'coord-token'

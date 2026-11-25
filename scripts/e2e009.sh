@@ -39,12 +39,13 @@ if [[ "${DRY}" -eq 1 ]]; then
   echo "  topology:      LXD overlord (trellis-test-e9-ov-*) + 2 LXD minions (trellis-test-e9-mn1-*, trellis-test-e9-mn2-*, nesting=true) + host tailnet owner on :4443/mission/"
   echo "  app_origin:    ${TRELLIS_E2E_APP_ORIGIN:-<required in live run; set by the orchestrator>}"
   echo "  app_cmd:       ${TRELLIS_E2E_APP_CMD:-<unset: web source only>}"
+  echo "  change_half:   ${TRELLIS_E2E_CHANGE_HALF:-1} (0 skips the change half of S6)"
   echo "  mission_file:  ${TRELLIS_E2E_MISSION_FILE:-core/e2e/e2e009/testdata/mission.json}"
   echo "  chrome_dir:    ${TRELLIS_E2E_CHROME_DIR:-<required in live run>}"
   echo "  owner_login:   ${TRELLIS_E2E_OWNER_LOGIN:-<auto-detected from tailscale status --json>}"
   echo "  auth keys:     minion $(set_or_not "${TRELLIS_E2E_AUTHKEY_FILE:-}"), overlord $(set_or_not "${TRELLIS_E2E_OVERLORD_AUTHKEY_FILE:-}") (contents never printed)"
   echo "  scenarios:     S1 create+plan, S2 assign+reach minions, S3 execute through the app, S4 kanban/side panels/canvas,"
-  echo "                 S5 chat alerts/approvals/steer, S6 capability gap -> change (change half skips until mission_change lands)"
+  echo "                 S5 chat alerts/approvals/steer, S6 capability gap -> change (change half on; TRELLIS_E2E_CHANGE_HALF=0 skips it)"
   echo "  would stage:   TRELLIS_E2E_RELEASE_DIR via scripts/release.sh (if unset)"
   echo "  would run:     (cd ${REPO_ROOT}/core && CGO_ENABLED=0 go test -v -tags ${GO_TAGS} -timeout 45m -count=1 -run '${PATTERN}' ${PKGS}) | tee -a ${LOG_OUT}"
   (cd "${REPO_ROOT}/core" && gofmt -l ./e2e/e2e009/ | (! grep .))
@@ -108,7 +109,7 @@ mkdir -p "$(dirname "${LOG_OUT}")"
 : > "${LOG_OUT}"
 cd "${REPO_ROOT}/core"
 set +e
-CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 45m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee -a "${LOG_OUT}"
+TRELLIS_E2E_CHANGE_HALF="${TRELLIS_E2E_CHANGE_HALF:-1}" CGO_ENABLED=0 go test -v -tags "${GO_TAGS}" -timeout 45m -count=1 -run "${PATTERN}" "${PKGS}" 2>&1 | tee -a "${LOG_OUT}"
 rc=${PIPESTATUS[0]}
 set -e
 exit "${rc}"
