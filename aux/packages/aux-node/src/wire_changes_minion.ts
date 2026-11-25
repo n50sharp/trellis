@@ -1,16 +1,86 @@
-// Minion change-proposal wiring point (spec 011 T135; behaviour lands in T145 and T147). A no-op until then.
+// Minion change-proposal wiring (spec 011 design decisions 3 and 6, T145; the skill adopter is T147).
+// Builds the change_propose tool over the real ports (core gate.run / gate.report, fleet.send), registers it for mission
+// and fleet task turns through deps.registerTool, registers the skill adopter on fleet memory, and pulls fleet memory
+// every 5 minutes.
+import { classifyChange } from "../../skills/src/risk.ts";
+import { runT1Gate } from "../../skills/src/gate.ts";
+import { createSkillAdopter } from "../../skills/src/adopt.ts";
+import { changeToolSpec, type ChangeEvent, type ChangeFile } from "../../fleet/src/minion/change.ts";
 import type { ChangesConfig } from "./config.ts";
 import type { FleetMemoryHandle } from "./wire_fleetmem.ts";
 
 export type Disposer = () => void | Promise<void>;
 
+export const PULL_EVERY_MS = 5 * 60_000;
+
 export interface ChangesMinionDeps {
+  /** The FleetCorePort: call(method, params). */
   port: unknown;
   fleetmem: FleetMemoryHandle;
   config: ChangesConfig;
   onError?: (err: unknown) => void;
+  /** Where the tool is offered (mission and fleet task turns). Absent: no turn runner here, nothing registered. */
+  registerTool?(spec: unknown): void | (() => void);
+  /** Reads the agent's own candidate files from its skills directory. */
+  readCandidate?(kind: string, name: string): Promise<ChangeFile[]>;
+  readEvents?(): Promise<ChangeEvent[]>;
+  ids?(): { mission_id?: string; task_id?: string };
+  /** The T147 adopter: skills store handle. Absent: no skill adopter. */
+  skills?: unknown;
+  pullEveryMs?: number;
+  now?(): number;
 }
 
-export function wireChangesMinion(_deps: ChangesMinionDeps): Disposer {
-  return () => {};
+interface CallPort {
+  call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  ledgerAppend(events: { kind: string; payload: Record<string, unknown>; sensitivity?: string }[]): Promise<unknown>;
+}
+
+export function wireChangesMinion(deps: ChangesMinionDeps): Disposer {
+  const port = deps.port as CallPort;
+  const onError = deps.onError ?? (() => {});
+  const disposers: Disposer[] = [];
+  const append = (events: { kind: string; payload: Record<string, unknown>; sensitivity?: string }[]) =>
+    port.ledgerAppend(events);
+  const core = {
+    gateRun: (kind: string, ref: string) => port.call<never>("gate.run", { kind, candidate_ref: ref }),
+    gateReport: (r: unknown) => port.call("gate.report", r),
+  };
+
+  if (deps.registerTool && deps.readCandidate) {
+    const spec = changeToolSpec({
+      classify: classifyChange,
+      runGate: (candidate) => runT1Gate({ core, candidate }),
+      send: (m) => port.call("fleet.send", m),
+      append,
+      readEvents: deps.readEvents ?? (async () => []),
+      now: deps.now ?? Date.now,
+      readCandidate: deps.readCandidate,
+      ...(deps.ids ? { ids: deps.ids } : {}),
+    });
+    const off = deps.registerTool(spec);
+    if (typeof off === "function") disposers.push(off);
+  }
+
+  if (deps.skills) {
+    try {
+      const adopter = createSkillAdopter({
+        skills: deps.skills,
+        runGate: (candidate: Parameters<typeof runT1Gate>[0]["candidate"]) => runT1Gate({ core, candidate }),
+        optOut: deps.config.opt_out,
+        append,
+      }) as (item: unknown) => void | Promise<void>;
+      deps.fleetmem.registerHandler("skill", adopter);
+    } catch (err) {
+      onError(err); // T147 not merged yet: createSkillAdopter still throws E_UNAVAILABLE
+    }
+  }
+
+  const timer = setInterval(() => void deps.fleetmem.pullNow().catch(onError), deps.pullEveryMs ?? PULL_EVERY_MS);
+  timer.unref?.();
+  disposers.push(() => clearInterval(timer));
+
+  return async () => {
+    for (const d of disposers) await d();
+  };
 }
