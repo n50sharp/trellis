@@ -111,6 +111,8 @@ interface StepCtx {
   navigateUrl?: string;
   mode?: string;
   modeRule?: string;
+  /** The trust-mode gate asked for a confirmation: the core parks it for a human even where policy permits. */
+  modeConfirm?: boolean;
 }
 
 /**
@@ -197,6 +199,7 @@ export class PaneActor {
             if (this.cur) {
               this.cur.mode = d.mode;
               this.cur.modeRule = d.rule;
+              this.cur.modeConfirm = d.decision === "confirm";
             }
             return d;
           }
@@ -295,7 +298,7 @@ export class PaneActor {
     const first = actions.slice(0, 3).map((x) => template(x)).join("; ");
     const label = clip(`${actions.length} steps: ${first}`, 120);
     const step = ++this.stepNo;
-    const ctx: StepCtx = { step, kind: "batch", tier: "raw", target_ref: "", label, summary: intent ?? label, secret: false, irreversible: false, before_hash: "", mode: probe.mode, modeRule: probe.rule };
+    const ctx: StepCtx = { step, kind: "batch", tier: "raw", target_ref: "", label, summary: intent ?? label, secret: false, irreversible: false, before_hash: "", mode: probe.mode, modeRule: probe.rule, modeConfirm: true };
     const digest = actionDigest({ pane_id: this.o.paneId, document_generation: st.documentGeneration, ref: "", kind: "batch", text: JSON.stringify(actions), origin });
     this.cur = ctx;
     let r: ApprovalResponse;
@@ -479,7 +482,8 @@ export class PaneActor {
     try {
       t = await api.call("escalate", {
         op: "app.act",
-        args: { pane_id: this.o.paneId, step: ctx.step, digest: req.digest, class: req.irreversible_class, label: req.label ?? "", origin: req.origin },
+        // confirm: a mode confirmation (spec 012) waits for a human even for class none, which policy permits.
+        args: { pane_id: this.o.paneId, step: ctx.step, digest: req.digest, class: req.irreversible_class, label: req.label ?? "", origin: req.origin, ...(ctx.modeConfirm ? { confirm: true } : {}) },
         justification: ctx.summary,
         ttl_s: Math.ceil(waitMs / 1000),
         // Return at once (pending): the "waiting" pane_action and lock overlay must appear when the request is

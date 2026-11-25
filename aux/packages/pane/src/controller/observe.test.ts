@@ -74,6 +74,8 @@ describe("trust modes at the pane controller", () => {
     const esc = escalations(core);
     assert.equal(esc.length, 1);
     assert.equal((esc[0]!.params as { args: { class: string } }).args.class, "none");
+    // class none is permitted by the default policy: confirm makes the core park it for a human.
+    assert.equal((esc[0]!.params as { args: { confirm?: boolean } }).args.confirm, true);
     await ctl.closeAll("stop");
   });
 
@@ -85,6 +87,7 @@ describe("trust modes at the pane controller", () => {
     const b = await setup("supervisor", { hit: false });
     assert.equal((await b.ctl.act(b.id, AGENT, { kind: "click", ref: await b.ref("View order") })).ok, true);
     assert.equal(escalations(b.core).length, 1);
+    assert.equal((escalations(b.core)[0]!.params as { args: { confirm?: boolean } }).args.confirm, true);
     await b.ctl.closeAll("stop");
   });
 
@@ -95,6 +98,7 @@ describe("trust modes at the pane controller", () => {
     const esc = escalations(core);
     assert.equal(esc.length, 1);
     assert.match((esc[0]!.params as { args: { label: string } }).args.label, /^2 steps: /);
+    assert.equal((esc[0]!.params as { args: { confirm?: boolean } }).args.confirm, true);
     await ctl.closeAll("stop");
   });
 

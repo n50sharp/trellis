@@ -286,7 +286,7 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 			return Ticket{}, unavailable(err)
 		}
 		return Ticket{}, errs.New(errs.EPolicyForbid, "broker: "+reason)
-	case d.Effect == policy.Permit && p.Op != OpExecRaw && !orphaned:
+	case d.Effect == policy.Permit && p.Op != OpExecRaw && !orphaned && !modeConfirm(typed):
 		r.State, r.Approver, r.Reason = StateApproved, "policy:"+d.BundleVersion, "permitted by policy"
 		if err := s.store.Put(r, now); err != nil {
 			return Ticket{}, err

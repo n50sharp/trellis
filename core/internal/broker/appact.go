@@ -27,6 +27,15 @@ type AppActArgs struct {
 	Class  string `json:"class"`
 	Label  string `json:"label"`
 	Origin string `json:"origin"`
+	// Confirm marks a trust-mode confirmation (spec 012 Operator/Supervisor fallback): a human must decide it even
+	// when policy would permit the class (class "none" is permitted by default.cedar permit-agent-app-act-safe).
+	Confirm bool `json:"confirm,omitempty"`
+}
+
+// modeConfirm reports an app.act raised as a trust-mode confirmation: it parks for a human like an ask.
+func modeConfirm(typed any) bool {
+	a, ok := typed.(AppActArgs)
+	return ok && a.Confirm
 }
 
 // ParseAppActArgs decodes and validates app.act arguments.

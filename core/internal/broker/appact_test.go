@@ -255,3 +255,31 @@ func TestAppActOrphanResumeApprovesWithoutRunning(t *testing.T) {
 		t.Fatalf("consume resumed: %+v %v", ct, err)
 	}
 }
+
+func TestAppActModeConfirmParksEvenWhenPolicyPermits(t *testing.T) {
+	e := realPolicyEnv(t)
+	// class none is permitted by policy: without confirm it is approved at once.
+	tk, err := e.svc.Escalate(ctx(), "aux", appActEscParams("none", 0))
+	if err != nil || tk.State != StateApproved {
+		t.Fatalf("escalate class none: tk=%+v err=%v", tk, err)
+	}
+	p := appActEscParams("none", 0)
+	p.Args = rawJSON(AppActArgs{PaneID: "pane-1", Step: 4, Digest: "sha256:" + strings.Repeat("c", 64), Class: "none", Label: "Next", Origin: "https://shop.example", Confirm: true})
+	tk, err = e.svc.Escalate(ctx(), "aux", p)
+	if err != nil || tk.State != StatePending || tk.RequestID == "" {
+		t.Fatalf("escalate mode confirm: tk=%+v err=%v, want pending for a human", tk, err)
+	}
+	evs, err := e.w.Read(1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requested := false
+	for _, ev := range evs {
+		if ev.Kind == "approval_requested" {
+			requested = true
+		}
+	}
+	if !requested {
+		t.Fatal("mode confirm wrote no approval_requested")
+	}
+}
