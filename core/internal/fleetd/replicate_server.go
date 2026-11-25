@@ -34,14 +34,16 @@ type NodeSync struct {
 
 type replHead struct {
 	hash, ts string // head hash and ts of the newest acked event
+	ledger   string // the node_id the sender's events carry (its ledger's node id, bound at the first event)
 	sync     NodeSync
 }
 
 // ReplServer is the overlord side of ledger replication.
 type ReplServer struct {
-	Epoch   func() int64                                // realm epoch; a batch from another epoch is refused
-	Deliver func(node string, evs []ledger.Event) error // verified events to aux (fleet_events); nil: dropped
-	Now     func() time.Time                            // nil: time.Now
+	Epoch   func() int64                                         // realm epoch; a batch from another epoch is refused
+	Deliver func(node string, evs []ledger.Event) error          // verified events to aux (fleet_events); nil: dropped
+	Now     func() time.Time                                     // nil: time.Now
+	Head    func(ledgerNode string) (seq int64, hash, ts string) // stored head of a node's imported events (restart); nil: none
 
 	mu    sync.Mutex
 	heads map[string]*replHead
@@ -82,6 +84,21 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 		return 0, fmt.Errorf("fleetd: ledger batch epoch %d, realm epoch %d", epoch, s.Epoch())
 	}
 	h := s.head(node)
+	if h.ledger == "" && len(b.Events) > 0 {
+		// The fleet id (sender) differs from the ledger node id: bind them at the first event, and let one
+		// ledger node id belong to one sender only.
+		ln := b.Events[0].NodeID
+		for other, oh := range s.heads {
+			if other != node && ln != "" && oh.ledger == ln {
+				return 0, fmt.Errorf("fleetd: ledger node %q already replicated by %q", ln, other)
+			}
+		}
+		if h.ledger = ln; ln != "" && s.Head != nil && h.sync.AckedSeq == 0 {
+			if sq, hs, t := s.Head(ln); sq > 0 {
+				h.hash, h.ts, h.sync.AckedSeq = hs, t, sq
+			}
+		}
+	}
 	seq, hash, ts := h.sync.AckedSeq, h.hash, h.ts
 	if b.FromSeq > seq+1 || (len(b.Events) > 0 && b.Events[0].Seq != b.FromSeq) {
 		return 0, fmt.Errorf("%w: from_seq %d, head %d", ErrLedgerGap, b.FromSeq, seq)
@@ -91,7 +108,7 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 		if e.Seq <= seq {
 			continue // duplicate after a replay
 		}
-		if verifyNext(e, node, seq, hash) != nil {
+		if verifyNext(e, h.ledger, seq, hash) != nil {
 			h.sync.Refused++
 			break
 		}

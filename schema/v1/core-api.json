@@ -1222,6 +1222,7 @@
     "LedgerReadFilter": {
       "agent_id": "string",
       "kinds": "[]string",
+      "node_id": "string",
       "session_id": "string"
     },
     "LedgerReadParams": {

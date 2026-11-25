@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, msg_id TEXT UNIQUE, 
 CREATE TABLE IF NOT EXISTS launches (launch_id TEXT PRIMARY KEY, principal TEXT, os_user TEXT, pid INTEGER,
                        kind TEXT, manifest_hash TEXT, started_at TEXT, ended_at TEXT, exit_code INTEGER);
 CREATE TABLE IF NOT EXISTS repl_cursor (stream TEXT PRIMARY KEY, last_acked_seq INTEGER);
+CREATE TABLE IF NOT EXISTS imported_events (
+  node_id TEXT NOT NULL, seq INTEGER NOT NULL, event_id TEXT NOT NULL UNIQUE, ts TEXT NOT NULL, agent_id TEXT,
+  session_id TEXT, turn_id TEXT, kind TEXT NOT NULL, principal TEXT NOT NULL, sensitivity TEXT NOT NULL,
+  key_id TEXT, payload_ct BLOB, blob_ref TEXT, payload_hash TEXT NOT NULL, prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL, PRIMARY KEY (node_id, seq)
+);
 `
 
 const insertEventSQL = `

@@ -134,6 +134,9 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	}
 	r.OnKind("cred.renew", r.onCredRenew)
 	r.OnKind("key.rotate", r.onKeyRotate)
+	if err := r.serveReplication(); err != nil {
+		return err
+	}
 	if r.cfg.Heartbeat != nil { // before any consumer starts
 		r.cfg.Heartbeat(ctx, r, realm.RoleOverlord)
 	}

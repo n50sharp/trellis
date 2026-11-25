@@ -132,27 +132,41 @@ func TestReplServerLagShown(t *testing.T) {
 	}
 }
 
-// A minion cannot push events under another node id: node_id must be the authenticated sender.
+// A sender is bound to the ledger node id of its first event (its fleet id is not the ledger's): it cannot
+// switch to another node id later, and another sender cannot claim a bound node id.
 func TestReplServerForgedNodeIDRefused(t *testing.T) {
 	rg := newReplRig(t)
+	rg.append(t, 1, ledger.SensitivityInternal, jsonPayload)
+	if acked, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: readAll(t, rg)}); err != nil || acked != 1 {
+		t.Fatalf("Accept = %d, %v", acked, err)
+	}
 	other, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"), "other-node")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	if _, err := other.Append(context.Background(), []ledger.Event{
-		{Kind: "user_msg", Principal: "human:test", Sensitivity: ledger.SensitivityInternal, Payload: jsonPayload(0)},
-	}); err != nil {
-		t.Fatal(err)
+	for i := 0; i < 2; i++ {
+		if _, err := other.Append(context.Background(), []ledger.Event{
+			{Kind: "user_msg", Principal: "human:test", Sensitivity: ledger.SensitivityInternal, Payload: jsonPayload(i)},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	evs, err := other.Read(1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acked, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: evs}); err != nil || acked != 0 {
-		t.Fatalf("forged Accept = %d, %v; want 0", acked, err)
+	if acked, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: evs}); err != nil || acked != 1 {
+		t.Fatalf("switched Accept = %d, %v; want 1", acked, err)
 	}
-	if len(rg.seqs()) != 0 || rg.srv.Sync()[0].Refused != 1 {
+	if acked, err := rg.srv.Accept("m2", 1, LedgerBatch{FromSeq: 1, Events: readAll(t, rg)}); err == nil || acked != 0 {
+		t.Fatalf("squatting Accept = %d, %v; want refused", acked, err)
+	}
+	var refused uint64
+	for _, n := range rg.srv.Sync() {
+		refused += n.Refused
+	}
+	if len(rg.seqs()) != 1 || refused != 1 {
 		t.Fatalf("forged events delivered %v / %+v", rg.seqs(), rg.srv.Sync())
 	}
 }

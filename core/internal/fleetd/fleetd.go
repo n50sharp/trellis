@@ -92,6 +92,7 @@ type Config struct {
 	Blobs          *blob.Store     // object transfer source and target
 	Stop           *stop.Store     // minion: local stop for node.pause and node.kill
 	MaxObjectBytes int64           // largest object over the link; default 64 MiB
+	ReplEvery      time.Duration   // minion: ledger push interval; default 1 s
 }
 
 // Runtime is one core's fleet runtime.
@@ -121,6 +122,7 @@ type Runtime struct {
 	ro      atomic.Uint64 // commands refused while read-only
 
 	dedupe *fleet.Dedupe
+	repl   *ReplServer // overlord: ledger.batch receiver (replicate_wire.go)
 	ovx    overlordExt // sprint 7 overlord state (join_server.go)
 	mnx    minionExt   // sprint 7 minion state (join_client.go)
 	ext    extState    // sprint 7 state of both roles (hooks.go)

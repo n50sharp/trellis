@@ -241,6 +241,7 @@ func (r *Runtime) session(ctx context.Context) error {
 	if r.cfg.Heartbeat != nil {
 		r.cfg.Heartbeat(sctx, r, realm.RoleMinion)
 	}
+	r.startReplicator(sctx, id)
 	r.cfg.Logf("fleetd: linked to overlord %s as %s", peer.Host, id)
 	if _, err := r.Link().Queue(r.outbox, "hello", map[string]any{"node_id": id, "os": r.cfg.OS,
 		"versions": map[string]any{"core": r.cfg.CoreVersion}}); err != nil {

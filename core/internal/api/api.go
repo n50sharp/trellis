@@ -1185,6 +1185,7 @@ type LedgerReadFilter struct {
 	Kinds     []string `json:"kinds,omitempty"`
 	SessionID string   `json:"session_id,omitempty"`
 	AgentID   string   `json:"agent_id,omitempty"`
+	NodeID    string   `json:"node_id,omitempty"` // events imported from that node (a minion's replicated ledger)
 }
 
 // LedgerReadParams are the parameters for ledger.read (docs/spec/05-design.md section 2.2).
@@ -1283,7 +1284,10 @@ func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (
 	// that loads every event from fromSeq to head.
 	out := make([]EventRecord, 0, limit)
 	cursor := fromSeq
-	for len(out) < limit {
+	// Local events first; an imported node (filter.node_id) skips them. Events replicated from minions
+	// follow the local ones (from_seq applies to each node's own seq), or alone with filter.node_id.
+	local := params.Filter.NodeID == "" || params.Filter.NodeID == s.Ledger.NodeID()
+	for local && len(out) < limit {
 		page, err := s.Ledger.Read(cursor, MaxReadLimit)
 		if err != nil {
 			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
@@ -1300,6 +1304,28 @@ func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (
 			break // reached the head
 		}
 		cursor = page[len(page)-1].Seq + 1
+	}
+	if params.Filter.NodeID != s.Ledger.NodeID() {
+		for ic := fromSeq; len(out) < limit; {
+			page, err := s.Ledger.ImportedEvents(params.Filter.NodeID, ic, MaxReadLimit)
+			if err != nil {
+				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+			}
+			for _, ev := range page {
+				if len(out) < limit && matches(ev) {
+					out = append(out, toEventRecord(ev))
+				}
+			}
+			if len(page) < MaxReadLimit {
+				break
+			}
+			// paged by (node, seq): continue after the last row of the last node seen
+			last := page[len(page)-1]
+			if params.Filter.NodeID == "" {
+				break // all-node reads return the first page only; pass node_id to page one node
+			}
+			ic = last.Seq + 1
+		}
 	}
 
 	return LedgerReadResult{Events: out}, 0, nil
