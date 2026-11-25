@@ -165,18 +165,25 @@ function Write-TrellisFile([string]$Path, [string]$Text) {
     Move-Item -LiteralPath $tmp -Destination $Path -Force -WhatIf:$false
 }
 
-function Set-TomlTable([string]$Existing, [string]$Table, [string[]]$BodyLines) {
+# -KeepOther: keys already in the replaced table that the new body does not set stay (an overlord upgrade must keep
+# hostname, owner_login, heartbeat_s ... the owner or the demo wrote; losing owner_login locks the owner out of the front door).
+function Set-TomlTable([string]$Existing, [string]$Table, [string[]]$BodyLines, [switch]$KeepOther) {
     $out = New-Object System.Collections.Generic.List[string]
+    $kept = New-Object System.Collections.Generic.List[string]
+    $newKeys = @{}
+    foreach ($b in $BodyLines) { if ($b -match '^\s*([A-Za-z0-9_.-]+)\s*=') { $newKeys[$Matches[1]] = $true } }
     $skip = $false
     $pat = '^\s*\[' + [regex]::Escape($Table) + '\]\s*(#.*)?$'
     foreach ($line in ($Existing -split "`r?`n")) {
         if ($line -match '^\s*\[') { $skip = $line -match $pat }
+        elseif ($skip -and $KeepOther -and $line -match '^\s*([A-Za-z0-9_.-]+)\s*=' -and -not $newKeys.ContainsKey($Matches[1])) { $kept.Add($line) }
         if (-not $skip) { $out.Add($line) }
     }
     while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
     if ($out.Count -gt 0) { $out.Add('') }
     $out.Add("[$Table]")
     foreach ($b in $BodyLines) { $out.Add($b) }
+    foreach ($k in $kept) { $out.Add($k) }
     return ($out -join "`n") + "`n"
 }
 
@@ -296,7 +303,7 @@ function Install-Trellis {
         $cfgText = Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey')
         $GetDir = Join-TrellisPath $DataDir 'get'
         if ($Overlord) {
-            $cfgText = Set-TomlTable $existing 'fleet' @('enabled = true', ('authkey_file = "' + (Join-TrellisPath $Fleetd 'authkey').Replace('\', '\\') + '"'), ('get_dir = "' + $GetDir.Replace('\', '\\') + '"'))
+            $cfgText = Set-TomlTable $existing 'fleet' @('enabled = true', ('authkey_file = "' + (Join-TrellisPath $Fleetd 'authkey').Replace('\', '\\') + '"'), ('get_dir = "' + $GetDir.Replace('\', '\\') + '"')) -KeepOther
         }
         if ($hasBrowser) {
             $chromeExe = Join-TrellisPath $BrowserDir ($BrowserBinRel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
