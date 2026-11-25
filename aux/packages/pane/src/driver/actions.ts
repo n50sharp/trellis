@@ -291,6 +291,8 @@ export interface ActInfo {
 export interface ModeDecision {
   decision: "allow" | "confirm" | "draft";
   rule: string;
+  /** The mode that decided (advisor, operator, supervisor); absent when no mode is set. */
+  mode?: string;
 }
 export type ModeGate = (act: ActInfo) => ModeDecision;
 
@@ -311,7 +313,7 @@ export interface PaneDriverOptions {
   defaultTimeoutMs?: number;
   getPageState?: () => Promise<Partial<DriverPageState>> | Partial<DriverPageState>;
   onApproval?: (req: ApprovalRequest) => Promise<ApprovalResponse>;
-  /** Trust-mode gate; not called yet (STUB(T157) wires it into the act path). */
+  /** Trust-mode gate: called after classifyAction for every act (spec 012). */
   modeGate?: ModeGate;
 }
 
@@ -456,6 +458,17 @@ export class PaneDriver {
   private readonly defaultTimeoutMs: number;
   private readonly getPageStateHook?: PaneDriverOptions["getPageState"];
   private readonly onApproval?: PaneDriverOptions["onApproval"];
+  private modeGate?: ModeGate;
+
+  /** Asks the gate about a made-up act (the operator batch confirmation); null when there is no gate. */
+  modeProbe(info: ActInfo): ModeDecision | null {
+    return this.modeGate ? this.modeGate(info) : null;
+  }
+
+  /** Sets or clears the trust-mode gate; it applies from the next act. */
+  setModeGate(gate: ModeGate | null): void {
+    this.modeGate = gate ?? undefined;
+  }
 
   constructor(options: PaneDriverOptions) {
     this.cdp = options.cdp;
@@ -471,6 +484,7 @@ export class PaneDriver {
     this.defaultTimeoutMs = Math.max(1, Math.floor(options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS));
     this.getPageStateHook = options.getPageState;
     this.onApproval = options.onApproval;
+    this.modeGate = options.modeGate;
   }
 
   getState(): DriverPageState {
@@ -764,10 +778,38 @@ export class PaneDriver {
       );
     }
 
-    if (classification.risk === ACTION_RISK.APPROVAL) {
-      const irrClass = (classification.irreversibleClass === "none"
-        ? "submit_unknown_form"
-        : classification.irreversibleClass) as IrreversibleClass;
+    // Trust-mode gate (spec 012): BLOCKED has returned above and stays blocked in every mode.
+    let needsApproval = classification.risk === ACTION_RISK.APPROVAL;
+    if (this.modeGate) {
+      const info: ActInfo = {
+        kind,
+        ...(label ? { label } : {}),
+        origin: beforeOrigin || originOf(this.state.currentUrl),
+        irreversible: isIrreversible,
+        irreversible_class: classification.irreversibleClass,
+        state_changing: kind !== "scroll" && kind !== "wait" && (kind as string) !== "screenshot",
+      };
+      const verdict = this.modeGate(info);
+      if (verdict.decision === "draft") {
+        return fail("mode_drafted", `Drafted, not run (${verdict.rule}).`, {
+          tier,
+          target_ref: targetRef,
+          point,
+          box,
+          label,
+          secret: isSecret,
+          summary: `${kind} drafted`,
+        });
+      }
+      needsApproval = verdict.decision === "confirm";
+    }
+
+    if (needsApproval) {
+      const irrClass = (isIrreversible
+        ? classification.irreversibleClass === "none"
+          ? "submit_unknown_form"
+          : classification.irreversibleClass
+        : "none") as IrreversibleClass;
       const approvalText = kind === "type" ? request.text : undefined;
       const digest = actionDigest({
         pane_id: this.state.paneId,
@@ -786,7 +828,7 @@ export class PaneDriver {
           box,
           label,
           secret: isSecret,
-          irreversible: true,
+          irreversible: isIrreversible,
           irreversible_class: irrClass,
           summary: `${kind} denied (no approval handler)`,
         });
@@ -817,7 +859,7 @@ export class PaneDriver {
           box,
           label,
           secret: isSecret,
-          irreversible: true,
+          irreversible: isIrreversible,
           irreversible_class: irrClass,
           summary: `${kind} ${errCode}`,
         });
@@ -832,7 +874,7 @@ export class PaneDriver {
           point,
           box,
           label,
-          irreversible: true,
+          irreversible: isIrreversible,
           irreversible_class: irrClass,
         });
       }
@@ -844,7 +886,7 @@ export class PaneDriver {
           point,
           box,
           label,
-          irreversible: true,
+          irreversible: isIrreversible,
           irreversible_class: irrClass,
         });
       }
@@ -855,7 +897,7 @@ export class PaneDriver {
           point,
           box,
           label,
-          irreversible: true,
+          irreversible: isIrreversible,
           irreversible_class: irrClass,
         });
       }
@@ -866,7 +908,7 @@ export class PaneDriver {
           point,
           box,
           label,
-          irreversible: true,
+          irreversible: isIrreversible,
           irreversible_class: irrClass,
         });
       }

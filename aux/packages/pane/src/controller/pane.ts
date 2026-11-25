@@ -48,7 +48,7 @@ export interface Pane {
   /** The core's proc.launch id: only for pane.cdp and proc.signal, never the public pane id. */
   launchId: string;
   closed: boolean;
-  /** Trust-mode gate the pane was opened under (spec 012); not used yet, STUB(T157). */
+  /** Trust-mode gate the pane was opened under (spec 012); refreshed at every act. */
   modeGate?: ModeGate;
   /** Pane clock: ms since pane_opened (design 10). */
   clock(): number;
@@ -59,6 +59,8 @@ export interface ControllerOptions {
   /** Overlay items (live loop, T094 publishes them); lease changes come as {item: "lease"}. */
   onOverlay?(paneId: string, item: OverlayItem | Record<string, unknown>): void;
   approvalWaitMs?: number;
+  /** The minion id for mission_recommendation.minion; defaults to the agent id. */
+  minion?: string;
   idleMs?: number;
   /** Proxy auth username; the core tunnel accepts the token as the password (or as the username). */
   proxyUser?: string;
@@ -75,7 +77,7 @@ export class PaneController {
     this.o = o;
   }
 
-  /** Stores the trust-mode gate and hands it to panes opened after this call (spec 012; STUB(T157) uses it). */
+  /** Stores the trust-mode gate: panes opened after this call get it, open panes at their next act (spec 012). */
   setModeGate(gate: ModeGate | null): void {
     this.modeGate = gate;
   }
@@ -137,6 +139,8 @@ export class PaneController {
         currentUrl: v.url,
         clock: pane.clock,
         approvalWaitMs: this.o.approvalWaitMs,
+        ...(this.o.minion ? { minion: this.o.minion } : {}),
+        ...(this.modeGate ? { modeGate: this.modeGate } : {}),
         onOverlay: (item) => this.o.onOverlay?.(id, item),
       });
       lease.onChange((c: LeaseChange) => this.o.onOverlay?.(id, { item: "lease", t_ms: Math.floor(pane.clock()), state: c.state, holder: c.holder, lease_id: c.leaseId, event_id: c.eventId }));
@@ -203,11 +207,17 @@ export class PaneController {
     const snap = await p.actor.freshSnapshot(opts);
     if (!snap) throw new PaneControlError("snapshot_failed", "could not take a snapshot; try again");
     const note = p.lease.takeNote();
+    await p.actor.observed("snapshot", undefined, snap.element_count);
     return { text: snap.text, url: snap.url, ...(note ? { note } : {}), lease: this.info(p).lease };
   }
 
   async act(paneId: string, agentId: string, request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ActOutcome> {
-    return this.own(paneId, agentId).actor.act(request, opts);
+    const p = this.own(paneId, agentId);
+    if ((p.modeGate ?? null) !== this.modeGate) {
+      p.modeGate = this.modeGate ?? undefined;
+      p.actor.setModeGate(this.modeGate);
+    }
+    return p.actor.act(request, opts);
   }
 
   /** Agent side of pane.lease: yield to paused only (architecture A10). */

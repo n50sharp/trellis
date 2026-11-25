@@ -6,20 +6,24 @@
 // Page.captureScreenshot JPEG q60 stored with blob.put; their hashes ride in the events. A follow-up pane_action
 // with update_of carries the result, approval_state and after_hash. The agent may act only under an agent lease.
 
+import { createHash } from "node:crypto";
 import { CdpError, type CdpCaller } from "../driver/cdp.ts";
 import {
   BATCH_MAX_STEPS,
   type ApprovalRequest,
   type ApprovalResponse,
   type BatchStepAction,
+  type ActInfo,
+  type ModeDecision,
+  type ModeGate,
   type PaneActionRequest,
   PaneDriver,
   type SingleActionResult,
 } from "../driver/actions.ts";
-import { validatePaneUrl } from "../driver/safety.ts";
+import { actionDigest, validatePaneUrl } from "../driver/safety.ts";
 import type { Box } from "../index.ts";
 import type { Point, RefStore, SnapshotResult } from "../driver/snapshot.ts";
-import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob } from "./core.ts";
+import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob, ulid } from "./core.ts";
 import type { Lease, LeaseChange } from "./lease.ts";
 
 /** Longest wait for an owner decision (design decision 8). */
@@ -40,7 +44,7 @@ const ACTUATING = new Set([
 type PageCdp = CdpCaller & { waitForEvent?: PaneDriverWait };
 type PaneDriverWait = NonNullable<ConstructorParameters<typeof PaneDriver>[0]["cdp"]["waitForEvent"]>;
 
-export type StepResult = "ok" | "failed" | "waiting" | "denied";
+export type StepResult = "ok" | "failed" | "waiting" | "denied" | "drafted";
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 
 export interface StepOutcome {
@@ -79,7 +83,11 @@ export interface ActorOptions {
   /** Pane clock: ms since pane_opened (design 10). */
   clock(): number;
   approvalWaitMs?: number;
+  /** The minion this pane belongs to (mission_recommendation.minion); defaults to the agent id. */
+  minion?: string;
   onOverlay?(item: OverlayItem): void;
+  /** Trust-mode gate (spec 012); can also be set later with setModeGate. */
+  modeGate?: ModeGate;
 }
 
 interface StepCtx {
@@ -101,6 +109,8 @@ interface StepCtx {
   approvalError?: string;
   appended?: Promise<void>;
   navigateUrl?: string;
+  mode?: string;
+  modeRule?: string;
 }
 
 /**
@@ -140,6 +150,8 @@ export class PaneActor {
   private busy = false;
   private cur: StepCtx | undefined;
   private abort: AbortController | undefined;
+  private batchOk = false;
+  private gated = false;
 
   constructor(o: ActorOptions) {
     this.o = o;
@@ -162,11 +174,31 @@ export class PaneActor {
       currentUrl: o.currentUrl,
       onApproval: (req) => this.approve(req),
     });
+    if (o.modeGate) this.setModeGate(o.modeGate);
     // A lease change invalidates every agent ref and ends a running action or batch (design decision 7).
     o.lease.onChange((c: LeaseChange) => {
       this.driver.setLease(c.state, c.leaseId);
       this.abort?.abort();
     });
+  }
+
+  /** Sets or clears the trust-mode gate; it applies from the next act (spec 012). */
+  setModeGate(gate: ModeGate | null): void {
+    this.gated = !!gate;
+    this.driver.setModeGate(
+      gate
+        ? (info: ActInfo): ModeDecision => {
+            let d = gate(info);
+            // Operator batch: one confirmation was given before the first step; its steps run without asking again.
+            if (this.batchOk && d.decision === "confirm" && d.mode === "operator") d = { ...d, decision: "allow", rule: "operator_batch_confirmed" };
+            if (this.cur) {
+              this.cur.mode = d.mode;
+              this.cur.modeRule = d.rule;
+            }
+            return d;
+          }
+        : null,
+    );
   }
 
   get nextStep(): number {
@@ -195,6 +227,7 @@ export class PaneActor {
       return out;
     } finally {
       opts.signal?.removeEventListener("abort", onOuter);
+      this.batchOk = false;
       this.abort = undefined;
       this.busy = false;
     }
@@ -209,6 +242,12 @@ export class PaneActor {
     }
     const steps: StepOutcome[] = [];
     let stopped: { code: string; message: string } | undefined;
+    try {
+      const denied = await this.confirmBatch(actions, intent);
+      if (denied) return { ok: false, step: 0, kind: "batch", summary: `Batch not confirmed (${denied.code})`, error: denied };
+    } catch (err) {
+      return reject("E_INTERNAL", String((err as Error)?.message ?? err));
+    }
     for (const a of actions) {
       if (signal.aborted || this.o.lease.state().state !== "agent") {
         stopped = { code: "controller_paused", message: `lease changed to ${this.o.lease.state().state}; batch ended` };
@@ -235,6 +274,42 @@ export class PaneActor {
       if (snap) out.snapshot = snap;
     }
     return out;
+  }
+
+  /** Operator mode: ONE confirmation before the first step of a batch; the steps then run without asking again. */
+  private async confirmBatch(actions: BatchStepAction[], intent: string | undefined): Promise<{ code: string; message: string } | undefined> {
+    this.batchOk = false;
+    if (!this.gated) return undefined;
+    const st = this.driver.getState();
+    let origin = "";
+    try {
+      origin = new URL(st.currentUrl).origin;
+    } catch {
+      // no origin yet
+    }
+    const probe = this.driver.modeProbe({ kind: "click", origin, irreversible: false, irreversible_class: "none", state_changing: true });
+    if (!probe || probe.decision !== "confirm" || probe.mode !== "operator") return undefined;
+    const first = actions.slice(0, 3).map((x) => template(x)).join("; ");
+    const label = clip(`${actions.length} steps: ${first}`, 120);
+    const step = ++this.stepNo;
+    const ctx: StepCtx = { step, kind: "batch", tier: "raw", target_ref: "", label, summary: intent ?? label, secret: false, irreversible: false, before_hash: "", mode: probe.mode, modeRule: probe.rule };
+    const digest = actionDigest({ pane_id: this.o.paneId, document_generation: st.documentGeneration, ref: "", kind: "batch", text: JSON.stringify(actions), origin });
+    this.cur = ctx;
+    let r: ApprovalResponse;
+    try {
+      r = await this.approve({ pane_id: this.o.paneId, document_generation: st.documentGeneration, ref: "", kind: "batch" as never, irreversible_class: "none" as never, digest, label, origin });
+    } finally {
+      this.cur = undefined;
+      ctx.irreversible = false;
+    }
+    await ctx.appended;
+    if (ctx.eventId) await this.appendUpdate(ctx, r.approved ? "ok" : "denied", "");
+    if (r.approved) {
+      this.batchOk = true;
+      return undefined;
+    }
+    const code = ctx.approvalError ?? (r.reason === "expired" ? "approval_expired" : r.reason === "timeout" ? "approval_timeout" : "approval_denied");
+    return { code, message: r.message ?? `batch ${code}` };
   }
 
   private async step(a: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
@@ -298,7 +373,15 @@ export class PaneActor {
     let res: SingleActionResult;
     try {
       // Non-mutating kinds never reach the gate: ledger them first here.
-      if (a.kind === "wait" || (a.kind as string) === "screenshot") await this.appendFirst(ctx, "ok");
+      if (a.kind === "wait" || (a.kind as string) === "screenshot") {
+        // The gate decides these too (read-only: allow); stamp its mode on the first event.
+        const p = this.driver.modeProbe({ kind: a.kind, origin: "", irreversible: false, irreversible_class: "none", state_changing: false } as ActInfo);
+        if (p) {
+          ctx.mode = p.mode;
+          ctx.modeRule = p.rule;
+        }
+        await this.appendFirst(ctx, "ok");
+      }
       res = (await this.driver.act(driverReq, { skipSnapshot: true, signal })) as SingleActionResult;
     } catch (err) {
       const code = errCode(err) || (err instanceof CdpError ? err.code : "E_INTERNAL");
@@ -307,6 +390,11 @@ export class PaneActor {
       this.cur = undefined;
     }
     await ctx.appended;
+    if (!res.ok && res.error.code === "mode_drafted") return this.drafted(ctx, a);
+    if (a.kind === "screenshot" as string && res.ok) {
+      const bytes = (res as { screenshot?: { data: Uint8Array } }).screenshot?.data;
+      await this.observed("screenshot", bytes ? `sha256:${createHash("sha256").update(bytes).digest("hex")}` : undefined);
+    }
     let code = res.ok ? undefined : (res.error.code as string);
     if (code && signal.aborted && ctx.approvalError === "controller_paused") code = "controller_paused";
     if (code && ctx.approvalError && code === "approval_denied") code = ctx.approvalError;
@@ -324,6 +412,56 @@ export class PaneActor {
     const after = denied ? "" : await this.frame();
     await this.appendUpdate(ctx, result, after);
     return { ...out, event_id: ctx.eventId, result, after_hash: after, ...(ctx.approvalState ? { approval_state: ctx.approvalState } : {}) };
+  }
+
+  /** Advisor mode: the step ran nothing; ledger it as drafted and put ONE recommendation on the minion's ledger. */
+  private async drafted(ctx: StepCtx, a: BatchStepAction): Promise<StepOutcome> {
+    await this.appendFirst(ctx, "drafted");
+    const rec_id = `rec-${ulid()}`;
+    const stamp = this.o.ev.stamp ?? {};
+    let origin = "";
+    try {
+      origin = new URL(this.driver.getState().currentUrl).origin;
+    } catch {
+      // keep empty
+    }
+    await appendEvent(this.o.api, this.o.ev, "mission_recommendation", {
+      rec_id,
+      mission_id: stamp.mission_id ?? "",
+      task_id: stamp.task_id,
+      minion: this.o.minion ?? this.o.ev.agentId,
+      pane_id: this.o.paneId,
+      kind: a.kind,
+      label: ctx.label,
+      text: clip(ctx.summary, 200),
+      origin,
+      source: "pane",
+    });
+    return {
+      ok: false,
+      step: ctx.step,
+      kind: ctx.kind,
+      summary: `${ctx.kind} drafted`,
+      event_id: ctx.eventId,
+      result: "drafted",
+      before_hash: ctx.before_hash,
+      error: { code: "mode_drafted", message: `Advisor mode: recommended action ${rec_id} drafted; the owner executes it. Keep observing.` },
+    };
+  }
+
+  /** pane_observed: what the agent looked at (snapshot or screenshot); the stamp adds mission and task. */
+  async observed(kind: "snapshot" | "screenshot", frameHash?: string, nodes?: number): Promise<void> {
+    let origin = "";
+    try {
+      origin = new URL(this.driver.getState().currentUrl).origin;
+    } catch {
+      // keep empty
+    }
+    try {
+      await appendEvent(this.o.api, this.o.ev, "pane_observed", { pane_id: this.o.paneId, kind, origin, frame_hash: frameHash || undefined, nodes });
+    } catch {
+      // an observation record never fails the read
+    }
   }
 
   /** The driver's approval hook: runs before any CDP call of an APPROVAL action (design decision 8). */
@@ -411,11 +549,13 @@ export class PaneActor {
       secret: ctx.secret,
       irreversible: ctx.irreversible,
       approval_request_id: ctx.approvalId,
+      mode: ctx.mode,
+      mode_rule: ctx.modeRule,
     };
   }
 
   /** The step's first pane_action, appended once, before any actuating CDP call. */
-  private appendFirst(ctx: StepCtx, result: "ok" | "waiting"): Promise<void> {
+  private appendFirst(ctx: StepCtx, result: "ok" | "waiting" | "drafted"): Promise<void> {
     if (!ctx.appended) {
       ctx.appended = (async () => {
         const t_ms = Math.max(0, Math.floor(this.o.clock()));
