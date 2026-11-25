@@ -191,7 +191,11 @@ func (r *run) chat(t *testing.T) []chatMsg {
 func (r *run) missionEvents(t *testing.T, box *lxdBox, kind string) []api.EventRecord {
 	t.Helper()
 	var out []api.EventRecord
-	for _, ev := range ofKind(r.rig.boxLedgerAll(t, box), kind) {
+	evs := r.rig.boxLedgerAll(t, box)
+	if box == r.rig.ov { // minion events replicated to the overlord are imported events, read on request only
+		evs = append(evs, r.rig.boxLedgerImported(t, box)...)
+	}
+	for _, ev := range ofKind(evs, kind) {
 		if stringVal(payloadOf(ev)["mission_id"]) == r.missionID {
 			out = append(out, ev)
 		}
@@ -589,7 +593,7 @@ func (r *run) dumpEvidence(t *testing.T) {
 		boxes = append(boxes, m.box)
 	}
 	for _, b := range boxes {
-		tail, _ := b.exec("sh", "-c", "tail -n 60 "+e9AuxLog+" 2>&1")
+		tail, _ := b.exec("sh", "-c", "tail -n 60 "+e9AuxLog+" 2>&1; journalctl -u trellis-aux --no-pager -n 40 -o cat 2>&1")
 		t.Logf("=== %s aux.log tail ===\n%s", b.name, tail)
 		counts := map[string]int{}
 		for from := int64(1); ; {
@@ -611,6 +615,16 @@ func (r *run) dumpEvidence(t *testing.T) {
 			from = res.Events[len(res.Events)-1].Seq + 1
 		}
 		t.Logf("=== %s ledger kinds === %v", b.name, counts)
+		if b == r.rig.ov {
+			imp := map[string]int{}
+			for _, ev := range r.rig.boxLedgerImported(t, b) {
+				imp[ev.NodeID+" "+ev.Kind]++
+			}
+			t.Logf("=== %s imported kinds === %v", b.name, imp)
+		}
+		for _, ev := range r.missionEvents(t, b, "pane_observed") {
+			t.Logf("=== %s pane_observed === %s", b.name, truncate(string(ev.Payload), 300))
+		}
 	}
 	if code, body := r.rig.ownerJSON(t, "GET", "/mission/api/"+url.PathEscape(r.missionID)+"/kanban", nil); code == 200 {
 		t.Logf("=== overlord board === %s", truncate(string(body), 4000))

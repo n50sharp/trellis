@@ -832,6 +832,30 @@ func (r *e9Rig) boxLedgerAll(t *testing.T, box *lxdBox) []api.EventRecord {
 	}
 }
 
+// boxLedgerImported reads every event a box imported by replication (filter.imported, from_seq = import_seq).
+// Since the replication change ledger.read returns a node's own events only; minion events reach the
+// overlord as imported events (specs/012-trust-modes/plan.md D6, ledger/import.go).
+func (r *e9Rig) boxLedgerImported(t *testing.T, box *lxdBox) []api.EventRecord {
+	t.Helper()
+	var out []api.EventRecord
+	from := int64(1)
+	for {
+		raw, err := callBoxRPC(box, e9CoreAdminEP, true, "ledger.read", map[string]any{"from_seq": from, "limit": 500, "filter": map[string]any{"imported": true}})
+		if err != nil {
+			t.Fatalf("%s ledger.read imported: %v", box.name, err)
+		}
+		var res api.LedgerReadResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("decode ledger.read imported: %v", err)
+		}
+		out = append(out, res.Events...)
+		if len(res.Events) < 500 || res.Events[len(res.Events)-1].ImportSeq == 0 {
+			return out
+		}
+		from = res.Events[len(res.Events)-1].ImportSeq + 1
+	}
+}
+
 func (r *e9Rig) canvasURL(path string) string {
 	return "http://" + net.JoinHostPort(r.ovAddr, fleetd.PortFrontDoor) + path
 }
