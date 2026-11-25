@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
@@ -24,9 +25,15 @@ func (s *Server) dispatchUI(ctx context.Context, method string, raw json.RawMess
 		out, err := s.Invites.ListInvites(ctx)
 		return uiResult(out, err)
 	}
+	// api.go strips request_id from params (it is the idempotency key), so p.RequestID is usually empty here;
+	// the Runner then names the request itself.
 	var p term.Params
-	if err := json.Unmarshal(raw, &p); err != nil || p.RequestID == "" || p.Command == "" || len(p.Command) > 4096 {
-		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "term.run needs request_id and command (1..4096)")
+	if err := json.Unmarshal(raw, &p); err != nil || p.Command == "" || len(p.Command) > 4096 || strings.ContainsRune(p.Command, 0) {
+		msg := "term.run needs and command (1..4096, no NUL)"
+		if err != nil {
+			msg += ": " + err.Error()
+		}
+		return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, msg)
 	}
 	if s.Term == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "term.run is not configured on this node")
