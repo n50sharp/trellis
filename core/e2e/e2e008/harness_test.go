@@ -1298,10 +1298,18 @@ WantedBy=multi-user.target
 	box.writeFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
 	box.mustExec(t, "systemctl", "daemon-reload")
 	box.mustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
-	waitUntil(t, 30*time.Second, box.name+" aux.v1 socket ready", func() bool {
-		_, err := box.exec("test", "-S", e8AuxEP)
-		return err == nil
-	})
+	// On a slow start, show the aux log: a startup crash otherwise reads as a bare 30 s timeout.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := box.exec("test", "-S", e8AuxEP); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			logTail, _ := box.exec("sh", "-c", "tail -n 40 "+e8AuxLog+" 2>&1; systemctl status trellis-aux.service --no-pager 2>&1 | tail -n 8")
+			t.Fatalf("timed out after 30s waiting for: %s aux.v1 socket ready\n--- aux log ---\n%s", box.name, logTail)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func (r *e8Rig) chat(t *testing.T, sessionID, prompt string) (string, string) {
