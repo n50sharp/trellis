@@ -1,0 +1,6 @@
+/* Flow bar: thin row of four step links; ember tokens come from theme/ember.css. */
+.flow-nav { display: flex; gap: 0.5rem; padding: 0.4rem 0.75rem; font-size: 0.85rem; }
+.flow-step { padding: 0.2rem 0.7rem; border-radius: 999px; text-decoration: none; color: inherit; opacity: 0.55; border: 1px solid transparent; }
+.flow-step:hover { opacity: 0.9; }
+.flow-step.done { opacity: 0.85; }
+.flow-step.current { opacity: 1; font-weight: 600; border-color: currentColor; }

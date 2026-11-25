@@ -54,6 +54,14 @@ import { handleChanges, type ChangesDeps } from "../changes/api.ts";
 import { handleMode, type ModeApiDeps } from "../trust/api.ts";
 import { handleRecommendation } from "../trust/recommend.ts";
 import { handleAudit, type AuditDeps } from "../trust/audit.ts";
+import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
+
+const FLOW_PAGES: Record<string, string> = {
+  welcome: "/mission/static/welcome.html",
+  mission: "/mission/static/mission-setup.html",
+  team: "/mission/static/team.html",
+  operate: "/mission/static/operate.html",
+};
 
 /** Trust service the mission service may carry (spec 012); the trust routes answer 503 without it. */
 type TrustService = { mode?: ModeApiDeps; recommendations?: Parameters<typeof handleRecommendation>[0]; audit?: AuditDeps };
@@ -65,6 +73,8 @@ export interface MountMissionRoutesOptions {
   themeDir?: string;
   /** change_proposals store port (T149); GET /mission/api/changes answers 503 without it. */
   changes?: ChangesDeps;
+  /** Welcome and flow ports (spec 015): serves GET /mission/api/flow and /mission/api/welcome and forwards /mission by step. */
+  welcome?: WelcomeApiDeps;
 }
 
 export interface MountedMissionRoutes {
@@ -401,6 +411,22 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         res.writeHead(302, { Location: "/mission/" });
         res.end();
         return true;
+      }
+
+      // Welcome deps come from options, or late-bound on the service (wire_ui_overlord sets service.welcome).
+      const welcome = options.welcome ?? ((options.getService ? options.getService() : currentService) as { welcome?: WelcomeApiDeps } | undefined)?.welcome;
+
+      if (welcome && pathname.startsWith("/mission/api/")) {
+        if (await handleWelcome(welcome, req, res)) return true;
+      }
+
+      if (welcome && (pathname === "/mission/" || pathname === "/mission/static/setup.html") && (method === "GET" || method === "HEAD")) {
+        const flow = await welcome.flow.get(welcome.owner(req) ?? "");
+        if (flow.step !== "operate") {
+          res.writeHead(302, { Location: FLOW_PAGES[flow.step] ?? FLOW_PAGES.welcome });
+          res.end();
+          return true;
+        }
       }
 
       if (pathname === "/mission/api/missions") {

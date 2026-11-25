@@ -652,6 +652,12 @@ export function mountTeam(root, opts = {}) {
 }
 
 if (typeof document !== "undefined") {
+  import("./flow-nav.mjs")
+    .then((m) => m.mountFlowNav(document.getElementById("flow-slot"), { current: "team" }))
+    .catch(() => {});
+}
+
+if (typeof document !== "undefined") {
   const root = document.getElementById("team-root");
   if (root) mountTeam(root);
 }

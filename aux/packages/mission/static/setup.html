@@ -20,7 +20,9 @@
       </div>
     </header>
 
+    <div id="flow-slot"></div>
     <main id="setup-root" class="setup-wrap">
+      <p><a id="back-to-flow" href="/mission/static/welcome.html">Back to the new flow</a></p>
       <section class="hero">
         <h1>Set up your <em>fleet.</em></h1>
         <p class="hero-sub">
@@ -126,5 +128,9 @@
 
     <script type="module" src="/mission/static/stop.mjs"></script>
     <script type="module" src="./setup.mjs"></script>
+    <script type="module">
+      import { mountFlowNav } from "./flow-nav.mjs";
+      mountFlowNav(document.getElementById("flow-slot"), { current: "" });
+    </script>
   </body>
 </html>

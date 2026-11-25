@@ -494,6 +494,12 @@ export function mountMissionSetup({
 }
 
 if (typeof document !== "undefined") {
+  import("./flow-nav.mjs")
+    .then((m) => m.mountFlowNav(document.getElementById("flow-slot"), { current: "mission" }))
+    .catch(() => {});
+}
+
+if (typeof document !== "undefined") {
   const api = mountMissionSetup();
   const assistSlot = document.getElementById("assist-slot");
   if (assistSlot) {

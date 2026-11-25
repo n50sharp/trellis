@@ -431,6 +431,12 @@ export function mountWelcome(root, opts = {}) {
 }
 
 if (typeof document !== "undefined") {
+  import("./flow-nav.mjs")
+    .then((m) => m.mountFlowNav(document.getElementById("flow-slot"), { current: "welcome" }))
+    .catch(() => {});
+}
+
+if (typeof document !== "undefined") {
   const root = document.getElementById("welcome-root");
   if (root) mountWelcome(root);
 }
