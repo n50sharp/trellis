@@ -1,0 +1,540 @@
+// Trellis Terminal panel (spec 015 design decision 7, scenario 6; tasks.md 'HTTP shapes' /mission/api/terminal; T209).
+// Plain ES module, no build step. All text goes in through textContent; never writes innerHTML.
+
+export const PLACEHOLDER_TEXT = "Every command waits for your OK and is recorded. Do not type secrets.";
+export const MAX_OUTPUT_BYTES = 32 * 1024;
+
+export const SAMPLE_FIXTURE = {
+  machines: [
+    { node_id: "overlord", host: "overlord.example.test", os: "linux", role: "overlord", state: "active", online: true },
+    { node_id: "node-1", host: "node-1.example.test", os: "linux", role: "minion", state: "active", online: true },
+  ],
+  rows: [
+    {
+      request_id: "t-sample-1",
+      node: "node-1",
+      command: "hostname",
+      by: "owner@example.test",
+      state: "done",
+      exit_code: 0,
+      output: "node-1.example.test\n",
+      truncated: false,
+      bytes: 20,
+      duration_ms: 14,
+      decision: "allow",
+      at: "2026-11-25T00:00:00.000Z",
+    },
+  ],
+};
+
+function el(doc, tag, cls, text) {
+  const n = doc.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null && text !== "") n.textContent = String(text);
+  return n;
+}
+
+function ensureStylesheet(doc) {
+  if (!doc?.head || typeof doc.querySelector !== "function") return;
+  if (doc.querySelector('link[data-terminal-css="1"]')) return;
+  const href = import.meta?.url ? new URL("./terminal.css", import.meta.url).href : "/mission/static/terminal.css";
+  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
+  const link = doc.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  link.setAttribute("data-terminal-css", "1");
+  doc.head.append(link);
+}
+
+/** Pick online machines (overlord included) and default to the first minion. */
+export function selectMachines(rawList) {
+  const online = (Array.isArray(rawList) ? rawList : []).filter((m) => m && m.node_id && m.online !== false);
+  const firstMinion = online.find((m) => m.role !== "overlord");
+  const defaultNode = firstMinion ? firstMinion.node_id : (online[0]?.node_id ?? "");
+  return { machines: online, defaultNode };
+}
+
+/** Truncate output to at most 32 KiB (UTF-8 byte length) and report whether it was cut. */
+export function clipOutput(raw, truncatedFlag = false) {
+  const text = typeof raw === "string" ? raw : "";
+  if (!text) return { text: "", cut: Boolean(truncatedFlag) };
+  const enc = new TextEncoder();
+  const bytes = enc.encode(text);
+  if (bytes.length <= MAX_OUTPUT_BYTES) {
+    return { text, cut: Boolean(truncatedFlag) };
+  }
+  const dec = new TextDecoder("utf-8", { fatal: false });
+  return { text: dec.decode(bytes.subarray(0, MAX_OUTPUT_BYTES)), cut: true };
+}
+
+/** Format a human-readable state/decision label for a terminal row. */
+export function formatDecisionState(row, nowMs) {
+  const rawState = String(row?.state ?? "awaiting_approval");
+  const expMs = row?.expires_at ? Date.parse(row.expires_at) : NaN;
+  const isExpired = rawState === "expired" || (rawState === "awaiting_approval" && Number.isFinite(expMs) && nowMs >= expMs);
+  const state = isExpired ? "expired" : rawState;
+
+  if (state === "awaiting_approval") return { state, label: "waits for your OK" };
+  if (state === "running") return { state, label: "running" };
+  if (state === "denied") return { state, label: "denied" };
+  if (state === "expired") return { state, label: "expired" };
+  if (state === "refused") {
+    const dec = String(row?.decision ?? "").toLowerCase();
+    if (dec === "forbid") return { state, label: "refused by policy" };
+    if (dec === "stopped") return { state, label: "stopped" };
+    return { state, label: dec ? `refused (${dec})` : "refused by policy" };
+  }
+  if (state === "failed") {
+    const dec = String(row?.decision ?? "").toLowerCase();
+    if (dec === "stopped") return { state, label: "stopped" };
+    if (dec === "forbid") return { state, label: "refused by policy" };
+    return { state, label: "failed" };
+  }
+  return { state, label: "done" };
+}
+
+function readErrorMessage(body, status) {
+  const code = body?.error?.code;
+  const msg = body?.error?.message;
+  if (code && msg) return `${code}: ${msg}`;
+  if (code) return String(code);
+  if (msg) return String(msg);
+  return `Request failed (${status})`;
+}
+
+/** Mount the Terminal panel into `el`. */
+export function mountTerminal(container, opts = {}) {
+  const doc = opts.doc ?? container.ownerDocument;
+  ensureStylesheet(doc);
+
+  const apiBase = opts.apiBase ?? "/mission/api";
+  const stopRoute = opts.stopRoute === undefined ? "/ops/stop" : opts.stopRoute;
+  const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const ES = opts.EventSource === undefined ? (typeof EventSource === "function" ? EventSource : null) : opts.EventSource;
+  const now = opts.now ?? (() => Date.now());
+  const setTimer = opts.setInterval ?? ((fn, ms) => globalThis.setInterval(fn, ms));
+  const clearTimer = opts.clearInterval ?? ((id) => globalThis.clearInterval(id));
+
+  const root = el(doc, "div", "term-root");
+
+  // Header bar with machine picker & sample-data indicator
+  const bar = el(doc, "div", "term-bar");
+  const title = el(doc, "span", "term-title", "Terminal");
+  const controls = el(doc, "div", "term-controls");
+
+  const machineSelect = el(doc, "select", "term-machine");
+  machineSelect.id = "term-machine";
+  machineSelect.setAttribute("aria-label", "Target machine");
+
+  const sampleTag = el(doc, "span", "term-sample-tag", "Sample data");
+  sampleTag.hidden = true;
+
+  controls.append(sampleTag, machineSelect);
+  bar.append(title, controls);
+
+  const stoppedLine = el(doc, "div", "term-stopped-line", "Stopped");
+  stoppedLine.hidden = true;
+
+  const errorLine = el(doc, "div", "term-error");
+  errorLine.hidden = true;
+
+  const logEl = el(doc, "div", "term-log");
+  logEl.setAttribute("role", "log");
+  logEl.setAttribute("aria-live", "polite");
+
+  const form = el(doc, "form", "term-form");
+  const promptEl = el(doc, "span", "term-prompt", "$");
+  const input = el(doc, "input", "term-input");
+  input.type = "text";
+  input.placeholder = PLACEHOLDER_TEXT;
+  input.setAttribute("aria-label", "Terminal command");
+  input.setAttribute("autocomplete", "off");
+  input.setAttribute("spellcheck", "false");
+  form.append(promptEl, input);
+
+  root.append(bar, stoppedLine, errorLine, logEl, form);
+  container.replaceChildren(root);
+
+  let closed = false;
+  let sampleMode = false;
+  let stopped = Boolean(opts.stopped) || Boolean(doc.body?.classList?.contains?.("fleet-stopped"));
+  let selectedNode = "";
+  let machines = [];
+  let rows = [];
+  const inFlightDecisions = new Set();
+
+  // Command history for Up/Down arrow keys
+  const history = [];
+  let historyIdx = -1;
+  let draftCommand = "";
+
+  function setError(msg) {
+    if (!msg) {
+      errorLine.hidden = true;
+      errorLine.textContent = "";
+    } else {
+      errorLine.textContent = String(msg);
+      errorLine.hidden = false;
+    }
+  }
+
+  function applyStoppedUI() {
+    const isStopped = stopped || Boolean(doc.body?.classList?.contains?.("fleet-stopped"));
+    input.disabled = isStopped;
+    stoppedLine.hidden = !isStopped;
+  }
+
+  function renderMachineOptions() {
+    machineSelect.replaceChildren();
+    if (machines.length === 0) {
+      const opt = el(doc, "option", "", "No online machines");
+      opt.value = "";
+      machineSelect.append(opt);
+      selectedNode = "";
+      machineSelect.value = "";
+      return;
+    }
+    for (const m of machines) {
+      const label = m.host && m.host !== m.node_id ? `${m.node_id} (${m.host})` : m.node_id;
+      const suffix = m.role === "overlord" ? " [overlord]" : "";
+      const opt = el(doc, "option", "", `${label}${suffix}`);
+      opt.value = m.node_id;
+      machineSelect.append(opt);
+    }
+    if (!selectedNode || !machines.some((m) => m.node_id === selectedNode)) {
+      selectedNode = selectMachines(machines).defaultNode;
+    }
+    machineSelect.value = selectedNode;
+  }
+
+  function renderLog() {
+    if (rows.length === 0) {
+      logEl.replaceChildren(el(doc, "div", "term-empty", "No commands yet. Type a command below and press Enter."));
+      return;
+    }
+
+    const nowMs = now();
+    const fragmentNodes = [];
+    for (const row of rows) {
+      const entry = el(doc, "div", "term-entry");
+      entry.dataset.requestId = row.request_id;
+      const { state, label } = formatDecisionState(row, nowMs);
+      entry.dataset.state = state;
+
+      const cmdRow = el(doc, "div", "term-cmd-row");
+      const cmdText = el(doc, "span", "term-cmd", `${row.node}$ ${row.command}`);
+      cmdRow.append(cmdText);
+
+      if (state === "awaiting_approval") {
+        const actions = el(doc, "div", "term-actions");
+        const busy = inFlightDecisions.has(row.request_id);
+        const runBtn = el(doc, "button", "term-btn term-btn-run", "Run");
+        runBtn.type = "button";
+        runBtn.disabled = busy;
+        runBtn.addEventListener("click", () => {
+          void decide(row.request_id, "approve");
+        });
+
+        const cancelBtn = el(doc, "button", "term-btn term-btn-cancel", "Cancel");
+        cancelBtn.type = "button";
+        cancelBtn.disabled = busy;
+        cancelBtn.addEventListener("click", () => {
+          void decide(row.request_id, "deny");
+        });
+
+        actions.append(runBtn, cancelBtn);
+        cmdRow.append(actions);
+      }
+
+      entry.append(cmdRow);
+
+      const meta = el(doc, "div", "term-meta");
+      meta.append(el(doc, "span", `term-state-${state}`, label));
+      if (row.exit_code !== undefined && row.exit_code !== null) {
+        meta.append(el(doc, "span", "term-exit", `exit ${row.exit_code}`));
+      }
+      if (row.duration_ms !== undefined && row.duration_ms !== null) {
+        meta.append(el(doc, "span", "term-dur", `${row.duration_ms}ms`));
+      }
+      if (row.request_id) {
+        meta.append(el(doc, "span", "term-id", row.request_id));
+      }
+      entry.append(meta);
+
+      if (typeof row.output === "string" && (row.output.length > 0 || state === "done")) {
+        const clipped = clipOutput(row.output, row.truncated);
+        if (clipped.text.length > 0) {
+          const pre = el(doc, "pre", "term-output");
+          pre.textContent = clipped.text;
+          entry.append(pre);
+        }
+        if (clipped.cut) {
+          entry.append(el(doc, "div", "term-cut-note", "output cut at 32 KiB"));
+        }
+      } else if (row.truncated) {
+        entry.append(el(doc, "div", "term-cut-note", "output cut at 32 KiB"));
+      }
+
+      fragmentNodes.push(entry);
+    }
+
+    logEl.replaceChildren(...fragmentNodes);
+    logEl.scrollTop = logEl.scrollHeight || 0;
+  }
+
+  function upsertRow(updated) {
+    const idx = rows.findIndex((r) => r.request_id === updated.request_id);
+    if (idx >= 0) {
+      rows[idx] = { ...rows[idx], ...updated };
+    } else {
+      rows.push(updated);
+      if (rows.length > 50) rows = rows.slice(-50);
+    }
+  }
+
+  async function decide(requestId, decision) {
+    if (closed || inFlightDecisions.has(requestId)) return;
+    const row = rows.find((r) => r.request_id === requestId);
+    if (!row || formatDecisionState(row, now()).state !== "awaiting_approval") return;
+
+    inFlightDecisions.add(requestId);
+    renderLog();
+    setError("");
+
+    try {
+      if (!doFetch) throw new Error("fetch unavailable");
+      const res = await doFetch(`${apiBase}/terminal/${encodeURIComponent(requestId)}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(readErrorMessage(body, res.status));
+        return;
+      }
+      upsertRow({
+        request_id: requestId,
+        state: body.state ?? (decision === "approve" ? "running" : "denied"),
+        decision,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send decision");
+    } finally {
+      inFlightDecisions.delete(requestId);
+      renderLog();
+    }
+  }
+
+  async function submitCommand() {
+    if (closed) return;
+    applyStoppedUI();
+    if (input.disabled) return;
+
+    const command = String(input.value ?? "");
+    if (!command.trim()) return;
+    const node = machineSelect.value || selectedNode;
+    if (!node) {
+      setError("No online machine selected");
+      return;
+    }
+
+    setError("");
+    if (history.length === 0 || history[history.length - 1] !== command) {
+      history.push(command);
+    }
+    historyIdx = -1;
+    draftCommand = "";
+    input.value = "";
+
+    try {
+      if (!doFetch) throw new Error("fetch unavailable");
+      const res = await doFetch(`${apiBase}/terminal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ node, command }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(readErrorMessage(body, res.status));
+        return;
+      }
+      upsertRow({
+        request_id: body.request_id,
+        node: body.node ?? node,
+        command: body.command ?? command,
+        state: body.state ?? "awaiting_approval",
+        expires_at: body.expires_at,
+        at: body.at ?? new Date(now()).toISOString(),
+      });
+      renderLog();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to submit command");
+    }
+  }
+
+  async function loadMachines() {
+    if (typeof opts.getMachines === "function") {
+      const list = await opts.getMachines();
+      machines = selectMachines(list).machines;
+      renderMachineOptions();
+      return true;
+    }
+    if (!doFetch) return false;
+    try {
+      const res = await doFetch(`${apiBase}/machines`, { headers: { Accept: "application/json" } });
+      if (!res.ok) return false;
+      const body = await res.json().catch(() => null);
+      const list = Array.isArray(body?.machines) ? body.machines : Array.isArray(body) ? body : null;
+      if (!list) return false;
+      machines = selectMachines(list).machines;
+      renderMachineOptions();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function loadRows() {
+    if (!doFetch) return false;
+    try {
+      const res = await doFetch(`${apiBase}/terminal`, { headers: { Accept: "application/json" } });
+      if (!res.ok) return false;
+      const body = await res.json().catch(() => null);
+      if (!body || !Array.isArray(body.rows)) return false;
+      rows = body.rows.slice(-50);
+      renderLog();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function loadStopState() {
+    if (opts.stopped !== undefined) {
+      stopped = Boolean(opts.stopped);
+      applyStoppedUI();
+      return;
+    }
+    if (!stopRoute || !doFetch) {
+      applyStoppedUI();
+      return;
+    }
+    try {
+      const res = await doFetch(stopRoute, { headers: { Accept: "application/json" } });
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body && typeof body.stopped === "boolean") {
+          stopped = body.stopped;
+        }
+      }
+    } catch {
+      /* ignore stop check failure */
+    }
+    applyStoppedUI();
+  }
+
+  async function refresh() {
+    if (closed) return;
+    const [okMachines, okRows] = await Promise.all([loadMachines(), loadRows(), loadStopState()]);
+    if (closed) return;
+    if (!okMachines && !okRows) {
+      sampleMode = true;
+      sampleTag.hidden = false;
+      machines = selectMachines(SAMPLE_FIXTURE.machines).machines;
+      rows = SAMPLE_FIXTURE.rows.map((r) => ({ ...r }));
+      renderMachineOptions();
+      renderLog();
+    } else {
+      sampleMode = false;
+      sampleTag.hidden = true;
+      if (!okMachines) {
+        machines = selectMachines(SAMPLE_FIXTURE.machines).machines;
+        renderMachineOptions();
+      }
+      if (!okRows) {
+        renderLog();
+      }
+    }
+  }
+
+  machineSelect.addEventListener("change", () => {
+    selectedNode = machineSelect.value;
+  });
+
+  form.addEventListener("submit", (ev) => {
+    ev?.preventDefault?.();
+    void submitCommand();
+  });
+
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault?.();
+      void submitCommand();
+      return;
+    }
+    if (ev.key === "ArrowUp") {
+      if (history.length === 0) return;
+      ev.preventDefault?.();
+      if (historyIdx === -1) {
+        draftCommand = String(input.value ?? "");
+        historyIdx = history.length - 1;
+      } else if (historyIdx > 0) {
+        historyIdx -= 1;
+      }
+      input.value = history[historyIdx];
+      return;
+    }
+    if (ev.key === "ArrowDown") {
+      if (historyIdx === -1) return;
+      ev.preventDefault?.();
+      if (historyIdx < history.length - 1) {
+        historyIdx += 1;
+        input.value = history[historyIdx];
+      } else {
+        historyIdx = -1;
+        input.value = draftCommand;
+      }
+    }
+  });
+
+  let stream = null;
+  if (ES) {
+    try {
+      const streamUrl = opts.streamUrl ?? `${apiBase}/stream`;
+      stream = new ES(streamUrl);
+      stream.addEventListener?.("terminal", () => {
+        if (!closed) void loadRows();
+      });
+    } catch {
+      stream = null;
+    }
+  }
+
+  const expiryTimer = setTimer(() => {
+    if (closed) return;
+    applyStoppedUI();
+    if (rows.some((r) => r.state === "awaiting_approval")) {
+      renderLog();
+    }
+  }, 5000);
+  expiryTimer?.unref?.();
+
+  applyStoppedUI();
+  renderMachineOptions();
+  renderLog();
+  void refresh();
+
+  return {
+    refresh,
+    setStopped(next) {
+      stopped = Boolean(next);
+      applyStoppedUI();
+    },
+    close() {
+      closed = true;
+      stream?.close?.();
+      clearTimer(expiryTimer);
+    },
+  };
+}

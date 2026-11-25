@@ -1,0 +1,236 @@
+/* Trellis Terminal panel (spec 015 design decision 7, scenario 6; T209).
+   Uses ember.css tokens; never sets another page background. */
+
+.term-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-height: 0; /* fit the Operation page slot; the log scrolls, the form stays visible */
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.term-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  font-family: var(--font-sans);
+}
+
+.term-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.term-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.term-machine {
+  min-width: 150px;
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.term-sample-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--attn);
+  color: var(--attn-text);
+  background: var(--bg-2);
+}
+
+.term-stopped-line {
+  padding: 6px 12px;
+  background: rgba(201, 45, 15, 0.14);
+  border-bottom: 1px solid var(--danger);
+  color: var(--block-text);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.term-error {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--block-text);
+  font-size: 12px;
+}
+
+.term-log {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.term-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.term-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.term-entry:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.term-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.term-cmd {
+  color: var(--accent);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.term-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.term-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-2);
+  background: var(--elev);
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.term-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.term-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.term-btn-run {
+  background: var(--grad-btn);
+  border-color: var(--accent);
+}
+
+.term-btn-cancel {
+  color: var(--block-text);
+  border-color: var(--block);
+}
+
+.term-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.term-state-awaiting_approval {
+  color: var(--attn-text);
+}
+
+.term-state-running {
+  color: var(--accent);
+}
+
+.term-state-done {
+  color: var(--ok-text);
+}
+
+.term-state-refused,
+.term-state-denied,
+.term-state-failed {
+  color: var(--block-text);
+}
+
+.term-state-expired {
+  color: var(--off-text);
+}
+
+.term-output {
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.term-cut-note {
+  font-size: 11px;
+  color: var(--attn-text);
+}
+
+.term-form {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
+.term-prompt {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.term-input {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.term-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
