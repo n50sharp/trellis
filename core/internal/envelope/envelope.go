@@ -352,6 +352,7 @@ func DefaultKnownKinds() map[string]bool {
 	for _, k := range []string{
 		"task.assign",
 		"task.cancel",
+		"task.steer",
 		"task.claim",
 		"task.progress",
 		"task.result",

@@ -120,7 +120,7 @@ func TestCheckRefusals(t *testing.T) {
 		reason string
 	}{
 		{"malformed", []byte(`{"v":1,`), "", ReasonBadSchema},
-		{"unknown kind unsigned", sealRaw(t, mut(func(e *envelope.Envelope) { e.Kind = "task.steer" }), nil), "", ReasonUnknownKind},
+		{"unknown kind unsigned", sealRaw(t, mut(func(e *envelope.Envelope) { e.Kind = "task.bogus" }), nil), "", ReasonUnknownKind},
 		{"unknown kind signed", sealRaw(t, mut(func(e *envelope.Envelope) { e.Kind = "bogus" }), k.node), "", ReasonUnknownKind},
 		{"unsigned", sealRaw(t, hb("m1"), nil), "", ReasonUnsigned},
 		{"tampered", tampered, "", ReasonBadSignature},

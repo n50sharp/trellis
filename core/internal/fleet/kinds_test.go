@@ -99,6 +99,7 @@ func TestKindTable(t *testing.T) {
 		"memory.items":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.memory.items", "work", "payloads/memory.items.json"},
 		"change.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.change.propose", "work", "payloads/change.propose.json"},
 		"mission.mode":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.mission.mode", "work", "payloads/mission.mode.json"},
+		"task.steer":     {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.steer", "work", "payloads/task.steer.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))
@@ -116,8 +117,8 @@ func TestKindTable(t *testing.T) {
 			t.Errorf("%s: payload schema not loaded", name)
 		}
 	}
-	if _, ok := k.Lookup("task.steer"); ok {
-		t.Error("task.steer is a sprint-10 kind (spec 009 O10a), not in the sprint-9 table")
+	if spec, ok := k.Lookup("task.steer"); !ok || spec.Direction != "O2M" || spec.Origin != "X" || spec.Scope != "work" {
+		t.Errorf("task.steer (spec 009 O10a) = %+v, %v; want O2M, origin X, scope work", spec, ok)
 	}
 	s, err := k.SubjectFor("heartbeat", "m1")
 	if err != nil || s != "trellis.v1.m.m1.evt.heartbeat" {

@@ -1,0 +1,29 @@
+{
+  "title": "task.steer",
+  "description": "Owner text for a task a minion runs (specs/009-missions O10a); the minion hands it to the running turn and records the E28 steer event, or keeps it as a note when the task is not running.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "text"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "by": {
+      "type": "string",
+      "description": "Who steers: human:<login> or overlord."
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "mission_id": {
+      "type": "string",
+      "description": "Set when the task belongs to a mission (spec 009); minions never hold mission state."
+    }
+  }
+}
