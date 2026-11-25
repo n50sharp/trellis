@@ -233,6 +233,7 @@ type coordNode struct {
 	heartbeatS int
 	forceRealm bool
 	proc       *managedProc
+	svc        string // set when attached to an installed overlord service (T188)
 }
 
 type coordServer struct {
@@ -242,6 +243,7 @@ type coordServer struct {
 	overlordKey string
 	memberKey   string
 	token       string
+	attach      attachCfg
 	ov          *coordNode
 	imp         *coordNode
 	helloCancel func()
@@ -288,6 +290,7 @@ func runCoordinatorMain() error {
 		overlordKey: overlordKey,
 		memberKey:   strings.TrimSpace(os.Getenv("TRELLIS_E2E_MEMBER_AUTHKEY_FILE")),
 		token:       token,
+		attach:      attachFromEnv(),
 	}
 	defer cs.cleanupAll()
 
@@ -329,6 +332,9 @@ func (cs *coordServer) cleanupAll() {
 		cs.hbCancel = nil
 	}
 	for _, n := range []*coordNode{cs.imp, cs.ov} {
+		if n != nil && n.svc != "" {
+			continue // an installed overlord is not the coordinator's to stop, log out or delete
+		}
 		if n != nil {
 			n.stop()
 			logoutTSNetRaw(n.stateDir, n.hostname)
@@ -433,6 +439,9 @@ func (cs *coordServer) newCoordNode(name, hostname string, heartbeatS int, force
 }
 
 func (n *coordNode) start(trellisdExe, policyDir string) error {
+	if n.svc != "" {
+		return n.svcStart()
+	}
 	if n.proc != nil {
 		return nil
 	}
@@ -481,6 +490,10 @@ func (n *coordNode) start(trellisdExe, policyDir string) error {
 }
 
 func (n *coordNode) stop() {
+	if n != nil && n.svc != "" {
+		_ = n.svcCtl("Stop")
+		return
+	}
 	if n != nil && n.proc != nil {
 		n.proc.stop()
 		n.proc = nil
@@ -488,6 +501,10 @@ func (n *coordNode) stop() {
 }
 
 func (n *coordNode) kill9() {
+	if n != nil && n.svc != "" {
+		_ = n.svcCtl("Stop")
+		return
+	}
 	if n != nil && n.proc != nil {
 		n.proc.kill9()
 		n.proc = nil
@@ -528,7 +545,10 @@ func (cs *coordServer) handleEnsureOverlord(w http.ResponseWriter, r *http.Reque
 	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if cs.ov != nil && ((req.HeartbeatS > 0 && cs.ov.heartbeatS != req.HeartbeatS) || (desiredHost != "" && cs.ov.hostname != desiredHost)) {
+	if cs.ov == nil && cs.attach.admin != "" {
+		cs.ov = cs.attach.node()
+	}
+	if cs.ov != nil && cs.ov.svc == "" && ((req.HeartbeatS > 0 && cs.ov.heartbeatS != req.HeartbeatS) || (desiredHost != "" && cs.ov.hostname != desiredHost)) {
 		cs.ov.stop()
 		logoutTSNetRaw(cs.ov.stateDir, cs.ov.hostname)
 		_ = os.RemoveAll(cs.ov.root)
@@ -949,4 +969,61 @@ func (cs *coordServer) handleSubHBWait(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Attach mode (T188, scripts/e2e-winov.sh): the coordinator runs on a Windows host whose overlord was installed
+// with install.ps1 -Overlord (service TrellisBoot). It drives that overlord's admin pipe and never owns its files.
+
+type attachCfg struct {
+	admin, state, host, svc string
+}
+
+func attachFromEnv() attachCfg {
+	a := attachCfg{
+		admin: strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_ADMIN")),
+		state: strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_STATE")),
+		host:  strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_HOST")),
+		svc:   strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_SERVICE")),
+	}
+	if a.svc == "" {
+		a.svc = "TrellisBoot"
+	}
+	if a.state == "" {
+		a.state = `C:\ProgramData\Trellis\state`
+	}
+	return a
+}
+
+func (a attachCfg) node() *coordNode {
+	return &coordNode{name: "installed", stateDir: a.state, adminEP: a.admin, hostname: a.host, svc: a.svc}
+}
+
+func (n *coordNode) svcCtl(verb string) error {
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", verb+"-Service -Name "+n.svc).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s-Service %s: %v: %s", verb, n.svc, err, out)
+	}
+	return nil
+}
+
+func (n *coordNode) svcStart() error {
+	hello := func() error {
+		_, err := callJSONRPC(n.adminEP, true, "core.hello", map[string]any{"client_version": "0.1.0", "api": []string{"core.v1"}})
+		return err
+	}
+	if hello() == nil {
+		return nil
+	}
+	if err := n.svcCtl("Start"); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if hello() == nil {
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return fmt.Errorf("installed overlord %s: admin endpoint %s not ready", n.svc, n.adminEP)
 }

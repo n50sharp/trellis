@@ -301,6 +301,7 @@ type coordNode struct {
 	credTTLS    int
 	requireCred bool
 	proc        *managedProc
+	svc         string // set when attached to an installed overlord service (T188)
 }
 
 type coordServer struct {
@@ -312,6 +313,7 @@ type coordServer struct {
 	minionKey   string
 	overlordKey string
 	token       string
+	attach      attachCfg
 	ov          *coordNode
 	subCancel   func()
 	subCh       <-chan fleetd.Delivery
@@ -367,6 +369,7 @@ func runCoordinatorMain() error {
 		overlordKey: overlordKey,
 		minionKey:   strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUTHKEY_FILE")),
 		token:       token,
+		attach:      attachFromEnv(),
 	}
 	defer cs.cleanupAll()
 
@@ -402,6 +405,9 @@ func (cs *coordServer) cleanupAll() {
 	if cs.subCancel != nil {
 		cs.subCancel()
 		cs.subCancel = nil
+	}
+	if cs.ov != nil && cs.ov.svc != "" {
+		cs.ov = nil // an installed overlord is not the coordinator's to delete
 	}
 	if cs.ov != nil {
 		cs.ov.stop()
@@ -440,6 +446,7 @@ func (cs *coordServer) handler() http.Handler {
 	mux.HandleFunc("/healthz", authMethod(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		writeHTTPJSON(w, map[string]bool{"ok": true})
 	}))
+	cs.registerWinOv(mux, auth)
 	mux.HandleFunc("/v1/reset", auth(cs.handleReset))
 	mux.HandleFunc("/v1/ensure-overlord", auth(cs.handleEnsureOverlord))
 	mux.HandleFunc("/v1/stop-overlord", auth(cs.handleStopOverlord))
@@ -525,6 +532,9 @@ func (cs *coordServer) newCoordNode(name, hostname string, hbS, leaseS, credTTLS
 }
 
 func (n *coordNode) start(trellisdExe, policyDir string) error {
+	if n.svc != "" {
+		return n.svcStart()
+	}
 	if n.proc != nil {
 		return nil
 	}
@@ -563,6 +573,10 @@ func (n *coordNode) start(trellisdExe, policyDir string) error {
 }
 
 func (n *coordNode) stop() {
+	if n != nil && n.svc != "" {
+		_ = n.svcCtl("Stop")
+		return
+	}
 	if n != nil && n.proc != nil {
 		n.proc.stop()
 		n.proc = nil
@@ -570,6 +584,10 @@ func (n *coordNode) stop() {
 }
 
 func (n *coordNode) kill9() {
+	if n != nil && n.svc != "" {
+		_ = n.svcCtl("Stop")
+		return
+	}
 	if n != nil && n.proc != nil {
 		n.proc.kill9()
 		n.proc = nil
@@ -619,7 +637,10 @@ func (cs *coordServer) handleEnsureOverlord(w http.ResponseWriter, r *http.Reque
 	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if cs.ov != nil && ((req.HeartbeatS > 0 && cs.ov.heartbeatS != req.HeartbeatS) ||
+	if cs.ov == nil && cs.attach.admin != "" {
+		cs.ov = cs.attach.node()
+	}
+	if cs.ov != nil && cs.ov.svc == "" && ((req.HeartbeatS > 0 && cs.ov.heartbeatS != req.HeartbeatS) ||
 		(req.LeaseS > 0 && cs.ov.leaseS != req.LeaseS) ||
 		(req.CredTTLS > 0 && cs.ov.credTTLS != req.CredTTLS) ||
 		cs.ov.requireCred != req.RequireCred ||
@@ -1112,4 +1133,61 @@ func makeDeterministicBytes(size int, seed byte) []byte {
 		b[i] = byte((int(seed) + i*31) & 0xff)
 	}
 	return b
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Attach mode (T188, scripts/e2e-winov.sh): the coordinator runs on a Windows host whose overlord was installed
+// with install.ps1 -Overlord (service TrellisBoot). It drives that overlord's admin pipe and never owns its files.
+
+type attachCfg struct {
+	admin, state, host, svc string
+}
+
+func attachFromEnv() attachCfg {
+	a := attachCfg{
+		admin: strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_ADMIN")),
+		state: strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_STATE")),
+		host:  strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_HOST")),
+		svc:   strings.TrimSpace(os.Getenv("TRELLIS_E2E_COORD_ATTACH_SERVICE")),
+	}
+	if a.svc == "" {
+		a.svc = "TrellisBoot"
+	}
+	if a.state == "" {
+		a.state = `C:\ProgramData\Trellis\state`
+	}
+	return a
+}
+
+func (a attachCfg) node() *coordNode {
+	return &coordNode{name: "installed", stateDir: a.state, adminEP: a.admin, hostname: a.host, svc: a.svc}
+}
+
+func (n *coordNode) svcCtl(verb string) error {
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", verb+"-Service -Name "+n.svc).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s-Service %s: %v: %s", verb, n.svc, err, out)
+	}
+	return nil
+}
+
+func (n *coordNode) svcStart() error {
+	hello := func() error {
+		_, err := callJSONRPC(n.adminEP, true, "core.hello", map[string]any{"client_version": "0.1.0", "api": []string{"core.v1"}})
+		return err
+	}
+	if hello() == nil {
+		return nil
+	}
+	if err := n.svcCtl("Start"); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if hello() == nil {
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return fmt.Errorf("installed overlord %s: admin endpoint %s not ready", n.svc, n.adminEP)
 }
