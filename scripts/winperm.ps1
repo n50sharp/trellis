@@ -48,8 +48,11 @@ if (-not $AfterReboot) {
   $sig = Get-AuthenticodeSignature $Exe
   Verdict 'Authenticode signature' ($sig.Status -eq 'Valid') "Status=$($sig.Status) Signer=$($sig.SignerCertificate.Subject)"
   # 5 doctor
-  $doc = (& $Exe doctor 2>&1 | Out-String)
-  Verdict 'trellisd doctor' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+  # a missing exe must not report the exit code left over from sc.exe above
+  if (Test-Path $Exe) {
+    $doc = (& $Exe doctor 2>&1 | Out-String)
+    Verdict 'trellisd doctor' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
+  } else { Verdict 'trellisd doctor' $false "$Exe not found (Trellis not installed: install.ps1)" }
   # 6 kill trellis-boot, service comes back
   $before = (Get-Process $BootProc -ErrorAction SilentlyContinue | Select-Object -First 1).Id
   Get-Process $BootProc -ErrorAction SilentlyContinue | Stop-Process -Force

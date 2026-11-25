@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # T153 (spec 011 design decision 8, scenario 7; PRD E24-S03): Linux-side runner for the Windows permanent proof.
-# Copies winperm.ps1 to the elevated ssh host, runs the first half, reboots, waits (ssh retry up to 5 min),
-# runs -AfterReboot, writes docs/windows-permanent.txt. --dry prints the plan and needs no host.
+# Copies winperm.ps1 to the elevated ssh host and runs the first half. Only with --reboot (explicit flag, owner
+# rule) it then restarts the host, waits (ssh retry up to 5 min) and runs -AfterReboot. Writes
+# docs/windows-permanent.txt. --dry prints the plan and needs no host.
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RYZEN_HOST="${RYZEN_HOST:-ryzen}"
@@ -9,14 +10,15 @@ STAGE_WIN='C:\ProgramData\trellis-winperm'
 STAGE_SCP='/C:/ProgramData/trellis-winperm'
 LOG_OUT="${REPO_ROOT}/docs/windows-permanent.txt"
 NODE="${WINPERM_NODE:-${RYZEN_HOST}}"; TRELLISD="${TRELLISD_BIN:-trellisd}"
-DRY=0; REBOOT=1
+DRY=0; REBOOT=0 # owner rule: never restart the owner's PC unasked; the restart half runs only with --reboot
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry|--dry-run) DRY=1; shift ;;
+    --reboot) REBOOT=1; shift ;;
     --no-reboot) REBOOT=0; shift ;;
     --node) NODE="$2"; shift 2 ;;
     --ryzen) RYZEN_HOST="$2"; shift 2 ;;
-    *) echo "usage: $0 [--dry] [--no-reboot] [--ryzen host] [--node id]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dry] [--reboot|--no-reboot] [--ryzen host] [--node id]" >&2; exit 2 ;;
   esac
 done
 PS="powershell -NoProfile -ExecutionPolicy Bypass -File ${STAGE_WIN}\\winperm.ps1"

@@ -11,8 +11,8 @@ Needs the host (`ryzen` by default, `RYZEN_HOST=` or `--ryzen` to change) reacha
 session, with Trellis installed by `install.ps1` (T143).
 
     bash scripts/winperm-win.sh --dry        # plan only, no host
-    bash scripts/winperm-win.sh              # first half, reboot, wait up to 5 min, -AfterReboot
-    bash scripts/winperm-win.sh --no-reboot  # first half only (O12c)
+    bash scripts/winperm-win.sh              # first half only, no reboot (default; O12c)
+    bash scripts/winperm-win.sh --reboot     # first half, reboot, wait up to 5 min, -AfterReboot (owner asks)
 
 The runner copies `scripts/winperm.ps1`, prints one `[PASS]`/`[FAIL]` line per check, ends with `PASS` or
 `FAIL`, and writes the log to `docs/windows-permanent.txt`. Checks: Defender real-time protection; service
