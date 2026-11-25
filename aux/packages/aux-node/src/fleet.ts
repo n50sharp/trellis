@@ -358,7 +358,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     },
   });
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
-  const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError }); // spec 013 T183
+  const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {
