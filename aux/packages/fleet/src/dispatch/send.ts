@@ -158,6 +158,9 @@ export class Dispatcher {
     for (const p of this.pending.values()) load.set(p.node_id, (load.get(p.node_id) ?? 0) + 1);
     const nowMs = this.now().getTime();
     for (const task of ready) {
+      // The list was taken before the awaits above (minions(), earlier fleet.send): a claim that landed since has
+      // settled its in-flight assign, and re-sending would start a second run the overlord then refuses.
+      if (this.queue.store.get(task.task_id)?.state !== "ready") continue;
       const prev = this.pending.get(task.task_id);
       if (prev && nowMs - prev.sent_at < this.assignTimeoutMs) continue;
       if (prev) {

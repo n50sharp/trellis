@@ -153,3 +153,31 @@ test("task.assign carries every field schema/v1 marks required, caps {} by defau
   assert.deepEqual(byTask.get("t1")!.caps, {});
   assert.deepEqual(byTask.get("t2")!.caps, { wall_s: 600, tool_calls: 40 });
 });
+
+test("a claim that lands while a pass waits for the minion directory is not re-dispatched with a new run", async () => {
+  // e2e009 S3: the pass listed t1 ready, awaited fleet.status; meanwhile t1's claim landed and settled its in-flight
+  // assign. The pass must not send t1 again (the minion would supersede its run and the overlord refuse the claim).
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-b" });
+  const send = new FakeSend();
+  let n = 0;
+  let onMinions: (() => void) | undefined;
+  const d = new Dispatcher({
+    queue: q,
+    fleet: send,
+    minions: async () => {
+      onMinions?.();
+      return minions;
+    },
+    newId: () => `run-${++n}`,
+  });
+  await d.dispatchReady();
+  assert.equal(send.sent.length, 1);
+  onMinions = () => {
+    q.tasks.get("t1")!.state = "claimed"; // consume.ts recorded task_claimed for run-1 ...
+    d.settle("t1"); // ... and settled the in-flight assign
+  };
+  const out = await d.dispatchReady();
+  assert.deepEqual(out.sent, []);
+  assert.equal(send.sent.length, 1);
+});
