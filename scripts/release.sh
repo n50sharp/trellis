@@ -122,6 +122,27 @@ if [[ ",${TARGETS}," == *",windows/"* ]]; then
   fi
 fi
 
+# T144: Authenticode-sign each windows .exe (owner certificate, read by path, never printed) BEFORE the Ed25519
+# .sig.json and SHA256SUMS are computed, so every hash is of the signed exe.
+if [[ ",${TARGETS}," == *",windows/"* ]]; then
+  if [[ -n "${TRELLIS_AUTHENTICODE_PFX:-}" ]]; then
+    command -v osslsigncode >/dev/null || die "osslsigncode is required to Authenticode-sign (TRELLIS_AUTHENTICODE_PFX is set)"
+    [[ -r "${TRELLIS_AUTHENTICODE_PFX}" ]] || die "TRELLIS_AUTHENTICODE_PFX does not name a readable file"
+    [[ -r "${TRELLIS_AUTHENTICODE_PASS_FILE:-}" ]] || die "TRELLIS_AUTHENTICODE_PASS_FILE does not name a readable file"
+    for entry in "${binaries[@]}"; do
+      f="${OUT}/${entry%%|*}"
+      [[ "${f}" == *.exe ]] || continue
+      ts=()
+      [[ -n "${TRELLIS_AUTHENTICODE_TS:-}" ]] && ts=(-t "${TRELLIS_AUTHENTICODE_TS}")
+      osslsigncode sign -pkcs12 "${TRELLIS_AUTHENTICODE_PFX}" -pass "$(cat "${TRELLIS_AUTHENTICODE_PASS_FILE}")" -h sha256 -n Trellis "${ts[@]}" -in "${f}" -out "${f}.signed" >/dev/null || die "Authenticode signing ${f##*/} failed"
+      mv "${f}.signed" "${f}"
+    done
+    echo "release: windows exes Authenticode-signed"
+  else
+    echo "windows exes not Authenticode-signed"
+  fi
+fi
+
 sign() { # <relative file> <kind> <name>
   local args=(sign "${OUT}/$1" --kind "$2" --name "$3" --version "${VERSION}" --key-id "${KEY_ID}" --key-file "${KEY_FILE}")
   [[ -n "${EXPIRES}" ]] && args+=(--expires "${EXPIRES}")

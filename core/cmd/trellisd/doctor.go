@@ -37,6 +37,7 @@ type doctorDeps struct {
 	listAgents   func(context.Context) ([]accounts.Agent, error)
 	lookupSID    func(string) (string, error)
 	checks       checkDeps
+	verifySig    verifySigFn
 }
 
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -187,6 +188,10 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	fleetRep, fleetErr := runDoctorFleet(*coreConfig, *policyFile, *adminOpts.socket, *adminOpts.pipe, stderr)
 	rep.Fleet = fleetRep
 	rep.Checks = runDoctorChecks(ctx, stateDir, *adminOpts.socket, *adminOpts.pipe, deps.goos, deps.checks)
+	// Not-applicable results stay out of the JSON so existing 3-check pins hold (non-Windows).
+	if sc := checkSignature(runningExe(), deps.verifySig); !sc.OK || deps.verifySig != nil || deps.goos == "windows" {
+		rep.Checks = append(rep.Checks, sc)
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(rep); err != nil {
