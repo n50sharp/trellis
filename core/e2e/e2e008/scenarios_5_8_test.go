@@ -55,8 +55,17 @@ func TestS05_IrreversibleApproval(t *testing.T) {
 				}}}
 			}
 			return upstreamReply{Text: []string{"delete done"}}
+		// The approved Delete changed the page, so refs from the first snapshot are stale (stale_ref, by design since
+		// the S03 fix). Like a real agent, take a fresh snapshot first and click the ref from it.
 		case "s05-pay":
-			if nth == 1 {
+			switch nth {
+			case 1:
+				return upstreamReply{Calls: []upstreamCall{{ID: "tc-pay-snap", Name: "pane_snapshot",
+					Args: map[string]any{"pane_id": paneID}}}}
+			case 2:
+				if r := extractLastSnapshotRef(req.AllText, "button", "Pay now"); r != "" {
+					payRef = r
+				}
 				return upstreamReply{Calls: []upstreamCall{{
 					ID: "tc-pay", Name: "pane_act",
 					Args: map[string]any{"pane_id": paneID, "kind": "click", "ref": payRef, "intent": "Pay order 1001"},
@@ -64,7 +73,14 @@ func TestS05_IrreversibleApproval(t *testing.T) {
 			}
 			return upstreamReply{Text: []string{"pay done"}}
 		case "s05-expire":
-			if nth == 1 {
+			switch nth {
+			case 1:
+				return upstreamReply{Calls: []upstreamCall{{ID: "tc-exp-snap", Name: "pane_snapshot",
+					Args: map[string]any{"pane_id": paneID}}}}
+			case 2:
+				if r := extractLastSnapshotRef(req.AllText, "button", "Delete order"); r != "" {
+					deleteRef = r
+				}
 				return upstreamReply{Calls: []upstreamCall{{
 					ID: "tc-exp", Name: "pane_act",
 					Args: map[string]any{"pane_id": paneID, "kind": "click", "ref": deleteRef, "intent": "Delete order 1001 expire"},

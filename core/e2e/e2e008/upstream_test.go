@@ -254,6 +254,18 @@ func extractSnapshotRef(text string, mustContain ...string) string {
 	return ""
 }
 
+// extractLastSnapshotRef is extractSnapshotRef but returns the LAST matching ref (the freshest snapshot in the
+// conversation text).
+func extractLastSnapshotRef(text string, mustContain ...string) string {
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if r := extractSnapshotRef(lines[i], mustContain...); r != "" {
+			return r
+		}
+	}
+	return ""
+}
+
 // extractPaneID finds `pane p-...` from a pane_open tool result.
 func extractPaneID(text string) string {
 	re := regexp.MustCompile(`\b(p-[A-Za-z0-9_-]+)\b`)
