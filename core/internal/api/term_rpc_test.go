@@ -98,12 +98,25 @@ func TestTermRunOverRPC(t *testing.T) {
 	}
 	evs, _ := w.Read(0, 100)
 	n := 0
+	ids := map[string]bool{}
 	for _, e := range evs {
 		if e.Kind == "terminal_result" {
 			n++
+			var pl struct {
+				RequestID string `json:"request_id"`
+			}
+			_ = json.Unmarshal(e.Payload, &pl)
+			ids[pl.RequestID] = true
 		}
 	}
 	if n != 4 {
 		t.Fatalf("want 4 terminal_result events, got %d", n)
+	}
+	// The result is recorded under the caller's request id, so terminal_requested, terminal_decided and terminal_result
+	// of one command can be matched in the ledger.
+	for _, want := range []string{"r1", "r2", "r3", "r4"} {
+		if !ids[want] {
+			t.Fatalf("no terminal_result carries request_id %s: %v", want, ids)
+		}
 	}
 }

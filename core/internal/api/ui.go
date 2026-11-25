@@ -25,8 +25,9 @@ func (s *Server) dispatchUI(ctx context.Context, method string, raw json.RawMess
 		out, err := s.Invites.ListInvites(ctx)
 		return uiResult(out, err)
 	}
-	// api.go strips request_id from params (it is the idempotency key), so p.RequestID is usually empty here;
-	// the Runner then names the request itself.
+	// api.go strips request_id from params (it is the idempotency key) and hands it over in ctx: the Runner records
+	// the result under it, so the ledger ties terminal_result to the owner's terminal_requested. Only a call
+	// without any request id has the Runner name the request itself.
 	var p term.Params
 	if err := json.Unmarshal(raw, &p); err != nil || p.Command == "" || len(p.Command) > 4096 || strings.ContainsRune(p.Command, 0) {
 		msg := "term.run needs and command (1..4096, no NUL)"
@@ -37,6 +38,9 @@ func (s *Server) dispatchUI(ctx context.Context, method string, raw json.RawMess
 	}
 	if s.Term == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "term.run is not configured on this node")
+	}
+	if p.RequestID == "" {
+		p.RequestID = requestIDFrom(ctx)
 	}
 	out, err := s.Term.Run(ctx, p)
 	return uiResult(out, err)

@@ -811,6 +811,9 @@ func (s *Server) handleLine(ctx context.Context, peer Peer, line []byte) rpcResp
 	}
 
 	reqID, cleanParams := extractRequestIDAndCleanParams(req.RequestID, req.Params)
+	if reqID != "" {
+		ctx = context.WithValue(ctx, requestIDKey{}, reqID) // handlers that record the call (term.run) keep the caller's id
+	}
 	if reqID == "" {
 		return withID(s.execute(ctx, principal, req.Method, cleanParams), id)
 	}
@@ -903,6 +906,14 @@ func marshalNoEscape(v any) (json.RawMessage, error) {
 		return nil, err
 	}
 	return json.RawMessage(bytes.TrimRight(buf.Bytes(), "\n")), nil
+}
+
+// requestIDKey carries the call's request_id (the idempotency key, already stripped from params) to its handler.
+type requestIDKey struct{}
+
+func requestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
 
 func extractRequestIDAndCleanParams(topReqID string, rawParams json.RawMessage) (string, json.RawMessage) {
