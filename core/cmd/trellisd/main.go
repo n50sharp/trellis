@@ -490,6 +490,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	defer w.Close()
+	setBackupLedger(w) // backup.go: RPC and scheduled backups append their backup_run through this writer (T174)
 
 	ln, err := api.Listen(endpoint)
 	if err != nil {
