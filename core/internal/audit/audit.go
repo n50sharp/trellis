@@ -117,12 +117,20 @@ type Membership struct {
 	By      string `json:"by"`
 }
 
-// PolicyVersion is the policy_published / policy_applied payload (K15, K4, E10-S03).
+// PolicyVersion is the policy_published / policy_applied payload (K15, K4, E10-S03). Note, RollbackOf, Golden and
+// Files are the publish fields; Result and Error the apply fields (schema/v1/events.json). Every field is always
+// written so readers see the full spec shape (unset ones as "" / null).
 type PolicyVersion struct {
-	Version string `json:"version"`
-	Hash    string `json:"hash"`
-	By      string `json:"by"`
-	Parent  string `json:"parent"`
+	Version    string           `json:"version"`
+	Hash       string           `json:"hash"`
+	By         string           `json:"by"`
+	Parent     string           `json:"parent"`
+	Note       string           `json:"note"`
+	RollbackOf string           `json:"rollback_of"`
+	Golden     map[string]any   `json:"golden"`
+	Files      []map[string]any `json:"files"`
+	Result     string           `json:"result"`
+	Error      string           `json:"error"`
 }
 
 // Stop is the stop_set / stop_cleared payload (K10, E27).

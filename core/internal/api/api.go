@@ -153,6 +153,11 @@ var MethodPermissions = map[string][]PrincipalType{
 	"fleet.request":             {PermAux, PermAdmin},
 	"fleet.subscribe":           {PermAux, PermAdmin},
 	"fleet.status":              {PermAux, PermAgent, PermAdmin},
+	"policy.check":              {PermAux, PermAdmin}, // spec 013 tail.go
+	"policy.versions":           {PermAux, PermAdmin},
+	"release.apply":             {PermAux},
+	"backup.run":                {PermAux, PermAdmin},
+	"backup.status":             {PermAux, PermAdmin},
 	"realm.status":              {PermAux, PermAdmin},
 	"realm.promote":             {PermAdmin},
 	"fleet.doctor":              {PermAdmin},
@@ -248,7 +253,8 @@ type Server struct {
 	Gate      GateService    // spec 011 gate.run / gate.report (gate.go); nil = E_UNAVAILABLE
 	// CheckChange vets change_proposed / change_decided appends and change.propose sends; nil = allow.
 	CheckChange func(kind string, payload []byte) error
-	Fleet       Fleet // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
+	Tail        TailConfig // spec 013 policy.check, policy.versions, release.apply, backup.* (tail.go)
+	Fleet       Fleet      // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
 
 	// FleetStop runs stop.set / stop.clear with scope "fleet" (spec 010 T121/T122): set=false resumes;
 	// nil keeps the fleet scope E_UNAVAILABLE.
@@ -975,6 +981,9 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list":
 		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
 	default:
+		if out, code, e, ok := s.dispatchTail(method, params); ok {
+			return out, code, e
+		}
 		if method == "gate.run" || method == "gate.report" {
 			return s.dispatchGate(ctx, method, params) // gate.go; stays "planned" in gen until T137
 		}

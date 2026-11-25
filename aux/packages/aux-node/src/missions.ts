@@ -30,9 +30,10 @@ import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
-import { loadNotifyConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
+import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { wireTrustOverlord } from "./wire_trust_overlord.ts";
+import { wireTailOverlord } from "./wire_tail_overlord.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { planEdit, missionStart, planMission } from "../../mission/src/plan/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
@@ -554,6 +555,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     memory: changes.memory as never,
     ...(ctx.runTurn ? { runTurn: (prompt: string) => ctx.runTurn!({ mission_id: "trust", prompt, attempt: 1 }).then((r) => r.text) } : {}),
   });
+  const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
+    config: loadTailConfig(ctx.configDir), onError }); // spec 013 T182
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -581,6 +584,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       await polling;
       await changes();
       await unwireTrust();
+      await unwireTail();
       await unwireNotify();
       kanban.close();
       missionStore.db.close();

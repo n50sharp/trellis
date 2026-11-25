@@ -288,6 +288,7 @@ func (r *Runtime) frontDoor() http.Handler {
 	r.canvasRoutes(mux)  // canvas.go (spec 008 O8e)
 	r.missionRoutes(mux) // mission.go (spec 009 O9e)
 	r.stopRoutes(mux)    // frontdoor_stop.go (spec 010 T122)
+	r.policyRoutes(mux)  // policy_push.go (spec 013 T179)
 	r.setupRoutes(mux)   // frontdoor_setup.go (spec 010 T123)
 	return mux
 }

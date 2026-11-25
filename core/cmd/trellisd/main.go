@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -46,7 +44,9 @@ Commands:
   role          role set <overlord|minion> (admin; appends role_change)
   realm         realm export-pin <file> | pin <file> [--force] | promote | status (admin)
   node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
-  setup         first-run setup on the overlord: mint the one-time owner claim link (admin)`
+  setup         first-run setup on the overlord: mint the one-time owner claim link (admin)
+  backup        backup init-key --out <file> | run [--target <dir>] | verify <dir> (spec 013)
+  restore       restore <backup dir> --key <file>: restore a backup with an epoch bump (spec 013)`
 
 	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
@@ -57,7 +57,8 @@ Subcommands:
   quarantine <slot>            quarantine aux slot (a|b)
   stop                         set or clear local emergency stop file
   flight-recorder              dump flight recorder JSONL via core API
-  secret <put|list|rotate|revoke>  manage core vault secrets (value on stdin)`
+  secret <put|list|rotate|revoke>  manage core vault secrets (value on stdin)
+  stage                        stage a signed aux bundle (spec 013)`
 )
 
 var currentIsAdmin = isAdmin
@@ -98,6 +99,10 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return runHelper(ctx, args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(ctx, args[1:], stdout, stderr) // setup.go (spec 010 T123)
+	case "backup":
+		return runBackup(ctx, args[1:], stdout, stderr) // backup.go (spec 013 T174)
+	case "restore":
+		return runRestore(ctx, args[1:], stdout, stderr) // restore.go (spec 013 T180)
 	case "role", "realm", "node":
 		return runFleetCmd(ctx, args[0], args[1:], stdout, stderr) // fleet.go (T067)
 	default:
@@ -130,6 +135,8 @@ func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runCtlFlightRecorder(ctx, args[1:], stdout, stderr)
 	case "secret":
 		return runCtlSecret(ctx, args[1:], stdout, stderr)
+	case "stage":
+		return runCtlStage(ctx, args[1:], stdout, stderr) // ctl_stage.go (spec 013 T178)
 	default:
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
@@ -387,6 +394,8 @@ func openCtlLedger(ledgerPath, nodeID string, nodeIDExplicit bool) (*ledger.Writ
 }
 
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	ctx, restartServe := context.WithCancel(ctx) // spec 013: release.apply restart = clean serve exit, trellis-boot restarts us
+	defer restartServe()
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -451,7 +460,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		eng = policy.NewNoBundleEngine()
 		policySource = "none"
 		policyDetail = "no --policy directory configured; built-in safe set in force"
-	} else if bundle, err := policy.LoadBundleFromDir(policyDir); err != nil {
+	} else if bundle, err := policy.LoadBundleFromDir(policy.ResolveDir(stateDir, policyDir)); err != nil {
 		eng = policy.NewNoBundleEngine()
 		policySource = "none"
 		policyDetail = fmt.Sprintf("load policy bundle %q failed: %v", policyDir, err)
@@ -461,11 +470,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		policyDetail = fmt.Sprintf("init policy engine %q failed: %v", policyDir, err)
 	} else {
 		eng = e
-		h := sha256.New()
-		h.Write(bundle.Schema)
-		h.Write([]byte{0})
-		h.Write(bundle.Policies)
-		bundleHash = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		bundleHash = policy.BundleHash(bundle)
 	}
 
 	if err := ensureLedgerDir(ledgerPath); err != nil {
@@ -549,6 +554,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		CoreVersion:  version.Version,
 		BundleHash:   bundleHash,
 		PolicySource: policySource,
+		Tail:         api.TailConfig{StateDir: stateDir, Restart: restartServe},
 		Principal:    servePrincipalFn(os.Getuid()),
 		Logf: func(format string, args ...any) {
 			msg := fmt.Sprintf(format, args...)

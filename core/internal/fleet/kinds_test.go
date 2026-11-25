@@ -100,6 +100,9 @@ func TestKindTable(t *testing.T) {
 		"change.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.change.propose", "work", "payloads/change.propose.json"},
 		"mission.mode":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.mission.mode", "work", "payloads/mission.mode.json"},
 		"task.steer":     {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.steer", "work", "payloads/task.steer.json"},
+		// sprint 14 kinds (spec 013)
+		"policy.bundle": {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.policy.bundle", "none", "payloads/policy.bundle.json"},
+		"update.offer":  {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.update.offer", "work", "payloads/update.offer.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))

@@ -52,6 +52,7 @@ func (r *Runtime) startMinion(ctx context.Context) error {
 		r.mnx.cred.Store(&c)
 	}
 	r.minionHandlers()
+	r.policyMinion() // policy_apply.go (spec 013 T179)
 	if r.outbox, err = fleet.OpenOutbox(r.cfg.StateDir); err != nil {
 		return err
 	}

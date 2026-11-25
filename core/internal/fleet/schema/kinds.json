@@ -329,6 +329,22 @@
       "origin": "X",
       "scope": "work",
       "payload": "payloads/mission.mode.json"
+    },
+    {
+      "kind": "policy.bundle",
+      "subject": "trellis.v1.m.<id>.cmd.policy.bundle",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/policy.bundle.json"
+    },
+    {
+      "kind": "update.offer",
+      "subject": "trellis.v1.m.<id>.cmd.update.offer",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/update.offer.json"
     }
   ]
 }

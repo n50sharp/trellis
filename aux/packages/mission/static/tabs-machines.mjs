@@ -4,6 +4,8 @@
 
 import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
+import { renderUpdates } from "./updates.mjs";
+import { renderBackupCard } from "./backup-card.mjs";
 
 const API_BASE = "/mission/api";
 export const REFRESH_INTERVAL_MS = 2_000;
@@ -195,8 +197,14 @@ export function renderMachines(el, ctx = {}) {
   head.append(node(doc, "h2", "machines-heading", "Machines"));
   head.append(node(doc, "p", "machines-sub", "Overlord and joined minions, refreshed every 2 s."));
   const body = node(doc, "div", "machines-body");
-  wrap.append(head, body);
+  const updatesSlot = node(doc, "div", "machines-updates"); // spec 013 T186: version drift above the machine list
+  updatesSlot.id = "updates-slot";
+  const backupSlot = node(doc, "div", "machines-backup"); // spec 013 T185: backup card under it
+  backupSlot.id = "backup-slot";
+  wrap.append(head, updatesSlot, body, backupSlot);
   el.replaceChildren(wrap);
+  renderUpdates(updatesSlot, ctx);
+  renderBackupCard(backupSlot, ctx);
 
   let stopped = false;
   let timer = null;

@@ -105,6 +105,28 @@
         "format": "string"
       }
     },
+    "backup.run": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "backup.status": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
     "blob.get": {
       "implemented": true,
       "permissions": [
@@ -783,6 +805,17 @@
         "url": "string"
       }
     },
+    "policy.check": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
     "policy.decide": {
       "implemented": true,
       "permissions": [
@@ -821,6 +854,17 @@
         "overrides": "int",
         "source": "string"
       }
+    },
+    "policy.versions": {
+      "implemented": false,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
     },
     "proc.launch": {
       "implemented": false,
@@ -933,6 +977,16 @@
       "implemented": false,
       "permissions": [
         "A"
+      ],
+      "params_type": "",
+      "result_type": "",
+      "params": {},
+      "result": {}
+    },
+    "release.apply": {
+      "implemented": false,
+      "permissions": [
+        "X"
       ],
       "params_type": "",
       "result_type": "",

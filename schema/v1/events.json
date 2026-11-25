@@ -192,7 +192,11 @@
         "pane_observed",
         "memory_proposed",
         "memory_decided",
-        "gate_report"
+        "gate_report",
+        "update_offered",
+        "update_result",
+        "backup_run",
+        "restore_done"
       ]
     },
     "Point": {
@@ -320,7 +324,11 @@
     "pane_observed",
     "memory_proposed",
     "memory_decided",
-    "gate_report"
+    "gate_report",
+    "update_offered",
+    "update_result",
+    "backup_run",
+    "restore_done"
   ],
   "kinds": {
     "user_msg": {
@@ -1079,6 +1087,21 @@
         },
         "parent": {
           "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "rollback_of": {
+          "type": "string"
+        },
+        "golden": {
+          "type": "object"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
         }
       }
     },
@@ -1106,6 +1129,16 @@
           "type": "string"
         },
         "parent": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "refused"
+          ]
+        },
+        "error": {
           "type": "string"
         }
       }
@@ -3660,6 +3693,159 @@
           "items": {
             "type": "object"
           }
+        }
+      }
+    },
+    "update_offered": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K16",
+      "stories": [
+        "E25-S01"
+      ],
+      "required": [
+        "offer_id",
+        "version",
+        "node",
+        "targets",
+        "by"
+      ],
+      "properties": {
+        "offer_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "update_result": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K16",
+      "stories": [
+        "E25-S01"
+      ],
+      "required": [
+        "offer_id",
+        "version",
+        "phase"
+      ],
+      "properties": {
+        "offer_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "draining",
+            "applying",
+            "done",
+            "failed"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "drained_tasks": {
+          "type": "integer"
+        }
+      }
+    },
+    "backup_run": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E23-S01"
+      ],
+      "required": [
+        "backup_id",
+        "ok",
+        "target",
+        "files",
+        "bytes",
+        "duration_ms",
+        "integrity",
+        "by"
+      ],
+      "properties": {
+        "backup_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "integrity": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "restore_done": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E23-S02"
+      ],
+      "required": [
+        "backup_id",
+        "epoch_from",
+        "epoch_to",
+        "by"
+      ],
+      "properties": {
+        "backup_id": {
+          "type": "string"
+        },
+        "epoch_from": {
+          "type": "integer"
+        },
+        "epoch_to": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
         }
       }
     }

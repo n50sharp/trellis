@@ -9,3 +9,4 @@ import "./mode.mjs";
 import "./recommend-card.mjs";
 import "./confirm-card.mjs";
 import "./audit-tab.mjs";
+import "./rules-tab.mjs";

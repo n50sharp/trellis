@@ -966,3 +966,23 @@ export function loadTrustConfig(configDir: string | undefined): TrustConfig {
     default_sops: asStringArray(m.default_sops),
   };
 }
+
+/** `[backup]`, `[updates]` and `[telemetry]` of aux.toml (spec 013 tasks.md 'Node config'). */
+export interface TailConfig {
+  backup: { target: string; schedule: string; keep: number };
+  updates: { dir: string; drain_s: number };
+  telemetry: { otlp_endpoint: string; keep_h: number };
+}
+
+export function loadTailConfig(configDir: string | undefined): TailConfig {
+  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
+  const b = table(parsed.backup);
+  const u = table(parsed.updates);
+  const t = table(parsed.telemetry);
+  const pos = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
+  return {
+    backup: { target: str(b.target), schedule: str(b.schedule) || "daily 03:00", keep: pos(b.keep, 7) },
+    updates: { dir: str(u.dir), drain_s: pos(u.drain_s, 600) },
+    telemetry: { otlp_endpoint: str(t.otlp_endpoint), keep_h: pos(t.keep_h, 24) },
+  };
+}

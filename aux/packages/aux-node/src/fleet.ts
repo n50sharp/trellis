@@ -22,11 +22,12 @@ import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
 import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
-import { loadChangesConfig, parseTomlSubset } from "./config.ts";
+import { loadChangesConfig, loadTailConfig, parseTomlSubset } from "./config.ts";
 import { resolveAgentHome } from "./passthrough.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
 import { wireTrustMinion } from "./wire_trust_minion.ts";
+import { wireTailMinion } from "./wire_tail_minion.ts";
 import { LOG_TAIL_KIND, attachLogTail, createLogTailHandler, type LogSource, type LogTailReply } from "./logtail.ts";
 
 /** One verified fleet message from core fleet.subscribe (fleetd.Delivery). */
@@ -312,7 +313,25 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       onError(new Error(`task.assign ${String((p as { task_id?: unknown })?.task_id)} ${res} (agent ${String((p as { agent?: unknown })?.agent)})`));
     }
   };
+  // spec 013: the updater drains the intake through this handle (pause holds new task.assign until resume).
+  let paused = false;
+  const held: unknown[] = [];
+  const assigned = new Set<string>();
+  const intakeHandle = {
+    pause: () => void (paused = true),
+    resume: () => {
+      paused = false;
+      for (const p of held.splice(0)) intake(p).catch(onError);
+    },
+    running: () => [...assigned].filter((id) => ["queued", "running"].includes(runner.state(id) ?? "")).length,
+  };
   const unsubTasks = port.subscribe(["task.assign", "task.cancel", "task.steer"], (d) => {
+    if (d.envelope.kind === "task.assign" && paused) {
+      held.push(d.envelope.payload);
+      return;
+    }
+    const id = (d.envelope.payload as { task_id?: unknown } | null)?.task_id;
+    if (d.envelope.kind === "task.assign" && typeof id === "string") assigned.add(id);
     const work = d.envelope.kind === "task.assign" ? intake(d.envelope.payload) : runner.handle(d.envelope.kind, d.envelope.payload);
     work.catch(onError);
   });
@@ -339,6 +358,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     },
   });
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
+  const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError }); // spec 013 T183
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {
@@ -361,6 +381,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
       runner.close();
       await unwireChanges();
       await unwireTrust();
+      await unwireTail();
       await fleetmem.dispose();
     },
   };

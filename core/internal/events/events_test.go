@@ -178,6 +178,10 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindMemoryProposed,
 		KindMemoryDecided,
 		KindGateReport,
+		KindUpdateOffered,
+		KindUpdateResult,
+		KindBackupRun,
+		KindRestoreDone,
 	}
 
 	goKinds := AllKinds()

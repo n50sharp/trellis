@@ -92,6 +92,10 @@ const (
 	KindMissionCreated     = "mission_created"
 	KindMissionPlanned     = "mission_planned"
 	KindMissionStateChange = "mission_state_change"
+	KindUpdateOffered      = "update_offered"
+	KindUpdateResult       = "update_result"
+	KindBackupRun          = "backup_run"
+	KindRestoreDone        = "restore_done"
 )
 
 // Unprefixed aliases for convenience.
@@ -258,6 +262,10 @@ var orderedKinds = []string{
 	KindMissionCreated,
 	KindMissionPlanned,
 	KindMissionStateChange,
+	KindUpdateOffered,
+	KindUpdateResult,
+	KindBackupRun,
+	KindRestoreDone,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -283,8 +291,8 @@ var payloadFieldsByKind = map[string][]string{
 	KindRevoke:                    {"node_id", "outcome", "reason", "by"},
 	KindScopeChange:               {"node_id", "outcome", "reason", "by"},
 	KindKeyRotated:                {"node_id", "old_pub", "new_pub", "grace_until"},
-	KindPolicyPublished:           {"version", "hash", "by", "parent"},
-	KindPolicyApplied:             {"version", "hash", "by", "parent"},
+	KindPolicyPublished:           {"version", "hash", "by", "parent", "note", "rollback_of", "golden", "files"},
+	KindPolicyApplied:             {"version", "hash", "by", "parent", "result", "error"},
 	KindChangeProposed:            {"proposal_id", "tier", "hash", "ring", "metrics", "reason", "mission_id", "task_id", "rationale", "diff_ref", "source_event_ids", "gate_report_ref", "summary"},
 	KindChangeDecided:             {"proposal_id", "tier", "hash", "ring", "metrics", "reason", "mission_id", "task_id", "rationale", "diff_ref", "source_event_ids", "gate_report_ref", "summary", "decision", "decided_by", "note"},
 	KindMissionCapabilityGap:      {"mission_id", "task_id", "need", "source", "minion"},
@@ -345,6 +353,10 @@ var payloadFieldsByKind = map[string][]string{
 	KindMissionCreated:            {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "by"},
 	KindMissionPlanned:            {"mission_id", "revision", "steps", "planned_by", "by"},
 	KindMissionStateChange:        {"mission_id", "from", "to", "reason", "by"},
+	KindUpdateOffered:             {"offer_id", "version", "node", "targets", "by"},
+	KindUpdateResult:              {"offer_id", "version", "phase", "kind", "error", "drained_tasks"},
+	KindBackupRun:                 {"backup_id", "ok", "target", "files", "bytes", "duration_ms", "integrity", "error", "by"},
+	KindRestoreDone:               {"backup_id", "epoch_from", "epoch_to", "by"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

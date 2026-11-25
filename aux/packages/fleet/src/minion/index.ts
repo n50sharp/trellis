@@ -8,3 +8,4 @@ export type { Reporter, ReporterOptions } from "./report.ts";
 export type {
   AgentsPort, FleetSender, ScheduleEvery, TaskAssign, TaskCancel, TaskEventKind, TurnOutcome, TurnRequest,
 } from "./types.ts";
+export { createUpdater, type IntakeHandle, type Updater } from "./update.ts";

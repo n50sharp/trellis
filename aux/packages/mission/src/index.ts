@@ -52,3 +52,12 @@ export { handleChanges, createRollout } from "./changes/index.ts";
 // spec 012 trust-mode stubs (T156 to T162, T164)
 export * from "./trust/index.ts";
 export { createNotifier, createTelegramChannel, parseNotifyConfig } from "./notify/index.ts";
+// spec 013 sprint 14 stubs (T171 to T173, T176, T185); updates.createRollout stays namespaced (changes owns createRollout)
+export * as rules from "./rules/index.ts";
+export * as traces from "./traces/index.ts";
+export * as updates from "./updates/index.ts";
+export * as backup from "./backup/index.ts";
+export { describe, compile, parse, createDrafts, handleRules, diffLines } from "./rules/index.ts";
+export { createSpans, metrics, toOtlpJson, createPusher, handleTraces } from "./traces/index.ts";
+export { handleUpdates } from "./updates/index.ts";
+export { createBackupSchedule, handleBackup } from "./backup/index.ts";

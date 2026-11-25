@@ -192,6 +192,9 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	if sc := checkSignature(runningExe(), deps.verifySig); !sc.OK || deps.verifySig != nil || deps.goos == "windows" {
 		rep.Checks = append(rep.Checks, sc)
 	}
+	if cc, shown := checkCoexist(*coreConfig); shown {
+		rep.Checks = append(rep.Checks, cc) // spec 013 coexist.json neighbours
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(rep); err != nil {

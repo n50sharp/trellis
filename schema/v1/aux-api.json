@@ -739,6 +739,203 @@
       ],
       "notes": "CSV carries the same columns with a header line; STUB(T162)",
       "implemented": true
+    },
+    "GET /mission/api/rules": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "current": "{version, hash, by, at}",
+        "draft": "Draft | null",
+        "versions": "[{version, hash, by, at, parent, note?, rollback_of?}]",
+        "nodes": "[{node, version, hash, result, at, on_latest}]"
+      },
+      "stories": [
+        "E10-S02"
+      ],
+      "notes": "STUB(T172)",
+      "implemented": false
+    },
+    "PUT /mission/api/rules/draft": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "rows": "[RuleRow]",
+        "raw": "string",
+        "note": "string (optional)"
+      },
+      "result": {
+        "ok": "boolean",
+        "cedar": "string",
+        "errors": "[{file, line?, msg}]"
+      },
+      "stories": [
+        "E10-S02"
+      ],
+      "notes": "STUB(T172)",
+      "implemented": false
+    },
+    "POST /mission/api/rules/check": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "ok": "boolean",
+        "errors": "[{file, line?, msg}]",
+        "golden": "{passed, total, flipped}"
+      },
+      "stories": [
+        "E10-S02"
+      ],
+      "notes": "STUB(T172); the saved draft is checked: the policy.check answer, or {ok: false, errors} from the compiler",
+      "implemented": false
+    },
+    "GET /mission/api/rules/versions/<v>": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "version": "string",
+        "files": "{schema, policies, golden}"
+      },
+      "stories": [
+        "E10-S02"
+      ],
+      "notes": "STUB(T172)",
+      "implemented": false
+    },
+    "GET /mission/api/rules/diff": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "from": "string",
+        "to": "string"
+      },
+      "result": {
+        "from": "string",
+        "to": "string",
+        "lines": "[{op: +|-|space, text}]"
+      },
+      "stories": [
+        "E10-S04"
+      ],
+      "notes": "STUB(T172)",
+      "implemented": false
+    },
+    "GET /mission/api/traces": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "node": "string (optional)",
+        "since": "string (optional)",
+        "until": "string (optional)",
+        "limit": "number (optional)"
+      },
+      "result": {
+        "spans": "[{trace_id, span_id, parent_span_id?, name, start, end, attributes}]",
+        "dropped": "number"
+      },
+      "stories": [
+        "E18-S01"
+      ],
+      "notes": "STUB(T173)",
+      "implemented": false
+    },
+    "GET /mission/api/traces/otlp": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "node": "string (optional)",
+        "since": "string (optional)"
+      },
+      "result": {
+        "resourceSpans": "OTLP/JSON ExportTraceServiceRequest"
+      },
+      "stories": [
+        "E18-S01"
+      ],
+      "notes": "STUB(T173)",
+      "implemented": false
+    },
+    "GET /mission/api/metrics": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "nodes": "[{node, core_version, aux_version, turns, model_calls, input_tokens, output_tokens, tool_calls, tool_errors, compactions, p50_tool_ms, lag_events, dropped}]"
+      },
+      "stories": [
+        "E18-S07"
+      ],
+      "notes": "STUB(T173)",
+      "implemented": false
+    },
+    "GET /mission/api/updates": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "releases": "[{version, targets: [{name, kind, os, arch}]}]",
+        "target": "string | null",
+        "nodes": "[{node, os, arch, core_version, aux_version, on_target, phase?, error?}]"
+      },
+      "stories": [
+        "E25-S01"
+      ],
+      "notes": "STUB(T176)",
+      "implemented": false
+    },
+    "POST /mission/api/updates/rollout": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "version": "string",
+        "nodes": "[string] (optional)"
+      },
+      "result": {
+        "ok": "boolean",
+        "offer_ids": "[string]"
+      },
+      "stories": [
+        "E25-S01"
+      ],
+      "notes": "STUB(T176); one click",
+      "implemented": false
+    },
+    "GET /mission/api/backup": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "last": "backup_run payload | null",
+        "target": "string",
+        "key_fp": "string | null",
+        "next_run": "string | null"
+      },
+      "stories": [
+        "E23-S01"
+      ],
+      "notes": "STUB(T185)",
+      "implemented": false
+    },
+    "POST /mission/api/backup/run": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "backup_id": "string",
+        "ok": "boolean",
+        "dir": "string",
+        "files": "number",
+        "bytes": "number",
+        "integrity": "ok|failed",
+        "error": "string (optional)"
+      },
+      "stories": [
+        "E23-S01"
+      ],
+      "notes": "STUB(T185)",
+      "implemented": false
     }
   },
   "bus": {

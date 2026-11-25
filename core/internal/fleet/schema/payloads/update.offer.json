@@ -1,0 +1,76 @@
+{
+  "title": "update.offer",
+  "description": "Overlord aux offers a signed release to one minion (spec 013 Contracts).",
+  "type": "object",
+  "required": [
+    "offer_id",
+    "version",
+    "targets",
+    "drain_s",
+    "by",
+    "at"
+  ],
+  "properties": {
+    "offer_id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "os",
+          "arch",
+          "ref",
+          "sig_ref",
+          "size",
+          "sha256"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "core",
+              "aux"
+            ]
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "sig_ref": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "drain_s": {
+      "type": "integer"
+    },
+    "by": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string"
+    }
+  }
+}

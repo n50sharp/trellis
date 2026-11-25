@@ -343,6 +343,7 @@ func DefaultPrivilegedKinds() map[string]bool {
 		"node.kill":          true,
 		"live.lease":         true,
 		"live.input":         true,
+		"policy.bundle":      true,
 	}
 }
 
@@ -351,6 +352,7 @@ func DefaultKnownKinds() map[string]bool {
 	kinds := DefaultPrivilegedKinds()
 	for _, k := range []string{
 		"task.assign",
+		"update.offer",
 		"task.cancel",
 		"task.steer",
 		"task.claim",

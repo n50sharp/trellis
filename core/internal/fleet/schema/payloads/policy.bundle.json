@@ -1,0 +1,37 @@
+{
+  "title": "policy.bundle",
+  "description": "Overlord core pushes a signed policy bundle version to one minion (spec 013 Contracts). obj_ref names the blob sent by fleet.send_object just before: the JCS bundle document {schema, policies, golden}. sig is the artifact signature JSON (kind policy, signed with the realm key).",
+  "type": "object",
+  "required": [
+    "version",
+    "hash",
+    "parent",
+    "by",
+    "obj_ref",
+    "sig",
+    "at"
+  ],
+  "properties": {
+    "version": {
+      "type": "string"
+    },
+    "hash": {
+      "type": "string"
+    },
+    "parent": {
+      "type": "string"
+    },
+    "by": {
+      "type": "string"
+    },
+    "obj_ref": {
+      "type": "string"
+    },
+    "sig": {
+      "type": "object"
+    },
+    "at": {
+      "type": "string"
+    }
+  }
+}
