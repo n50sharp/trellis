@@ -1,0 +1,514 @@
+// Trellis Mission Setup page (specs/015-ui-flow/spec.md scenario 2 & design decision 6).
+// Plain ES module, no build step. Every DOM text write uses textContent.
+
+const API_BASE = "/mission/api";
+export const MISSION_ID_STORAGE_KEY = "trellis_mission_id";
+
+const STEP_ROUTES = {
+  welcome: "./welcome.html",
+  mission: "./mission-setup.html",
+  team: "./team.html",
+  operate: "./operate.html",
+};
+
+const SYSTEM_PLACEHOLDER = "https://... or a folder or application name";
+
+export const SAMPLE_MISSION_FIXTURE = {
+  objective: "Watch the nightly backup and report any missed run",
+  sub_objectives: [
+    "Verify nightly backup completion before 06:00 UTC",
+    "Summarize failed jobs and alert the on-call operator",
+  ],
+  roles: [
+    { name: "Operator", does: "Reviews backup alerts and confirms recovery" },
+    { name: "Auditor", does: "Checks weekly backup compliance logs" },
+  ],
+  systems: [
+    "https://backups.example.test",
+    "/var/log/backups",
+    "backup-cli",
+  ],
+  area_asset: "Nightly Backups",
+  scope: "Production backup jobs only",
+  time_window: { from: "00:00", to: "06:00", tz: "UTC" },
+  success_criteria: ["Zero missed nightly backups"],
+  constraints: ["Read-only inspection unless approved"],
+  interests: ["Timeout", "Checksum mismatch"],
+};
+
+function renderAssistFallback(doc, slot) {
+  if (!slot) return;
+  slot.textContent = "";
+  const head = makeEl(doc, "div", "assist-fallback-head", "Agent Chat");
+  const body = makeEl(doc, "div", "assist-fallback-body");
+  const msg = makeEl(
+    doc,
+    "div",
+    "assist-fallback-msg",
+    "Describe your goal, roles, or systems and I can help fill in the mission setup.",
+  );
+  const note = makeEl(
+    doc,
+    "div",
+    "assist-fallback-note",
+    "Assistant panel is offline in standalone preview mode.",
+  );
+  body.append(msg, note);
+  slot.append(head, body);
+}
+
+function makeEl(doc, tag, cls, text) {
+  const node = doc.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null && text !== "") node.textContent = String(text);
+  return node;
+}
+
+function setFeedback(node, text, tone = "") {
+  if (!node) return;
+  node.textContent = text;
+  node.className = tone ? `feedback-line ${tone}` : "feedback-line";
+}
+
+function renderChipList(doc, container, items, onRemove) {
+  if (!container) return;
+  container.textContent = "";
+  items.forEach((item, idx) => {
+    const li = makeEl(doc, "li", "chip-item");
+    const span = makeEl(doc, "span", "", item);
+    li.appendChild(span);
+
+    const btn = makeEl(doc, "button", "btn btn-small", "×");
+    btn.type = "button";
+    btn.setAttribute("aria-label", `Remove ${item}`);
+    btn.addEventListener("click", () => onRemove(idx));
+    li.appendChild(btn);
+
+    container.appendChild(li);
+  });
+}
+
+function addStringDraftItem(inputEl, targetList, renderFn) {
+  const val = inputEl?.value?.trim() ?? "";
+  if (!val) return;
+  targetList.push(val);
+  inputEl.value = "";
+  renderFn();
+}
+
+function systemLabelFromApp(app) {
+  if (typeof app === "string") return app;
+  if (!app || typeof app !== "object") return "";
+  return app.origin || app.command || app.app_id || "";
+}
+
+/**
+ * Mount the Mission Setup page against a Document (real or FakeDocument) and fetch implementation.
+ */
+export function mountMissionSetup({
+  doc = typeof document !== "undefined" ? document : null,
+  fetchFn = typeof fetch !== "undefined" ? fetch : null,
+  storage = typeof sessionStorage !== "undefined" ? sessionStorage : null,
+  navigate = typeof window !== "undefined" ? (url) => { window.location.href = url; } : () => {},
+  mountAssist = null,
+} = {}) {
+  if (!doc) throw new Error("document is required");
+
+  const el = {
+    fieldObjective: doc.getElementById("field-objective"),
+    subObjectivesList: doc.getElementById("sub-objectives-list"),
+    btnAddSubObjective: doc.getElementById("btn-add-sub-objective"),
+    rolesList: doc.getElementById("roles-list"),
+    btnAddRole: doc.getElementById("btn-add-role"),
+    systemsList: doc.getElementById("systems-list"),
+    btnAddSystem: doc.getElementById("btn-add-system"),
+    fieldAreaAsset: doc.getElementById("field-area-asset"),
+    fieldScope: doc.getElementById("field-scope"),
+    fieldWindowFrom: doc.getElementById("field-window-from"),
+    fieldWindowTo: doc.getElementById("field-window-to"),
+    fieldWindowTz: doc.getElementById("field-window-tz"),
+    criteriaInput: doc.getElementById("criteria-input"),
+    btnAddCriterion: doc.getElementById("btn-add-criterion"),
+    criteriaList: doc.getElementById("criteria-list"),
+    constraintInput: doc.getElementById("constraint-input"),
+    btnAddConstraint: doc.getElementById("btn-add-constraint"),
+    constraintsList: doc.getElementById("constraints-list"),
+    interestInput: doc.getElementById("interest-input"),
+    btnAddInterest: doc.getElementById("btn-add-interest"),
+    interestsList: doc.getElementById("interests-list"),
+    setupFeedback: doc.getElementById("setup-feedback"),
+    btnNext: doc.getElementById("btn-next"),
+    assistSlot: doc.getElementById("assist-slot"),
+    sampleDataTag: doc.getElementById("sample-data-tag"),
+  };
+
+  const state = {
+    existingDraftId: "",
+    draftCriteria: [],
+    draftConstraints: [],
+    draftInterests: [],
+  };
+
+  function createRemoveButton(onRemove, label) {
+    const btn = makeEl(doc, "button", "btn del-btn", "✕");
+    btn.type = "button";
+    btn.title = "Remove";
+    btn.setAttribute("aria-label", label);
+    btn.addEventListener("click", onRemove);
+    return btn;
+  }
+
+  function addSubObjectiveRow(value = "") {
+    if (!el.subObjectivesList) return;
+    const row = makeEl(doc, "div", "dyn-row");
+    const input = makeEl(doc, "input", "row-grow sub-objective-input");
+    input.type = "text";
+    input.placeholder = "Sub objective";
+    input.value = value ?? "";
+    const rm = createRemoveButton(() => row.remove(), "Remove sub objective");
+    row.append(input, rm);
+    el.subObjectivesList.appendChild(row);
+  }
+
+  function addRoleRow(role = {}) {
+    if (!el.rolesList) return;
+    const row = makeEl(doc, "div", "dyn-row");
+    const nameInput = makeEl(doc, "input", "row-role-name role-name-input");
+    nameInput.type = "text";
+    nameInput.placeholder = "Role (e.g. Admin)";
+    nameInput.value = role?.name ?? "";
+
+    const doesInput = makeEl(doc, "input", "row-grow role-does-input");
+    doesInput.type = "text";
+    doesInput.placeholder = "What this role does / is responsible for";
+    doesInput.value = role?.does ?? "";
+
+    const rm = createRemoveButton(() => row.remove(), "Remove role");
+    row.append(nameInput, doesInput, rm);
+    el.rolesList.appendChild(row);
+  }
+
+  function addSystemRow(value = "") {
+    if (!el.systemsList) return;
+    const row = makeEl(doc, "div", "dyn-row");
+    const input = makeEl(doc, "input", "row-grow system-input");
+    input.type = "text";
+    input.placeholder = SYSTEM_PLACEHOLDER;
+    input.value = value ?? "";
+    const rm = createRemoveButton(() => row.remove(), "Remove system");
+    row.append(input, rm);
+    el.systemsList.appendChild(row);
+  }
+
+  function renderMoreDetailLists() {
+    renderChipList(doc, el.criteriaList, state.draftCriteria, (idx) => {
+      state.draftCriteria.splice(idx, 1);
+      renderMoreDetailLists();
+    });
+    renderChipList(doc, el.constraintsList, state.draftConstraints, (idx) => {
+      state.draftConstraints.splice(idx, 1);
+      renderMoreDetailLists();
+    });
+    renderChipList(doc, el.interestsList, state.draftInterests, (idx) => {
+      state.draftInterests.splice(idx, 1);
+      renderMoreDetailLists();
+    });
+  }
+
+  function readSubObjectives() {
+    if (!el.subObjectivesList) return [];
+    return Array.from(el.subObjectivesList.querySelectorAll(".sub-objective-input"))
+      .map((input) => (input.value ?? "").trim())
+      .filter(Boolean);
+  }
+
+  function readRoles() {
+    if (!el.rolesList) return [];
+    return Array.from(el.rolesList.querySelectorAll(".dyn-row"))
+      .map((row) => ({
+        name: (row.querySelector(".role-name-input")?.value ?? "").trim(),
+        does: (row.querySelector(".role-does-input")?.value ?? "").trim(),
+      }))
+      .filter((r) => r.name.length > 0);
+  }
+
+  function readSystems() {
+    if (!el.systemsList) return [];
+    return Array.from(el.systemsList.querySelectorAll(".system-input"))
+      .map((input) => (input.value ?? "").trim())
+      .filter(Boolean);
+  }
+
+  function getForm() {
+    return {
+      objective: (el.fieldObjective?.value ?? "").trim(),
+      sub_objectives: readSubObjectives(),
+      roles: readRoles(),
+      systems: readSystems(),
+    };
+  }
+
+  function setSubObjectives(items) {
+    if (!el.subObjectivesList) return;
+    el.subObjectivesList.textContent = "";
+    const list = Array.isArray(items) && items.length > 0 ? items : [""];
+    for (const item of list) addSubObjectiveRow(String(item ?? ""));
+  }
+
+  function setRoles(items) {
+    if (!el.rolesList) return;
+    el.rolesList.textContent = "";
+    const list = Array.isArray(items) && items.length > 0 ? items : [{}];
+    for (const item of list) addRoleRow(item && typeof item === "object" ? item : {});
+  }
+
+  function setSystems(items) {
+    if (!el.systemsList) return;
+    el.systemsList.textContent = "";
+    const list = Array.isArray(items) && items.length > 0 ? items : [""];
+    for (const item of list) addSystemRow(String(item ?? ""));
+  }
+
+  function applyPatch(patch) {
+    if (!patch || typeof patch !== "object") return;
+    if ("objective" in patch && el.fieldObjective) {
+      el.fieldObjective.value = String(patch.objective ?? "");
+      el.fieldObjective.classList.remove("bad");
+    }
+    if ("sub_objectives" in patch && Array.isArray(patch.sub_objectives)) {
+      setSubObjectives(patch.sub_objectives);
+    }
+    if ("roles" in patch && Array.isArray(patch.roles)) {
+      setRoles(patch.roles);
+    }
+    if ("systems" in patch && Array.isArray(patch.systems)) {
+      setSystems(patch.systems);
+    }
+  }
+
+  function buildCreatePayload() {
+    addStringDraftItem(el.criteriaInput, state.draftCriteria, renderMoreDetailLists);
+    addStringDraftItem(el.constraintInput, state.draftConstraints, renderMoreDetailLists);
+    addStringDraftItem(el.interestInput, state.draftInterests, renderMoreDetailLists);
+
+    const objective = (el.fieldObjective?.value ?? "").trim();
+    const fields = {
+      objective,
+      sub_objectives: readSubObjectives(),
+      roles: readRoles(),
+      systems: readSystems(),
+    };
+
+    const areaAsset = (el.fieldAreaAsset?.value ?? "").trim();
+    const scope = (el.fieldScope?.value ?? "").trim();
+    const winFrom = (el.fieldWindowFrom?.value ?? "").trim();
+    const winTo = (el.fieldWindowTo?.value ?? "").trim();
+    const winTz = (el.fieldWindowTz?.value ?? "").trim();
+
+    if (areaAsset) fields.area_asset = areaAsset;
+    if (scope) fields.scope = scope;
+    if (winFrom || winTo || winTz) {
+      fields.time_window = {
+        ...(winFrom ? { from: winFrom } : {}),
+        ...(winTo ? { to: winTo } : {}),
+        ...(winTz ? { tz: winTz } : {}),
+      };
+    }
+    if (state.draftCriteria.length > 0) fields.success_criteria = [...state.draftCriteria];
+    if (state.draftConstraints.length > 0) fields.constraints = [...state.draftConstraints];
+    if (state.draftInterests.length > 0) fields.interests = [...state.draftInterests];
+
+    return { text: objective, fields };
+  }
+
+  function prefillFromMission(mission) {
+    if (!mission) return;
+    if (el.fieldObjective) el.fieldObjective.value = mission.objective || mission.text || "";
+    setSubObjectives(mission.sub_objectives);
+    setRoles(mission.roles);
+    const systems = Array.isArray(mission.systems)
+      ? mission.systems
+      : Array.isArray(mission.apps)
+        ? mission.apps.map(systemLabelFromApp).filter(Boolean)
+        : [];
+    setSystems(systems);
+
+    if (el.fieldAreaAsset) el.fieldAreaAsset.value = mission.area_asset || "";
+    if (el.fieldScope) el.fieldScope.value = mission.scope || "";
+    if (el.fieldWindowFrom) el.fieldWindowFrom.value = mission.time_window?.from || "";
+    if (el.fieldWindowTo) el.fieldWindowTo.value = mission.time_window?.to || "";
+    if (el.fieldWindowTz) el.fieldWindowTz.value = mission.time_window?.tz || "";
+    state.draftCriteria = Array.isArray(mission.success_criteria) ? [...mission.success_criteria] : [];
+    state.draftConstraints = Array.isArray(mission.constraints) ? [...mission.constraints] : [];
+    state.draftInterests = Array.isArray(mission.interests) ? [...mission.interests] : [];
+    renderMoreDetailLists();
+  }
+
+  async function apiJson(url, init = {}) {
+    if (!fetchFn) throw new Error("fetch unavailable");
+    const res = await fetchFn(url, init);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  async function resolveNextRoute() {
+    try {
+      const flow = await apiJson(`${API_BASE}/flow`);
+      if (flow?.step && flow.step !== "mission" && STEP_ROUTES[flow.step]) {
+        return STEP_ROUTES[flow.step];
+      }
+    } catch {
+      // Fallback to team.html if flow query fails
+    }
+    return STEP_ROUTES.team;
+  }
+
+  async function handleNext() {
+    el.fieldObjective?.classList.remove("bad");
+    setFeedback(el.setupFeedback, "");
+
+    const objective = (el.fieldObjective?.value ?? "").trim();
+    if (!objective) {
+      el.fieldObjective?.classList.add("bad");
+      setFeedback(el.setupFeedback, "Main mission objective is required.", "error");
+      return;
+    }
+
+    if (state.existingDraftId) {
+      storage?.setItem?.(MISSION_ID_STORAGE_KEY, state.existingDraftId);
+      const nextUrl = await resolveNextRoute();
+      navigate(nextUrl);
+      return;
+    }
+
+    const payload = buildCreatePayload();
+    try {
+      if (el.btnNext) el.btnNext.disabled = true;
+      const created = await apiJson(`${API_BASE}/missions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const missionId = created?.mission?.mission_id || "";
+      if (missionId) {
+        state.existingDraftId = missionId;
+        storage?.setItem?.(MISSION_ID_STORAGE_KEY, missionId);
+      }
+      setSampleTagVisible(false);
+      const nextUrl = await resolveNextRoute();
+      navigate(nextUrl);
+    } catch (err) {
+      setFeedback(el.setupFeedback, err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      if (el.btnNext) el.btnNext.disabled = false;
+    }
+  }
+
+  function setSampleTagVisible(visible) {
+    if (!el.sampleDataTag) return;
+    el.sampleDataTag.hidden = !visible;
+    if (visible) {
+      el.sampleDataTag.removeAttribute?.("hidden");
+    } else {
+      el.sampleDataTag.setAttribute?.("hidden", "");
+    }
+  }
+
+  async function loadExistingDraft() {
+    if (!fetchFn) {
+      prefillFromMission(SAMPLE_MISSION_FIXTURE);
+      setSampleTagVisible(true);
+      return;
+    }
+    try {
+      const data = await apiJson(`${API_BASE}/missions`);
+      const missions = Array.isArray(data?.missions) ? data.missions : [];
+      const savedId = storage?.getItem?.(MISSION_ID_STORAGE_KEY) || "";
+      const draft =
+        (savedId && missions.find((m) => m.mission_id === savedId && m.state === "draft")) ||
+        missions.find((m) => m.state === "draft");
+      setSampleTagVisible(false);
+      if (draft) {
+        state.existingDraftId = draft.mission_id;
+        storage?.setItem?.(MISSION_ID_STORAGE_KEY, draft.mission_id);
+        prefillFromMission(draft);
+      }
+    } catch {
+      state.existingDraftId = "";
+      prefillFromMission(SAMPLE_MISSION_FIXTURE);
+      setSampleTagVisible(true);
+    }
+  }
+
+  // Initial default rows
+  addSubObjectiveRow();
+  addRoleRow();
+  addSystemRow();
+
+  // Wire UI events
+  el.btnAddSubObjective?.addEventListener("click", () => addSubObjectiveRow());
+  el.btnAddRole?.addEventListener("click", () => addRoleRow());
+  el.btnAddSystem?.addEventListener("click", () => addSystemRow());
+  el.btnAddCriterion?.addEventListener("click", () =>
+    addStringDraftItem(el.criteriaInput, state.draftCriteria, renderMoreDetailLists),
+  );
+  el.btnAddConstraint?.addEventListener("click", () =>
+    addStringDraftItem(el.constraintInput, state.draftConstraints, renderMoreDetailLists),
+  );
+  el.btnAddInterest?.addEventListener("click", () =>
+    addStringDraftItem(el.interestInput, state.draftInterests, renderMoreDetailLists),
+  );
+  el.btnNext?.addEventListener("click", () => {
+    void handleNext();
+  });
+
+  if (el.assistSlot) {
+    if (typeof mountAssist === "function") {
+      mountAssist(el.assistSlot, { screen: "mission", getForm, applyPatch });
+    } else {
+      renderAssistFallback(doc, el.assistSlot);
+    }
+  }
+
+  const ready = loadExistingDraft();
+
+  return {
+    getForm,
+    applyPatch,
+    buildCreatePayload,
+    handleNext,
+    ready,
+    addSubObjectiveRow,
+    addRoleRow,
+    addSystemRow,
+  };
+}
+
+if (typeof document !== "undefined") {
+  const api = mountMissionSetup();
+  const assistSlot = document.getElementById("assist-slot");
+  if (assistSlot) {
+    import("./assist-panel.mjs")
+      .then((mod) => {
+        if (typeof mod?.mountAssist === "function") {
+          mod.mountAssist(assistSlot, {
+            screen: "mission",
+            getForm: api.getForm,
+            applyPatch: api.applyPatch,
+          });
+        }
+      })
+      .catch(() => {
+        // assist-panel.mjs is provided by T205
+      });
+  }
+}

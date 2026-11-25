@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis · Mission Setup</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./mission-setup.css" />
+  </head>
+  <body>
+    <header class="topbar card">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Trellis</h1>
+        <span class="subtitle-pill">Mission Setup</span>
+        <span id="sample-data-tag" class="sample-tag" hidden>Sample data</span>
+      </div>
+      <div id="flow-slot" class="flow-slot"></div>
+    </header>
+
+    <main class="setup-layout">
+      <section class="card panel form-panel" aria-label="Mission setup form">
+        <div class="form-scroll">
+          <section class="setup-section">
+            <h2>1. Main Mission Objective</h2>
+            <p class="hint">The one big outcome this mission must achieve.</p>
+            <textarea
+              id="field-objective"
+              rows="3"
+              placeholder="e.g. Watch the nightly backup and report any missed run"
+            ></textarea>
+          </section>
+
+          <section class="setup-section">
+            <h2>2. Sub Mission Objectives</h2>
+            <p class="hint">Smaller steps that together deliver the main objective.</p>
+            <div id="sub-objectives-list" class="dynamic-list"></div>
+            <button id="btn-add-sub-objective" type="button" class="btn add-btn">+ Add sub objective</button>
+          </section>
+
+          <section class="setup-section">
+            <h2>3. User Roles</h2>
+            <p class="hint">Who is involved, and what do they do?</p>
+            <div id="roles-list" class="dynamic-list"></div>
+            <button id="btn-add-role" type="button" class="btn add-btn">+ Add role</button>
+          </section>
+
+          <section class="setup-section">
+            <h2>4. Systems / Applications</h2>
+            <p class="hint">A URL (https://…) or a folder or application name.</p>
+            <div id="systems-list" class="dynamic-list"></div>
+            <button id="btn-add-system" type="button" class="btn add-btn">+ Add system</button>
+          </section>
+
+          <details id="more-details" class="more-details">
+            <summary>More details</summary>
+            <div class="more-details-body">
+              <div class="fields-grid">
+                <label class="field-block" for="field-area-asset">
+                  <span class="field-label">Area / asset</span>
+                  <input id="field-area-asset" type="text" placeholder="Area, service, or asset" />
+                </label>
+
+                <label class="field-block" for="field-scope">
+                  <span class="field-label">Scope</span>
+                  <input id="field-scope" type="text" placeholder="In-bounds and out-of-bounds" />
+                </label>
+
+                <div class="field-block field-block-wide">
+                  <span class="field-label">Working window (from / to / timezone)</span>
+                  <div class="window-row">
+                    <input id="field-window-from" type="text" placeholder="09:00" aria-label="Window start" />
+                    <input id="field-window-to" type="text" placeholder="17:00" aria-label="Window end" />
+                    <input id="field-window-tz" type="text" placeholder="UTC" aria-label="Window timezone" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="lists-grid">
+                <div class="field-block">
+                  <span class="field-label">Success criteria</span>
+                  <div class="list-add-row">
+                    <input id="criteria-input" type="text" placeholder="Add criterion" aria-label="Add success criterion" />
+                    <button id="btn-add-criterion" type="button" class="btn">Add</button>
+                  </div>
+                  <ul id="criteria-list" class="chip-list"></ul>
+                </div>
+
+                <div class="field-block">
+                  <span class="field-label">Constraints</span>
+                  <div class="list-add-row">
+                    <input id="constraint-input" type="text" placeholder="Add constraint" aria-label="Add constraint" />
+                    <button id="btn-add-constraint" type="button" class="btn">Add</button>
+                  </div>
+                  <ul id="constraints-list" class="chip-list"></ul>
+                </div>
+
+                <div class="field-block">
+                  <span class="field-label">Interests</span>
+                  <div class="list-add-row">
+                    <input id="interest-input" type="text" placeholder="Add interest" aria-label="Add interest" />
+                    <button id="btn-add-interest" type="button" class="btn">Add</button>
+                  </div>
+                  <ul id="interests-list" class="chip-list"></ul>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <footer class="form-footer">
+          <span id="setup-feedback" class="feedback-line" aria-live="polite"></span>
+          <button id="btn-next" type="button" class="btn btn-primary next-btn">Next →</button>
+        </footer>
+      </section>
+
+      <aside id="assist-slot" class="card panel assist-panel" aria-label="Agent Chat"></aside>
+    </main>
+
+    <script type="module" src="./mission-setup.mjs"></script>
+  </body>
+</html>
