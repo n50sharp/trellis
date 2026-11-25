@@ -49,11 +49,15 @@ const ERROR_STATUS_MAP: Record<string, number> = {
   E_TIMEOUT: 504,
 };
 
+import { handleChanges, type ChangesDeps } from "../changes/api.ts";
+
 export interface MountMissionRoutesOptions {
   service?: MissionWebService | null;
   getService?: () => MissionWebService | null | undefined;
   staticDir?: string;
   themeDir?: string;
+  /** change_proposals store port (T149); GET /mission/api/changes answers 503 without it. */
+  changes?: ChangesDeps;
 }
 
 export interface MountedMissionRoutes {
@@ -434,6 +438,16 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         const svc = resolveService();
         const started = await svc.startMission(missionId, actor);
         sendJson(res, 200, started);
+        return true;
+      }
+
+      if (pathname === "/mission/api/changes") {
+        if (method !== "GET") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        if (!options.changes) throw new MissionWebError("E_UNAVAILABLE", "changes store not configured", true);
+        await handleChanges(options.changes, req, res);
         return true;
       }
 

@@ -649,7 +649,7 @@
         "E36-S16"
       ],
       "notes": "decide is the existing POST /mission/api/<mission_id>/chat/<msg_id>/<approve|deny> on the approval message whose refs.request_id is change:<proposal_id>; spec 011 tasks.md 'HTTP shapes'",
-      "implemented": false
+      "implemented": true
     }
   },
   "bus": {
