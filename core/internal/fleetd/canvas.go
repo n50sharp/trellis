@@ -147,7 +147,10 @@ func (r *Runtime) canvasSameOrigin(q *http.Request) bool {
 	if q.Method == http.MethodGet || q.Method == http.MethodHead {
 		return true
 	}
-	if mt, _, err := mime.ParseMediaType(q.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+	// A bodiless DELETE (the Stop sheet's Resume: DELETE /ops/stop, Accept only) carries no content type; a
+	// cross-site DELETE is always CORS-preflighted, so the JSON content-type rule is only needed with a body.
+	bodiless := q.Method == http.MethodDelete && q.ContentLength == 0
+	if mt, _, err := mime.ParseMediaType(q.Header.Get("Content-Type")); !bodiless && (err != nil || mt != "application/json") {
 		return false
 	}
 	if s := q.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {

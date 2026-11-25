@@ -71,7 +71,8 @@ func (g *frontDoorStopRig) do(t *testing.T, from *tailnet.FakeNode, method, path
 	if err != nil {
 		t.Fatal(err)
 	}
-	if method != http.MethodGet && hdr.Get("Content-Type") == "" {
+	// As the browser does: the Resume button's DELETE /ops/stop has no body and no Content-Type (stop.mjs).
+	if method != http.MethodGet && !(method == http.MethodDelete && rawBody == nil) && hdr.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range hdr {
@@ -198,6 +199,10 @@ func TestFrontDoorStopOfflineMinionAndAuth(t *testing.T) {
 	resp, _ := g.do(t, g.owner, http.MethodPost, "/ops/stop", []byte(`{}`), http.Header{"Content-Type": {"text/plain"}})
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("POST text/plain = %d, want 403", resp.StatusCode)
+	}
+	resp, _ = g.do(t, g.owner, http.MethodDelete, "/ops/stop", nil, http.Header{"Origin": {"http://evil.example"}})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bodiless DELETE foreign Origin = %d, want 403", resp.StatusCode)
 	}
 	resp, _ = g.do(t, g.owner, http.MethodPost, "/ops/stop", []byte(`{}`), http.Header{"Origin": {"http://evil.example"}})
 	if resp.StatusCode != http.StatusForbidden {
