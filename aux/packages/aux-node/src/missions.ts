@@ -549,7 +549,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   // spec 011 wiring point (no-op until T151).
-  const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: loadTrustConfig(ctx.configDir), onError });
+  const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: loadTrustConfig(ctx.configDir), onError,
+    ...(ctx.configDir ? { skillsDirs: [path.join(ctx.configDir, "skills")] } : {}),
+    memory: changes.memory as never,
+    ...(ctx.runTurn ? { runTurn: (prompt: string) => ctx.runTurn!({ mission_id: "trust", prompt, attempt: 1 }).then((r) => r.text) } : {}),
+  });
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);

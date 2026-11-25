@@ -1,0 +1,211 @@
+// T164: overlord trust wiring on the real startMissions overlord (fake core), plus the SOP resolver over a fake skills dir.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { createMissionHandler } from "../../mission/src/web/routes.ts";
+import type { FleetDelivery } from "./fleet.ts";
+import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { wireTrustOverlord } from "./wire_trust_overlord.ts";
+
+type Ev = { seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown>; node_id?: string; imported?: number; import_seq?: number };
+
+class FakeCore implements MissionsCorePort {
+  sent: Array<Record<string, unknown>> = [];
+  ledger: Ev[] = [];
+  imported: Ev[] = [];
+  async hello() {
+    return { role: "overlord" };
+  }
+  async call<T>(method: string, params?: unknown): Promise<T> {
+    if (method === "fleet.send") {
+      this.sent.push(params as Record<string, unknown>);
+      return { msg_id: `m${this.sent.length}` } as T;
+    }
+    if (method === "fleet.status") return { nodes: [] } as T;
+    if (method === "ledger.append") return (await this.ledgerAppend((params as { events: Array<{ kind: string; payload?: unknown }> }).events)) as T;
+    if (method === "ledger.query") return { events: this.ledger, has_more: false } as T;
+    if (method === "ledger.read") return { events: [] } as T;
+    if (method === "ledger.verify") return { ok: true, head_seq: this.ledger.length } as T;
+    if (method === "ledger.head") return { seq: this.ledger.length, hash: "h" } as T;
+    throw new Error(`unexpected ${method}`);
+  }
+  subscribe(_k: string[], _cb: (d: FleetDelivery) => void) {
+    return () => {};
+  }
+  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+    return events.map((e) => {
+      const seq = this.ledger.length + 1;
+      this.ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
+      return { event_id: `ev-${seq}`, seq, hash: "h" };
+    });
+  }
+  async ledgerRead(from: number, limit: number) {
+    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
+  }
+  async ledgerReadImported(from: number, limit: number) {
+    return this.imported.filter((e) => (e.import_seq ?? 0) >= from).slice(0, limit);
+  }
+  async reply() {}
+}
+
+async function serve(h: MissionsHandle) {
+  const router = createMissionHandler({ service: h.web! });
+  const server = http.createServer((req, res) => {
+    void h.http!(req, res).then(async (done) => {
+      if (done) return;
+      if (!(await router.handle(req, res))) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const get = async (p: string, init?: RequestInit) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, { ...init, headers: { "Trellis-Login": "owner", "Content-Type": "application/json" } });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  return { server, get };
+}
+
+test("overlord trust wiring: mode set pushes mission.mode, audit answers, a recommendation reaches the chat", async () => {
+  const core = new FakeCore();
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const { server, get } = await serve(h);
+  try {
+    await core.ledgerAppend([
+      {
+        kind: "mission_created",
+        payload: { mission_id: "m1", text: "watch the console", objective: "o", success_criteria: ["c"], scope: "", apps: [], constraints: [], interests: [], state: "draft" },
+      },
+      { kind: "mission_planned", payload: { mission_id: "m1", revision: 1, planned_by: "overlord", steps: [{ step_no: 1, assignee: "minion:n1", instruction: "look" }] } },
+    ]);
+    await h.poll();
+
+    const set = await get("/mission/api/m1/mode", { method: "POST", body: JSON.stringify({ mode: "advisor" }) });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.equal(set.body.to, "advisor");
+    assert.ok(core.ledger.some((e) => e.kind === "mission_mode_set" && e.payload.mission_id === "m1"));
+    const push = core.sent.filter((m) => m.kind === "mission.mode");
+    assert.deepEqual(push.map((m) => m.to), ["n1"]); // only the mission's minion
+    assert.equal((push[0]!.payload as { mode: string }).mode, "advisor");
+
+    const view = await get("/mission/api/m1/mode");
+    assert.equal(view.status, 200);
+    assert.equal(view.body.mode, "advisor");
+
+    const audit = await get("/mission/api/m1/audit");
+    assert.equal(audit.status, 200, JSON.stringify(audit.body));
+    assert.equal(audit.body.verified.ok, true);
+    assert.ok(audit.body.rows.some((r: { kind: string }) => r.kind === "mission_mode_set"));
+
+    // A replicated recommendation (pane controller on the minion) shows up as a chat message.
+    core.imported.push({
+      seq: 1, event_id: "r1", kind: "mission_recommendation", ts: new Date().toISOString(), node_id: "n1", imported: 1, import_seq: 1,
+      payload: { rec_id: "rec1", mission_id: "m1", task_id: "t1", minion: "n1", text: "Click Acknowledge on the console", source: "pane" },
+    });
+    await h.poll();
+    const chat = await get("/mission/api/m1/chat");
+    const msgs = Array.isArray(chat.body) ? chat.body : chat.body.messages;
+    assert.ok(msgs.some((m: { text: string }) => m.text.includes("Click Acknowledge on the console")), JSON.stringify(chat.body));
+  } finally {
+    server.close();
+    await h.close();
+  }
+});
+
+test("SOP list over a fake skills dir: valid, invalid with reason, non-SOP skipped; dispose clears the service", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t164-"));
+  const mk = (name: string, fm: string) => {
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.writeFileSync(path.join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: d ${name}\nversion: 3\n${fm}---\nbody\n`);
+  };
+  mk("refresh-sop", 'sop_allow:\n  - kinds: [click]\n    labels: ["Refresh"]\n');
+  mk("broken-sop", "sop_allow:\n  - labels: [x]\n");
+  mk("plain", "");
+  const router: { trust?: any } = {};
+  const sent: Array<Record<string, unknown>> = [];
+  const port = {
+    async call(m: string, p: unknown) {
+      if (m === "fleet.send") sent.push(p as Record<string, unknown>);
+      return {};
+    },
+    subscribe: () => () => {},
+  };
+  const missions = { store: { get: () => null, tasks: () => [], minionModes: () => [] }, record: async () => ({}) };
+  const w = wireTrustOverlord({
+    port: port as never, append: async () => ({}), router, missions, tasks: {}, chat: {},
+    config: { default_mode: "operator", default_sops: [] }, onError: () => {}, skillsDirs: [dir],
+  });
+  try {
+    const sops = await router.trust.mode.listSops();
+    const by = Object.fromEntries(sops.map((s: { name: string }) => [s.name, s]));
+    assert.equal(by["plain"], undefined);
+    assert.equal(by["refresh-sop"].valid, true);
+    assert.equal(by["refresh-sop"].entries, 1);
+    assert.equal(by["broken-sop"].valid, false);
+    assert.ok(by["broken-sop"].reason);
+  } finally {
+    await w();
+  }
+  assert.equal(router.trust, undefined);
+});
+
+test("memory skill items are SOP sources and the mode counts follow the ledger", async () => {
+  const router: { trust?: any } = {};
+  const ledger = [
+    { seq: 1, kind: "mission_recommendation", payload: { mission_id: "m1", rec_id: "r1" } },
+    { seq: 2, kind: "approval_requested", payload: { mission_id: "m1", request_id: "a1" } },
+    { seq: 3, kind: "pane_action", ts: new Date().toISOString(), payload: { mission_id: "m1", mode: "supervisor", mode_rule: "sop_allow" } },
+  ];
+  let first = true;
+  const port = {
+    async call() {
+      return {};
+    },
+    subscribe: () => () => {},
+    async ledgerRead(from: number) {
+      if (first && from === 1) return (first = false, []); // start cursor at the current end (empty), then serve events
+      return ledger.filter((e) => e.seq >= from);
+    },
+  };
+  const memory = { since: () => [{ kind: "skill", skill: { name: "mem-sop", files: [{ path: "SKILL.md", content: "---\nname: mem-sop\ndescription: d\nversion: 1\nsop_allow:\n  - kinds: [click]\n    labels: [\"Go\"]\n---\nb\n" }] } }] };
+  const missions = { store: { get: () => null, tasks: () => [], minionModes: () => [] }, record: async () => ({}) };
+  const w = wireTrustOverlord({
+    port: port as never, append: async () => ({}), router, missions, tasks: {}, chat: {},
+    config: { default_mode: "operator", default_sops: [] }, onError: () => {}, memory: memory as never, pollMs: 20,
+  });
+  try {
+    assert.equal((await router.trust.mode.listSops())[0].name, "mem-sop");
+    for (let i = 0; i < 50 && router.trust.mode.counts("m1").pending_confirmations === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(router.trust.mode.counts("m1"), { sop_acts_5m: 1, pending_confirmations: 1, open_recommendations: 1 });
+  } finally {
+    await w();
+  }
+});
+
+test("SOP skills under an overlord agent's <home>/skills are found through agent.created events", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "t164-home-"));
+  fs.mkdirSync(path.join(home, "skills", "agent-sop"), { recursive: true });
+  fs.writeFileSync(path.join(home, "skills", "agent-sop", "SKILL.md"), `---\nname: agent-sop\ndescription: d\nversion: 1\nsop_allow:\n  - kinds: [click]\n    labels: ["Refresh"]\n---\nbody\n`);
+  const router: { trust?: any } = {};
+  const port = {
+    async call(m: string) {
+      if (m === "ledger.read") return { events: [{ seq: 1, kind: "agent.created", agent_id: "a1", payload: JSON.stringify({ home }) }] };
+      return {};
+    },
+    subscribe: () => () => {},
+  };
+  const missions = { store: { get: () => null, tasks: () => [], minionModes: () => [] }, record: async () => ({}) };
+  const w = wireTrustOverlord({ port: port as never, append: async () => ({}), router, missions, tasks: {}, chat: {}, config: { default_mode: "operator", default_sops: [] }, onError: () => {} });
+  try {
+    const sops = await router.trust.mode.listSops();
+    assert.deepEqual(sops.map((s: { name: string }) => s.name), ["agent-sop"]);
+  } finally {
+    await w();
+  }
+});
