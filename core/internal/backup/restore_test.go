@@ -97,6 +97,9 @@ func TestRestore(t *testing.T) {
 	if got := mustRead(filepath.Join(cfg.StateDir, realm.Dir, realm.RealmKeyFile)); string(got) != string(realmKey) {
 		t.Fatal("realm key not restored")
 	}
+	if role, err := realm.LoadRole(cfg.StateDir); err != nil || role != realm.RoleOverlord {
+		t.Fatalf("restored role = %q, %v; want overlord (the node would start as an unpinned minion)", role, err)
+	}
 	nid, err := realm.LoadIdentity(cfg.StateDir)
 	if err != nil || nid.Epoch() != r.EpochTo || nid.RealmID() != id.RealmID() {
 		t.Fatalf("identity %v %v", nid, err)

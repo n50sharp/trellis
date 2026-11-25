@@ -105,6 +105,11 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 	if err := os.WriteFile(filepath.Join(rd, realm.RealmKeyFile), realmKey, 0o600); err != nil {
 		return res, err
 	}
+	// The realm dir was wiped above and a backup only exists for an overlord, so the role file goes back with it;
+	// without it the restored node starts as an unpinned minion and the realm never comes up.
+	if err := os.WriteFile(filepath.Join(rd, realm.RoleFile), []byte(string(realm.RoleOverlord)+"\n"), 0o600); err != nil {
+		return res, err
+	}
 	for _, t := range [][2]string{{"core/blobs", filepath.Join(st, "blobs")}, {"policy", filepath.Join(st, "policy")}, {"aux/config", auxConfigDir()}} {
 		if err := copyTree(filepath.Join(cfg.Dir, filepath.FromSlash(t[0])), t[1]); err != nil {
 			return res, err
