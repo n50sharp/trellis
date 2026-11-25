@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import {
   MODE_DESCRIPTIONS,
+  MODE_LABELS,
   buildModeControlModel,
   effectiveModeForSurface,
   formatModeChipText,
@@ -34,6 +35,12 @@ test("mode.mjs never uses innerHTML or HTML sinks, and mode.css uses ember token
   const css = readFileSync(new URL("./mode.css", import.meta.url), "utf8");
   assert.match(css, /var\(--/);
   assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
+});
+
+test("mode.mjs keeps 'advisor' as the wire value while displaying 'Apprentice'", () => {
+  const src = readFileSync(new URL("./mode.mjs", import.meta.url), "utf8");
+  assert.match(src, /MODES\s*=\s*\[\s*"advisor"/);
+  assert.match(src, /advisor:\s*"Apprentice"/);
 });
 
 test("buildModeControlModel builds control model from GET mode answer (mode, overrides, counts, strip)", () => {
@@ -100,7 +107,7 @@ test("effectiveModeForSurface and formatModeChipText return mission mode for ove
   assert.equal(effectiveModeForSurface(modeData, ""), "operator");
   assert.equal(formatModeChipText(modeData, ""), "Operator");
   assert.equal(effectiveModeForSurface(modeData, "m2"), "advisor");
-  assert.equal(formatModeChipText(modeData, "m2"), "Advisor");
+  assert.equal(formatModeChipText(modeData, "m2"), "Apprentice");
   assert.equal(effectiveModeForSurface(modeData, "minion:m1"), "operator");
   assert.equal(formatModeChipText(modeData, "minion:m1"), "Operator");
 });
@@ -168,9 +175,11 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
   assert.equal(strip.hidden, true);
   assert.equal(slot.querySelector(".mode-desc")?.textContent, MODE_DESCRIPTIONS.operator);
 
-  // One click Advisor
+  // One click Apprentice (wire value stays "advisor")
+  assert.equal(MODE_LABELS.advisor, "Apprentice");
   const advisorBtn = slot.querySelector('[data-mode="advisor"]');
   assert.ok(advisorBtn);
+  assert.equal(advisorBtn.textContent, "Apprentice");
   advisorBtn.click();
   await flushMicrotasks();
   assert.deepEqual(posts[0], { mode: "advisor", scope: "mission" });
@@ -253,7 +262,7 @@ test("renderModeChip shows effective mode per surface and refreshes on SSE missi
   await flushMicrotasks();
 
   assert.equal(overlordHead.querySelector(".mode-chip")?.textContent, "Operator");
-  assert.equal(minionHead.querySelector(".mode-chip")?.textContent, "Advisor");
+  assert.equal(minionHead.querySelector(".mode-chip")?.textContent, "Apprentice");
 
   // SSE mission_mode_set refreshes both chips
   currentMode = {

@@ -14,7 +14,7 @@ const API_BASE = "/mission/api";
 export const MODES = ["advisor", "operator", "supervisor"];
 
 export const MODE_LABELS = {
-  advisor: "Advisor",
+  advisor: "Apprentice",
   operator: "Operator",
   supervisor: "Supervisor",
 };
@@ -32,7 +32,7 @@ function node(doc, tag, cls, text) {
   return el;
 }
 
-function normalizeMode(raw) {
+export function normalizeMode(raw) {
   return MODES.includes(raw) ? raw : "operator";
 }
 
@@ -285,7 +285,7 @@ export function createModeController(opts = {}) {
   };
 }
 
-/** Render the Advisor / Operator / Supervisor control, SOP picker, per-minion overrides, and override strip. */
+/** Render the Apprentice / Operator / Supervisor control, SOP picker, per-minion overrides, and override strip. */
 export function renderModeControl(slot, ctx = {}) {
   const doc = slot.ownerDocument;
   ensureCss(doc);
@@ -406,9 +406,9 @@ export function renderModeControl(slot, ctx = {}) {
 
         const choices = [
           { value: "", label: "Use mission mode" },
-          { value: "advisor", label: "Advisor" },
-          { value: "operator", label: "Operator" },
-          { value: "supervisor", label: "Supervisor" },
+          { value: "advisor", label: MODE_LABELS.advisor },
+          { value: "operator", label: MODE_LABELS.operator },
+          { value: "supervisor", label: MODE_LABELS.supervisor },
         ];
         for (const c of choices) {
           const opt = node(doc, "option", "", c.label);
