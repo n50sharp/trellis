@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS projection_cursor (
   projection TEXT PRIMARY KEY,
   last_seq INTEGER NOT NULL DEFAULT 0
 );
+-- Durable (not derived): which state moves already have a mission_state_change on the ledger, so a replay never doubles one.
+CREATE TABLE IF NOT EXISTS mission_state_ledgered (
+  key TEXT PRIMARY KEY
+);
 `;
 
 const DERIVED_TABLES = ["mission_modes", "mission_tasks", "missions", "mission_seen_events"] as const;

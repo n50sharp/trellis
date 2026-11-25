@@ -181,3 +181,31 @@ test("projection: mission and minion mode scope, override removal, rebuild equal
     assert.equal(api.store.get(id)!.mode, "supervisor");
   });
 });
+
+test("state moves made in the store (running -> blocked -> running) each get one mission_state_change, once", async () => {
+  await withApi(async (api, core) => {
+    const { mission } = await api.create({ text: "watch the gate" });
+    const id = mission.mission_id;
+    await api.transition({ mission_id: id, to: "planned" });
+    await api.transition({ mission_id: id, to: "running" });
+    const before = core.events.filter((e) => e.kind === "mission_state_change").length;
+    // What FindingsConsumer.drive does: it moves the store and returns the moves.
+    api.store.setState(id, "blocked", "2026-11-24T10:05:00Z");
+    api.store.setState(id, "running", "2026-11-24T10:06:00Z");
+    const moves = [
+      { from: "running", to: "blocked" },
+      { from: "blocked", to: "running" },
+    ];
+    assert.equal(await api.ledgerStateChanges(id, moves, "ev-cause", "task event"), 2);
+    assert.equal(await api.ledgerStateChanges(id, moves, "ev-cause", "task event"), 0); // replay: nothing twice
+    const added = core.events.filter((e) => e.kind === "mission_state_change").slice(before);
+    assert.deepEqual(
+      added.map((e) => [e.payload.from, e.payload.to, e.payload.reason]),
+      [
+        ["running", "blocked", "task event"],
+        ["blocked", "running", "task event"],
+      ],
+    );
+    assert.ok(added.every((e) => typeof e.payload.at === "string"));
+  });
+});

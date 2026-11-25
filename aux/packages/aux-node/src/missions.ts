@@ -414,6 +414,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
 
   const applyEvent = async (ev: MissionLedgerEvent) => {
     const res = consumer.apply(ev as never);
+    if (res.mission_id && res.changes?.length) {
+      // The consumer moved the mission in the store from a task event; put each move on the ledger (idempotent).
+      await missions.ledgerStateChanges(res.mission_id, res.changes, ev.event_id, `${ev.kind} moved the mission`).catch(onError);
+    }
     projection.apply(ev);
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     if (typeof p.task_id === "string") eventTask.set(ev.event_id, p.task_id);

@@ -32,6 +32,8 @@ export interface ChangesMinionDeps {
   registerBus?(method: string, fn: (agent: string, params: unknown) => Promise<unknown>): void;
   /** The T147 adopter: skills store handle. Absent: no skill adopter. */
   skills?: unknown;
+  /** Resolves the skills dir lazily (the agent home's skills dir, known only once the agent exists). Wins over `skills`. */
+  skillsDir?: () => Promise<string | undefined>;
   pullEveryMs?: number;
   now?(): number;
 }
@@ -95,15 +97,29 @@ export function wireChangesMinion(deps: ChangesMinionDeps): Disposer {
     });
   }
 
-  if (deps.skills) {
+  if (deps.skills || deps.skillsDir) {
     try {
-      const adopter = createSkillAdopter({
-        skills: deps.skills,
-        runGate: (candidate: Parameters<typeof runT1Gate>[0]["candidate"]) => runT1Gate({ core, candidate }),
-        optOut: deps.config.opt_out,
-        append,
-      }) as (item: unknown) => void | Promise<void>;
-      deps.fleetmem.registerHandler("skill", adopter);
+      const make = (skills: unknown) =>
+        createSkillAdopter({
+          skills,
+          runGate: (candidate: Parameters<typeof runT1Gate>[0]["candidate"]) => runT1Gate({ core, candidate }),
+          optOut: deps.config.opt_out,
+          append,
+        }) as (item: unknown) => void | Promise<void>;
+      if (deps.skillsDir) {
+        const resolve = deps.skillsDir;
+        let adopter: ((item: unknown) => void | Promise<void>) | undefined;
+        deps.fleetmem.registerHandler("skill", async (item: unknown) => {
+          if (!adopter) {
+            const dir = await resolve();
+            if (!dir) throw new Error("skill adopter: no agent home to install into yet");
+            adopter = make(dir);
+          }
+          await adopter(item);
+        });
+      } else {
+        deps.fleetmem.registerHandler("skill", make(deps.skills));
+      }
     } catch (err) {
       onError(err); // T147 not merged yet: createSkillAdopter still throws E_UNAVAILABLE
     }

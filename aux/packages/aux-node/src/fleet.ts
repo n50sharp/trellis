@@ -23,6 +23,7 @@ import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { loadChangesConfig, parseTomlSubset } from "./config.ts";
+import { resolveAgentHome } from "./passthrough.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
 import { wireTrustMinion } from "./wire_trust_minion.ts";
@@ -323,6 +324,16 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     fleetmem,
     config: loadChangesConfig(ctx.configDir),
     onError,
+    // T147 skill adopter: every minion installs a rolled-out skill into its agent's home skills dir (<agentHome>/skills,
+    // where the SkillStore loads from): `[fleet] agent`, else the first local agent. Resolved on first adoption.
+    ...(ctx.core
+      ? {
+          skillsDir: async () => {
+            const agent = await defaultAgent();
+            return agent ? path.join(await resolveAgentHome(ctx.core!, agent), "skills") : undefined;
+          },
+        }
+      : {}),
     registerBus: (method, fn) => {
       busHandlers[method] = fn;
     },

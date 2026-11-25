@@ -168,6 +168,32 @@ export class Missions {
     });
   }
 
+  /**
+   * State moves the findings consumer already made in the store (FindingsConsumer.drive calls store.setState straight
+   * from task events) get their mission_state_change here, from/to as moved, reason and at. Idempotent: a move is
+   * keyed by its cause event and from>to, so a replay of the same ledger event appends nothing twice. The store is
+   * already at `to`, so this appends without the from-must-match check that transition() applies.
+   */
+  ledgerStateChanges(
+    mission_id: string,
+    changes: ReadonlyArray<{ from: string; to: string }>,
+    cause: string,
+    reason: string,
+  ): Promise<number> {
+    return this.serial(async () => {
+      let n = 0;
+      for (const c of changes) {
+        const key = `${mission_id}:${cause}:${c.from}>${c.to}`;
+        if (this.store.stmt("SELECT 1 FROM mission_state_ledgered WHERE key = ?").get(key)) continue;
+        const payload = { mission_id, from: c.from, to: c.to, reason, by: "overlord", at: this.now().toISOString() };
+        await this.append([{ kind: "mission_state_change", payload, sensitivity: "internal" }]);
+        this.store.stmt("INSERT OR IGNORE INTO mission_state_ledgered(key) VALUES (?)").run(key);
+        n++;
+      }
+      return n;
+    });
+  }
+
   /** Append one mission_* event and apply it (used above and by the planner card for mission_planned). */
   record(kind: MissionEventKind, payload: Record<string, unknown>): Promise<RecordResult> {
     return this.serial(() => this.recordLocked(kind, payload));

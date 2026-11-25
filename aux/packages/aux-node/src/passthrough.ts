@@ -171,6 +171,14 @@ function mapCheckpointError(err: unknown): never {
 const CHECKPOINTS_LIST_KEYS = new Set(["agent_id", "limit"]);
 const CHECKPOINTS_ROLL_KEYS = new Set(["agent_id", "checkpoint_id"]);
 
+/** The agent's home dir, same resolution as PassthroughService (env override, then the agent.created ledger event, then the default). */
+export async function resolveAgentHome(core: CoreClient, agentId: string, homesDir?: string): Promise<string> {
+  const explicit = homesDir?.trim() || process.env.TRELLIS_AGENT_HOMES?.trim();
+  if (explicit) return defaultAgentDirs(agentId, explicit).agentHome;
+  const fromLedger = await resolveAgentDirsFromLedger(core, agentId);
+  return (fromLedger ?? defaultAgentDirs(agentId)).agentHome;
+}
+
 export class PassthroughService {
   readonly #core: CoreClient;
   readonly #agents: AgentManager;
