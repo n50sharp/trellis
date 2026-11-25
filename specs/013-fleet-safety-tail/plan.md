@@ -85,6 +85,12 @@ Net: 46 - 12 + 3 + 3 = **40**.
 3. **The aux bundle gap (found while mapping 1).** Recommended: **keep T178 in this sprint (+3 points)**, so a machine set up with the install line is complete and the signed updates have something to update. Alternative: leave aux staging to the runners and treat the install line as core-only until later (signed updates then only reach machines a runner prepared).
 4. **Sprint size.** 40 points against the ~48-point norm. Recommended: **keep 40**: two live Windows lanes (overlord on ryzen, e2e009 Windows lane) and the first live runs of rules, backups and rollouts will need room. Alternative: pull E17-S06 CLI verb lint (2) or E36-S08b old screens (3) forward from sprint 15.
 
+### Owner answers (Cheng, 25 Nov 2026) - these override the recommended answers above
+1. Start Sprint 14: yes.
+2. Backup target: a subfolder `trellis/backup` on the main machine (the overlord's own disk), i.e. under the overlord's Trellis data root (`<state parent>/backup` on Linux, `%ProgramData%\Trellis\backup` on Windows). The warning line on the backup card stays (same disk as the overlord); the owner key file is still kept off the overlord.
+3. Permanent topology: **ryzen (Windows) is the permanent main machine (overlord)**; minions are **effibit01 (Windows 11, tailnet host effibit01)** and **the Linux box**. The Windows-overlord lane (T181, T188) is therefore the primary path, not a side lane: install.ps1 -Overlord on ryzen, effibit01 joins as a Windows minion, the Linux box joins as a Linux minion. This also supplies the Windows-minion half of the PRD test (no second Windows VM needed).
+4. Bring-up order: ryzen as main first (O14 runs bring ryzen up as overlord, then join the Linux box, then effibit01).
+
 ## Orchestrator work (0 points; every live run is here, none in a card's accept line)
 - O14a before wave 0: sprint 13 closed, e2e009 S1 to S6 and M1 to M4 green on main (Linux), `bash scripts/core_size.sh` re-measured (plan numbers: 42,305 at 1b056bd); owner questions 1 to 4 answered; the pinned Node runtime archives in `~/trellis-cache` and their sha256 written into `packaging/platform-pack.json` after T178 merges.
 - O14b after wave 1: e2e009 S1 to S6 and M1 to M4 still green (wave 1 changes no running behaviour); one `scripts/release.sh` run with the aux bundle and an install from it into a fresh LXD container: aux comes up without a hand step.
