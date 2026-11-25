@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis · Team</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./team.css" />
+  </head>
+  <body>
+    <header class="topbar card">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Trellis</h1>
+        <span class="subtitle-pill">Team</span>
+      </div>
+      <div id="flow-slot"></div>
+      <div class="topbar-controls">
+        <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
+        <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
+      </div>
+    </header>
+
+    <main id="team-root" class="layout">
+      <section class="panel form card" aria-label="Team setup">
+        <div class="scroll">
+          <section id="authkey-section" class="authkey-card card" aria-label="Tailscale auth key" hidden>
+            <h2>Tailscale auth key</h2>
+            <p class="hint">
+              No Tailscale auth key is stored on the overlord yet. Paste one so new machines can join your tailnet.
+            </p>
+            <form id="authkey-form" class="authkey-row">
+              <label class="sr-only" for="authkey-input">Tailscale auth key</label>
+              <input
+                id="authkey-input"
+                type="password"
+                autocomplete="off"
+                placeholder="tskey-auth-..."
+                aria-label="Tailscale auth key"
+              />
+              <button id="authkey-save" type="submit" class="btn pri">Save auth key</button>
+            </form>
+            <p id="authkey-feedback" class="feedback-line" aria-live="polite"></p>
+          </section>
+
+          <h2>1. Team Size</h2>
+          <p class="hint">
+            Number of team members. Every member is automatically paired with one agent, so agents = members.
+          </p>
+          <div class="counter">
+            <button id="size-dec" type="button" class="counter-btn" aria-label="Decrease team size">−</button>
+            <input id="team-size" type="number" min="0" max="50" value="0" aria-label="Team size" />
+            <button id="size-inc" type="button" class="counter-btn" aria-label="Increase team size">+</button>
+            <span class="hint counter-label">members + agents</span>
+          </div>
+          <p id="size-reason" class="feedback-line warn" aria-live="polite" hidden></p>
+          <div id="team-summary" class="summary"></div>
+
+          <h2>2. Member &amp; Agent Pairs</h2>
+          <p class="hint">
+            Enter each member's name. Every member is a machine with its own agent; send a join request to get an install line for that machine.
+          </p>
+          <div id="pairs" class="pairs"></div>
+        </div>
+
+        <footer class="footer">
+          <span id="status" class="status-text" aria-live="polite"></span>
+          <button id="next-btn" type="button" class="btn pri next">Next →</button>
+        </footer>
+      </section>
+
+      <aside class="panel chat card" aria-label="Agent Chat">
+        <h3>Agent Chat <span aria-hidden="true">●</span></h3>
+        <div id="assist-slot" class="assist-slot"></div>
+      </aside>
+    </main>
+
+    <script type="module" src="./team.mjs"></script>
+  </body>
+</html>

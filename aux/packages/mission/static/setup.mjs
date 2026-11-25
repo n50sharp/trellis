@@ -137,12 +137,58 @@ export function renderJoinList(listEl, machines, opts = {}) {
   listEl.replaceChildren(...rows);
 }
 
-async function readJsonSafe(res) {
+export async function readJsonSafe(res) {
   try {
     return await res.json();
   } catch {
     return null;
   }
+}
+
+export async function fetchSetupInfo(doFetch) {
+  const res = await doFetch("/ops/setup", { headers: { Accept: "application/json" } });
+  const data = await readJsonSafe(res);
+  return { ok: res.ok, status: res.status, data };
+}
+
+export async function postAuthKey(doFetch, authkey) {
+  const res = await doFetch("/ops/setup/authkey", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ authkey }),
+  });
+  const data = await readJsonSafe(res);
+  return { ok: res.ok, status: res.status, data, alreadyConfigured: res.status === 409 };
+}
+
+export async function postInstallLine(doFetch, { os, label } = {}) {
+  const payload = label ? { os, label } : { os };
+  const res = await doFetch("/ops/setup/install-line", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await readJsonSafe(res);
+  return { ok: res.ok, status: res.status, data };
+}
+
+export async function postApproveNode(doFetch, nodeId) {
+  const res = await doFetch(`/ops/setup/approve/${encodeURIComponent(nodeId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: undefined,
+  });
+  const data = await readJsonSafe(res);
+  return { ok: res.ok, status: res.status, data };
+}
+
+export async function copyText(clipboard, text) {
+  if (!text) return false;
+  if (clipboard?.writeText) {
+    await clipboard.writeText(text);
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -232,11 +278,10 @@ export function mountSetup(root, opts = {}) {
   async function loadSetup() {
     if (!doFetch) return;
     try {
-      const res = await doFetch("/ops/setup", { headers: { Accept: "application/json" } });
-      const data = await readJsonSafe(res);
-      if (!res.ok) {
+      const { ok, status, data } = await fetchSetupInfo(doFetch);
+      if (!ok) {
         if (dom.ownerGreeting) {
-          dom.ownerGreeting.textContent = data?.message || `Unable to load setup (${res.status})`;
+          dom.ownerGreeting.textContent = data?.message || `Unable to load setup (${status})`;
         }
         return;
       }
@@ -261,21 +306,16 @@ export function mountSetup(root, opts = {}) {
     if (dom.authkeySave) dom.authkeySave.disabled = true;
     setFeedback(dom.authkeyFeedback, "Saving auth key…");
     try {
-      const res = await doFetch("/ops/setup/authkey", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ authkey }),
-      });
-      const data = await readJsonSafe(res);
-      if (!res.ok) {
-        if (res.status === 409) {
+      const { ok, status, data, alreadyConfigured } = await postAuthKey(doFetch, authkey);
+      if (!ok) {
+        if (alreadyConfigured) {
           state.authkeySaved = true;
           if (state.setupInfo) state.setupInfo = { ...state.setupInfo, authkey_present: true };
           setFeedback(dom.authkeyFeedback, "Auth key is already configured.", "ok");
           render();
           return;
         }
-        setFeedback(dom.authkeyFeedback, data?.message || `Save failed (${res.status})`, "err");
+        setFeedback(dom.authkeyFeedback, data?.message || `Save failed (${status})`, "err");
         return;
       }
       state.authkeySaved = true;
@@ -300,14 +340,9 @@ export function mountSetup(root, opts = {}) {
     if (!doFetch) return;
     if (!quiet) setFeedback(dom.installFeedback, `Generating ${os} install line…`);
     try {
-      const res = await doFetch("/ops/setup/install-line", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ os }),
-      });
-      const data = await readJsonSafe(res);
-      if (!res.ok) {
-        if (!quiet) setFeedback(dom.installFeedback, data?.message || `Failed (${res.status})`, "err");
+      const { ok, status, data } = await postInstallLine(doFetch, { os });
+      if (!ok) {
+        if (!quiet) setFeedback(dom.installFeedback, data?.message || `Failed (${status})`, "err");
         return;
       }
       state.installLine = data;
@@ -330,7 +365,7 @@ export function mountSetup(root, opts = {}) {
     const line = state.installLine?.line || dom.installLine?.textContent || "";
     if (!line) return;
     try {
-      if (clipboard?.writeText) await clipboard.writeText(line);
+      await copyText(clipboard, line);
       if (dom.copyBtn) {
         dom.copyBtn.textContent = "Copied";
         dom.copyBtn.classList.add("copied");
@@ -373,13 +408,9 @@ export function mountSetup(root, opts = {}) {
     state.approvingId = nodeId;
     render();
     try {
-      const res = await doFetch(`/ops/setup/approve/${encodeURIComponent(nodeId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-      });
-      const data = await readJsonSafe(res);
-      if (!res.ok) {
-        state.machinesError = data?.message || `Approve failed (${res.status})`;
+      const { ok, status, data } = await postApproveNode(doFetch, nodeId);
+      if (!ok) {
+        state.machinesError = data?.message || `Approve failed (${status})`;
         return;
       }
       await refreshMachines();

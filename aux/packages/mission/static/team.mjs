@@ -1,0 +1,657 @@
+// Trellis Team setup page (/mission/static/team.html).
+// Implements specs/015-ui-flow/spec.md scenario 3 & design decision 5 and specs/015-ui-flow/tasks.md "HTTP shapes"
+// (/mission/api/team, /ops/setup/install-line, /ops/setup/approve, /mission/api/flow).
+// Plain ES module, no build step. All DOM text updates use textContent only.
+
+import {
+  copyText,
+  deriveStepModel,
+  fetchSetupInfo,
+  postApproveNode,
+  postAuthKey,
+  postInstallLine,
+  readJsonSafe,
+} from "./setup.mjs";
+
+export const TEAM_POLL_INTERVAL_MS = 3000;
+const MAX_TEAM_SIZE = 50;
+
+export const SAMPLE_TEAM_FIXTURE = {
+  owner_login: "owner@example.test",
+  members: [
+    { member_id: "sample-1", name: "Workstation 1", agent_no: 1, state: "joined", node_id: "sample-node-1" },
+    { member_id: "sample-2", name: "Laptop 2", agent_no: 2, state: "request_sent", expires_at: "2026-11-26T00:00:00Z" },
+    { member_id: "sample-3", name: "Builder 3", agent_no: 3, state: "not_sent" },
+  ],
+};
+
+const BADGE_LABELS = {
+  not_sent: "Not sent",
+  request_sent: "Request sent",
+  pending: "Joined - approve",
+  joined: "Joined",
+  expired: "Expired",
+};
+
+const FLOW_ROUTES = {
+  welcome: "/mission/static/welcome.html",
+  mission: "/mission/static/mission-setup.html",
+  team: "/mission/static/team.html",
+  operate: "/mission/static/operate.html",
+};
+
+function el(doc, tag, cls, text) {
+  const node = doc.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null && text !== "") node.textContent = String(text);
+  return node;
+}
+
+function setFeedback(node, text, tone = "") {
+  if (!node) return;
+  node.textContent = text;
+  node.className = tone ? `feedback-line ${tone}` : "feedback-line";
+}
+
+export function badgeLabelForState(state) {
+  return BADGE_LABELS[state] || BADGE_LABELS.not_sent;
+}
+
+export function isProtectedMember(member) {
+  return member?.state === "joined" || member?.state === "pending";
+}
+
+export function canDecrementSize(members) {
+  const list = Array.isArray(members) ? members : [];
+  if (list.length === 0) return { allowed: false, reason: "" };
+  if (isProtectedMember(list[list.length - 1])) {
+    return { allowed: false, reason: "Cannot remove a joined or pending member." };
+  }
+  return { allowed: true, reason: "" };
+}
+
+export function flowTargetHref(step) {
+  return FLOW_ROUTES[step] || FLOW_ROUTES.operate;
+}
+
+function lastProtectedIndex(members) {
+  for (let i = members.length - 1; i >= 0; i--) {
+    if (isProtectedMember(members[i])) return i;
+  }
+  return -1;
+}
+
+function nextAgentNo(members) {
+  let max = 0;
+  for (const m of members) {
+    if (typeof m.agent_no === "number" && m.agent_no > max) max = m.agent_no;
+  }
+  return Math.max(max, members.length) + 1;
+}
+
+function memberKey(member, index) {
+  return member?.member_id || `idx:${index}`;
+}
+
+export function mountTeam(root, opts = {}) {
+  const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const clipboard = opts.clipboard ?? (typeof navigator !== "undefined" ? navigator.clipboard : null);
+  const setInt = opts.setInterval ?? globalThis.setInterval.bind(globalThis);
+  const clrInt = opts.clearInterval ?? globalThis.clearInterval.bind(globalThis);
+  const pollMs = opts.pollMs ?? TEAM_POLL_INTERVAL_MS;
+  const navigate =
+    opts.navigate ?? ((href) => { if (typeof window !== "undefined") window.location.assign(href); });
+
+  const byId = (id) => root?.querySelector?.(`#${id}`) ?? doc?.getElementById?.(id) ?? null;
+  const dom = {
+    sampleTag: byId("sample-tag"),
+    ownerBadge: byId("owner-login"),
+    authkeySection: byId("authkey-section"),
+    authkeyForm: byId("authkey-form"),
+    authkeyInput: byId("authkey-input"),
+    authkeySave: byId("authkey-save"),
+    authkeyFeedback: byId("authkey-feedback"),
+    sizeDec: byId("size-dec"),
+    sizeInput: byId("team-size"),
+    sizeInc: byId("size-inc"),
+    sizeReason: byId("size-reason"),
+    summary: byId("team-summary"),
+    pairs: byId("pairs"),
+    status: byId("status"),
+    nextBtn: byId("next-btn"),
+    assistSlot: byId("assist-slot"),
+  };
+
+  const state = {
+    setupInfo: null,
+    authkeySaved: false,
+    sampleData: false,
+    members: [],
+    installLines: new Map(),
+    pendingRequestIndex: null,
+    approvingNodeId: "",
+    sizeReason: "",
+    statusText: "",
+  };
+
+  let timerId = null;
+
+  function authkeyReady() {
+    return Boolean(state.setupInfo?.authkey_present || state.authkeySaved);
+  }
+
+  function renderHeaderAndCounter() {
+    const model = deriveStepModel(state.setupInfo, { authkeySaved: state.authkeySaved });
+    if (dom.sampleTag) dom.sampleTag.hidden = !state.sampleData;
+    if (dom.ownerBadge) {
+      dom.ownerBadge.textContent =
+        state.setupInfo?.owner_login || (state.sampleData ? SAMPLE_TEAM_FIXTURE.owner_login : "—");
+    }
+    if (dom.authkeySection) {
+      dom.authkeySection.hidden = state.setupInfo ? !model.showAuthKey : true;
+    }
+
+    if (dom.sizeInput) dom.sizeInput.value = String(state.members.length);
+    const decCheck = canDecrementSize(state.members);
+    if (dom.sizeDec) {
+      dom.sizeDec.disabled = !decCheck.allowed;
+      dom.sizeDec.title = decCheck.reason;
+    }
+    if (dom.sizeInc) {
+      dom.sizeInc.disabled = state.members.length >= MAX_TEAM_SIZE;
+    }
+
+    const reason = state.sizeReason || decCheck.reason;
+    if (dom.sizeReason) {
+      dom.sizeReason.textContent = reason;
+      dom.sizeReason.hidden = !reason;
+    }
+
+    if (dom.summary) {
+      const joined = state.members.filter((m) => m.state === "joined").length;
+      const pending = state.members.length - joined;
+      dom.summary.textContent =
+        `${state.members.length} members · ${state.members.length} agents · ${joined} joined · ${pending} pending`;
+    }
+    if (dom.status) dom.status.textContent = state.statusText;
+  }
+
+  function renderInstallBox(wrap, member, index) {
+    const key = memberKey(member, index);
+    const info = state.installLines.get(key);
+    if (!info) return;
+
+    const box = el(doc, "div", "row-install");
+    const tabs = el(doc, "div", "ostabs");
+    tabs.setAttribute("role", "tablist");
+
+    for (const os of ["linux", "windows"]) {
+      const active = info.os === os;
+      const btn = el(doc, "button", active ? "os-btn act" : "os-btn", os === "linux" ? "Linux" : "Windows");
+      btn.type = "button";
+      btn.dataset.os = os;
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(active));
+      btn.addEventListener("click", () => void sendRequest(index, os));
+      tabs.append(btn);
+    }
+
+    const codeline = el(doc, "div", "codeline");
+    const pre = el(doc, "pre", "install-box", info.line || "");
+    pre.tabIndex = 0;
+    const copyBtn = el(doc, "button", info.copied ? "btn pri copy-btn copied" : "btn pri copy-btn", info.copied ? "Copied" : "Copy");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await copyText(clipboard, info.line);
+        info.copied = true;
+        info.feedback = "Copied install line to clipboard.";
+        info.feedbackTone = "ok";
+        render();
+      } catch (err) {
+        info.feedback = `Copy failed: ${err?.message ?? err}`;
+        info.feedbackTone = "err";
+        render();
+      }
+    });
+    codeline.append(pre, copyBtn);
+
+    const meta = el(doc, "div", "install-meta");
+    meta.append(el(doc, "span", "install-expiry", info.expires_at ? `Expires: ${info.expires_at}` : ""));
+    if (info.feedback) {
+      meta.append(el(doc, "span", `feedback-line ${info.feedbackTone || ""}`, info.feedback));
+    }
+
+    box.append(tabs, codeline, meta);
+    wrap.append(box);
+  }
+
+  function renderRows() {
+    if (!dom.pairs) return;
+    if (state.members.length === 0) {
+      dom.pairs.replaceChildren(el(doc, "p", "hint", "Set team size above 0 to add members and paired agents."));
+      return;
+    }
+
+    const rows = state.members.map((m, i) => {
+      const wrap = el(doc, "div", "pair-wrap");
+      wrap.dataset.index = String(i);
+      if (m.member_id) wrap.dataset.memberId = m.member_id;
+
+      const row = el(doc, "div", "pair");
+
+      const nameInput = el(doc, "input", "member-name");
+      nameInput.type = "text";
+      nameInput.placeholder = "Member name";
+      nameInput.value = m.name || "";
+      nameInput.dataset.index = String(i);
+      nameInput.setAttribute("aria-label", `Member ${i + 1} name`);
+      nameInput.addEventListener("input", (ev) => {
+        m.name = ev?.target?.value ?? nameInput.value ?? "";
+      });
+      nameInput.addEventListener("blur", () => {
+        void saveTeam();
+      });
+
+      const link = el(doc, "span", "pair-link", "⇄");
+
+      const agentNo = m.agent_no || i + 1;
+      const agentBox = el(doc, "div", "agentbox");
+      agentBox.append("Agent ", el(doc, "b", "", `#${agentNo}`), " · paired automatically");
+
+      const badge = el(doc, "span", "badge", badgeLabelForState(m.state));
+
+      const actions = el(doc, "div", "row-actions");
+      if (m.state === "pending" && m.node_id) {
+        const isApproving = state.approvingNodeId === m.node_id;
+        const approveBtn = el(doc, "button", "btn pri approve-btn", isApproving ? "Approving…" : "Approve");
+        approveBtn.type = "button";
+        approveBtn.disabled = isApproving;
+        approveBtn.addEventListener("click", () => void approveMember(m.node_id));
+        actions.append(approveBtn);
+      } else if (m.state !== "joined") {
+        const sendBtn = el(doc, "button", "btn send-btn", "Send request");
+        sendBtn.type = "button";
+        sendBtn.addEventListener("click", () => void sendRequest(i));
+        actions.append(sendBtn);
+      }
+
+      row.append(nameInput, link, agentBox, badge, actions);
+      wrap.append(row);
+      renderInstallBox(wrap, m, i);
+      return wrap;
+    });
+
+    dom.pairs.replaceChildren(...rows);
+  }
+
+  function render() {
+    renderHeaderAndCounter();
+    renderRows();
+  }
+
+  async function loadSetup() {
+    if (!doFetch) return;
+    try {
+      const { ok, status, data } = await fetchSetupInfo(doFetch);
+      if (!ok) {
+        state.statusText = data?.message || `Unable to load setup (${status})`;
+        renderHeaderAndCounter();
+        return;
+      }
+      state.setupInfo = data;
+      renderHeaderAndCounter();
+    } catch (err) {
+      state.statusText = `Setup unavailable: ${err?.message ?? err}`;
+      renderHeaderAndCounter();
+    }
+  }
+
+  async function saveAuthKey(explicitKey) {
+    if (!doFetch) return;
+    const raw = explicitKey !== undefined ? explicitKey : dom.authkeyInput?.value || "";
+    const authkey = String(raw).trim();
+    if (!authkey) {
+      setFeedback(dom.authkeyFeedback, "Enter a Tailscale auth key first.", "err");
+      return;
+    }
+    if (dom.authkeySave) dom.authkeySave.disabled = true;
+    setFeedback(dom.authkeyFeedback, "Saving auth key…");
+    try {
+      const { ok, status, data, alreadyConfigured } = await postAuthKey(doFetch, authkey);
+      if (!ok && !alreadyConfigured) {
+        setFeedback(dom.authkeyFeedback, data?.message || `Save failed (${status})`, "err");
+        return;
+      }
+      state.authkeySaved = true;
+      state.setupInfo = { ...(state.setupInfo || {}), authkey_present: true };
+      if (dom.authkeyInput) dom.authkeyInput.value = "";
+      setFeedback(dom.authkeyFeedback, alreadyConfigured ? "Auth key is already configured." : "Auth key saved.", "ok");
+      renderHeaderAndCounter();
+      if (state.pendingRequestIndex !== null) {
+        const idx = state.pendingRequestIndex;
+        state.pendingRequestIndex = null;
+        await sendRequest(idx);
+      }
+    } catch (err) {
+      setFeedback(dom.authkeyFeedback, `Save failed: ${err?.message ?? err}`, "err");
+    } finally {
+      if (dom.authkeySave) dom.authkeySave.disabled = false;
+    }
+  }
+
+  function normalizeMembers(list) {
+    return (Array.isArray(list) ? list : []).map((m, idx) => ({
+      member_id: m.member_id || "",
+      name: m.name || "",
+      agent_no: m.agent_no || idx + 1,
+      state: m.state || "not_sent",
+      node_id: m.node_id || "",
+      expires_at: m.expires_at || "",
+    }));
+  }
+
+  function applySampleFixture(reason) {
+    state.sampleData = true;
+    state.members = normalizeMembers(SAMPLE_TEAM_FIXTURE.members);
+    state.statusText = reason ? `${reason} (showing sample data)` : "Showing sample data";
+    render();
+  }
+
+  async function loadTeam({ fromPoll = false } = {}) {
+    if (!doFetch) return;
+    try {
+      const res = await doFetch("/mission/api/team", { headers: { Accept: "application/json" } });
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        if (!fromPoll) {
+          applySampleFixture(data?.error?.message || data?.message || `Unable to load team (${res.status})`);
+        }
+        return;
+      }
+      state.sampleData = false;
+      const next = normalizeMembers(data?.members);
+      const active = doc?.activeElement;
+      const editingIdx =
+        fromPoll && active?.classList?.contains?.("member-name") ? Number(active.dataset?.index) : -1;
+      if (editingIdx >= 0 && next[editingIdx] && state.members[editingIdx]) {
+        next[editingIdx].name = state.members[editingIdx].name;
+      }
+      state.members = next;
+      if (editingIdx >= 0) {
+        renderHeaderAndCounter();
+        const wraps = dom.pairs?.querySelectorAll?.(".pair-wrap") || [];
+        for (const wrap of wraps) {
+          const i = Number(wrap.dataset?.index);
+          const badge = wrap.querySelector?.(".badge");
+          if (badge && state.members[i]) {
+            badge.textContent = badgeLabelForState(state.members[i].state);
+          }
+        }
+      } else {
+        render();
+      }
+    } catch (err) {
+      if (!fromPoll) {
+        applySampleFixture(`Team unavailable: ${err?.message ?? err}`);
+      }
+    }
+  }
+
+  async function saveTeam() {
+    if (!doFetch) return true;
+    try {
+      const res = await doFetch("/mission/api/team", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          members: state.members.map((m) =>
+            m.member_id ? { member_id: m.member_id, name: m.name || "" } : { name: m.name || "" },
+          ),
+        }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        state.statusText = data?.error?.message || data?.message || `Save failed (${res.status})`;
+        if (res.status === 409) await loadTeam();
+        else renderHeaderAndCounter();
+        return false;
+      }
+      state.sampleData = false;
+      state.members = normalizeMembers(data?.members);
+      state.statusText = "Saved";
+      render();
+      return true;
+    } catch (err) {
+      state.statusText = `Save failed: ${err?.message ?? err}`;
+      renderHeaderAndCounter();
+      return false;
+    }
+  }
+
+  async function setSize(rawSize) {
+    const parsed = Number.isFinite(Number(rawSize)) ? Math.trunc(Number(rawSize)) : 0;
+    let target = Math.max(0, Math.min(MAX_TEAM_SIZE, parsed));
+    const minAllowed = lastProtectedIndex(state.members) + 1;
+    if (target < minAllowed) {
+      target = minAllowed;
+      state.sizeReason = "Cannot remove a joined or pending member.";
+    } else {
+      state.sizeReason = "";
+    }
+
+    if (target > state.members.length) {
+      while (state.members.length < target) {
+        state.members.push({
+          member_id: "",
+          name: "",
+          agent_no: nextAgentNo(state.members),
+          state: "not_sent",
+          node_id: "",
+          expires_at: "",
+        });
+      }
+    } else if (target < state.members.length) {
+      state.members = state.members.slice(0, target);
+    }
+
+    render();
+    await saveTeam();
+  }
+
+  async function sendRequest(index, osOverride) {
+    const member = state.members[index];
+    if (!member) return;
+
+    if (!authkeyReady()) {
+      state.pendingRequestIndex = index;
+      if (dom.authkeySection) dom.authkeySection.hidden = false;
+      setFeedback(dom.authkeyFeedback, "Save a Tailscale auth key first before sending a request.", "err");
+      dom.authkeyInput?.focus?.();
+      return;
+    }
+
+    if (!member.member_id) {
+      const ok = await saveTeam();
+      if (!ok || !state.members[index]?.member_id) return;
+    }
+
+    const current = state.members[index];
+    const key = memberKey(current, index);
+    const existing = state.installLines.get(key);
+    const os = osOverride === "windows" || osOverride === "linux" ? osOverride : existing?.os || "linux";
+
+    if (!doFetch) return;
+    try {
+      const { ok, status, data } = await postInstallLine(doFetch, { os, label: current.member_id });
+      if (!ok) {
+        state.statusText = data?.error?.message || data?.message || `Install line failed (${status})`;
+        renderHeaderAndCounter();
+        return;
+      }
+      state.installLines.set(key, {
+        os: data?.os || os,
+        line: data?.line || "",
+        expires_at: data?.expires_at || "",
+        copied: false,
+        feedback: "",
+        feedbackTone: "",
+      });
+      if (current.state === "not_sent" || current.state === "expired") {
+        current.state = "request_sent";
+        if (data?.expires_at) current.expires_at = data.expires_at;
+      }
+      render();
+    } catch (err) {
+      state.statusText = `Install line error: ${err?.message ?? err}`;
+      renderHeaderAndCounter();
+    }
+  }
+
+  async function approveMember(nodeId) {
+    if (!doFetch || !nodeId) return;
+    state.approvingNodeId = nodeId;
+    render();
+    try {
+      const { ok, status, data } = await postApproveNode(doFetch, nodeId);
+      if (!ok) {
+        state.statusText = data?.error?.message || data?.message || `Approve failed (${status})`;
+        return;
+      }
+      await loadTeam();
+    } catch (err) {
+      state.statusText = `Approve failed: ${err?.message ?? err}`;
+    } finally {
+      state.approvingNodeId = "";
+      render();
+    }
+  }
+
+  async function applyPatch(patch) {
+    if (!patch || typeof patch !== "object") return;
+    const minAllowed = lastProtectedIndex(state.members) + 1;
+    let targetSize = state.members.length;
+    if (typeof patch.size === "number" && Number.isFinite(patch.size)) {
+      targetSize = Math.max(minAllowed, Math.min(MAX_TEAM_SIZE, Math.trunc(patch.size)));
+    } else if (Array.isArray(patch.members)) {
+      targetSize = Math.max(minAllowed, Math.min(MAX_TEAM_SIZE, patch.members.length));
+    }
+
+    while (state.members.length < targetSize) {
+      state.members.push({
+        member_id: "",
+        name: "",
+        agent_no: nextAgentNo(state.members),
+        state: "not_sent",
+        node_id: "",
+        expires_at: "",
+      });
+    }
+    if (targetSize < state.members.length) {
+      state.members = state.members.slice(0, targetSize);
+    }
+
+    if (Array.isArray(patch.members)) {
+      for (let i = 0; i < Math.min(patch.members.length, state.members.length); i++) {
+        const entry = patch.members[i];
+        if (entry && typeof entry.name === "string") {
+          state.members[i].name = entry.name;
+        }
+      }
+    }
+
+    render();
+    await saveTeam();
+  }
+
+  async function goNext() {
+    if (!doFetch) {
+      navigate(FLOW_ROUTES.operate);
+      return;
+    }
+    try {
+      const res = await doFetch("/mission/api/flow", { headers: { Accept: "application/json" } });
+      const data = await readJsonSafe(res);
+      navigate(flowTargetHref(res.ok ? data?.step : "operate"));
+    } catch {
+      navigate(FLOW_ROUTES.operate);
+    }
+  }
+
+  async function initAssist() {
+    if (!dom.assistSlot) return;
+    let mountFn = opts.mountAssist;
+    if (!mountFn) {
+      try {
+        const mod = await import("./assist-panel.mjs");
+        mountFn = mod?.mountAssist;
+      } catch {
+        return;
+      }
+    }
+    if (typeof mountFn === "function") {
+      mountFn(dom.assistSlot, {
+        screen: "team",
+        doc,
+        fetch: doFetch,
+        getForm: () => ({
+          size: state.members.length,
+          members: state.members.map((m) => ({ name: m.name || "" })),
+        }),
+        onApplyPatch: applyPatch,
+      });
+    }
+  }
+
+  if (dom.authkeyForm) {
+    dom.authkeyForm.addEventListener("submit", (ev) => {
+      ev?.preventDefault?.();
+      void saveAuthKey();
+    });
+  }
+  if (dom.authkeySave && !dom.authkeyForm) {
+    dom.authkeySave.addEventListener("click", () => void saveAuthKey());
+  }
+  if (dom.sizeDec) {
+    dom.sizeDec.addEventListener("click", () => void setSize(state.members.length - 1));
+  }
+  if (dom.sizeInc) {
+    dom.sizeInc.addEventListener("click", () => void setSize(state.members.length + 1));
+  }
+  if (dom.sizeInput) {
+    dom.sizeInput.addEventListener("change", () => void setSize(dom.sizeInput.value));
+  }
+  if (dom.nextBtn) {
+    dom.nextBtn.addEventListener("click", () => void goNext());
+  }
+
+  render();
+  const ready = Promise.all([loadSetup(), loadTeam(), initAssist()]);
+  timerId = setInt(() => loadTeam({ fromPoll: true }), pollMs);
+
+  return {
+    ready,
+    loadSetup,
+    saveAuthKey,
+    loadTeam,
+    saveTeam,
+    setSize,
+    sendRequest,
+    approveMember,
+    applyPatch,
+    goNext,
+    state: () => ({ ...state, members: state.members.map((m) => ({ ...m })) }),
+    close() {
+      if (timerId !== null) {
+        clrInt(timerId);
+        timerId = null;
+      }
+    },
+  };
+}
+
+if (typeof document !== "undefined") {
+  const root = document.getElementById("team-root");
+  if (root) mountTeam(root);
+}
