@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS imported_events (
   node_id TEXT NOT NULL, seq INTEGER NOT NULL, event_id TEXT NOT NULL UNIQUE, ts TEXT NOT NULL, agent_id TEXT,
   session_id TEXT, turn_id TEXT, kind TEXT NOT NULL, principal TEXT NOT NULL, sensitivity TEXT NOT NULL,
   key_id TEXT, payload_ct BLOB, blob_ref TEXT, payload_hash TEXT NOT NULL, prev_hash TEXT NOT NULL,
-  hash TEXT NOT NULL, PRIMARY KEY (node_id, seq)
+  hash TEXT NOT NULL, ledger_node_id TEXT NOT NULL DEFAULT '', PRIMARY KEY (node_id, seq)
 );
 `
 
@@ -209,6 +209,10 @@ func Open(path, nodeID string) (*Writer, error) {
 	if _, err := db.Exec(schemaDDL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ledger: init schema: %w", err)
+	}
+	if err := migrateImported(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ledger: migrate imported_events: %w", err)
 	}
 
 	w := &Writer{

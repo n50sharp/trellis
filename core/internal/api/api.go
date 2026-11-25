@@ -1186,6 +1186,9 @@ type LedgerReadFilter struct {
 	SessionID string   `json:"session_id,omitempty"`
 	AgentID   string   `json:"agent_id,omitempty"`
 	NodeID    string   `json:"node_id,omitempty"` // events imported from that node (a minion's replicated ledger)
+	// Imported reads every imported event (of node_id when set) in arrival order: from_seq applies to
+	// import_seq. Without it and without node_id, ledger.read returns this node's own events only.
+	Imported bool `json:"imported,omitempty"`
 }
 
 // LedgerReadParams are the parameters for ledger.read (docs/spec/05-design.md section 2.2).
@@ -1215,6 +1218,7 @@ type EventRecord struct {
 	PrevHash    string          `json:"prev_hash"`
 	Hash        string          `json:"hash"`
 	Imported    int             `json:"imported"`
+	ImportSeq   int64           `json:"import_seq,omitempty"` // arrival order of an imported event (filter.imported)
 }
 
 // LedgerReadResult is the result of ledger.read (docs/spec/05-design.md section 2.2).
@@ -1284,9 +1288,10 @@ func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (
 	// that loads every event from fromSeq to head.
 	out := make([]EventRecord, 0, limit)
 	cursor := fromSeq
-	// Local events first; an imported node (filter.node_id) skips them. Events replicated from minions
-	// follow the local ones (from_seq applies to each node's own seq), or alone with filter.node_id.
-	local := params.Filter.NodeID == "" || params.Filter.NodeID == s.Ledger.NodeID()
+	// This node's own events by default. Events replicated from minions are only read on request, so a
+	// reader's from_seq cursor never mixes another node's seq space into the local one: filter.node_id reads
+	// one origin by its own seq, filter.imported reads every origin in arrival order (from_seq = import_seq).
+	local := !params.Filter.Imported && (params.Filter.NodeID == "" || params.Filter.NodeID == s.Ledger.NodeID())
 	for local && len(out) < limit {
 		page, err := s.Ledger.Read(cursor, MaxReadLimit)
 		if err != nil {
@@ -1301,11 +1306,30 @@ func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (
 			}
 		}
 		if len(page) < MaxReadLimit {
-			break // reached the head
+			break
 		}
 		cursor = page[len(page)-1].Seq + 1
 	}
-	if params.Filter.NodeID != s.Ledger.NodeID() {
+	switch {
+	case params.Filter.Imported:
+		for ic := fromSeq; len(out) < limit; {
+			page, err := s.Ledger.ImportedSince(params.Filter.NodeID, ic, MaxReadLimit)
+			if err != nil {
+				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+			}
+			for _, ie := range page {
+				if len(out) < limit && matches(ie.Event) {
+					rec := toEventRecord(ie.Event)
+					rec.ImportSeq = ie.ImportSeq
+					out = append(out, rec)
+				}
+			}
+			if len(page) < MaxReadLimit {
+				break
+			}
+			ic = page[len(page)-1].ImportSeq + 1
+		}
+	case params.Filter.NodeID != "" && params.Filter.NodeID != s.Ledger.NodeID():
 		for ic := fromSeq; len(out) < limit; {
 			page, err := s.Ledger.ImportedEvents(params.Filter.NodeID, ic, MaxReadLimit)
 			if err != nil {
@@ -1319,12 +1343,7 @@ func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (
 			if len(page) < MaxReadLimit {
 				break
 			}
-			// paged by (node, seq): continue after the last row of the last node seen
-			last := page[len(page)-1]
-			if params.Filter.NodeID == "" {
-				break // all-node reads return the first page only; pass node_id to page one node
-			}
-			ic = last.Seq + 1
+			ic = page[len(page)-1].Seq + 1
 		}
 	}
 

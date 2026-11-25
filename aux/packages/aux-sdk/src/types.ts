@@ -127,6 +127,10 @@ export interface LedgerReadFilter {
   kinds?: ReadonlyArray<string>;
   session_id?: string;
   agent_id?: string;
+  /** Events replicated from that node (a minion's fleet id), by its own seq. */
+  node_id?: string;
+  /** Every replicated (imported) event in arrival order; from_seq applies to import_seq. */
+  imported?: boolean;
 }
 
 export interface LedgerReadParams {
@@ -155,6 +159,8 @@ export interface LedgerEvent {
   prev_hash: string;
   hash: string;
   imported?: number;
+  /** Arrival order of an imported event (filter.imported). */
+  import_seq?: number;
 }
 
 export interface LedgerReadResult {

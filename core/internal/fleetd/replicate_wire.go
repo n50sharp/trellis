@@ -3,7 +3,7 @@ package fleetd
 // e2e009 S4 (docs/spec/03-architecture.md K8): connects the replication pieces. A minion starts a Replicator
 // per session (push after the acked seq, every ReplEvery); the overlord registers ReplServer.Handler for
 // ledger.batch and stores verified events as imported events in its ledger (ledger.Writer.Import), which
-// ledger.read serves with the minion's node_id. Both need cfg.Ledger to be a ledger store (*ledger.Writer).
+// ledger.read serves with the minion's fleet id as node_id. Both need cfg.Ledger to be a ledger store (*ledger.Writer).
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 // ledgerStore is what replication needs of cfg.Ledger beyond realm.Appender.
 type ledgerStore interface {
 	LedgerReader
-	Import(ctx context.Context, events []ledger.Event) error
-	ImportedHead(node string) (seq int64, hash, ts string, err error)
+	Import(ctx context.Context, origin string, events []ledger.Event) error
+	ImportedHead(node string) (seq int64, hash, ts, ledgerNode string, err error)
 	Path() string
 }
 
@@ -50,10 +50,11 @@ func (r *Runtime) serveReplication() error {
 		return nil
 	}
 	srv := &ReplServer{Epoch: r.ident.Epoch,
-		Deliver: func(_ string, evs []ledger.Event) error { return st.Import(context.Background(), evs) },
-		Head: func(node string) (int64, string, string) {
-			seq, hash, ts, _ := st.ImportedHead(node)
-			return seq, hash, ts
+		// Stored under the authenticated sender (env.Sender, the fleet id): ledger node ids are not unique.
+		Deliver: func(node string, evs []ledger.Event) error { return st.Import(context.Background(), node, evs) },
+		Head: func(node string) (int64, string, string, string) {
+			seq, hash, ts, ln, _ := st.ImportedHead(node)
+			return seq, hash, ts, ln
 		}}
 	r.repl = srv
 	r.OnKind(KindLedgerBatch, srv.Handler(r.Link))

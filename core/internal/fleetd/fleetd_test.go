@@ -69,7 +69,7 @@ func newSide(t *testing.T, fn *tailnet.FakeNet, host, tag string) *side {
 	if _, err := vault.Open(dir); err != nil {
 		t.Fatal(err)
 	}
-	w, err := ledger.Open(filepath.Join(dir, "ledger.db"), "n-"+host)
+	w, err := ledger.Open(filepath.Join(dir, "ledger.db"), ledgerNodeID(host))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func newSide(t *testing.T, fn *tailnet.FakeNet, host, tag string) *side {
 
 func (s *side) start(t *testing.T, role realm.Role, mod func(*Config)) error {
 	t.Helper()
-	cfg := Config{StateDir: s.dir, LedgerNode: "n-" + s.node.Self().Host, Role: role, Ledger: s.led,
+	cfg := Config{StateDir: s.dir, LedgerNode: s.led.NodeID(), Role: role, Ledger: s.led,
 		NewNode:    func(tailnet.Config) (tailnet.Node, error) { return &reNode{FakeNode: s.node}, nil },
 		ProbeEvery: 200 * time.Millisecond, RetryEvery: 100 * time.Millisecond, Logf: t.Logf}
 	if mod != nil {
@@ -125,6 +125,11 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// ledgerNodeID is the ledger node id a test side opens with (a test may set every side to "n-local").
+var ledgerNodeID = defaultLedgerNodeID
+
+func defaultLedgerNodeID(host string) string { return "n-" + host }
+
 // fleetPair starts an overlord, pins and registers a minion and waits for its link.
 func fleetPair(t *testing.T, fn *tailnet.FakeNet, mods ...func(*Config)) (ov, mn *side) {
 	t.Helper()
@@ -136,7 +141,13 @@ func fleetPair(t *testing.T, fn *tailnet.FakeNet, mods ...func(*Config)) (ov, mn
 	if err := ov.start(t, realm.RoleOverlord, mod); err != nil {
 		t.Fatal(err)
 	}
-	mn = newSide(t, fn, "trellis-m-a", tailnet.TagMinion)
+	return ov, addMinion(t, fn, ov, "trellis-m-a", "a", mod)
+}
+
+// addMinion pins, registers and starts one more minion of ov and waits for its link.
+func addMinion(t *testing.T, fn *tailnet.FakeNet, ov *side, host, name string, mod func(*Config)) (mn *side) {
+	t.Helper()
+	mn = newSide(t, fn, host, tailnet.TagMinion)
 	pin := filepath.Join(t.TempDir(), "pin.json")
 	self := ov.node.Self()
 	addr, _ := self.Addr()
@@ -150,14 +161,14 @@ func fleetPair(t *testing.T, fn *tailnet.FakeNet, mods ...func(*Config)) (ov, mn
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ov.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, "a", "linux"); err != nil {
+	if _, err := ov.rt.reg.Add(context.Background(), mn.node.Self().NodeKey, pub, name, "linux"); err != nil {
 		t.Fatal(err)
 	}
 	if err := mn.start(t, realm.RoleMinion, mod); err != nil {
 		t.Fatal(err)
 	}
 	waitUp(t, mn)
-	return ov, mn
+	return mn
 }
 
 func waitUp(t *testing.T, mn *side) {

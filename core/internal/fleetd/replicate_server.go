@@ -40,10 +40,10 @@ type replHead struct {
 
 // ReplServer is the overlord side of ledger replication.
 type ReplServer struct {
-	Epoch   func() int64                                         // realm epoch; a batch from another epoch is refused
-	Deliver func(node string, evs []ledger.Event) error          // verified events to aux (fleet_events); nil: dropped
-	Now     func() time.Time                                     // nil: time.Now
-	Head    func(ledgerNode string) (seq int64, hash, ts string) // stored head of a node's imported events (restart); nil: none
+	Epoch   func() int64                                               // realm epoch; a batch from another epoch is refused
+	Deliver func(node string, evs []ledger.Event) error                // verified events of sender node, stored under it; nil: dropped
+	Now     func() time.Time                                           // nil: time.Now
+	Head    func(node string) (seq int64, hash, ts, ledgerNode string) // stored head of a sender's imported events (restart); nil: none
 
 	mu    sync.Mutex
 	heads map[string]*replHead
@@ -84,20 +84,16 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 		return 0, fmt.Errorf("fleetd: ledger batch epoch %d, realm epoch %d", epoch, s.Epoch())
 	}
 	h := s.head(node)
+	if h.ledger == "" && s.Head != nil && h.sync.AckedSeq == 0 {
+		// After an overlord restart: reseed the sender's chain head from its stored imported events.
+		if sq, hs, t, ln := s.Head(node); sq > 0 {
+			h.hash, h.ts, h.sync.AckedSeq, h.ledger = hs, t, sq, ln
+		}
+	}
 	if h.ledger == "" && len(b.Events) > 0 {
-		// The fleet id (sender) differs from the ledger node id: bind them at the first event, and let one
-		// ledger node id belong to one sender only.
-		ln := b.Events[0].NodeID
-		for other, oh := range s.heads {
-			if other != node && ln != "" && oh.ledger == ln {
-				return 0, fmt.Errorf("fleetd: ledger node %q already replicated by %q", ln, other)
-			}
-		}
-		if h.ledger = ln; ln != "" && s.Head != nil && h.sync.AckedSeq == 0 {
-			if sq, hs, t := s.Head(ln); sq > 0 {
-				h.hash, h.ts, h.sync.AckedSeq = hs, t, sq
-			}
-		}
+		// The ledger node id is not the fleet id and need not be unique (every core defaults to "n-local"):
+		// bind it to this sender at its first event; events are stored under the sender (Deliver).
+		h.ledger = b.Events[0].NodeID
 	}
 	seq, hash, ts := h.sync.AckedSeq, h.hash, h.ts
 	if b.FromSeq > seq+1 || (len(b.Events) > 0 && b.Events[0].Seq != b.FromSeq) {

@@ -2,6 +2,7 @@ package fleetd
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,8 +10,8 @@ import (
 	"trellis.dev/core/internal/tailnet"
 )
 
-// e2e009 S4: a minion's ledger reaches the overlord through the real link, as imported events with the
-// minion's own node_id, seq and hash; a reconnect makes no duplicates; a secret event keeps no payload.
+// e2e009 S4: a minion's ledger reaches the overlord through the real link, as imported events stored under
+// the minion's fleet id with its own seq and hash; a reconnect makes no duplicates; a secret event keeps no payload.
 func TestMinionLedgerReplicatesToOverlord(t *testing.T) {
 	fn := tailnet.NewFakeNet()
 	ov, mn := fleetPair(t, fn, func(c *Config) { c.ReplEvery = 100 * time.Millisecond })
@@ -26,7 +27,7 @@ func TestMinionLedgerReplicatesToOverlord(t *testing.T) {
 	app("task_step", ledger.SensitivitySecret, `{"token":"s3cret"}`)
 	want, _ := mn.led.Read(1, 0)
 	imported := func(n int) []ledger.Event {
-		evs, _ := ov.led.ImportedEvents("n-trellis-m-a", 1, 1000)
+		evs, _ := ov.led.ImportedEvents(selfID(mn), 1, 1000)
 		if len(evs) < n {
 			return nil
 		}
@@ -36,7 +37,7 @@ func TestMinionLedgerReplicatesToOverlord(t *testing.T) {
 	got := imported(len(want))
 	for i, w := range want {
 		g := got[i]
-		if g.Seq != w.Seq || g.EventID != w.EventID || g.Hash != w.Hash || g.NodeID != "n-trellis-m-a" || g.Imported != 1 {
+		if g.Seq != w.Seq || g.EventID != w.EventID || g.Hash != w.Hash || g.NodeID != selfID(mn) || g.Imported != 1 {
 			t.Fatalf("event %d: got %+v want %+v", i, g, w)
 		}
 	}
@@ -49,7 +50,32 @@ func TestMinionLedgerReplicatesToOverlord(t *testing.T) {
 	if n := len(imported(1)); n != 4 {
 		t.Fatalf("%d imported events, want 4", n)
 	}
-	if head, _, _, _ := ov.led.ImportedHead("n-trellis-m-a"); head != 4 {
-		t.Fatalf("head %d", head)
+	if head, _, _, ln, _ := ov.led.ImportedHead(selfID(mn)); head != 4 || ln != "n-trellis-m-a" {
+		t.Fatalf("head %d ledger node %q", head, ln)
+	}
+}
+
+// e2e009 S4 on the real rig: trellisd serve opens every ledger with the default node id "n-local" (the
+// boot unit passes no --node-id), so the overlord and both minions share it. Each minion's events still
+// arrive, stored under its own fleet id.
+func TestReplicationWithSharedDefaultLedgerNodeID(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+	ledgerNodeID = func(string) string { return "n-local" }
+	t.Cleanup(func() { ledgerNodeID = defaultLedgerNodeID })
+	ov, mn := fleetPair(t, fn, func(c *Config) { c.ReplEvery = 100 * time.Millisecond })
+	mn2 := addMinion(t, fn, ov, "trellis-m-b", "b", func(c *Config) { c.ReplEvery = 100 * time.Millisecond })
+	for i, m := range []*side{mn, mn2} {
+		if _, err := m.led.Append(context.Background(), []ledger.Event{{Kind: "pane_opened", Principal: "core",
+			Sensitivity: ledger.SensitivityInternal, Payload: []byte(`{"pane_id":"p-1"}`)}}); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := m.led.Read(1, 0)
+		waitFor(t, fmt.Sprintf("minion %d events imported", i), func() bool {
+			evs, _ := ov.led.ImportedEvents(selfID(m), 1, 1000)
+			return len(evs) == len(want)
+		})
+	}
+	if selfID(mn) == selfID(mn2) {
+		t.Fatalf("minions share fleet id %q", selfID(mn))
 	}
 }

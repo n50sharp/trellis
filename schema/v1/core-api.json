@@ -1157,6 +1157,7 @@
       "blob_ref": "string",
       "event_id": "string",
       "hash": "string",
+      "import_seq": "int64",
       "imported": "int",
       "key_id": "string",
       "kind": "string",
@@ -1221,6 +1222,7 @@
     },
     "LedgerReadFilter": {
       "agent_id": "string",
+      "imported": "bool",
       "kinds": "[]string",
       "node_id": "string",
       "session_id": "string"
