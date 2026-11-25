@@ -1,0 +1,286 @@
+// T166 DOM-free & FakeDocument tests for audit-tab.mjs and audit.css (run through src/trust/audit.static.test.ts).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { FakeDocument, fakeLocation } from "../src/kanban/fakedom.ts";
+import {
+  AUDIT_CATEGORIES,
+  buildAuditExportLinks,
+  buildAuditQuery,
+  buildAuditTableModel,
+  formatVerifiedLine,
+  registerAuditTab,
+  renderAudit,
+  shortHash,
+} from "./audit-tab.mjs";
+import { registerBuiltinTabs } from "./tabs-builtin.mjs";
+import { createTabRegistry } from "./tabs.mjs";
+
+function jsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+function flushMicrotasks() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("audit-tab.mjs never uses innerHTML or HTML sinks, and audit.css uses ember tokens without page background", () => {
+  const src = readFileSync(new URL("./audit-tab.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.doesNotMatch(src, /STUB\(T166\)/);
+  assert.match(src, /\.textContent\b/);
+
+  const css = readFileSync(new URL("./audit.css", import.meta.url), "utf8");
+  assert.match(css, /var\(--/);
+  assert.equal(/\b(?:html|body)[^{]*\{[^}]*\bbackground(?:-color|-image)?\s*:/i.test(css), false);
+});
+
+test("registerAuditTab registers Audit on page after Approvals", () => {
+  const r = createTabRegistry();
+  registerBuiltinTabs(r.registerTab);
+  registerAuditTab(r.registerTab);
+
+  const pageTabs = r.tabsFor("page");
+  const ids = pageTabs.map((t) => t.id);
+  const apIdx = ids.indexOf("approvals");
+  const auIdx = ids.indexOf("audit");
+  assert.ok(apIdx >= 0, "approvals tab present");
+  assert.ok(auIdx > apIdx, "audit tab ordered after approvals");
+  assert.equal(pageTabs[auIdx].label, "Audit");
+  assert.deepEqual(pageTabs[auIdx].surfaces, ["page"]);
+});
+
+test("buildAuditTableModel builds newest-first rows, short hash (12 hex), node, actor, mode and rule", () => {
+  const fakeAnswer = {
+    mission_id: "m-1",
+    verified: { ok: true, head_seq: 42, checked_at: "2026-11-25T08:00:05.000Z" },
+    has_more: false,
+    rows: [
+      {
+        category: "observations",
+        ts: "2026-11-25T08:00:01.000Z",
+        seq: 10,
+        node_id: "ryzen",
+        imported: true,
+        actor: "agent:ryzen",
+        kind: "pane_observed",
+        summary: "pane observed: pane_id p1",
+        hash: "abcdef0123456789abcdef0123456789",
+      },
+      {
+        category: "executions",
+        ts: "2026-11-25T08:00:04.000Z",
+        seq: 12,
+        node_id: "",
+        imported: false,
+        actor: "human:ngom",
+        kind: "pane_action",
+        summary: "pane action: click Submit",
+        mode: "supervisor",
+        mode_rule: "sop:routine-check",
+        hash: "11223344556677889900aabbccddeeff",
+      },
+    ],
+  };
+
+  const model = buildAuditTableModel(fakeAnswer, { categories: AUDIT_CATEGORIES });
+  assert.equal(model.verified.ok, true);
+  assert.match(model.verified.text, /^Ledger chain verified at .* \(head 42\)$/);
+  assert.equal(model.rows.length, 2);
+
+  // Newest first
+  assert.equal(model.rows[0].seq, 12);
+  assert.equal(model.rows[0].node, "overlord");
+  assert.equal(model.rows[0].actor, "human:ngom");
+  assert.equal(model.rows[0].mode, "supervisor");
+  assert.equal(model.rows[0].modeRule, "sop:routine-check");
+  assert.equal(model.rows[0].shortHash, "112233445566");
+  assert.equal(model.rows[0].fullHash, "11223344556677889900aabbccddeeff");
+
+  assert.equal(model.rows[1].seq, 10);
+  assert.equal(model.rows[1].node, "ryzen");
+  assert.equal(model.rows[1].shortHash, "abcdef012345");
+  assert.deepEqual(shortHash("0123456789abcdef"), { short: "0123456789ab", full: "0123456789abcdef" });
+
+  // Category filter removes non-matching rows
+  const onlyOrders = buildAuditTableModel(fakeAnswer, { categories: ["executions"] });
+  assert.equal(onlyOrders.rows.length, 1);
+  assert.equal(onlyOrders.rows[0].category, "executions");
+});
+
+test("formatVerifiedLine handles ok and failed states", () => {
+  const ok = formatVerifiedLine({ ok: true, head_seq: 99, checked_at: "2026-11-25T08:00:05.000Z" });
+  assert.equal(ok.ok, true);
+  assert.match(ok.text, /^Ledger chain verified at .* \(head 99\)$/);
+
+  const fail = formatVerifiedLine({ ok: false, head_seq: 99, checked_at: "2026-11-25T08:00:05.000Z" });
+  assert.equal(fail.ok, false);
+  assert.match(fail.text, /failed.*head 99/i);
+});
+
+test("buildAuditQuery and buildAuditExportLinks carry category and time range filters", () => {
+  const nowMs = Date.parse("2026-11-25T10:30:00.000Z");
+
+  // All categories + mission range -> no category or since params
+  const allUrl = buildAuditQuery("m-1", { categories: AUDIT_CATEGORIES, range: "mission" }, { nowMs });
+  assert.equal(allUrl, "/mission/api/m-1/audit");
+
+  // Single category + last hour
+  const oneUrl = buildAuditQuery("m-1", { categories: ["overrides"], range: "hour" }, { nowMs });
+  const parsed = new URL(oneUrl, "http://x");
+  assert.equal(parsed.pathname, "/mission/api/m-1/audit");
+  assert.equal(parsed.searchParams.get("category"), "overrides");
+  assert.equal(parsed.searchParams.get("since"), "2026-11-25T09:30:00.000Z");
+
+  // Export links carry filters + format=csv / format=json
+  const links = buildAuditExportLinks("m-1", { categories: ["executions"], range: "today" }, { nowMs });
+  const csvUrl = new URL(links.csv, "http://x");
+  const jsonUrl = new URL(links.json, "http://x");
+  assert.equal(csvUrl.searchParams.get("format"), "csv");
+  assert.equal(csvUrl.searchParams.get("category"), "executions");
+  assert.ok(csvUrl.searchParams.get("since"));
+  assert.equal(jsonUrl.searchParams.get("format"), "json");
+  assert.equal(jsonUrl.searchParams.get("category"), "executions");
+  assert.ok(jsonUrl.searchParams.get("since"));
+
+  // Zero categories -> empty export links (never an unfiltered server link)
+  assert.deepEqual(buildAuditExportLinks("m-1", { categories: [], range: "mission" }, { nowMs }), {
+    csv: "",
+    json: "",
+  });
+
+  // 2-3 categories without payload -> empty (never silently drops category filter)
+  assert.deepEqual(buildAuditExportLinks("m-1", { categories: ["observations", "orders"], range: "mission" }, { nowMs }), {
+    csv: "",
+    json: "",
+  });
+
+  // 2-3 categories with payload -> filtered data: URLs matching the on-screen table
+  const multiPayload = {
+    mission_id: "m-1",
+    verified: { ok: true, head_seq: 3, checked_at: "2026-11-25T10:00:00.000Z" },
+    has_more: false,
+    rows: [
+      { category: "observations", ts: "2026-11-25T10:00:01.000Z", seq: 1, node_id: "ryzen", imported: true, actor: "agent:ryzen", kind: "pane_observed", summary: "obs", hash: "aaa" },
+      { category: "orders", ts: "2026-11-25T10:00:02.000Z", seq: 2, node_id: "overlord", imported: false, actor: "human:ngom", kind: "mission_msg", summary: "ord", hash: "bbb" },
+      { category: "executions", ts: "2026-11-25T10:00:03.000Z", seq: 3, node_id: "ryzen", imported: true, actor: "agent:ryzen", kind: "pane_action", summary: "exe", hash: "ccc" },
+    ],
+  };
+  const multiLinks = buildAuditExportLinks(
+    "m-1",
+    { categories: ["observations", "orders"], range: "mission" },
+    { nowMs, payload: multiPayload },
+  );
+  assert.ok(multiLinks.csv.startsWith("data:text/csv;charset=utf-8,"));
+  assert.ok(multiLinks.json.startsWith("data:application/json;charset=utf-8,"));
+  const decodedCsv = decodeURIComponent(multiLinks.csv.split(",", 2)[1]);
+  assert.match(decodedCsv, /orders,.*ord/);
+  assert.match(decodedCsv, /observations,.*obs/);
+  assert.doesNotMatch(decodedCsv, /executions/);
+  const decodedJson = JSON.parse(decodeURIComponent(multiLinks.json.split(",", 2)[1]));
+  assert.deepEqual(
+    decodedJson.rows.map((r) => r.category),
+    ["orders", "observations"],
+  );
+});
+
+test("renderAudit mounts tab UI, toggles filter chips, updates export links, and shows verified failure in red accent", async () => {
+  const requests = [];
+  const doc = new FakeDocument();
+  const host = doc.createElement("div");
+
+  const fakeFetch = async (url) => {
+    requests.push(url);
+    return jsonResponse(200, {
+      mission_id: "m-1",
+      verified: { ok: false, head_seq: 7, checked_at: "2026-11-25T08:00:05.000Z" },
+      has_more: false,
+      rows: [
+        {
+          category: "observations",
+          ts: "2026-11-25T08:00:01.000Z",
+          seq: 5,
+          node_id: "ryzen",
+          imported: true,
+          actor: "agent:ryzen",
+          kind: "pane_observed",
+          summary: "pane observed: p1",
+          hash: "aaaaaaaaaaaaaaaa1111111111111111",
+        },
+        {
+          category: "orders",
+          ts: "2026-11-25T08:00:02.000Z",
+          seq: 6,
+          node_id: "overlord",
+          imported: false,
+          actor: "human:ngom",
+          kind: "mission_msg",
+          summary: "mission msg: go",
+          mode: "operator",
+          hash: "bbbbbbbbbbbbbbbb2222222222222222",
+        },
+      ],
+    });
+  };
+
+  const r = createTabRegistry();
+  registerBuiltinTabs(r.registerTab);
+  registerAuditTab(r.registerTab);
+  r.mountTabs(
+    host,
+    "page",
+    { missionId: "m-1", fetch: fakeFetch, EventSource: null },
+    { location: fakeLocation("#tab=audit") },
+  );
+
+  await flushMicrotasks();
+
+  const panel = host.querySelector("#tab-audit");
+  assert.ok(panel.querySelector(".audit-root"));
+  const verifiedEl = panel.querySelector(".audit-verified");
+  assert.ok(verifiedEl.classList.contains("is-fail"));
+  assert.match(verifiedEl.textContent, /head 7/);
+
+  const rows = panel.querySelector("tbody").querySelectorAll("tr");
+  assert.equal(rows.length, 2);
+  const hashCell = panel.querySelector(".audit-hash");
+  assert.equal(hashCell.textContent, "bbbbbbbbbbbb");
+  assert.equal(hashCell.getAttribute("title"), "bbbbbbbbbbbbbbbb2222222222222222");
+
+  // Toggle off Observations, Orders -> 2 categories remain -> export links carry only Overrides + Executions (data: URL)
+  panel.querySelector('[data-category="observations"]').click();
+  panel.querySelector('[data-category="orders"]').click();
+  await flushMicrotasks();
+
+  const csvLink = panel.querySelector('[data-export="csv"]');
+  const jsonLink = panel.querySelector('[data-export="json"]');
+  assert.ok(csvLink.href.startsWith("data:text/csv;charset=utf-8,"));
+  assert.ok(jsonLink.href.startsWith("data:application/json;charset=utf-8,"));
+  const twoCatJson = JSON.parse(decodeURIComponent(jsonLink.href.split(",", 2)[1]));
+  assert.equal(twoCatJson.rows.length, 0);
+
+  // Toggle off Executions -> only Overrides remains -> query carries ?category=overrides
+  panel.querySelector('[data-category="executions"]').click();
+  await flushMicrotasks();
+
+  assert.match(requests.at(-1), /\/mission\/api\/m-1\/audit\?category=overrides$/);
+  assert.match(csvLink.href, /category=overrides/);
+  assert.match(csvLink.href, /format=csv/);
+  assert.match(jsonLink.href, /category=overrides/);
+  assert.match(jsonLink.href, /format=json/);
+
+  // Toggle off Overrides too -> 0 categories -> export links disabled, not unfiltered server URLs
+  panel.querySelector('[data-category="overrides"]').click();
+  await flushMicrotasks();
+  assert.equal(csvLink.href, "#");
+  assert.equal(jsonLink.href, "#");
+  assert.equal(csvLink.getAttribute("aria-disabled"), "true");
+  assert.equal(jsonLink.getAttribute("aria-disabled"), "true");
+  assert.ok(csvLink.classList.contains("is-disabled"));
+});

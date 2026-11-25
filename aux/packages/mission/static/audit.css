@@ -1,0 +1,205 @@
+/* Audit tab styles (spec 012 T166; mockup S11-observability / S30-overlord-ops).
+   Uses ember.css tokens and .card; never sets page background. Desktop only. */
+
+.audit-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text);
+}
+
+.audit-verified {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-color: var(--border);
+}
+
+.audit-verified.is-ok {
+  border-color: rgba(34, 197, 94, 0.35);
+  color: var(--ok-text);
+}
+
+.audit-verified.is-fail {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(201, 45, 15, 0.14);
+  color: var(--block-text);
+}
+
+.audit-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+
+.audit-chips,
+.audit-ranges,
+.audit-exports {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.audit-ranges {
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+}
+
+.audit-chip,
+.audit-range {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg-2);
+  cursor: pointer;
+}
+
+.audit-range {
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.audit-chip:hover,
+.audit-range:hover {
+  color: var(--text);
+}
+
+.audit-chip.is-active {
+  background: rgba(224, 162, 74, 0.16);
+  border-color: rgba(224, 162, 74, 0.45);
+  color: var(--text);
+}
+
+.audit-range.is-active {
+  background: var(--card-2);
+  border-color: var(--border-2);
+  color: var(--text);
+}
+
+.audit-export-btn {
+  text-decoration: none;
+  font-size: 12.5px;
+  padding: 5px 10px;
+}
+
+.audit-export-btn.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+  cursor: default;
+}
+
+.audit-table-wrap {
+  border-radius: 12px;
+  overflow-x: auto;
+  padding: 0;
+}
+
+.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-table th {
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.audit-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  vertical-align: top;
+}
+
+.audit-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.audit-col-time,
+.audit-col-node,
+.audit-col-actor,
+.audit-col-hash {
+  white-space: nowrap;
+}
+
+.audit-col-time,
+.audit-hash {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.audit-hash {
+  color: var(--faint);
+  cursor: help;
+}
+
+.audit-cat {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-2);
+  background: var(--card-2);
+  color: var(--text-2);
+}
+
+.audit-cat-observations {
+  color: var(--text-2);
+}
+
+.audit-cat-orders {
+  color: var(--accent);
+  border-color: rgba(224, 162, 74, 0.35);
+}
+
+.audit-cat-overrides {
+  color: var(--block-text);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.audit-cat-executions {
+  color: var(--ok-text);
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.audit-mode-badge,
+.audit-rule-badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.audit-empty {
+  text-align: center;
+  padding: 22px 12px;
+  color: var(--muted);
+}
