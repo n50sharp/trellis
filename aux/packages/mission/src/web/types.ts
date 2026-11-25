@@ -29,6 +29,15 @@ export interface MissionFields {
   time_window?: TimeWindow | null;
   constraints?: string[];
   interests?: string[];
+  /** spec 015: sub-objectives, roles and systems travel inside `fields`; T198 stores them. */
+  sub_objectives?: string[];
+  roles?: MissionRole[];
+  systems?: string[];
+}
+
+export interface MissionRole {
+  name: string;
+  does: string;
 }
 
 export interface MissionRecord {

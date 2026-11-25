@@ -96,6 +96,9 @@ const (
 	KindUpdateResult       = "update_result"
 	KindBackupRun          = "backup_run"
 	KindRestoreDone        = "restore_done"
+	KindTerminalRequested  = "terminal_requested"
+	KindTerminalDecided    = "terminal_decided"
+	KindTerminalResult     = "terminal_result"
 )
 
 // Unprefixed aliases for convenience.
@@ -266,6 +269,9 @@ var orderedKinds = []string{
 	KindUpdateResult,
 	KindBackupRun,
 	KindRestoreDone,
+	KindTerminalRequested,
+	KindTerminalDecided,
+	KindTerminalResult,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -350,13 +356,16 @@ var payloadFieldsByKind = map[string][]string{
 	KindRealmConflict:             {"what", "realm_id", "epoch", "other_node", "other_realm", "other_epoch", "detail"},
 	KindPeerRejected:              {"reason", "sender", "kind", "msg_id", "realm_id", "epoch", "peer_addr", "detail"},
 	KindNodeHealth:                {"node_id", "state", "missed", "last_seen", "detail"},
-	KindMissionCreated:            {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "by"},
+	KindMissionCreated:            {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "by"},
 	KindMissionPlanned:            {"mission_id", "revision", "steps", "planned_by", "by"},
 	KindMissionStateChange:        {"mission_id", "from", "to", "reason", "by"},
 	KindUpdateOffered:             {"offer_id", "version", "node", "targets", "by"},
 	KindUpdateResult:              {"offer_id", "version", "phase", "kind", "error", "drained_tasks"},
 	KindBackupRun:                 {"backup_id", "ok", "target", "files", "bytes", "duration_ms", "integrity", "error", "by"},
 	KindRestoreDone:               {"backup_id", "epoch_from", "epoch_to", "by"},
+	KindTerminalRequested:         {"request_id", "node", "command", "by"},
+	KindTerminalDecided:           {"request_id", "decision", "by"},
+	KindTerminalResult:            {"request_id", "node", "exit_code", "duration_ms", "bytes", "truncated", "output_sha256", "decision", "error"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

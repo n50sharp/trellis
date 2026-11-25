@@ -482,7 +482,7 @@
       "by": "overlord",
       "params": {
         "text": "string (the goal in plain words)",
-        "fields": "{objective?, success_criteria[]?, scope?, area_asset?, apps[]?, time_window?, constraints[]?, interests[]?}?"
+        "fields": "{objective?, success_criteria[]?, scope?, area_asset?, apps[]?, time_window?, constraints[]?, interests[]?, sub_objectives[]?, roles[{name, does}]?, systems[]?}?"
       },
       "result": {
         "mission": "{mission_id, text, objective, success_criteria[], scope, area_asset?, apps[], time_window?, constraints[], interests[], state: draft|planned|running|blocked|judging|done|failed, plan_revision, planned_by?, created_at}"
@@ -935,6 +935,176 @@
         "E23-S01"
       ],
       "notes": "STUB(T185)",
+      "implemented": false
+    },
+    "GET /mission/api/flow": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "login": "string",
+        "step": "welcome|mission|team|operate",
+        "welcome_done": "boolean",
+        "mission_id": "string | null",
+        "team": "{size, joined}",
+        "machines_online": "number"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T196)",
+      "implemented": false
+    },
+    "GET /mission/api/welcome": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "name": "string",
+        "provider": "string",
+        "model": "string",
+        "base_url": "string",
+        "api": "string",
+        "done": "boolean",
+        "providers": "[preset]"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T196)",
+      "implemented": false
+    },
+    "PUT /mission/api/welcome": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "name": "string",
+        "provider": "string",
+        "model": "string"
+      },
+      "result": {
+        "same": "as GET /mission/api/welcome"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T196)",
+      "implemented": false
+    },
+    "POST /mission/api/assist": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "screen": "mission|team|operate",
+        "text": "string",
+        "form": "object?",
+        "mission_id": "string?"
+      },
+      "result": {
+        "msg_id": "string",
+        "say": "string",
+        "patch": "object | null"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T197)",
+      "implemented": false
+    },
+    "GET /mission/api/assist": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "screen": "query",
+        "mission_id": "query?"
+      },
+      "result": {
+        "messages": "[{msg_id, role owner|agent, text, patch?, at}] (last 100)"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T197)",
+      "implemented": false
+    },
+    "GET /mission/api/team": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {},
+      "result": {
+        "size": "number",
+        "members": "[{member_id, name, agent_no, state not_sent|request_sent|expired|pending|joined, node_id?, expires_at?}]"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T199)",
+      "implemented": false
+    },
+    "PUT /mission/api/team": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "members": "[{member_id?, name}]"
+      },
+      "result": {
+        "same": "as GET /mission/api/team; removing a pending or joined member is E_CONFLICT"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T199)",
+      "implemented": false
+    },
+    "POST /mission/api/terminal": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "node": "string",
+        "command": "string"
+      },
+      "result": {
+        "request_id": "string",
+        "node": "string",
+        "command": "string",
+        "state": "awaiting_approval",
+        "expires_at": "string"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T200)",
+      "implemented": false
+    },
+    "POST /mission/api/terminal/<id>/decide": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "decision": "approve|deny"
+      },
+      "result": {
+        "request_id": "string",
+        "state": "running|denied"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T200)",
+      "implemented": false
+    },
+    "GET /mission/api/terminal": {
+      "by": "owner",
+      "transport": "http (overlord aux canvas socket, :4443 /mission/ front door)",
+      "params": {
+        "after": "query? request_id"
+      },
+      "result": {
+        "rows": "[{request_id, node, command, by, state, exit_code?, output?, truncated?, bytes?, duration_ms?, decision?, at}] (last 50)"
+      },
+      "stories": [
+        "E36-S01"
+      ],
+      "notes": "STUB(T200)",
       "implemented": false
     }
   },

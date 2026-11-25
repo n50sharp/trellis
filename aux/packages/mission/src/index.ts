@@ -61,3 +61,12 @@ export { describe, compile, parse, createDrafts, handleRules, diffLines } from "
 export { createSpans, metrics, toOtlpJson, createPusher, handleTraces } from "./traces/index.ts";
 export { handleUpdates } from "./updates/index.ts";
 export { createBackupSchedule, handleBackup } from "./backup/index.ts";
+// spec 015 sprint 15 stubs (T196 to T200)
+export * as welcome from "./welcome/index.ts";
+export * as assist from "./assist/index.ts";
+export * as team from "./team/index.ts";
+export * as terminal from "./terminal/index.ts";
+export { createWelcome, createFlow, handleWelcome, PROVIDER_PRESETS } from "./welcome/index.ts";
+export { createAssist, handleAssist } from "./assist/index.ts";
+export { createTeam, handleTeam } from "./team/index.ts";
+export { createTerminalService, handleTerminal } from "./terminal/index.ts";

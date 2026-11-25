@@ -338,6 +338,18 @@
         "findings": "[]netpolicy.Finding"
       }
     },
+    "fleet.invites": {
+      "implemented": true,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "",
+      "result_type": "fleetd.InvitesResult",
+      "params": {},
+      "result": {
+        "invites": "[]fleetd.InviteRow"
+      }
+    },
     "fleet.request": {
       "implemented": true,
       "permissions": [
@@ -1128,6 +1140,32 @@
       "result_type": "",
       "params": {},
       "result": {}
+    },
+    "term.run": {
+      "implemented": true,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "term.Params",
+      "result_type": "term.Result",
+      "params": {
+        "agent": "string",
+        "approved_by": "string",
+        "command": "string",
+        "max_bytes": "int",
+        "request_id": "string",
+        "timeout_s": "int"
+      },
+      "result": {
+        "bytes": "int",
+        "decision": "string",
+        "duration_ms": "int64",
+        "error": "string",
+        "exit_code": "int",
+        "output": "string",
+        "request_id": "string",
+        "truncated": "bool"
+      }
     }
   },
   "types": {
@@ -1515,6 +1553,17 @@
       "sha256": "string",
       "size": "int64"
     },
+    "fleetd.InviteRow": {
+      "created_at": "string",
+      "expires_at": "string",
+      "label": "string",
+      "node_id": "string",
+      "node_state": "string",
+      "state": "string"
+    },
+    "fleetd.InvitesResult": {
+      "invites": "[]fleetd.InviteRow"
+    },
     "fleetd.RealmStatus": {
       "addr": "string",
       "epoch": "int64",
@@ -1645,6 +1694,24 @@
       "cpu_pct": "int",
       "mem_bytes": "int64",
       "procs": "int64"
+    },
+    "term.Params": {
+      "agent": "string",
+      "approved_by": "string",
+      "command": "string",
+      "max_bytes": "int",
+      "request_id": "string",
+      "timeout_s": "int"
+    },
+    "term.Result": {
+      "bytes": "int",
+      "decision": "string",
+      "duration_ms": "int64",
+      "error": "string",
+      "exit_code": "int",
+      "output": "string",
+      "request_id": "string",
+      "truncated": "bool"
     }
   }
 }

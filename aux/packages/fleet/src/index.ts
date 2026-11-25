@@ -24,3 +24,4 @@ export * as fleetmem from "./fleetmem/index.ts";
 export * as changes from "./changes/index.ts";
 export * from "./minion/change.ts";
 export { createUpdater, type IntakeHandle, type Updater } from "./minion/update.ts"; // spec 013 T176
+export { createTerminalHandler, type TerminalHandler, type TerminalHandlerDeps, type TerminalOutPayload, type TerminalRunPayload } from "./minion/terminal.ts"; // spec 015 T201

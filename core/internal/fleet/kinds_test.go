@@ -103,6 +103,9 @@ func TestKindTable(t *testing.T) {
 		// sprint 14 kinds (spec 013)
 		"policy.bundle": {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.policy.bundle", "none", "payloads/policy.bundle.json"},
 		"update.offer":  {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.update.offer", "work", "payloads/update.offer.json"},
+		// sprint 15 kinds (spec 015)
+		"terminal.run": {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.terminal.run", "work", "payloads/terminal.run.json"},
+		"terminal.out": {DirM2O, OriginX, "trellis.v1.m.<id>.evt.terminal.out", "work", "payloads/terminal.out.json"},
 	}
 	if len(k.Names()) != len(want) {
 		t.Fatalf("kinds = %v, want %d", k.Names(), len(want))

@@ -38,6 +38,7 @@ import (
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/stop"
 	"trellis.dev/core/internal/telemetry"
+	"trellis.dev/core/internal/term"
 	"trellis.dev/core/internal/version"
 )
 
@@ -156,6 +157,8 @@ var MethodPermissions = map[string][]PrincipalType{
 	"policy.check":              {PermAux, PermAdmin}, // spec 013 tail.go
 	"policy.versions":           {PermAux, PermAdmin},
 	"release.apply":             {PermAux},
+	"term.run":                  {PermAux}, // spec 015: one owner-approved terminal command (ui.go, term package)
+	"fleet.invites":             {PermAux}, // spec 015: invites with their node state (ui.go)
 	"backup.run":                {PermAux, PermAdmin},
 	"backup.status":             {PermAux, PermAdmin},
 	"realm.status":              {PermAux, PermAdmin},
@@ -253,8 +256,10 @@ type Server struct {
 	Gate      GateService    // spec 011 gate.run / gate.report (gate.go); nil = E_UNAVAILABLE
 	// CheckChange vets change_proposed / change_decided appends and change.propose sends; nil = allow.
 	CheckChange func(kind string, payload []byte) error
-	Tail        TailConfig // spec 013 policy.check, policy.versions, release.apply, backup.* (tail.go)
-	Fleet       Fleet      // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
+	Tail        TailConfig   // spec 013 policy.check, policy.versions, release.apply, backup.* (tail.go)
+	Term        *term.Runner // spec 015 term.run (ui.go); nil = E_UNAVAILABLE
+	Invites     InviteLister // spec 015 fleet.invites (ui.go); nil = E_UNAVAILABLE
+	Fleet       Fleet        // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
 
 	// FleetStop runs stop.set / stop.clear with scope "fleet" (spec 010 T121/T122): set=false resumes;
 	// nil keeps the fleet scope E_UNAVAILABLE.
@@ -978,6 +983,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "fleet.status", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
 		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object":
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
+	case "term.run", "fleet.invites":
+		return s.dispatchUI(ctx, method, params) // ui.go (spec 015)
 	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list":
 		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
 	default:
@@ -1160,6 +1167,10 @@ func (s *Server) handleLedgerAppend(ctx context.Context, principal string, rawPa
 			payloadBytes = []byte(in.Payload)
 		} else if len(in.PayloadCT) > 0 {
 			payloadBytes = in.PayloadCT
+		}
+
+		if strings.HasPrefix(in.Kind, "terminal_") && s.Redact != nil && len(in.Payload) > 0 {
+			payloadBytes = s.Redact(payloadBytes) // spec 015: a typed command may carry a vault value
 		}
 
 		events[i] = ledger.Event{

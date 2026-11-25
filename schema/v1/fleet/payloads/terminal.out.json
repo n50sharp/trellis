@@ -1,0 +1,39 @@
+{
+  "title": "terminal.out",
+  "description": "Minion answers a terminal.run (spec 015). output is redacted and at most 64 KiB.",
+  "type": "object",
+  "required": [
+    "request_id",
+    "exit_code",
+    "output",
+    "truncated",
+    "decision"
+  ],
+  "properties": {
+    "request_id": {
+      "type": "string"
+    },
+    "exit_code": {
+      "type": "integer"
+    },
+    "output": {
+      "type": "string",
+      "maxLength": 65536
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "permit",
+        "ask_approved",
+        "forbid",
+        "stopped"
+      ]
+    },
+    "error": {
+      "type": "string"
+    }
+  }
+}

@@ -196,7 +196,10 @@
         "update_offered",
         "update_result",
         "backup_run",
-        "restore_done"
+        "restore_done",
+        "terminal_requested",
+        "terminal_decided",
+        "terminal_result"
       ]
     },
     "Point": {
@@ -328,7 +331,10 @@
     "update_offered",
     "update_result",
     "backup_run",
-    "restore_done"
+    "restore_done",
+    "terminal_requested",
+    "terminal_decided",
+    "terminal_result"
   ],
   "kinds": {
     "user_msg": {
@@ -3105,6 +3111,30 @@
         "by": {
           "type": "string",
           "description": "human:<login>, overlord, or agent:<id>."
+        },
+        "sub_objectives": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "does"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "does": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -3845,6 +3875,119 @@
           "type": "integer"
         },
         "by": {
+          "type": "string"
+        }
+      }
+    },
+    "terminal_requested": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "Owner typed a command for a machine's terminal (spec 015 sprint 15). The core redacts the command on ledger.append. Actor human:<login>.",
+      "required": [
+        "request_id",
+        "node",
+        "command",
+        "by"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "terminal_decided": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "Owner approved, denied or let a terminal request expire (spec 015).",
+      "required": [
+        "request_id",
+        "decision",
+        "by"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "deny",
+            "expire"
+          ]
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
+    "terminal_result": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K15",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "A terminal command ran (or was refused) on this machine through term.run (spec 015). No command and no output text, only the output hash.",
+      "required": [
+        "request_id",
+        "node",
+        "exit_code",
+        "duration_ms",
+        "bytes",
+        "truncated",
+        "output_sha256",
+        "decision"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "output_sha256": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "permit",
+            "ask_approved",
+            "forbid",
+            "stopped"
+          ]
+        },
+        "error": {
           "type": "string"
         }
       }

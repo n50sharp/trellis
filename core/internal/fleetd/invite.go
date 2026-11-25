@@ -29,6 +29,7 @@ type InviteInput struct {
 	AuthKeyFile string             // path to pending.authkey (0600 on Unix)
 	TTL         time.Duration      // positive invite TTL
 	Registry    *registry.Registry // mints the single-use invite token
+	Label       string             // owner label for the invite; ignored until T194
 }
 
 // ResolveGetDir picks the first existing directory from explicit, <releaseRoot>/get, or <parent of stateDir>/get.

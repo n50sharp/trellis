@@ -345,6 +345,22 @@
       "origin": "X",
       "scope": "work",
       "payload": "payloads/update.offer.json"
+    },
+    {
+      "kind": "terminal.run",
+      "subject": "trellis.v1.m.<id>.cmd.terminal.run",
+      "direction": "O2M",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/terminal.run.json"
+    },
+    {
+      "kind": "terminal.out",
+      "subject": "trellis.v1.m.<id>.evt.terminal.out",
+      "direction": "M2O",
+      "origin": "X",
+      "scope": "work",
+      "payload": "payloads/terminal.out.json"
     }
   ]
 }

@@ -34,6 +34,7 @@ import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } fr
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { wireTrustOverlord } from "./wire_trust_overlord.ts";
 import { wireTailOverlord } from "./wire_tail_overlord.ts";
+import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { planEdit, missionStart, planMission } from "../../mission/src/plan/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
@@ -559,6 +560,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   });
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
+  const unwireUi = wireUiOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
+    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError }); // spec 015 T192 (T211 fills)
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -588,6 +591,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       await changes();
       await unwireTrust();
       await unwireTail();
+      await unwireUi();
       await unwireNotify();
       kanban.close();
       missionStore.db.close();

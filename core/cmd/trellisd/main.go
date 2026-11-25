@@ -28,6 +28,7 @@ import (
 	"trellis.dev/core/internal/stop"
 	"trellis.dev/core/internal/supervisor"
 	"trellis.dev/core/internal/telemetry"
+	"trellis.dev/core/internal/term"
 	"trellis.dev/core/internal/version"
 )
 
@@ -608,10 +609,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
 		return 1
 	}
+	var termAccounts any
+	if procSvc != nil {
+		termAccounts = procSvc.Accounts
+	}
+	srv.Term = term.New(term.Config{Policy: eng, Launcher: launcher, Accounts: termAccounts, Stop: stopStore,
+		Ledger: w, Redact: srv.Redact, NodeID: nodeID}) // spec 015 term.run
 	var degradedFn func() error
 	if fleetRT != nil {
 		defer fleetRT.Close()
 		degradedFn = fleetRT.DegradedErr
+		srv.Invites = fleetRT // spec 015 fleet.invites
 		if strings.EqualFold(srv.Role, "overlord") {
 			srv.FleetStop = fleetRT.StopFleet // spec 010 T121: stop.set / stop.clear scope "fleet"
 		}

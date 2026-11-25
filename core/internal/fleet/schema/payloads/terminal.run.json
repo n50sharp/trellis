@@ -1,0 +1,29 @@
+{
+  "title": "terminal.run",
+  "description": "Overlord asks one minion to run one owner-approved command (spec 015 sprint 15; STUB(T201) handler on the minion). The owner approved it before it was sent; the core of the minion runs it through its policy engine.",
+  "type": "object",
+  "required": [
+    "request_id",
+    "command",
+    "approved_by"
+  ],
+  "properties": {
+    "request_id": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "approved_by": {
+      "type": "string",
+      "description": "human:<login>"
+    },
+    "timeout_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    }
+  }
+}

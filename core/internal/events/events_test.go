@@ -182,6 +182,9 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindUpdateResult,
 		KindBackupRun,
 		KindRestoreDone,
+		KindTerminalRequested,
+		KindTerminalDecided,
+		KindTerminalResult,
 	}
 
 	goKinds := AllKinds()

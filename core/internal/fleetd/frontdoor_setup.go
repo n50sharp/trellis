@@ -87,6 +87,15 @@ func (r *Runtime) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ops/setup/authkey", r.handleSetupAuthKey)
 	mux.HandleFunc("POST /ops/setup/install-line", r.handleSetupInstallLine)
 	mux.HandleFunc("POST /ops/setup/approve/{node_id}", r.handleSetupApprove)
+	mux.HandleFunc("POST /ops/setup/provider", r.handleSetupProvider)
+}
+
+// handleSetupProvider is owner only. STUB(T193): answers 503 until T193 stores the provider and its key.
+func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
+	if _, ok := r.missionOwner(w, q); !ok {
+		return
+	}
+	canvasErr(w, errs.New(errs.EUnavailable, "provider setup not built"))
 }
 
 func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
@@ -177,7 +186,8 @@ func (r *Runtime) handleSetupInstallLine(w http.ResponseWriter, q *http.Request)
 		return
 	}
 	var in struct {
-		OS string `json:"os"`
+		OS    string `json:"os"`
+		Label string `json:"label"`
 	}
 	if !decodeCanvas(w, q, 4<<10, &in) {
 		return
@@ -186,7 +196,7 @@ func (r *Runtime) handleSetupInstallLine(w http.ResponseWriter, q *http.Request)
 	st := r.canvas()
 	line, exp, err := BuildInstallLine(InviteInput{
 		Ctx: q.Context(), OS: targetOS, GetDir: ResolveGetDir(st.GetDir, "", r.cfg.StateDir),
-		Realm: r.RealmStatus(), AuthKeyFile: PendingAuthKeyPath(st.ConfigPath), TTL: 24 * time.Hour, Registry: r.reg,
+		Realm: r.RealmStatus(), AuthKeyFile: PendingAuthKeyPath(st.ConfigPath), TTL: 24 * time.Hour, Registry: r.reg, Label: in.Label,
 	})
 	if err != nil {
 		canvasErr(w, err)

@@ -12,6 +12,7 @@ import {
   type AppRecord,
   type CreateMissionInput,
   type MissionAppRef,
+  type MissionRole,
   type MissionFields,
   type MissionRecord,
   type MissionWebService,
@@ -202,6 +203,20 @@ function asStringList(v: unknown, field: string): string[] | undefined {
   return out;
 }
 
+function parseRoles(v: unknown): MissionRole[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v)) throw new MissionWebError("E_BAD_REQUEST", "roles must be an array");
+  const out: MissionRole[] = [];
+  for (const item of v) {
+    const r = item as Record<string, unknown> | null;
+    const name = asOptionalString(r?.name);
+    const does = asOptionalString(r?.does);
+    if (!name || !does) throw new MissionWebError("E_BAD_REQUEST", "roles entries need name and does");
+    out.push({ name, does });
+  }
+  return out;
+}
+
 function parseAppRefs(v: unknown): MissionAppRef[] | undefined {
   if (v === undefined || v === null) return undefined;
   if (!Array.isArray(v)) {
@@ -278,6 +293,12 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   if (constraints) fields.constraints = constraints;
   const interests = asStringList(src.interests, "interests");
   if (interests) fields.interests = interests;
+  const subObjectives = asStringList(src.sub_objectives, "sub_objectives");
+  if (subObjectives) fields.sub_objectives = subObjectives;
+  const roles = parseRoles(src.roles);
+  if (roles) fields.roles = roles;
+  const systems = asStringList(src.systems, "systems");
+  if (systems) fields.systems = systems;
 
   return Object.keys(fields).length > 0 ? { text, fields } : { text };
 }
