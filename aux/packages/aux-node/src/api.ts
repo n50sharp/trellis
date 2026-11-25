@@ -121,6 +121,12 @@ export interface AuxApiServerOptions {
   handoverClock?: HandoverClock;
   handoverEverySeconds?: number;
   log?: MemLog;
+  /**
+   * Extra aux.v1 methods served on every client connection (fleet.tasks.*, mission.* from wire_services.ts).
+   * Read per connection, so the holder may be filled after the server starts (the services need its socket path).
+   * Built-in methods win on a name clash. Card t_479ccc5d rework.
+   */
+  extraHandlers?: { handlers: Record<string, (params: unknown) => Promise<unknown>> };
 }
 
 export interface AuxApiServerHandle {
@@ -447,6 +453,10 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     });
 
     peer.handle("memory.list", (rawParams) => memory.list(rawParams));
+
+    for (const [method, fn] of Object.entries(opts.extraHandlers?.handlers ?? {})) {
+      peer.handle(method, (rawParams) => fn(rawParams));
+    }
 
     peer.handle("cron.create", (rawParams) => cron.create(rawParams));
     peer.handle("cron.list", (rawParams) => cron.list(rawParams));

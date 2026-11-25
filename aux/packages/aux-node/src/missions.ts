@@ -33,7 +33,7 @@ import { createOps } from "../../mission/src/ops/index.ts";
 import { loadNotifyConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { wireNotify } from "./wire_notify.ts";
-import { planEdit, missionStart } from "../../mission/src/plan/index.ts";
+import { planEdit, missionStart, planMission } from "../../mission/src/plan/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
@@ -301,7 +301,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     listMissions: () => missions.list({}).missions as never,
     async createMission(input, actor) {
       try {
-        return (await missions.create({ text: input.text, fields: input.fields as never, by: actor })) as never;
+        const created = await missions.create({ text: input.text, fields: input.fields as never, by: actor });
+        // Spec 009: create -> the overlord agent plans (mission_planned) -> owner reviews -> start. Fire and forget.
+        const runTurn = ctx.runTurn;
+        const id = (created as { mission?: { mission_id?: string } }).mission?.mission_id;
+        if (runTurn && id) planMission({ ...(planDeps as never), runTurn, planned_by: "overlord" }, id).catch(onError);
+        return created as never;
       } catch (err) {
         return webErr(err);
       }

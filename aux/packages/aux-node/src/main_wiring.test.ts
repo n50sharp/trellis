@@ -1,0 +1,207 @@
+// The real node wiring (wire_services.startServices, the function main.ts calls) with fake core and agent ports:
+// create a mission over the canvas socket -> the overlord agent plans (mission_planned) -> start -> task.assign
+// goes to the minion. Card t_479ccc5d; specs/009-missions/spec.md flow.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { startCanvasServer } from "../../canvas/src/server/index.ts";
+import type { CoreBridge } from "../../canvas/src/server/types.ts";
+import type { FleetDelivery } from "./fleet.ts";
+import type { MissionsCorePort } from "./missions.ts";
+import { startServices } from "./wire_services.ts";
+import { createAuxTurns, type AuxRpc } from "./wire_turns.ts";
+
+const APP = "https://example.org";
+
+class FakeCore implements MissionsCorePort {
+  ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
+  sent: Array<{ kind?: string; payload?: unknown; to?: unknown }> = [];
+  cbs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
+  async hello() {
+    return { role: "overlord" };
+  }
+  async call<T>(method: string, params?: unknown): Promise<T> {
+    if (method === "fleet.status") {
+      return { nodes: [{ node_id: "n1", state: "active", capabilities: ["web"] }], health: [{ node_id: "n1", state: "online", info: {} }] } as T;
+    }
+    if (method === "fleet.send") {
+      this.sent.push(params as never);
+      return {} as T;
+    }
+    throw new Error(`unexpected ${method}`);
+  }
+  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
+    this.cbs.push({ kinds, cb });
+    return () => {};
+  }
+  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+    return events.map((e) => {
+      const seq = this.ledger.length + 1;
+      this.ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
+      return { event_id: `ev-${seq}`, seq, hash: "h" };
+    });
+  }
+  async ledgerRead(from: number, limit: number) {
+    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
+  }
+  async reply() {}
+}
+
+const bridge = {
+  async fleetStatus() {
+    return { nodes: [] } as never;
+  },
+  async publishWatch() {
+    return true;
+  },
+  async subscribeLive() {
+    return { close() {} };
+  },
+} as unknown as CoreBridge;
+
+function req(sock: string, method: string, p: string, body?: unknown): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const r = http.request(
+      { socketPath: sock, method, path: p, headers: { "Trellis-Login": "owner", ...(data ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } : {}) } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
+    r.on("error", reject);
+    r.end(data);
+  });
+}
+
+async function until(cond: () => boolean, what: string, ms = 5000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** A fake aux.v1 socket: agent.list, events.subscribe, chat.send answering with the plan as message_end + turn_end. */
+function fakeAux(reply: () => string) {
+  let notify: (p: unknown) => void = () => {};
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const rpc: AuxRpc = {
+    async call<T>(method: string, params?: unknown): Promise<T> {
+      calls.push({ method, params });
+      if (method === "agent.list") return { agents: [{ agent: "overlord" }] } as T;
+      if (method === "events.subscribe") return { ok: true } as T;
+      if (method === "chat.send") {
+        const turn_id = `t${calls.length}`;
+        // The events race the response on a real socket: send them before the caller sees turn_id.
+        setImmediate(() => {
+          notify({ agent: "overlord", session_id: "s1", turn_id, type: "message_end", data: { content: [{ type: "text", text: reply() }] } });
+          notify({ agent: "overlord", session_id: "s1", turn_id, type: "turn_end", data: { stop_reason: "end" } });
+        });
+        return { session_id: "s1", turn_id } as T;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+    onNotification(m, cb) {
+      if (m === "event") notify = cb;
+    },
+  };
+  return { rpc, calls };
+}
+
+test("real wiring: create -> mission_planned (overlord agent turn) -> start -> task.assign to the minion", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mwire-"));
+  const sock = path.join(dir, "canvas.sock");
+  const canvas = await startCanvasServer({ core: bridge, socketPath: sock });
+  const core = new FakeCore();
+  const plan = JSON.stringify({ steps: [{ instruction: "Open the site and list items", assignee: "minion:n1", app_origin: APP, criterion_refs: [1] }] });
+  const aux = fakeAux(() => plan);
+  const errors: unknown[] = [];
+  const services = await startServices({
+    core: null,
+    stateDir: path.join(dir, "state"),
+    canvas,
+    fleetCore: core,
+    missionsCore: core,
+    tickMs: 40,
+    pollMs: 60_000,
+    onError: (e) => errors.push(e),
+    connectTurns: () => createAuxTurns(aux.rpc),
+  });
+  try {
+    assert.ok(services.fleet && services.missions, "both services started");
+    assert.ok("mission.create" in services.handlers && "fleet.tasks.list" in services.handlers, `handlers exposed: ${Object.keys(services.handlers)}`);
+
+    const created = await req(sock, "POST", "/mission/api/missions", {
+      text: "list items on the site",
+      fields: { objective: "list items", success_criteria: ["items listed"], apps: [APP] },
+    });
+    assert.equal(created.status, 201, created.text);
+    const mission_id = (JSON.parse(created.text) as { mission: { mission_id: string } }).mission.mission_id;
+
+    await until(() => core.ledger.some((e) => e.kind === "mission_planned"), "mission_planned");
+    assert.ok(core.ledger.some((e) => e.kind === "mission_created"));
+    assert.ok(aux.calls.some((c) => c.method === "chat.send" && (c.params as { agent: string }).agent === "overlord"));
+
+    const started = await req(sock, "POST", `/mission/api/${mission_id}/start`, {});
+    assert.equal(started.status, 200, started.text);
+
+    for (const s of core.cbs.filter((c) => c.kinds.includes("hello"))) {
+      s.cb({ from: "n1", envelope: { kind: "hello", sender: "n1", payload: { agents: [{ agent: "coder", capabilities: ["web"] }] } } });
+    }
+    await until(() => core.sent.some((m) => m.kind === "task.assign"), "task.assign fleet send");
+    assert.deepEqual(errors, []);
+  } finally {
+    await services.close();
+    await canvas.close();
+  }
+});
+
+test("aux API serves the service handlers (mission.create, fleet.tasks.list) to an aux.v1 client", async () => {
+  const { startAuxApiServer } = await import("./api.ts");
+  const { connect, tempEndpoint, startFakeCore } = await import("./testutil.ts");
+  const { CoreClient } = await import("@trellis/aux-sdk");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mwire-api-"));
+  const holder: { handlers: Record<string, (p: unknown) => Promise<unknown>> } = { handlers: {} };
+  const fakeCore = await startFakeCore(dir, {});
+  const auxClient = new CoreClient({ endpoint: fakeCore.endpoint });
+  const srv = await startAuxApiServer({
+    core: auxClient,
+    socketPath: tempEndpoint(dir, "aux"),
+    configDir: path.join(dir, "cfg"),
+    stateDir: path.join(dir, "state"),
+    extraHandlers: holder,
+  });
+  const core = new FakeCore();
+  const services = await startServices({
+    core: null,
+    stateDir: path.join(dir, "state2"),
+    canvas: null,
+    fleetCore: core,
+    missionsCore: core,
+    tickMs: 60_000,
+    pollMs: 60_000,
+    onError: () => {},
+    connectTurns: () => createAuxTurns(fakeAux(() => "{}").rpc),
+  });
+  holder.handlers = services.handlers; // filled after start, as main.ts does
+  const cli = await connect(srv.socketPath);
+  try {
+    const list = await cli.call<unknown>("fleet.tasks.list", {});
+    assert.ok(list && typeof list === "object", "fleet.tasks.list answered, not method-not-found");
+    for (const m of ["mission.create", "mission.plan", "mission.plan_edit", "mission.start"]) {
+      assert.ok(m in services.handlers, `${m} registered`);
+    }
+  } finally {
+    cli.close();
+    await services.close();
+    await srv.close();
+    await auxClient.close();
+    await fakeCore.close();
+  }
+});

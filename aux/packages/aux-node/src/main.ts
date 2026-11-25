@@ -14,8 +14,8 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
-import { startFleet } from "./fleet.ts";
-import { mountMissionHttp, startMissions } from "./missions.ts";
+import { startServices } from "./wire_services.ts";
+import { connectAuxRpc, createAuxTurns } from "./wire_turns.ts";
 import { startPanes } from "./panes.ts";
 
 interface CliConfig {
@@ -102,11 +102,14 @@ async function main(): Promise<void> {
 
   let auxCoreClient: CoreClient | null = new CoreClient({ endpoint: config.socket });
   let auxApiServer: AuxApiServerHandle | null = null;
+  // Filled once startServices returns; the aux API reads it per client connection (fleet.tasks.*, mission.*).
+  const serviceHandlers: { handlers: Record<string, (params: unknown) => Promise<unknown>> } = { handlers: {} };
   const explicitAuxSocket = Boolean(config.auxSocket || process.env.TRELLIS_AUX_SOCKET?.trim());
   const explicitAuxState = Boolean(config.auxState || process.env.TRELLIS_AUX_STATE?.trim());
 
   try {
     auxApiServer = await startAuxApiServer({
+      extraHandlers: serviceHandlers,
       core: auxCoreClient,
       socketPath: config.auxSocket,
       configDir: config.auxConfig,
@@ -150,15 +153,24 @@ async function main(): Promise<void> {
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
   });
-  const serviceCtx = {
+  // Fleet + mission services with every handle used: runTurn and the minion agents port go through the local aux
+  // socket (wire_turns.ts); the /mission/ routes live on the overlord canvas server (the front door proxies
+  // /mission/ and /canvas/ to it). Handles: see wire_services.ts.
+  const auxSocketForTurns = auxApiServer?.socketPath;
+  const services = await startServices({
     core: auxCoreClient,
     configDir: auxApiServer?.configDir,
     stateDir: auxApiServer?.stateDir,
-  };
-  await startFleet(serviceCtx); // spec 009 O9d hook; empty until T106
-  const missions = await startMissions(serviceCtx);
-  // The /mission/ routes live on the overlord canvas server (the front door proxies /mission/ and /canvas/ to it).
-  mountMissionHttp(panes ? panes.canvas : null, missions);
+    canvas: panes ? panes.canvas : null,
+    onError: (err: unknown) =>
+      writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) }),
+    connectTurns: async () => {
+      if (!auxSocketForTurns) throw new Error("aux.v1 server is not running on this node");
+      return createAuxTurns(await connectAuxRpc(auxSocketForTurns));
+    },
+  });
+
+  serviceHandlers.handlers = services.handlers;
 
   const cleanupListeners = (): void => {
     process.removeListener("SIGINT", onSigint);
@@ -171,6 +183,7 @@ async function main(): Promise<void> {
   };
 
   const closeAuxApi = async (): Promise<void> => {
+    await services.close().catch(() => {});
     const srv = auxApiServer;
     auxApiServer = null;
     if (srv) {
