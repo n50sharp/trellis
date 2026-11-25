@@ -379,6 +379,9 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 		"--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", "--admin-socket", e9CoreAdminEP)
 
 	m.box.mustExec(t, "systemctl", "stop", "trellis-boot.service")
+	// The LXD base image runs its own sshd on 0.0.0.0:22; scenario 4 checks that the minion (Trellis) opens no
+	// inbound port, so the image's sshd is not left listening (lxc exec reaches the container without it).
+	m.box.mustExec(t, "sh", "-c", "systemctl disable --now ssh.socket ssh.service 2>/dev/null; systemctl stop ssh 2>/dev/null; true")
 	m.box.mustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9MinionAgent)
 	m.box.mustExec(t, "sh", "-c", fmt.Sprintf("printf 'e9-secret-key\\n' | /opt/trellis/bin/trellisd ctl secret put anthropic --scope node --state-dir %s", e9StateDir))
 
@@ -410,7 +413,7 @@ when {
 	m.box.mustExec(t, "mkdir", "-p", "/etc/trellis/aux/agents", "/var/lib/trellis/aux-state", "/var/log/trellis")
 	m.box.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
 	m.box.writeFile(t, "/etc/trellis/aux/agents/"+e9MinionAgent+".toml",
-		[]byte(agentConfig("You are the trellis spec-009 e2e minion agent.", []string{"files", "web", "memory", "history", "escalation", "pane"})), 0o644)
+		[]byte(agentConfig("You are the trellis spec-009 e2e minion agent.", []string{"files", "web", "memory", "history", "escalation", "pane", "skills"})), 0o644)
 	m.box.writeFile(t, "/etc/trellis/aux/context.toml", []byte("schema_version = 1\n[handover]\ndaily = \"03:00\"\n"), 0o644)
 
 	m.box.mustExec(t, "systemctl", "start", "trellis-boot.service")

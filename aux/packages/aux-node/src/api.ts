@@ -127,6 +127,8 @@ export interface AuxApiServerOptions {
    * Built-in methods win on a name clash. Card t_479ccc5d rework.
    */
   extraHandlers?: { handlers: Record<string, (params: unknown) => Promise<unknown>> };
+  /** Agent bus methods from the node services (agents.ts BUS_EXTENSION_METHODS), filled after they start. */
+  busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
 }
 
 export interface AuxApiServerHandle {
@@ -197,6 +199,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     busAttachTimeoutMs: opts.busAttachTimeoutMs,
     helloTimeoutMs: opts.helloTimeoutMs,
     onBusEvent: dispatchBusEvent,
+    ...(opts.busExtensions ? { busExtensions: opts.busExtensions } : {}),
     onAgentStopped: (agent) => {
       for (const [turnId, turn] of activeTurns) {
         if (turn.agent === agent && !turn.finished) {

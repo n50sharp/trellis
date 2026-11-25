@@ -97,7 +97,15 @@ export interface AgentManagerOptions {
   helloTimeoutMs?: number;
   onBusEvent?: (event: BusEventPayload) => void;
   onAgentStopped?: (agent: string, launchId: string) => void;
+  /**
+   * Bus methods the node services add for their agents (BUS_EXTENSION_METHODS, e.g. change.propose from
+   * wire_changes_minion.ts), filled after the services start; read per call. agent is the connected agent.
+   */
+  busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
 }
+
+/** Agent bus methods served by node services through AgentManagerOptions.busExtensions. */
+export const BUS_EXTENSION_METHODS = ["change.propose"] as const;
 
 function callCore<R>(
   core: CoreClient,
@@ -288,6 +296,7 @@ export class AgentManager {
   private readonly core: CoreClient;
   private readonly configDir: string;
   private readonly memory: MemoryService | null;
+  private readonly busExtensions: AgentManagerOptions["busExtensions"];
   private readonly agentEntrypoint: string;
   private readonly busAttachTimeoutMs: number;
   private readonly helloTimeoutMs: number;
@@ -301,6 +310,7 @@ export class AgentManager {
     this.core = opts.core;
     this.configDir = opts.configDir;
     this.memory = opts.memory ?? null;
+    this.busExtensions = opts.busExtensions;
     this.agentEntrypoint = opts.agentEntrypoint ?? DEFAULT_AGENT_ENTRYPOINT;
     this.busAttachTimeoutMs = opts.busAttachTimeoutMs ?? DEFAULT_BUS_ATTACH_TIMEOUT_MS;
     this.helloTimeoutMs = opts.helloTimeoutMs ?? DEFAULT_BUS_HELLO_TIMEOUT_MS;
@@ -553,6 +563,13 @@ export class AgentManager {
           throw new CoreError({ code: "E_CONFLICT", message: "duplicate bus.hello" });
         });
         registerMemoryBusHandlers(peer, agent, this.memory);
+        for (const method of BUS_EXTENSION_METHODS) {
+          peer.handle(method, (params) => {
+            const h = this.busExtensions?.handlers[method];
+            if (!h) throw new CoreError({ code: "E_UNAVAILABLE", message: `${method}: not offered on this node`, retryable: false });
+            return h(agent, params);
+          });
+        }
         resolve();
         return { profile, catalog };
       });

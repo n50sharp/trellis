@@ -263,6 +263,33 @@ test("overlord: minion events replicated as imported events reach the kanban car
   }
 });
 
+test("overlord: a capability_gap block raises one gap, a build task for the minion that hit it, and needs_change", async () => {
+  const core = new FakeCore("overlord");
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  try {
+    await core.ledgerAppend([
+      { kind: "mission_created", payload: { mission_id: "m1", text: "t", objective: "o", success_criteria: ["c"], scope: "", apps: [], constraints: [], interests: [], state: "draft" } },
+    ]);
+    await core.ledgerAppend([
+      { kind: "task_assigned", payload: { task_id: "t9", mission_id: "m1", assignee: "minion:n2", state: "ready", title: "m1 step 3: E9[s-gap] export" } },
+      { kind: "task_blocked", payload: { task_id: "t9", run_id: "r9", block_reason: "capability_gap", detail: "a CSV export tool", mission_id: "m1" } },
+    ]);
+    await h.poll();
+    const gaps = core.ledger.filter((e) => e.kind === "mission_capability_gap");
+    assert.equal(gaps.length, 1);
+    assert.equal(gaps[0]!.payload.need, "a CSV export tool");
+    assert.equal(gaps[0]!.payload.minion, "n2");
+    const build = core.ledger.find((e) => e.kind === "task_assigned" && String(e.payload.title ?? "").includes("build the change"));
+    assert.ok(build, "a build task was created");
+    assert.equal(build.payload.assignee, "minion:n2");
+    assert.ok(core.ledger.some((e) => e.kind === "task_blocked" && e.payload.block_reason === "needs_change" && e.payload.task_id === "t9"));
+    await h.poll();
+    assert.equal(core.ledger.filter((e) => e.kind === "mission_capability_gap").length, 1, "one gap per task");
+  } finally {
+    await h.close();
+  }
+});
+
 test("no core: startMissions returns nothing", async () => {
   assert.equal(await startMissions({ core: null }), undefined);
 });

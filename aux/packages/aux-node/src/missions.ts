@@ -37,7 +37,8 @@ import { planEdit, missionStart, planMission } from "../../mission/src/plan/inde
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
-import { decideChange } from "../../fleet/src/changes/index.ts";
+import { createGapHandler, type TaskBlockedGap } from "../../mission/src/gap/index.ts";
+import { createRollout } from "../../mission/src/changes/rollout.ts";
 import { ledgerFirstSender, socketFleetCore, type FleetCorePort } from "./fleet.ts";
 
 /** One ledger event as ledger.read returns it (the fields the projections read). */
@@ -68,7 +69,8 @@ export interface MissionsCorePort extends FleetCorePort {
  * later and would move a card back (a stale task_progress after the task_result).
  */
 export function skipImported(kind: string): boolean {
-  return kind.startsWith("task_");
+  // change_*: the overlord intake records its own change_proposed (with the mission and waiting task) and decides.
+  return kind.startsWith("task_") || kind.startsWith("change_");
 }
 
 export interface MissionsContext {
@@ -297,21 +299,45 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     },
   });
+  const chatTasks = {
+    get: (task_id: string) => {
+      const t = taskStore.get(task_id);
+      return t ? chatTask(t) : null;
+    },
+    list: (mission_id: string) => taskStore.list({ mission_id }).map(chatTask),
+    create: (p: Parameters<FleetTasks["create"]>[0]) => tasks.create(p) as Promise<{ task: { task_id: string } }>,
+  };
+  const fleetSend = { send: (msg: { kind: string; to: string; payload: unknown }) => port.call("fleet.send", msg) };
+
+  // Scenario 6 / spec 011 decision 6: a capability gap -> ONE build task for the minion that hit it (gap handler),
+  // its change.propose -> the changes service (fleet.db, shared with the fleet memory), the owner's approve ->
+  // change_decided -> rollout (mission_change, push to the mission's minions, re-issue the waiting task).
+  const openGaps = new Map<string, { mission_id: string; task_id: string }>(); // minion node id -> gap it builds for
+  const changes = wireChangesOverlord({
+    port,
+    append,
+    onError,
+    ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
+    gapOf: (minion) => openGaps.get(minion.replace(/^minion:/, "")),
+  });
+  const gap = createGapHandler({ append: append as never, tasks: chatTasks as never, fleet: fleetSend as never, now: Date.now });
+  const gapsRaised = new Set<string>(); // task ids that already have their mission_capability_gap
+  let gapCandidates: TaskBlockedGap[] = [];
+  const rollout = createRollout({
+    fleetmem: { store: changes.memory, fleet: fleetSend },
+    tasks: chatTasks as never,
+    append: append as never,
+    fleet: fleetSend as never,
+  });
+
   const chat = new MissionChat({
     append,
-    fleet: { send: (msg) => port.call("fleet.send", msg) },
-    tasks: {
-      get: (task_id) => {
-        const t = taskStore.get(task_id);
-        return t ? chatTask(t) : null;
-      },
-      list: (mission_id) => taskStore.list({ mission_id }).map(chatTask),
-      create: (p) => tasks.create(p) as Promise<{ task: { task_id: string } }>,
-    },
+    fleet: fleetSend as never,
+    tasks: chatTasks as never,
     approvals: {
       decide: (id, p) =>
         id.startsWith("change:")
-          ? decideChange({ port, append }, { proposal_id: id.slice("change:".length), decision: p.decision, note: p.note })
+          ? changes.decide(id, { decision: p.decision, ...(p.note ? { note: p.note } : {}), by: p.by })
           : port.call("approvals.decide", { id, decision: p.decision, reason: p.note ?? "" }),
     },
     alerts,
@@ -390,6 +416,44 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     projection.apply(ev);
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     if (typeof p.task_id === "string") eventTask.set(ev.event_id, p.task_id);
+    if (ev.imported !== 1) {
+      if (ev.kind === "mission_capability_gap" && typeof p.task_id === "string") {
+        gapsRaised.add(p.task_id);
+        if (typeof p.minion === "string" && typeof p.mission_id === "string") openGaps.set(p.minion, { mission_id: p.mission_id, task_id: p.task_id });
+      }
+      if (ev.kind === "task_blocked" && p.block_reason === "capability_gap" && typeof p.task_id === "string") {
+        const t = taskStore.get(p.task_id);
+        const mission_id = typeof p.mission_id === "string" ? p.mission_id : t?.mission_id;
+        if (mission_id) {
+          const run = taskStore.runs(p.task_id).find((r) => r.run_id === p.run_id);
+          const card = Object.values(projection.board(mission_id).columns).flat().find((c) => c.task_id === p.task_id);
+          const minion =
+            run?.claimed_by ?? (t?.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : undefined) ?? card?.minion ?? undefined;
+          gapCandidates.push({
+            task_id: p.task_id,
+            mission_id,
+            need: typeof p.detail === "string" ? p.detail : "",
+            ...(typeof p.run_id === "string" ? { run_id: p.run_id } : {}),
+            ...(minion ? { minion } : {}),
+          });
+        }
+      }
+      if (ev.kind === "change_decided" && typeof p.proposal_id === "string") {
+        // Not awaited: the rollout waits for the minions' reports (up to 60 s) before it re-issues the task.
+        void rollout
+          .onChangeDecided({
+            proposal_id: p.proposal_id,
+            tier: typeof p.tier === "string" ? p.tier : "T1",
+            decision: p.decision === "approved" ? "approved" : "rejected",
+            decided_by: typeof p.decided_by === "string" ? p.decided_by : "owner",
+            ...(typeof p.mission_id === "string" ? { mission_id: p.mission_id } : {}),
+            ...(typeof p.task_id === "string" ? { task_id: p.task_id } : {}),
+            ...(typeof p.note === "string" ? { note: p.note } : {}),
+            ...(typeof p.version === "number" ? { version: p.version } : {}),
+          })
+          .catch(onError);
+      }
+    }
     if (ev.kind === "notification" && typeof p.id === "string" && !memRows.get(p.id)) {
       // restart: the row was written before; replay it (and its card's open action) without a new event
       await memRows.put(p as never);
@@ -418,6 +482,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
       if (batch.length < READ_BATCH) break;
     }
+    // After the batch (a replay has seen the mission_capability_gap that followed an old block): one gap per task.
+    const found = gapCandidates;
+    gapCandidates = [];
+    for (const c of found) {
+      if (gapsRaised.has(c.task_id)) continue;
+      gapsRaised.add(c.task_id);
+      if (c.minion) openGaps.set(c.minion, { mission_id: c.mission_id, task_id: c.task_id });
+      await gap.onTaskBlocked(c).catch(onError);
+    }
     if (!port.ledgerReadImported) return;
     for (;;) {
       const batch = await port.ledgerReadImported(importCursor + 1, READ_BATCH);
@@ -444,6 +517,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     if (!from) return;
     lastSeen[from] = Date.now();
     projection.noteHeartbeat(`minion:${from}`);
+    if (d.envelope.kind === "task.progress") rollout.onMinionReport(from);
   });
   const offlineBlocked = new Set<string>();
   const degradedTick = async () => {
@@ -469,8 +543,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
   };
 
-  // spec 011 wiring points (no-ops until T146 / T151).
-  const unwireChanges = wireChangesOverlord({ port, append, onError });
+  // spec 011 wiring point (no-op until T151).
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -496,7 +569,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       clearInterval(timer);
       unsub();
       await polling;
-      await unwireChanges();
+      await changes();
       await unwireNotify();
       kanban.close();
       missionStore.db.close();

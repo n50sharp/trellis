@@ -64,6 +64,8 @@ export interface ServicesHandle {
   missions: MissionsHandle | void;
   /** Every handler the services offer (fleet.tasks.*, mission.*, plan and finding tools). */
   handlers: Record<string, Handler>;
+  /** Agent bus methods the services offer (change.propose on a minion); main.ts hands them to the agent manager. */
+  busHandlers: Record<string, (agent: string, params: unknown) => Promise<unknown>>;
   close(): Promise<void>;
 }
 
@@ -107,6 +109,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     fleet,
     missions,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
+    busHandlers: fleet && fleet.busHandlers ? fleet.busHandlers : {},
     async close() {
       await fleet?.close();
       await missions?.close();

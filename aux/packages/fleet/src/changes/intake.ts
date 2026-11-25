@@ -13,6 +13,11 @@ export interface IntakeDeps {
   append: AppendFn;
   /** True when the minion's change_proposed already replicated to this ledger. */
   replicated?: (proposal_id: string) => boolean;
+  /**
+   * The open capability gap the sending minion was asked to close (spec 011 decision 6): names the mission and the
+   * waiting needs_change task when the proposal itself carries none (the build task is an ordinary task).
+   */
+  gapOf?: (minion: string) => { mission_id: string; task_id: string } | undefined;
   now?: () => Date;
 }
 
@@ -75,6 +80,11 @@ export async function intakeChange(deps: IntakeDeps, delivery: IntakeDelivery): 
   };
   if (typeof p.mission_id === "string") rec.mission_id = p.mission_id;
   if (typeof p.task_id === "string") rec.task_id = p.task_id;
+  const gap = !rec.mission_id && minion ? deps.gapOf?.(minion) : undefined;
+  if (gap) {
+    rec.mission_id = gap.mission_id;
+    rec.task_id = gap.task_id;
+  }
   deps.store.insert(rec);
 
   if (!deps.replicated?.(proposal_id)) {

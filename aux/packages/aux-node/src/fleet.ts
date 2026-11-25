@@ -85,6 +85,8 @@ export interface FleetHandle {
   tick(): Promise<void>;
   /** Runs the overlord planning turn for a mission (needs ctx.runTurn). */
   plan?(mission_id: string): Promise<unknown>;
+  /** Minion: agent bus methods (change.propose) for the agent manager (main.ts busExtensions). */
+  busHandlers?: Record<string, (agent: string, params: unknown) => Promise<unknown>>;
   close(): Promise<void>;
 }
 
@@ -312,7 +314,16 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   });
   // spec 011 wiring points (no-ops until T140 / T145 / T147).
   const fleetmem = wireFleetMemory({ port, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
-  const unwireChanges = wireChangesMinion({ port, fleetmem, config: loadChangesConfig(ctx.configDir), onError });
+  const busHandlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> = {};
+  const unwireChanges = wireChangesMinion({
+    port,
+    fleetmem,
+    config: loadChangesConfig(ctx.configDir),
+    onError,
+    registerBus: (method, fn) => {
+      busHandlers[method] = fn;
+    },
+  });
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {
@@ -327,6 +338,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     role,
     handlers: {},
     runner,
+    busHandlers,
     tick: async () => {},
     async close() {
       unsubTasks();

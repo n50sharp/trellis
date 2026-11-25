@@ -5,7 +5,7 @@
 import { classifyChange } from "../../skills/src/risk.ts";
 import { runT1Gate } from "../../skills/src/gate.ts";
 import { createSkillAdopter } from "../../skills/src/adopt.ts";
-import { changeToolSpec, type ChangeEvent, type ChangeFile } from "../../fleet/src/minion/change.ts";
+import { changeToolSpec, proposeT1Change, type ChangeEvent, type ChangeFile } from "../../fleet/src/minion/change.ts";
 import type { ChangesConfig } from "./config.ts";
 import type { FleetMemoryHandle } from "./wire_fleetmem.ts";
 
@@ -25,6 +25,11 @@ export interface ChangesMinionDeps {
   readCandidate?(kind: string, name: string): Promise<ChangeFile[]>;
   readEvents?(): Promise<ChangeEvent[]>;
   ids?(): { mission_id?: string; task_id?: string };
+  /**
+   * Serves change_propose for the node's agents as the bus method change.propose (agents.ts busExtensions): the
+   * agent process reads its own candidate files and sends them; gate.run, gate.report and fleet.send are aux-only.
+   */
+  registerBus?(method: string, fn: (agent: string, params: unknown) => Promise<unknown>): void;
   /** The T147 adopter: skills store handle. Absent: no skill adopter. */
   skills?: unknown;
   pullEveryMs?: number;
@@ -60,6 +65,34 @@ export function wireChangesMinion(deps: ChangesMinionDeps): Disposer {
     });
     const off = deps.registerTool(spec);
     if (typeof off === "function") disposers.push(off);
+  }
+
+  if (deps.registerBus) {
+    const base = {
+      classify: classifyChange,
+      runGate: (candidate: Parameters<typeof runT1Gate>[0]["candidate"]) => runT1Gate({ core, candidate }),
+      send: (m: { kind: string; payload: Record<string, unknown> }) => port.call("fleet.send", m),
+      append,
+      readEvents: deps.readEvents ?? (async () => []),
+      now: deps.now ?? Date.now,
+    };
+    deps.registerBus("change.propose", async (_agent, params) => {
+      const p = (params ?? {}) as Record<string, unknown>;
+      const kind = p.kind === "prompt" || p.kind === "config" ? p.kind : "skill";
+      const name = typeof p.name === "string" ? p.name : "";
+      const files = (Array.isArray(p.files) ? p.files : []).filter(
+        (f): f is ChangeFile => !!f && typeof (f as ChangeFile).path === "string" && typeof (f as ChangeFile).content === "string",
+      );
+      if (!name || files.length === 0) throw Object.assign(new Error("change.propose needs name and files"), { code: "E_BAD_REQUEST" });
+      return proposeT1Change(base as never, {
+        kind,
+        name,
+        files,
+        rationale: typeof p.rationale === "string" ? p.rationale : "",
+        ...(typeof p.need === "string" ? { need: p.need } : {}),
+        ...(deps.ids?.() ?? {}),
+      });
+    });
   }
 
   if (deps.skills) {

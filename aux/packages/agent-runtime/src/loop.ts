@@ -49,6 +49,7 @@ import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, 
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { agentPaneTools, paneCoreFrom } from "./pane-host.ts";
+import { CHANGES_TOOLSET, changeProposeTool } from "./change-tool.ts";
 import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
 import type { JsonRpcPeer } from "./bus.ts";
 import {
@@ -341,6 +342,7 @@ export class AgentRuntime {
       }),
       ...agentPaneTools(opts.paneHost),
       ...missionTools(() => opts.paneHost),
+      changeProposeTool({ bus: this.bus, skillsDir: () => this.skills.dir }),
     ]) {
       this.registry.register(tool);
     }
@@ -568,6 +570,9 @@ export class AgentRuntime {
     let toolsets = this.resolved.toolsets.includes(ESCALATION_TOOLSET) ? this.resolved.toolsets : [...this.resolved.toolsets, ESCALATION_TOOLSET];
     // mission_finding is offered to every agent; its `available` hides it unless the turn carries a mission task.
     if (!toolsets.includes(MISSION_TOOLSET)) toolsets = [...toolsets, MISSION_TOOLSET];
+    // change_propose is offered on every turn (spec 011: the agent that hits a gap builds the change); the bus method
+    // answers E_UNAVAILABLE on a node that does not serve it.
+    if (!toolsets.includes(CHANGES_TOOLSET)) toolsets = [...toolsets, CHANGES_TOOLSET];
     const hasWebToolset = toolsets.includes("web");
     const toolCtx: ToolContext = {
       agentId: this.agentId,

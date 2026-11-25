@@ -29,7 +29,8 @@ test("approve: push to the mission's minions only, task re-issued once after rep
   await r.onChangeDecided({ ...prop, decision: "approved" });
   assert.equal(created.length, 1);
   assert.equal(created[0].idempotency_key, "change:p1");
-  assert.equal(created[0].body, "do X");
+  // A mission task body (the minion mission runner reads mission_id and instruction from it).
+  assert.deepEqual(JSON.parse(created[0].body), { mission_id: "m1", instruction: "do X" });
   assert.equal(events.length, 1);
   assert.equal(events[0].kind, "mission_change");
   assert.equal(events[0].payload.approved_by, "human:cheng");

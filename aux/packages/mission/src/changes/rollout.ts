@@ -81,12 +81,16 @@ export function createRollout(deps: RolloutDeps): Rollout {
       const blocked = p.task_id ? deps.tasks.get(p.task_id) : null;
       if (!blocked) return;
       await reported;
+      // The same step again: its app record and a mission body (the minion's mission runner opens the task's app).
+      const instruction = blocked.instruction ?? `task ${blocked.task_id}`;
+      const origin = blocked.app && typeof blocked.app.origin === "string" ? blocked.app.origin : undefined;
       await deps.tasks.create({
         idempotency_key: `change:${p.proposal_id}`,
-        title: blocked.instruction ?? `task ${blocked.task_id}`,
-        ...(blocked.instruction ? { body: blocked.instruction } : {}),
+        title: instruction,
+        body: JSON.stringify({ mission_id: p.mission_id, instruction, ...(origin ? { app_origin: origin } : {}) }),
         assignee: blocked.assignee,
         mission_id: p.mission_id,
+        ...(blocked.app ? { app: blocked.app } : {}),
       });
     },
   };

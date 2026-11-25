@@ -104,12 +104,15 @@ async function main(): Promise<void> {
   let auxApiServer: AuxApiServerHandle | null = null;
   // Filled once startServices returns; the aux API reads it per client connection (fleet.tasks.*, mission.*).
   const serviceHandlers: { handlers: Record<string, (params: unknown) => Promise<unknown>> } = { handlers: {} };
+  // Agent bus methods the services add (change.propose on a minion), filled once startServices returns.
+  const busExtensions: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> } = { handlers: {} };
   const explicitAuxSocket = Boolean(config.auxSocket || process.env.TRELLIS_AUX_SOCKET?.trim());
   const explicitAuxState = Boolean(config.auxState || process.env.TRELLIS_AUX_STATE?.trim());
 
   try {
     auxApiServer = await startAuxApiServer({
       extraHandlers: serviceHandlers,
+      busExtensions,
       core: auxCoreClient,
       socketPath: config.auxSocket,
       configDir: config.auxConfig,
@@ -172,6 +175,7 @@ async function main(): Promise<void> {
   });
 
   serviceHandlers.handlers = services.handlers;
+  busExtensions.handlers = services.busHandlers;
 
   const cleanupListeners = (): void => {
     process.removeListener("SIGINT", onSigint);

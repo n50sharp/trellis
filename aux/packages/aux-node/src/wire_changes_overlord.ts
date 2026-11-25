@@ -22,10 +22,14 @@ export interface ChangesOverlordDeps {
   stateDir?: string;
   /** Default: fleet.db under stateDir (":memory:" without one). */
   memory?: FleetMemoryStore;
+  /** The open gap a minion was asked to close (intake.ts IntakeDeps.gapOf). */
+  gapOf?: (minion: string) => { mission_id: string; task_id: string } | undefined;
 }
 
 export interface ChangesOverlordHandle extends Disposer {
   service: ChangesService;
+  /** The fleet memory store approved changes are recorded in (the rollout pushes from it). */
+  memory: FleetMemoryStore;
   /** ApprovalsPort for ids `change:<proposal_id>`: approve|deny -> decideChange. */
   decide(request_id: string, p: { decision: "approve" | "deny"; note?: string; by?: string }): Promise<DecideResult>;
 }
@@ -43,6 +47,7 @@ export function wireChangesOverlord(deps: ChangesOverlordDeps): ChangesOverlordH
   const service = createChanges({
     memory,
     append,
+    ...(deps.gapOf ? { gapOf: deps.gapOf } : {}),
     core: {
       gateRun: (kind, ref) => port.call("gate.run", { kind, candidate_ref: ref }),
       gateReport: (report) => port.call("gate.report", report),
@@ -56,6 +61,7 @@ export function wireChangesOverlord(deps: ChangesOverlordDeps): ChangesOverlordH
     if (!deps.memory) memory.db.close();
   }) as ChangesOverlordHandle;
   dispose.service = service;
+  dispose.memory = memory;
   dispose.decide = (id, p) => {
     const input: DecideInput = { decision: p.decision, note: p.note, by: p.by ?? "owner" };
     return service.decide(id.startsWith("change:") ? id.slice("change:".length) : id, input);
