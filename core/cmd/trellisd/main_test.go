@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/version"
 )
 
@@ -465,5 +466,46 @@ func TestServeWiresPane(t *testing.T) {
 				t.Fatalf("serve exit %d (stderr=%q)", code, stderr.String())
 			}
 		})
+	}
+}
+
+// serve must point policy.PackagedDir at --policy: the version store (policy.versions, GET /mission/api/rules)
+// reads version 0 from it and answered "open policy/schema.cedarschema: no such file" when it stayed "policy".
+func TestServeSetsPackagedPolicyDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("unix socket test runs on linux")
+	}
+	old := policy.PackagedDir
+	t.Cleanup(func() { policy.PackagedDir = old })
+	policy.PackagedDir = "policy"
+
+	dir := t.TempDir()
+	sockPath := filepath.Join(dir, "core.sock")
+	policyDir := filepath.Join("..", "..", "..", "policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- runContext(ctx, []string{"serve", "--ledger", filepath.Join(dir, "ledger.db"), "--socket", sockPath, "--policy", policyDir}, &stdout, &stderr)
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(sockPath); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("socket did not appear (stderr=%q)", stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-codeCh
+	if policy.PackagedDir != policyDir {
+		t.Fatalf("policy.PackagedDir = %q, want %q", policy.PackagedDir, policyDir)
+	}
+	res, err := policy.Versions(dir, "")
+	if err != nil || res.Current.Version != "0" {
+		t.Fatalf("policy.Versions after serve = %+v, %v", res, err)
 	}
 }

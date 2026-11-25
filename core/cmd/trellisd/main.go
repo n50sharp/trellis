@@ -456,6 +456,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		policySource string
 		policyDetail string
 	)
+	if strings.TrimSpace(policyDir) != "" {
+		// The version store (policy.versions, policy.check, rollback) reads version 0 from the shipped directory.
+		policy.PackagedDir = policyDir
+	}
 	if strings.TrimSpace(policyDir) == "" {
 		eng = policy.NewNoBundleEngine()
 		policySource = "none"
