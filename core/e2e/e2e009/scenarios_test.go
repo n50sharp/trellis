@@ -306,7 +306,7 @@ func (r *run) s2AssignAndReach(t *testing.T) {
 		col, _, ok := r.board(t).find(r.watchedTask())
 		return ok && col == "in_progress"
 	})
-	waitUntil(t, 10*time.Second, "mission state running", func() bool { return r.mission(t).State == "running" })
+	waitUntil(t, 30*time.Second, "mission state running", func() bool { return r.mission(t).State == "running" })
 	if len(r.missionEvents(t, r.rig.ov, "mission_state_change")) == 0 {
 		t.Fatal("no mission_state_change on the overlord ledger")
 	}

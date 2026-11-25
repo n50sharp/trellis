@@ -182,10 +182,13 @@ type checkAnswer struct {
 }
 
 // saveDraft is the form's Save: PUT /mission/api/rules/draft.
-func (r *e9Rig) saveDraft(t *testing.T, rows []json.RawMessage, note string) draftPut {
+//
+// The compiled draft is the whole bundle, so the rows are saved on top of base (the current version's rules, as the
+// Rules tab does when it opens the editor); rows alone would drop every shipped permit and flip most golden cases.
+func (r *e9Rig) saveDraft(t *testing.T, rows []json.RawMessage, base, note string) draftPut {
 	t.Helper()
 	var out draftPut
-	r.ownerOK(t, "PUT", "/mission/api/rules/draft", map[string]any{"rows": rows, "raw": "", "note": note}, &out)
+	r.ownerOK(t, "PUT", "/mission/api/rules/draft", map[string]any{"rows": rows, "raw": base, "note": note}, &out)
 	if !out.OK || len(out.Errors) > 0 || strings.TrimSpace(out.Cedar) == "" {
 		t.Fatalf("PUT rules/draft: %+v", out)
 	}
@@ -232,11 +235,17 @@ func (r *e9Rig) startOverlord(t *testing.T) fleetd.RealmStatus {
 	r.ov.mustExec(t, "systemctl", "start", "trellis-boot.service")
 	r.ov.mustExec(t, "systemctl", "start", "trellis-aux.service")
 	var st fleetd.RealmStatus
-	waitUntil(t, 90*time.Second, "overlord realm active after start", func() bool {
+	if !waitSoft(90*time.Second, func() bool {
 		var ok bool
 		st, ok = r.ovRealm(t)
 		return ok
-	})
+	}) {
+		out, _ := r.ov.exec("/opt/trellis/bin/trellisd", "realm", "status", "--state-dir", e9StateDir)
+		t.Logf("realm status after start: %+v; raw: %s", st, strings.TrimSpace(out))
+		jl, _ := r.ov.exec("journalctl", "-u", "trellis-boot.service", "-n", "40", "--no-pager", "-o", "cat")
+		t.Logf("trellis-boot journal:\n%s", jl)
+		t.Fatalf("overlord realm did not become active after start")
+	}
 	return st
 }
 
@@ -336,7 +345,15 @@ func f1Rules(t *testing.T, fr *run, ts *tailScript, st *tailState) {
 	st.prevVersion, st.prevHash = int(before.Current.Version), before.Current.Hash
 
 	// A draft with a harmless forbid and a row that flips a golden case: saved, checked, refused.
-	put := rig.saveDraft(t, spec.Rows, spec.Note)
+	var cur struct {
+		Files map[string]json.RawMessage `json:"files"`
+	}
+	rig.ownerOK(t, "GET", fmt.Sprintf("/mission/api/rules/versions/%d", st.prevVersion), nil, &cur)
+	var base string
+	if err := json.Unmarshal(cur.Files["policies"], &base); err != nil || strings.TrimSpace(base) == "" {
+		t.Fatalf("current version %d has no policies text: %v (%s)", st.prevVersion, err, cur.Files["policies"])
+	}
+	put := rig.saveDraft(t, spec.Rows, base, spec.Note)
 	var chk checkAnswer
 	rig.ownerOK(t, "POST", "/mission/api/rules/check", map[string]any{}, &chk)
 	if len(chk.Golden.Flipped) == 0 {
@@ -352,7 +369,7 @@ func f1Rules(t *testing.T, fr *run, ts *tailScript, st *tailState) {
 	}
 
 	// Drop the flipping row and publish.
-	put = rig.saveDraft(t, spec.withoutFlip(), spec.Note)
+	put = rig.saveDraft(t, spec.withoutFlip(), base, spec.Note)
 	chk = checkAnswer{}
 	rig.ownerOK(t, "POST", "/mission/api/rules/check", map[string]any{}, &chk)
 	if len(chk.Golden.Flipped) != 0 || len(chk.Errors) != 0 {
@@ -373,8 +390,18 @@ func f1Rules(t *testing.T, fr *run, ts *tailScript, st *tailState) {
 		return false
 	})
 	waitUntil(t, 30*time.Second, "both minions' policy_applied with the new hash", func() bool { return rig.minionsApplied(t, pub.Hash) })
+	var lastView rulesView
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("last rules view: %+v", lastView)
+			for _, ev := range rig.allEvents(t, "policy_applied") {
+				t.Logf("policy_applied: node=%s imported=%v payload=%v", ev.NodeID, ev.Imported, payloadOf(ev))
+			}
+		}
+	})
 	waitUntil(t, 30*time.Second, "the Rules tab shows no machine behind", func() bool {
 		v := rig.rulesView(t)
+		lastView = v
 		if v.Current.Hash != pub.Hash || len(v.Nodes) == 0 {
 			return false
 		}
@@ -398,34 +425,46 @@ func f1Rules(t *testing.T, fr *run, ts *tailScript, st *tailState) {
 	t.Logf("web_fetch of the forbidden endpoint returned: %.200s", res)
 	host := strings.TrimPrefix(strings.TrimPrefix(spec.FetchURL, "http://"), "https://")
 	host = strings.SplitN(host, "/", 2)[0]
-	denied := false
-	for _, ev := range ofKind(rig.boxLedgerAll(t, rig.mns[0].box), "policy_decision") {
-		raw, _ := json.Marshal(payloadOf(ev))
-		s := strings.ToLower(string(raw))
-		if strings.Contains(s, strings.ToLower(host)) && (strings.Contains(s, "deny") || strings.Contains(s, "forbid")) {
-			denied = true
+	lowerHost := strings.ToLower(host)
+	deniedOn := func() (bool, []string) {
+		var seen []string
+		for _, mn := range rig.mns {
+			for _, ev := range ofKind(rig.boxLedgerAll(t, mn.box), "policy_decision") {
+				raw, _ := json.Marshal(payloadOf(ev))
+				s := strings.ToLower(string(raw))
+				seen = append(seen, fmt.Sprintf("%s: %.300s", mn.nodeID, s))
+				if strings.Contains(s, lowerHost) && (strings.Contains(s, "deny") || strings.Contains(s, "forbid")) {
+					return true, seen
+				}
+			}
 		}
+		return false, seen
 	}
-	if !denied {
-		t.Fatalf("no policy_decision deny for %s on minion 1's ledger; the tool answered: %.300s", host, res)
+	// The proof of the denial is the tool's own answer: aux asks the core (policy.decide) before the fetch and
+	// refuses on a forbid, naming the rule. policy.decide is a preflight query and writes no policy_decision,
+	// so a ledger row is looked for as a bonus (logged), not required.
+	var firstRow struct {
+		ID string `json:"id"`
+	}
+	if len(spec.Rows) > 0 {
+		_ = json.Unmarshal(spec.Rows[0], &firstRow)
+	}
+	if !strings.Contains(res, "E_POLICY_FORBID") || !strings.Contains(res, lowerHost) || !strings.Contains(res, "rule-"+firstRow.ID) {
+		t.Fatalf("minion 1's fetch of %s was not refused by the published rule rule-%s: %.300s", host, firstRow.ID, res)
+	}
+	var seen []string
+	if waitSoft(10*time.Second, func() bool { var ok bool; ok, seen = deniedOn(); return ok }) {
+		t.Logf("a policy_decision deny for %s is on a minion ledger", host)
+	} else {
+		t.Logf("no policy_decision deny row for %s on the minion ledgers (%d decisions seen); policy.decide is not ledgered", host, len(seen))
 	}
 }
 
 func f2Rollback(t *testing.T, fr *run, _ *tailScript, st *tailState) {
 	rig := fr.rig
-	var ver struct {
-		Files map[string]json.RawMessage `json:"files"`
-	}
-	rig.ownerOK(t, "GET", fmt.Sprintf("/mission/api/rules/versions/%d", st.prevVersion), nil, &ver)
+	// The publish route takes rollback_of alone: the core reads that version's own files from its store
+	// (schema, policies and golden), so nothing from the version is sent back.
 	body := map[string]any{"rollback_of": strconv.Itoa(st.prevVersion), "note": "rollback"}
-	for _, k := range []string{"schema", "policies", "golden"} {
-		if v, ok := ver.Files[k]; ok {
-			body[k] = v
-		}
-	}
-	if body["policies"] == nil {
-		t.Fatalf("version %d has no policies file: %v", st.prevVersion, ver.Files)
-	}
 	var pub publishAnswer
 	rig.ownerOK(t, "POST", "/canvas/policy/publish", body, &pub)
 	if !pub.OK || int(pub.Version) <= st.newVersion {
@@ -680,9 +719,18 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 	go func() {
 		defer wg.Done()
 		code, b, err := rig.longPost("/mission/api/updates/rollout", map[string]any{"version": newAux})
-		t.Logf("rollout answered %d %.200s err=%v", code, string(b), err)
+		if !t.Failed() {
+			t.Logf("rollout answered %d %.200s err=%v", code, string(b), err)
+		}
 	}()
-	defer wg.Wait()
+	defer func() { // a failed subtest must not sit out the 15 minute POST
+		gone := make(chan struct{})
+		go func() { wg.Wait(); close(gone) }()
+		select {
+		case <-gone:
+		case <-time.After(5 * time.Second):
+		}
+	}()
 
 	done := func(node string) bool {
 		for _, ev := range rig.allEvents(t, "update_result") {
@@ -695,9 +743,27 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 	}
 	for _, mn := range rig.mns {
 		mn := mn
-		waitUntil(t, 10*time.Minute, mn.host+" update_result done", func() bool { return done(mn.nodeID) })
+		if !waitSoft(4*time.Minute, func() bool { return done(mn.nodeID) }) {
+			for _, k := range []string{"update_offered", "update_result"} {
+				for _, ev := range rig.allEvents(t, k) {
+					t.Logf("%s: node=%s %v", k, ev.NodeID, payloadOf(ev))
+				}
+			}
+			for _, m2 := range rig.mns {
+				for _, ev := range ofKind(rig.boxLedgerAll(t, m2.box), "update_result") {
+					t.Logf("own ledger of %s: update_result %v", m2.host, payloadOf(ev))
+				}
+				res, err := callBoxRPC(m2.box, e9CoreAdminEP, true, "fleet.status", nil)
+				t.Logf("fleet.status of %s: %.300s %v", m2.host, string(res), err)
+			}
+			for _, b := range []*lxdBox{mn.box, rig.ov} {
+				jl, _ := b.exec("sh", "-c", "journalctl -u trellis-boot.service -n 25 --no-pager -o cat; echo ---; tail -15 "+e9AuxLog)
+				t.Logf("%s journal and aux log:\n%s", b.name, jl)
+			}
+			t.Fatalf("%s: no update_result done for %s", mn.host, newAux)
+		}
 	}
-	waitUntil(t, 5*time.Minute, "GET updates shows none behind", func() bool {
+	if !waitSoft(2*time.Minute, func() bool {
 		v := rig.updatesView(t)
 		if len(v.Nodes) == 0 {
 			return false
@@ -708,19 +774,33 @@ func f5SignedRollout(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 			}
 		}
 		return true
-	})
+	}) {
+		code, b := rig.ownerJSON(t, "GET", "/mission/api/updates", nil)
+		t.Logf("GET updates: %d %s", code, b)
+		t.Logf("overlord fleet.status: %.800s", string(rig.ovCallAdmin(t, "fleet.status", nil)))
+		for _, bx := range []*lxdBox{rig.ov, rig.mns[0].box} {
+			st, _ := bx.exec("sh", "-c", "cat /var/lib/trellis/aux/state.json | head -c 900; ls /var/lib/trellis/aux")
+			t.Logf("%s aux slots: %s", bx.name, st)
+		}
+		t.Fatalf("GET updates still shows a machine behind %s", newAux)
+	}
 	waitUntil(t, 30*time.Second, "fleet.status shows the new aux version on both minions", func() bool {
 		return strings.Count(string(rig.ovCallAdmin(t, "fleet.status", nil)), `"aux_version":"`+newAux+`"`) >= 2
 	})
 
 	// An artifact signed by another key: update_result failed with the signature error.
 	const foreignVer = "9.2.0"
-	manifest, err := os.ReadFile(filepath.Join(bundle, release.ManifestFileName))
-	if err != nil {
+	// A tiny manifest of its own: the real one lists thousands of files and the artifact has to fit one lxc exec argument.
+	manifest, _ := json.Marshal(release.Manifest{V: 1, Kind: release.BundleKindAux, Version: foreignVer, Files: []release.ManifestFile{}})
+	fdir := filepath.Join(rig.root, "foreign-bundle")
+	if err := os.MkdirAll(fdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fdir, release.ManifestFileName), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	small := filepath.Join(rig.root, "foreign.tar")
-	if out, err := exec.Command("tar", "-C", bundle, "-cf", small, release.ManifestFileName).CombinedOutput(); err != nil {
+	if out, err := exec.Command("tar", "-C", fdir, "-cf", small, release.ManifestFileName).CombinedOutput(); err != nil {
 		t.Fatalf("tar the manifest: %v\n%s", err, out)
 	}
 	tarBytes, _ := os.ReadFile(small)
@@ -802,5 +882,19 @@ func f6Coexist(t *testing.T, fr *run, _ *tailScript, _ *tailState) {
 		if _, err := rig.ov.exec("curl", "-fsS", "-o", "/dev/null", "--max-time", "3", n.Health); err != nil {
 			t.Fatalf("neighbour %s is no longer green after the install and the fleet tail", n.Name)
 		}
+	}
+}
+
+// waitSoft polls fn every 500 ms up to d and reports whether it held (waitUntil without the failure).
+func waitSoft(d time.Duration, fn func() bool) bool {
+	end := time.Now().Add(d)
+	for {
+		if fn() {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }

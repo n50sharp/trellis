@@ -239,6 +239,7 @@ func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []
 	r.ov.mustExec(t, "chmod", "0755", "/opt/trellis/bin/node")
 	r.ov.pushDir(t, auxSlotLocal, e9AuxSlotDir)
 	r.ov.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	r.ov.writeFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
 	r.ov.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
 
 	getStage := filepath.Join(r.root, "ov-get")
@@ -291,7 +292,10 @@ require_cred = true
 		t.Fatal(err)
 	}
 	basePolicy = uiJoinAsksPolicy(basePolicy)
-	r.ov.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
+	// The overlord's bundle also carries the minions' permits: a rules publish or rollback replaces a minion's
+	// whole bundle with the overlord's, and the minions must keep their model and app access through it.
+	minionCedar, _, _ := r.minionPermits()
+	r.ov.writeFile(t, "/etc/trellis/policy/default.cedar", append(append(basePolicy, []byte(cedar)...), []byte(minionCedar)...), 0o644)
 	r.ov.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
 	r.ov.writeFile(t, "/etc/trellis/aux/models.toml", []byte(models), 0o644)
 	r.ov.writeFile(t, "/etc/trellis/aux/agents/"+e9PlannerAgent+".toml",
@@ -344,6 +348,7 @@ func (r *e9Rig) prepareMinionBase(t *testing.T, m *e9Minion, auxSlotLocal string
 
 	m.box.pushDir(t, auxSlotLocal, e9AuxSlotDir)
 	m.box.writeFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
+	m.box.writeFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
 	m.box.mustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
 }
 
@@ -395,13 +400,24 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	pasteCmd := strings.ReplaceAll(line, "&& sudo sh ", "&& sh ")
 	start := time.Now()
 	out, err := m.box.exec("sh", "-c", pasteCmd)
-	if err != nil {
+	// Exit 8 is "installed and running, quarantined until the owner approves" (packaging/get/README.md): with the UI
+	// flow on the join waits for the owner's approval from the Team page (uiApprove below), so it is not a failure.
+	if err != nil && !(r.uiOn() && strings.Contains(err.Error(), "exit status 8") && strings.Contains(out, "quarantined")) {
 		t.Fatalf("%s: pasted Linux install line failed (%v, %s):\n%s", m.host, err, time.Since(start), redactInstallLine(out))
 	}
 	cleanupProxy()
 	m.box.mustExec(t, "sh", "-c", "chmod -R a+rX /opt/trellis 2>/dev/null || true")
 
-	m.nodeID = strings.TrimSpace(m.box.mustExec(t, "cat", e9StateDir+"/fleetd/node_id"))
+	if r.uiOn() && idx <= 1 {
+		// A quarantined node has no fleetd/node_id yet; the Team page names it as soon as it knocks.
+		waitUntil(t, 60*time.Second, fmt.Sprintf("team member %d knocked with a node id", idx+1), func() bool {
+			_, id, _ := r.uiTeamState(t, idx)
+			m.nodeID = id
+			return id != ""
+		})
+	} else {
+		m.nodeID = strings.TrimSpace(m.box.mustExec(t, "cat", e9StateDir+"/fleetd/node_id"))
+	}
 	if m.nodeID == "" {
 		t.Fatalf("%s missing fleetd/node_id after join", m.host)
 	}
@@ -420,24 +436,7 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cedar, egress, models := modelEgressConfig(r.bridgeIP, r.upstream.port(), e9MinionAgent)
-	appHost, appPort := originHostPort(r.env.appOrigin)
-	cedar += fmt.Sprintf(`
-@id("e2e009-permit-app-tunnel")
-permit (
-	principal == Agent::"%s",
-	action == Action::"net.request",
-	resource is Resource
-)
-when {
-	resource has scheme &&
-	resource.scheme == "tunnel" &&
-	resource.host == "%s" &&
-	(! (resource has port) || resource.port == "%s") &&
-	context.risk >= 1 &&
-	context.risk <= 3
-};
-`, e9MinionAgent, appHost, appPort)
+	cedar, egress, models := r.minionPermits()
 	m.box.writeFile(t, "/etc/trellis/policy/default.cedar", append(basePolicy, []byte(cedar)...), 0o644)
 	m.box.writeFile(t, "/etc/trellis/egress.toml", []byte(egress), 0o644)
 	m.box.writeFile(t, "/etc/trellis/sandbox.toml", []byte("schema_version = 1\n\n[linux]\nmode = \"auto\"\n"), 0o644)
@@ -604,4 +603,48 @@ func (r *e9Rig) writeCoexist(t *testing.T) {
 	t.Helper()
 	b, _ := json.Marshal(r.coexist)
 	r.ov.writeFile(t, "/etc/trellis/coexist.json", b, 0o644)
+}
+
+// minionPermits is what a minion's policy adds on top of the packaged rules (the model upstream and the app tunnel),
+// with its egress and models config. A rules publish replaces the minion's whole bundle with the overlord's, so
+// the fleet-tail draft is built on the overlord's rules plus this, or the minions could no longer reach the model.
+func (r *e9Rig) minionPermits() (cedar, egress, models string) {
+	cedar, egress, models = modelEgressConfig(r.bridgeIP, r.upstream.port(), e9MinionAgent)
+	appHost, appPort := originHostPort(r.env.appOrigin)
+	cedar += fmt.Sprintf(`
+@id("e2e009-permit-app-tunnel")
+permit (
+	principal == Agent::"%s",
+	action == Action::"net.request",
+	resource is Resource
+)
+when {
+	resource has scheme &&
+	resource.scheme == "tunnel" &&
+	resource.host == "%s" &&
+	(! (resource has port) || resource.port == "%s") &&
+	context.risk >= 1 &&
+	context.risk <= 3
+};
+`, e9MinionAgent, appHost, appPort)
+
+	return cedar, egress, models
+}
+
+// uiOn reports whether the UI flow labels and holds joins for approval.
+func (r *e9Rig) uiOn() bool {
+	r.ui.mu.Lock()
+	defer r.ui.mu.Unlock()
+	return r.ui.on
+}
+
+// ownerKeysJSON is the node's owner-keys.json: the rig's release key under the id its bundles are signed with (k1).
+// trellisd serve trusts it for release.apply, as the install line's owner-keys.json does on a real node.
+func (r *e9Rig) ownerKeysJSON(t *testing.T) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"keys": map[string]ed25519.PublicKey{"k1": r.auxPriv.Public().(ed25519.PublicKey)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
