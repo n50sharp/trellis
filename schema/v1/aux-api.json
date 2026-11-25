@@ -754,7 +754,7 @@
         "E10-S02"
       ],
       "notes": "STUB(T172)",
-      "implemented": false
+      "implemented": true
     },
     "PUT /mission/api/rules/draft": {
       "by": "owner",
@@ -773,7 +773,7 @@
         "E10-S02"
       ],
       "notes": "STUB(T172)",
-      "implemented": false
+      "implemented": true
     },
     "POST /mission/api/rules/check": {
       "by": "owner",
@@ -788,7 +788,7 @@
         "E10-S02"
       ],
       "notes": "STUB(T172); the saved draft is checked: the policy.check answer, or {ok: false, errors} from the compiler",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/rules/versions/<v>": {
       "by": "owner",
@@ -802,7 +802,7 @@
         "E10-S02"
       ],
       "notes": "STUB(T172)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/rules/diff": {
       "by": "owner",
@@ -820,7 +820,7 @@
         "E10-S04"
       ],
       "notes": "STUB(T172)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/traces": {
       "by": "owner",
@@ -839,7 +839,7 @@
         "E18-S01"
       ],
       "notes": "STUB(T173)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/traces/otlp": {
       "by": "owner",
@@ -855,7 +855,7 @@
         "E18-S01"
       ],
       "notes": "STUB(T173)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/metrics": {
       "by": "owner",
@@ -868,7 +868,7 @@
         "E18-S07"
       ],
       "notes": "STUB(T173)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/updates": {
       "by": "owner",
@@ -883,7 +883,7 @@
         "E25-S01"
       ],
       "notes": "STUB(T176)",
-      "implemented": false
+      "implemented": true
     },
     "POST /mission/api/updates/rollout": {
       "by": "owner",
@@ -900,7 +900,7 @@
         "E25-S01"
       ],
       "notes": "STUB(T176); one click",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/backup": {
       "by": "owner",
@@ -916,7 +916,7 @@
         "E23-S01"
       ],
       "notes": "STUB(T185)",
-      "implemented": false
+      "implemented": true
     },
     "POST /mission/api/backup/run": {
       "by": "owner",
@@ -935,7 +935,7 @@
         "E23-S01"
       ],
       "notes": "STUB(T185)",
-      "implemented": false
+      "implemented": true
     },
     "GET /mission/api/flow": {
       "by": "owner",
