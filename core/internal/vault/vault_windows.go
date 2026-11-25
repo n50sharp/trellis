@@ -141,8 +141,35 @@ func applyACL(path string, isDir bool) error {
 		return fmt.Errorf("%q is a reparse point", path)
 	}
 	err = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, info, owner, nil, dacl, nil)
+	if errors.Is(err, windows.ERROR_INVALID_OWNER) && owner != nil {
+		// An elevated Administrator (not SYSTEM) may only assign another owner with SeRestorePrivilege, which
+		// Administrators hold but have disabled: enable it and retry; else keep the protected DACL alone.
+		if enableRestorePrivilege() == nil {
+			err = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, info, owner, nil, dacl, nil)
+		}
+		if errors.Is(err, windows.ERROR_INVALID_OWNER) {
+			err = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, info&^windows.OWNER_SECURITY_INFORMATION, nil, nil, dacl, nil)
+		}
+	}
 	runtime.KeepAlive(sd)
 	return err
+}
+
+// enableRestorePrivilege turns on SeRestorePrivilege in this process token (held, disabled, by elevated admins).
+func enableRestorePrivilege() error {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
+		return err
+	}
+	defer tok.Close()
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeRestorePrivilege"), &luid); err != nil {
+		return err
+	}
+	tp := windows.Tokenprivileges{PrivilegeCount: 1}
+	tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+	// Not held (ERROR_NOT_ALL_ASSIGNED is reported as success): the retry then fails and the caller falls back.
+	return windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil)
 }
 
 // protectKey wraps the data key with DPAPI machine scope (pattern of accounts.dpapiProtect).
