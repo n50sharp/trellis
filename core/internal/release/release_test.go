@@ -689,6 +689,17 @@ func TestEdgeCasesProbationLockExpiryAndQuarantineActiveProbation(t *testing.T) 
 		t.Fatal("expected Stage during active probation to fail")
 	}
 
+	// A bundle signed by a key the realm does not trust is told apart from a busy slot: the signature error wins.
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b4, sig4 := buildSignedBundle(t, filepath.Join(tmp, "v4"), "0.4.0", map[string]string{"app.js": "4"}, "realm-key-2026", otherPriv, clock.Now())
+	err = mgr.Stage(b4, sig4)
+	if err == nil || strings.Contains(err.Error(), "probation") {
+		t.Fatalf("a foreign-key bundle during probation must fail with the signature error, got %v", err)
+	}
+
 	// Quarantine("b") while "b" is in probation rolls back to LKG "a" and quarantines "b".
 	if err := mgr.Quarantine("b"); err != nil {
 		t.Fatalf("Quarantine(b) during probation: %v", err)

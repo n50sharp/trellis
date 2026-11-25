@@ -249,10 +249,6 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 	if m.ledger == nil {
 		return errs.New(errs.EInternal, "release: ledger writer is required")
 	}
-	if m.isInProbationLocked() {
-		return errs.New(errs.EConflict, "release: cannot stage while probation is active")
-	}
-
 	targetSlot := m.idleSlotLocked()
 
 	dirInfo, err := os.Lstat(bundleDir)
@@ -295,6 +291,11 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 	}
 	if manifest.Version != sigMeta.Version {
 		return errs.New(errs.EBadSignature, fmt.Sprintf("release: manifest version %q != signed version %q", manifest.Version, sigMeta.Version))
+	}
+
+	// Probation is checked after the signature, so an artifact signed by another key is told apart from a busy slot.
+	if m.isInProbationLocked() {
+		return errs.New(errs.EConflict, "release: cannot stage while probation is active")
 	}
 
 	// Only-up version check against current active version.
