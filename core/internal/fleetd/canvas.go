@@ -101,8 +101,7 @@ func (r *Runtime) SetCanvas(c Canvas) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "canvas", "canvas"
 		},
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", c.AuxSocket)
+			return dialAux(ctx, c.AuxSocket) // AF_UNIX, or the named pipe on Windows (auxdial_windows.go)
 		}}}
 	st.mux.Handle("GET /canvas/", rp)
 	st.mux.HandleFunc("POST /canvas/{node}/{pane}/lease", st.lease)

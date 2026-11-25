@@ -35,6 +35,8 @@ import (
 
 const defaultCanvasAuxSocket = "/run/trellis/aux/canvas.sock"
 
+const defaultCanvasAuxPipe = `\\.\pipe\trellis-canvas`
+
 func loadPaneConfig(path string) (paneConfig, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -237,6 +239,9 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") {
 		if strings.TrimSpace(auxSocket) == "" {
 			auxSocket = defaultCanvasAuxSocket
+			if runtime.GOOS == "windows" { // aux's own Windows default (aux/packages/canvas/src/server/config.ts)
+				auxSocket = defaultCanvasAuxPipe
+			}
 		}
 		c := fleetd.Canvas{OwnerLogin: fc.OwnerLogin, AuxSocket: auxSocket, ConfigPath: configPath, GetDir: fc.GetDir}
 		if lv != nil {

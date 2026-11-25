@@ -57,8 +57,7 @@ func missionProxy(sock string) *httputil.ReverseProxy {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "canvas", "canvas"
 		},
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
+			return dialAux(ctx, sock)
 		}}}
 	v, _ := missionProxies.LoadOrStore(sock, rp)
 	return v.(*httputil.ReverseProxy)
