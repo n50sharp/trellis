@@ -484,6 +484,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       const batch = await port.ledgerRead(cursor + 1, READ_BATCH);
       for (const ev of batch) {
         cursor = Math.max(cursor, ev.seq);
+        unwireTail.feed(ev as never);
         await applyEvent(ev);
       }
       if (batch.length < READ_BATCH) break;
@@ -502,6 +503,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       const batch = await port.ledgerReadImported(importCursor + 1, READ_BATCH);
       for (const ev of batch) {
         importCursor = Math.max(importCursor, ev.import_seq ?? 0);
+        unwireTail.feed(ev as never);
         if (!skipImported(ev.kind)) await applyEvent(ev);
       }
       if (batch.length < READ_BATCH) return;
@@ -556,7 +558,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ...(ctx.runTurn ? { runTurn: (prompt: string) => ctx.runTurn!({ mission_id: "trust", prompt, attempt: 1 }).then((r) => r.text) } : {}),
   });
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
-    config: loadTailConfig(ctx.configDir), onError }); // spec 013 T182
+    config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -572,6 +574,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     web,
     async http(req, res) {
       if (await ops.http(req, res)) return true;
+      if (await unwireTail.http(req, res)) return true;
       if (kanban.handle(req, res)) return true;
       if (await handleChatHttp(chat, req, res)) return true;
       return handleJudgeHttp(judge, req, res);
