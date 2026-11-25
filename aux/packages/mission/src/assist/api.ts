@@ -1,13 +1,65 @@
-// Routes POST and GET /mission/api/assist (spec 015).
-// STUB(T197): answers false (not handled) until T197 builds the routes.
+// Routes POST and GET /mission/api/assist (spec 015, tasks.md 'HTTP shapes'; T197).
+// Accepts (req, res, deps) and the card's (deps, req, res) order.
 import type http from "node:http";
-import type { Assist } from "./assist.ts";
+import { AssistError, type Assist, type AssistScreen } from "./assist.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
   owner: (req: http.IncomingMessage) => string | null;
 }
 
-export async function handleAssist(_req: http.IncomingMessage, _res: http.ServerResponse, _deps: AssistApiDeps): Promise<boolean> {
-  return false;
+const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_UNAVAILABLE: 503 };
+
+function send(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw);
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    /* fall through */
+  }
+  throw new AssistError("E_BAD_REQUEST", "JSON body must be an object");
+}
+
+export function handleAssist(req: http.IncomingMessage, res: http.ServerResponse, deps: AssistApiDeps): Promise<boolean>;
+export function handleAssist(deps: AssistApiDeps, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<boolean> {
+  const swapped = typeof (a as { assist?: unknown }).assist === "object";
+  const deps = (swapped ? a : c) as AssistApiDeps;
+  const req = (swapped ? b : a) as http.IncomingMessage;
+  const res = (swapped ? c : b) as http.ServerResponse;
+  const url = new URL(req.url || "/", "http://mission.local");
+  if (url.pathname !== "/mission/api/assist") return false;
+  if (req.method !== "GET" && req.method !== "POST") return false;
+  try {
+    const by = deps.owner(req);
+    if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
+    if (req.method === "GET") {
+      const screen = url.searchParams.get("screen") as AssistScreen;
+      const messages = await deps.assist.history(screen, url.searchParams.get("mission_id") || undefined);
+      send(res, 200, { messages });
+    } else {
+      const b = await readBody(req);
+      const out = await deps.assist.ask({
+        screen: b.screen as AssistScreen,
+        text: b.text as string,
+        form: b.form,
+        ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : {}),
+        by,
+      });
+      send(res, 200, out);
+    }
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? "E_INTERNAL";
+    send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+  }
+  return true;
 }
