@@ -18,6 +18,8 @@ export interface MissionRecord {
   objective: string | null;
   success_criteria: string[];
   scope?: string | null;
+  sub_objectives?: string[];
+  roles?: { name: string; does: string }[];
   apps: AppRecord[];
   time_window?: { from?: string; to?: string; tz?: string } | null;
   constraints: string[];
@@ -64,6 +66,8 @@ export interface PlanContext {
     time_window: { from?: string; to?: string; tz?: string } | null;
     constraints: string[];
     interests: string[];
+    sub_objectives?: string[];
+    roles?: Array<{ name: string; does: string }>;
     state: string;
     plan_revision: number;
   };
@@ -177,6 +181,8 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
       time_window: m.time_window ?? null,
       constraints: m.constraints ?? [],
       interests: m.interests ?? [],
+      sub_objectives: m.sub_objectives ?? [],
+      roles: m.roles ?? [],
       state: m.state,
       plan_revision: m.plan_revision ?? 0,
     },

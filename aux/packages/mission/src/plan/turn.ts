@@ -60,6 +60,10 @@ export function planningPrompt(ctx: PlanContext): string {
     ...m.success_criteria.map((c, i) => `  ${i + 1}. ${c}`),
     `Scope: ${m.scope ?? "(none given)"}`,
     `Constraints: ${m.constraints.length ? m.constraints.join("; ") : "(none)"}`,
+    ...(m.sub_objectives?.length
+      ? ["Sub objectives (each needs at least one step, in this order):", ...m.sub_objectives.map((s, i) => `  ${i + 1}. ${s}`)]
+      : []),
+    ...(m.roles?.length ? ["Roles (who is involved, for context):", ...m.roles.map((r) => `  ${r.name}: ${r.does}`)] : []),
     `Time window: ${m.time_window ? JSON.stringify(m.time_window) : "(none)"}`,
     `Allowed apps (app_origin must be one of these): ${ctx.allowed_apps.join(", ") || "(none)"}`,
     "Online minions:",

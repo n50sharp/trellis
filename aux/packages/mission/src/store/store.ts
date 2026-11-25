@@ -9,6 +9,7 @@
 // It may share the fleet.db handle of the work queue store (TaskStore): its own tables and cursor name never clash.
 
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { MissionRole } from "./ui_fields.ts";
 import { MISSION_STATES, type MissionState } from "./states.ts";
 
 export const MISSION_PROJECTION = "fleet.missions";
@@ -54,6 +55,8 @@ export interface Mission {
   time_window: TimeWindow | null;
   constraints: string[];
   interests: string[];
+  sub_objectives: string[];
+  roles: MissionRole[];
   state: MissionState;
   mode: TrustMode | null;
   sops: ModeSop[];
@@ -106,6 +109,8 @@ CREATE TABLE IF NOT EXISTS missions (
   time_window TEXT,
   constraints TEXT NOT NULL DEFAULT '[]',
   interests TEXT NOT NULL DEFAULT '[]',
+  sub_objectives TEXT NOT NULL DEFAULT '[]',
+  roles TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL CHECK (state IN (${STATE_CHECK})),
   mode TEXT,
   sops_json TEXT NOT NULL DEFAULT '[]',
@@ -168,6 +173,8 @@ function toMission(r: Row): Mission {
     time_window: json(r.time_window, null),
     constraints: json(r.constraints, []),
     interests: json(r.interests, []),
+    sub_objectives: json(r.sub_objectives, []),
+    roles: json(r.roles, []),
     state: String(r.state) as MissionState,
     mode: (strOrNull(r.mode) as TrustMode | null),
     sops: json(r.sops_json, []),
@@ -217,6 +224,8 @@ export interface NewMissionRow {
   time_window?: TimeWindow;
   constraints?: string[];
   interests?: string[];
+  sub_objectives?: string[];
+  roles?: MissionRole[];
   created_by?: string;
   at: string;
 }
@@ -239,7 +248,7 @@ export class MissionStore {
     this.db.exec(DERIVED_SQL);
     // A fleet.db made before spec 012 has a missions table without the mode columns.
     const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
-    for (const [c, ddl] of [["mode", "TEXT"], ["sops_json", "TEXT NOT NULL DEFAULT '[]'"], ["mode_by", "TEXT"], ["mode_at", "TEXT"]] as const) {
+    for (const [c, ddl] of [["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"], ["roles", "TEXT NOT NULL DEFAULT '[]'"], ["mode", "TEXT"], ["sops_json", "TEXT NOT NULL DEFAULT '[]'"], ["mode_by", "TEXT"], ["mode_at", "TEXT"]] as const) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE missions ADD COLUMN ${c} ${ddl}`);
     }
   }
@@ -331,7 +340,7 @@ export class MissionStore {
   insertMission(m: NewMissionRow): void {
     this.stmt(
       `INSERT INTO missions(mission_id, text, objective, success_criteria, scope, area_asset, apps, time_window, constraints,
-         interests, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
+         interests, sub_objectives, roles, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
     ).run(
       m.mission_id,
       m.text,
@@ -343,6 +352,8 @@ export class MissionStore {
       m.time_window ? JSON.stringify(m.time_window) : null,
       JSON.stringify(m.constraints ?? []),
       JSON.stringify(m.interests ?? []),
+      JSON.stringify(m.sub_objectives ?? []),
+      JSON.stringify(m.roles ?? []),
       m.created_by ?? null,
       m.at,
       m.at,

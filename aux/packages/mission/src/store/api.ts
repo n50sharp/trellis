@@ -17,6 +17,7 @@ import {
 } from "@trellis/aux-sdk";
 import { MissionProjection, type ApplyResult, type MissionEventKind } from "./projection.ts";
 import { isMissionState, type MissionState } from "./states.ts";
+import { systemsToApps, type MissionRole } from "./ui_fields.ts";
 import type { Mission, MissionStore, MissionTask } from "./store.ts";
 
 export type AppendFn = (events: LedgerAppendEventInput[]) => Promise<LedgerAppendReceipt[]>;
@@ -39,6 +40,10 @@ export interface MissionFields {
   time_window?: { from?: string; to?: string; tz?: string };
   constraints?: string[];
   interests?: string[];
+  sub_objectives?: string[];
+  roles?: MissionRole[];
+  /** Mission setup systems; mapped to apps and appended to `apps`. */
+  systems?: string[];
 }
 
 export interface CreateParams {
@@ -82,7 +87,7 @@ export function ulid(now = Date.now()): string {
   return time + rand;
 }
 
-const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests"] as const;
+const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles"] as const;
 
 function codeFor(reason: string): ErrorCode {
   if (/not found/.test(reason)) return "E_NOT_FOUND";
@@ -124,6 +129,10 @@ export class Missions {
     const fields = p.fields === undefined ? {} : obj(p.fields, "fields");
     const payload: Record<string, unknown> = { mission_id: this.newId(), text: p.text };
     for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
+    if (Array.isArray(fields.systems) && fields.systems.length > 0) {
+      const extra = systemsToApps(fields.systems as string[]);
+      payload.apps = [...(Array.isArray(payload.apps) ? (payload.apps as unknown[]) : []), ...extra];
+    }
     if (typeof p.by === "string" && p.by !== "") payload.by = p.by;
     const res = await this.record("mission_created", payload);
     if (this.modeInit) {

@@ -7,6 +7,7 @@
 // Every row here is derived: apply() is the only writer, rebuild() drops the tables and replays in seq order.
 
 import { canTransition, isMissionState } from "./states.ts";
+import type { MissionRole } from "./ui_fields.ts";
 import type { AppRecord, MissionStore, ModeSop, MissionTask, TimeWindow } from "./store.ts";
 
 export { canTransition } from "./states.ts";
@@ -186,9 +187,15 @@ export class MissionProjection {
       const v = str(p, k);
       if (v !== undefined) row[k] = v;
     }
-    for (const k of ["success_criteria", "constraints", "interests"] as const) {
+    for (const k of ["success_criteria", "constraints", "interests", "sub_objectives"] as const) {
       const v = strList(p, k);
       if (v !== undefined) row[k] = v;
+    }
+    if (p.roles !== undefined) {
+      if (!Array.isArray(p.roles) || !p.roles.every((r) => r && typeof r === "object" && typeof (r as P).name === "string" && typeof (r as P).does === "string")) {
+        throw new Reject("roles must be a list of {name, does}");
+      }
+      row.roles = p.roles as MissionRole[];
     }
     const a = apps(p);
     if (a) row.apps = a;
