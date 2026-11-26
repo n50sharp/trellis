@@ -70,3 +70,14 @@ test("an empty team is valid", async () => {
   await x.team.save({ members: [{ name: "a" }] });
   assert.deepEqual(await x.team.save({ members: [] }), { size: 0, members: [] });
 });
+
+test("a machine that joined before the Team page is adopted by node id and shows as joined", async () => {
+  const x = fixture([], [{ node_id: "n_aaaaaaaaaaaaaaaaaaaaaaaaaa", state: "active" }, { node_id: "n_bbbbbbbbbbbbbbbbbbbbbbbbbb", state: "pending" }]);
+  const s = await x.team.save({ members: [{ name: "linux", node_id: "n_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, { name: "win", node_id: "n_bbbbbbbbbbbbbbbbbbbbbbbbbb" }, { name: "new", node_id: "not-a-node" }] });
+  assert.deepEqual(s.members.map((m) => m.state), ["joined", "pending", "not_sent"]);
+  assert.equal(s.members[0]!.node_id, "n_aaaaaaaaaaaaaaaaaaaaaaaaaa");
+  assert.ok(!("adopted_node_id" in s.members[0]!));
+  // saving the listed members back (the page does) keeps them
+  const again = await x.team.save({ members: s.members });
+  assert.deepEqual(again.members.map((m) => m.state), ["joined", "pending", "not_sent"]);
+});

@@ -32,13 +32,15 @@ export interface TeamDeps {
 
 export interface Team {
   list(): Promise<TeamState>;
-  save(input: { members: Array<{ member_id?: string; name: string }> }): Promise<TeamState>;
+  save(input: { members: Array<{ member_id?: string; name: string; node_id?: string }> }): Promise<TeamState>;
 }
 
 interface Stored {
   member_id: string;
   name: string;
   agent_no: number;
+  /** a machine that joined before the Team page existed (no labelled invite): the member is that node */
+  adopted_node_id?: string;
 }
 interface File {
   next_no: number;
@@ -88,7 +90,13 @@ export function createTeam(deps: TeamDeps): Team {
       if (id) nodes.set(id, str(rec(n).state) ?? "");
     }
     return members.map((m) => {
-      const out: TeamMember = { ...m, state: "not_sent" };
+      const { adopted_node_id: adopted, ...rest } = m;
+      const out: TeamMember = { ...rest, state: "not_sent" };
+      if (adopted && nodes.has(adopted)) {
+        out.node_id = adopted;
+        out.state = nodes.get(adopted) === "active" ? "joined" : "pending";
+        return out;
+      }
       const iv = invites.find((i) => i.label === m.member_id);
       if (!iv) return out;
       const node_id = str(iv.node_id);
@@ -114,7 +122,7 @@ export function createTeam(deps: TeamDeps): Team {
     return { size: members.length, members };
   }
 
-  async function save(input: { members: Array<{ member_id?: string; name: string }> }): Promise<TeamState> {
+  async function save(input: { members: Array<{ member_id?: string; name: string; node_id?: string }> }): Promise<TeamState> {
     if (!input || !Array.isArray(input.members)) throw fail("E_BAD_REQUEST", "members must be a list");
     const cur = load();
     const byId = new Map(cur.members.map((m) => [m.member_id, m]));
@@ -125,7 +133,10 @@ export function createTeam(deps: TeamDeps): Team {
       if (!name) throw fail("E_BAD_REQUEST", "every member needs a name");
       const old = m.member_id ? byId.get(m.member_id) : undefined;
       if (old) out.push({ ...old, name });
-      else out.push({ member_id: m.member_id || `m_${crypto.randomBytes(5).toString("hex")}`, name, agent_no: next++ });
+      else {
+        const adopted = typeof (m as { node_id?: unknown }).node_id === "string" && /^n_[a-z0-9]{10,}$/.test((m as { node_id: string }).node_id) ? (m as { node_id: string }).node_id : undefined;
+        out.push({ member_id: m.member_id || `m_${crypto.randomBytes(5).toString("hex")}`, name, agent_no: next++, ...(adopted ? { adopted_node_id: adopted } : {}) });
+      }
     }
     const keep = new Set(out.map((m) => m.member_id));
     const removed = cur.members.filter((m) => !keep.has(m.member_id));
