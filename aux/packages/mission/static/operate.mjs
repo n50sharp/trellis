@@ -2,6 +2,7 @@
 // Layout matches docs/ui-mockups-2026-11-25/4-operation.html; Mission Plan & tabs live in #ops-drawer.
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
+import { makeSharedEventSource } from "./shared-es.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
 import { renderModeControl } from "./mode.mjs";
@@ -249,7 +250,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const getById = (id) => doc.getElementById?.(id) ?? null;
 
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = opts.EventSource ?? (typeof EventSource !== "undefined" ? EventSource : null);
+  const ES = makeSharedEventSource(opts.EventSource ?? (typeof EventSource !== "undefined" ? EventSource : null));
   const storage =
     opts.sessionStorage !== undefined
       ? opts.sessionStorage
