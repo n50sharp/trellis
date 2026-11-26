@@ -593,7 +593,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}()
 
 	v := serveVault(ctx, srv, stateDir, w)
-	egressH, err := serveEgress(srv, *egressPath, rec, v)
+	egressH, err := serveEgress(srv, *egressPath, *coreConfig, rec, v)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1

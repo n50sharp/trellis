@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 
 	"trellis.dev/core/internal/api"
@@ -25,16 +26,23 @@ func egressFlag(fs *flag.FlagSet) *string {
 
 // serveEgress loads the egress profiles and installs the proxy and the redaction filter on srv;
 // the handler is returned so pane tunnels share its policy and audit path.
-func serveEgress(srv *api.Server, path string, rec *telemetry.Recorder, v *vault.Vault) (*egress.Handler, error) {
+func serveEgress(srv *api.Server, path, coreConfig string, rec *telemetry.Recorder, v *vault.Vault) (*egress.Handler, error) {
 	profiles, err := egress.Load(path)
 	if err != nil {
 		return nil, fmt.Errorf("load egress profiles: %w", err)
+	}
+	proto, err := loadPrototype(coreConfig)
+	if err != nil {
+		return nil, err
+	}
+	if proto.Open {
+		fmt.Fprintln(os.Stderr, "trellisd: PROTOTYPE OPEN MODE: every egress host is permitted (recorded as prototype_open); demos only")
 	}
 	var secrets egress.Secrets = noVault{}
 	if v != nil { // never store a typed nil *vault.Vault in the interface
 		secrets = v
 	}
-	h := &egress.Handler{Profiles: profiles, Vault: secrets, Ledger: srv.Ledger, Recorder: rec}
+	h := &egress.Handler{Profiles: profiles, Vault: secrets, Ledger: srv.Ledger, Recorder: rec, Proto: proto}
 	if srv.Policy != nil {
 		h.Policy = srv.Policy
 	}

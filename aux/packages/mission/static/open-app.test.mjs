@@ -11,7 +11,7 @@ const MACHINES = [
 ];
 const KNOWN = [{ url: "http://wiki.lan:3000/", host: "wiki.lan:3000", source: "mission" }];
 
-function rig({ post } = {}) {
+function rig({ post, open } = {}) {
   const doc = new FakeDocument();
   const slot = doc.createElement("div");
   doc.body.appendChild(slot);
@@ -23,7 +23,7 @@ function rig({ post } = {}) {
       const r = post ? post(JSON.parse(init.body)) : { status: 200, body: { pane_id: "p-1", node_id: "m1", url: JSON.parse(init.body).url } };
       return { ok: r.status < 300, status: r.status, json: async () => r.body };
     }
-    return { ok: true, status: 200, json: async () => ({ apps: KNOWN }) };
+    return { ok: true, status: 200, json: async () => ({ apps: KNOWN, ...(open ? { open: true } : {}) }) };
   };
   const h = mountOpenApp(doc, slot, { canvas: "main", getMissionId: () => "mis1", fetch, machines: async () => MACHINES, onOpened: (p) => opened.push(p) });
   const q = (cls) => slot.querySelector(`.${cls}`);
@@ -191,4 +191,20 @@ test("the module never writes HTML strings", async () => {
   const r = rig();
   await r.h.open();
   assert.equal(r.slot.all().reduce((n, e) => n + e.innerHTMLWrites, 0), 0);
+});
+
+test("prototype open mode: a new address opens with no allow box and posts no allow", async () => {
+  assert.equal(needsAllow("http://new.lan:1/", KNOWN, true), false);
+  const r = rig({ open: true });
+  await r.h.open();
+  r.type("http://10.0.0.5:9000/");
+  assert.equal(r.h.state().allowVisible, false);
+  assert.equal(r.q("open-app-open").disabled, false);
+  r.type("javascript:alert(1)");
+  assert.equal(r.q("open-app-open").disabled, true);
+  r.type("http://10.0.0.5:9000/");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  const post = r.calls.find((c) => c.init.method === "POST");
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://10.0.0.5:9000/" });
 });

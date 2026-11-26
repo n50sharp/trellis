@@ -4,6 +4,7 @@
 package egress
 
 import (
+	"bufio"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -36,13 +37,14 @@ const DefaultTunnelIdleTimeout = 120 * time.Second
 type TunnelAudit struct {
 	Ledger   *ledger.Writer
 	Recorder *telemetry.Recorder
+	Proto    Prototype // open mode and upstream proxy (zero value = normal rules, direct dials)
 	once     sync.Once
 	audit    *audit.Recorder
 }
 
 // TunnelAudit returns a TunnelAudit sharing this handler's ledger and telemetry recorder.
 func (h *Handler) TunnelAudit() *TunnelAudit {
-	return &TunnelAudit{Ledger: h.Ledger, Recorder: h.Recorder}
+	return &TunnelAudit{Ledger: h.Ledger, Recorder: h.Recorder, Proto: h.Proto}
 }
 
 func (a *TunnelAudit) decide(ctx context.Context, principal, agentID string, req policy.Request, d policy.Decision) string {
@@ -53,7 +55,7 @@ func (a *TunnelAudit) decide(ctx context.Context, principal, agentID string, req
 	if a.audit == nil {
 		return ""
 	}
-	rc, _, err := a.audit.RecordDecision(context.WithoutCancel(ctx), audit.Meta{Actor: principal, AgentID: agentID}, req, d)
+	rc, err := recordDecision(context.WithoutCancel(ctx), a.audit, audit.Meta{Actor: principal, AgentID: agentID}, req, d)
 	if err != nil {
 		return ""
 	}
@@ -216,7 +218,8 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if !isConnect && (raw == "" || !strings.Contains(raw, ":")) {
 		raw = r.URL.String()
 	}
-	tgt, err := parseTarget(raw, !isConnect, !isConnect)
+	open := t.Audit != nil && t.Audit.Proto.Open
+	tgt, err := parseTargetMode(raw, !isConnect, !isConnect, open)
 	fail := func(status int, code, dec, decID, msg string) {
 		h := tgt.host
 		if h == "" {
@@ -237,7 +240,9 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Context: policy.Context{Risk: 2},
 	}
 	dec := policy.Decision{Effect: policy.Ask}
-	if t.Policy != nil {
+	if open {
+		dec = openDecision() // prototype open mode: no host rule; still recorded as prototype_open
+	} else if t.Policy != nil {
 		dec = t.Policy.Decide(preq)
 	}
 	if tgt.refused && dec.Effect != policy.Forbid {
@@ -260,7 +265,10 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var dialAddr string
-	if !tgt.hasIP {
+	if proxy := t.proxy(); proxy != nil && !tgt.hasIP {
+		// The proxy resolves the name (the minion's own network cannot resolve tailnet names).
+		dialAddr = net.JoinHostPort(tgt.host, tgt.port)
+	} else if !tgt.hasIP {
 		lookup := t.LookupIP
 		if lookup == nil {
 			lookup = func(ctx context.Context, h string) ([]netip.Addr, error) {
@@ -274,7 +282,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, a := range addrs {
-			if isRefusedIP(a) {
+			if refusedIP(a, open) {
 				dec = policy.Decision{Effect: policy.Forbid, PolicyIDs: []string{"url-guard"}}
 				decID := t.Audit.decide(r.Context(), principal, agentID, preq, dec)
 				fail(http.StatusForbidden, errs.EPolicyForbid, "forbid", decID, fmt.Sprintf("resolved address for %s is forbidden", tgt.host))
@@ -295,7 +303,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (t *Tunnel) serveConnect(w http.ResponseWriter, r *http.Request, principal, host, port, dialAddr, decID string, start time.Time) {
-	upConn, err := t.dial(r.Context(), "tcp", dialAddr)
+	upConn, err := t.dialUpstream(r.Context(), dialAddr)
 	if err != nil {
 		t.Audit.record(t.paneID(), principal, host, port, "permit", decID, 0, 0, time.Since(start))
 		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.EProvider, "connect upstream: "+err.Error()))
@@ -333,10 +341,18 @@ func (t *Tunnel) serveConnect(w http.ResponseWriter, r *http.Request, principal,
 
 func (t *Tunnel) serveHTTPProxy(w http.ResponseWriter, r *http.Request, principal, host, port, dialAddr, decID string, start time.Time) {
 	var bytesUp, bytesDown atomic.Int64
+	proxy := t.proxy()
 	tr := &http.Transport{
 		DisableKeepAlives: true, DisableCompression: true,
+		Proxy: func(*http.Request) (*url.URL, error) { return proxy, nil },
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			c, err := t.dial(ctx, network, dialAddr)
+			var c net.Conn
+			var err error
+			if proxy != nil {
+				c, err = t.dialProxy(ctx, proxy)
+			} else {
+				c, err = t.dial(ctx, network, dialAddr)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -398,8 +414,9 @@ func (t *Tunnel) idleTimeout() time.Duration {
 }
 
 func (t *Tunnel) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	if ap, err := netip.ParseAddrPort(addr); err != nil || isRefusedIP(ap.Addr()) {
-		return nil, fmt.Errorf("egress: refusing dial to %s", addr)
+	open := t.Audit != nil && t.Audit.Proto.Open
+	if ap, err := netip.ParseAddrPort(addr); err != nil || refusedIP(ap.Addr(), open) {
+		return nil, errRefusedDial(addr)
 	}
 	if t.DialContext != nil {
 		return t.DialContext(ctx, network, addr)
@@ -407,8 +424,8 @@ func (t *Tunnel) dial(ctx context.Context, network, addr string) (net.Conn, erro
 	d := &net.Dialer{
 		Timeout: 30 * time.Second, KeepAlive: 30 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
-			if ap, err := netip.ParseAddrPort(address); err != nil || isRefusedIP(ap.Addr()) {
-				return fmt.Errorf("egress: refusing dial to %s", address)
+			if ap, err := netip.ParseAddrPort(address); err != nil || refusedIP(ap.Addr(), open) {
+				return errRefusedDial(address)
 			}
 			return nil
 		},
@@ -495,6 +512,10 @@ func CheckTunnelURL(rawURL string) (host, port string, err error) {
 }
 
 func parseTarget(raw string, isURL, httpOnly bool) (tunnelTarget, error) {
+	return parseTargetMode(raw, isURL, httpOnly, false)
+}
+
+func parseTargetMode(raw string, isURL, httpOnly, open bool) (tunnelTarget, error) {
 	s := foldURLInput(raw)
 	var out tunnelTarget
 	if isURL {
@@ -542,19 +563,19 @@ func parseTarget(raw string, isURL, httpOnly bool) (tunnelTarget, error) {
 		if aerr != nil || !addr.Is6() {
 			return out, errors.New("invalid IPv6 host")
 		}
-		out.host, out.ip, out.hasIP, out.refused = addr.Unmap().String(), addr.Unmap(), true, isRefusedIP(addr)
+		out.host, out.ip, out.hasIP, out.refused = addr.Unmap().String(), addr.Unmap(), true, refusedIP(addr, open)
 		return out, nil
 	}
 	if addr, ok, bad := parseWHATWGIPv4(norm); bad {
 		return out, errors.New("unreadable IPv4 host")
 	} else if ok {
-		out.host, out.ip, out.hasIP, out.refused = addr.String(), addr, true, isRefusedIP(addr)
+		out.host, out.ip, out.hasIP, out.refused = addr.String(), addr, true, refusedIP(addr, open)
 		return out, nil
 	}
 	if !isValidTunnelHost(norm) {
 		return out, errors.New("invalid hostname")
 	}
-	out.host, out.refused = norm, isRefusedHostname(norm)
+	out.host, out.refused = norm, isRefusedHostname(norm, open)
 	return out, nil
 }
 
@@ -627,33 +648,63 @@ func isValidTunnelHost(s string) bool {
 	return true
 }
 
-var (
-	metaAlibaba = netip.MustParseAddr("100.100.100.200")
-	metaV4Net   = netip.MustParsePrefix("169.254.0.0/16")
-	metaV6Net   = netip.MustParsePrefix("fd00:ec2::/32")
-	nat64Net    = netip.MustParsePrefix("64:ff9b::/96")
-)
-
-func isRefusedHostname(h string) bool {
-	for _, m := range []string{"metadata.google.internal", "metadata.goog", "instance-data", "localhost"} {
-		if h == m || strings.HasSuffix(h, "."+m) {
-			return true
-		}
+func (t *Tunnel) proxy() *url.URL {
+	if t.Audit == nil {
+		return nil
 	}
-	return false
+	return t.Audit.Proto.UpstreamProxy
 }
 
-func isRefusedIP(addr netip.Addr) bool {
-	a := addr.Unmap()
-	if !a.IsValid() || a == metaAlibaba || metaV4Net.Contains(a) || metaV6Net.Contains(a) ||
-		a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsUnspecified() || a.IsMulticast() {
-		return true
+// dialProxy connects to the operator-configured upstream proxy itself (no address guard: the proxy is
+// the operator's choice, e.g. a private-address forward proxy for an LXD minion).
+func (t *Tunnel) dialProxy(ctx context.Context, proxy *url.URL) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	return d.DialContext(ctx, "tcp", proxy.Host)
+}
+
+// dialUpstream opens the byte pipe a CONNECT needs: direct, or through the upstream proxy's own CONNECT.
+func (t *Tunnel) dialUpstream(ctx context.Context, dialAddr string) (net.Conn, error) {
+	proxy := t.proxy()
+	if proxy == nil {
+		return t.dial(ctx, "tcp", dialAddr)
 	}
-	if a.Is6() {
-		b := a.As16()
-		if b[0]|b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11] == 0 || nat64Net.Contains(a) {
-			return isRefusedIP(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
-		}
+	c, err := t.dialProxy(ctx, proxy)
+	if err != nil {
+		return nil, err
 	}
-	return false
+	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", dialAddr, dialAddr); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(c)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = c.Close()
+		return nil, fmt.Errorf("upstream proxy refused CONNECT %s: %s", dialAddr, resp.Status)
+	}
+	_ = c.SetDeadline(time.Time{})
+	if n := br.Buffered(); n > 0 { // bytes the proxy sent right after its 200 (server-first protocols)
+		b, _ := br.Peek(n)
+		return &prefixConn{Conn: c, pre: append([]byte(nil), b...)}, nil
+	}
+	return c, nil
+}
+
+type prefixConn struct {
+	net.Conn
+	pre []byte
+}
+
+func (p *prefixConn) Read(b []byte) (int, error) {
+	if len(p.pre) > 0 {
+		n := copy(b, p.pre)
+		p.pre = p.pre[n:]
+		return n, nil
+	}
+	return p.Conn.Read(b)
 }

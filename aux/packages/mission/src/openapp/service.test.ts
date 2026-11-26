@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { handleOpenApp } from "./api.ts";
 import { createOpenApp, createPermitStore, type MinionAnswer } from "./service.ts";
 
-function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: string[] | null; file?: string; local?: boolean } = {}) {
+function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: string[] | null; file?: string; local?: boolean; proto?: boolean } = {}) {
   const asked: Array<{ node: string; msg: any }> = [];
   const local: any[] = [];
   const events: any[] = [];
@@ -26,6 +26,7 @@ function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: str
     permits,
     missionApps: async (id) => (id === "mis1" ? (opts.apps === undefined ? ["http://wiki.lan:3000"] : opts.apps) : null),
     now: () => new Date("2026-11-26T10:00:00Z"),
+    ...(opts.proto ? { prototypeOpen: true } : {}),
   });
   return { openApp, asked, local, events, permits };
 }
@@ -208,6 +209,30 @@ test("the audit row shows in the mission Audit (observations): who, machine, url
     assert.equal(row.ts, "2026-11-26T10:00:00.000Z");
     assert.match(row.summary, /alice opened http:\/\/other.lan:8080\/a on build-box; allowed other.lan:8080 for this mission/);
   } finally { server.close(); }
+});
+
+test("prototype open mode: an unlisted host opens with no allow, no permit is added, javascript:/file:/data: still refused", async () => {
+  const r = rig({ proto: true });
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://127.0.0.1:8092/x" });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.equal(r.asked[0]!.msg.open_app.url, "http://127.0.0.1:8092/x");
+    assert.equal(r.permits.list("mis1").length, 0, "open mode adds no permit");
+    assert.doesNotMatch(r.events[0].payload.note, /allowed/);
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x"]) {
+      assert.equal((await s.post("/open-app", { node_id: "m1.test", url: bad })).status, 400, bad);
+    }
+    const known = await (await fetch(`${s.base}/open-app?node_id=m1.test`, { headers: { "Trellis-Login": "alice" } })).json() as any;
+    assert.equal(known.open, true);
+  } finally { await s.close(); }
+  const closed = rig();
+  const c = await serve(closed);
+  try {
+    const known = await (await fetch(`${c.base}/open-app?node_id=m1.test`, { headers: { "Trellis-Login": "alice" } })).json() as any;
+    assert.equal(known.open, undefined, "closed by default");
+    assert.equal((await c.post("/open-app", { node_id: "m1.test", url: "http://127.0.0.1:8092/x" })).status, 403);
+  } finally { await c.close(); }
 });
 
 test("an unreachable address: the machine's message and the kept pane_id reach the owner as a 502", async () => {

@@ -2,6 +2,7 @@
 // A small form: machine (joined minions), app address (typed, or picked from that machine's known apps) and Open.
 // A host that is not yet allowed for that machine in this mission shows an allow box (default off); Open stays disabled
 // until it is ticked. Server: POST /mission/api/missions/:id/open-app {node_id, url, allow} -> {pane_id, node_id, url}.
+// In prototype open mode (GET answers {open:true}) there is no allow box at all: any http(s) address opens directly.
 // Plain ES module, no build step. All text goes in through textContent; errors read body.error.code and show the
 // machine's own message plainly (a Windows pane defect is shown, never hidden).
 
@@ -21,9 +22,9 @@ export function hostKeyOf(raw) {
 }
 
 /** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
-export function needsAllow(url, knownApps) {
+export function needsAllow(url, knownApps, protoOpen = false) {
   const key = hostKeyOf(url);
-  if (!key) return false;
+  if (!key || protoOpen) return false; // prototype open mode: any address opens, nothing to allow
   return !(knownApps || []).some((a) => a.host === key || hostKeyOf(a.url) === key);
 }
 
@@ -82,7 +83,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const apiBase = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const canvas = opts.canvas || "main";
-  const s = { open: false, busy: false, machines: [], known: [], allowed: false, error: "", errorCode: "" };
+  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, error: "", errorCode: "" };
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
@@ -141,7 +142,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const machineName = (m) => m.host || m.node_id;
   const node = () => machineSel.value || "";
   const url = () => String(urlIn.value || "").trim();
-  const allowNeeded = () => needsAllow(url(), s.known);
+  const allowNeeded = () => needsAllow(url(), s.known, s.proto);
 
   function refreshState() {
     const need = allowNeeded();
@@ -191,11 +192,16 @@ export function mountOpenApp(doc, slot, opts = {}) {
 
   async function loadKnown() {
     s.known = [];
+    s.proto = false;
     const mission = opts.getMissionId?.();
     if (doFetch && mission && node()) {
       try {
         const res = await doFetch(`${apiBase}/missions/${encodeURIComponent(mission)}/open-app?node_id=${encodeURIComponent(node())}`, { headers: { Accept: "application/json" } });
-        if (res.ok) s.known = (await res.json())?.apps ?? [];
+        if (res.ok) {
+          const body = await res.json();
+          s.known = body?.apps ?? [];
+          s.proto = body?.open === true;
+        }
       } catch {
         /* the form still works without the list */
       }

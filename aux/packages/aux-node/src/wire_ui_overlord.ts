@@ -33,6 +33,8 @@ export interface UiOverlordDeps {
   /** How long the owner's Open app waits for the minion to answer (default 30 s: a pane launch plus its first snapshot). */
   openAppTimeoutMs?: number;
   /** The overlord's own A10 pane controller (main.ts startPanes -> startServices -> startMissions); absent when [pane] is off. */
+  /** Prototype open mode for Open app (no allow step); default: env TRELLIS_PROTOTYPE_OPEN=1. Demos only. */
+  prototypeOpen?: boolean;
   localPanes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
@@ -221,6 +223,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         const payload = { request_id: requestId, ...msg };
         localMinion.handle(payload).catch((err) => { clearTimeout(timer); localWaiters.delete(requestId); reject(err instanceof Error ? err : new Error(String(err))); });
       }) } : {}),
+      prototypeOpen: deps.prototypeOpen ?? process.env.TRELLIS_PROTOTYPE_OPEN === "1",
       permits: createPermitStore(deps.stateDir ? path.join(deps.stateDir, "open-app-permits.json") : undefined),
       machine: async (nodeId) => {
         const st = ((await deps.fleetStatus()) ?? {}) as { node_id?: string; host?: string; nodes?: Array<{ node_id?: string; role?: string; state?: string; host?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };

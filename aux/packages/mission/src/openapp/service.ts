@@ -78,6 +78,8 @@ export interface OpenAppDeps {
   permits: PermitStore;
   /** The mission's own web apps (setup systems -> apps); null when the mission does not exist. */
   missionApps: (missionId: string) => Promise<string[] | null> | string[] | null;
+  /** Prototype open mode (core.toml [prototype] open): any http(s) address opens, no allow step, no permit is added. Demos only. */
+  prototypeOpen?: boolean;
   now?: () => Date;
   newId?: () => string;
 }
@@ -102,6 +104,8 @@ export interface OpenAppService {
   close(i: { mission_id: string; node_id: string; pane_id: unknown; by: string }): Promise<{ pane_id: string; node_id: string }>;
   /** Apps already allowed for this machine in this mission, for the form's picker. */
   known(i: { mission_id: string; node_id: string }): Promise<KnownApp[]>;
+  /** True in prototype open mode: the form shows no allow box. */
+  readonly prototypeOpen: boolean;
 }
 
 function hostsOf(apps: string[]): Map<string, AppUrl> {
@@ -144,7 +148,9 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
   const send = (m: MachineInfo, msg: { open_app?: unknown; close_app?: unknown }): Promise<MinionAnswer> =>
     m.overlord ? d.askLocal!(newId(), msg) : d.ask(m.node_id, newId(), msg);
 
+  const proto = d.prototypeOpen === true;
   return {
+    prototypeOpen: proto,
     async open(i) {
       const v = validateAppUrl(i.url);
       if (!v.ok) throw new OpenAppError("E_BAD_REQUEST", 400, v.message);
@@ -154,7 +160,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       const allowedByMission = hostsOf(apps).has(app.key);
       const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);
       const ticked = i.allow === true;
-      if (!allowedByMission && !allowedByPermit && !ticked) {
+      if (!proto && !allowedByMission && !allowedByPermit && !ticked) {
         throw new OpenAppError("E_APPROVAL_REQUIRED", 403, `${app.host} is not allowed on ${m.name} for this mission yet; tick the allow box to open it`);
       }
       let answer: MinionAnswer;
@@ -165,7 +171,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       }
       if (answer.error || !answer.pane_id) throw failure(m, answer);
       const at = now().toISOString();
-      const grant = ticked && !allowedByMission && !allowedByPermit;
+      const grant = !proto && ticked && !allowedByMission && !allowedByPermit;
       if (grant) d.permits.add({ mission_id: i.mission_id, node_id: m.node_id, host: app.key, by: i.by, at });
       await d.append([{
         kind: "pane_opened",

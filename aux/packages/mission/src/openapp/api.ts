@@ -39,7 +39,7 @@ export async function handleOpenApp(deps: OpenAppApiDeps, req: http.IncomingMess
     let mission_id: string;
     try { mission_id = decodeURIComponent(m[1]!); } catch { throw new OpenAppError("E_BAD_REQUEST", 400, "bad mission id"); }
     if (m[2] === "open-app" && req.method === "GET") {
-      json(res, 200, { apps: await deps.openApp.known({ mission_id, node_id: url.searchParams.get("node_id") ?? "" }) });
+      json(res, 200, { apps: await deps.openApp.known({ mission_id, node_id: url.searchParams.get("node_id") ?? "" }), ...(deps.openApp.prototypeOpen ? { open: true } : {}) });
       return true;
     }
     if (req.method !== "POST") throw new OpenAppError("E_BAD_REQUEST", 405, "method not allowed");

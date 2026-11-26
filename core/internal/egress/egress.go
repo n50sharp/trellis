@@ -56,10 +56,13 @@ type Handler struct {
 	Client   *http.Client        // nil = DefaultClient(); redirects are never followed
 	Budget   BudgetGate          // T041: stop gate for model profiles (nil = not gated)
 	Pool     *budget.Pool        // T041: credential pool (nil = one is made on first use)
+	Proto    Prototype           // open mode and upstream proxy (zero value = normal rules, direct dials)
 
 	profMu    sync.RWMutex // guards Profiles after start (SetProfiles)
 	auditOnce sync.Once
 	poolOnce  sync.Once
+	protoOnce sync.Once
+	protoCl   *http.Client
 	audit     *audit.Recorder
 	redact    Redactor
 }
@@ -285,6 +288,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 }
 
 func (h *Handler) decide(req policy.Request) policy.Decision {
+	if h.Proto.Open {
+		return openDecision() // prototype open mode: every host permitted, still recorded
+	}
 	if h.Policy == nil {
 		return policy.Decision{Effect: policy.Ask}
 	}
@@ -307,7 +313,7 @@ func (h *Handler) recordDecision(ctx context.Context, principal, agentID string,
 	if isAgent {
 		m.AgentID = agentID
 	}
-	if _, _, err := h.audit.RecordDecision(context.WithoutCancel(ctx), m, req, d); err != nil {
+	if _, err := recordDecision(context.WithoutCancel(ctx), h.audit, m, req, d); err != nil {
 		h.record("egress: policy_decision not recorded: " + err.Error())
 	}
 }
@@ -355,6 +361,10 @@ func (h *Handler) client() *http.Client {
 	if h.Client != nil {
 		return h.Client
 	}
+	if h.Proto.Open || h.Proto.UpstreamProxy != nil {
+		h.protoOnce.Do(func() { h.protoCl = DefaultClientWith(h.Proto) })
+		return h.protoCl
+	}
 	return defaultClient
 }
 
@@ -363,7 +373,12 @@ var defaultClient = DefaultClient()
 // DefaultClient is the core's upstream client. Its dialer refuses loopback, link-local, metadata and
 // unspecified addresses, so a name that resolves there cannot bypass the host policy. No environment
 // proxy is used and the client has no overall timeout (streams run up to the profile timeout_s).
-func DefaultClient() *http.Client {
+func DefaultClient() *http.Client { return DefaultClientWith(Prototype{}) }
+
+// DefaultClientWith is DefaultClient under p: open mode lifts the loopback/private guard (cloud
+// metadata, link-local and unspecified stay refused) and UpstreamProxy routes every request and CONNECT
+// through that HTTP proxy.
+func DefaultClientWith(p Prototype) *http.Client {
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
 			ap, err := netip.ParseAddrPort(address)
@@ -371,12 +386,16 @@ func DefaultClient() *http.Client {
 				return err
 			}
 			a := ap.Addr().Unmap()
-			if a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsUnspecified() ||
+			if a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || (!p.Open && a.IsLoopback()) ||
 				a == netip.MustParseAddr("169.254.169.254") || a == netip.MustParseAddr("fd00:ec2::254") {
 				return fmt.Errorf("egress: refusing to connect to %s", a)
 			}
 			return nil
 		}}
-	return &http.Client{Transport: &http.Transport{DialContext: d.DialContext, ForceAttemptHTTP2: true,
-		TLSHandshakeTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
+	tr := &http.Transport{DialContext: d.DialContext, ForceAttemptHTTP2: true,
+		TLSHandshakeTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}
+	if p.UpstreamProxy != nil {
+		tr.Proxy = http.ProxyURL(p.UpstreamProxy)
+	}
+	return &http.Client{Transport: tr}
 }

@@ -322,3 +322,21 @@ test("open-app: the main machine opens on the overlord's own pane controller, no
     assert.equal(bad.body.error.message, "chromium not found");
   } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
 });
+
+// Prototype open mode (card t_281b2e99): prototypeOpen drops the allow step on the wired chain; TRELLIS_PROTOTYPE_OPEN=1 is the default source.
+test("open-app: prototype open mode opens an unlisted address with no allow and stores no permit", async () => {
+  const core = new Core();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openapp-proto-"));
+  const opened: any[] = [];
+  const panes = { open: async (p: any) => { opened.push(p); return { pane: { pane_id: "p-ov-2" } }; }, close: async () => {} };
+  const ui = wireUiOverlord({ port: core, append: async () => [], router: { listMissions: () => [{ mission_id: "mis1", apps: [] }] }, ledger: core, fleetStatus: async () => ({ node_id: "ov.example.test", host: "Ngom-RYZEN5800", nodes: [] }), config: {}, onError: (e) => { throw e; }, configDir: dir, stateDir: dir, localPanes: panes, prototypeOpen: true });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/missions/mis1`;
+  try {
+    const r = await fetch(`${base}/open-app`, { method: "POST", headers: { "content-type": "application/json", "Trellis-Login": "alice" }, body: JSON.stringify({ node_id: "ov.example.test", url: "http://127.0.0.1:8092/" }) });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.equal(opened[0].url, "http://127.0.0.1:8092/");
+    assert.equal(fs.existsSync(path.join(dir, "open-app-permits.json")), false, "no permit written");
+  } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
+});
