@@ -43,9 +43,10 @@ test("serves the four pages, the flow bar module and its css with the right type
       assert.equal(r.status, 200, p);
       assert.match(r.headers.get("content-type") ?? "", new RegExp(`^${type}`), p);
     }
-    const setup = await (await fetch(`${url}/mission/static/setup.html`)).text();
-    assert.match(setup, /Back to the new flow/);
-    assert.match(setup, /flow-nav\.mjs/);
+    // Owner 26 Nov: the old first-run page always forwards into the new flow (here: set up, so Operation).
+    const setup = await fetch(`${url}/mission/static/setup.html`, { redirect: "manual" });
+    assert.equal(setup.status, 302);
+    assert.equal(setup.headers.get("location"), "/mission/static/operate.html");
   });
 });
 
@@ -54,7 +55,7 @@ test("/mission forwards by flow state", async () => {
     ["no welcome", { welcome_done: false, mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/welcome.html"],
     ["welcome, no mission", { mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/mission-setup.html"],
     ["mission, no team", { team: { size: 2, joined: 0 } }, "/mission/static/team.html"],
-    ["all done", {}, null],
+    ["all done", {}, "/mission/static/operate.html"],
   ];
   for (const [name, patch, want] of cases) {
     await withServer(flowState({ ...base, ...patch }), async (url) => {

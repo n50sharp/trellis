@@ -421,12 +421,11 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
       }
 
       if (welcome && (pathname === "/mission/" || pathname === "/mission/static/setup.html") && (method === "GET" || method === "HEAD")) {
+        // Owner 26 Nov: the new flow is the UI; once set up, /mission/ opens the Operation page (old index.html retired as the landing page).
         const flow = await welcome.flow.get(welcome.owner(req) ?? "");
-        if (flow.step !== "operate") {
-          res.writeHead(302, { Location: FLOW_PAGES[flow.step] ?? FLOW_PAGES.welcome });
-          res.end();
-          return true;
-        }
+        res.writeHead(302, { Location: FLOW_PAGES[flow.step] ?? FLOW_PAGES.welcome });
+        res.end();
+        return true;
       }
 
       if (pathname === "/mission/api/missions") {
