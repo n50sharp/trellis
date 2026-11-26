@@ -81,6 +81,12 @@ func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
 		canvasErr(w, errs.New(errs.EBadRequest, "setup: provider name and an http(s)://host[/path] base_url are required"))
 		return
 	}
+	// The agent runtime always sends /v1/chat/completions for an openai-completions model and egress appends that path to
+	// the profile base, so a preset base that already ends in /v1 (Nous, OpenAI, OpenRouter) would hit /v1/v1/... (404).
+	if strings.TrimSpace(in.API) == "openai-completions" && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1") {
+		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1")
+		u.RawPath = ""
+	}
 	header, scheme := strings.TrimSpace(in.KeyHeader), strings.TrimSpace(in.KeyScheme)
 	if header == "" {
 		header, scheme = "Authorization", cmp.Or(scheme, "Bearer")

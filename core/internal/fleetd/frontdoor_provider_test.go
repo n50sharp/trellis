@@ -118,13 +118,19 @@ func TestFrontDoorProviderLegacyKey(t *testing.T) {
 	if err := v.Put(vault.ScopeNode, "nous", []byte("legacy-key"), "test"); err != nil {
 		t.Fatal(err)
 	}
-	var gotSecret string
+	var gotSecret, gotBase string
 	SetProviderBackend(&ProviderBackend{Vault: v,
-		Upsert: func(name string, u *url.URL, secret, header, scheme string) error { gotSecret = secret; return nil },
-		Show:   func(name string) (string, string, error) { return "nous", "https://llm.example.test/v1", nil }})
+		Upsert: func(name string, u *url.URL, secret, header, scheme string) error {
+			gotSecret, gotBase = secret, u.String()
+			return nil
+		},
+		Show: func(name string) (string, string, error) { return "nous", "https://llm.example.test/v1", nil }})
 	t.Cleanup(func() { SetProviderBackend(nil) })
-	in := map[string]string{"provider": "nous", "base_url": "https://llm.example.test/v1", "api": "chat", "model": "m1"}
+	in := map[string]string{"provider": "nous", "base_url": "https://llm.example.test/v1", "api": "openai-completions", "model": "m1"}
 	resp, body := setupDo(t, ov, owner, "POST", "/ops/setup/provider", in)
+	if gotBase != "https://llm.example.test" {
+		t.Fatalf("openai-completions profile base = %q, want the /v1 suffix dropped (the adapter sends /v1/chat/completions)", gotBase)
+	}
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"key_set":true`) || gotSecret != "nous" {
 		t.Fatalf("keyless POST with a legacy key = %d %s secret=%q (want the legacy name kept)", resp.StatusCode, body, gotSecret)
 	}
