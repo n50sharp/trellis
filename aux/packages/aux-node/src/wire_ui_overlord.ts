@@ -5,7 +5,8 @@ import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
 import { createAssist, handleAssist } from "../../mission/src/assist/index.ts";
-import { createOpenApp, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
+import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
+import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
 import { createTerminalService, handleTerminal, type TerminalState } from "../../mission/src/terminal/index.ts";
 import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
@@ -31,6 +32,8 @@ export interface UiOverlordDeps {
   stateDir?: string;
   /** How long the owner's Open app waits for the minion to answer (default 30 s: a pane launch plus its first snapshot). */
   openAppTimeoutMs?: number;
+  /** The overlord's own A10 pane controller (main.ts startPanes -> startServices -> startMissions); absent when [pane] is off. */
+  localPanes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
 }
@@ -197,7 +200,27 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     disposers.push(() => { for (const w of pending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); pending.clear(); });
     const timeoutMs = deps.openAppTimeoutMs ?? 30_000;
     const missions = deps.router as { listMissions?: () => Promise<Array<{ mission_id: string; apps?: unknown[] }>> | Array<{ mission_id: string; apps?: unknown[] }> } | undefined;
+    // The main machine's own pane: the same handler a minion runs (validation, stamp, error text), answering in-process.
+    const localWaiters = new Map<string, (a: MinionAnswer) => void>();
+    const localMinion = createOpenAppMinion({
+      panes: () => (typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes),
+      agent: async () => "overlord",
+      send: async (_kind, payload) => {
+        const p = payload as { request_id: string; open_app_result: MinionAnswer };
+        localWaiters.get(p.request_id)?.(p.open_app_result);
+        localWaiters.delete(p.request_id);
+      },
+      onError,
+    });
+    const hasLocalPanes = (): boolean => !!(typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes);
     const openApp = createOpenApp({
+      ...(hasLocalPanes() ? { askLocal: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => new Promise<MinionAnswer>((resolve, reject) => {
+        const timer = setTimeout(() => { localWaiters.delete(requestId); reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
+        timer.unref?.();
+        localWaiters.set(requestId, (a) => { clearTimeout(timer); resolve(a); });
+        const payload = { request_id: requestId, ...msg };
+        localMinion.handle(payload).catch((err) => { clearTimeout(timer); localWaiters.delete(requestId); reject(err instanceof Error ? err : new Error(String(err))); });
+      }) } : {}),
       permits: createPermitStore(deps.stateDir ? path.join(deps.stateDir, "open-app-permits.json") : undefined),
       machine: async (nodeId) => {
         const st = ((await deps.fleetStatus()) ?? {}) as { node_id?: string; host?: string; nodes?: Array<{ node_id?: string; role?: string; state?: string; host?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };

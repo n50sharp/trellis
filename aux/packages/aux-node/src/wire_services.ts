@@ -95,7 +95,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missionsCore: opts.missionsCore,
     pollMs: opts.pollMs,
     missionAgent: missionAgentPort(lazy),
-    ...(opts.paneController ? { appHost: paneAppHost(opts.paneController) } : {}),
+    ...(opts.paneController ? { appHost: paneAppHost(opts.paneController), localPanes: opts.paneController } : {}),
   });
   const fleet = await startFleet({
     ...base,

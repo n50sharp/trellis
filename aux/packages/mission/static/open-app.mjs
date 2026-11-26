@@ -163,9 +163,11 @@ export function mountOpenApp(doc, slot, opts = {}) {
     const none = el(doc, "option", "", "Choose a machine");
     none.value = "";
     machineSel.appendChild(none);
-    for (const m of s.machines) {
+    // the main machine (overlord) first: "This main machine (<hostname>)", then the joined minions
+    const ordered = [...s.machines.filter((m) => m.role === "overlord"), ...s.machines.filter((m) => m.role !== "overlord")];
+    for (const m of ordered) {
       const online = m.online === true && (m.state ?? "active") === "active";
-      const o = el(doc, "option", "", `${machineName(m)}${online ? "" : " (offline)"}`);
+      const o = el(doc, "option", "", `${m.role === "overlord" ? `This main machine (${machineName(m)})` : machineName(m)}${online ? "" : " (offline)"}`);
       o.value = m.node_id;
       if (!online) o.disabled = true;
       machineSel.appendChild(o);

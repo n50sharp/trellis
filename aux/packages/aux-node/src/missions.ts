@@ -85,6 +85,8 @@ export interface MissionsContext {
   missionsCore?: MissionsCorePort;
   /** Minion: opens a task's app (A10 web pane / E16-S08 desktop). Default refuses, so the task blocks app_crash. */
   appHost?: AppHost;
+  /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here (card t_b0b0a212). */
+  localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
   /** Minion: mission agent turns (used by a TaskRunner wrapped with runner.agents()). */
   missionAgent?: MissionAgentPort;
   /** Minion: pane frames and text for mission.finding evidence. */
@@ -562,7 +564,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError,
-    ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 015 T211
+    ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
+    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}) }); // spec 015 T211
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);

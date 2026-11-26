@@ -8,8 +8,9 @@ import { test } from "node:test";
 import { handleOpenApp } from "./api.ts";
 import { createOpenApp, createPermitStore, type MinionAnswer } from "./service.ts";
 
-function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: string[] | null; file?: string } = {}) {
+function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: string[] | null; file?: string; local?: boolean } = {}) {
   const asked: Array<{ node: string; msg: any }> = [];
+  const local: any[] = [];
   const events: any[] = [];
   const permits = createPermitStore(opts.file);
   const openApp = createOpenApp({
@@ -20,12 +21,13 @@ function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: str
       if (a instanceof Error) throw a;
       return a;
     },
+    ...(opts.local === false ? {} : { askLocal: async (_rid: string, msg: any) => { local.push(msg); const a = opts.answer ?? { pane_id: "p-local" }; if (a instanceof Error) throw a; return a; } }),
     append: async (e) => { events.push(...e); },
     permits,
     missionApps: async (id) => (id === "mis1" ? (opts.apps === undefined ? ["http://wiki.lan:3000"] : opts.apps) : null),
     now: () => new Date("2026-11-26T10:00:00Z"),
   });
-  return { openApp, asked, events, permits };
+  return { openApp, asked, local, events, permits };
 }
 async function serve(r: ReturnType<typeof rig>) {
   const server = http.createServer((req, res) => void handleOpenApp({ openApp: r.openApp }, req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
@@ -107,14 +109,41 @@ test("an allow does not get recorded when the machine fails to open the app", as
   } finally { await s.close(); }
 });
 
-test("the main machine (overlord) is a plain 400 and nothing is asked or audited", async () => {
+test("the main machine (overlord) opens on the local pane opener, not over the fleet; allow + audit as for a minion", async () => {
   const r = rig();
   const s = await serve(r);
   try {
+    const refused = await s.post("/open-app", { node_id: "ov.test", url: "http://new.lan:5000/" });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.error.code, "E_APPROVAL_REQUIRED");
+    assert.equal(r.local.length, 0);
+    const out = await s.post("/open-app", { node_id: "ov.test", url: "http://new.lan:5000/", allow: true });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.deepEqual(out.body, { pane_id: "p-local", node_id: "ov.test", url: "http://new.lan:5000/" });
+    assert.equal(r.asked.length, 0, "never fleet.send");
+    assert.deepEqual([r.local[0].open_app.url, r.local[0].open_app.mission_id, r.local[0].open_app.by], ["http://new.lan:5000/", "mis1", "alice"]);
+    assert.deepEqual(r.permits.list("mis1", "ov.test").map((p) => p.host), ["new.lan:5000"]);
+    assert.equal(r.events.length, 1);
+    assert.equal(r.events[0].kind, "pane_opened");
+    assert.equal(r.events[0].payload.node_id, "ov.test");
+    assert.equal(r.events[0].payload.machine, "main-box");
+    assert.equal(r.events[0].payload.allowed_host, "new.lan:5000");
+    // close goes the same way
+    const closed = await s.post("/close-app", { node_id: "ov.test", pane_id: "p-local" });
+    assert.equal(closed.status, 200);
+    assert.equal(r.local[1].close_app.pane_id, "p-local");
+    assert.equal(r.asked.length, 0);
+  } finally { await s.close(); }
+});
+
+test("the main machine with no pane capability is a plain 409 {error:{code,message}} naming what is missing", async () => {
+  const r = rig({ local: false });
+  const s = await serve(r);
+  try {
     const out = await s.post("/open-app", { node_id: "ov.test", url: "http://wiki.lan:3000/" });
-    assert.equal(out.status, 400);
-    assert.equal(out.body.error.code, "E_BAD_REQUEST");
-    assert.equal(out.body.error.message, "Opening apps on the main machine is coming soon; pick the Linux minion for now");
+    assert.equal(out.status, 409);
+    assert.equal(out.body.error.code, "E_PANE_UNAVAILABLE");
+    assert.match(out.body.error.message, /no browser pane configured.*\[pane\]/);
     assert.equal(r.asked.length, 0);
     assert.equal(r.events.length, 0);
   } finally { await s.close(); }

@@ -236,17 +236,18 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     for (const r of schema.required) assert.ok(s.payload[r] !== undefined && s.payload[r] !== "", `terminal.run payload lacks required ${r}`);
     assert.equal(s.payload.approved_by, "human:alice");
 
-    // the overlord itself (fleet.status top-level node_id) is not a canvas machine: plain 400, nothing sent
+    // the overlord itself: no pane capability wired -> plain 409 naming what is missing, nothing sent
     const sentBefore = core.sent.length;
     status = { ...status, node_id: "ov.example.test" };
     const ov = await post({ node_id: "ov.example.test", url: "http://wiki.lan:3000/" });
-    assert.equal(ov.status, 400, JSON.stringify(ov.body));
-    assert.equal(ov.body.error.message, "Opening apps on the main machine is coming soon; pick the Linux minion for now");
+    assert.equal(ov.status, 409, JSON.stringify(ov.body));
+    assert.equal(ov.body.error.code, "E_PANE_UNAVAILABLE");
+    assert.match(ov.body.error.message, /no browser pane configured/);
     assert.equal(core.sent.length, sentBefore);
     status = { nodes: status.nodes, health: status.health };
     // real fleet.status has no top-level node_id: GET /machines then lists the overlord as "overlord" and the picker sends that
     const ov2 = await post({ node_id: "overlord", url: "http://wiki.lan:3000/" });
-    assert.equal(ov2.status, 400, JSON.stringify(ov2.body));
+    assert.equal(ov2.status, 409, JSON.stringify(ov2.body));
     assert.equal(core.sent.length, sentBefore);
 
     // a new host: refused until ticked, then permitted for this mission+machine only, stored in the state dir
@@ -285,4 +286,39 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     server.close();
     await ui();
   }
+});
+
+// Card t_b0b0a212: with a pane controller on the overlord, an overlord-id open goes to it (not fleet.send), is allowed and audited as for a minion.
+test("open-app: the main machine opens on the overlord's own pane controller, not over the fleet", async () => {
+  const core = new Core();
+  const sent: any[] = [];
+  const realCall = core.call.bind(core);
+  core.call = (async (m: string, p?: any) => { if (m === "fleet.send") sent.push(p); return realCall(m, p); }) as typeof core.call;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openapp-local-"));
+  const events: any[] = [];
+  const opened: any[] = [];
+  const panes = { open: async (p: any) => { opened.push(p); return { pane: { pane_id: "p-ov-1" } }; }, close: async () => {} };
+  const ui = wireUiOverlord({ port: core, append: async (e) => { events.push(...e); return []; }, router: { listMissions: () => [{ mission_id: "mis1", apps: [] }] }, ledger: core, fleetStatus: async () => ({ node_id: "ov.example.test", host: "Ngom-RYZEN5800", nodes: [] }), config: {}, onError: (e) => { throw e; }, configDir: dir, stateDir: dir, localPanes: panes });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/missions/mis1`;
+  const post = async (body: unknown) => { const r = await fetch(`${base}/open-app`, { method: "POST", headers: { "content-type": "application/json", "Trellis-Login": "alice" }, body: JSON.stringify(body) }); return { status: r.status, body: (await r.json()) as any }; };
+  try {
+    assert.equal((await post({ node_id: "ov.example.test", url: "http://new.lan:5000/" })).body.error.code, "E_APPROVAL_REQUIRED");
+    const ok = await post({ node_id: "ov.example.test", url: "http://new.lan:5000/", allow: true });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body, { pane_id: "p-ov-1", node_id: "ov.example.test", url: "http://new.lan:5000/" });
+    assert.equal(sent.length, 0, "no fleet.send");
+    assert.deepEqual([opened[0].url, opened[0].stamp.mission_id, opened[0].stamp.opened_by, opened[0].stamp.source], ["http://new.lan:5000/", "mis1", "alice", "owner_open_app"]);
+    assert.equal(events[0].kind, "pane_opened");
+    assert.equal(events[0].payload.machine, "Ngom-RYZEN5800");
+    const stored = JSON.parse(fs.readFileSync(path.join(dir, "open-app-permits.json"), "utf8"));
+    assert.deepEqual(stored.map((p: any) => [p.node_id, p.host]), [["ov.example.test", "new.lan:5000"]]);
+    // a controller failure keeps its own words
+    panes.open = async () => { throw Object.assign(new Error("chromium not found"), { code: "E_PANE_LAUNCH" }); };
+    const bad = await post({ node_id: "ov.example.test", url: "http://new.lan:5000/" });
+    assert.equal(bad.status, 502);
+    assert.equal(bad.body.error.code, "E_PANE_LAUNCH");
+    assert.equal(bad.body.error.message, "chromium not found");
+  } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
 });

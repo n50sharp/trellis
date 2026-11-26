@@ -83,6 +83,19 @@ test("Open is disabled until the allow box is ticked for a new host; a known hos
   assert.equal(r.q("open-app-open").disabled, true);
 });
 
+test("the picker lists 'This main machine (<hostname>)' first, then the minions", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const machines = [{ node_id: "m1", host: "build-box", online: true, state: "active", role: "minion" }, { node_id: "ov", host: "Ngom-RYZEN5800", online: true, state: "active", role: "overlord" }];
+  const fetch = async () => ({ ok: true, status: 200, json: async () => ({ apps: [] }) });
+  const h = mountOpenApp(doc, slot, { canvas: "main", getMissionId: () => "mis1", fetch, machines: async () => machines, onOpened: () => {} });
+  await h.open();
+  const opts = slot.querySelector(".open-app-machine").querySelectorAll("option");
+  assert.deepEqual(opts.map((o) => o.textContent), ["Choose a machine", "This main machine (Ngom-RYZEN5800)", "build-box"]);
+  assert.equal(opts[1].value, "ov");
+});
+
 test("picking a known app fills the address", async () => {
   const r = rig();
   await r.h.open();
