@@ -77,6 +77,8 @@ export interface ControllerOptions {
 }
 
 const PROXY_USER = "pane";
+/** Longest Pane.open waits for Page.loadEventFired before the first snapshot. */
+const LOAD_WAIT_MS = 10_000;
 
 export class PaneController {
   private readonly o: ControllerOptions;
@@ -173,16 +175,21 @@ export class PaneController {
       // Page.navigate answers {errorText} when the address could not be reached (name not resolved, refused...). It used to be
       // swallowed here with .catch(() => {}), which left a blank white pane and an open that claimed success.
       let navFailure: string | undefined;
+      // Wait for the page to load before the first snapshot (listener armed before navigate so a fast load is not missed).
+      const loaded = page.waitForEvent("Page.loadEventFired", { timeoutMs: LOAD_WAIT_MS });
+      loaded.catch(() => {});
       const nav = await page.send<{ errorText?: string }>("Page.navigate", { url: v.url }, { timeoutMs: 15_000 }).catch((e: unknown) => {
         navFailure = /time/i.test(String((e as Error)?.message)) ? "net::ERR_TIMED_OUT" : "net::ERR_FAILED";
         return undefined;
       });
       const errorText = nav?.errorText ?? navFailure;
       if (errorText) {
+        void loaded.catch(() => {});
         const e = this.failNav(pane, v.url, errorText);
         e.paneId = id;
         throw e;
       }
+      await loaded.catch(() => {}); // cap LOAD_WAIT_MS: a page that never finishes still gets its snapshot
       const snap = await pane.actor.freshSnapshot();
       return { pane: this.info(pane), ...(snap ? { snapshot: snap.text } : {}) };
     } catch (err) {
@@ -228,6 +235,18 @@ export class PaneController {
     p.cdp.close();
     await this.o.api.call("proc.signal", { launch_id: p.launchId, signal: "kill" }).catch(() => {});
     await appendEvent(this.o.api, p.ev, "pane_closed", { pane_id: p.id, agent_id: p.agentId, app: p.app, source: "cdp", reason });
+  }
+
+  isOpen(paneId: string): boolean {
+    const p = this.panes.get(paneId);
+    return !!p && !p.closed;
+  }
+
+  /** Closes the open panes stamped with `taskId` (a mission task ended); owner-opened panes (source owner_open_app) stay. */
+  async closeForTask(taskId: string, reason: string): Promise<string[]> {
+    const ids = [...this.panes.values()].filter((p) => p.ev.stamp?.task_id === taskId && p.ev.stamp?.source !== "owner_open_app").map((p) => p.id);
+    for (const id of ids) await this.close(id, reason);
+    return ids;
   }
 
   async closeAll(reason: string): Promise<void> {

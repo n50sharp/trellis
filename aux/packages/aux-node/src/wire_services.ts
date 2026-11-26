@@ -25,20 +25,54 @@ import type { AppHost } from "../../mission/src/runner/index.ts";
 export interface PaneOpener {
   open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string } }>;
   close(paneId: string, reason: string): Promise<void>;
+  /** Closes the open panes stamped with the task, except owner-opened ones; returns their ids. */
+  closeForTask?(taskId: string, reason: string): Promise<string[]>;
+  /** True while the pane is still open (a reused pane may have been closed by the owner or exited). */
+  isOpen?(paneId: string): boolean;
   /** Spec 012: wireTrustMinion installs the trust-mode gate here. */
   setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void;
 }
 
-/** Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. */
+/**
+ * Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. A task reuses its pane
+ * for the same app (one pane per task and origin), and every pane the task opened is closed when the task ends (done,
+ * blocked or stopped: the runner calls close). Owner-opened panes (stamp source owner_open_app) never close here.
+ */
 export function paneAppHost(panes: PaneOpener): AppHost {
+  const byTask = new Map<string, Map<string, string>>(); // task_id -> origin -> pane_id
+  const taskOf = new Map<string, string>(); // pane_id -> task_id
+  const originOf = (url: string): string => {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return url;
+    }
+  };
   return {
     async open(p) {
       if (p.source !== "web" || !p.url) throw new Error(`no ${p.source} app host on this node`);
+      const origin = originOf(p.url);
+      const known = byTask.get(p.task_id)?.get(origin);
+      if (known && (!panes.isOpen || panes.isOpen(known))) return { pane_id: known };
       // Every pane_action on this canvas carries the mission and task (decision 9).
       const opened = await panes.open({ agentId: p.agentId, sessionId: p.sessionId, url: p.url, stamp: { mission_id: p.mission_id, task_id: p.task_id } });
-      return { pane_id: opened.pane.pane_id };
+      const id = opened.pane.pane_id;
+      let m = byTask.get(p.task_id);
+      if (!m) byTask.set(p.task_id, (m = new Map()));
+      m.set(origin, id);
+      taskOf.set(id, p.task_id);
+      return { pane_id: id };
     },
-    close: (pane_id) => panes.close(pane_id, "task_end"),
+    async close(pane_id) {
+      const task = taskOf.get(pane_id);
+      if (!task) return panes.close(pane_id, "task_end");
+      const ids = new Set([...(byTask.get(task)?.values() ?? [])]);
+      byTask.delete(task);
+      for (const id of ids) taskOf.delete(id);
+      for (const id of ids) await panes.close(id, "task_end").catch(() => {});
+      // Panes the agent opened itself (pane_open) under the same task stamp.
+      await panes.closeForTask?.(task, "task_end");
+    },
   };
 }
 

@@ -144,7 +144,7 @@ test("web task: pane opened on the origin, instruction + objective + interests +
   const ref = h.sent[3]!.payload["result_ref"] as string;
   assert.match(ref, /^sha256:/);
   assert.notEqual(ref, "sha256:plain");
-  assert.deepEqual(h.closed, [], "canvas stays open after a good end");
+  assert.deepEqual(h.closed, ["pane-1"], "the task's panes close after a good end too");
 });
 
 test("desktop task: virtual desktop opened on the launch command, no app name in code", async () => {

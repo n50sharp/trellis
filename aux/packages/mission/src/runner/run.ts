@@ -218,10 +218,9 @@ export class MissionRunner {
         // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
         // reviewed one by one: it ends done (Done column) unless the turn named another outcome.
         if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
-        if (kind === "task.blocked") {
-          if (run.detail) p["detail"] = run.detail;
-          await this.#closeCanvas(run);
-        }
+        if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
+        // Any end (done or blocked) closes the task's panes (host + agent-opened); owner panes are never closed by the host.
+        if (kind === "task.blocked" || kind === "task.result") await this.#closeCanvas(run);
         if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
         const sent = await inner.send(kind, p);
         // After the send: the needs_change block must land after the minion's own capability_gap block.

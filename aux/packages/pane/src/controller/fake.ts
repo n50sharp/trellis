@@ -34,6 +34,8 @@ export function fakeBrowser(sink: Logged) {
   const toBrowser = new PassThrough();
   const fromBrowser = new PassThrough();
   let url = "about:blank";
+  let held: Record<string, string> | null = null;
+  let holdLoad = false; // the page's load event waits for releaseLoad() (a slow page)
   let navError: string | null = null; // net error Page.navigate answers with (e.g. net::ERR_NAME_NOT_RESOLVED)
   const gone = new Set<number>();
   const boxless = new Set<number>(); // node still there but DOM.getBoxModel carries no model (display:none)
@@ -87,7 +89,8 @@ export function fakeBrowser(sink: Logged) {
           result = { frameId: "main" };
           queueMicrotask(() => {
             send({ method: "Page.frameNavigated", params: { frame: { id: "main", url } }, ...sid });
-            send({ method: "Page.loadEventFired", params: { timestamp: 1 }, ...sid });
+            if (holdLoad) held = sid;
+            else send({ method: "Page.loadEventFired", params: { timestamp: 1 }, ...sid });
           });
           break;
         case "Page.captureScreenshot":
@@ -100,6 +103,8 @@ export function fakeBrowser(sink: Logged) {
   return {
     stream: { readable: fromBrowser, writable: toBrowser },
     emit: (method: string, params: Record<string, unknown>) => send({ method, params, sessionId: "S1" }),
+    holdLoad: (on: boolean) => { holdLoad = on; },
+    releaseLoad: () => { if (held) send({ method: "Page.loadEventFired", params: { timestamp: 2 }, ...held }); held = null; },
     failNavigate: (errorText: string | null) => { navError = errorText; },
     removeNode: (id: number) => gone.add(id),
     hideBox: (id: number) => boxless.add(id),

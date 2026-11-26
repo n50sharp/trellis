@@ -423,3 +423,31 @@ describe("lease state machine (architecture A10 lease table, design 10.5)", () =
     assert.equal(typeof root.PaneControlError, "function");
   });
 });
+
+describe("open waits for the page load", () => {
+  test("first snapshot comes after Page.loadEventFired", async () => {
+    const core = fakeCore({ decision: "approve" });
+    core.browser.holdLoad(true);
+    const ctl = new PaneController({ api: core.api });
+    let done = false;
+    const p = ctl.open({ agentId: "a", url: "https://shop.example.test/orders" }).then((r) => { done = true; return r; });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(done, false);
+    assert.equal(core.sink.log.includes("cdp:Accessibility.getFullAXTree"), false);
+    core.browser.releaseLoad();
+    const r = await p;
+    assert.match(r.snapshot ?? "", /Search orders/);
+    await ctl.closeAll("stop");
+  });
+
+  test("closeForTask closes task panes but not owner panes", async () => {
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const a = await ctl.open({ agentId: "a", url: "https://shop.example.test/", stamp: { task_id: "t1" } });
+    const o = await ctl.open({ agentId: "a", url: "https://shop.example.test/", stamp: { task_id: "t1", source: "owner_open_app" } });
+    const other = await ctl.open({ agentId: "a", url: "https://shop.example.test/", stamp: { task_id: "t2" } });
+    assert.deepEqual(await ctl.closeForTask("t1", "task_end"), [a.pane.pane_id]);
+    assert.deepEqual(ctl.list().map((x) => x.pane_id).sort(), [o.pane.pane_id, other.pane.pane_id].sort());
+    await ctl.closeAll("stop");
+  });
+});
