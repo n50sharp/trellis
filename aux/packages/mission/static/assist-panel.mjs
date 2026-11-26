@@ -50,7 +50,9 @@ function buildAssistUrl(base, screen, missionId) {
 
 /**
  * Mount the Agent Chat assistant panel into `el`.
- * opts = { screen, missionId?, getForm?, applyPatch?, fetch?, doc?, apiBase? }
+ * opts = { screen, missionId?, getForm?, applyPatch?, fetch?, doc?, apiBase?, pollMs? }
+ * pollMs (default 1500, 0 = off): while the agent works, or an approval waits for the owner, the panel asks for
+ * approval messages (msg.approval) so Approve / Deny show up in the chat before the answer arrives.
  */
 export function mountAssist(el, opts = {}) {
   const doc = opts.doc ?? el.ownerDocument;
@@ -66,6 +68,9 @@ export function mountAssist(el, opts = {}) {
   let messages = [];
   const appliedIds = new Set();
   const appliedMsgs = new WeakSet();
+  const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
+  let pollTimer = null;
+  const deciding = new Set();
 
   function isApplied(msg) {
     return appliedMsgs.has(msg) || (Boolean(msg?.msg_id) && appliedIds.has(msg.msg_id));
@@ -205,6 +210,26 @@ export function mountAssist(el, opts = {}) {
     }
     item.append(textEl);
 
+    if (role === "agent" && msg.approval && typeof msg.approval === "object") {
+      item.classList.add("assist-msg-approval");
+      item.dataset.approval = String(msg.approval.state ?? "");
+      if (msg.approval.state === "pending") {
+        const row = node(doc, "div", "assist-approval-actions");
+        const busy = deciding.has(msg.approval.request_id);
+        for (const [decision, label, cls] of [["approve", "Approve", "assist-approve"], ["deny", "Deny", "assist-deny"]]) {
+          const b = node(doc, "button", `btn ${cls}`, label);
+          b.type = "button";
+          b.disabled = busy;
+          b.addEventListener("click", (ev) => {
+            ev.preventDefault?.();
+            void decideApproval(msg, decision);
+          });
+          row.append(b);
+        }
+        item.append(row);
+      }
+    }
+
     if (role === "agent" && msg.patch && typeof msg.patch === "object" && Object.keys(msg.patch).length > 0) {
       const alreadyApplied = isApplied(msg);
       const btn = node(doc, "button", "btn assist-apply", alreadyApplied ? "Applied" : "Apply suggestion");
@@ -255,6 +280,89 @@ export function mountAssist(el, opts = {}) {
     sendBtn.disabled = sending;
   }
 
+  /** Approve / Deny of an approval message: the core canvas route first, the node-local /assist/approval as fallback. */
+  async function decideApproval(msg, decision) {
+    const id = msg.approval?.request_id;
+    if (!id || !doFetch || deciding.has(id)) return;
+    deciding.add(id);
+    errorLine.textContent = "";
+    draw();
+    try {
+      // The owner's decision goes first through the core canvas route (it decides as human:<login>, the only
+      // principal the core lets decide an approval; the node's own aux socket is refused). Where the page has no
+      // such route (a bare minion page: 404, or 405 for a POST to an unknown path) the node-local route is the fallback.
+      const state = decision === "approve" ? "approved" : "denied";
+      const body = { decision };
+      if (msg.approval.node) body.node = msg.approval.node;
+      const canvas = await doFetch(`/canvas/approvals/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (canvas.ok) {
+        msg.approval = { ...msg.approval, state };
+      } else if (canvas.status !== 404 && canvas.status !== 405 && canvas.status !== 501) {
+        const errBody = await canvas.json().catch(() => null);
+        errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${canvas.status}`;
+      } else {
+        const res = await doFetch(`${base}/assist/approval`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request_id: id, decision }),
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          errorLine.textContent = errBody?.error?.message ?? `HTTP ${res.status}`;
+        } else {
+          const data = await res.json().catch(() => null);
+          msg.approval = { ...msg.approval, state: data?.state ?? state };
+        }
+      }
+    } catch (err) {
+      errorLine.textContent = err?.message ?? String(err);
+    }
+    deciding.delete(id);
+    draw();
+    await pollApprovals();
+  }
+
+  /** Takes the approval messages of the server history into the log (new ones added, known ones updated). */
+  async function pollApprovals() {
+    if (!doFetch) return;
+    try {
+      const res = await doFetch(buildAssistUrl(base, screen, missionId), { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json();
+      const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
+      let changed = false;
+      for (const m of fresh) {
+        const i = messages.findIndex((x) => x.msg_id === m.msg_id);
+        if (i < 0) {
+          messages.push(m);
+          changed = true;
+        } else if (messages[i].approval?.state !== m.approval.state || messages[i].text !== m.text) {
+          messages[i] = m;
+          changed = true;
+        }
+      }
+      if (changed) draw();
+    } catch {
+      // the next poll tries again
+    }
+    schedulePoll();
+  }
+
+  function schedulePoll() {
+    if (pollTimer || !pollMs || !doFetch) return;
+    const pending = messages.some((m) => m?.approval?.state === "pending");
+    if (!waiting && !pending) return;
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      void pollApprovals();
+    }, pollMs);
+    pollTimer.unref?.();
+  }
+
   async function refresh() {
     if (!doFetch) {
       messages = [...(SAMPLE_MESSAGES[screen] ?? SAMPLE_MESSAGES.mission)];
@@ -283,6 +391,7 @@ export function mountAssist(el, opts = {}) {
       }
       const data = await res.json();
       messages = Array.isArray(data?.messages) ? data.messages : [];
+      schedulePoll();
       if (Array.isArray(data?.suggestions)) {
         renderSuggestions(data.suggestions);
       }
@@ -314,6 +423,7 @@ export function mountAssist(el, opts = {}) {
     messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
     setStatus("wait");
     draw();
+    schedulePoll();
 
     const payload = {
       screen,

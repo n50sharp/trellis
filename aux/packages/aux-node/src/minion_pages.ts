@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
+import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { parseTomlSubset } from "./config.ts";
 
 export const MINION_PAGES_HOST = "127.0.0.1";
@@ -85,6 +86,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   port?: number;
   staticDir?: string;
   themeDir?: string;
+  /** Approve / Deny of Agent Chat: POST /mission/api/assist/approval (Host and Origin are checked above it). */
+  approvals?: ChatApprovals;
   onError?: (err: unknown) => void;
 }
 
@@ -165,6 +168,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const flow = await ui.flow();
       return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
     }
+    if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
 

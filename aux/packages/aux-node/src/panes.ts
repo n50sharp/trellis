@@ -52,6 +52,8 @@ export interface PanesContext {
   canvasSocketPath?: string;
   /** Pane tools socket the core proxies agent pane.* calls to (default resolvePaneSocketPath()). */
   paneSocketPath?: string;
+  /** Agent control from Agent Chat (agent_control.ts): owner turns and the approvals the chat shows. */
+  agentControl?: Pick<import("./agent_control.ts").AgentControl, "ownerTurns" | "onApprovalNotice" | "localDecisions">;
   onError?: (err: unknown) => void;
 }
 
@@ -647,7 +649,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   let paneSocket: PaneSocketHandle | null = null;
   if (paneEnabled) {
     const publisher = new SerialPublisher(coreApi);
-    controller = new LivePaneController({ api: coreApi }, coreApi, publisher, ctx.onError);
+    controller = new LivePaneController({ api: coreApi, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
     unsubLease = coreApi.subscribe(["live.lease"], (m) => {
       void (async () => {
         try {

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
-import { createAssist, handleAssist } from "../../mission/src/assist/index.ts";
+import { createAssist, handleAssist, type ApprovalNoticeIn, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
 import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
@@ -39,6 +39,9 @@ export interface UiOverlordDeps {
   /** Prototype open mode for Open app (no allow step); default: env TRELLIS_PROTOTYPE_OPEN=1. Demos only. */
   prototypeOpen?: boolean;
   localPanes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
+  /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
+   * minion's notices arrive over the fleet while its pane action waits. The page decides through the core canvas route. */
+  approvals?: ChatApprovals;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
 }
@@ -128,7 +131,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
 
   const localPanes = (): PaneOpPanes | null | undefined => (typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes) as unknown as PaneOpPanes | null | undefined;
   // pane actions of Agent Chat on a minion's pane (card t_9ecd4077): answers carry pane_op_result, told apart like open_app_result
-  const paneOpPending = new Map<string, { node: string; resolve: (r: PaneOpResult) => void }>();
+  const paneOpPending = new Map<string, { node: string; resolve: (r: PaneOpResult) => void; extend: (ms: number) => void }>();
   const selfIds = new Set<string>(["overlord"]);
   const isSelf = async (node: string): Promise<boolean> => {
     if (selfIds.has(node)) return true;
@@ -141,9 +144,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   const remotePane = (node: string, op: Parameters<typeof paneOpCarrier>[1]): Promise<PaneOpResult> =>
     new Promise<PaneOpResult>((resolve, reject) => {
       const requestId = `pane_${randomUUID().slice(0, 12)}`;
-      const timer = setTimeout(() => { paneOpPending.delete(requestId); reject(new Error(`E_TIMEOUT: ${node} did not answer in ${Math.round(paneTimeoutMs / 1000)} s`)); }, paneTimeoutMs);
+      const onTimeout = (): void => { paneOpPending.delete(requestId); reject(new Error(`E_TIMEOUT: ${node} did not answer in ${Math.round(paneTimeoutMs / 1000)} s`)); };
+      let timer = setTimeout(onTimeout, paneTimeoutMs);
       timer.unref?.();
-      paneOpPending.set(requestId, { node, resolve: (r) => { clearTimeout(timer); resolve(r); } });
+      // The minion's action waits on an approval: the owner has that long to decide, so the wait grows with it.
+      const extend = (ms: number): void => { clearTimeout(timer); timer = setTimeout(onTimeout, ms); timer.unref?.(); };
+      paneOpPending.set(requestId, { node, extend, resolve: (r) => { clearTimeout(timer); resolve(r); } });
       Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload: paneOpCarrier(requestId, op) })).catch((err) => {
         clearTimeout(timer);
         paneOpPending.delete(requestId);
@@ -159,7 +165,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });
-    return (req, res) => handleAssist({ assist, owner }, req, res);
+    return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}) }, req, res);
   });
 
   mount("team", () => {
@@ -172,7 +178,17 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   let openAppOut: ((d: FleetDelivery) => void) | null = null;
   // pane actions of Agent Chat on a minion's pane (card t_9ecd4077): answers carry pane_op_result, told apart like open_app_result
   disposers.push(port.subscribe(["terminal.out"], (d) => {
-    const po = d.envelope.payload as { request_id?: unknown; pane_op_result?: PaneOpResult } | null;
+    const po = d.envelope.payload as { request_id?: unknown; pane_op_result?: PaneOpResult; approval_notice?: ApprovalNoticeIn } | null;
+    // The minion's pane action waits on an approval (or it ended): Agent Chat lists it with the node the decision goes to.
+    if (po?.approval_notice !== undefined) {
+      const w = typeof po.request_id === "string" ? paneOpPending.get(po.request_id) : undefined;
+      const n = po.approval_notice;
+      if (w && (!d.from || d.from === w.node) && deps.approvals && n && typeof n.request_id === "string") {
+        deps.approvals.notice({ ...n, node: w.node });
+        if (n.state === "pending") w.extend(Math.max(paneTimeoutMs, Number(n.wait_ms) || 0) + 10_000);
+      }
+      return;
+    }
     if (po?.pane_op_result !== undefined) {
       const w = typeof po.request_id === "string" ? paneOpPending.get(po.request_id) : undefined;
       if (w && (!d.from || d.from === w.node)) { paneOpPending.delete(po.request_id as string); w.resolve(po.pane_op_result); }

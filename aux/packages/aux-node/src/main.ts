@@ -18,6 +18,7 @@ import { socketFleetCore } from "./fleet.ts";
 import { startServices } from "./wire_services.ts";
 import { connectAuxRpc, createAuxTurns, type AuxTurns } from "./wire_turns.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
+import { createAgentControl } from "./agent_control.ts";
 import { startPanes } from "./panes.ts";
 
 interface CliConfig {
@@ -153,8 +154,11 @@ async function main(): Promise<void> {
   }
 
   // Pane controller, live loop and canvas: errors go to the aux log (they were silently dropped, e2e008 S04-S06).
+  // Agent control from Agent Chat: owner turns the pane gate consults, approvals the chat shows (agent_control.ts).
+  const agentControl = createAgentControl();
   const panes = await startPanes({
     core: auxCoreClient,
+    agentControl,
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
   });
@@ -168,6 +172,7 @@ async function main(): Promise<void> {
     stateDir: auxApiServer?.stateDir,
     canvas: panes ? panes.canvas : null,
     paneController: panes ? panes.controller : null,
+    chatApprovals: agentControl.approvals,
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) }),
     connectTurns: async () => {
@@ -190,6 +195,7 @@ async function main(): Promise<void> {
         writeLogLine({ level: "warn", msg: "minion pages", error: err instanceof Error ? err.message : String(err) }),
       ),
       runner: fleetHandle.runner ?? null,
+      control: agentControl,
       turns: () => (pageTurns ??= connectAuxRpc(auxSocketForTurns).then(createAuxTurns)),
       stateDir: auxApiServer?.stateDir,
       configDir: auxApiServer?.configDir,

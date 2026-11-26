@@ -255,3 +255,49 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* Approvals the agent waits on: shown in the chat with Approve / Deny (card t_62ed9b76). */
+.assist-msg-approval {
+  border: 1px solid var(--accent);
+}
+
+.assist-msg-approval[data-approval="timeout"],
+.assist-msg-approval[data-approval="expired"],
+.assist-msg-approval[data-approval="denied"] {
+  border-color: var(--border);
+}
+
+.assist-approval-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.assist-approve,
+.assist-deny {
+  min-height: 32px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.assist-approve {
+  border: 0;
+  background: var(--grad-btn);
+  color: var(--text);
+}
+
+.assist-deny {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.assist-approve:disabled,
+.assist-deny:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

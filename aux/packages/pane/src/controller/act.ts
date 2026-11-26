@@ -25,6 +25,8 @@ import type { Box } from "../index.ts";
 import type { Point, RefStore, SnapshotResult } from "../driver/snapshot.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob, ulid } from "./core.ts";
 import type { Lease, LeaseChange } from "./lease.ts";
+import type { LocalDecisions } from "./local_decisions.ts";
+import { type ActionReport, type ApprovalNotice, OWNER_CHAT_RULE, type OwnerTurns } from "./owner_turns.ts";
 
 /** Longest wait for an owner decision (design decision 8). */
 export const APPROVAL_WAIT_MS = 120_000;
@@ -88,6 +90,12 @@ export interface ActorOptions {
   onOverlay?(item: OverlayItem): void;
   /** Trust-mode gate (spec 012); can also be set later with setModeGate. */
   modeGate?: ModeGate;
+  /** Owner chat turns: an action the owner asked for in Agent Chat passes the gate (rule owner_chat_request). */
+  ownerTurns?: OwnerTurns;
+  /** Tells the chat about an approval the agent waits on (pending) and how it ended. Never fails the action. */
+  onApprovalNotice?(notice: ApprovalNotice): void;
+  /** Owner decisions made on this node (a minion's own page): they end the wait at once, no core admin call. */
+  localDecisions?: LocalDecisions;
 }
 
 interface StepCtx {
@@ -154,6 +162,7 @@ export class PaneActor {
   private abort: AbortController | undefined;
   private batchOk = false;
   private gated = false;
+  private lastReport: ActionReport | undefined;
 
   constructor(o: ActorOptions) {
     this.o = o;
@@ -194,6 +203,10 @@ export class PaneActor {
             const st = this.o.ev.stamp;
             const info: ActInfo = { ...raw, ...(raw.mission_id || !st?.mission_id ? {} : { mission_id: st.mission_id }), ...(raw.task_id || !st?.task_id ? {} : { task_id: st.task_id }) };
             let d = gate(info);
+            // The owner asked for this in Agent Chat (the turn their message started is running): that is the
+            // owner's confirmation in every mode, advisor drafts and operator confirms included.
+            if (this.ownerChat()) d = { ...d, decision: "allow", rule: OWNER_CHAT_RULE };
+            else
             // Operator batch: one confirmation was given before the first step; its steps run without asking again.
             if (this.batchOk && d.decision === "confirm" && d.mode === "operator") d = { ...d, decision: "allow", rule: "operator_batch_confirmed" };
             if (this.cur) {
@@ -205,6 +218,11 @@ export class PaneActor {
           }
         : null,
     );
+  }
+
+  /** An owner chat turn of this agent is running: what the agent does now is what the owner asked for. */
+  private ownerChat(): boolean {
+    return !!this.o.ownerTurns?.active(this.o.ev.agentId);
   }
 
   get nextStep(): number {
@@ -228,7 +246,10 @@ export class PaneActor {
       const out: ActOutcome = await this.step(request as BatchStepAction, intent, ac.signal);
       if (!ac.signal.aborted && (out.ok || out.error?.code === "stale_ref")) {
         const snap = await this.freshSnapshot();
-        if (snap) out.snapshot = snap;
+        if (snap) {
+          out.snapshot = snap;
+          this.pageNow(snap);
+        }
       }
       return out;
     } finally {
@@ -277,15 +298,44 @@ export class PaneActor {
     };
     if (stopped?.code !== "controller_paused" && stopped?.code !== "pane_closed") {
       const snap = await this.freshSnapshot();
-      if (snap) out.snapshot = snap;
+      if (snap) {
+        out.snapshot = snap;
+        this.pageNow(snap);
+      }
     }
     return out;
+  }
+
+  /** The page after the last step, for the owner chat report. */
+  private pageNow(snap: SnapshotResult): void {
+    if (!this.lastReport) return;
+    this.lastReport.url = snap.url;
+    if (snap.title) this.lastReport.title = snap.title;
+  }
+
+  private notice(ctx: StepCtx, state: ApprovalNotice["state"], waitMs: number, deadline: number): void {
+    if (!ctx.approvalId) return;
+    try {
+      this.o.onApprovalNotice?.({
+        request_id: ctx.approvalId,
+        state,
+        pane_id: this.o.paneId,
+        step: ctx.step,
+        kind: ctx.kind,
+        label: ctx.label ?? "",
+        summary: clip(ctx.summary, 160),
+        wait_ms: waitMs,
+        deadline,
+      });
+    } catch {
+      // the chat is a projection; it never fails an action
+    }
   }
 
   /** Operator mode: ONE confirmation before the first step of a batch; the steps then run without asking again. */
   private async confirmBatch(actions: BatchStepAction[], intent: string | undefined): Promise<{ code: string; message: string } | undefined> {
     this.batchOk = false;
-    if (!this.gated) return undefined;
+    if (!this.gated || this.ownerChat()) return undefined;
     const st = this.driver.getState();
     let origin = "";
     try {
@@ -318,7 +368,28 @@ export class PaneActor {
     return { code, message: r.message ?? `batch ${code}` };
   }
 
+  /** One step; the owner chat turn that asked for it (if any) gets a report of what it did. */
   private async step(a: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
+    const out = await this.stepRun(a, intent, signal);
+    this.lastReport = undefined;
+    const turns = this.o.ownerTurns;
+    if (turns?.active(this.o.ev.agentId)) {
+      const r: ActionReport = {
+        pane_id: this.o.paneId,
+        step: out.step,
+        kind: out.kind,
+        ok: out.ok,
+        summary: out.summary,
+        ...(out.error ? { error: out.error } : {}),
+        url: this.driver.getState().currentUrl,
+      };
+      turns.report(this.o.ev.agentId, r);
+      this.lastReport = r;
+    }
+    return out;
+  }
+
+  private async stepRun(a: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
     const step = ++this.stepNo;
     const ctx: StepCtx = {
       step,
@@ -496,36 +567,65 @@ export class PaneActor {
       return { approved: false, reason: "denied", message: `escalate failed: ${String((err as Error)?.message ?? err)}` };
     }
     ctx.approvalId = t.request_id || t.escalation_id;
+    const watch = this.o.localDecisions?.watch(ctx.approvalId);
     await this.appendFirst(ctx, "waiting");
     const deadline = Date.now() + waitMs;
+    this.notice(ctx, "pending", waitMs, deadline);
     let state = t.state;
+    let local: "approve" | "deny" | undefined;
+    const stopPoll = new AbortController();
+    const onAbort = (): void => stopPoll.abort();
+    signal?.addEventListener("abort", onAbort);
     try {
       while (state === "pending") {
         const left = deadline - Date.now();
         if (left <= 0) break;
         if (signal?.aborted) throw new CdpError("aborted", "lease changed");
-        const s = await api.call<{ state: string }>("escalation.status", { escalation_id: t.escalation_id, wait_ms: Math.min(left, APPROVAL_WAIT_MS) }, { signal });
-        state = s.state;
+        const status = api.call<{ state: string }>("escalation.status", { escalation_id: t.escalation_id, wait_ms: Math.min(left, APPROVAL_WAIT_MS) }, { signal: stopPoll.signal });
+        const first = await Promise.race([status.then((s) => ({ s })), ...(watch ? [watch.done.then((d) => ({ d }))] : [])]);
+        if ("d" in first) {
+          // The owner decided on this node: no core round trip (the aux principal may not decide there).
+          status.catch(() => {});
+          stopPoll.abort();
+          local = first.d;
+          state = first.d === "approve" ? "approved" : "denied";
+          break;
+        }
+        state = first.s.state;
       }
     } catch (err) {
       if (signal?.aborted || (err instanceof CdpError && err.code === "aborted") || errCode(err) === "aborted") {
         ctx.approvalError = "controller_paused";
+        this.notice(ctx, "denied", waitMs, deadline);
         return { approved: false, reason: "denied", message: "lease changed while waiting for approval" };
       }
       state = "pending";
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+      watch?.stop();
     }
     if (state === "pending") {
       ctx.approvalState = "expired";
       ctx.approvalError = "approval_timeout";
+      this.notice(ctx, "timeout", waitMs, deadline);
       return { approved: false, reason: "timeout", message: `no decision within ${Math.round(waitMs / 1000)} s` };
     }
     if (state === "expired") {
       ctx.approvalState = "expired";
+      this.notice(ctx, "expired", waitMs, deadline);
       return { approved: false, reason: "expired", message: "approval expired" };
     }
     if (state !== "approved") {
       ctx.approvalState = "denied";
+      this.notice(ctx, "denied", waitMs, deadline);
       return { approved: false, reason: "denied", message: `approval ${state}` };
+    }
+    if (local === "approve") {
+      // Decided by the owner on this node: the core never saw a decision, so there is nothing to consume. The wait is
+      // bound to this action (this digest, this step) and ends here, once.
+      ctx.approvalState = "approved";
+      this.notice(ctx, "approved", waitMs, deadline);
+      return { approved: true };
     }
     // Single use, bound to the exact action: the core refuses a second consume or another digest.
     try {
@@ -533,10 +633,12 @@ export class PaneActor {
     } catch (err) {
       const expired = errCode(err) === "E_EXPIRED";
       ctx.approvalState = expired ? "expired" : "denied";
+      this.notice(ctx, expired ? "expired" : "denied", waitMs, deadline);
       if (expired) return { approved: false, reason: "expired", message: "approval expired before use" };
       return { approved: false, reason: "denied", message: `approval not usable: ${errCode(err) || String(err)}` };
     }
     ctx.approvalState = "approved";
+    this.notice(ctx, "approved", waitMs, deadline);
     return { approved: true };
   }
 

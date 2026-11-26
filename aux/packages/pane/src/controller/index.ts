@@ -3,3 +3,5 @@ export { PaneController, type ControllerOptions, type OpenParams, type Pane, typ
 export { Lease, HUMAN_IDLE_MS, type LeaseChange, type LeaseInfo, type PaneLeaseOptions } from "./lease.ts";
 export { PaneActor, APPROVAL_WAIT_MS, type ActOutcome, type ActorOptions, type OverlayItem, type StepOutcome } from "./act.ts";
 export { PaneControlError, appendEvent, putBlob, ulid, type CoreApi, type EventCtx } from "./core.ts";
+export { OwnerTurns, OWNER_CHAT_RULE, type ActionReport, type ApprovalNotice, type OwnerTurn } from "./owner_turns.ts";
+export { LocalDecisions, type LocalDecision } from "./local_decisions.ts";

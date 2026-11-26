@@ -475,3 +475,145 @@ test("getCanvas panes ride along in the POST so Agent Chat can act on a minion p
   const post = calls.find((c) => c.method === "POST");
   assert.deepEqual(post?.body.canvas, [{ node: "minion-1", pane_id: "p1", app: "http://x" }]);
 });
+
+// ---- approvals in the chat (card t_62ed9b76) ----
+
+const approvalMsg = (state, text) => ({
+  msg_id: "ap-req-1",
+  role: "agent",
+  text,
+  at: "2026-11-27T10:00:01Z",
+  approval: { request_id: "req-1", state, label: 'link "Agents"', summary: 'Clicked link "Agents"', kind: "click", wait_s: 120, deadline: 0 },
+});
+const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+test("a pending approval shows Approve and Deny; Approve posts the decision and the buttons go away", async () => {
+  const { doc, host } = makeHost();
+  let state = "pending";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({
+      status: 200,
+      body: { messages: [{ msg_id: "o1", role: "owner", text: "click Agents", at: "2026-11-27T10:00:00Z" }, approvalMsg(state, state === "pending" ? "I need your approval to do this." : "Approved: Clicked link.")] },
+    }),
+    "POST /mission/api/assist/approval": (body) => {
+      state = body.decision === "approve" ? "approved" : "denied";
+      return { status: 200, body: { request_id: body.request_id, state } };
+    },
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.ok(msg, "approval message drawn");
+  assert.equal(host.querySelector(".assist-approve")?.textContent, "Approve");
+  assert.equal(host.querySelector(".assist-deny")?.textContent, "Deny");
+  host.querySelector(".assist-approve").click();
+  await settle();
+  const post = calls.find((c) => c.method === "POST");
+  assert.equal(post.url, "/canvas/approvals/req-1", "the owner's decision goes through the core canvas route first");
+  assert.deepEqual(post.body, { decision: "approve" });
+  const local = calls.find((c) => c.url === "/mission/api/assist/approval");
+  assert.deepEqual(local.body, { request_id: "req-1", decision: "approve" }, "no canvas route on this page: the node-local route is the fallback");
+  assert.equal(host.querySelector(".assist-approve"), null, "buttons are gone once decided");
+  assert.match(host.querySelector(".assist-msg-approval").textContent, /Approved/);
+});
+
+test("a minion page answers 405 to POST /canvas/approvals: the node-local route still decides", async () => {
+  const { doc, host } = makeHost();
+  let st = "pending";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [approvalMsg(st, "I need your approval.")] } }),
+    "POST /canvas/approvals/req-1": () => ({ status: 405, body: { error: { code: "E_BAD_REQUEST", message: "method not allowed" } } }),
+    "POST /mission/api/assist/approval": (body) => ((st = "approved"), { status: 200, body: { request_id: body.request_id, state: "approved" } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  host.querySelector(".assist-approve").click();
+  await settle();
+  assert.ok(calls.find((c) => c.url === "/mission/api/assist/approval"), "local route called after 405");
+  assert.equal(host.querySelector(".assist-approve"), null);
+});
+
+test("Deny posts deny", async () => {
+  const { doc, host } = makeHost();
+  let st = "pending";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [approvalMsg(st, "I need your approval.")] } }),
+    "POST /mission/api/assist/approval": (body) => ((st = "denied"), { status: 200, body: { request_id: body.request_id, state: "denied" } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  host.querySelector(".assist-deny").click();
+  await settle();
+  assert.equal(calls.find((c) => c.url === "/mission/api/assist/approval").body.decision, "deny");
+  assert.equal(host.querySelector(".assist-deny"), null);
+});
+
+test("a timed-out approval has no buttons and says so", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [approvalMsg("timeout", "Timed out: no decision within 120 s, so I did not run: Clicked link.")] } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelector(".assist-approve"), null);
+  assert.match(host.querySelector(".assist-msg-approval").textContent, /Timed out/);
+});
+
+test("while the agent works the panel polls and the approval buttons appear before the answer arrives", async () => {
+  const { doc, host } = makeHost();
+  let release;
+  const gate = new Promise((r) => (release = r));
+  let polled = 0;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => {
+      polled += 1;
+      return { status: 200, body: { messages: polled > 1 ? [approvalMsg("pending", "I need your approval.")] : [] } };
+    },
+    "POST /mission/api/assist": async () => {
+      await gate;
+      return { status: 200, body: { msg_id: "a9", say: "Done: clicked Agents.", patch: null } };
+    },
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 10 });
+  await panel.ready;
+  host.querySelector(".assist-input").value = "click Agents";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle(120);
+  assert.ok(host.querySelector(".assist-approve"), "Approve shows while the turn still runs");
+  assert.ok(host.querySelector(".assist-thinking"), "still thinking");
+  release();
+  await settle(60);
+  assert.match(host.textContent, /Done: clicked Agents\./);
+  assert.ok(host.querySelector(".assist-approve"), "the approval stays in the log");
+});
+
+test("the canvas route decides: Approve releases the approval through /canvas/approvals and the local route is not needed", async () => {
+  const { doc, host } = makeHost();
+  let st = "pending";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [approvalMsg(st, st === "pending" ? "I need your approval." : "Approved: Clicked link.")] } }),
+    "POST /canvas/approvals/req-1": (body) => ((st = body.decision === "approve" ? "approved" : "denied"), { status: 200, body: { ok: true } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  host.querySelector(".assist-approve").click();
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => c.url), ["/canvas/approvals/req-1"]);
+  assert.equal(host.querySelector(".assist-approve"), null);
+  assert.match(host.querySelector(".assist-msg-approval").textContent, /Approved/);
+});
+
+test("a refused canvas decision shows the error and keeps the buttons", async () => {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [approvalMsg("pending", "I need your approval.")] } }),
+    "POST /canvas/approvals/req-1": () => ({ status: 403, body: { error: { code: "E_FORBIDDEN", message: "only the owner decides" } } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  host.querySelector(".assist-approve").click();
+  await settle();
+  assert.equal(calls.filter((c) => c.url === "/mission/api/assist/approval").length, 0);
+  assert.ok(host.querySelector(".assist-approve"), "still pending, buttons stay");
+  assert.match(host.textContent, /only the owner decides/);
+});

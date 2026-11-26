@@ -2,10 +2,13 @@
 // Accepts (req, res, deps) and the card's (deps, req, res) order.
 import type http from "node:http";
 import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
+import { type ChatApprovals, handleChatApprovalHttp } from "./approvals.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
   owner: (req: http.IncomingMessage) => string | null;
+  /** Approve / Deny buttons of Agent Chat (POST /mission/api/assist/approval). */
+  approvals?: ChatApprovals;
 }
 
 /** The canvas panes the page says are open; only string fields, at most 20. */
@@ -47,6 +50,13 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
   const req = (swapped ? b : a) as http.IncomingMessage;
   const res = (swapped ? c : b) as http.ServerResponse;
   const url = new URL(req.url || "/", "http://mission.local");
+  if (deps.approvals && url.pathname === "/mission/api/assist/approval") {
+    if (!deps.owner(req)) {
+      send(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "login required" } });
+      return true;
+    }
+    return handleChatApprovalHttp(deps.approvals, req, res);
+  }
   if (url.pathname !== "/mission/api/assist") return false;
   if (req.method !== "GET" && req.method !== "POST") return false;
   try {
@@ -55,7 +65,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     if (req.method === "GET") {
       const screen = url.searchParams.get("screen") as AssistScreen;
       const messages = await deps.assist.history(screen, url.searchParams.get("mission_id") || undefined);
-      send(res, 200, { messages });
+      // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
+      const withApprovals = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
+      send(res, 200, { messages: withApprovals });
     } else {
       const b = await readBody(req);
       const out = await deps.assist.ask({

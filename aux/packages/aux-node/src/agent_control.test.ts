@@ -1,0 +1,164 @@
+// Agent control from Agent Chat (card t_62ed9b76), node side: the owner turn is open while the owner's message runs,
+// the chat reply says what the agent did, the history carries the approvals, and Approve / Deny over the minion page's HTTP route release the waiting pane action.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { PaneController } from "../../pane/src/index.ts";
+import { fakeCore } from "../../pane/src/controller/fake.ts";
+import { createAgentControl, reportLines } from "./agent_control.ts";
+import { startMinionPages } from "./minion_pages.ts";
+import { createMinionChat } from "./wire_ui_minion.ts";
+
+const notice = (state: "pending" | "approved" | "timeout" = "pending") => ({
+  request_id: "req-9",
+  state,
+  pane_id: "p-1",
+  step: 2,
+  kind: "click",
+  label: 'link "Agents"',
+  summary: 'Clicked link "Agents"',
+  wait_ms: 120_000,
+  deadline: Date.now() + 120_000,
+});
+
+test("an owner chat turn is open while the agent works and ends with the answer, even when the turn fails", async () => {
+  const control = createAgentControl();
+  const seen: boolean[] = [];
+  const chat = createMinionChat({
+    ...{ ownerTurns: control.ownerTurns, approvals: control.approvals },
+    agent: async () => "worker",
+    turns: async () => ({ turn: async () => (seen.push(control.ownerTurns.active("worker")), { stop_reason: "end", text: "ok" }) }),
+  });
+  await chat.ask("click Agents");
+  assert.deepEqual(seen, [true]);
+  assert.equal(control.ownerTurns.active("worker"), false);
+  const failing = createMinionChat({
+    ownerTurns: control.ownerTurns,
+    agent: async () => "worker",
+    turns: async () => ({ turn: async () => { throw new Error("boom"); } }),
+  });
+  await assert.rejects(failing.ask("again"), /boom/);
+  assert.equal(control.ownerTurns.active("worker"), false);
+});
+
+test("the chat reply reports what the agent did: the steps and the page it now shows", async () => {
+  const control = createAgentControl();
+  const chat = createMinionChat({
+    ownerTurns: control.ownerTurns,
+    agent: async () => "worker",
+    turns: async () => ({
+      turn: async () => {
+        control.ownerTurns.report("worker", { pane_id: "p-1", step: 1, kind: "click", ok: true, summary: 'Clicked link "Agents"', url: "http://127.0.0.1:4480/mission/agents.html", title: "Agents" });
+        control.ownerTurns.report("worker", { pane_id: "p-1", step: 2, kind: "type", ok: false, summary: "Typed 5 characters", error: { code: "stale_ref", message: "gone" } });
+        return { stop_reason: "end", text: "Opened Agents." };
+      },
+    }),
+  });
+  const say = await chat.ask("click Agents in Mission Control");
+  assert.match(say, /^Opened Agents\./);
+  assert.match(say, /What I did:/);
+  assert.match(say, /1\. Clicked link "Agents"/);
+  assert.match(say, /2\. Typed 5 characters - did not work \(stale_ref: gone\)/);
+  assert.match(say, /The page now shows: "Agents" at http:\/\/127\.0\.0\.1:4480\/mission\/agents\.html/);
+  assert.equal(chat.history().at(-1)!.text, say);
+});
+
+test("a turn with no pane actions has no report", async () => {
+  const control = createAgentControl();
+  const chat = createMinionChat({ ownerTurns: control.ownerTurns, agent: async () => "w", turns: async () => ({ turn: async () => ({ stop_reason: "end", text: "Just words." }) }) });
+  assert.equal(await chat.ask("hi"), "Just words.");
+  assert.deepEqual(reportLines([]), []);
+});
+
+test("chat history carries the approvals the agent waits on, in time order", async () => {
+  const control = createAgentControl();
+  const chat = createMinionChat({ ownerTurns: control.ownerTurns, approvals: control.approvals, agent: async () => "w", turns: async () => ({ turn: async () => ({ stop_reason: "end", text: "x" }) }) });
+  await chat.ask("go");
+  control.onApprovalNotice("w", notice());
+  const h = chat.history() as Array<{ role: string; approval?: { state: string } }>;
+  assert.deepEqual(h.map((m) => m.role), ["owner", "agent", "agent"]);
+  assert.equal(h[2]!.approval?.state, "pending");
+});
+
+// The real chain on a minion page: a pane controller whose click waits on an approval, the node's agent control, the
+// minion page's own HTTP route. The fake core has no approvals.decide and never decides: only the page can release it.
+async function minionPage() {
+  const core = fakeCore({ decision: "never" });
+  const control = createAgentControl();
+  const ctl = new PaneController({ api: core.api, ownerTurns: control.ownerTurns, localDecisions: control.localDecisions, onApprovalNotice: control.onApprovalNotice, approvalWaitMs: 10_000 });
+  ctl.setModeGate(() => ({ decision: "confirm", rule: "operator_rule", mode: "operator" }));
+  const res = await ctl.open({ agentId: "w", sessionId: "s-1", url: "https://shop.example/orders", stamp: { mission_id: "m-1", task_id: "t-1" } });
+  const id = res.pane.pane_id;
+  const ref = (await ctl.get(id)!.actor.driver.snapshot()).refs.find((x) => x.name === "View order")!.ref;
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentctl-"));
+  const h = await startMinionPages({ stateDir, port: 0, join: async () => ({ state: "joined" }), login: () => "sam", approvals: control.approvals, chat: createMinionChat({ approvals: control.approvals, agent: async () => "w", turns: async () => ({ turn: async () => ({ stop_reason: "end", text: "x" }) }) }) });
+  const base = `http://127.0.0.1:${h.port}`;
+  const history = async () => ((await (await fetch(`${base}/mission/api/assist?screen=operate`)).json()) as { messages: Array<{ text: string; approval?: { state: string; request_id: string } }> }).messages;
+  const post = (body: unknown, headers: Record<string, string> = {}) => fetch(`${base}/mission/api/assist/approval`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const pendingId = async () => {
+    for (let i = 0; i < 100; i++) {
+      const a = (await history()).find((m) => m.approval?.state === "pending");
+      if (a) return a.approval!.request_id;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error("no pending approval in the chat");
+  };
+  const close = async () => {
+    await h.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  };
+  return { core, ctl, id, ref, history, post, pendingId, close };
+}
+
+test("minion page: Approve in the chat releases the waiting pane action within 1 s (no core approvals.decide)", async () => {
+  const m = await minionPage();
+  try {
+    const run = m.ctl.act(m.id, "w", { kind: "click", ref: m.ref });
+    const rid = await m.pendingId();
+    assert.ok(!m.core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"), "waits before the click");
+    const bad = await m.post({ request_id: rid, decision: "deny" }, { Origin: "http://evil.example" });
+    assert.equal(bad.status, 403, "a foreign Origin may not decide");
+    const t0 = Date.now();
+    const r = await m.post({ request_id: rid, decision: "approve" });
+    assert.equal(r.status, 200);
+    const out = await run;
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.ok(Date.now() - t0 < 1_000, "released within 1 s");
+    assert.ok(m.core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"));
+    assert.ok(!m.core.calls.some((c) => c.method === "approvals.decide"));
+    const shown = (await m.history()).find((x) => x.approval);
+    assert.equal(shown?.approval?.state, "approved");
+    assert.match(shown!.text, /Approved:/);
+    assert.equal((await m.post({ request_id: rid, decision: "approve" })).status, 409, "a second decision is refused");
+  } finally {
+    await m.close();
+  }
+});
+
+test("minion page: Deny in the chat refuses the waiting pane action within 1 s and the chat says so", async () => {
+  const m = await minionPage();
+  try {
+    const run = m.ctl.act(m.id, "w", { kind: "click", ref: m.ref });
+    const rid = await m.pendingId();
+    const t0 = Date.now();
+    assert.equal((await m.post({ request_id: rid, decision: "deny" })).status, 200);
+    const out = await run;
+    assert.equal(out.error?.code, "approval_denied");
+    assert.ok(Date.now() - t0 < 1_000);
+    assert.ok(!m.core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"), "the click never ran");
+    const shown = (await m.history()).find((x) => x.approval);
+    assert.equal(shown?.approval?.state, "denied");
+    assert.match(shown!.text, /Denied:.*did not run it/);
+  } finally {
+    await m.close();
+  }
+});
+
+test("a decision for an approval nothing waits on fails loudly and the approval stays pending", async () => {
+  const control = createAgentControl();
+  control.onApprovalNotice("w", notice());
+  await assert.rejects(control.approvals.decide("req-9", "approve"), /no action on this node waits/);
+  assert.equal(control.approvals.messages()[0]!.approval.state, "pending");
+});

@@ -2,7 +2,7 @@
 // controller; a minion's pane rides the existing fleet path of the owner's Open app (terminal.run out, terminal.out
 // back, no new fleet kind): {request_id, command:"pane_op", approved_by, pane_op:{pane_id, kind, ...}} answered with
 // {request_id, pane_op_result:{text} | {error}}. Same pane rules apply on the minion (lease, approvals, no passwords).
-import type { PaneOp } from "../../mission/src/assist/index.ts";
+import type { ApprovalNoticeIn, PaneOp } from "../../mission/src/assist/index.ts";
 
 /** The part of the A10 PaneController this uses (structural: PaneController satisfies it). */
 export interface PaneOpPanes {
@@ -71,6 +71,9 @@ export interface PaneOpMinionDeps {
   agent: () => Promise<string | undefined>;
   send: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
   onError: (err: unknown) => void;
+  /** Every approval notice of this node's chat (agent_control.ts ChatApprovals.subscribe); while a pane op runs, those of
+   * its pane go to the overlord, so Agent Chat there lists the approval and decides it through the core canvas route. */
+  notices?: (fn: (n: ApprovalNoticeIn) => void) => () => void;
 }
 
 /** Minion side: handles terminal.run payloads carrying pane_op, answers terminal.out with pane_op_result. */
@@ -94,7 +97,16 @@ export function createPaneOpMinion(d: PaneOpMinionDeps): { handles(payload: unkn
       if (typeof op.pane_id !== "string" || typeof op.kind !== "string") return void (await reply({ error: { code: "E_BAD_REQUEST", message: "pane_op needs pane_id and kind" } }));
       const agent = (await d.agent().catch(() => undefined)) ?? "";
       if (!agent) return void (await reply({ error: { code: "E_UNAVAILABLE", message: "no agent on this machine" } }));
-      await reply(await runPaneOp(panes, agent, op as never));
+      // The overlord's chat shows what this action waits on (interim terminal.out with approval_notice, no result yet).
+      const stop = d.notices?.((n) => {
+        if (n.pane_id !== op.pane_id) return;
+        void d.send("terminal.out", { request_id: p.request_id, exit_code: 0, output: "", truncated: false, decision: "permit", approval_notice: n }).catch(d.onError);
+      });
+      try {
+        await reply(await runPaneOp(panes, agent, op as never));
+      } finally {
+        stop?.();
+      }
     },
   };
 }

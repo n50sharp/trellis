@@ -13,6 +13,8 @@ import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
 import { type ActOutcome, type OverlayItem, PaneActor, resolveNavigateUrl } from "./act.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
 import { Lease, type LeaseChange } from "./lease.ts";
+import type { LocalDecisions } from "./local_decisions.ts";
+import type { ApprovalNotice, OwnerTurns } from "./owner_turns.ts";
 
 export interface OpenParams {
   agentId: string;
@@ -77,6 +79,12 @@ export interface ControllerOptions {
   /** Overlay items (live loop, T094 publishes them); lease changes come as {item: "lease"}. */
   onOverlay?(paneId: string, item: OverlayItem | Record<string, unknown>): void;
   approvalWaitMs?: number;
+  /** Owner chat turns (Agent Chat): an action the owner asked for there passes the trust-mode gate. */
+  ownerTurns?: OwnerTurns;
+  /** An approval an agent waits on, and how it ended: Agent Chat shows it with Approve / Deny. */
+  onApprovalNotice?(agentId: string, notice: ApprovalNotice): void;
+  /** Decisions the owner makes on this node (a minion's own Agent Chat page): they release a waiting action at once. */
+  localDecisions?: LocalDecisions;
   /** The minion id for mission_recommendation.minion; defaults to the agent id. */
   minion?: string;
   idleMs?: number;
@@ -165,6 +173,9 @@ export class PaneController {
         currentUrl: v.url,
         clock: pane.clock,
         approvalWaitMs: this.o.approvalWaitMs,
+        ...(this.o.ownerTurns ? { ownerTurns: this.o.ownerTurns } : {}),
+        ...(this.o.onApprovalNotice ? { onApprovalNotice: (n: ApprovalNotice) => this.o.onApprovalNotice?.(params.agentId, n) } : {}),
+        ...(this.o.localDecisions ? { localDecisions: this.o.localDecisions } : {}),
         ...(this.o.minion ? { minion: this.o.minion } : {}),
         ...(this.modeGate ? { modeGate: this.modeGate } : {}),
         onOverlay: (item) => this.o.onOverlay?.(id, item),

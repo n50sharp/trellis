@@ -83,6 +83,8 @@ export interface ServicesOptions {
   onError?: (err: unknown) => void;
   /** Minion: the A10 pane controller (panes.controller); mission tasks open their app on it. */
   paneController?: PaneOpener | null;
+  /** Overlord: the approvals Agent Chat lists with Approve / Deny (agent_control.ts, card t_340f7b05). */
+  chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
   /** The overlord canvas server (panes.canvas); /mission/ routes are mounted on it. */
   canvas?: Parameters<typeof mountMissionHttp>[0];
   /** Opens the aux.v1 turn client on first use (main.ts: connect to the aux socket). */
@@ -130,6 +132,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     pollMs: opts.pollMs,
     missionAgent: missionAgentPort(lazy),
     ...(opts.paneController ? { appHost: paneAppHost(opts.paneController), localPanes: opts.paneController } : {}),
+    ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
   });
   const fleet = await startFleet({
     ...base,
@@ -138,6 +141,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     fleetCore: opts.fleetCore,
     tickMs: opts.tickMs,
     ...(opts.paneController ? { paneController: opts.paneController } : {}),
+    ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
   mountMissionHttp(opts.canvas, missions);
