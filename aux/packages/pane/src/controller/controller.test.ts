@@ -482,4 +482,18 @@ describe("open waits for the page load", () => {
     assert.deepEqual(ctl.list().map((x) => x.pane_id).sort(), [o.pane.pane_id, other.pane.pane_id].sort());
     await ctl.closeAll("stop");
   });
+
+  test("closeForTask also closes a pane the agent opened itself in the task's turn (no stamp, same session); other sessions and owner panes stay", async () => {
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const runnerPane = await ctl.open({ agentId: "a", sessionId: "s1", url: "https://shop.example.test/", stamp: { task_id: "t1", mission_id: "m1" } });
+    const stray = await ctl.open({ agentId: "a", sessionId: "s1", url: "https://shop.example.test/orders" }); // the agent's own pane_open
+    const otherSession = await ctl.open({ agentId: "a", sessionId: "s2", url: "https://shop.example.test/other" });
+    const otherAgent = await ctl.open({ agentId: "b", sessionId: "s1", url: "https://shop.example.test/b" });
+    const owner = await ctl.open({ agentId: "a", sessionId: "s1", url: "https://shop.example.test/o", stamp: { source: "owner_open_app" } });
+    const closed = await ctl.closeForTask("t1", "task_end");
+    assert.deepEqual(closed.sort(), [runnerPane.pane.pane_id, stray.pane.pane_id].sort());
+    assert.deepEqual(ctl.list().map((x) => x.pane_id).sort(), [otherSession.pane.pane_id, otherAgent.pane.pane_id, owner.pane.pane_id].sort());
+    await ctl.closeAll("stop");
+  });
 });

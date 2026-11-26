@@ -272,7 +272,13 @@ export class PaneController {
 
   /** Closes the open panes stamped with `taskId` (a mission task ended); owner-opened panes (source owner_open_app) stay. */
   async closeForTask(taskId: string, reason: string): Promise<string[]> {
-    const ids = [...this.panes.values()].filter((p) => p.ev.stamp?.task_id === taskId && p.ev.stamp?.source !== "owner_open_app").map((p) => p.id);
+    const mine = [...this.panes.values()].filter((p) => p.ev.stamp?.task_id === taskId && p.ev.stamp?.source !== "owner_open_app");
+    // A pane the agent opened itself with its pane_open tool carries no task stamp but the session of the turn that
+    // opened it, the session the task's own pane was opened for: it ends with the task too (live check 27 Nov: one
+    // such pane stayed open after every mission). Owner-opened panes and other tasks' panes are never touched.
+    const turns = new Set(mine.filter((p) => p.ev.sessionId).map((p) => `${p.agentId}\0${p.ev.sessionId}`));
+    const strays = [...this.panes.values()].filter((p) => !mine.includes(p) && !p.ev.stamp?.task_id && p.ev.stamp?.source !== "owner_open_app" && !!p.ev.sessionId && turns.has(`${p.agentId}\0${p.ev.sessionId}`));
+    const ids = [...mine, ...strays].map((p) => p.id);
     for (const id of ids) await this.close(id, reason);
     return ids;
   }
