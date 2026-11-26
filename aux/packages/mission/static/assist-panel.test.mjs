@@ -318,3 +318,140 @@ test("other POST error shows message, sets red dot, and keeps typed input text",
   assert.match(host.querySelector(".assist-error")?.textContent ?? "", /model timed out/);
   assert.equal(input.value, "Draft my objective");
 });
+
+test("layout: .assist-log is the scroll container, .assist-form is outside it and last child, .assist-suggestions is outside .assist-log", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=mission": () => ({
+      status: 200,
+      body: { messages: [{ msg_id: "1", role: "agent", text: "Hi", at: "" }] },
+    }),
+  });
+
+  const panel = mountAssist(host, {
+    screen: "mission",
+    suggestions: ["Draft objective"],
+    fetch,
+    doc,
+  });
+  await panel.ready;
+
+  const log = host.querySelector(".assist-log");
+  const form = host.querySelector(".assist-form");
+  const suggestions = host.querySelector(".assist-suggestions");
+  assert.ok(log, "assist-log exists");
+  assert.ok(form, "assist-form exists");
+  assert.ok(suggestions, "assist-suggestions exists");
+  assert.equal(log.querySelector(".assist-form"), null, "form is outside scroll container");
+  assert.equal(log.querySelector(".assist-suggestions"), null, "suggestions are outside scroll container");
+  assert.equal(host.children[host.children.length - 1], form, "input row is the last child of panel");
+  assert.equal(host.querySelector(".assist-input")?.tagName, "TEXTAREA");
+});
+
+test("scroll behavior: scrolls to bottom when at bottom, stays put and shows New messages chip when scrolled up", async () => {
+  const { doc, host } = makeHost();
+  let count = 1;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=mission": () => ({
+      status: 200,
+      body: {
+        messages: Array.from({ length: count }, (_, i) => ({
+          msg_id: `m-${i + 1}`,
+          role: i % 2 === 0 ? "agent" : "owner",
+          text: `Message ${i + 1}`,
+          at: "",
+        })),
+      },
+    }),
+    "POST /mission/api/assist": () => {
+      count += 2;
+      return { status: 200, body: { msg_id: `m-${count}`, say: "Got it." } };
+    },
+  });
+
+  const panel = mountAssist(host, {
+    screen: "mission",
+    fetch,
+    doc,
+  });
+
+  const log = host.querySelector(".assist-log");
+  log.scrollHeight = 1000;
+  log.clientHeight = 400;
+  log.scrollTop = 0;
+
+  await panel.ready;
+
+  const chip = host.querySelector(".assist-new-messages");
+  assert.ok(chip, "new messages chip exists");
+  assert.equal(chip.hidden, true, "chip is hidden on first load");
+  assert.equal(log.scrollTop, 1000, "first load scrolls to bottom");
+
+  // User scrolls up to read older messages
+  log.scrollTop = 100;
+  log.dispatch("scroll");
+
+  // New message arrives via refresh
+  count = 2;
+  await panel.refresh();
+
+  assert.equal(log.scrollTop, 100, "stays put when scrolled up");
+  assert.equal(chip.hidden, false, "New messages chip is shown when scrolled up");
+
+  // Clicking the chip jumps to bottom and hides chip
+  chip.click();
+  assert.equal(log.scrollTop, 1000, "clicking chip jumps to bottom");
+  assert.equal(chip.hidden, true, "chip hides after jumping to bottom");
+
+  // Now at bottom: new message scrolls to bottom
+  const input = host.querySelector(".assist-input");
+  input.value = "Hello";
+  host.querySelector(".assist-form").dispatch("submit");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(log.scrollTop, 1000, "scrolls to bottom when at bottom");
+  assert.equal(chip.hidden, true, "chip stays hidden when at bottom");
+});
+
+test("Enter sends message and Shift+Enter does not send", async () => {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=mission": () => ({
+      status: 200,
+      body: { messages: [] },
+    }),
+    "POST /mission/api/assist": () => ({
+      status: 200,
+      body: { msg_id: "m1", say: "Done." },
+    }),
+  });
+
+  const panel = mountAssist(host, {
+    screen: "mission",
+    fetch,
+    doc,
+  });
+  await panel.ready;
+
+  const input = host.querySelector(".assist-input");
+  input.value = "Line 1";
+
+  const shiftEv = input.dispatch("keydown", { key: "Enter", shiftKey: true });
+  assert.equal(shiftEv.defaultPrevented, false, "Shift+Enter is not prevented");
+  assert.equal(calls.filter((c) => c.method === "POST").length, 0, "Shift+Enter does not send");
+
+  const enterEv = input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  assert.equal(enterEv.defaultPrevented, true, "Enter prevents default newline");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.filter((c) => c.method === "POST").length, 1, "Enter sends message");
+  assert.equal(input.value, "", "input clears after sending");
+});
+
+test("every page that mounts the Agent Chat links assist-panel.css before its own sheet", () => {
+  for (const page of ["mission-setup", "team", "operate"]) {
+    const html = readFileSync(new URL(`./${page}.html`, import.meta.url), "utf8");
+    const a = html.indexOf('href="./assist-panel.css"');
+    const own = html.indexOf(`href="./${page}.css"`);
+    assert.ok(a > 0, `${page}.html must link assist-panel.css`);
+    assert.ok(a < own, `${page}.html: assist-panel.css must come before ${page}.css so page rules can size the column`);
+  }
+});

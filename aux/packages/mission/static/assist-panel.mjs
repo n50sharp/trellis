@@ -60,6 +60,9 @@ export function mountAssist(el, opts = {}) {
   let missionId = opts.missionId ?? "";
   let sending = false;
   let waiting = false;
+  let hasLoadedOnce = false;
+  let userScrolledUp = false;
+  let lastMsgSignature = "";
   let messages = [];
   const appliedIds = new Set();
   const appliedMsgs = new WeakSet();
@@ -90,12 +93,20 @@ export function mountAssist(el, opts = {}) {
   const log = node(doc, "div", "assist-log");
   log.setAttribute("aria-live", "polite");
 
+  const newMsgChip = node(doc, "button", "assist-new-messages", "New messages ↓");
+  newMsgChip.type = "button";
+  newMsgChip.hidden = true;
+
+  const suggestionsRow = node(doc, "div", "assist-suggestions");
+  suggestionsRow.hidden = true;
+
   const errorLine = node(doc, "p", "assist-error");
   errorLine.setAttribute("aria-live", "polite");
 
   const form = node(doc, "form", "assist-form");
-  const input = node(doc, "input", "assist-input");
-  input.type = "text";
+  const input = node(doc, "textarea", "assist-input");
+  input.rows = 1;
+  input.setAttribute("rows", "1");
   input.placeholder = "Ask how to fill this in…";
   input.setAttribute("autocomplete", "off");
   input.setAttribute("aria-label", "Ask agent");
@@ -105,8 +116,74 @@ export function mountAssist(el, opts = {}) {
   sendBtn.type = "submit";
   form.append(input, sendBtn);
 
-  el.replaceChildren(header, log, errorLine, form);
+  el.replaceChildren(header, log, newMsgChip, suggestionsRow, errorLine, form);
   el.dataset.assistMounted = "1";
+
+  function resizeInput() {
+    if (!input.style) return;
+    input.style.height = "auto";
+    if (typeof input.scrollHeight === "number" && input.scrollHeight > 0) {
+      input.style.height = `${input.scrollHeight}px`;
+    }
+  }
+
+  function renderSuggestions(list) {
+    const items = Array.isArray(list) ? list : [];
+    if (items.length === 0) {
+      suggestionsRow.replaceChildren();
+      suggestionsRow.hidden = true;
+      return;
+    }
+    const chips = items.map((entry) => {
+      const label = typeof entry === "string" ? entry : entry?.label ?? entry?.text ?? "";
+      const text = typeof entry === "string" ? entry : entry?.text ?? entry?.label ?? "";
+      const chip = node(doc, "button", "assist-suggestion-chip", label);
+      chip.type = "button";
+      chip.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        input.value = text;
+        resizeInput();
+        input.focus?.();
+      });
+      return chip;
+    });
+    suggestionsRow.replaceChildren(...chips);
+    suggestionsRow.hidden = false;
+  }
+
+  if (Array.isArray(opts.suggestions) && opts.suggestions.length > 0) {
+    renderSuggestions(opts.suggestions);
+  }
+
+  function isNearBottom() {
+    const sh = log.scrollHeight;
+    const ch = log.clientHeight;
+    if (typeof sh !== "number" || typeof ch !== "number") return true;
+    if (sh <= ch) return true;
+    const st = typeof log.scrollTop === "number" ? log.scrollTop : 0;
+    return sh - ch - st <= 24;
+  }
+
+  function scrollToBottom() {
+    const sh = log.scrollHeight;
+    log.scrollTop = typeof sh === "number" && sh > 0 ? sh : 1e9;
+    userScrolledUp = false;
+    newMsgChip.hidden = true;
+  }
+
+  log.addEventListener("scroll", () => {
+    if (isNearBottom()) {
+      userScrolledUp = false;
+      newMsgChip.hidden = true;
+    } else {
+      userScrolledUp = true;
+    }
+  });
+
+  newMsgChip.addEventListener("click", (ev) => {
+    ev.preventDefault?.();
+    scrollToBottom();
+  });
 
   function setStatus(status) {
     dot.dataset.status = status;
@@ -150,13 +227,31 @@ export function mountAssist(el, opts = {}) {
     return item;
   }
 
-  function draw() {
+  function draw(forceScroll = false) {
+    const wasAtBottom = !userScrolledUp && isNearBottom();
+    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}`;
+    const hasNew = sig !== lastMsgSignature;
+    lastMsgSignature = sig;
+
     const nodes = messages.map(renderMessage);
     if (waiting) {
       nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
     }
     log.replaceChildren(...nodes);
-    log.scrollTop = 1e9;
+
+    if (!hasLoadedOnce || forceScroll) {
+      hasLoadedOnce = true;
+      scrollToBottom();
+    } else if (hasNew) {
+      if (wasAtBottom) {
+        scrollToBottom();
+      } else {
+        newMsgChip.hidden = false;
+      }
+    } else if (wasAtBottom) {
+      scrollToBottom();
+    }
+
     sendBtn.disabled = sending;
   }
 
@@ -180,10 +275,17 @@ export function mountAssist(el, opts = {}) {
       }
       if (!res.ok) {
         const errBody = await res.json().catch(() => null);
-        throw new Error(errBody?.error?.message ?? `HTTP ${res.status}`);
+        const code = errBody?.error?.code;
+        const msg = errBody?.error?.message ?? `HTTP ${res.status}`;
+        const err = new Error(msg);
+        if (code) err.code = code;
+        throw err;
       }
       const data = await res.json();
       messages = Array.isArray(data?.messages) ? data.messages : [];
+      if (Array.isArray(data?.suggestions)) {
+        renderSuggestions(data.suggestions);
+      }
       sampleTag.hidden = true;
       errorLine.textContent = "";
       setStatus("ok");
@@ -252,6 +354,7 @@ export function mountAssist(el, opts = {}) {
       waiting = false;
       sending = false;
       input.value = "";
+      resizeInput();
       sampleTag.hidden = true;
       setStatus("ok");
       messages.push({
@@ -271,6 +374,15 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
+  input.addEventListener("input", resizeInput);
+
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault?.();
+      void submitPrompt();
+    }
+  });
+
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     void submitPrompt();
@@ -283,10 +395,12 @@ export function mountAssist(el, opts = {}) {
     refresh,
     setMission(nextId) {
       missionId = nextId || "";
+      hasLoadedOnce = false;
       return refresh();
     },
     setScreen(nextScreen) {
       screen = nextScreen || "mission";
+      hasLoadedOnce = false;
       return refresh();
     },
   };

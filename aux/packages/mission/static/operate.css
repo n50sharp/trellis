@@ -197,6 +197,7 @@ select {
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 340px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -379,6 +380,7 @@ select {
   }
   .operate-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
   }
   .operate-left {
     grid-template-rows: 420px 360px;
@@ -389,5 +391,8 @@ select {
   }
   .assist-panel {
     height: 420px;
+  }
+  .assist-slot.assist-panel {
+    height: 100%;
   }
 }
