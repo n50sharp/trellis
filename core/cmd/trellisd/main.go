@@ -583,6 +583,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 	}
 
+	go func() { // a staged slot left in probation is confirmed (or rolled back) once it has run the window
+		out, err := serveProbation(ctx, stateDir, w, release.ConfirmConfig{Probe: srv.AuxStatus, Logf: srv.Logf})
+		if err != nil && ctx.Err() == nil {
+			srv.Logf("release: probation check: %v", err)
+		} else if out != release.ConfirmNone {
+			srv.Logf("release: probation %s", out)
+		}
+	}()
+
 	v := serveVault(ctx, srv, stateDir, w)
 	egressH, err := serveEgress(srv, *egressPath, rec, v)
 	if err != nil {
