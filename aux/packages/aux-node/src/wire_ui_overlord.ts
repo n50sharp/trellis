@@ -59,6 +59,7 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<
 
 export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   const { port, onError } = deps;
+  let machinesWarned = false;
   const owner = (req: http.IncomingMessage): string | null => {
     const raw = req.headers["trellis-login"];
     return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
@@ -103,11 +104,18 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         return { size: t.size, joined, invited };
         } catch { return { size: 0, joined: 0, invited: 0 }; }
       },
+      // Real fleet.status on an overlord (core fleetd.Status): nodes[] = registry.Node {node_id, state: pending|active|quarantined|revoked, ...}
+      // (no role field: every row is a minion) and health[] = heartbeat.NodeState {node_id, state: healthy|unhealthy, missed, ...}.
+      // Online = registry-active and not reported unhealthy (session down).
       machinesOnline: async () => {
         try {
-        const st = ((await deps.fleetStatus()) ?? {}) as { nodes?: Array<{ role?: string; state?: string }> };
-        return (st.nodes ?? []).filter((n) => n.role === "minion" && n.state === "active").length;
-        } catch { return 0; }
+        const st = ((await deps.fleetStatus()) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string }>; health?: Array<{ node_id?: string; state?: string }> };
+        const down = new Set((st.health ?? []).filter((h) => h.state === "unhealthy").map((h) => h.node_id));
+        return (st.nodes ?? []).filter((n) => n.state === "active" && !down.has(n.node_id)).length;
+        } catch (err) {
+          if (!machinesWarned) { machinesWarned = true; console.warn(`mission: fleet.status failed, machines_online answers 0: ${(err as Error).message}`); }
+          return 0;
+        }
       },
     });
     const api = { welcome, flow, owner };

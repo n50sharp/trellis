@@ -162,3 +162,36 @@ test("finish and reset through the wired chain; setup_complete survives a restar
     await ui();
   }
 });
+
+// Real fleet.status of an overlord (core fleetd.Status, schema/v1/core-api.json): nodes[] = registry.Node (no role field),
+// health[] = heartbeat.NodeState {node_id, state: healthy|unhealthy, last_seen, missed, info}.
+const node = (id: string) => ({ node_id: id, tailnet_node_key: "nodekey:x", node_pub: "pub", host: id, os: "linux", state: "active", added_at: "2026-11-26T00:00:00Z", last_seen: "2026-11-26T00:00:00Z" });
+const beat = (id: string, state: string) => ({ node_id: id, state, last_seen: "2026-11-26T00:00:00Z", missed: state === "healthy" ? 0 : 3, info: { core_version: "0.9.4", aux_version: "0.9.4", restarts: 0, probation: false } });
+
+async function onlineFor(fleetStatus: () => Promise<unknown>): Promise<number> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mo-"));
+  const ui = wireUiOverlord({ port: new Core(), append: async () => [], router: { listMissions: () => [] }, ledger: new Core(), fleetStatus, config: {}, onError: () => {}, configDir: dir, stateDir: dir });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const f = (await (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/flow`, { headers: { "Trellis-Login": "alice" } })).json()) as any;
+    return f.machines_online;
+  } finally { server.close(); await ui(); }
+}
+
+test("machines_online counts linked minions from the real fleet.status shape", async () => {
+  const two = { role: "overlord", state: "active", link: "up", epoch: 1, nodes: [node("n_a"), node("n_b")], health: [beat("n_a", "healthy"), beat("n_b", "healthy")] };
+  assert.equal(await onlineFor(async () => two), 2);
+  const oneDown = { ...two, health: [beat("n_a", "healthy"), beat("n_b", "unhealthy")] };
+  assert.equal(await onlineFor(async () => oneDown), 1);
+});
+
+test("machines_online: a fleet.status error answers 0 and warns once", async () => {
+  const warns: string[] = [];
+  const orig = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(" ")); };
+  try {
+    assert.equal(await onlineFor(async () => { throw new Error("core down"); }), 0);
+  } finally { console.warn = orig; }
+  assert.equal(warns.filter((w) => w.includes("fleet.status failed")).length, 1, warns.join("|"));
+});
