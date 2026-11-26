@@ -332,7 +332,7 @@ type uiState struct {
 	missionID string
 }
 
-// uiFlow runs U1 to U5 after the fleet tail.
+// uiFlow runs U1 to U9 after the fleet tail.
 func (r *run) uiFlow(t *testing.T) {
 	if !uiFlowOn() {
 		t.Skip("ui flow subtests are off (TRELLIS_E2E_UI_FLOW=0)")
@@ -355,6 +355,10 @@ func (r *run) uiFlow(t *testing.T) {
 		{"U3_Team", u3Team},
 		{"U4_Operate", u4Operate},
 		{"U5_Terminal", u5Terminal},
+		{"U6_SetupGate", u6SetupGate},
+		{"U7_SetupSurvivesRestart", u7SetupSurvivesRestart},
+		{"U8_NewMissionAndReset", u8NewMissionAndReset},
+		{"U9_MinionPages", u9MinionPages},
 	} {
 		sc := sc
 		if !t.Run(sc.name, func(t *testing.T) { sc.fn(t, ur, u) }) {
