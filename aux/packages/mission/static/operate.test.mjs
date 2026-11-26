@@ -706,3 +706,49 @@ test("menu opens/closes, Reset setup opens dialog, Cancel closes without fetch, 
 
   op.close();
 });
+
+test("operate.css layers topbar, menu, drawer, and dialog above canvas panels without clipping header", () => {
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+
+  const ruleBody = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(match, `missing CSS rule for ${selector}`);
+    return match[1];
+  };
+
+  const zIndexOf = (selector) => {
+    const body = ruleBody(selector);
+    const match = body.match(/z-index\s*:\s*(-?\d+)\s*;/);
+    assert.ok(match, `missing numeric z-index in ${selector}`);
+    return Number(match[1]);
+  };
+
+  const topbar = ruleBody(".topbar");
+  assert.match(topbar, /position\s*:\s*relative\s*;/);
+  assert.match(topbar, /overflow\s*:\s*visible\s*;/);
+  assert.doesNotMatch(topbar, /overflow\s*:\s*(?:hidden|clip)\s*;/);
+  assert.doesNotMatch(ruleBody(".menu-wrap"), /overflow\s*:\s*(?:hidden|clip)\s*;/);
+
+  const shellZ = zIndexOf(".operate-shell");
+  const canvasZ = zIndexOf(".canvas-panel");
+  const iframeZ = zIndexOf(".canvas-view iframe");
+  const topbarZ = zIndexOf(".topbar");
+  const drawerZ = zIndexOf(".ops-drawer");
+  const menuZ = zIndexOf(".operate-menu");
+  const dialogZ = zIndexOf(".dialog-backdrop");
+
+  assert.match(ruleBody(".canvas-panel"), /position\s*:\s*relative\s*;/);
+  assert.match(ruleBody(".operate-menu"), /position\s*:\s*absolute\s*;/);
+  assert.match(ruleBody(".ops-drawer"), /position\s*:\s*fixed\s*;/);
+  assert.match(ruleBody(".dialog-backdrop"), /position\s*:\s*fixed\s*;/);
+
+  assert.ok(iframeZ <= canvasZ, `iframe z-index (${iframeZ}) must not exceed canvas panel (${canvasZ})`);
+  assert.ok(topbarZ > shellZ && topbarZ > canvasZ, `topbar (${topbarZ}) must be above shell (${shellZ}) and canvas (${canvasZ})`);
+  assert.ok(menuZ > topbarZ && menuZ > canvasZ, `menu (${menuZ}) must be above topbar (${topbarZ}) and canvas (${canvasZ})`);
+  assert.ok(drawerZ > canvasZ && drawerZ > topbarZ, `drawer (${drawerZ}) must be above canvas (${canvasZ}) and topbar (${topbarZ})`);
+  assert.ok(
+    dialogZ > menuZ && dialogZ > drawerZ && dialogZ > canvasZ,
+    `dialog (${dialogZ}) must be above menu (${menuZ}), drawer (${drawerZ}), and canvas (${canvasZ})`,
+  );
+});
