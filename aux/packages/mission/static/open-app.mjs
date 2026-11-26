@@ -241,7 +241,8 @@ export function mountOpenApp(doc, slot, opts = {}) {
     refreshState();
     try {
       const out = await postOpenApp(doFetch, apiBase, mission, { node_id: node(), url: url(), ...(allowNeeded() ? { allow: s.allowed === true } : {}) });
-      const m = s.machines.find((x) => x.node_id === out.node_id);
+      // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked
+      const m = s.machines.find((x) => x.node_id === out.node_id) || s.machines.find((x) => x.node_id === node());
       s.busy = false;
       urlIn.value = "";
       cancel();

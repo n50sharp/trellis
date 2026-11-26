@@ -235,7 +235,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         const hello = (await Promise.resolve(port.call("core.hello", {})).catch(() => undefined)) as { node_id?: string } | undefined;
         if (typeof hello?.node_id === "string" && hello.node_id) selves.add(hello.node_id);
         const n = (st.nodes ?? []).find((x) => x.node_id === nodeId && x.state !== "revoked");
-        if (!n?.node_id && selves.has(nodeId) || n?.role === "overlord") return { node_id: nodeId, name: st.host || n?.host || nodeId, online: true, overlord: true };
+        // The answer carries the REAL id (fleet.status node_id, else core.hello's): the Operation page embeds the canvas pane under it,
+        // and the core's live service stamps local panes with that id, never with the picker's "overlord" literal.
+        const real = (typeof st.node_id === "string" && st.node_id) || (typeof hello?.node_id === "string" && hello.node_id) || nodeId;
+        if (!n?.node_id && selves.has(nodeId) || n?.role === "overlord") return { node_id: real, name: st.host || n?.host || nodeId, online: true, overlord: true };
         if (!n) return null;
         const down = (st.health ?? []).some((h) => h.node_id === nodeId && h.state === "unhealthy");
         return { node_id: nodeId, name: n.host || n.name || nodeId, online: n.state === "active" && !down };

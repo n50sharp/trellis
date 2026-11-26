@@ -340,3 +340,24 @@ test("open-app: prototype open mode opens an unlisted address with no allow and 
     assert.equal(fs.existsSync(path.join(dir, "open-app-permits.json")), false, "no permit written");
   } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
 });
+
+// Live finding 26 Nov: the picker sends the literal "overlord" for the main machine, the answer echoed it, and the Operation page embedded
+// /canvas/?pane=overlord%00<pane>: the canvas watched a node nobody has (the core's own id, core.hello node_id, is what its live
+// service stamps on local panes) and the frame stayed empty. The answer must carry the real id.
+test("open-app: the main machine answers with its real node id, not the picker's 'overlord' literal", async () => {
+  const core = new Core();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openapp-selfid-"));
+  const panes = { open: async () => ({ pane: { pane_id: "p-ov-3" } }), close: async () => {} };
+  const ui = wireUiOverlord({ port: core, append: async () => [], router: { listMissions: () => [{ mission_id: "mis1", apps: [] }] }, ledger: core, fleetStatus: async () => ({ host: "Ngom-RYZEN5800", nodes: [] }), config: {}, onError: (e) => { throw e; }, configDir: dir, stateDir: dir, localPanes: panes, prototypeOpen: true });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/missions/mis1`;
+  try {
+    const post = async (path: string, body: unknown) => { const r = await fetch(`${base}/${path}`, { method: "POST", headers: { "content-type": "application/json", "Trellis-Login": "alice" }, body: JSON.stringify(body) }); return { status: r.status, body: (await r.json()) as any }; };
+    const ok = await post("open-app", { node_id: "overlord", url: "https://www.google.com/" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body, { pane_id: "p-ov-3", node_id: "ov.example.test", url: "https://www.google.com/" });
+    // the page closes with the id it was given
+    assert.equal((await post("close-app", { node_id: "ov.example.test", pane_id: "p-ov-3" })).status, 200);
+  } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
+});
