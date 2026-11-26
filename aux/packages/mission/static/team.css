@@ -455,3 +455,9 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* the hidden attribute must win over the display set on the tag (a real-data page showed "Sample data") */
+.sample-tag[hidden],
+.term-sample-tag[hidden] {
+  display: none !important;
+}
