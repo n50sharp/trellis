@@ -619,14 +619,21 @@ func f4BackupRestore(t *testing.T, fr *run, _ *tailScript, st *tailState) {
 	}
 	for _, mn := range rig.mns {
 		mn := mn
-		waitUntil(t, 90*time.Second, mn.host+" online on epoch "+fmt.Sprint(after.Epoch), func() bool {
+		var last string
+		if !waitSoft(90*time.Second, func() bool {
 			res, err := callBoxRPC(mn.box, e9CoreAdminEP, true, "fleet.status", nil)
 			if err != nil {
+				last = "fleet.status: " + err.Error()
 				return false
 			}
+			last = string(res)
 			var fst fleetd.Status
 			return json.Unmarshal(res, &fst) == nil && fst.Epoch == after.Epoch && fst.Link == "up"
-		})
+		}) {
+			jl, _ := mn.box.exec("journalctl", "-u", "trellis-boot.service", "-n", "40", "--no-pager", "-o", "cat")
+			t.Logf("%s last fleet.status: %s\ntrellis-boot journal:\n%s", mn.host, last, jl)
+			t.Fatalf("%s did not come online on epoch %d", mn.host, after.Epoch)
+		}
 	}
 	res := rig.ovCallAdmin(t, "ledger.verify", nil)
 	var ver map[string]any
