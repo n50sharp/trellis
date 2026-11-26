@@ -262,17 +262,45 @@ type traceSpan struct {
 
 func (r *e9Rig) traces(t *testing.T, node string) ([]traceSpan, string) {
 	t.Helper()
+	spans, raw, err := r.tracesSoft(t, node)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return spans, raw
+}
+
+// tracesSoft is traces for polling: a non-200 (the mission app behind a just-restarted overlord answers 502 until it
+// is up) or an undecodable body is an error to retry, not a failure.
+func (r *e9Rig) tracesSoft(t *testing.T, node string) ([]traceSpan, string, error) {
+	t.Helper()
 	code, b := r.ownerJSON(t, "GET", "/mission/api/traces?limit=2000&node="+url.QueryEscape(node), nil)
 	if code != 200 {
-		t.Fatalf("GET traces: status %d: %s", code, string(b))
+		return nil, string(b), fmt.Errorf("GET traces: status %d: %s", code, string(b))
 	}
 	var out struct {
 		Spans []traceSpan `json:"spans"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
-		t.Fatalf("decode traces: %v", err)
+		return nil, string(b), fmt.Errorf("decode traces: %v", err)
 	}
-	return out.Spans, string(b)
+	return out.Spans, string(b), nil
+}
+
+// tracesSoft is traces for a poll right after the overlord restarted: its app answers 502 until trellis-aux is up
+// again, which is not yet a failure.
+func (r *e9Rig) tracesSoft(t *testing.T, node string) ([]traceSpan, bool) {
+	t.Helper()
+	code, b := r.ownerJSON(t, "GET", "/mission/api/traces?limit=2000&node="+url.QueryEscape(node), nil)
+	if code != 200 {
+		return nil, false
+	}
+	var out struct {
+		Spans []traceSpan `json:"spans"`
+	}
+	if json.Unmarshal(b, &out) != nil {
+		return nil, false
+	}
+	return out.Spans, true
 }
 
 func countSpans(spans []traceSpan, name string) int {
@@ -545,8 +573,8 @@ func f3Traces(t *testing.T, fr *run, ts *tailScript, st *tailState) {
 	}
 	rig.startOverlord(t)
 	waitUntil(t, 60*time.Second, "minion 2's step spans appear on the overlord (gap filled)", func() bool {
-		s, _ := rig.traces(t, node2)
-		return countSpans(s, "chat") > chatBefore
+		s, ok := rig.tracesSoft(t, node2)
+		return ok && countSpans(s, "chat") > chatBefore
 	})
 	waitUntil(t, 60*time.Second, "metrics show lag back at 0", func() bool {
 		var m struct {
