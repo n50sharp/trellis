@@ -60,6 +60,15 @@ function ensureAssistProfile(configDir: string): void {
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
 
+// The core validates every fleet payload against its schema (payloads/terminal.run.json requires request_id, command and
+// approved_by), so the open_app/close_app carrier must satisfy it. `command` is only a marker: the minion handles
+// open_app/close_app before any terminal handler sees the payload (wire_ui_minion.ts), so it is never run.
+export function openAppCarrier(requestId: string, msg: { open_app?: unknown; close_app?: unknown }): Record<string, unknown> {
+  const body = (msg.open_app ?? msg.close_app) as { by?: unknown } | undefined;
+  const by = typeof body?.by === "string" && body.by ? body.by : "owner";
+  return { request_id: requestId, command: msg.open_app ? "open_app" : "close_app", approved_by: `human:${by}`, ...msg };
+}
+
 export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   const { port, onError } = deps;
   let machinesWarned = false;
@@ -210,7 +219,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
         timer.unref?.();
         pending.set(requestId, { node, resolve: (a) => { clearTimeout(timer); resolve(a); } });
-        port.call("fleet.send", { kind: "terminal.run", to: node, payload: { request_id: requestId, ...msg } }).catch((err) => {
+        port.call("fleet.send", { kind: "terminal.run", to: node, payload: openAppCarrier(requestId, msg) }).catch((err) => {
           clearTimeout(timer);
           pending.delete(requestId);
           reject(err instanceof Error ? err : new Error(String(err)));

@@ -231,6 +231,10 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     assert.deepEqual([s.kind, s.to, s.payload.open_app.url, s.payload.open_app.mission_id, s.payload.open_app.by], ["terminal.run", "m1.example.test", "http://wiki.lan:3000/", "mis1", "alice"]);
     assert.equal(events[0].kind, "pane_opened");
     assert.equal(events[0].payload.machine, "m1.example.test");
+    // the core rejects a terminal.run payload without the schema's required fields (found live: every Open app answered 504)
+    const schema = JSON.parse(fs.readFileSync(new URL("../../../../core/internal/fleet/schema/payloads/terminal.run.json", import.meta.url), "utf8")) as { required: string[] };
+    for (const r of schema.required) assert.ok(s.payload[r] !== undefined && s.payload[r] !== "", `terminal.run payload lacks required ${r}`);
+    assert.equal(s.payload.approved_by, "human:alice");
 
     // a new host: refused until ticked, then permitted for this mission+machine only, stored in the state dir
     assert.equal((await post({ node_id: "m1.example.test", url: "http://new.lan:5000/" })).body.error.code, "E_APPROVAL_REQUIRED");
