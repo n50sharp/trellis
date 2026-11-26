@@ -236,6 +236,15 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     for (const r of schema.required) assert.ok(s.payload[r] !== undefined && s.payload[r] !== "", `terminal.run payload lacks required ${r}`);
     assert.equal(s.payload.approved_by, "human:alice");
 
+    // the overlord itself (fleet.status top-level node_id) is not a canvas machine: plain 400, nothing sent
+    const sentBefore = core.sent.length;
+    status = { ...status, node_id: "ov.example.test" };
+    const ov = await post({ node_id: "ov.example.test", url: "http://wiki.lan:3000/" });
+    assert.equal(ov.status, 400, JSON.stringify(ov.body));
+    assert.equal(ov.body.error.message, "The main machine cannot open apps in a canvas; pick a minion");
+    assert.equal(core.sent.length, sentBefore);
+    status = { nodes: status.nodes, health: status.health };
+
     // a new host: refused until ticked, then permitted for this mission+machine only, stored in the state dir
     assert.equal((await post({ node_id: "m1.example.test", url: "http://new.lan:5000/" })).body.error.code, "E_APPROVAL_REQUIRED");
     assert.equal(core.sent.length, 1);

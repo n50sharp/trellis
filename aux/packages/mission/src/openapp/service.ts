@@ -60,6 +60,8 @@ export interface MachineInfo {
   node_id: string;
   name: string;
   online: boolean;
+  /** the main machine (overlord): it has no browser pane controller for canvases, only minions do */
+  overlord?: boolean;
 }
 
 export interface OpenAppDeps {
@@ -121,6 +123,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
     if (typeof nodeId !== "string" || nodeId.trim() === "") throw new OpenAppError("E_BAD_REQUEST", 400, "node_id is required");
     const m = await d.machine(nodeId);
     if (!m) throw new OpenAppError("E_NOT_FOUND", 404, `machine ${nodeId} is not in this fleet`);
+    if (m.overlord) throw new OpenAppError("E_BAD_REQUEST", 400, "The main machine cannot open apps in a canvas; pick a minion");
     if (!m.online) throw new OpenAppError("E_CONFLICT", 409, `${m.name} is offline; try again when it is back`);
     return m;
   }

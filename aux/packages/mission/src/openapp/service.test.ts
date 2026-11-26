@@ -13,7 +13,7 @@ function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: str
   const events: any[] = [];
   const permits = createPermitStore(opts.file);
   const openApp = createOpenApp({
-    machine: async (id) => (id === "m1.test" ? { node_id: id, name: "build-box", online: opts.online ?? true } : null),
+    machine: async (id) => (id === "m1.test" ? { node_id: id, name: "build-box", online: opts.online ?? true } : id === "ov.test" ? { node_id: id, name: "main-box", online: true, overlord: true } : null),
     ask: async (node, _rid, msg) => {
       asked.push({ node, msg });
       const a = opts.answer ?? { pane_id: "p-1" };
@@ -103,6 +103,19 @@ test("an allow does not get recorded when the machine fails to open the app", as
     assert.equal(out.body.error.code, "E_PANE_LAUNCH");
     assert.equal(out.body.error.message, "chrome failed to start: access denied", "the machine's text unchanged");
     assert.equal(r.permits.list("mis1").length, 0);
+    assert.equal(r.events.length, 0);
+  } finally { await s.close(); }
+});
+
+test("the main machine (overlord) is a plain 400 and nothing is asked or audited", async () => {
+  const r = rig();
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "ov.test", url: "http://wiki.lan:3000/" });
+    assert.equal(out.status, 400);
+    assert.equal(out.body.error.code, "E_BAD_REQUEST");
+    assert.equal(out.body.error.message, "The main machine cannot open apps in a canvas; pick a minion");
+    assert.equal(r.asked.length, 0);
     assert.equal(r.events.length, 0);
   } finally { await s.close(); }
 });
