@@ -15,12 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/errs"
-	"trellis.dev/core/internal/supervisor"
 )
 
 // Config holds the [pane] core.toml settings (spec 008 decision A).
@@ -175,9 +175,10 @@ func buildArgvForOS(goos string, cfg Config, agent accounts.Agent, origin string
 	}
 	cdpFlag := "--remote-debugging-pipe"
 	if goos == "windows" {
-		cdpFlag = "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
+		// io-pipes never answered under the agent account; see bridge.go.
+		cdpFlag = "--remote-debugging-port=0"
 	}
-	return []string{
+	argv := []string{
 		filepath.Clean(cfg.ChromiumPath),
 		"--headless",
 		"--no-sandbox",
@@ -194,5 +195,9 @@ func buildArgvForOS(goos string, cfg Config, agent accounts.Agent, origin string
 		"--disable-gpu",
 		"--hide-scrollbars",
 		"--mute-audio",
-	}, nil
+	}
+	if goos == "windows" {
+		argv = slices.Insert(argv, 4, "--remote-debugging-address=127.0.0.1")
+	}
+	return argv, nil
 }

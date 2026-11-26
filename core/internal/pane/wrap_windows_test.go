@@ -67,18 +67,14 @@ func TestWrapLaunchWindowsSpecAndArgv(t *testing.T) {
 	if spec.Dir != home || spec.Caps != caps {
 		t.Fatalf("Dir=%q Caps=%+v, want Dir=%q Caps=%+v", spec.Dir, spec.Caps, home, caps)
 	}
-	if len(spec.ExtraFiles) != 2 || spec.ExtraFiles[0] != inR || spec.ExtraFiles[1] != outW {
-		t.Fatalf("ExtraFiles = %v, want [inR, outW]", spec.ExtraFiles)
-	}
-	if len(toClose) != 2 || toClose[0] != inR || toClose[1] != outW {
-		t.Fatalf("toClose = %v, want [inR, outW]", toClose)
+	if len(spec.ExtraFiles) != 0 || len(toClose) != 0 {
+		t.Fatalf("loopback bridge owns the pipes: ExtraFiles=%v toClose=%v", spec.ExtraFiles, toClose)
 	}
 	if !slices.Contains(spec.Args, "--no-sandbox") {
 		t.Fatalf("Args missing --no-sandbox: %q", spec.Args)
 	}
-	wantCDP := "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
-	if !slices.Contains(spec.Args, wantCDP) {
-		t.Fatalf("Args missing %q: %q", wantCDP, spec.Args)
+	if !slices.Contains(spec.Args, "--remote-debugging-port=0") || !slices.Contains(spec.Args, "--remote-debugging-address=127.0.0.1") {
+		t.Fatalf("Args missing loopback debugging flags: %q", spec.Args)
 	}
 	if slices.Contains(spec.Args, "--remote-debugging-pipe") {
 		t.Fatalf("Windows Args must not contain --remote-debugging-pipe: %q", spec.Args)

@@ -14,7 +14,6 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/errs"
-	"trellis.dev/core/internal/supervisor"
 )
 
 func TestOriginValidationTable(t *testing.T) {
@@ -75,16 +74,17 @@ func TestBuildArgvGolden(t *testing.T) {
 		t.Fatalf("BuildArgv: %v", err)
 	}
 	wantProfile := filepath.Join(ag.Home, "panes", Slug(origin))
-	wantCDP := "--remote-debugging-pipe"
+	cdp := []string{"--remote-debugging-pipe"}
 	if runtime.GOOS == "windows" {
-		wantCDP = "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
+		cdp = []string{"--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"}
 	}
-	want := []string{
+	want := append([]string{
 		filepath.Clean(cfg.ChromiumPath),
 		"--headless",
 		"--no-sandbox",
-		wantCDP,
-		"--user-data-dir=" + wantProfile,
+	}, cdp...)
+	want = append(want,
+		"--user-data-dir="+wantProfile,
 		"--window-size=1280,800",
 		"--proxy-server=http://127.0.0.1:20001",
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -96,7 +96,7 @@ func TestBuildArgvGolden(t *testing.T) {
 		"--disable-gpu",
 		"--hide-scrollbars",
 		"--mute-audio",
-	}
+	)
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("BuildArgv mismatch:\ngot:  %q\nwant: %q", argv, want)
 	}
@@ -123,7 +123,7 @@ func TestBuildArgvGolden(t *testing.T) {
 	}
 }
 
-func TestBuildArgvWindowsIOPipes(t *testing.T) {
+func TestBuildArgvWindowsLoopbackPort(t *testing.T) {
 	cfg := Config{
 		Enabled:        true,
 		ChromiumPath:   "/opt/trellis/chromium/chrome-headless-shell.exe",
@@ -137,12 +137,20 @@ func TestBuildArgvWindowsIOPipes(t *testing.T) {
 	if !slices.Contains(argv, "--no-sandbox") {
 		t.Fatalf("Windows argv missing --no-sandbox: %q", argv)
 	}
-	wantCDP := "--remote-debugging-io-pipes=" + supervisor.ExtraHandlesPlaceholder
-	if !slices.Contains(argv, wantCDP) {
-		t.Fatalf("Windows argv missing %q: %q", wantCDP, argv)
+	for _, want := range []string{"--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"} {
+		if !slices.Contains(argv, want) {
+			t.Fatalf("Windows argv missing %q: %q", want, argv)
+		}
 	}
-	if slices.Contains(argv, "--remote-debugging-pipe") {
-		t.Fatalf("Windows argv must not contain --remote-debugging-pipe: %q", argv)
+	for _, a := range argv {
+		if a == "--remote-debugging-pipe" || strings.HasPrefix(a, "--remote-debugging-io-pipes") {
+			t.Fatalf("Windows argv must not use pipes (they never answered under the agent account): %q", argv)
+		}
+	}
+	// Linux stays on the pipe.
+	lin, _ := buildArgvForOS("linux", cfg, ag, "https://shop.example", Viewport{W: 1280, H: 800}, 20001)
+	if !slices.Contains(lin, "--remote-debugging-pipe") || slices.Contains(lin, "--remote-debugging-address=127.0.0.1") {
+		t.Fatalf("linux argv changed: %q", lin)
 	}
 }
 
