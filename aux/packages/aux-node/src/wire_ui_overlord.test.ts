@@ -376,7 +376,9 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
   const localPanes = { async snapshot() { return { text: "page" }; }, async act(...a: unknown[]) { acts.push(a); return { ok: true, step: 1, kind: "click", summary: "clicked e5" }; } };
   const replies = [
     { say: "Clicking here.", patch: null, pane_act: { node: "ov.example.test", pane_id: "pL", kind: "click", ref: "e5" } },
+    { say: "Clicked it.", patch: null }, // the loop hands the click's result back; the agent ends with a plain answer
     { say: "Reading there.", patch: null, pane_act: { node: "m1.example.test", pane_id: "pM", kind: "snapshot" } },
+    { say: "The minion page lists Missions.", patch: null },
   ];
   const turn = async () => ({ text: JSON.stringify(replies.shift()) });
   const ui = wireUiOverlord({ port: core, append: async () => [], router: {}, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: turn as never, localPanes: localPanes as never });
@@ -389,7 +391,7 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
     const a = await ask("click it");
     assert.equal(acts.length, 1);
     assert.deepEqual(acts[0], ["pL", "overlord", { kind: "click", ref: "e5" }, undefined]);
-    assert.match(a.say, /Done: click on ov\.example\.test\. step 1 click: clicked e5/);
+    assert.match(a.say, /^Clicked it\.[\s\S]*Done: click on ov\.example\.test\. step 1 click: clicked e5/);
     assert.equal(core.calls.some((c) => c.method === "fleet.send"), false);
 
     const pending = ask("read the minion page");
@@ -402,7 +404,7 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
     const answer = { request_id: sent.params.payload.request_id, exit_code: 0, output: "", truncated: false, decision: "permit", pane_op_result: { text: "[e1] Missions link" } };
     for (const s of core.subs) if (s.kinds.includes("terminal.out")) s.cb({ from: "m1.example.test", envelope: { kind: "terminal.out", payload: answer } } as never);
     const b = await pending;
-    assert.match(b.say, /Done: snapshot on m1\.example\.test\. \[e1\] Missions link/);
+    assert.match(b.say, /^The minion page lists Missions\.[\s\S]*Done: snapshot on m1\.example\.test\. \[e1\] Missions link/);
   } finally {
     server.close();
     await ui.close?.();

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createAssist, NO_MODEL } from "./assist.ts";
+import { createAssist, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
 
 function scripted(replies: string[]) {
   const prompts: string[] = [];
@@ -123,4 +123,48 @@ test("operate prompt without canvas context says nothing is on screen", async ()
   const a = createAssist({ runTurn: s.runTurn });
   await a.ask({ screen: "operate", text: "hi", mission_id: "m1" });
   assert.match(s.prompts[0]!, /No app is shown on the canvas/);
+});
+
+test("Click Agents: snapshot first, then the click with the ref from the snapshot, then a plain answer (one request, three turns)", async () => {
+  const pane = { node: "n_min", pane_id: "p1" };
+  const s = scripted([
+    JSON.stringify({ say: "Reading the page.", patch: null, pane_act: { ...pane, kind: "snapshot" } }),
+    JSON.stringify({ say: "Clicking Agents.", patch: null, pane_act: { ...pane, kind: "click", ref: "e7", intent: "open Agents" } }),
+    JSON.stringify({ say: "I clicked Agents; the page now shows Nine agents. one console.", patch: null }),
+  ]);
+  const ops: Array<Record<string, unknown>> = [];
+  const a = createAssist({
+    runTurn: s.runTurn,
+    paneAct: async (op) => (ops.push(op), op.kind === "snapshot" ? '<untrusted source="pane">[e7] link "Agents"</untrusted>' : "step 1 click: ok (Agents)"),
+  });
+  const r = await a.ask({ screen: "operate", text: "Click Agents in the left menu", mission_id: "m1" });
+  assert.deepEqual(ops.map((o) => [o.kind, o.ref]), [["snapshot", undefined], ["click", "e7"]]);
+  assert.equal(s.prompts.length, 3);
+  assert.match(s.prompts[1]!, /Owner: Click Agents in the left menu/); // the follow-up carries the request again
+  assert.match(s.prompts[1]!, /1\. ok snapshot on node n_min pane p1:\n<untrusted source="pane">\[e7\] link "Agents"/); // and what the snapshot returned
+  assert.match(s.prompts[2]!, /2\. ok click ref e7 on node n_min/);
+  assert.match(r.say, /^I clicked Agents; the page now shows Nine agents\. one console\./); // the agent's last words, not a page dump
+  assert.match(r.say, /Done: click on n_min\. step 1 click: ok \(Agents\)/);
+  assert.equal(r.acted?.op.kind, "click");
+});
+
+test("the loop stops at MAX_PANE_STEPS, on a refusal and on a follow-up that is not JSON", async () => {
+  const again = JSON.stringify({ say: "More.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "scroll" } });
+  const endless = scripted(Array.from({ length: 20 }, () => again));
+  let n = 0;
+  const r = await createAssist({ runTurn: endless.runTurn, paneAct: async () => (n++, "ok") }).ask({ screen: "operate", text: "go on", mission_id: "m" });
+  assert.equal(n, MAX_PANE_STEPS);
+  assert.equal(endless.prompts.length, MAX_PANE_STEPS); // first turn + one follow-up per step except the last
+  assert.ok(r.say.startsWith("More."));
+  const no = scripted([JSON.stringify({ say: "Clicking.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click", ref: "e1" } }), again]);
+  let m = 0;
+  const denied = await createAssist({ runTurn: no.runTurn, paneAct: async () => { m++; throw new Error("E_FORBIDDEN: the owner denied it"); } }).ask({ screen: "operate", text: "x", mission_id: "m" });
+  assert.equal(m, 1); // a refusal is not retried
+  assert.equal(no.prompts.length, 1);
+  assert.match(denied.say, /Could not do it: click on n1\. E_FORBIDDEN: the owner denied it/);
+  const junk = scripted([again, "words, not JSON"]);
+  let k = 0;
+  const j = await createAssist({ runTurn: junk.runTurn, paneAct: async () => (k++, "ok") }).ask({ screen: "operate", text: "x", mission_id: "m" });
+  assert.equal(k, 1);
+  assert.match(j.say, /^More\.\n\nDone: scroll on n1\. ok/);
 });
