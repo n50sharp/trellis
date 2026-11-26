@@ -14,11 +14,39 @@
     <div id="flow-slot"></div>
 
     <header class="topbar card">
-      <div class="topbar-brand">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <h1>Trellis<span>.</span></h1>
-        <span id="mission-state" class="status-pill state-draft">No mission</span>
-        <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
+      <div class="topbar-head">
+        <div class="topbar-brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <h1>Trellis<span>.</span></h1>
+          <span id="mission-state" class="status-pill state-draft">No mission</span>
+          <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
+        </div>
+        <div id="menu-wrap" class="menu-wrap">
+          <button
+            id="menu-toggle-btn"
+            type="button"
+            class="btn btn-small"
+            aria-expanded="false"
+            aria-haspopup="menu"
+            aria-controls="operate-menu"
+          >
+            ☰ Menu
+          </button>
+          <div id="operate-menu" class="operate-menu card" role="menu" hidden>
+            <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
+            <div class="menu-divider" role="separator"></div>
+            <div class="menu-group" role="group" aria-label="Settings">
+              <div class="menu-group-label">Settings</div>
+              <a id="menu-settings-owner" class="menu-item" role="menuitem" href="./welcome.html">Owner and AI</a>
+              <a id="menu-settings-missions" class="menu-item" role="menuitem" href="./mission-setup.html">Missions</a>
+              <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
+            </div>
+            <div class="menu-divider" role="separator"></div>
+            <button id="menu-reset-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
+              Start setup again (reset)...
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="topbar-controls">
@@ -40,32 +68,6 @@
           Plan &amp; approvals <span id="approvals-badge" class="count-pill" hidden>0</span>
         </button>
         <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
-        <div id="menu-wrap" class="menu-wrap">
-          <button
-            id="menu-toggle-btn"
-            type="button"
-            class="btn btn-small"
-            aria-expanded="false"
-            aria-haspopup="menu"
-            aria-controls="operate-menu"
-          >
-            Menu
-          </button>
-          <div id="operate-menu" class="operate-menu card" role="menu" hidden>
-            <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
-            <div class="menu-divider" role="separator"></div>
-            <div class="menu-group" role="group" aria-label="Settings">
-              <div class="menu-group-label">Settings</div>
-              <a id="menu-settings-owner" class="menu-item" role="menuitem" href="./welcome.html">Owner and AI</a>
-              <a id="menu-settings-missions" class="menu-item" role="menuitem" href="./mission-setup.html">Missions</a>
-              <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
-            </div>
-            <div class="menu-divider" role="separator"></div>
-            <button id="menu-reset-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
-              Reset setup...
-            </button>
-          </div>
-        </div>
         <div id="stop-slot"></div>
       </div>
     </header>

@@ -601,17 +601,33 @@ test("alerts drawer tab reads bare array from /chat and terminal slot remounts o
 
 test("operate.html header menu entries, targets, and reset dialog copy match contract", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
   assert.match(html, /id="new-mission-btn"[^>]*href="\.\/mission-setup\.html\?new=1"/);
-  assert.match(html, /id="menu-toggle-btn"[^>]*>[\s\S]*Menu[\s\S]*<\/button>/);
+  assert.match(html, /id="menu-toggle-btn"[^>]*class="btn btn-small"[^>]*>[\s\S]*☰ Menu[\s\S]*<\/button>/);
   assert.match(html, /id="menu-new-mission"[^>]*href="\.\/mission-setup\.html\?new=1"[^>]*>New mission<\/a>/);
   assert.match(html, /id="menu-settings-owner"[^>]*href="\.\/welcome\.html"[^>]*>Owner and AI<\/a>/);
   assert.match(html, /id="menu-settings-missions"[^>]*href="\.\/mission-setup\.html"[^>]*>Missions<\/a>/);
   assert.match(html, /id="menu-settings-team"[^>]*href="\.\/team\.html"[^>]*>Team<\/a>/);
-  assert.match(html, /id="menu-reset-btn"[^>]*>[\s\S]*Reset setup\.\.\.[\s\S]*<\/button>/);
+  assert.match(html, /id="menu-reset-btn"[^>]*>[\s\S]*Start setup again \(reset\)\.\.\.[\s\S]*<\/button>/);
   assert.match(
     html,
     /Start the setup again from the Welcome page\? Your missions, machines and AI key are kept\./,
   );
+
+  // Menu toggle is in the first header row (.topbar-head) and is the last control of that row
+  const headMatch = html.match(/<div class="topbar-head">([\s\S]*?)<div class="topbar-controls">/);
+  assert.ok(headMatch, "header must have .topbar-head as the first row before .topbar-controls");
+  const firstRow = headMatch[1];
+  assert.ok(firstRow.includes('id="menu-toggle-btn"'), "menu toggle must be in the first header row");
+  const afterMenuClose = firstRow.slice(firstRow.indexOf('id="menu-reset-btn"'));
+  const afterResetButton = afterMenuClose.slice(afterMenuClose.indexOf("</button>") + "</button>".length);
+  assert.doesNotMatch(afterResetButton, /<(?:button|a|select|input)\b/i, "menu toggle must be the last control in the first header row");
+
+  // Header container and rows use flex-wrap, and dropdown is bounded inside viewport
+  assert.match(css, /\.topbar\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.topbar-head\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.topbar-brand,\s*\.topbar-controls\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.operate-menu\s*\{[^}]*right:\s*0;[^}]*max-width:\s*calc\(100vw - 16px\)/);
 });
 
 test("menu opens/closes, Reset setup opens dialog, Cancel closes without fetch, Reset posts confirm and navigates", async () => {

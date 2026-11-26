@@ -27,9 +27,21 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   padding: 10px 14px;
   border-radius: 10px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.topbar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .topbar-brand,
@@ -38,6 +50,12 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.topbar-controls {
+  width: 100%;
 }
 
 .topbar-brand h1 {
@@ -159,6 +177,16 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.stage-slot .stage-bar,
+.stage-slot .stage-bar-wrap {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .mode-slot[hidden],
@@ -407,6 +435,8 @@ select {
 
 .menu-wrap {
   position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .operate-menu {
@@ -414,6 +444,7 @@ select {
   right: 0;
   top: calc(100% + 6px);
   min-width: 200px;
+  max-width: calc(100vw - 16px);
   z-index: 50;
   padding: 6px;
   border-radius: 10px;
