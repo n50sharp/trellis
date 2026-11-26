@@ -394,7 +394,13 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
 
 function rpcLine(method: string, params: unknown): string {
   const id = randomUUID();
-  const p = params && typeof params === "object" && !Array.isArray(params) ? { ...(params as object), request_id: id } : params;
+  // A request_id the caller names in params is its own (term.run records its ledger result under it): keep it; the
+  // top-level request_id stays this call's transport idempotency key.
+  const named = (params as { request_id?: unknown } | null | undefined)?.request_id;
+  const p =
+    params && typeof params === "object" && !Array.isArray(params)
+      ? { ...(params as object), request_id: typeof named === "string" && named.trim() !== "" ? named : id }
+      : params;
   return `${JSON.stringify({ jsonrpc: "2.0", id, request_id: id, method, params: p })}\n`;
 }
 
