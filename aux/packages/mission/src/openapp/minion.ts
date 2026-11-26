@@ -36,7 +36,20 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
       const request_id = p.request_id;
       if (seen.has(request_id)) return; // a redelivered request opens one pane
       seen.add(request_id);
-      const reply = (open_app_result: Record<string, unknown>): Promise<unknown> => d.send("terminal.out", { request_id, open_app_result }).catch(d.onError);
+      // The core validates every fleet payload: terminal.out requires request_id, exit_code, output, truncated and decision
+      // (payloads/terminal.out.json). The answer proper rides in open_app_result; the rest is the schema's envelope.
+      const reply = (open_app_result: Record<string, unknown>): Promise<unknown> => {
+        const err = open_app_result.error as { message?: unknown } | undefined;
+        return d.send("terminal.out", {
+          request_id,
+          exit_code: err ? 1 : 0,
+          output: "",
+          truncated: false,
+          decision: err ? "stopped" : "permit",
+          ...(err && typeof err.message === "string" ? { error: err.message } : {}),
+          open_app_result,
+        }).catch(d.onError);
+      };
       const fail = (code: string, message: string): Promise<unknown> => reply({ error: { code, message } });
       try {
         const panes = d.panes();

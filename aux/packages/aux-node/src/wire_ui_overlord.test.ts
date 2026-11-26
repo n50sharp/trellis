@@ -244,6 +244,10 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     assert.equal(ov.body.error.message, "Opening apps on the main machine is coming soon; pick the Linux minion for now");
     assert.equal(core.sent.length, sentBefore);
     status = { nodes: status.nodes, health: status.health };
+    // real fleet.status has no top-level node_id: GET /machines then lists the overlord as "overlord" and the picker sends that
+    const ov2 = await post({ node_id: "overlord", url: "http://wiki.lan:3000/" });
+    assert.equal(ov2.status, 400, JSON.stringify(ov2.body));
+    assert.equal(core.sent.length, sentBefore);
 
     // a new host: refused until ticked, then permitted for this mission+machine only, stored in the state dir
     assert.equal((await post({ node_id: "m1.example.test", url: "http://new.lan:5000/" })).body.error.code, "E_APPROVAL_REQUIRED");

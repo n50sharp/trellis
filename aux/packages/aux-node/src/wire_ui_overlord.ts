@@ -202,10 +202,14 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       machine: async (nodeId) => {
         const st = ((await deps.fleetStatus()) ?? {}) as { node_id?: string; host?: string; nodes?: Array<{ node_id?: string; role?: string; state?: string; host?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
         // the overlord's own id: fleet.status top level (what GET /machines lists as the overlord row), else core.hello
-        let self = typeof st.node_id === "string" ? st.node_id : "";
-        if (!self) self = String(((await Promise.resolve(port.call("core.hello", {})).catch(() => undefined)) as { node_id?: string } | undefined)?.node_id ?? "");
+        // GET /machines (ops/machines.ts) names the overlord row "overlord" when fleet.status has no node_id, and the real core answers none
+        // there, so the picker sends that literal; core.hello's own id counts too.
+        const selves = new Set<string>(["overlord"]);
+        if (typeof st.node_id === "string" && st.node_id) selves.add(st.node_id);
+        const hello = (await Promise.resolve(port.call("core.hello", {})).catch(() => undefined)) as { node_id?: string } | undefined;
+        if (typeof hello?.node_id === "string" && hello.node_id) selves.add(hello.node_id);
         const n = (st.nodes ?? []).find((x) => x.node_id === nodeId && x.state !== "revoked");
-        if ((self && nodeId === self) || n?.role === "overlord") return { node_id: nodeId, name: st.host || n?.host || nodeId, online: true, overlord: true };
+        if (!n?.node_id && selves.has(nodeId) || n?.role === "overlord") return { node_id: nodeId, name: st.host || n?.host || nodeId, online: true, overlord: true };
         if (!n) return null;
         const down = (st.health ?? []).some((h) => h.node_id === nodeId && h.state === "unhealthy");
         return { node_id: nodeId, name: n.host || n.name || nodeId, online: n.state === "active" && !down };

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs";
 import { createOpenAppMinion } from "./minion.ts";
+
+// the core rejects a terminal.out without these (found live: Open app timed out because the minion's answer was refused)
+const OUT_SCHEMA = JSON.parse(fs.readFileSync(new URL("../../../../../core/internal/fleet/schema/payloads/terminal.out.json", import.meta.url), "utf8")) as { required: string[]; properties: { decision: { enum: string[] } } };
+function assertSchema(p: any): void {
+  for (const r of OUT_SCHEMA.required) assert.ok(p[r] !== undefined, `terminal.out payload lacks required ${r}`);
+  assert.ok(OUT_SCHEMA.properties.decision.enum.includes(p.decision), `decision ${p.decision} not in the schema enum`);
+  assert.equal(Number.isInteger(p.exit_code), true);
+}
 
 function rig(over: { panes?: any; agent?: string | undefined } = {}) {
   const sent: Array<{ kind: string; payload: any }> = [];
@@ -23,7 +32,11 @@ test("open_app opens a pane on the node's controller with the mission stamp and 
   assert.equal(r.opened[0].agentId, "ag1");
   assert.equal(r.opened[0].url, "http://wiki.lan:3000/x");
   assert.deepEqual(r.opened[0].stamp, { source: "owner_open_app", mission_id: "mis1", opened_by: "alice" });
-  assert.deepEqual(r.sent, [{ kind: "terminal.out", payload: { request_id: "r1", open_app_result: { pane_id: "p-9", url: "http://wiki.lan:3000/x" } } }]);
+  assert.equal(r.sent.length, 1);
+  assert.equal(r.sent[0]!.kind, "terminal.out");
+  assertSchema(r.sent[0]!.payload);
+  assert.deepEqual([r.sent[0]!.payload.request_id, r.sent[0]!.payload.exit_code, r.sent[0]!.payload.decision], ["r1", 0, "permit"]);
+  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "p-9", url: "http://wiki.lan:3000/x" });
   await r.m.handle(msg); // redelivery
   assert.equal(r.opened.length, 1);
 });
@@ -33,6 +46,8 @@ test("a controller failure is answered with its own text; a bad url never reache
   const r = rig({ panes: { open: async () => { throw bad; }, close: async () => {} } });
   await r.m.handle({ request_id: "r2", open_app: { url: "http://h:1/" } });
   assert.deepEqual(r.sent[0]!.payload.open_app_result, { error: { code: "E_PANE_LAUNCH", message: "spawn chrome.exe ENOENT" } });
+  assertSchema(r.sent[0]!.payload);
+  assert.deepEqual([r.sent[0]!.payload.exit_code, r.sent[0]!.payload.decision, r.sent[0]!.payload.error], [1, "stopped", "spawn chrome.exe ENOENT"]);
   const r2 = rig();
   await r2.m.handle({ request_id: "r3", open_app: { url: "file:///etc/passwd" } });
   assert.equal(r2.opened.length, 0);

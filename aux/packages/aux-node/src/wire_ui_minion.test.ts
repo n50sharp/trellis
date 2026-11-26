@@ -228,7 +228,7 @@ test("terminal.run with open_app opens a pane (not a command) and answers termin
     core.emit("terminal.run", { request_id: "o1", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/", by: "alice" } });
     await until(() => sent(core).length === 1, "terminal.out");
     assert.equal(sent(core)[0]!.params.kind, "terminal.out");
-    assert.deepEqual(sent(core)[0]!.params.payload, { request_id: "o1", open_app_result: { pane_id: "p-5", url: "http://wiki.lan:3000/" } });
+    assert.deepEqual(sent(core)[0]!.params.payload, { request_id: "o1", exit_code: 0, output: "", truncated: false, decision: "permit", open_app_result: { pane_id: "p-5", url: "http://wiki.lan:3000/" } });
     assert.equal(opened[0].agentId, "agent1");
     assert.equal(opened[0].stamp.mission_id, "mis1");
     assert.ok(!core.calls.some((c) => c.method === "term.run"), "never a command");
