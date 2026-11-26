@@ -116,7 +116,7 @@ test("Open posts {node_id,url,allow} for a new host, hands the pane to the canva
   await new Promise((x) => setTimeout(x, 0));
   const post = r.calls.find((c) => c.init.method === "POST");
   assert.match(post.url, /\/mission\/api\/missions\/mis1\/open-app$/);
-  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://new.lan:5000/", allow: true });
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://new.lan:5000/", canvas: "main", allow: true });
   assert.deepEqual(r.opened, [{ pane_id: "p-1", node_id: "m1", node_name: "build-box", url: "http://new.lan:5000/", title: "http://new.lan:5000/", origin: "http://new.lan:5000/", canvas: "main" }]);
   assert.equal(r.q("open-app-form").hidden, true);
 });
@@ -128,7 +128,7 @@ test("a known host posts without allow", async () => {
   r.q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
   const post = r.calls.find((c) => c.init.method === "POST");
-  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://wiki.lan:3000/" });
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://wiki.lan:3000/", canvas: "main" });
 });
 
 test("a server error shows its message plainly with body.error.code, and nothing opens", async () => {
@@ -206,5 +206,16 @@ test("prototype open mode: a new address opens with no allow box and posts no al
   r.q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
   const post = r.calls.find((c) => c.init.method === "POST");
-  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://10.0.0.5:9000/" });
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://10.0.0.5:9000/", canvas: "main" });
+});
+
+test("onOpened carries the title the machine answered, falling back to the address", async () => {
+  const r = rig({ post: (b) => ({ status: 200, body: { pane_id: "p-1", node_id: "m1", url: b.url, title: "Wiki", source: "owner_open_app", opened_by: "ana" } }) });
+  await r.h.open();
+  r.type("http://wiki.lan:3000/x");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  const p = r.opened[0];
+  assert.ok(p, "opened");
+  assert.deepEqual([p.title, p.source, p.opened_by], ["Wiki", "owner_open_app", "ana"]);
 });

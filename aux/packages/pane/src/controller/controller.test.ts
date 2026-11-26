@@ -44,6 +44,38 @@ describe("A10 pane controller", () => {
     await ctl.closeAll("stop");
   });
 
+  test("list carries the open stamp: title, source, opened_by, opened_at and in_canvas (owner Open app labels)", async () => {
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const owner = await ctl.open({ agentId: AGENT, url: "https://shop.example/orders", stamp: { source: "owner_open_app", title: "Shop orders", url: "https://shop.example/orders", opened_by: "human:ana" } });
+    const task = await ctl.open({ agentId: AGENT, url: "https://shop.example/orders", stamp: { mission_id: "m-1", task_id: "t-1" } });
+    ctl.setCanvas({ main: owner.pane.pane_id });
+    const list = ctl.list(AGENT);
+    const o = list.find((p) => p.pane_id === owner.pane.pane_id)!;
+    assert.deepEqual([o.title, o.source, o.opened_by, o.in_canvas], ["Shop orders", "owner_open_app", "human:ana", "main"]);
+    assert.match(o.opened_at, /^\d{4}-\d\d-\d\dT/);
+    assert.equal(o.url, "https://shop.example/orders");
+    const t = list.find((p) => p.pane_id === task.pane.pane_id)!;
+    assert.deepEqual([t.source, t.opened_by, t.in_canvas], ["mission_task", "", "none"]);
+    assert.ok(t.title.length > 0, "a pane without a stamp title still has a title (its host)");
+    ctl.setCanvas({ second: task.pane.pane_id });
+    const again = ctl.list(AGENT);
+    assert.deepEqual([again.find((p) => p.pane_id === owner.pane.pane_id)!.in_canvas, again.find((p) => p.pane_id === task.pane.pane_id)!.in_canvas], ["none", "second"]);
+    await ctl.closeAll("stop");
+  });
+
+  test("open stamp in_canvas puts the pane in that canvas with no pane.canvas call; a later open displaces it", async () => {
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const a = await ctl.open({ agentId: AGENT, url: "https://shop.example/a", stamp: { source: "owner_open_app", in_canvas: "main" } });
+    const b = await ctl.open({ agentId: AGENT, url: "https://shop.example/b", stamp: { source: "owner_open_app", in_canvas: "second" } });
+    const slot = (id: string) => ctl.list(AGENT).find((p) => p.pane_id === id)!.in_canvas;
+    assert.deepEqual([slot(a.pane.pane_id), slot(b.pane.pane_id)], ["main", "second"]);
+    const c = await ctl.open({ agentId: AGENT, url: "https://shop.example/c", stamp: { source: "owner_open_app", in_canvas: "main" } });
+    assert.deepEqual([slot(a.pane.pane_id), slot(b.pane.pane_id), slot(c.pane.pane_id)], ["none", "second", "main"]);
+    await ctl.closeAll("stop");
+  });
+
   test("open: a failed Page.navigate (errorText) answers a clear error naming host and machine, keeps the pane, marks it failed", async () => {
     const core = fakeCore();
     core.browser.failNavigate("net::ERR_NAME_NOT_RESOLVED");

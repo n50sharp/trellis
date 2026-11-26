@@ -105,3 +105,22 @@ test("a failed pane action is told, never hidden; no paneAct dep leaves the answ
   const none = scripted([JSON.stringify({ say: "Trying.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click" } })]);
   assert.equal((await createAssist({ runTurn: none.runTurn }).ask({ screen: "team", text: "x" })).say, "Trying.");
 });
+
+test("operate prompt says which app is on screen in the main canvas", async () => {
+  const s = scripted(['{"say":"ok","patch":null}']);
+  const a = createAssist({ runTurn: s.runTurn });
+  await a.ask({
+    screen: "operate",
+    text: "click Agents",
+    mission_id: "m1",
+    context: { main_canvas: { node_id: "ryzen", pane_id: "p-1", url: "http://x.test:8080/", title: "Mission Control" }, second_canvas: null },
+  });
+  assert.match(s.prompts[0]!, /The app on screen in the main canvas is Mission Control \(http:\/\/x\.test:8080\/\) on ryzen, pane p-1/);
+});
+
+test("operate prompt without canvas context says nothing is on screen", async () => {
+  const s = scripted(['{"say":"ok","patch":null}']);
+  const a = createAssist({ runTurn: s.runTurn });
+  await a.ask({ screen: "operate", text: "hi", mission_id: "m1" });
+  assert.match(s.prompts[0]!, /No app is shown on the canvas/);
+});

@@ -458,7 +458,7 @@ export function resolvePaneSocketPath(override?: string): string {
 }
 
 /** The part of the A10 PaneController the pane tools socket serves. */
-export type PaneRpcController = Pick<PaneController, "open" | "snapshot" | "act" | "yieldLease" | "list">;
+export type PaneRpcController = Pick<PaneController, "open" | "snapshot" | "act" | "yieldLease" | "list"> & Partial<Pick<PaneController, "setCanvas">>;
 
 export interface PaneSocketHandle {
   readonly socketPath: string;
@@ -512,6 +512,12 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
     }
     case "pane.list":
       return { panes: ctl.list(agentId) };
+    case "pane.canvas": {
+      // The Operation page reports which pane each canvas shows; pane.list then answers in_canvas.
+      const slot = (k: string): string | null => (typeof p[k] === "string" && p[k] ? (p[k] as string) : null);
+      ctl.setCanvas?.({ main: slot("main"), second: slot("second") });
+      return { ok: true };
+    }
     default:
       throw new PaneRpcError("E_NOT_FOUND", `unknown method ${method}`);
   }

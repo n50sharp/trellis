@@ -4,6 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { formatCanvasContext, type OperateCanvasContext } from "./context.ts";
 
 export type AssistScreen = "mission" | "team" | "operate";
 
@@ -64,7 +65,7 @@ export interface AssistAnswer {
 }
 
 export interface Assist {
-  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
+  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string): Promise<AssistMessage[]>;
 }
 
@@ -100,7 +101,7 @@ const PANE_HELP =
   '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
   "(one action per answer; kind snapshot reads the page with refs). Never type passwords.";
 
-export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[]): string {
+export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown): string {
   const lines = [
     "You are the overlord assistant.",
     PANE_HELP,
@@ -108,7 +109,10 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     "",
     `Current form values: ${JSON.stringify(form ?? {})}`,
   ];
-  if (screen === "operate") lines.push(`Mission snapshot: ${JSON.stringify(snapshot ?? {})}`);
+  if (screen === "operate") {
+    lines.push(`Mission snapshot: ${JSON.stringify(snapshot ?? {})}`);
+    lines.push(formatCanvasContext(context as OperateCanvasContext | undefined));
+  }
   if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
   lines.push(
     "",
@@ -231,14 +235,14 @@ export function createAssist(deps: AssistDeps): Assist {
     else mem = d;
   };
 
-  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
+  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
     const { screen, text } = input;
     if (!["mission", "team", "operate"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team or operate");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
     if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = sessionId(screen, input.mission_id);
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const prompt = assistPrompt(screen, text, input.form, snapshot, input.canvas);
+    const prompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context);
     const opts = { session_id: sid, profile: "overlord-assist" };
     let raw = await deps.runTurn(prompt, opts);
     let parsed = parseReply(screen, raw);

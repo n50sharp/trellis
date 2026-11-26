@@ -749,7 +749,7 @@ test("Open app...: the new pane shows in that canvas at once, is in both pickers
   await tick();
   await tick();
   const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/open-app"));
-  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", allow: true });
+  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", canvas: "second", allow: true });
   assert.equal(doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-new"), "shown in Canvas 2 at once");
   assert.equal(doc.getElementById("canvas-frame-main").src, embedCanvasHref("n1\0p1"), "Main Canvas unchanged");
   for (const id of ["pane-picker-main", "pane-picker-second"]) {
@@ -876,4 +876,88 @@ test("operate.css layers topbar, menu, drawer, and dialog above canvas panels wi
     dialogZ > menuZ && dialogZ > drawerZ && dialogZ > canvasZ,
     `dialog (${dialogZ}) must be above menu (${menuZ}), drawer (${drawerZ}), and canvas (${canvasZ})`,
   );
+});
+
+test("Agent Chat turns carry context with main_canvas and second_canvas panes", async () => {
+  const { mountAssist } = await import("./assist-panel.mjs");
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: {
+        login: "owner@example.test",
+        missions: [{ mission_id: "m-1", objective: "Test", state: "running" }],
+      },
+    }),
+    "GET /mission/api/missions/m-1/kanban": () => ({
+      status: 200,
+      body: {
+        mission_id: "m-1",
+        columns: {
+          todo: [],
+          assigned: [],
+          in_progress: [
+            { task_id: "t-1", title: "Task 1", minion: "node-1", pane_id: "p-main", app: "https://app.test" },
+            { task_id: "t-2", title: "Task 2", minion: "node-2", pane_id: "p-sec", app: "https://logs.test" },
+          ],
+          needs_you: [],
+          done: [],
+        },
+      },
+    }),
+    "GET /api/panes": () => ({
+      status: 200,
+      body: {
+        panes: [
+          { pane_id: "p-main", node_id: "node-1", title: "App Home", url: "https://app.test/home" },
+          { pane_id: "p-sec", node_id: "node-2", title: "Logs", url: "https://logs.test/tail" },
+        ],
+      },
+    }),
+    "GET /canvas/?pane=node-1%00p-main&embed=1": () => ({ status: 200, body: {} }),
+    "GET /canvas/?pane=node-2%00p-sec&embed=1": () => ({ status: 200, body: {} }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
+    "POST /mission/api/assist": (body) => ({
+      status: 200,
+      body: { msg_id: "am-1", say: "Clicked Agents", patch: null, echoed: body },
+    }),
+  });
+
+  const ctrl = mountOperate(doc, {
+    fetch,
+    sessionStorage: storage,
+    mountKanban: () => ({ close() {} }),
+    mountStop: () => ({ close() {} }),
+    mountStageBar: () => ({ close() {} }),
+    mountTerminal: () => ({ close() {} }),
+    mountFlowNav: () => {},
+    mountAssist,
+  });
+  await ctrl.ready;
+
+  const input = doc.body.querySelector(".assist-input");
+  const form = doc.body.querySelector(".assist-form");
+  input.value = "click Agents";
+  form.dispatch("submit");
+  await new Promise((r) => setTimeout(r, 20));
+
+  const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/assist"));
+  assert.ok(post, "POST /mission/api/assist should be sent");
+  assert.deepEqual(post.body.context, {
+    main_canvas: {
+      node_id: "node-1",
+      pane_id: "p-main",
+      url: "https://app.test/home",
+      title: "App Home",
+    },
+    second_canvas: {
+      node_id: "node-2",
+      pane_id: "p-sec",
+      url: "https://logs.test/tail",
+      title: "Logs",
+    },
+  });
+  ctrl.close();
 });

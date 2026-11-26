@@ -5,7 +5,7 @@
 import { validateAppUrl } from "./url.ts";
 
 export interface OpenAppPanes {
-  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string } }>;
+  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string; title?: string } }>;
   close(paneId: string, reason: string): Promise<void>;
 }
 
@@ -60,11 +60,24 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
           const agentId = await d.agent();
           if (!agentId) return void (await fail("E_UNAVAILABLE", "no agent on this machine"));
-          const stamp: Record<string, string> = { source: "owner_open_app" };
+          const title = typeof open.title === "string" && open.title.trim() ? open.title.trim() : v.value.host;
+          const stamp: Record<string, string> = {
+            source: "owner_open_app",
+            url: v.value.url,
+            title,
+          };
           if (typeof open.mission_id === "string") stamp.mission_id = open.mission_id;
           if (typeof open.by === "string") stamp.opened_by = open.by;
+          if (open.canvas === "main" || open.canvas === "second") stamp.in_canvas = open.canvas;
           const opened = await panes.open({ agentId, url: v.value.url, stamp });
-          return void (await reply({ pane_id: opened.pane.pane_id, url: v.value.url }));
+          const finalTitle = typeof opened.pane.title === "string" && opened.pane.title.trim() ? opened.pane.title : title;
+          return void (await reply({
+            pane_id: opened.pane.pane_id,
+            url: v.value.url,
+            title: finalTitle,
+            source: "owner_open_app",
+            ...(stamp.opened_by ? { opened_by: stamp.opened_by } : {}),
+          }));
         }
         const close = obj(p.close_app);
         if (close && typeof close.pane_id === "string" && close.pane_id) {

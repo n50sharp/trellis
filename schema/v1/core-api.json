@@ -1423,9 +1423,14 @@
     "PaneView": {
       "agent_id": "string",
       "app": "string",
+      "in_canvas": "string",
       "lease": "PaneLeaseView",
       "next_step": "int",
+      "opened_at": "string",
+      "opened_by": "string",
       "pane_id": "string",
+      "source": "string",
+      "title": "string",
       "url": "string"
     },
     "PaneViewport": {

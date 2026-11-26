@@ -32,6 +32,14 @@ export interface PaneInfo {
   lease: { state: LeaseState; holder: string; lease_id?: string };
   opened_at: string;
   next_step: number;
+  /** Label of the pane: the open stamp's title (owner Open app), else the app's host. */
+  title: string;
+  /** Who opened it: the owner's Open app, or a mission task (default). */
+  source: "owner_open_app" | "mission_task";
+  /** Login that opened it (stamp opened_by), "" when none. */
+  opened_by: string;
+  /** Which Operation canvas currently shows the pane. */
+  in_canvas: "main" | "second" | "none";
   /** Set while the pane's last navigation could not reach its address (the pane stays open to retry). */
   nav_error?: NavError;
 }
@@ -84,6 +92,7 @@ export class PaneController {
   private readonly o: ControllerOptions;
   private readonly panes = new Map<string, Pane>();
   private modeGate: ModeGate | null = null;
+  private canvas: { main?: string; second?: string } = {};
 
   constructor(o: ControllerOptions) {
     this.o = o;
@@ -92,6 +101,11 @@ export class PaneController {
   /** Stores the trust-mode gate: panes opened after this call get it, open panes at their next act (spec 012). */
   setModeGate(gate: ModeGate | null): void {
     this.modeGate = gate;
+  }
+
+  /** Records which pane each Operation canvas shows (pane.canvas); pane.list answers it as in_canvas. */
+  setCanvas(slots: { main?: string | null; second?: string | null }): void {
+    this.canvas = { ...(slots.main ? { main: slots.main } : {}), ...(slots.second ? { second: slots.second } : {}) };
   }
 
   get(paneId: string): Pane | undefined {
@@ -171,6 +185,9 @@ export class PaneController {
       });
       cdp.onClose(() => void this.exitReason().then((r) => this.close(id, r)).catch(() => {}));
       this.panes.set(id, pane);
+      // the owner opened it into a canvas: that slot now shows this pane (the stamp carries the slot; operate.mjs does not report picks)
+      const slot = params.stamp?.in_canvas;
+      if (slot === "main" || slot === "second") this.canvas = { ...this.canvas, [slot]: id };
       await appendEvent(api, ev, "pane_opened", { pane_id: id, agent_id: params.agentId, app: v.origin, source: "cdp" });
       // Page.navigate answers {errorText} when the address could not be reached (name not resolved, refused...). It used to be
       // swallowed here with .catch(() => {}), which left a blank white pane and an open that claimed success.
@@ -296,6 +313,7 @@ export class PaneController {
 
   private info(p: Pane): PaneInfo {
     const l = p.lease.state();
+    const stamp = p.ev.stamp ?? {};
     return {
       pane_id: p.id,
       agent_id: p.agentId,
@@ -304,8 +322,20 @@ export class PaneController {
       lease: { state: l.state, holder: l.holder, ...(l.leaseId ? { lease_id: l.leaseId } : {}) },
       opened_at: p.openedAt,
       next_step: p.actor.nextStep,
+      title: stamp.title?.trim() || hostOf(p.app),
+      source: stamp.source === "owner_open_app" ? "owner_open_app" : "mission_task",
+      opened_by: stamp.opened_by ?? "",
+      in_canvas: this.canvas.main === p.id ? "main" : this.canvas.second === p.id ? "second" : "none",
       ...(p.navError ? { nav_error: { ...p.navError } } : {}),
     };
+  }
+}
+
+function hostOf(origin: string): string {
+  try {
+    return new URL(origin).host || origin;
+  } catch {
+    return origin;
   }
 }
 

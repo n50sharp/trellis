@@ -37,7 +37,8 @@ test("ui routes answer through startMissions (overlord)", async () => {
   fs.mkdirSync(path.join(cfg, "agents"));
   fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), 'persona = "p"\nrole = "overlord"\nmodel = "m-old"\ntoolsets = []\n');
   const core = new Core();
-  const turn = async () => ({ text: '{"say":"hello","patch":null}' });
+  const prompts: string[] = [];
+  const turn = async (a: { prompt: string }) => (prompts.push(a.prompt), { text: '{"say":"hello","patch":null}' });
   const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000, configDir: cfg, stateDir: cfg, runTurn: turn } as never)) as MissionsHandle;
   const server = http.createServer((req, res) => void h.http!(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -64,6 +65,12 @@ test("ui routes answer through startMissions (overlord)", async () => {
     const as = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", text: "hi" }) });
     assert.equal(as.status, 200, await as.clone().text());
     assert.equal(((await as.json()) as any).say, "hello");
+
+    // the Operation page sends the canvas panes with the chat turn; the assist prompt names the app on screen
+    const ctx = { main_canvas: { node_id: "ryzen", pane_id: "p-77", url: "http://mc.test/", title: "Mission Control" }, second_canvas: null };
+    const op = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Agents", mission_id: "m1", context: ctx }) });
+    assert.equal(op.status, 200, await op.clone().text());
+    assert.match(prompts[prompts.length - 1]!, /The app on screen in the main canvas is Mission Control \(http:\/\/mc\.test\/\) on ryzen, pane p-77/);
 
     const tp = await fetch(`${base}/team`, { method: "PUT", headers: H, body: JSON.stringify({ members: [{ name: "a" }] }) });
     assert.equal(tp.status, 200);
@@ -226,7 +233,7 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     core.reply = () => ({ open_app_result: { pane_id: "p-77", url: "http://wiki.lan:3000/" } });
     const ok = await post({ node_id: "m1.example.test", url: "http://wiki.lan:3000/" });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.deepEqual(ok.body, { pane_id: "p-77", node_id: "m1.example.test", url: "http://wiki.lan:3000/" });
+    assert.deepEqual(ok.body, { pane_id: "p-77", node_id: "m1.example.test", url: "http://wiki.lan:3000/", title: "http://wiki.lan:3000/", source: "owner_open_app", opened_by: "alice" });
     const s = core.sent[0];
     assert.deepEqual([s.kind, s.to, s.payload.open_app.url, s.payload.open_app.mission_id, s.payload.open_app.by], ["terminal.run", "m1.example.test", "http://wiki.lan:3000/", "mis1", "alice"]);
     assert.equal(events[0].kind, "pane_opened");
@@ -307,7 +314,7 @@ test("open-app: the main machine opens on the overlord's own pane controller, no
     assert.equal((await post({ node_id: "ov.example.test", url: "http://new.lan:5000/" })).body.error.code, "E_APPROVAL_REQUIRED");
     const ok = await post({ node_id: "ov.example.test", url: "http://new.lan:5000/", allow: true });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.deepEqual(ok.body, { pane_id: "p-ov-1", node_id: "ov.example.test", url: "http://new.lan:5000/" });
+    assert.deepEqual(ok.body, { pane_id: "p-ov-1", node_id: "ov.example.test", url: "http://new.lan:5000/", title: "new.lan", source: "owner_open_app", opened_by: "alice" });
     assert.equal(sent.length, 0, "no fleet.send");
     assert.deepEqual([opened[0].url, opened[0].stamp.mission_id, opened[0].stamp.opened_by, opened[0].stamp.source], ["http://new.lan:5000/", "mis1", "alice", "owner_open_app"]);
     assert.equal(events[0].kind, "pane_opened");
@@ -356,7 +363,7 @@ test("open-app: the main machine answers with its real node id, not the picker's
     const post = async (path: string, body: unknown) => { const r = await fetch(`${base}/${path}`, { method: "POST", headers: { "content-type": "application/json", "Trellis-Login": "alice" }, body: JSON.stringify(body) }); return { status: r.status, body: (await r.json()) as any }; };
     const ok = await post("open-app", { node_id: "overlord", url: "https://www.google.com/" });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.deepEqual(ok.body, { pane_id: "p-ov-3", node_id: "ov.example.test", url: "https://www.google.com/" });
+    assert.deepEqual(ok.body, { pane_id: "p-ov-3", node_id: "ov.example.test", url: "https://www.google.com/", title: "www.google.com", source: "owner_open_app", opened_by: "alice" });
     // the page closes with the id it was given
     assert.equal((await post("close-app", { node_id: "ov.example.test", pane_id: "p-ov-3" })).status, 200);
   } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }

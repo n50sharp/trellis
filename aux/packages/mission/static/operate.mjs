@@ -358,6 +358,49 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return state.sampleMode ? null : ES;
   }
 
+  function findPaneByKey(key) {
+    if (!key) return null;
+    return state.ownerPanes.find((p) => paneOptionKey(p) === key)
+      ?? state.panes.find((p) => paneOptionKey(p) === key)
+      ?? null;
+  }
+
+  function canvasPaneSnapshot(picker) {
+    const p = findPaneByKey(picker?.value || "");
+    if (!p) return null;
+    return {
+      node_id: p.node_id || p.minion || "",
+      pane_id: p.pane_id,
+      url: p.url || p.origin || p.app || "",
+      title: p.title || p.app || p.origin || p.pane_id,
+    };
+  }
+
+  function getCanvasContext() {
+    return {
+      main_canvas: canvasPaneSnapshot(el.panePickerMain),
+      second_canvas: canvasPaneSnapshot(el.panePickerSecond),
+    };
+  }
+
+  function makeAssistFetch(baseFetch) {
+    if (!baseFetch) return baseFetch;
+    return async (url, init = {}) => {
+      if (String(init.method || "GET").toUpperCase() === "POST" && String(url).includes("/assist") && typeof init.body === "string") {
+        try {
+          const parsed = JSON.parse(init.body);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            parsed.context = getCanvasContext();
+            init = { ...init, body: JSON.stringify(parsed) };
+          }
+        } catch {
+          /* leave body as-is */
+        }
+      }
+      return baseFetch(url, init);
+    };
+  }
+
   function setFeedback(text) {
     state.lastError = text || "";
     if (!el.feedback) return;
@@ -654,8 +697,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
           missionId: state.selectedId,
           mission: state.selectedMission,
           apiBase,
-          fetch: slotFetch,
+          getContext: getCanvasContext,
           getCanvas: canvasPanes,
+          fetch: makeAssistFetch(slotFetch),
         });
       } else {
         renderPlaceholder(doc, el.assistSlot, "Agent Chat ready in T205");
@@ -785,7 +829,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function onAppOpened(pane) {
     const key = paneOptionKey(pane);
     if (!state.ownerPanes.some((p) => paneOptionKey(p) === key)) {
-      state.ownerPanes.push({ pane_id: pane.pane_id, node_id: pane.node_id, node_name: pane.node_name, title: pane.url, origin: pane.url, app: pane.url });
+      state.ownerPanes.push({
+        pane_id: pane.pane_id,
+        node_id: pane.node_id,
+        node_name: pane.node_name,
+        title: pane.title || pane.url,
+        origin: pane.url,
+        app: pane.url,
+        url: pane.url,
+        source: "owner_open_app",
+        ...(pane.opened_by ? { opened_by: pane.opened_by } : {}),
+      });
       saveOwnerPanes();
     }
     const slot = pane.canvas === "second" ? "second" : "main";

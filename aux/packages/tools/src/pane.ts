@@ -7,6 +7,9 @@
 import { obj, str, int, num, bool, opt, oneOf, arr } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 
+export type PaneSource = "owner_open_app" | "mission_task";
+export type PaneCanvasSlot = "main" | "second" | "none";
+
 export interface PaneLeaseView {
   state: "agent" | "human" | "paused";
   holder: string;
@@ -16,6 +19,12 @@ export interface PaneView {
   pane_id: string;
   app: string;
   url: string;
+  title?: string;
+  source?: PaneSource | string;
+  opened_by?: string;
+  opened_at?: string;
+  in_canvas?: PaneCanvasSlot;
+  stamp?: Record<string, string>;
   lease: PaneLeaseView;
   next_step?: number;
 }
@@ -170,17 +179,49 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
   const paneList: ToolSpec<Record<string, never>> = {
     ...base,
     name: "pane_list",
-    description: "List your open panes with their app, current URL and who holds control.",
+    description: "List your open panes with their app, title, current URL, source, who opened them, when, canvas slot, and who holds control.",
     schema: obj({}),
     timeoutMs: 5_000,
     maxResultBytes: 16_000,
     replay: "safe",
     async run(_a, ctx) {
       const h = need(ctx);
-      const ps = await Promise.resolve()
+      const raw = await Promise.resolve()
         .then(() => h.list(ctx.agentId))
         .catch(err);
-      const text = ps.length ? ps.map((p) => `${p.pane_id} ${p.app} ${p.url} (${leaseLine(p.lease)})`).join("\n") : "no open panes";
+      const ps = raw.map((p) => {
+        const stamp = p.stamp ?? {};
+        const source: PaneSource = p.source === "owner_open_app" || stamp.source === "owner_open_app" ? "owner_open_app" : "mission_task";
+        const inCanvas: PaneCanvasSlot =
+          p.in_canvas === "main" || p.in_canvas === "second" || p.in_canvas === "none"
+            ? p.in_canvas
+            : stamp.in_canvas === "main" || stamp.in_canvas === "second"
+              ? stamp.in_canvas
+              : "none";
+        const title = p.title || stamp.title || p.app || p.url;
+        const openedBy = p.opened_by ?? stamp.opened_by ?? "";
+        const openedAt = p.opened_at ?? "";
+        return {
+          pane_id: p.pane_id,
+          app: p.app,
+          title,
+          url: p.url,
+          source,
+          opened_by: openedBy,
+          opened_at: openedAt,
+          in_canvas: inCanvas,
+          lease: p.lease,
+          ...(p.next_step !== undefined ? { next_step: p.next_step } : {}),
+        };
+      });
+      const text = ps.length
+        ? ps
+            .map(
+              (p) =>
+                `${p.pane_id} ${p.app} ${p.url} title=${JSON.stringify(p.title)} source=${p.source} opened_by=${p.opened_by || "-"} opened_at=${p.opened_at || "-"} in_canvas=${p.in_canvas} (${leaseLine(p.lease)})`,
+            )
+            .join("\n")
+        : "no open panes";
       return { text, details: { panes: ps } };
     },
   };

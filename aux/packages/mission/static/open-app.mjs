@@ -240,13 +240,13 @@ export function mountOpenApp(doc, slot, opts = {}) {
     s.errorCode = "";
     refreshState();
     try {
-      const out = await postOpenApp(doFetch, apiBase, mission, { node_id: node(), url: url(), ...(allowNeeded() ? { allow: s.allowed === true } : {}) });
+      const out = await postOpenApp(doFetch, apiBase, mission, { node_id: node(), url: url(), canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}) });
       // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked
       const m = s.machines.find((x) => x.node_id === out.node_id) || s.machines.find((x) => x.node_id === node());
       s.busy = false;
       urlIn.value = "";
       cancel();
-      opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: m ? machineName(m) : out.node_id, url: out.url, title: out.url, origin: out.url, canvas });
+      opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: m ? machineName(m) : out.node_id, url: out.url, title: out.title || out.url, origin: out.url, ...(out.source ? { source: out.source } : {}), ...(out.opened_by ? { opened_by: out.opened_by } : {}), canvas });
     } catch (err) {
       s.busy = false;
       s.errorCode = err?.code || "";

@@ -84,6 +84,12 @@ type PaneView struct {
 	URL      string        `json:"url"`
 	Lease    PaneLeaseView `json:"lease"`
 	NextStep int           `json:"next_step,omitempty"`
+	// Labels from the open stamp (pane.list forwards the aux result unchanged; these document it).
+	Title    string `json:"title,omitempty"`
+	Source   string `json:"source,omitempty"`    // owner_open_app | mission_task
+	OpenedBy string `json:"opened_by,omitempty"` // login that opened it
+	OpenedAt string `json:"opened_at,omitempty"`
+	InCanvas string `json:"in_canvas,omitempty"` // main | second | none
 }
 
 // PaneOpenResult is the pane.open result.

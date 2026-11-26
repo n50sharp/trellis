@@ -125,3 +125,58 @@ test("pane_act: a host rejection that is a plain {code, message} object or has n
   assert.match(bare, /^E_FORBIDDEN \S/, "never an empty message");
   s.done();
 });
+
+test("pane_list returns pane_id, title, url, source, opened_by, opened_at, and in_canvas for every pane", async () => {
+  const s = setup();
+  s.f.host.list = () => [
+    {
+      pane_id: "p-owner",
+      app: "http://wiki.lan:3000",
+      url: "http://wiki.lan:3000/agents",
+      title: "Mission Control",
+      source: "owner_open_app",
+      opened_by: "alice",
+      opened_at: "2026-11-27T01:00:00.000Z",
+      in_canvas: "main",
+      lease: { state: "agent", holder: "agent" },
+    },
+    {
+      pane_id: "p-task",
+      app: "https://shop.example",
+      url: "https://shop.example/orders",
+      opened_at: "2026-11-27T01:05:00.000Z",
+      stamp: { opened_by: "agent-test" },
+      lease: { state: "paused", holder: "none" },
+    },
+  ];
+  const r = await s.call("pane_list", {});
+  assert.equal(r.details.isError, false);
+  const panes = (r.details.data as { panes: Array<Record<string, unknown>> }).panes;
+  assert.equal(panes.length, 2);
+  assert.deepEqual(panes[0], {
+    pane_id: "p-owner",
+    app: "http://wiki.lan:3000",
+    title: "Mission Control",
+    url: "http://wiki.lan:3000/agents",
+    source: "owner_open_app",
+    opened_by: "alice",
+    opened_at: "2026-11-27T01:00:00.000Z",
+    in_canvas: "main",
+    lease: { state: "agent", holder: "agent" },
+  });
+  assert.deepEqual(panes[1], {
+    pane_id: "p-task",
+    app: "https://shop.example",
+    title: "https://shop.example",
+    url: "https://shop.example/orders",
+    source: "mission_task",
+    opened_by: "agent-test",
+    opened_at: "2026-11-27T01:05:00.000Z",
+    in_canvas: "none",
+    lease: { state: "paused", holder: "none" },
+  });
+  const out = text(r);
+  assert.match(out, /p-owner .*title="Mission Control" .*source=owner_open_app opened_by=alice opened_at=2026-11-27T01:00:00\.000Z in_canvas=main/);
+  assert.match(out, /p-task .*source=mission_task opened_by=agent-test opened_at=2026-11-27T01:05:00\.000Z in_canvas=none/);
+  s.done();
+});

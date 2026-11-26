@@ -84,12 +84,16 @@ export interface OpenAppDeps {
   newId?: () => string;
 }
 
-export type MinionAnswer = { pane_id?: string; url?: string; error?: { code?: string; message?: string; pane_id?: string } };
+export type MinionAnswer = { pane_id?: string; url?: string; title?: string; source?: string; opened_by?: string; error?: { code?: string; message?: string; pane_id?: string } };
 
 export interface OpenAppResult {
   pane_id: string;
   node_id: string;
   url: string;
+  /** What the pane is labelled with (the minion's stamp title, else the address). */
+  title: string;
+  source: "owner_open_app";
+  opened_by: string;
 }
 
 export interface KnownApp {
@@ -100,7 +104,7 @@ export interface KnownApp {
 }
 
 export interface OpenAppService {
-  open(i: { mission_id: string; node_id: string; url: unknown; allow?: unknown; by: string }): Promise<OpenAppResult>;
+  open(i: { mission_id: string; node_id: string; url: unknown; allow?: unknown; canvas?: unknown; by: string }): Promise<OpenAppResult>;
   close(i: { mission_id: string; node_id: string; pane_id: unknown; by: string }): Promise<{ pane_id: string; node_id: string }>;
   /** Apps already allowed for this machine in this mission, for the form's picker. */
   known(i: { mission_id: string; node_id: string }): Promise<KnownApp[]>;
@@ -165,7 +169,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       }
       let answer: MinionAnswer;
       try {
-        answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by } });
+        answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}) } });
       } catch (err) {
         throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
       }
@@ -177,12 +181,13 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
         kind: "pane_opened",
         sensitivity: "internal",
         payload: {
-          mission_id: i.mission_id, pane_id: answer.pane_id, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source: "owner_open_app",
+          mission_id: i.mission_id, pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source: "owner_open_app",
           ...(grant ? { allowed_host: app.key } : {}),
           note: `${i.by} opened ${app.url} on ${m.name}${grant ? `; allowed ${app.key} for this mission` : ""}`,
         },
       }]);
-      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url };
+      const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : app.url;
+      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url, title, source: "owner_open_app", opened_by: typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by };
     },
 
     async close(i) {

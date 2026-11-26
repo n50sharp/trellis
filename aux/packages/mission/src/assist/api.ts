@@ -62,6 +62,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         screen: b.screen as AssistScreen,
         text: b.text as string,
         form: b.form,
+        ...(b.context !== undefined ? { context: b.context } : {}),
         ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : {}),
         ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),
         by,

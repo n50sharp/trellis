@@ -111,7 +111,7 @@ func TestPaneProxyAgentStampsCallerAndReturnsResultUnchanged(t *testing.T) {
 		case "pane.act":
 			return `"result":{"ok":true,"step":1,"kind":"click","summary":"clicked e1","steps":[{"ok":true}]}`
 		case "pane.list":
-			return `"result":{"panes":[]}`
+			return `"result":{"panes":[{"pane_id":"p1","agent_id":"coder","app":"https://app.test","url":"https://app.test/x","title":"App X","source":"owner_open_app","opened_by":"human:ana","opened_at":"2026-11-27T01:00:00Z","in_canvas":"main","lease":{"state":"agent","holder":"coder"}}]}`
 		}
 		return `"error":{"code":-32601,"message":"nope"}`
 	})
@@ -129,8 +129,17 @@ func TestPaneProxyAgentStampsCallerAndReturnsResultUnchanged(t *testing.T) {
 	if res, _ := resp["result"].(map[string]any); res == nil || res["ok"] != true {
 		t.Fatalf("pane.act = %v", resp)
 	}
-	if resp = paneRPC(t, s, `{"jsonrpc":"2.0","id":3,"method":"pane.list"}`); resp["result"] == nil {
+	resp = paneRPC(t, s, `{"jsonrpc":"2.0","id":3,"method":"pane.list"}`)
+	lres, _ := resp["result"].(map[string]any)
+	panes, _ := lres["panes"].([]any)
+	if len(panes) != 1 {
 		t.Fatalf("pane.list = %v", resp)
+	}
+	p0, _ := panes[0].(map[string]any)
+	for k, want := range map[string]string{"title": "App X", "source": "owner_open_app", "opened_by": "human:ana", "opened_at": "2026-11-27T01:00:00Z", "in_canvas": "main", "url": "https://app.test/x"} {
+		if p0[k] != want {
+			t.Fatalf("pane.list forwards %s = %v, want %s (%v)", k, p0[k], want, p0)
+		}
 	}
 
 	reqs := aux.requests()

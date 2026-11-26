@@ -40,3 +40,14 @@ test("no model -> 503 E_UNAVAILABLE", async () => {
     assert.equal(((await r.json()) as { error: { code: string; message: string } }).error.code, "E_UNAVAILABLE");
   } finally { s.close(); }
 });
+
+test("POST context reaches the assist prompt (handleAssist passes the canvas panes)", async () => {
+  const prompts: string[] = [];
+  const s = await serve(async (p) => (prompts.push(p), '{"say":"ok","patch":null}'));
+  try {
+    const context = { main_canvas: { node_id: "n1", pane_id: "p-9", url: "http://a.test/", title: "Agents app" }, second_canvas: null };
+    const r = await fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Agents", mission_id: "m1", context }) });
+    assert.equal(r.status, 200);
+    assert.match(prompts[0]!, /The app on screen in the main canvas is Agents app \(http:\/\/a\.test\/\) on n1, pane p-9/);
+  } finally { s.close(); }
+});

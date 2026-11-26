@@ -23,22 +23,52 @@ function rig(over: { panes?: any; agent?: string | undefined } = {}) {
   return { m, sent, opened, closed };
 }
 
-test("open_app opens a pane on the node's controller with the mission stamp and answers terminal.out", async () => {
+test("open_app opens a pane on the node's controller with title, url, source, opened_by stamp and answers terminal.out", async () => {
   const r = rig();
-  const msg = { request_id: "r1", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice" } };
+  const msg = { request_id: "r1", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice", title: "Team Wiki" } };
   assert.equal(r.m.handles(msg), true);
   assert.equal(r.m.handles({ request_id: "r", command: "ls" }), false);
   await r.m.handle(msg);
   assert.equal(r.opened[0].agentId, "ag1");
   assert.equal(r.opened[0].url, "http://wiki.lan:3000/x");
-  assert.deepEqual(r.opened[0].stamp, { source: "owner_open_app", mission_id: "mis1", opened_by: "alice" });
+  assert.deepEqual(r.opened[0].stamp, {
+    source: "owner_open_app",
+    mission_id: "mis1",
+    opened_by: "alice",
+    url: "http://wiki.lan:3000/x",
+    title: "Team Wiki",
+  });
   assert.equal(r.sent.length, 1);
   assert.equal(r.sent[0]!.kind, "terminal.out");
   assertSchema(r.sent[0]!.payload);
   assert.deepEqual([r.sent[0]!.payload.request_id, r.sent[0]!.payload.exit_code, r.sent[0]!.payload.decision], ["r1", 0, "permit"]);
-  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "p-9", url: "http://wiki.lan:3000/x" });
+  assert.deepEqual(r.sent[0]!.payload.open_app_result, {
+    pane_id: "p-9",
+    url: "http://wiki.lan:3000/x",
+    title: "Team Wiki",
+    source: "owner_open_app",
+    opened_by: "alice",
+  });
   await r.m.handle(msg); // redelivery
   assert.equal(r.opened.length, 1);
+});
+
+test("open_app carries the canvas slot into the stamp (in_canvas) so pane_list can say which pane is on screen", async () => {
+  const r = rig();
+  await r.m.handle({ request_id: "r1c", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice", canvas: "second" } });
+  assert.equal(r.opened[0].stamp.in_canvas, "second");
+  const r2 = rig();
+  await r2.m.handle({ request_id: "r1d", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice", canvas: "bogus" } });
+  assert.equal(r2.opened[0].stamp.in_canvas, undefined);
+});
+
+test("open_app defaults title to host when not provided", async () => {
+  const r = rig();
+  await r.m.handle({ request_id: "r1b", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice" } });
+  assert.equal(r.opened[0].stamp.title, "wiki.lan");
+  assert.equal(r.opened[0].stamp.url, "http://wiki.lan:3000/x");
+  assert.equal(r.opened[0].stamp.source, "owner_open_app");
+  assert.equal(r.sent[0]!.payload.open_app_result.title, "wiki.lan");
 });
 
 test("a controller failure is answered with its own text; a bad url never reaches the controller", async () => {

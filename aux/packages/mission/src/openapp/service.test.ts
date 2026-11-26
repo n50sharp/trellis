@@ -45,10 +45,11 @@ test("a host named in the mission setup opens with no allow; answers {pane_id,no
   const r = rig();
   const s = await serve(r);
   try {
-    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/home" });
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/home", canvas: "second" });
     assert.equal(out.status, 200, JSON.stringify(out.body));
-    assert.deepEqual(out.body, { pane_id: "p-1", node_id: "m1.test", url: "http://wiki.lan:3000/home" });
+    assert.deepEqual(out.body, { pane_id: "p-1", node_id: "m1.test", url: "http://wiki.lan:3000/home", title: "http://wiki.lan:3000/home", source: "owner_open_app", opened_by: "alice" });
     assert.equal(r.asked[0]!.msg.open_app.url, "http://wiki.lan:3000/home");
+    assert.equal(r.asked[0]!.msg.open_app.canvas, "second", "the canvas slot rides to the minion so the stamp can say which pane is on screen");
     assert.equal(r.events.length, 1);
     const p = r.events[0].payload;
     assert.equal(r.events[0].kind, "pane_opened");
@@ -120,7 +121,7 @@ test("the main machine (overlord) opens on the local pane opener, not over the f
     assert.equal(r.local.length, 0);
     const out = await s.post("/open-app", { node_id: "ov.test", url: "http://new.lan:5000/", allow: true });
     assert.equal(out.status, 200, JSON.stringify(out.body));
-    assert.deepEqual(out.body, { pane_id: "p-local", node_id: "ov.test", url: "http://new.lan:5000/" });
+    assert.deepEqual(out.body, { pane_id: "p-local", node_id: "ov.test", url: "http://new.lan:5000/", title: "http://new.lan:5000/", source: "owner_open_app", opened_by: "alice" });
     assert.equal(r.asked.length, 0, "never fleet.send");
     assert.deepEqual([r.local[0].open_app.url, r.local[0].open_app.mission_id, r.local[0].open_app.by], ["http://new.lan:5000/", "mis1", "alice"]);
     assert.deepEqual(r.permits.list("mis1", "ov.test").map((p) => p.host), ["new.lan:5000"]);
@@ -243,5 +244,15 @@ test("an unreachable address: the machine's message and the kept pane_id reach t
     const out = await s.post("/open-app", { node_id: "m1.test", url: "http://x.lan:81/", allow: true });
     assert.equal(out.status, 502);
     assert.deepEqual([out.body.error.code, out.body.error.message, out.body.error.pane_id], ["E_UNREACHABLE", msg, "p-kept"]);
+  } finally { await s.close(); }
+});
+
+test("the minion's title, source and opened_by come back in the open-app answer", async () => {
+  const r = rig({ answer: { pane_id: "p-2", title: "Wiki", source: "owner_open_app", opened_by: "alice" } });
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/home" });
+    assert.deepEqual(out.body, { pane_id: "p-2", node_id: "m1.test", url: "http://wiki.lan:3000/home", title: "Wiki", source: "owner_open_app", opened_by: "alice" });
+    assert.equal(r.events[0].payload.title, "Wiki");
   } finally { await s.close(); }
 });

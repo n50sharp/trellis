@@ -6,6 +6,9 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
+import { PaneController } from "../../pane/src/controller/pane.ts";
+import { fakeCore } from "../../pane/src/controller/fake.ts";
+import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 
 function makeTempDir(prefix: string): string {
@@ -167,6 +170,38 @@ describe("pane tools socket", () => {
       assert.equal((list.result as { panes: unknown[] }).panes.length, 1);
       assert.equal(((await paneCall(socketPath, "pane.list", { agent_id: "other" })).result as { panes: unknown[] }).panes.length, 0);
     } finally {
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("pane.list over the real chain: stamp -> controller -> socket -> pane_list tool carries title, source, opened_by, opened_at, in_canvas", async () => {
+    const dir = makeTempDir("trellis-panesock-");
+    const socketPath = path.join(dir, "pane.sock");
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const srv = await startPaneSocket(ctl, socketPath);
+    try {
+      const owner = await ctl.open({ agentId: "coder", url: "https://shop.example/orders", stamp: { source: "owner_open_app", title: "Shop orders", opened_by: "human:ana", in_canvas: "main" } });
+      await ctl.open({ agentId: "coder", url: "https://shop.example/orders", stamp: { mission_id: "m-1" } });
+      const host: PaneToolHost = {
+        open: async () => { throw new Error("unused"); },
+        snapshot: async () => { throw new Error("unused"); },
+        act: async () => { throw new Error("unused"); },
+        yield: async () => { throw new Error("unused"); },
+        list: async (agentId) => ((await paneCall(socketPath, "pane.list", { agent_id: agentId })).result as { panes: never[] }).panes,
+      } as unknown as PaneToolHost;
+      const tool = paneTools(() => host).find((t) => t.name === "pane_list")!;
+      const out = await tool.run({}, { agentId: "coder" } as never);
+      const panes = (out.details as { panes: Array<Record<string, string>> }).panes;
+      const o = panes.find((x) => x.pane_id === owner.pane.pane_id)!;
+      assert.deepEqual([o.title, o.source, o.opened_by, o.in_canvas, o.url], ["Shop orders", "owner_open_app", "human:ana", "main", "https://shop.example/orders"]);
+      assert.match(o.opened_at!, /^\d{4}-/);
+      const other = panes.find((x) => x.pane_id !== owner.pane.pane_id)!;
+      assert.deepEqual([other.source, other.in_canvas], ["mission_task", "none"]);
+      assert.match(out.text, /source=owner_open_app/);
+    } finally {
+      await ctl.closeAll("stop");
       await srv.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
