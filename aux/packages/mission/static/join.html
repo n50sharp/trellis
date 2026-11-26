@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis · Join the overlord</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./join.css" />
+  </head>
+  <body>
+    <div id="flow-slot"></div>
+
+    <main id="join-root" class="join-wrap">
+      <section class="card join-card" aria-label="Join the overlord">
+        <header class="join-head">
+          <h1>Trellis<span>.</span></h1>
+          <p class="sub">Join the overlord</p>
+        </header>
+
+        <p class="join-intro">
+          Joining connects this machine to your overlord. The overlord can then hand it tasks, and you can follow them
+          here. Nothing leaves this machine until you finish.
+        </p>
+
+        <dl class="join-facts">
+          <div>
+            <dt>Overlord</dt>
+            <dd id="overlord-name">Not known yet</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd><span id="join-state" class="status-pill state-none" data-state="none">Not joined</span></dd>
+          </div>
+        </dl>
+        <p id="join-state-text" class="join-state-text" aria-live="polite"></p>
+
+        <form id="join-form" class="join-form" novalidate>
+          <div class="field">
+            <label for="join-line">Join line from the overlord's Team page</label>
+            <textarea
+              id="join-line"
+              rows="3"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="Paste the install or join line here"
+            ></textarea>
+            <p class="field-hint">
+              Run it in a terminal on this machine. This page notices when the overlord has approved it.
+            </p>
+          </div>
+          <button id="join-save" type="submit" class="btn">Save join line</button>
+        </form>
+        <p id="join-saved" class="join-saved mono-text" hidden></p>
+        <p id="join-error" class="feedback-line" aria-live="polite"></p>
+
+        <div class="join-actions">
+          <button id="finish-btn" type="button" class="btn pri" disabled>Finish setup</button>
+          <a id="back-link" class="btn" href="./operate.html" hidden>Back to Operation</a>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./join.mjs"></script>
+  </body>
+</html>

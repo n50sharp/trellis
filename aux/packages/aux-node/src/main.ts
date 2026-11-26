@@ -14,8 +14,10 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
+import { socketFleetCore } from "./fleet.ts";
 import { startServices } from "./wire_services.ts";
-import { connectAuxRpc, createAuxTurns } from "./wire_turns.ts";
+import { connectAuxRpc, createAuxTurns, type AuxTurns } from "./wire_turns.ts";
+import { wireMinionPages } from "./wire_ui_minion.ts";
 import { startPanes } from "./panes.ts";
 
 interface CliConfig {
@@ -177,6 +179,26 @@ async function main(): Promise<void> {
   serviceHandlers.handlers = services.handlers;
   busExtensions.handlers = services.busHandlers;
 
+  // Minion only: the owner's page at the machine itself, on 127.0.0.1 (default port 4480, aux.toml [minion_pages]).
+  // Nothing listens on the tailnet or the LAN (minion_pages.ts). The overlord serves its pages on the canvas server.
+  let minionPages: { handle: { url: string }; close(): Promise<void> } | null = null;
+  const fleetHandle = services.fleet || null;
+  if (fleetHandle && fleetHandle.role === "minion" && auxCoreClient && auxSocketForTurns) {
+    let pageTurns: Promise<AuxTurns> | null = null;
+    minionPages = await wireMinionPages({
+      port: socketFleetCore(auxCoreClient, (err) =>
+        writeLogLine({ level: "warn", msg: "minion pages", error: err instanceof Error ? err.message : String(err) }),
+      ),
+      runner: fleetHandle.runner ?? null,
+      turns: () => (pageTurns ??= connectAuxRpc(auxSocketForTurns).then(createAuxTurns)),
+      stateDir: auxApiServer?.stateDir,
+      configDir: auxApiServer?.configDir,
+      onError: (err: unknown) =>
+        writeLogLine({ level: "warn", msg: "minion pages", error: err instanceof Error ? err.message : String(err) }),
+    });
+    if (minionPages) writeLogLine({ level: "info", msg: "minion pages listening", url: minionPages.handle.url });
+  }
+
   const cleanupListeners = (): void => {
     process.removeListener("SIGINT", onSigint);
     process.removeListener("SIGTERM", onSigterm);
@@ -188,6 +210,7 @@ async function main(): Promise<void> {
   };
 
   const closeAuxApi = async (): Promise<void> => {
+    await minionPages?.close().catch(() => {});
     await services.close().catch(() => {});
     const srv = auxApiServer;
     auxApiServer = null;

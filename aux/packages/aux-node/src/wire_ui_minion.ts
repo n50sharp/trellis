@@ -2,7 +2,11 @@
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
-import type { FleetCorePort } from "./fleet.ts";
+import { CoreError } from "@trellis/aux-sdk";
+import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
+import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
+import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
+import type { AuxTurns } from "./wire_turns.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 
 export interface UiMinionDeps {
@@ -49,4 +53,123 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   return async () => {
     unsub();
   };
+}
+
+// ---- minion pages (card T218): the loopback page server and its ports -------------------------------------------
+
+/** fleet.status of the minion core -> the join state of the page (docs/spec/05-design.md fleet.status). */
+export function joinFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Promise<JoinInfo> {
+  return async () => {
+    const st = await port.call<{ state?: string; overlord?: string }>("fleet.status", {});
+    const state: JoinInfo["state"] = st.state === "connected" || st.state === "read-only" ? "joined" : st.state === "connecting" ? "pending" : "none";
+    return { state, ...(st.overlord ? { overlord: st.overlord } : {}) };
+  };
+}
+
+function taskTitle(body: unknown): string {
+  let text = "";
+  if (typeof body === "string") text = body;
+  else if (body && typeof body === "object") {
+    const o = body as Record<string, unknown>;
+    const pick = [o.title, o.instruction, o.goal, o.text, o.prompt].find((v) => typeof v === "string" && v.trim() !== "");
+    text = typeof pick === "string" ? pick : JSON.stringify(body);
+  }
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > 140 ? `${line.slice(0, 137)}...` : line;
+}
+
+/** Remembers the task.assign this minion received since it started; the state comes from the TaskRunner. */
+export function createTaskTracker(deps: {
+  port: Pick<FleetCorePort, "subscribe">;
+  state: (taskId: string) => MinionTask["state"] | undefined;
+  now?: () => Date;
+  max?: number;
+}): { tasks(): Promise<MinionTask[]>; close(): void } {
+  const now = deps.now ?? (() => new Date());
+  const max = deps.max ?? 200;
+  const seen: MinionTask[] = [];
+  const off = deps.port.subscribe(["task.assign"], (d) => {
+    const p = d.envelope.payload as { task_id?: unknown; mission_id?: unknown; body?: unknown } | null;
+    if (!p || typeof p.task_id !== "string" || seen.some((t) => t.task_id === p.task_id)) return;
+    seen.unshift({
+      task_id: p.task_id,
+      title: taskTitle(p.body) || p.task_id,
+      state: "queued",
+      ...(typeof p.mission_id === "string" && p.mission_id ? { mission_id: p.mission_id } : {}),
+      assigned_at: now().toISOString(),
+    });
+    seen.length = Math.min(seen.length, max);
+  });
+  return {
+    tasks: async () => seen.map((t) => ({ ...t, state: deps.state(t.task_id) ?? t.state })),
+    close: off,
+  };
+}
+
+/** Agent Chat of the minion page: the owner's text goes to the node's default agent as one turn. */
+export function createMinionChat(deps: {
+  turns: () => Promise<Pick<AuxTurns, "turn">>;
+  agent: () => Promise<string | undefined>;
+  now?: () => Date;
+  max?: number;
+}): MinionChat {
+  const now = deps.now ?? (() => new Date());
+  const max = deps.max ?? 60;
+  const log: ChatMessage[] = [];
+  const push = (role: ChatMessage["role"], text: string): void => {
+    log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
+    if (log.length > max) log.splice(0, log.length - max);
+  };
+  return {
+    history: () => log.slice(),
+    async ask(text) {
+      const agent = await deps.agent();
+      if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
+      push("owner", text);
+      const out = await (await deps.turns()).turn(agent, text, { session_id: "minion-page" });
+      const say = out.text?.trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
+      push("agent", say);
+      return say;
+    },
+  };
+}
+
+export interface MinionPagesWiring {
+  port: Pick<FleetCorePort, "call" | "subscribe">;
+  runner?: { state(taskId: string): MinionTask["state"] | undefined } | null;
+  turns: () => Promise<Pick<AuxTurns, "turn" | "listAgents">>;
+  stateDir?: string;
+  configDir?: string;
+  onError: (err: unknown) => void;
+}
+
+/** Starts the loopback page server on a minion (aux.toml [minion_pages] enabled/port). Null when off or not startable. */
+export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: MinionPagesHandle; close(): Promise<void> } | null> {
+  const cfg = loadMinionPagesConfig(w.configDir);
+  if (!cfg.enabled || !w.stateDir) return null;
+  const fleetAgent = loadFleetConfig(w.configDir, "minion").agent;
+  const agent = async (): Promise<string | undefined> => fleetAgent || (await (await w.turns()).listAgents().catch(() => []))[0];
+  const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
+  try {
+    const handle = await startMinionPages({
+      port: cfg.port,
+      stateDir: w.stateDir,
+      configDir: w.configDir,
+      join: joinFromFleetStatus(w.port),
+      tasks: tracker.tasks,
+      chat: createMinionChat({ turns: w.turns, agent }),
+      onError: w.onError,
+    });
+    return {
+      handle,
+      async close() {
+        tracker.close();
+        await handle.close();
+      },
+    };
+  } catch (err) {
+    tracker.close();
+    w.onError(err); // a busy port must not stop the node
+    return null;
+  }
 }

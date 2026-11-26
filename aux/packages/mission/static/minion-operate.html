@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trellis · Operation</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./assist-panel.css" />
+    <link rel="stylesheet" href="./minion-operate.css" />
+  </head>
+  <body>
+    <div id="flow-slot"></div>
+
+    <header class="topbar card">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Trellis<span>.</span></h1>
+        <span class="role-pill">Minion</span>
+        <span id="link-state" class="status-pill state-none" data-state="none">Not joined</span>
+      </div>
+
+      <div class="topbar-controls">
+        <span id="owner-login" class="owner-badge" title="Signed in on this machine">—</span>
+        <div class="menu-wrap">
+          <button id="menu-btn" type="button" class="btn btn-small" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">
+            Menu
+          </button>
+          <nav id="menu" class="menu card" role="menu" aria-label="Settings" hidden>
+            <p class="menu-group">Settings</p>
+            <a role="menuitem" href="./welcome.html">Owner and AI</a>
+            <a role="menuitem" href="./join.html">Join</a>
+            <button id="reset-btn" type="button" role="menuitem" class="menu-danger">Reset setup</button>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <p id="operate-feedback" class="feedback-line" aria-live="polite"></p>
+
+    <main id="operate-root" class="operate-shell">
+      <section id="tasks-panel" class="card panel tasks-panel" aria-label="Assigned tasks">
+        <div class="panel-header">
+          <h2>Assigned tasks</h2>
+          <span id="tasks-count" class="count-pill">0</span>
+        </div>
+        <ul id="tasks-list" class="tasks-list"></ul>
+        <p id="tasks-empty" class="tasks-empty">No tasks yet. The overlord will assign work to this machine.</p>
+      </section>
+
+      <aside id="assist-panel" class="card panel assist-panel" aria-label="Agent Chat">
+        <div id="assist-slot" class="assist-slot"></div>
+      </aside>
+    </main>
+
+    <div id="reset-dialog" class="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="reset-title" hidden>
+      <div class="dialog card">
+        <h2 id="reset-title">Reset setup?</h2>
+        <p>
+          This clears your name and AI choices on this machine and starts again at Welcome. Your join, your tasks and
+          your keys stay.
+        </p>
+        <p id="reset-error" class="feedback-line" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button id="reset-cancel" type="button" class="btn btn-small">Cancel</button>
+          <button id="reset-confirm" type="button" class="btn btn-small btn-danger">Reset setup</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./minion-operate.mjs"></script>
+  </body>
+</html>

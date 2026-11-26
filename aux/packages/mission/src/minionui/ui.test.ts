@@ -1,0 +1,214 @@
+// Minion flow tests (card T218): real files in a temp dir, a real HTTP server on 127.0.0.1.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+
+import { createMinionUi, type JoinInfo } from "./index.ts";
+
+const dirs: string[] = [];
+function tmp(): string {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "minionui-"));
+  dirs.push(d);
+  return d;
+}
+after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+
+async function start(stateDir: string, join: { cur: JoinInfo }, extra: Partial<Parameters<typeof createMinionUi>[0]> = {}) {
+  const ui = createMinionUi({ stateDir, join: async () => join.cur, login: () => "sam", ...extra });
+  const server = http.createServer((req, res) => {
+    ui.handle(req, res).then((ok) => {
+      if (!ok) res.writeHead(404).end();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const call = async (method: string, p: string, body?: unknown) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, {
+      method,
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  return { ui, call, close: () => new Promise<void>((r) => server.close(() => r())) };
+}
+
+const WELCOME = { name: "Sam", provider: "nous", model: "hermes-4-70b" };
+
+test("minion flow: welcome -> join -> operate, and complete stays operate", async () => {
+  const state = tmp();
+  const join = { cur: { state: "none" } as JoinInfo };
+  const s = await start(state, join);
+  try {
+    let f = (await s.call("GET", "/mission/api/flow")).body;
+    assert.equal(f.role, "minion");
+    assert.equal(f.step, "welcome");
+    assert.equal(f.setup_complete, false);
+    assert.equal(f.mission_id, null);
+    assert.deepEqual(f.team, { size: 0, joined: 0 });
+    assert.deepEqual(f.join, { state: "none" });
+
+    const put = await s.call("PUT", "/mission/api/welcome", WELCOME);
+    assert.equal(put.status, 200);
+    f = (await s.call("GET", "/mission/api/flow")).body;
+    assert.equal(f.step, "join");
+    assert.equal(f.welcome_done, true);
+
+    join.cur = { state: "joined", overlord: "overlord-1" };
+    f = (await s.call("POST", "/mission/api/flow/finish")).body;
+    assert.equal(f.step, "operate");
+    assert.equal(f.setup_complete, true);
+    assert.equal(f.join.overlord, "overlord-1");
+
+    // the overlord going away never sends the owner back into setup
+    join.cur = { state: "none" };
+    f = (await s.call("GET", "/mission/api/flow")).body;
+    assert.equal(f.step, "operate");
+    assert.equal(f.setup_complete, true);
+  } finally {
+    await s.close();
+  }
+});
+
+test("finish answers 409 E_CONFLICT until welcome is saved and the minion has joined", async () => {
+  const state = tmp();
+  const join = { cur: { state: "pending" } as JoinInfo };
+  const s = await start(state, join);
+  try {
+    let r = await s.call("POST", "/mission/api/flow/finish");
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error.code, "E_CONFLICT");
+    await s.call("PUT", "/mission/api/welcome", WELCOME);
+    r = await s.call("POST", "/mission/api/flow/finish");
+    assert.equal(r.status, 409);
+    assert.match(r.body.error.message, /join/);
+    join.cur = { state: "joined" };
+    r = await s.call("POST", "/mission/api/flow/finish");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.step, "operate");
+  } finally {
+    await s.close();
+  }
+});
+
+test("reset needs the confirm word, keeps the join, and starts again at welcome", async () => {
+  const state = tmp();
+  const join = { cur: { state: "joined", overlord: "o1" } as JoinInfo };
+  const s = await start(state, join);
+  try {
+    await s.call("POST", "/mission/api/join", { line: "curl -fsSL https://example.test/join | sh" });
+    await s.call("PUT", "/mission/api/welcome", WELCOME);
+    await s.call("POST", "/mission/api/flow/finish");
+    assert.equal((await s.call("POST", "/mission/api/flow/reset", {})).status, 400);
+    assert.equal((await s.call("POST", "/mission/api/flow/reset", { confirm: "yes" })).status, 400);
+    assert.equal((await s.call("GET", "/mission/api/flow")).body.setup_complete, true);
+
+    const r = await s.call("POST", "/mission/api/flow/reset", { confirm: "reset" });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.step, "welcome");
+    assert.equal(r.body.setup_complete, false);
+    assert.equal(r.body.join.state, "joined", "the join stays");
+    assert.match((await s.call("GET", "/mission/api/join")).body.line, /example\.test/, "the pasted line stays");
+    assert.equal(fs.existsSync(path.join(state, "welcome.json")), false);
+  } finally {
+    await s.close();
+  }
+});
+
+test("the setup file survives a restart and holds no secret", async () => {
+  const state = tmp();
+  const join = { cur: { state: "joined" } as JoinInfo };
+  let s = await start(state, join);
+  await s.call("PUT", "/mission/api/welcome", WELCOME);
+  await s.call("POST", "/mission/api/flow/finish");
+  await s.close();
+
+  const rec = JSON.parse(fs.readFileSync(path.join(state, "welcome.json"), "utf8"));
+  assert.equal(rec.role, "minion");
+  assert.equal(rec.setup_complete, true);
+  assert.equal(rec.name, "Sam");
+  assert.ok(rec.completed_at);
+  assert.deepEqual(Object.keys(rec).sort(), ["at", "by", "completed_at", "model", "name", "provider", "role", "setup_complete"]);
+  assert.deepEqual(fs.readdirSync(state).filter((f) => f.includes(".tmp-")), [], "no tmp file left behind");
+
+  s = await start(state, join);
+  try {
+    const f = (await s.call("GET", "/mission/api/flow")).body;
+    assert.equal(f.step, "operate");
+    assert.equal(f.setup_complete, true);
+  } finally {
+    await s.close();
+  }
+});
+
+test("saving Welcome again after completion keeps setup_complete", async () => {
+  const state = tmp();
+  const s = await start(state, { cur: { state: "joined" } });
+  try {
+    await s.call("PUT", "/mission/api/welcome", WELCOME);
+    await s.call("POST", "/mission/api/flow/finish");
+    await s.call("PUT", "/mission/api/welcome", { ...WELCOME, name: "Sam B" });
+    const f = (await s.call("GET", "/mission/api/flow")).body;
+    assert.equal(f.setup_complete, true);
+    assert.equal(f.step, "operate");
+  } finally {
+    await s.close();
+  }
+});
+
+test("an old record without the setup fields stays readable (welcome done, not complete)", async () => {
+  const state = tmp();
+  fs.writeFileSync(path.join(state, "welcome.json"), JSON.stringify({ name: "Old", provider: "nous", model: "m", by: "human:x", at: "2026-11-01T00:00:00Z" }));
+  const s = await start(state, { cur: { state: "joined" } });
+  try {
+    const f = (await s.call("GET", "/mission/api/flow")).body;
+    assert.equal(f.welcome_done, true);
+    assert.equal(f.setup_complete, false);
+    assert.equal(f.step, "join");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a pasted join line makes the state pending; bad lines are refused", async () => {
+  const state = tmp();
+  const s = await start(state, { cur: { state: "none" } });
+  try {
+    assert.equal((await s.call("POST", "/mission/api/join", { line: "" })).status, 400);
+    assert.equal((await s.call("POST", "/mission/api/join", { line: "a\nb" })).status, 400);
+    const r = await s.call("POST", "/mission/api/join", { line: "  trellisd join --token abc  " });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.state, "pending");
+    assert.equal(r.body.line, "trellisd join --token abc");
+    assert.equal(fs.statSync(path.join(state, "minion-join.json")).mode & 0o777, 0o600);
+    assert.equal((await s.call("GET", "/mission/api/flow")).body.join.state, "pending");
+  } finally {
+    await s.close();
+  }
+});
+
+test("tasks, chat and provider routes", async () => {
+  const state = tmp();
+  const asked: string[] = [];
+  const s = await start(state, { cur: { state: "joined" } }, {
+    tasks: async () => [{ task_id: "t1", title: "Build it", state: "running" }],
+    chat: { history: () => [{ msg_id: "1", role: "owner", text: "hi", at: "" }], ask: async (t) => (asked.push(t), "hello") },
+  });
+  try {
+    assert.deepEqual((await s.call("GET", "/mission/api/minion/tasks")).body.tasks[0].state, "running");
+    assert.equal((await s.call("GET", "/mission/api/assist?screen=operate")).body.messages.length, 1);
+    const a = await s.call("POST", "/mission/api/assist", { screen: "operate", text: "status?" });
+    assert.equal(a.body.say, "hello");
+    assert.deepEqual(asked, ["status?"]);
+    assert.equal((await s.call("POST", "/ops/setup/provider", { provider: "nous", base_url: "https://x" })).status, 200);
+    const k = await s.call("POST", "/ops/setup/provider", { provider: "nous", key: "sk-secret" });
+    assert.equal(k.status, 503);
+    assert.doesNotMatch(JSON.stringify(k.body), /sk-secret/);
+    assert.equal((await s.call("GET", "/mission/api/nope")).status, 404);
+  } finally {
+    await s.close();
+  }
+});

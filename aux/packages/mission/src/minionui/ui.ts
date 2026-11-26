@@ -1,0 +1,276 @@
+// Minion side of the setup flow (card T218; shared contract of Sprint 16, spec 015 flow).
+// A minion keeps ONE local setup record (<state>/welcome.json, the file the Welcome step already writes, same
+// atomic tmp+rename), answers GET /mission/api/flow and POST /mission/api/flow/{finish,reset} in the contract's shape
+// with role "minion", and serves the join page, the assigned-task list and the Agent Chat of the minion page.
+// Steps on a minion: welcome -> join -> operate. Secrets never go in the record (the AI key stays in the vault).
+import fs from "node:fs";
+import type http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { CoreError } from "@trellis/aux-sdk";
+import { createWelcome, type Welcome } from "../welcome/welcome.ts";
+
+export type JoinStateName = "none" | "pending" | "joined";
+export interface JoinInfo {
+  state: JoinStateName;
+  overlord?: string;
+}
+export interface JoinView extends JoinInfo {
+  /** The join line the owner pasted on this machine (never a secret store: the file is 0600 and loopback-only). */
+  line?: string;
+}
+
+export type MinionFlowStep = "welcome" | "join" | "operate";
+
+export interface MinionFlow {
+  login: string;
+  role: "minion";
+  step: MinionFlowStep;
+  setup_complete: boolean;
+  welcome_done: boolean;
+  mission_id: null;
+  team: { size: number; joined: number };
+  machines_online: number;
+  join: JoinInfo;
+}
+
+export interface SetupRecord {
+  name: string;
+  provider: string;
+  model: string;
+  by: string;
+  at: string;
+  setup_complete: boolean;
+  completed_at: string;
+  role: "overlord" | "minion";
+}
+
+export interface MinionTask {
+  task_id: string;
+  title: string;
+  state: "queued" | "running" | "done" | "blocked";
+  mission_id?: string;
+  assigned_at?: string;
+}
+
+export interface ChatMessage {
+  msg_id: string;
+  role: "owner" | "agent";
+  text: string;
+  at: string;
+}
+
+export interface MinionChat {
+  history(): ChatMessage[];
+  /** One owner message in; the agent's answer out. Throws a CoreError E_UNAVAILABLE when no agent can answer. */
+  ask(text: string): Promise<string>;
+}
+
+export interface MinionUiDeps {
+  stateDir: string;
+  configDir?: string;
+  /** Join state from the minion's fleet state (core fleet.status). */
+  join: () => Promise<JoinInfo>;
+  tasks?: () => Promise<MinionTask[]>;
+  chat?: MinionChat | null;
+  login?: () => string;
+  now?: () => Date;
+  welcome?: Welcome;
+  agents?: string[];
+}
+
+export interface MinionUi {
+  flow(): Promise<MinionFlow>;
+  finish(): Promise<MinionFlow>;
+  reset(confirm: unknown): Promise<MinionFlow>;
+  /** Routes /mission/api/* and /ops/setup/provider; true when it answered. */
+  handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+}
+
+const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
+
+function err(code: string, message: string): CoreError {
+  return new CoreError({ code, message });
+}
+
+function atomicWrite(file: string, text: string, mode?: number): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
+  fs.renameSync(tmp, file);
+}
+
+function readJsonFile(file: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function json(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
+    size += b.length;
+    if (size > 64 * 1024) throw err("E_BAD_REQUEST", "request body too large");
+    chunks.push(b);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    /* fall through */
+  }
+  throw err("E_BAD_REQUEST", "JSON body must be an object");
+}
+
+export function createMinionUi(deps: MinionUiDeps): MinionUi {
+  const now = deps.now ?? (() => new Date());
+  const login = deps.login ?? (() => {
+    try {
+      return os.userInfo().username;
+    } catch {
+      return "";
+    }
+  });
+  const welcomeFile = path.join(deps.stateDir, "welcome.json");
+  const joinFile = path.join(deps.stateDir, "minion-join.json");
+  const welcome = deps.welcome ?? createWelcome({ stateDir: deps.stateDir, configDir: deps.configDir, now, ...(deps.agents ? { agents: deps.agents } : {}) });
+
+  const readRecord = (): Partial<SetupRecord> | null => readJsonFile(welcomeFile) as Partial<SetupRecord> | null;
+  const welcomeDone = (r: Partial<SetupRecord> | null): boolean => typeof r?.name === "string" && r.name.trim() !== "";
+  const readLine = (): string => {
+    const r = readJsonFile(joinFile);
+    return typeof r?.line === "string" ? r.line : "";
+  };
+
+  const joinView = async (): Promise<JoinView> => {
+    let info: JoinInfo = { state: "none" };
+    try {
+      info = await deps.join();
+    } catch {
+      /* core not reachable: the pasted line, if any, still counts as pending */
+    }
+    const line = readLine();
+    if (info.state === "none" && line) info = { ...info, state: "pending" };
+    return { ...info, ...(line ? { line } : {}) };
+  };
+
+  const flow = async (): Promise<MinionFlow> => {
+    const rec = readRecord();
+    const done = welcomeDone(rec);
+    const complete = done && rec?.setup_complete === true;
+    const jv = await joinView();
+    const join: JoinInfo = { state: jv.state, ...(jv.overlord ? { overlord: jv.overlord } : {}) };
+    // Once setup is complete the step is ALWAYS operate: an offline overlord never sends the owner back into setup.
+    // Before that, the Finish button lives on the join page, so the step after Welcome stays join until Finish.
+    const step: MinionFlowStep = complete ? "operate" : !done ? "welcome" : "join";
+    return {
+      login: login(),
+      role: "minion",
+      step,
+      setup_complete: complete,
+      welcome_done: done,
+      mission_id: null,
+      team: { size: 0, joined: 0 },
+      machines_online: join.state === "joined" ? 1 : 0,
+      join,
+    };
+  };
+
+  /** Writes welcome.json again with the setup fields (the Welcome save rewrites the file without them). */
+  const mergeRecord = (extra: Partial<SetupRecord>): void => {
+    const cur = readJsonFile(welcomeFile);
+    if (!cur) return;
+    atomicWrite(welcomeFile, JSON.stringify({ ...cur, ...extra }) + "\n");
+  };
+
+  const finish = async (): Promise<MinionFlow> => {
+    const rec = readRecord();
+    if (!welcomeDone(rec)) throw err("E_CONFLICT", "finish the Welcome step first");
+    const jv = await joinView();
+    if (jv.state !== "joined") throw err("E_CONFLICT", "join the overlord first");
+    if (rec?.setup_complete !== true) mergeRecord({ setup_complete: true, completed_at: now().toISOString(), role: "minion" });
+    return flow();
+  };
+
+  const reset = async (confirm: unknown): Promise<MinionFlow> => {
+    if (confirm !== "reset") throw err("E_BAD_REQUEST", 'send {"confirm":"reset"} to start setup again');
+    // Clears setup_complete and the welcome record; the join (core state and the pasted line) stays.
+    fs.rmSync(welcomeFile, { force: true });
+    return flow();
+  };
+
+  const saveWelcome = async (body: Record<string, unknown>, by: string) => {
+    const prior = readRecord();
+    const out = await welcome.save({ name: String(body.name ?? ""), provider: String(body.provider ?? ""), model: String(body.model ?? ""), by });
+    mergeRecord({
+      role: "minion",
+      setup_complete: prior?.setup_complete === true,
+      completed_at: typeof prior?.completed_at === "string" ? prior.completed_at : "",
+    });
+    return out;
+  };
+
+  const saveJoinLine = (body: Record<string, unknown>): void => {
+    const line = typeof body.line === "string" ? body.line.trim() : "";
+    if (!line) throw err("E_BAD_REQUEST", "paste the join line from the overlord's Team page");
+    if (line.length > 2000 || /[\r\n\0]/.test(line)) throw err("E_BAD_REQUEST", "the join line is one line of at most 2000 characters");
+    atomicWrite(joinFile, JSON.stringify({ line, at: now().toISOString() }) + "\n", 0o600);
+  };
+
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {
+    const p = new URL(req.url ?? "/", "http://x").pathname;
+    const m = req.method ?? "GET";
+    if (!p.startsWith("/mission/api/") && p !== "/ops/setup/provider") return false;
+    try {
+      const by = `human:${login()}`;
+      if (p === "/mission/api/flow" && m === "GET") return json(res, 200, await flow()), true;
+      if (p === "/mission/api/flow/finish" && m === "POST") return json(res, 200, await finish()), true;
+      if (p === "/mission/api/flow/reset" && m === "POST") return json(res, 200, await reset((await readBody(req)).confirm)), true;
+      if (p === "/mission/api/welcome" && m === "GET") return json(res, 200, await welcome.get()), true;
+      if (p === "/mission/api/welcome" && m === "PUT") return json(res, 200, await saveWelcome(await readBody(req), by)), true;
+      if (p === "/mission/api/join" && m === "GET") return json(res, 200, await joinView()), true;
+      if (p === "/mission/api/join" && m === "POST") {
+        saveJoinLine(await readBody(req));
+        return json(res, 200, await joinView()), true;
+      }
+      if (p === "/mission/api/minion/tasks" && m === "GET") {
+        return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;
+      }
+      if (p === "/mission/api/assist" && m === "GET") return json(res, 200, { messages: deps.chat?.history() ?? [] }), true;
+      if (p === "/mission/api/assist" && m === "POST") {
+        const text = String((await readBody(req)).text ?? "").trim();
+        if (!text) throw err("E_BAD_REQUEST", "text is required");
+        if (!deps.chat) throw err("E_UNAVAILABLE", "No agent is running on this machine yet.");
+        const say = await deps.chat.ask(text);
+        return json(res, 200, { msg_id: `m-${Date.now()}`, say, patch: null }), true;
+      }
+      if (p === "/ops/setup/provider" && m === "GET") return json(res, 200, { provider: "", key_set: false }), true;
+      if (p === "/ops/setup/provider" && m === "POST") {
+        const b = await readBody(req);
+        // The vault lives in the core; a minion has no aux call that stores a key, so refuse rather than drop it.
+        if (typeof b.key === "string" && b.key.trim() !== "") throw err("E_UNAVAILABLE", "The AI key cannot be stored from the minion page yet. Leave it empty.");
+        return json(res, 200, { ok: true, key_set: false }), true;
+      }
+      json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+      return true;
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "E_INTERNAL";
+      json(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+      return true;
+    }
+  };
+
+  return { flow, finish, reset, handle };
+}

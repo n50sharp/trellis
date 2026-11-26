@@ -120,3 +120,92 @@ test("wireUiMinion dispose unregisters", async () => {
   await d();
   assert.equal(off, 1);
 });
+
+// ---- minion pages wiring (card T218) ----------------------------------------------------------------------------
+
+test("joinFromFleetStatus maps the core's minion state to none / pending / joined", async () => {
+  const { joinFromFleetStatus } = await import("./wire_ui_minion.ts");
+  const at = (state: string, overlord?: string) => joinFromFleetStatus({ call: async () => ({ state, overlord }) as never })();
+  assert.deepEqual(await at("unpinned"), { state: "none" });
+  assert.deepEqual(await at("connecting", "ov-key"), { state: "pending", overlord: "ov-key" });
+  assert.deepEqual(await at("connected", "ov-key"), { state: "joined", overlord: "ov-key" });
+  assert.deepEqual(await at("read-only", "ov-key"), { state: "joined", overlord: "ov-key" });
+});
+
+test("the task tracker lists task.assign newest first with the runner's state", async () => {
+  const { createTaskTracker } = await import("./wire_ui_minion.ts");
+  const core = new FakeCore([]);
+  const states = new Map<string, "queued" | "running" | "done" | "blocked">();
+  const tr = createTaskTracker({ port: core, state: (id) => states.get(id) });
+  core.emit("task.assign", { task_id: "t1", run_id: "r1", body: "Write the report\nmore lines" });
+  core.emit("task.assign", { task_id: "t2", run_id: "r2", mission_id: "m1", body: { instruction: "Check logs" } });
+  core.emit("task.assign", { task_id: "t2", run_id: "r2", body: "dup" });
+  states.set("t1", "running");
+  const list = await tr.tasks();
+  assert.deepEqual(list.map((t) => [t.task_id, t.title, t.state, t.mission_id]), [
+    ["t2", "Check logs", "queued", "m1"],
+    ["t1", "Write the report", "running", undefined],
+  ]);
+  tr.close();
+});
+
+test("the minion chat sends one turn to the default agent and keeps the history; no agent is E_UNAVAILABLE", async () => {
+  const { createMinionChat } = await import("./wire_ui_minion.ts");
+  const turns: Array<[string, string]> = [];
+  const chat = createMinionChat({
+    turns: async () => ({ turn: async (a: string, t: string) => (turns.push([a, t]), { stop_reason: "end", text: " fine " }) }),
+    agent: async () => "worker",
+  });
+  assert.equal(await chat.ask("how are you"), "fine");
+  assert.deepEqual(turns, [["worker", "how are you"]]);
+  assert.deepEqual(chat.history().map((m) => [m.role, m.text]), [["owner", "how are you"], ["agent", "fine"]]);
+  const none = createMinionChat({ turns: async () => ({ turn: async () => ({ stop_reason: "end" }) }), agent: async () => undefined });
+  await assert.rejects(none.ask("hi"), (e: { code?: string }) => e.code === "E_UNAVAILABLE");
+});
+
+test("wireMinionPages serves on 127.0.0.1 from aux.toml [minion_pages]; off when disabled", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  const core = new FakeCore([]);
+  core.call = (async (method: string) => (method === "fleet.status" ? { state: "connected", overlord: "ov-1" } : {})) as never;
+  const base = { port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => [] }), stateDir: path.join(dir, "state"), configDir, onError() {} };
+
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nenabled = false\n");
+  assert.equal(await wireMinionPages(base as never), null);
+
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const w = await wireMinionPages(base as never);
+  assert.ok(w);
+  try {
+    assert.equal(w.handle.address.address, "127.0.0.1");
+    const flow = await (await fetch(`http://127.0.0.1:${w.handle.port}/mission/api/flow`)).json();
+    assert.equal(flow.role, "minion");
+    assert.deepEqual(flow.join, { state: "joined", overlord: "ov-1" });
+    assert.equal(flow.step, "welcome");
+  } finally {
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a busy port does not stop the node: wireMinionPages reports and answers null", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const net = await import("node:net");
+  const blocker = net.createServer();
+  await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
+  const busy = (blocker.address() as { port: number }).port;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-"));
+  fs.mkdirSync(path.join(dir, "config"));
+  fs.writeFileSync(path.join(dir, "config", "aux.toml"), `[minion_pages]\nport = ${busy}\n`);
+  const errors: unknown[] = [];
+  try {
+    const w = await wireMinionPages({ port: new FakeCore([]), runner: null, turns: async () => ({}) as never, stateDir: path.join(dir, "state"), configDir: path.join(dir, "config"), onError: (e) => errors.push(e) } as never);
+    assert.equal(w, null);
+    assert.equal(errors.length, 1);
+  } finally {
+    blocker.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
