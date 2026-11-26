@@ -842,3 +842,45 @@ test("PaneOverlayCache preserves lease_id across optional-field lease overlays a
   assert.equal(pane.lease.lease_id, undefined);
   assert.equal(pane.lease.paused_from, undefined);
 });
+
+test("an overlord-local pane streams to its own canvas like a minion pane", async () => {
+  const dir = makeTempDir();
+  const core = await startFakeCore(path.join(dir, "core.sock"));
+  const canvasSock = path.join(dir, "canvas.sock");
+  const { startCanvasServer } = await import("./index.ts");
+  const srv = await startCanvasServer({ coreEndpoint: core.endpoint, socketPath: canvasSock, watchIntervalMs: 40, watchTtlMs: 15000 });
+  try {
+    await new Promise((r) => setTimeout(r, 40));
+    const conn = await openStreamUnix(canvasSock, "/n-overlord/p-local/stream");
+    assert.equal(conn.status, 200);
+    await waitFor(() => core.watches.length >= 1, 2000, "live.watch to the overlord's own node");
+    assert.equal(core.watches[0].to, "n-overlord");
+    assert.equal(core.watches[0].body.pane_id, "p-local");
+    const jpg = new Uint8Array([0xff, 0xd8, 9]);
+    core.pushLive({
+      from: "n-overlord",
+      header: {
+        v: 1, kind: "live.frame", sender: "n-overlord", pane_id: "p-local", seq: 1, t_ms: 10, profile: "full", source: "cdp",
+        w: 100, h: 100, css_w: 100, css_h: 100, scale: 1, scroll_x: 0, scroll_y: 0, quality: 70, step: 0, masked: 0,
+        lease: { state: "agent", holder: "agent:a" }, body_type: "image/jpeg",
+      },
+      body: jpg,
+    });
+    const received: Array<{ header: Record<string, unknown>; body: Uint8Array }> = [];
+    const reader = (async () => {
+      for await (const msg of parseFrameStream(conn.stream)) {
+        received.push(msg);
+        conn.abort();
+        break;
+      }
+    })().catch(() => {});
+    await waitFor(() => received.length >= 1, 2000, "a frame from the local pane");
+    await reader;
+    assert.equal(received[0].header.kind, "live.frame");
+    assert.equal(received[0].header.pane_id, "p-local");
+    assert.deepEqual(received[0].body, jpg);
+  } finally {
+    await srv.close();
+    await core.close();
+  }
+});

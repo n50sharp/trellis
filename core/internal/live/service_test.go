@@ -674,3 +674,59 @@ func TestPublishUsesTheNodeIdentityOnceItIsKnown(t *testing.T) {
 		t.Fatalf("published %d, subject %q: want one frame on the approved node's subject", len(bus.published), bus.published[0].Subject)
 	}
 }
+
+// An overlord-local pane: the overlord's own pane controller subscribes to live.watch/lease/input, the canvas
+// publishes live.watch to the overlord's own node, and the pane's frames reach the canvas, all in process.
+func TestOverlordLocalPaneLoopback(t *testing.T) {
+	_, realmPriv, _ := ed25519.GenerateKey(rand.Reader)
+	svc, err := live.New(live.Config{
+		Role: "overlord", NodeID: "n-ov", Realm: "r_01", Epoch: func() int64 { return 1 }, RealmKey: realmPriv,
+		Pins: func() envelope.Pins { return envelope.Pins{Realm: "r_01", MinEpoch: 1} },
+		Bus:  newFakeBus(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	ctrl, cancelCtrl, err := svc.Subscribe([]string{"live.watch", "live.lease", "live.input"})
+	if err != nil {
+		t.Fatalf("overlord must accept the pane controller kinds: %v", err)
+	}
+	defer cancelCtrl()
+	canvas, cancelCanvas, err := svc.Subscribe([]string{"live.frame", "live.overlay", "live.withheld"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancelCanvas()
+	for _, bad := range []string{"live.bogus", "live.reply", "frame.x"} {
+		if _, _, err := svc.Subscribe([]string{bad}); err == nil {
+			t.Fatalf("kind %q must still be rejected on the overlord", bad)
+		}
+	}
+
+	watch := []byte(`{"pane_id":"p-1","profile":"full","viewer_id":"v1"}`)
+	if d, err := svc.Publish(context.Background(), "n-ov", live.Header{Kind: "live.watch", PaneID: "p-1", BodyType: "application/json"}, watch); err != nil || d {
+		t.Fatalf("publish watch to own node: dropped=%v err=%v", d, err)
+	}
+	select {
+	case m := <-ctrl:
+		if m.Header.Kind != "live.watch" || string(m.Body) != string(watch) {
+			t.Fatalf("controller got %+v", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("controller never received the local live.watch")
+	}
+
+	if d, err := svc.Publish(context.Background(), "", live.Header{Kind: "live.frame", PaneID: "p-1", BodyType: "image/jpeg"}, []byte("jpg")); err != nil || d {
+		t.Fatalf("publish local frame: dropped=%v err=%v", d, err)
+	}
+	select {
+	case m := <-canvas:
+		if m.Header.Kind != "live.frame" || m.Header.PaneID != "p-1" || string(m.Body) != "jpg" {
+			t.Fatalf("canvas got %+v", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("canvas never received the local frame")
+	}
+}

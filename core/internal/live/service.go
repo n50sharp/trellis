@@ -211,6 +211,11 @@ func (s *Service) Publish(_ context.Context, targetNode string, h Header, body [
 	} else if h.Origin != want {
 		return false, errs.New(errs.EForbidden, fmt.Sprintf("live: kind %s requires origin %s", h.Kind, want))
 	}
+	if s.cfg.Role == "overlord" {
+		if self, _ := s.self(); self != "" && (spec.Direction == fleet.DirM2O || targetNode == self) {
+			return s.publishLocal(self, h, body)
+		}
+	}
 	key, sender, err := s.signerFor(h.Origin, spec.Direction)
 	if err != nil {
 		return false, err
@@ -236,6 +241,45 @@ func (s *Service) Publish(_ context.Context, targetNode string, h Header, body [
 		paneKey = nodeID
 	}
 	return s.enqueue(paneKey, msg), nil
+}
+
+// publishLocal delivers a message from or to a pane hosted on this overlord straight to its own subscribers: the
+// publisher and the subscriber are the same process, so nothing is signed or put on NATS.
+func (s *Service) publishLocal(self string, h Header, body []byte) (bool, error) {
+	if h.BodyType == "application/json" && len(body) > 0 {
+		canon, err := envelope.Canonical(body)
+		if err != nil {
+			return false, errs.New(errs.EBadRequest, fmt.Sprintf("live: invalid JSON body: %v", err))
+		}
+		body = canon
+	}
+	if len(body) > MaxBodyBytes {
+		return false, errs.New(errs.EBadRequest, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
+	}
+	subj, err := SubjectFor(h.Kind, self, h.PaneID)
+	if err != nil {
+		return false, errs.New(errs.EBadRequest, err.Error())
+	}
+	h.V, h.Realm, h.Epoch, h.Sender = Version, s.cfg.Realm, s.cfg.Epoch(), self
+	if h.TS == "" {
+		h.TS = s.cfg.Now().UTC().Format(time.RFC3339Nano)
+	}
+	h.BodyLen, h.BodySHA256 = len(body), BodySHA256(body)
+	msg := Message{Subject: subj, From: self, Header: h, Body: append([]byte(nil), body...)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return true, nil
+	}
+	for _, sub := range s.subs {
+		if len(sub.kinds) == 0 || sub.kinds[h.Kind] {
+			select {
+			case sub.ch <- msg:
+			default:
+			}
+		}
+	}
+	return false, nil
 }
 
 // self is this node's live identity: Config.Node when it has one, else NodeID and NodeKey.
@@ -399,8 +443,10 @@ func NormalizeKind(k string) string {
 }
 
 var roleKinds = map[string][]string{
-	"minion":   {"live.watch", "live.lease", "live.input"},
-	"overlord": {"live.frame", "live.overlay", "live.withheld"},
+	"minion": {"live.watch", "live.lease", "live.input"},
+	// An overlord also hosts local panes: its own pane controller takes watch/lease/input for them (loopback, see
+	// publishLocal), so it may subscribe to those kinds too.
+	"overlord": {"live.frame", "live.overlay", "live.withheld", "live.watch", "live.lease", "live.input"},
 }
 
 // Subscribe returns a channel of verified live messages matching kinds (defaults to the role's kinds).
