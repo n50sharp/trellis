@@ -42,6 +42,17 @@ func providerKeySet(v *vault.Vault, provider string) bool {
 	return false
 }
 
+// legacyKeySet: a key stored before the Welcome page, as the node secret "<provider>" (the install lines and the demo
+// fleet used that name). A keyless Welcome call keeps the profile pointing at it instead of at an empty provider.<name>.
+func legacyKeySet(v *vault.Vault, provider string) bool {
+	for _, m := range v.List(vault.ScopeNode) {
+		if m.Name == provider && m.Revoked == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
 	login, ok := r.missionOwner(w, q)
 	if !ok {
@@ -78,6 +89,10 @@ func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
 	defer providerMu.Unlock()
 	secret := "provider." + name
 	key := strings.TrimSpace(in.Key)
+	legacy := key == "" && !providerKeySet(b.Vault, name) && legacyKeySet(b.Vault, name)
+	if legacy {
+		secret = name
+	}
 	switch {
 	case key != "" && providerKeySet(b.Vault, name):
 		err = b.Vault.Rotate(vault.ScopeNode, secret, []byte(key), login)
@@ -91,7 +106,7 @@ func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
 		canvasErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_set": providerKeySet(b.Vault, name)})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_set": legacy || providerKeySet(b.Vault, name)})
 }
 
 // handleSetupProviderGet answers {provider, base_url, key_set} for ?provider=<name>, else the first model profile.
@@ -109,5 +124,5 @@ func (r *Runtime) handleSetupProviderGet(w http.ResponseWriter, q *http.Request)
 		canvasErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"provider": name, "base_url": base, "key_set": name != "" && providerKeySet(b.Vault, name)})
+	writeJSON(w, http.StatusOK, map[string]any{"provider": name, "base_url": base, "key_set": name != "" && (providerKeySet(b.Vault, name) || legacyKeySet(b.Vault, name))})
 }

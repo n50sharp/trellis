@@ -93,3 +93,47 @@ func TestFrontDoorProviderSetup(t *testing.T) {
 		t.Fatalf("bad base_url = %d, want 400", resp.StatusCode)
 	}
 }
+
+// A key stored before the Welcome page (node secret "<provider>") stays in use after a keyless Welcome call.
+func TestFrontDoorProviderLegacyKey(t *testing.T) {
+	fn := tailnet.NewFakeNet()
+	logins := map[string]string{"laptop": "cheng@example.com"}
+	ov := s7Overlord(t, fn, func(c *Config) {
+		prev := c.NewNode
+		c.NewNode = func(tc tailnet.Config) (tailnet.Node, error) {
+			n, err := prev(tc)
+			if err != nil {
+				return nil, err
+			}
+			return loginTailnetNode{Node: n, logins: logins}, nil
+		}
+	})
+	ov.rt.SetCanvas(Canvas{OwnerLogin: "cheng@example.com"})
+	t.Cleanup(func() { canvases.Delete(ov.rt) })
+	owner := fn.AddNode(tailnet.Peer{Host: "laptop", Online: true})
+	v, err := vault.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Put(vault.ScopeNode, "nous", []byte("legacy-key"), "test"); err != nil {
+		t.Fatal(err)
+	}
+	var gotSecret string
+	SetProviderBackend(&ProviderBackend{Vault: v,
+		Upsert: func(name string, u *url.URL, secret, header, scheme string) error { gotSecret = secret; return nil },
+		Show:   func(name string) (string, string, error) { return "nous", "https://llm.example.test/v1", nil }})
+	t.Cleanup(func() { SetProviderBackend(nil) })
+	in := map[string]string{"provider": "nous", "base_url": "https://llm.example.test/v1", "api": "chat", "model": "m1"}
+	resp, body := setupDo(t, ov, owner, "POST", "/ops/setup/provider", in)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"key_set":true`) || gotSecret != "nous" {
+		t.Fatalf("keyless POST with a legacy key = %d %s secret=%q (want the legacy name kept)", resp.StatusCode, body, gotSecret)
+	}
+	if resp, body = setupDo(t, ov, owner, "GET", "/ops/setup/provider", nil); !strings.Contains(body, `"key_set":true`) {
+		t.Fatalf("GET = %d %s, want key_set true for the legacy key", resp.StatusCode, body)
+	}
+	// A key typed on the page moves the profile to provider.<name>.
+	in["key"] = "new-key"
+	if resp, _ = setupDo(t, ov, owner, "POST", "/ops/setup/provider", in); resp.StatusCode != http.StatusOK || gotSecret != "provider.nous" {
+		t.Fatalf("POST with a key = %d secret=%q, want provider.nous", resp.StatusCode, gotSecret)
+	}
+}
