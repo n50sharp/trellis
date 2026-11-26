@@ -1,0 +1,34 @@
+// release.sh helper: strip TypeScript types from the workspace packages copied under node_modules/@trellis/* in an aux
+// bundle. Node refuses to strip types for files under node_modules (ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING), and a
+// bundle may not hold symlinks, so the copies ship as plain .js (same as core/e2e/e2e009 stripSDKTypes).
+//   node scripts/release-strip-workspace.cjs <bundle dir>
+const fs = require("node:fs"), path = require("node:path"), { stripTypeScriptTypes } = require("node:module");
+const root = process.argv[2];
+const re = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
+const walk = (d) => {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) { walk(p); continue; }
+    if (!e.name.endsWith(".ts")) continue;
+    if (e.name.endsWith(".test.ts") || e.name.endsWith(".d.ts")) { fs.rmSync(p); continue; }
+    const js = stripTypeScriptTypes(fs.readFileSync(p, "utf8"), { mode: "strip" }).replace(re, "$1$2.js$3");
+    fs.writeFileSync(p.slice(0, -3) + ".js", js);
+    fs.rmSync(p);
+  }
+};
+const pkgs = [];
+const find = (d) => {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const p = path.join(d, e.name);
+    if (path.basename(path.dirname(p)) === "@trellis" && path.basename(path.dirname(path.dirname(p))) === "node_modules") pkgs.push(p);
+    find(p);
+  }
+};
+find(root);
+for (const dir of pkgs) {
+  if (fs.existsSync(path.join(dir, "src"))) walk(path.join(dir, "src"));
+  const pj = path.join(dir, "package.json");
+  if (fs.existsSync(pj)) fs.writeFileSync(pj, fs.readFileSync(pj, "utf8").replace(/(\.\/src\/[^"']*?)\.ts(["'])/g, "$1.js$2"));
+}
+console.log("stripped " + pkgs.length + " workspace copies");

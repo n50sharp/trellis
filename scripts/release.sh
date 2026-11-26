@@ -192,7 +192,18 @@ if [[ "${NO_AUX}" == "0" ]]; then
         # production dependencies only: a workspace skeleton in the bundle dir, installed with --prod from the lockfile
         cp "${ROOT}/aux/package.json" "${ROOT}/aux/pnpm-lock.yaml" "${ROOT}/aux/pnpm-workspace.yaml" "${bdir}/"
         cp -R "${ROOT}/aux/vendor" "${bdir}/vendor"
-        (cd "${bdir}" && pnpm install --prod --frozen-lockfile --offline >/dev/null) || die "pnpm install --prod for the aux bundle failed"
+        # hoisted: a flat node_modules, no .pnpm symlink farm (`trellisd ctl stage` refuses symlinks in a bundle)
+        (cd "${bdir}" && pnpm install --prod --frozen-lockfile --offline --config.node-linker=hoisted >/dev/null) || die "pnpm install --prod for the aux bundle failed"
+        # the workspace links (@trellis/*) that remain become copies, for the same reason
+        for _pass in 1 2 3 4 5; do
+          [[ -n "$(find "${bdir}" -type l -print -quit)" ]] || break
+          while IFS= read -r -d '' lnk; do
+            tgt="$(readlink -f "${lnk}")"; rm "${lnk}"; cp -RL "${tgt}" "${lnk}"
+          done < <(find "${bdir}" -type l -print0)
+        done
+        [[ -z "$(find "${bdir}" -type l -print -quit)" ]] || die "aux bundle still has symlinks after flattening"
+        # Node will not strip types under node_modules: those workspace copies ship as .js
+        node "${ROOT}/scripts/release-strip-workspace.cjs" "${bdir}" >/dev/null || die "stripping types from the workspace copies failed"
         rm -rf "${bdir}/vendor" "${bdir}/pnpm-lock.yaml" "${bdir}/pnpm-workspace.yaml"
       else
         cp -RL "${ROOT}/aux/node_modules" "${bdir}/node_modules"
@@ -200,6 +211,8 @@ if [[ "${NO_AUX}" == "0" ]]; then
     fi
     cp "${CACHE_DIR}/${cache_file}" "${bdir}/${exe}"
     chmod 0755 "${bdir}/${exe}"
+    # the stager refuses empty directories (verifyBundleTree): the manifest lists files only
+    find "${bdir}" -mindepth 1 -type d -empty -delete
     node -e '
       const fs=require("fs"),path=require("path"),crypto=require("crypto");
       const root=process.argv[1],files=[];
@@ -213,7 +226,7 @@ if [[ "${NO_AUX}" == "0" ]]; then
       if [[ -n "${EXPIRES}" ]]; then sargs+=(--expires "${EXPIRES}"); fi
       node "${SIGNER}" "${sargs[@]}" >/dev/null || die "signing the aux manifest for ${os}/${arch} failed"
     fi
-    tar -C "${bdir}" -cf "${OUT}/aux-${os}-${arch}.tar" .
+    tar --hard-dereference -C "${bdir}" -cf "${OUT}/aux-${os}-${arch}.tar" .
     echo "release: aux bundle aux-${os}-${arch}.tar"
   done
 fi
