@@ -3,6 +3,7 @@
 // (minion branch) next to wireTailMinion.
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
 import { CoreError } from "@trellis/aux-sdk";
+import { createOpenAppMinion, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
@@ -14,6 +15,9 @@ export interface UiMinionDeps {
   /** The node's default agent (fleet.ts defaultAgent: `[fleet] agent`, else the first local agent). */
   agent: () => Promise<string | undefined>;
   onError: (err: unknown) => void;
+  /** The node's A10 pane controller (the one mission tasks open their app on). Owner "Open app..." needs it; without it
+   * the minion answers "no browser pane controller" (card t_da4bf081). */
+  panes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
 }
 
 export function wireUiMinion(deps: UiMinionDeps): Disposer {
@@ -29,7 +33,18 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     }
     return h;
   };
+  const openApp: OpenAppMinion = createOpenAppMinion({
+    panes: () => (typeof deps.panes === "function" ? deps.panes() : deps.panes),
+    agent: deps.agent,
+    send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
+    onError: deps.onError,
+  });
   const unsub = deps.port.subscribe(["terminal.run"], (d) => {
+    // the owner's "Open app..." rides terminal.run too (no new fleet kind): it is never a command
+    if (openApp.handles(d.envelope.payload)) {
+      openApp.handle(d.envelope.payload).catch(deps.onError);
+      return;
+    }
     const run = async (): Promise<void> => {
       const agentName = await deps.agent().catch((err) => (deps.onError(err), undefined));
       const payload = d.envelope.payload as { request_id?: unknown } | null;

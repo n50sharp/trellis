@@ -62,7 +62,7 @@ export interface FleetContext {
    * turn runs with the app it opened, reports each step as task.progress and carries mission_id. */
   missionRunner?: Pick<MissionRunner, "agents" | "sender" | "storeResult">;
   /** Minion: the A10 pane controller (main.ts startPanes); wireTrustMinion installs the mode gate on it. */
-  paneController?: { setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void } | null;
+  paneController?: ({ setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void } & Partial<import("../../mission/src/openapp/minion.ts").OpenAppPanes>) | null;
   /** Overlord: starts the planning turn for mission.plan via handle.plan(). */
   runTurn?: RunTurnFn;
   /** Minion: records served by log.tail. Default: an in-memory ring. */
@@ -360,7 +360,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   });
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
   const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
-  const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError }); // spec 015 T192 (T212 fills)
+  const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError, panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {

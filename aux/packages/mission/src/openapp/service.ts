@@ -1,0 +1,195 @@
+// Owner "Open app..." service on the overlord (card t_da4bf081). POST /mission/api/missions/:id/open-app {node_id, url, allow?}
+// validates the address, checks the machine is online and the host is allowed for this mission, asks the minion to open a
+// browser pane (carrier: fleet kind terminal.run with an `open_app` object; the minion answers terminal.out with
+// `open_app_result`), records the owner's allow as a mission+machine+host permit and writes one audit row (pane_opened).
+// Failure bodies are {error:{code,message}}; an offline machine is 409.
+import fs from "node:fs";
+import path from "node:path";
+import { validateAppUrl, type AppUrl } from "./url.ts";
+
+export class OpenAppError extends Error {
+  code: string;
+  status: number;
+  constructor(code: string, status: number, message: string) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export interface Permit {
+  mission_id: string;
+  node_id: string;
+  /** host:port the owner allowed */
+  host: string;
+  by: string;
+  at: string;
+}
+
+/** Mission-scoped allows. Persisted to a JSON file when a path is given (stateDir/open-app-permits.json). */
+export interface PermitStore {
+  has(missionId: string, nodeId: string, hostKey: string): boolean;
+  add(p: Permit): void;
+  list(missionId: string, nodeId?: string): Permit[];
+}
+
+export function createPermitStore(file?: string): PermitStore {
+  let rows: Permit[] = [];
+  if (file) {
+    try {
+      const v = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+      if (Array.isArray(v)) rows = v.filter((r): r is Permit => !!r && typeof r === "object" && typeof (r as Permit).host === "string");
+    } catch { /* first run, or an unreadable file: start empty */ }
+  }
+  const same = (p: Permit, m: string, n: string, h: string): boolean => p.mission_id === m && p.node_id === n && p.host === h;
+  return {
+    has: (m, n, h) => rows.some((p) => same(p, m, n, h)),
+    add(p) {
+      if (rows.some((r) => same(r, p.mission_id, p.node_id, p.host))) return;
+      rows.push(p);
+      if (file) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(rows, null, 2));
+      }
+    },
+    list: (m, n) => rows.filter((p) => p.mission_id === m && (n === undefined || p.node_id === n)),
+  };
+}
+
+export interface MachineInfo {
+  node_id: string;
+  name: string;
+  online: boolean;
+}
+
+export interface OpenAppDeps {
+  /** null for a node the fleet does not know */
+  machine: (nodeId: string) => Promise<MachineInfo | null>;
+  /** Sends the request to the minion and resolves with its answer; rejects (or times out) when it does not answer. */
+  ask: (nodeId: string, requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
+  append: (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity?: string }>) => Promise<unknown>;
+  permits: PermitStore;
+  /** The mission's own web apps (setup systems -> apps); null when the mission does not exist. */
+  missionApps: (missionId: string) => Promise<string[] | null> | string[] | null;
+  now?: () => Date;
+  newId?: () => string;
+}
+
+export type MinionAnswer = { pane_id?: string; url?: string; error?: { code?: string; message?: string } };
+
+export interface OpenAppResult {
+  pane_id: string;
+  node_id: string;
+  url: string;
+}
+
+export interface KnownApp {
+  url: string;
+  host: string;
+  /** "mission" = named in the mission setup, "permit" = the owner allowed it earlier */
+  source: "mission" | "permit";
+}
+
+export interface OpenAppService {
+  open(i: { mission_id: string; node_id: string; url: unknown; allow?: unknown; by: string }): Promise<OpenAppResult>;
+  close(i: { mission_id: string; node_id: string; pane_id: unknown; by: string }): Promise<{ pane_id: string; node_id: string }>;
+  /** Apps already allowed for this machine in this mission, for the form's picker. */
+  known(i: { mission_id: string; node_id: string }): Promise<KnownApp[]>;
+}
+
+function hostsOf(apps: string[]): Map<string, AppUrl> {
+  const out = new Map<string, AppUrl>();
+  for (const a of apps) {
+    const v = validateAppUrl(a);
+    if (v.ok) out.set(v.value.key, v.value);
+  }
+  return out;
+}
+
+export function createOpenApp(d: OpenAppDeps): OpenAppService {
+  const now = d.now ?? (() => new Date());
+  let n = 0;
+  const newId = d.newId ?? (() => `openapp-${Date.now().toString(36)}-${(n++).toString(36)}`);
+
+  async function mission(id: unknown): Promise<string[]> {
+    if (typeof id !== "string" || id === "") throw new OpenAppError("E_BAD_REQUEST", 400, "mission id is required");
+    const apps = await d.missionApps(id);
+    if (apps === null) throw new OpenAppError("E_NOT_FOUND", 404, `mission ${id} not found`);
+    return apps;
+  }
+  async function online(nodeId: unknown): Promise<MachineInfo> {
+    if (typeof nodeId !== "string" || nodeId.trim() === "") throw new OpenAppError("E_BAD_REQUEST", 400, "node_id is required");
+    const m = await d.machine(nodeId);
+    if (!m) throw new OpenAppError("E_NOT_FOUND", 404, `machine ${nodeId} is not in this fleet`);
+    if (!m.online) throw new OpenAppError("E_CONFLICT", 409, `${m.name} is offline; try again when it is back`);
+    return m;
+  }
+  function failure(m: MachineInfo, a: MinionAnswer): OpenAppError {
+    const e = a.error ?? {};
+    // the machine's own words, unchanged (a Windows pane defect must read plainly)
+    return new OpenAppError(typeof e.code === "string" && e.code ? e.code : "E_OPEN_FAILED", 502, e.message || `${m.name} could not open the app`);
+  }
+
+  return {
+    async open(i) {
+      const v = validateAppUrl(i.url);
+      if (!v.ok) throw new OpenAppError("E_BAD_REQUEST", 400, v.message);
+      const app = v.value;
+      const apps = await mission(i.mission_id);
+      const m = await online(i.node_id);
+      const allowedByMission = hostsOf(apps).has(app.key);
+      const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);
+      const ticked = i.allow === true;
+      if (!allowedByMission && !allowedByPermit && !ticked) {
+        throw new OpenAppError("E_APPROVAL_REQUIRED", 403, `${app.host} is not allowed on ${m.name} for this mission yet; tick the allow box to open it`);
+      }
+      let answer: MinionAnswer;
+      try {
+        answer = await d.ask(m.node_id, newId(), { open_app: { mission_id: i.mission_id, url: app.url, by: i.by } });
+      } catch (err) {
+        throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
+      }
+      if (answer.error || !answer.pane_id) throw failure(m, answer);
+      const at = now().toISOString();
+      const grant = ticked && !allowedByMission && !allowedByPermit;
+      if (grant) d.permits.add({ mission_id: i.mission_id, node_id: m.node_id, host: app.key, by: i.by, at });
+      await d.append([{
+        kind: "pane_opened",
+        sensitivity: "internal",
+        payload: {
+          mission_id: i.mission_id, pane_id: answer.pane_id, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source: "owner_open_app",
+          ...(grant ? { allowed_host: app.key } : {}),
+          note: `${i.by} opened ${app.url} on ${m.name}${grant ? `; allowed ${app.key} for this mission` : ""}`,
+        },
+      }]);
+      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url };
+    },
+
+    async close(i) {
+      await mission(i.mission_id);
+      const m = await online(i.node_id);
+      if (typeof i.pane_id !== "string" || i.pane_id === "") throw new OpenAppError("E_BAD_REQUEST", 400, "pane_id is required");
+      let answer: MinionAnswer;
+      try {
+        answer = await d.ask(m.node_id, newId(), { close_app: { mission_id: i.mission_id, pane_id: i.pane_id, by: i.by } });
+      } catch (err) {
+        throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
+      }
+      if (answer.error) throw failure(m, answer);
+      return { pane_id: i.pane_id, node_id: m.node_id };
+    },
+
+    async known(i) {
+      const apps = await mission(i.mission_id);
+      const out: KnownApp[] = [];
+      const seen = new Set<string>();
+      for (const [key, a] of hostsOf(apps)) { seen.add(key); out.push({ url: a.url, host: key, source: "mission" }); }
+      for (const p of d.permits.list(i.mission_id, i.node_id)) {
+        if (seen.has(p.host)) continue;
+        seen.add(p.host);
+        out.push({ url: `http://${p.host}/`, host: p.host, source: "permit" });
+      }
+      return out;
+    },
+  };
+}

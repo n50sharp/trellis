@@ -5,11 +5,12 @@ import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
 import { createAssist, handleAssist } from "../../mission/src/assist/index.ts";
+import { createOpenApp, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
 import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
 import { createTerminalService, handleTerminal, type TerminalState } from "../../mission/src/terminal/index.ts";
 import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
-import type { FleetCorePort } from "./fleet.ts";
+import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 
 export interface UiOverlordDeps {
@@ -28,6 +29,8 @@ export interface UiOverlordDeps {
   /** aux config dir (models.toml, agents/) and state dir (welcome.json, assist.json, team.json). */
   configDir?: string;
   stateDir?: string;
+  /** How long the owner's Open app waits for the minion to answer (default 30 s: a pane launch plus its first snapshot). */
+  openAppTimeoutMs?: number;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
 }
@@ -138,6 +141,14 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return (req, res) => handleTeam({ team }, req, res);
   });
 
+  // ONE terminal.out subscription serves the terminal and the owner's Open app answers (open_app_result), told apart by payload.
+  let terminalOut: ((d: FleetDelivery) => void) | null = null;
+  let openAppOut: ((d: FleetDelivery) => void) | null = null;
+  disposers.push(port.subscribe(["terminal.out"], (d) => {
+    const hasOpenAnswer = (d.envelope.payload as { open_app_result?: unknown } | null)?.open_app_result !== undefined;
+    (hasOpenAnswer ? openAppOut : terminalOut)?.(d);
+  }));
+
   mount("terminal", () => {
     let self = "";
     void Promise.resolve(port.call("core.hello", {})).then((h) => { self = String((h as { node_id?: string } | undefined)?.node_id ?? ""); }).catch(() => {});
@@ -156,10 +167,57 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       },
       emit: (ev) => deps.publish?.({ event: "terminal", ...ev }),
     } as never);
-    disposers.push(port.subscribe(["terminal.out"], (d) => {
+    terminalOut = (d) => {
       try { terminal.onOut({ ...(d.envelope.payload as object) } as never); } catch (err) { onError(err); }
-    }));
+    };
     return (req, res) => handleTerminal({ terminal, owner }, req, res);
+  });
+
+  // Owner "Open app..." (card t_da4bf081): the request rides fleet kind terminal.run ({request_id, open_app|close_app}) because
+  // the core's fleet kinds are a closed set; the minion (wire_ui_minion.ts) answers terminal.out {request_id, open_app_result}.
+  mount("open-app", () => {
+    const pending = new Map<string, { node: string; resolve: (a: MinionAnswer) => void }>();
+    openAppOut = (d) => {
+      const p = d.envelope.payload as { request_id?: unknown; open_app_result?: MinionAnswer } | null;
+      if (!p || typeof p.request_id !== "string" || !p.open_app_result) return;
+      const w = pending.get(p.request_id);
+      if (!w || (d.from && d.from !== w.node)) return; // only the machine that was asked can answer
+      pending.delete(p.request_id);
+      w.resolve(p.open_app_result);
+    };
+    disposers.push(() => { for (const w of pending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); pending.clear(); });
+    const timeoutMs = deps.openAppTimeoutMs ?? 30_000;
+    const missions = deps.router as { listMissions?: () => Promise<Array<{ mission_id: string; apps?: unknown[] }>> | Array<{ mission_id: string; apps?: unknown[] }> } | undefined;
+    const openApp = createOpenApp({
+      permits: createPermitStore(deps.stateDir ? path.join(deps.stateDir, "open-app-permits.json") : undefined),
+      machine: async (nodeId) => {
+        const st = ((await deps.fleetStatus()) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; host?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
+        const n = (st.nodes ?? []).find((x) => x.node_id === nodeId && x.state !== "revoked");
+        if (!n) return null;
+        const down = (st.health ?? []).some((h) => h.node_id === nodeId && h.state === "unhealthy");
+        return { node_id: nodeId, name: n.host || n.name || nodeId, online: n.state === "active" && !down };
+      },
+      missionApps: async (id) => {
+        const m = ((await missions?.listMissions?.()) ?? []).find((x) => x.mission_id === id);
+        if (!m) return null;
+        return (m.apps ?? []).flatMap((a) => {
+          const raw = typeof a === "string" ? a : a && typeof a === "object" ? String((a as { origin?: unknown; url?: unknown; command?: unknown; name?: unknown }).origin ?? (a as { url?: unknown }).url ?? (a as { name?: unknown }).name ?? "") : "";
+          return validateAppUrl(raw).ok ? [raw] : [];
+        });
+      },
+      append: (events) => deps.append(events as never),
+      ask: (node, requestId, msg) => new Promise<MinionAnswer>((resolve, reject) => {
+        const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
+        timer.unref?.();
+        pending.set(requestId, { node, resolve: (a) => { clearTimeout(timer); resolve(a); } });
+        port.call("fleet.send", { kind: "terminal.run", to: node, payload: { request_id: requestId, ...msg } }).catch((err) => {
+          clearTimeout(timer);
+          pending.delete(requestId);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        });
+      }),
+    });
+    return (req, res) => handleOpenApp({ openApp, owner }, req, res);
   });
 
   const dispose: Disposer = async () => { for (const d of disposers.splice(0)) d(); };

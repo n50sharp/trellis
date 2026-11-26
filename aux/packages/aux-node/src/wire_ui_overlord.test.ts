@@ -195,3 +195,77 @@ test("machines_online: a fleet.status error answers 0 and warns once", async () 
   } finally { console.warn = orig; }
   assert.equal(warns.filter((w) => w.includes("fleet.status failed")).length, 1, warns.join("|"));
 });
+
+// Owner "Open app..." (card t_da4bf081): POST /mission/api/missions/:id/open-app through the wired chain. The minion's answer comes
+// back as terminal.out {request_id, open_app_result}; the audit row is a pane_opened event; an offline machine is 409.
+test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, audits, scopes the permit, 409 offline", async () => {
+  class OpenCore extends Core {
+    sent: any[] = [];
+    reply: ((req: any) => any) | null = null;
+    async call<T>(method: string, params?: any): Promise<T> {
+      if (method === "fleet.send") {
+        this.sent.push(params);
+        const out = this.reply?.(params);
+        if (out) queueMicrotask(() => { for (const s of this.subs.filter((x) => x.kinds.includes("terminal.out"))) s.cb({ from: params.to, envelope: { kind: "terminal.out", payload: { request_id: params.payload.request_id, ...out } } }); });
+        return {} as T;
+      }
+      return super.call<T>(method, params);
+    }
+  }
+  const core = new OpenCore();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openapp-wire-"));
+  const events: any[] = [];
+  let status: any = { nodes: [node("m1.example.test"), node("m2.example.test")], health: [beat("m1.example.test", "healthy"), beat("m2.example.test", "unhealthy")] };
+  const ui = wireUiOverlord({ port: core, append: async (e) => { events.push(...e); return []; }, router: { listMissions: () => [{ mission_id: "mis1", apps: [{ app_id: "w", name: "wiki", source: "web", origin: "http://wiki.lan:3000" }] }] }, ledger: core, fleetStatus: async () => status, config: {}, onError: (e) => { throw e; }, configDir: dir, stateDir: dir, openAppTimeoutMs: 300 });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/missions/mis1`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  const post = async (body: unknown) => { const r = await fetch(`${base}/open-app`, { method: "POST", headers: H, body: JSON.stringify(body) }); return { status: r.status, body: (await r.json()) as any }; };
+  try {
+    core.reply = () => ({ open_app_result: { pane_id: "p-77", url: "http://wiki.lan:3000/" } });
+    const ok = await post({ node_id: "m1.example.test", url: "http://wiki.lan:3000/" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body, { pane_id: "p-77", node_id: "m1.example.test", url: "http://wiki.lan:3000/" });
+    const s = core.sent[0];
+    assert.deepEqual([s.kind, s.to, s.payload.open_app.url, s.payload.open_app.mission_id, s.payload.open_app.by], ["terminal.run", "m1.example.test", "http://wiki.lan:3000/", "mis1", "alice"]);
+    assert.equal(events[0].kind, "pane_opened");
+    assert.equal(events[0].payload.machine, "m1.example.test");
+
+    // a new host: refused until ticked, then permitted for this mission+machine only, stored in the state dir
+    assert.equal((await post({ node_id: "m1.example.test", url: "http://new.lan:5000/" })).body.error.code, "E_APPROVAL_REQUIRED");
+    assert.equal(core.sent.length, 1);
+    core.reply = () => ({ open_app_result: { pane_id: "p-78" } });
+    assert.equal((await post({ node_id: "m1.example.test", url: "http://new.lan:5000/", allow: true })).status, 200);
+    const stored = JSON.parse(fs.readFileSync(path.join(dir, "open-app-permits.json"), "utf8"));
+    assert.deepEqual(stored.map((p: any) => [p.mission_id, p.node_id, p.host, p.by]), [["mis1", "m1.example.test", "new.lan:5000", "alice"]]);
+
+    // the machine's own error text passes through
+    core.reply = () => ({ open_app_result: { error: { code: "E_PANE_LAUNCH", message: "windows: chrome would not start" } } });
+    const bad = await post({ node_id: "m1.example.test", url: "http://wiki.lan:3000/" });
+    assert.equal(bad.status, 502);
+    assert.equal(bad.body.error.message, "windows: chrome would not start");
+
+    // offline (unhealthy session) is 409 and nothing is sent
+    const before = core.sent.length;
+    const off = await post({ node_id: "m2.example.test", url: "http://wiki.lan:3000/" });
+    assert.equal(off.status, 409);
+    assert.equal(off.body.error.code, "E_CONFLICT");
+    assert.equal(core.sent.length, before);
+
+    // a machine that never answers: 504 after the timeout
+    core.reply = null;
+    assert.equal((await post({ node_id: "m1.example.test", url: "http://wiki.lan:3000/" })).status, 504);
+    // an answer from another node is ignored: still 504
+    core.reply = null;
+    const subs = core.subs.filter((x) => x.kinds.includes("terminal.out"));
+    const p = post({ node_id: "m1.example.test", url: "http://wiki.lan:3000/" });
+    await new Promise((r) => setTimeout(r, 30));
+    const rid = core.sent[core.sent.length - 1].payload.request_id;
+    for (const sub of subs) sub.cb({ from: "evil.example.test", envelope: { kind: "terminal.out", payload: { request_id: rid, open_app_result: { pane_id: "p-x" } } } });
+    assert.equal((await p).status, 504);
+  } finally {
+    server.close();
+    await ui();
+  }
+});

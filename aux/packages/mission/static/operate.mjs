@@ -5,6 +5,7 @@
 import { makeSharedEventSource } from "./shared-es.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
+import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { renderModeControl } from "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
@@ -300,6 +301,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     emptyMain: getById("canvas-empty-main"),
     panePickerSecond: getById("pane-picker-second"),
     openSecondBtn: getById("open-second-btn"),
+    openAppSlotMain: getById("open-app-slot-main"),
+    openAppSlotSecond: getById("open-app-slot-second"),
     frameSecond: getById("canvas-frame-second"),
     emptySecond: getById("canvas-empty-second"),
     terminalSlot: getById("terminal-slot"),
@@ -314,6 +317,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     selectedMission: null,
     board: null,
     panes: [],
+    /** panes the owner opened with "Open app..." for the selected mission (kept in sessionStorage; they need not be on the board) */
+    ownerPanes: [],
     sampleMode: false,
     lastError: "",
     drawerOpen: false,
@@ -323,6 +328,19 @@ export function mountOperate(rootOrDoc, opts = {}) {
   };
 
   const probeSeq = { main: 0, second: 0 };
+  const openAppHandles = { main: null, second: null };
+  const ownerPanesKey = (missionId) => `trellis.operate.openapps.${missionId || "none"}`;
+  function loadOwnerPanes() {
+    try {
+      const v = JSON.parse(readStorage(storage, ownerPanesKey(state.selectedId)) || "[]");
+      state.ownerPanes = Array.isArray(v) ? v.filter((p) => p && p.pane_id && p.node_id) : [];
+    } catch {
+      state.ownerPanes = [];
+    }
+  }
+  function saveOwnerPanes() {
+    writeStorage(storage, ownerPanesKey(state.selectedId), JSON.stringify(state.ownerPanes));
+  }
   let kanbanHandle = null;
   let modeHandle = null;
   let stopHandle = null;
@@ -434,8 +452,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     emptyEl.hidden = false;
   }
 
+  const ownerKey = (key) => state.ownerPanes.some((p) => paneOptionKey(p) === key);
+
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key) {
     if (picker) picker.value = key;
+    openAppHandles[slot]?.setClosable(Boolean(key) && ownerKey(key));
     if (!frame || !emptyEl) return;
     const seq = ++probeSeq[slot];
     showEmptyCanvas(frame, emptyEl);
@@ -458,11 +479,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   async function renderPanePickers() {
-    const livePanes = filterPanelPanes({
+    const boardPanes = filterPanelPanes({
       board: state.board,
       panes: state.panes,
       surface: "overlord_panel",
     });
+    // the owner's own apps are not on the board: add them (once) so they show in both pickers
+    const have = new Set(boardPanes.map(paneOptionKey));
+    const livePanes = [...boardPanes, ...state.ownerPanes.filter((p) => !have.has(paneOptionKey(p)))];
 
     const populate = (picker) => {
       if (!picker) return;
@@ -651,6 +675,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.selectedId = missionId || "";
     if (state.selectedId) writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId);
     state.selectedMission = state.missions.find((m) => m.mission_id === state.selectedId) ?? null;
+    loadOwnerPanes();
     setStatePill(el.missionState, state.selectedMission?.state || "");
     renderMissionPicker();
 
@@ -737,6 +762,53 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
+  /** "Open app..." succeeded: the pane shows in that canvas at once and stays in both pickers. */
+  async function onAppOpened(pane) {
+    const key = paneOptionKey(pane);
+    if (!state.ownerPanes.some((p) => paneOptionKey(p) === key)) {
+      state.ownerPanes.push({ pane_id: pane.pane_id, node_id: pane.node_id, node_name: pane.node_name, title: pane.url, origin: pane.url, app: pane.url });
+      saveOwnerPanes();
+    }
+    const slot = pane.canvas === "second" ? "second" : "main";
+    writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
+    await renderPanePickers();
+  }
+
+  /** "Close app" on a canvas showing an owner-opened pane: ask the machine to close it, drop it from both pickers. */
+  async function onAppClose(slot) {
+    const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
+    const key = picker?.value || "";
+    const pane = state.ownerPanes.find((p) => paneOptionKey(p) === key);
+    if (!pane) return;
+    if (doFetch && !state.sampleMode) {
+      try {
+        await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id, pane_id: pane.pane_id });
+      } catch (err) {
+        // the machine may be offline or the pane already gone: say so, still take it off this page
+        setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
+      }
+    }
+    state.ownerPanes = state.ownerPanes.filter((p) => paneOptionKey(p) !== key);
+    saveOwnerPanes();
+    for (const sl of ["main", "second"]) {
+      const sp = sl === "second" ? el.panePickerSecond : el.panePickerMain;
+      if ((sp?.value || "") === key) writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
+    }
+    await renderPanePickers();
+  }
+
+  for (const [slot, slotEl] of [["main", el.openAppSlotMain], ["second", el.openAppSlotSecond]]) {
+    if (!slotEl) continue;
+    openAppHandles[slot] = mountOpenApp(doc, slotEl, {
+      canvas: slot,
+      apiBase,
+      fetch: doFetch,
+      getMissionId: () => (state.sampleMode ? "" : state.selectedId),
+      onOpened: (pane) => void onAppOpened(pane),
+      onClose: () => void onAppClose(slot),
+    });
+  }
+
   function wirePaneControl(slot, picker, openBtn, frame, emptyEl) {
     const commit = () => {
       const val = picker?.value || "";
@@ -816,6 +888,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       stageHandle?.close?.();
       assistHandle?.close?.();
       terminalHandle?.close?.();
+      openAppHandles.main?.close();
+      openAppHandles.second?.close();
     },
   };
 }

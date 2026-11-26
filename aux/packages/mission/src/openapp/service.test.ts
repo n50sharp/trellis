@@ -1,0 +1,169 @@
+// Card t_da4bf081: policy (mission-scoped permit only when ticked), audit row, 409 offline, error bodies, over a real http server.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { handleOpenApp } from "./api.ts";
+import { createOpenApp, createPermitStore, type MinionAnswer } from "./service.ts";
+
+function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: string[] | null; file?: string } = {}) {
+  const asked: Array<{ node: string; msg: any }> = [];
+  const events: any[] = [];
+  const permits = createPermitStore(opts.file);
+  const openApp = createOpenApp({
+    machine: async (id) => (id === "m1.test" ? { node_id: id, name: "build-box", online: opts.online ?? true } : null),
+    ask: async (node, _rid, msg) => {
+      asked.push({ node, msg });
+      const a = opts.answer ?? { pane_id: "p-1" };
+      if (a instanceof Error) throw a;
+      return a;
+    },
+    append: async (e) => { events.push(...e); },
+    permits,
+    missionApps: async (id) => (id === "mis1" ? (opts.apps === undefined ? ["http://wiki.lan:3000"] : opts.apps) : null),
+    now: () => new Date("2026-11-26T10:00:00Z"),
+  });
+  return { openApp, asked, events, permits };
+}
+async function serve(r: ReturnType<typeof rig>) {
+  const server = http.createServer((req, res) => void handleOpenApp({ openApp: r.openApp }, req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/missions/mis1`;
+  const post = async (p: string, body: unknown, login = "alice") => {
+    const res = await fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...(login ? { "Trellis-Login": login } : {}) }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  return { post, base, close: () => new Promise<void>((ok) => server.close(() => ok())) };
+}
+
+test("a host named in the mission setup opens with no allow; answers {pane_id,node_id,url}; one audit row", async () => {
+  const r = rig();
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/home" });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.deepEqual(out.body, { pane_id: "p-1", node_id: "m1.test", url: "http://wiki.lan:3000/home" });
+    assert.equal(r.asked[0]!.msg.open_app.url, "http://wiki.lan:3000/home");
+    assert.equal(r.events.length, 1);
+    const p = r.events[0].payload;
+    assert.equal(r.events[0].kind, "pane_opened");
+    assert.deepEqual([p.mission_id, p.node_id, p.machine, p.url, p.by, p.source], ["mis1", "m1.test", "build-box", "http://wiki.lan:3000/home", "alice", "owner_open_app"]);
+    assert.match(p.note, /alice opened http:\/\/wiki.lan:3000\/home on build-box/);
+    assert.equal(r.permits.list("mis1").length, 0, "no permit when nothing new was allowed");
+  } finally { await s.close(); }
+});
+
+test("a new host needs the allow box; unticked is refused and nothing is sent or recorded", async () => {
+  const r = rig();
+  const s = await serve(r);
+  try {
+    for (const allow of [undefined, false, "yes", 1]) {
+      const out = await s.post("/open-app", { node_id: "m1.test", url: "http://other.lan:8080/", ...(allow === undefined ? {} : { allow }) });
+      assert.equal(out.status, 403);
+      assert.equal(out.body.error.code, "E_APPROVAL_REQUIRED");
+    }
+    assert.equal(r.asked.length, 0);
+    assert.equal(r.events.length, 0);
+    assert.equal(r.permits.list("mis1").length, 0);
+  } finally { await s.close(); }
+});
+
+test("ticked allow adds a mission+machine+host permit, only that one, persisted, and the next open needs no tick", async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "openapp-")), "permits.json");
+  const r = rig({ file });
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://other.lan:8080/a", allow: true });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.deepEqual(r.permits.list("mis1"), [{ mission_id: "mis1", node_id: "m1.test", host: "other.lan:8080", by: "alice", at: "2026-11-26T10:00:00.000Z" }]);
+    assert.ok(r.permits.has("mis1", "m1.test", "other.lan:8080"));
+    // scoped: another mission, another machine, another port are not allowed
+    assert.equal(r.permits.has("mis2", "m1.test", "other.lan:8080"), false);
+    assert.equal(r.permits.has("mis1", "m2.test", "other.lan:8080"), false);
+    assert.equal(r.permits.has("mis1", "m1.test", "other.lan:9090"), false);
+    assert.match(r.events[0].payload.note, /allowed other.lan:8080 for this mission/);
+    assert.equal(r.events[0].payload.allowed_host, "other.lan:8080");
+    assert.equal((await s.post("/open-app", { node_id: "m1.test", url: "http://other.lan:8080/b" })).status, 200);
+    assert.equal((await s.post("/open-app", { node_id: "m1.test", url: "http://other.lan:9090/b" })).status, 403);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((p: any) => p.host), ["other.lan:8080"]);
+    assert.ok(createPermitStore(file).has("mis1", "m1.test", "other.lan:8080"), "reloads from disk");
+    const known = await (await fetch(`${s.base}/open-app?node_id=m1.test`, { headers: { "Trellis-Login": "alice" } })).json() as any;
+    assert.deepEqual(known.apps.map((a: any) => [a.host, a.source]), [["wiki.lan:3000", "mission"], ["other.lan:8080", "permit"]]);
+  } finally { await s.close(); }
+});
+
+test("an allow does not get recorded when the machine fails to open the app", async () => {
+  const r = rig({ answer: { error: { code: "E_PANE_LAUNCH", message: "chrome failed to start: access denied" } } });
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://x.lan:81/", allow: true });
+    assert.equal(out.status, 502);
+    assert.equal(out.body.error.code, "E_PANE_LAUNCH");
+    assert.equal(out.body.error.message, "chrome failed to start: access denied", "the machine's text unchanged");
+    assert.equal(r.permits.list("mis1").length, 0);
+    assert.equal(r.events.length, 0);
+  } finally { await s.close(); }
+});
+
+test("offline machine is 409 and nothing is asked; unknown machine 404; unknown mission 404", async () => {
+  const off = rig({ online: false });
+  const s = await serve(off);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/" });
+    assert.equal(out.status, 409);
+    assert.equal(out.body.error.code, "E_CONFLICT");
+    assert.match(out.body.error.message, /build-box is offline/);
+    assert.equal(off.asked.length, 0);
+    assert.equal((await s.post("/open-app", { node_id: "nope", url: "http://wiki.lan:3000/" })).status, 404);
+  } finally { await s.close(); }
+  const r = rig({ apps: null });
+  const s2 = await serve(r);
+  try { assert.equal((await s2.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/" })).status, 404); } finally { await s2.close(); }
+});
+
+test("bad addresses are 400 E_BAD_REQUEST before anything else; no login is 401; a silent machine is 504", async () => {
+  const r = rig({ answer: new Error("timed out after 30s") });
+  const s = await serve(r);
+  try {
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "http://u:p@h:1/", "http://", undefined]) {
+      const out = await s.post("/open-app", { node_id: "m1.test", url, allow: true });
+      assert.equal(out.status, 400, String(url));
+      assert.equal(out.body.error.code, "E_BAD_REQUEST");
+    }
+    assert.equal(r.asked.length, 0);
+    assert.equal((await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/" }, "")).status, 401);
+    const t = await s.post("/open-app", { node_id: "m1.test", url: "http://wiki.lan:3000/" });
+    assert.equal(t.status, 504);
+    assert.match(t.body.error.message, /did not answer/);
+  } finally { await s.close(); }
+});
+
+test("close-app asks the machine to close the pane", async () => {
+  const r = rig({ answer: { pane_id: "p-1" } });
+  const s = await serve(r);
+  try {
+    const out = await s.post("/close-app", { node_id: "m1.test", pane_id: "p-1" });
+    assert.equal(out.status, 200);
+    assert.deepEqual(r.asked[0]!.msg.close_app, { mission_id: "mis1", pane_id: "p-1", by: "alice" });
+    assert.equal((await s.post("/close-app", { node_id: "m1.test" })).status, 400);
+  } finally { await s.close(); }
+});
+
+test("the audit row shows in the mission Audit (observations): who, machine, url, time", async () => {
+  const { handleAudit } = await import("../trust/audit.ts");
+  const r = rig();
+  await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "http://other.lan:8080/a", allow: true, by: "alice" });
+  const ev = { seq: 1, ts: "2026-11-26T10:00:00.000Z", node_id: "ov", hash: "h1", ...r.events[0] };
+  const server = http.createServer((req, res) => void handleAudit({ query: async () => ({ events: [ev] }), verify: async () => ({ ok: true, head_seq: 1 }) }, req, res));
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  try {
+    const body = await (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/mis1/audit`)).json() as any;
+    assert.equal(body.rows.length, 1, JSON.stringify(body));
+    const row = body.rows[0];
+    assert.equal(row.category, "observations");
+    assert.equal(row.ts, "2026-11-26T10:00:00.000Z");
+    assert.match(row.summary, /alice opened http:\/\/other.lan:8080\/a on build-box; allowed other.lan:8080 for this mission/);
+  } finally { server.close(); }
+});

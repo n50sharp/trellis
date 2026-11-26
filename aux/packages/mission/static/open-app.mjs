@@ -1,0 +1,284 @@
+// "Open app..." on each Operation canvas header (card t_da4bf081): the owner opens ANY app in a canvas.
+// A small form: machine (joined minions), app address (typed, or picked from that machine's known apps) and Open.
+// A host that is not yet allowed for that machine in this mission shows an allow box (default off); Open stays disabled
+// until it is ticked. Server: POST /mission/api/missions/:id/open-app {node_id, url, allow} -> {pane_id, node_id, url}.
+// Plain ES module, no build step. All text goes in through textContent; errors read body.error.code and show the
+// machine's own message plainly (a Windows pane defect is shown, never hidden).
+
+const API_BASE = "/mission/api";
+const DEFAULT_PORT = { "http:": 80, "https:": 443 };
+
+/** "host:port" (default port filled in) of an http(s) address, or "" when it is not one. Mirrors mission/src/openapp/url.ts. */
+export function hostKeyOf(raw) {
+  try {
+    const u = new URL(String(raw || "").trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (!u.hostname || u.username || u.password) return "";
+    return `${u.hostname.toLowerCase()}:${u.port || DEFAULT_PORT[u.protocol]}`;
+  } catch {
+    return "";
+  }
+}
+
+/** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
+export function needsAllow(url, knownApps) {
+  const key = hostKeyOf(url);
+  if (!key) return false;
+  return !(knownApps || []).some((a) => a.host === key || hostKeyOf(a.url) === key);
+}
+
+/** Open is enabled when a machine and a valid address are set and, for a new host, the allow box is ticked. */
+export function canOpen({ node, url, allowNeeded, allowed, busy }) {
+  if (busy || !node || !hostKeyOf(url)) return false;
+  return !allowNeeded || allowed === true;
+}
+
+async function errorOf(res) {
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* not json */
+  }
+  const code = body?.error?.code || `HTTP_${res.status}`;
+  return Object.assign(new Error(body?.error?.message || `request failed (${res.status})`), { code, status: res.status });
+}
+
+/** POST open-app; resolves {pane_id,node_id,url}; rejects with an Error carrying .code and .status. */
+export async function postOpenApp(doFetch, apiBase, missionId, input) {
+  const res = await doFetch(`${apiBase}/missions/${encodeURIComponent(missionId)}/open-app`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await errorOf(res);
+  return res.json();
+}
+
+/** POST close-app; best effort for the caller, rejects with .code/.status. */
+export async function postCloseApp(doFetch, apiBase, missionId, input) {
+  const res = await doFetch(`${apiBase}/missions/${encodeURIComponent(missionId)}/close-app`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await errorOf(res);
+  return res.json();
+}
+
+function el(doc, tag, cls, text) {
+  const e = doc.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
+  return e;
+}
+
+/**
+ * Mounts the button and form into `slot`.
+ * opts: { canvas, getMissionId(), apiBase, fetch, onOpened(pane), onClose(), machines?: () => Promise<Machine[]> }
+ * Machine = {node_id, host, online, state}. Returns { open(), cancel(), setClosable(bool), state(), close() }.
+ */
+export function mountOpenApp(doc, slot, opts = {}) {
+  const apiBase = opts.apiBase ?? API_BASE;
+  const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const canvas = opts.canvas || "main";
+  const s = { open: false, busy: false, machines: [], known: [], allowed: false, error: "", errorCode: "" };
+
+  const root = el(doc, "span", "open-app");
+  root.dataset.canvas = canvas;
+  const toggle = el(doc, "button", "btn btn-small open-app-btn", "Open app...");
+  toggle.type = "button";
+  const closeBtn = el(doc, "button", "btn btn-small open-app-close", "Close app");
+  closeBtn.type = "button";
+  closeBtn.hidden = true;
+
+  const form = el(doc, "div", "open-app-form");
+  form.setAttribute("role", "group");
+  form.setAttribute("aria-label", "Open an app in this canvas");
+  form.hidden = true;
+  const id = (n) => `open-app-${canvas}-${n}`;
+  const row = (labelText, control, forId) => {
+    const r = el(doc, "label", "open-app-row");
+    r.setAttribute("for", forId);
+    r.append(el(doc, "span", "open-app-label", labelText), control);
+    return r;
+  };
+  const machineSel = el(doc, "select", "open-app-machine");
+  machineSel.id = id("machine");
+  const knownSel = el(doc, "select", "open-app-known");
+  knownSel.id = id("known");
+  const urlIn = el(doc, "input", "open-app-url");
+  urlIn.id = id("url");
+  urlIn.type = "text";
+  urlIn.setAttribute("placeholder", "http://host:3000/path");
+  urlIn.setAttribute("autocomplete", "off");
+  const knownRow = row("Known apps", knownSel, id("known"));
+  knownRow.hidden = true;
+
+  const allowRow = el(doc, "label", "open-app-allow");
+  allowRow.setAttribute("for", id("allow"));
+  allowRow.hidden = true;
+  const allowBox = el(doc, "input", "open-app-allow-box");
+  allowBox.id = id("allow");
+  allowBox.type = "checkbox";
+  allowBox.checked = false;
+  const allowText = el(doc, "span", "open-app-allow-text");
+  allowRow.append(allowBox, allowText);
+
+  const errorEl = el(doc, "p", "open-app-error");
+  errorEl.setAttribute("role", "alert");
+  errorEl.hidden = true;
+  const actions = el(doc, "div", "open-app-actions");
+  const openBtn = el(doc, "button", "btn btn-primary btn-small open-app-open", "Open");
+  openBtn.type = "button";
+  const cancelBtn = el(doc, "button", "btn btn-small open-app-cancel", "Cancel");
+  cancelBtn.type = "button";
+  actions.append(openBtn, cancelBtn);
+  form.append(row("Machine", machineSel, id("machine")), knownRow, row("App address", urlIn, id("url")), allowRow, errorEl, actions);
+  root.append(toggle, closeBtn, form);
+  slot.appendChild(root);
+
+  const machineName = (m) => m.host || m.node_id;
+  const node = () => machineSel.value || "";
+  const url = () => String(urlIn.value || "").trim();
+  const allowNeeded = () => needsAllow(url(), s.known);
+
+  function refreshState() {
+    const need = allowNeeded();
+    allowRow.hidden = !need;
+    if (!need) {
+      allowBox.checked = false;
+      s.allowed = false;
+    }
+    const m = s.machines.find((x) => x.node_id === node());
+    allowText.textContent = need ? `Allow ${hostKeyOf(url()).replace(/:(80|443)$/, "")} on ${m ? machineName(m) : "this machine"} for this mission?` : "";
+    openBtn.disabled = !canOpen({ node: node(), url: url(), allowNeeded: need, allowed: s.allowed, busy: s.busy });
+    errorEl.hidden = !s.error;
+    errorEl.textContent = s.error;
+    errorEl.dataset.code = s.errorCode;
+  }
+
+  function renderMachines() {
+    machineSel.textContent = "";
+    const none = el(doc, "option", "", "Choose a machine");
+    none.value = "";
+    machineSel.appendChild(none);
+    for (const m of s.machines) {
+      const online = m.online === true && (m.state ?? "active") === "active";
+      const o = el(doc, "option", "", `${machineName(m)}${online ? "" : " (offline)"}`);
+      o.value = m.node_id;
+      if (!online) o.disabled = true;
+      machineSel.appendChild(o);
+    }
+    const firstOnline = s.machines.filter((m) => m.online === true && (m.state ?? "active") === "active");
+    if (firstOnline.length === 1) machineSel.value = firstOnline[0].node_id;
+  }
+
+  function renderKnown() {
+    knownSel.textContent = "";
+    const none = el(doc, "option", "", "Pick a known app, or type an address");
+    none.value = "";
+    knownSel.appendChild(none);
+    for (const a of s.known) {
+      const o = el(doc, "option", "", a.url);
+      o.value = a.url;
+      knownSel.appendChild(o);
+    }
+    knownRow.hidden = s.known.length === 0;
+  }
+
+  async function loadKnown() {
+    s.known = [];
+    const mission = opts.getMissionId?.();
+    if (doFetch && mission && node()) {
+      try {
+        const res = await doFetch(`${apiBase}/missions/${encodeURIComponent(mission)}/open-app?node_id=${encodeURIComponent(node())}`, { headers: { Accept: "application/json" } });
+        if (res.ok) s.known = (await res.json())?.apps ?? [];
+      } catch {
+        /* the form still works without the list */
+      }
+    }
+    renderKnown();
+    refreshState();
+  }
+
+  async function open() {
+    s.open = true;
+    s.error = "";
+    s.errorCode = "";
+    form.hidden = false;
+    toggle.setAttribute("aria-expanded", "true");
+    try {
+      s.machines = opts.machines ? await opts.machines() : doFetch ? ((await (await doFetch(`${apiBase}/machines`, { headers: { Accept: "application/json" } })).json())?.machines ?? []) : [];
+    } catch (err) {
+      s.machines = [];
+      s.error = `Machines unavailable: ${err?.message ?? err}`;
+    }
+    renderMachines();
+    await loadKnown();
+  }
+
+  function cancel() {
+    s.open = false;
+    form.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+  }
+
+  async function submit() {
+    const mission = opts.getMissionId?.();
+    if (!mission || !doFetch || openBtn.disabled) return;
+    s.busy = true;
+    s.error = "";
+    s.errorCode = "";
+    refreshState();
+    try {
+      const out = await postOpenApp(doFetch, apiBase, mission, { node_id: node(), url: url(), ...(allowNeeded() ? { allow: s.allowed === true } : {}) });
+      const m = s.machines.find((x) => x.node_id === out.node_id);
+      s.busy = false;
+      urlIn.value = "";
+      cancel();
+      opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: m ? machineName(m) : out.node_id, url: out.url, title: out.url, origin: out.url, canvas });
+    } catch (err) {
+      s.busy = false;
+      s.errorCode = err?.code || "";
+      s.error = err?.message || String(err);
+      // the server wants the owner's OK (the list was stale): show the box instead of a dead end
+      if (err?.code === "E_APPROVAL_REQUIRED") s.known = s.known.filter((a) => hostKeyOf(a.url) !== hostKeyOf(url()));
+      refreshState();
+    }
+  }
+
+  toggle.addEventListener("click", () => {
+    if (s.open) cancel();
+    else void open();
+  });
+  cancelBtn.addEventListener("click", cancel);
+  openBtn.addEventListener("click", () => void submit());
+  closeBtn.addEventListener("click", () => opts.onClose?.());
+  machineSel.addEventListener("change", () => void loadKnown());
+  knownSel.addEventListener("change", () => {
+    if (knownSel.value) urlIn.value = knownSel.value;
+    refreshState();
+  });
+  urlIn.addEventListener("input", () => {
+    s.error = "";
+    s.errorCode = "";
+    refreshState();
+  });
+  allowBox.addEventListener("change", () => {
+    s.allowed = allowBox.checked === true;
+    refreshState();
+  });
+
+  return {
+    open,
+    cancel,
+    setClosable(on) {
+      closeBtn.hidden = !on;
+    },
+    state: () => ({ ...s, openDisabled: openBtn.disabled, allowVisible: !allowRow.hidden, allowLabel: allowText.textContent }),
+    close() {
+      root.remove();
+    },
+  };
+}

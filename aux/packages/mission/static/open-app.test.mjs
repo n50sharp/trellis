@@ -1,0 +1,157 @@
+// Card t_da4bf081: the "Open app..." form (DOM-free; run through src/openapp/static.test.ts under the package test glob).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { FakeDocument } from "../src/kanban/fakedom.ts";
+import { canOpen, hostKeyOf, mountOpenApp, needsAllow } from "./open-app.mjs";
+
+const MACHINES = [
+  { node_id: "m1", host: "build-box", online: true, state: "active" },
+  { node_id: "m2", host: "laptop", online: false, state: "active" },
+];
+const KNOWN = [{ url: "http://wiki.lan:3000/", host: "wiki.lan:3000", source: "mission" }];
+
+function rig({ post } = {}) {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const calls = [];
+  const opened = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    if (init.method === "POST") {
+      const r = post ? post(JSON.parse(init.body)) : { status: 200, body: { pane_id: "p-1", node_id: "m1", url: JSON.parse(init.body).url } };
+      return { ok: r.status < 300, status: r.status, json: async () => r.body };
+    }
+    return { ok: true, status: 200, json: async () => ({ apps: KNOWN }) };
+  };
+  const h = mountOpenApp(doc, slot, { canvas: "main", getMissionId: () => "mis1", fetch, machines: async () => MACHINES, onOpened: (p) => opened.push(p) });
+  const q = (cls) => slot.querySelector(`.${cls}`);
+  const type = (v) => { q("open-app-url").value = v; q("open-app-url").dispatch("input"); };
+  return { doc, slot, h, calls, opened, q, type };
+}
+
+test("pure helpers: host key, allow need, open gate", () => {
+  assert.equal(hostKeyOf("http://Wiki.lan:3000/x"), "wiki.lan:3000");
+  assert.equal(hostKeyOf("https://h/"), "h:443");
+  for (const bad of ["file:///x", "javascript:alert(1)", "http://u:p@h/", "nope", ""]) assert.equal(hostKeyOf(bad), "", bad);
+  assert.equal(needsAllow("http://wiki.lan:3000/other", KNOWN), false);
+  assert.equal(needsAllow("http://new.lan:1/", KNOWN), true);
+  assert.equal(needsAllow("garbage", KNOWN), false);
+  assert.equal(canOpen({ node: "m1", url: "http://new.lan:1/", allowNeeded: true, allowed: false }), false);
+  assert.equal(canOpen({ node: "m1", url: "http://new.lan:1/", allowNeeded: true, allowed: true }), true);
+  assert.equal(canOpen({ node: "", url: "http://new.lan:1/", allowNeeded: false }), false);
+});
+
+test("the form lists the joined machines by name, offline ones disabled, and starts closed", async () => {
+  const r = rig();
+  assert.equal(r.q("open-app-form").hidden, true);
+  assert.equal(r.q("open-app-btn").textContent, "Open app...");
+  r.q("open-app-btn").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(r.q("open-app-form").hidden, false);
+  const opts = r.q("open-app-machine").querySelectorAll("option");
+  assert.deepEqual(opts.map((o) => o.textContent), ["Choose a machine", "build-box", "laptop (offline)"]);
+  assert.equal(opts[2].disabled, true);
+  assert.equal(opts[1].disabled, false);
+});
+
+test("Open is disabled until the allow box is ticked for a new host; a known host needs no box", async () => {
+  const r = rig();
+  await r.h.open();
+  assert.equal(r.q("open-app-machine").value, "m1", "the only online machine is preselected");
+  assert.equal(r.q("open-app-open").disabled, true, "no address yet");
+  assert.match(r.calls[0].url, /\/missions\/mis1\/open-app\?node_id=m1$/);
+  // known host, typed: no allow box, Open enabled
+  r.type("http://wiki.lan:3000/page");
+  assert.equal(r.h.state().allowVisible, false);
+  assert.equal(r.q("open-app-open").disabled, false);
+  // a new host: the box shows, default off, Open disabled until ticked
+  r.type("http://new.lan:5000/");
+  assert.equal(r.h.state().allowVisible, true);
+  assert.equal(r.q("open-app-allow-box").checked, false);
+  assert.equal(r.q("open-app-open").disabled, true);
+  assert.equal(r.h.state().allowLabel, "Allow new.lan:5000 on build-box for this mission?");
+  r.q("open-app-allow-box").checked = true;
+  r.q("open-app-allow-box").dispatch("change");
+  assert.equal(r.q("open-app-open").disabled, false);
+  r.q("open-app-allow-box").checked = false;
+  r.q("open-app-allow-box").dispatch("change");
+  assert.equal(r.q("open-app-open").disabled, true);
+  // an invalid address never enables Open
+  r.type("javascript:alert(1)");
+  assert.equal(r.q("open-app-open").disabled, true);
+});
+
+test("picking a known app fills the address", async () => {
+  const r = rig();
+  await r.h.open();
+  assert.equal(r.q("open-app-known").querySelectorAll("option").length, 2);
+  r.q("open-app-known").value = "http://wiki.lan:3000/";
+  r.q("open-app-known").dispatch("change");
+  assert.equal(r.q("open-app-url").value, "http://wiki.lan:3000/");
+  assert.equal(r.q("open-app-open").disabled, false);
+});
+
+test("Open posts {node_id,url,allow} for a new host, hands the pane to the canvas and closes the form", async () => {
+  const r = rig();
+  await r.h.open();
+  r.type("http://new.lan:5000/");
+  r.q("open-app-allow-box").checked = true;
+  r.q("open-app-allow-box").dispatch("change");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  const post = r.calls.find((c) => c.init.method === "POST");
+  assert.match(post.url, /\/mission\/api\/missions\/mis1\/open-app$/);
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://new.lan:5000/", allow: true });
+  assert.deepEqual(r.opened, [{ pane_id: "p-1", node_id: "m1", node_name: "build-box", url: "http://new.lan:5000/", title: "http://new.lan:5000/", origin: "http://new.lan:5000/", canvas: "main" }]);
+  assert.equal(r.q("open-app-form").hidden, true);
+});
+
+test("a known host posts without allow", async () => {
+  const r = rig();
+  await r.h.open();
+  r.type("http://wiki.lan:3000/");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  const post = r.calls.find((c) => c.init.method === "POST");
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://wiki.lan:3000/" });
+});
+
+test("a server error shows its message plainly with body.error.code, and nothing opens", async () => {
+  const r = rig({ post: () => ({ status: 502, body: { error: { code: "E_PANE_LAUNCH", message: "windows: the browser pane did not start (exit 0xC0000142)" } } }) });
+  await r.h.open();
+  r.type("http://wiki.lan:3000/");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(r.opened.length, 0);
+  assert.equal(r.q("open-app-error").hidden, false);
+  assert.equal(r.q("open-app-error").textContent, "windows: the browser pane did not start (exit 0xC0000142)");
+  assert.equal(r.q("open-app-error").dataset.code, "E_PANE_LAUNCH");
+  assert.equal(r.q("open-app-form").hidden, false, "the form stays so the owner can retry");
+  const r2 = rig({ post: () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: "build-box is offline; try again when it is back" } } }) });
+  await r2.h.open();
+  r2.type("http://wiki.lan:3000/");
+  r2.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(r2.q("open-app-error").dataset.code, "E_CONFLICT");
+});
+
+test("setClosable shows the Close app button; clicking it calls onClose", () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  let closed = 0;
+  const h = mountOpenApp(doc, slot, { canvas: "second", getMissionId: () => "m", fetch: async () => ({ ok: true, json: async () => ({}) }), onClose: () => closed++ });
+  const btn = slot.querySelector(".open-app-close");
+  assert.equal(btn.hidden, true);
+  h.setClosable(true);
+  assert.equal(btn.hidden, false);
+  btn.click();
+  assert.equal(closed, 1);
+});
+
+test("the module never writes HTML strings", async () => {
+  const r = rig();
+  await r.h.open();
+  assert.equal(r.slot.all().reduce((n, e) => n + e.innerHTMLWrites, 0), 0);
+});

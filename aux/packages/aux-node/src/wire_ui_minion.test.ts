@@ -209,3 +209,36 @@ test("a busy port does not stop the node: wireMinionPages reports and answers nu
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Owner "Open app..." (card t_da4bf081): terminal.run with an open_app object is never run as a command; it opens a pane on the
+// node's controller (the dep fleet.ts hands over as `panes`) and answers terminal.out {open_app_result}.
+import { wireUiMinion } from "./wire_ui_minion.ts";
+
+test("terminal.run with open_app opens a pane (not a command) and answers terminal.out open_app_result", async () => {
+  const core = new FakeCore([]);
+  const opened: any[] = [];
+  const errors: unknown[] = [];
+  const off = wireUiMinion({
+    port: core as never,
+    agent: async () => "agent1",
+    onError: (e) => errors.push(e),
+    panes: { open: async (p) => { opened.push(p); return { pane: { pane_id: "p-5" } }; }, close: async () => {} },
+  });
+  try {
+    core.emit("terminal.run", { request_id: "o1", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/", by: "alice" } });
+    await until(() => sent(core).length === 1, "terminal.out");
+    assert.equal(sent(core)[0]!.params.kind, "terminal.out");
+    assert.deepEqual(sent(core)[0]!.params.payload, { request_id: "o1", open_app_result: { pane_id: "p-5", url: "http://wiki.lan:3000/" } });
+    assert.equal(opened[0].agentId, "agent1");
+    assert.equal(opened[0].stamp.mission_id, "mis1");
+    assert.ok(!core.calls.some((c) => c.method === "term.run"), "never a command");
+    // without a controller the answer says so plainly
+    const bare = new FakeCore([]);
+    const off2 = wireUiMinion({ port: bare as never, agent: async () => "agent1", onError: (e) => errors.push(e) });
+    bare.emit("terminal.run", { request_id: "o2", open_app: { url: "http://h:1/" } });
+    await until(() => sent(bare).length === 1, "terminal.out (no controller)");
+    assert.match(sent(bare)[0]!.params.payload.open_app_result.error.message, /no browser pane controller/);
+    await off2();
+    assert.deepEqual(errors, []);
+  } finally { await off(); }
+});

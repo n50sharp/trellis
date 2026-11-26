@@ -559,3 +559,81 @@ select {
   border-color: var(--block);
   color: var(--estop-text);
 }
+
+/* "Open app..." (card t_da4bf081): a form dropping from the canvas header, over the canvas, ember.css tokens only. */
+.canvas-bar {
+  position: relative;
+}
+
+.open-app-slot,
+.open-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.open-app-form {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100% - 16px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.open-app-form[hidden],
+.open-app-form [hidden] {
+  display: none;
+}
+
+.open-app-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.open-app-row select,
+.open-app-row input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.open-app-allow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--attn);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--attn-text);
+}
+
+.open-app-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--block-text);
+  overflow-wrap: anywhere;
+}
+
+.open-app-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.open-app-actions button[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

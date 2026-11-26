@@ -91,8 +91,10 @@ function makeOperateDom() {
   frameSecond.hidden = true;
   const emptySecond = make("div", "canvas-empty-second");
 
-  bottom.append(terminalSlot, panePickerSecond, openSecondBtn, frameSecond, emptySecond);
-  left.append(panePickerMain, openMainBtn, frameMain, emptyMain, bottom);
+  const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
+  const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
+  bottom.append(terminalSlot, panePickerSecond, openSecondBtn, appSlotSecond, frameSecond, emptySecond);
+  left.append(panePickerMain, openMainBtn, appSlotMain, frameMain, emptyMain, bottom);
 
   const assistPanel = make("aside", "assist-panel", "assist-panel");
   const assistSlot = make("div", "assist-slot");
@@ -705,6 +707,85 @@ test("menu opens/closes, Reset setup opens dialog, Cancel closes without fetch, 
   assert.deepEqual(navigated, ["./welcome.html"]);
 
   op.close();
+});
+
+test("Open app...: the new pane shows in that canvas at once, is in both pickers, survives a refresh, and can be closed", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    // the board already has a task pane: an owner-opened pane must still show (it is not on the board)
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: { in_progress: [{ task_id: "t1", title: "Web", minion: "n1", pane_id: "p1", state: "in_progress" }] }, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [{ pane_id: "p1", node_id: "n1", node_name: "node-1", title: "Web" }] } }),
+    "GET /canvas/?pane=n1%00p1&embed=1": () => ({ status: 200, body: {} }),
+    "GET /canvas/?pane=n1%00p-new&embed=1": () => ({ status: 200, body: {} }),
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "n1", host: "node-1", online: true, state: "active" }] } }),
+    "GET /mission/api/missions/m-1/open-app?node_id=n1": () => ({ status: 200, body: { apps: [] } }),
+    "POST /mission/api/missions/m-1/open-app": (b) => ({ status: 200, body: { pane_id: "p-new", node_id: b.node_id, url: b.url } }),
+    "POST /mission/api/missions/m-1/close-app": () => ({ status: 200, body: { pane_id: "p-new", node_id: "n1" } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "?mission=m-1", hash: "" } });
+  await op.ready;
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const mainSlot = doc.getElementById("open-app-slot-main");
+  const secondSlot = doc.getElementById("open-app-slot-second");
+  assert.ok(mainSlot.querySelector(".open-app-btn") && secondSlot.querySelector(".open-app-btn"), "a button in each canvas header");
+  assert.equal(mainSlot.querySelector(".open-app-close").hidden, true);
+
+  // Canvas 2: open a new host (allow box ticked)
+  secondSlot.querySelector(".open-app-btn").click();
+  await tick();
+  const url = secondSlot.querySelector(".open-app-url");
+  url.value = "http://wiki.lan:3000/";
+  url.dispatch("input");
+  assert.equal(secondSlot.querySelector(".open-app-open").disabled, true);
+  const box = secondSlot.querySelector(".open-app-allow-box");
+  box.checked = true;
+  box.dispatch("change");
+  secondSlot.querySelector(".open-app-open").click();
+  await tick();
+  await tick();
+  const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/open-app"));
+  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", allow: true });
+  assert.equal(doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-new"), "shown in Canvas 2 at once");
+  assert.equal(doc.getElementById("canvas-frame-main").src, embedCanvasHref("n1\0p1"), "Main Canvas unchanged");
+  for (const id of ["pane-picker-main", "pane-picker-second"]) {
+    const values = doc.getElementById(id).querySelectorAll("option").map((o) => o.value);
+    assert.ok(values.includes("n1\0p-new"), `${id} lists the new pane`);
+  }
+  assert.equal(secondSlot.querySelector(".open-app-close").hidden, false, "closable while shown");
+  assert.equal(mainSlot.querySelector(".open-app-close").hidden, true);
+  assert.equal(storage.getItem("trellis.operate.pane.m-1.second"), "n1\0p-new");
+
+  // a refresh keeps the owner pane (it is not on the board)
+  await op.refresh("m-1");
+  await tick();
+  assert.ok(doc.getElementById("pane-picker-main").querySelectorAll("option").some((o) => o.value === "n1\0p-new"));
+  assert.equal(doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-new"));
+
+  // close it
+  secondSlot.querySelector(".open-app-close").click();
+  await tick();
+  await tick();
+  const close = calls.find((c) => c.method === "POST" && c.url.endsWith("/close-app"));
+  assert.deepEqual(close.body, { node_id: "n1", pane_id: "p-new" });
+  assert.equal(doc.getElementById("canvas-frame-second").hidden, true);
+  assert.ok(!doc.getElementById("pane-picker-main").querySelectorAll("option").some((o) => o.value === "n1\0p-new"));
+  assert.equal(secondSlot.querySelector(".open-app-close").hidden, true);
+  op.close();
+});
+
+test("operate.html has an Open app slot in each canvas header and operate.css uses only ember tokens for it", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.ok(html.includes('id="open-app-slot-main"') && html.includes('id="open-app-slot-second"'));
+  const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
+  const block = css.slice(css.indexOf('"Open app..."'));
+  assert.doesNotMatch(block.replace(/rgba\(0, 0, 0, 0\.35\)/, ""), /#[0-9a-fA-F]{3,6}\b/);
+  const src = readFileSync(new URL("./open-app.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|localStorage/);
 });
 
 test("operate.css layers topbar, menu, drawer, and dialog above canvas panels without clipping header", () => {
