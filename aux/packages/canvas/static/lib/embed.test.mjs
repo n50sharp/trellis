@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseEmbed, pickEmbedPane } from "./embed.mjs";
+import { chooseEmbedPane, parseEmbed, pickEmbedPane } from "./embed.mjs";
 
 test("parseEmbed parses empty, node+pane, bare pane, and embed flag", () => {
   assert.deepEqual(parseEmbed(""), { pane: null, embed: false });
@@ -217,4 +217,26 @@ test("app.mjs without query defaults to first pane and no embed class", async ()
   assert.equal(document.body.classList.contains("embed"), false);
   assert.equal(elements.get("pane-picker").value, "m-1\0p-01");
   assert.ok(fetchedUrls.some((u) => u.includes("/canvas/m-1/p-01/stream")));
+});
+
+test("chooseEmbedPane: a named pane wins even when unlisted; no named pane keeps the old selection / first pane", () => {
+  const panes = [
+    { node_id: "m-1", pane_id: "p-01" },
+    { node_id: "m-2", pane_id: "p-02" },
+  ];
+  // listed: the list entry itself
+  assert.equal(chooseEmbedPane({ node: "m-2", pane: "p-02" }, panes, ""), panes[1]);
+  // listed, but the page had selected another pane before: the named one still wins
+  assert.equal(chooseEmbedPane({ node: "m-2", pane: "p-02" }, panes, "m-1\0p-01"), panes[1]);
+  // not listed yet (owner Open app): the named pane, never panes[0]
+  const fresh = chooseEmbedPane({ node: "m-1", pane: "p-new" }, panes, "m-1\0p-01");
+  assert.equal(fresh.node_id, "m-1");
+  assert.equal(fresh.pane_id, "p-new");
+  assert.equal(fresh.unlisted, true);
+  assert.equal(chooseEmbedPane({ node: "m-1", pane: "p-new" }, [], "").pane_id, "p-new");
+  // no named pane: current selection, else first, else null
+  assert.equal(chooseEmbedPane(null, panes, "m-2\0p-02"), panes[1]);
+  assert.equal(chooseEmbedPane(null, panes, ""), panes[0]);
+  assert.equal(chooseEmbedPane({ node: "", pane: "p-02" }, panes, ""), panes[1]);
+  assert.equal(chooseEmbedPane(null, [], ""), null);
 });

@@ -35,3 +35,25 @@ export function pickEmbedPane(parsedPane, panes) {
   }
   return panes.find((p) => p.pane_id === parsedPane.pane) ?? null;
 }
+
+/**
+ * The pane the canvas shows after each /api/panes poll.
+ * An embedded canvas that names its pane (?pane=<node>%00<pane>, the operate page's iframe) shows exactly that pane,
+ * listed or not: /api/panes only lists panes that already published something (a frame, an overlay item), and a pane
+ * the owner has just opened with "Open app..." has not, so falling back to the first listed pane showed another
+ * app (the demo orders console) whatever address the owner had chosen. Streaming the pane is what makes it listed.
+ * Otherwise: the current selection if still listed, a bare ?pane= found in the list, else the first listed pane.
+ * @param {{ node: string, pane: string } | null} parsedPane
+ * @param {Array<{ node_id: string, pane_id: string }>} panes
+ * @param {string} currentValue `${node}\0${pane}` of the current selection, or ""
+ * @returns {{ node_id: string, pane_id: string, node_name?: string } | null}
+ */
+export function chooseEmbedPane(parsedPane, panes, currentValue = "") {
+  const list = Array.isArray(panes) ? panes : [];
+  if (parsedPane?.node && parsedPane.pane) {
+    const found = pickEmbedPane(parsedPane, list);
+    return found ?? { node_id: parsedPane.node, pane_id: parsedPane.pane, node_name: parsedPane.node, lease: { state: "agent", holder: "agent" }, unlisted: true };
+  }
+  const match = list.find((p) => `${p.node_id}\0${p.pane_id}` === currentValue);
+  return match ?? pickEmbedPane(parsedPane, list) ?? list[0] ?? null;
+}

@@ -214,6 +214,7 @@ async function withFakeBrowser(
   caseTag: string,
   fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
   run: (ctx: { elements: Map<string, FakeEl> }) => Promise<void>,
+  search = "",
 ) {
   const prevWindow = (globalThis as Record<string, unknown>).window;
   const prevDocument = (globalThis as Record<string, unknown>).document;
@@ -222,7 +223,7 @@ async function withFakeBrowser(
   const { document, elements } = makeFakeDom();
   (globalThis as Record<string, unknown>).document = document;
   (globalThis as Record<string, unknown>).window = {
-    location: { pathname: "/canvas" },
+    location: { pathname: "/canvas", search },
     devicePixelRatio: 1,
     setInterval: () => 1,
     requestAnimationFrame: () => 1,
@@ -572,5 +573,36 @@ test("app.mjs unwraps nested live.overlay action items so kind survives for Step
         "4. Clicked Go",
       ]);
     },
+  );
+});
+
+test("embed ?pane= shows the requested pane even when /api/panes does not list it yet (owner Open app), never another pane", async () => {
+  const streams: string[] = [];
+  await withFakeBrowser(
+    "case=embed-unlisted-pane",
+    async (url) => {
+      if (url.endsWith("/api/panes")) {
+        // only the older pane is known to the canvas cache: a freshly opened owner pane has published nothing yet
+        return new Response(
+          JSON.stringify({
+            login: "cheng@example.com",
+            panes: [{ node_id: "m-1", node_name: "alpha", pane_id: "p-old", lease: { state: "agent", holder: "agent" }, step: 0, updated_at: new Date().toISOString(), pending_approval: null }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/steps")) return new Response(JSON.stringify({ steps: [] }), { status: 200 });
+      if (url.endsWith("/stream")) {
+        streams.push(url);
+        return new Response(new ReadableStream<Uint8Array>({ start() {} }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+    async ({ elements }) => {
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(streams, ["/canvas/m-1/p-new/stream"], "the requested pane is streamed, the other listed pane is not");
+      assert.equal(elements.get("pane-picker")!.value, "m-1\u0000p-new");
+    },
+    "?pane=m-1%00p-new&embed=1",
   );
 });

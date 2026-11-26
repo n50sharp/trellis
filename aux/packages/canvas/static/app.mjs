@@ -7,7 +7,7 @@ import { parseFrameStream } from "./lib/stream-parser.mjs";
 import { OverlayScheduler } from "./lib/overlay-scheduler.mjs";
 import { formatStepText, StepListModel } from "./lib/step-list.mjs";
 import { canvasToCss, cdpMods, InputBatcher, mouseButton } from "./lib/input-batcher.mjs";
-import { parseEmbed, pickEmbedPane } from "./lib/embed.mjs";
+import { chooseEmbedPane, parseEmbed } from "./lib/embed.mjs";
 
 const BASE_PREFIX = window.location.pathname.startsWith("/canvas") ? "/canvas" : "";
 const embedOpts = parseEmbed(window.location?.search ?? "");
@@ -746,7 +746,9 @@ async function refreshPanes() {
 
     const prevValue = `${state.selectedNode}\0${state.selectedPane}`;
     el.panePicker.textContent = "";
-    if (state.panes.length === 0) {
+    // An embedded canvas that names its pane shows it even before the pane is listed (see chooseEmbedPane).
+    const chosen = chooseEmbedPane(embedOpts.pane, state.panes, prevValue);
+    if (!chosen) {
       const opt = document.createElement("option");
       opt.value = "";
       opt.textContent = "No panes active";
@@ -754,17 +756,14 @@ async function refreshPanes() {
       return;
     }
 
-    for (const p of state.panes) {
+    const shown = chosen.unlisted ? [...state.panes, chosen] : state.panes;
+    for (const p of shown) {
       const opt = document.createElement("option");
       opt.value = `${p.node_id}\0${p.pane_id}`;
       opt.textContent = `${p.node_name} · ${p.pane_id} (${p.lease?.state || "agent"})`;
       el.panePicker.appendChild(opt);
     }
 
-    const hasSelected = Boolean(state.selectedNode && state.selectedPane);
-    const match = state.panes.find((p) => `${p.node_id}\0${p.pane_id}` === prevValue);
-    const requested = !hasSelected ? pickEmbedPane(embedOpts.pane, state.panes) : null;
-    const chosen = match ?? requested ?? state.panes[0];
     const chosenVal = `${chosen.node_id}\0${chosen.pane_id}`;
     el.panePicker.value = chosenVal;
     if (chosenVal !== prevValue) {
