@@ -173,8 +173,14 @@ stage_aux() {
 		fi
 		[ "$(sha256_of "$WORK/$f")" = "$want" ] || die 5 "$f does not match SHA256SUMS; aux not staged"
 	done
-	"$BIN/trellisd" ctl stage "$WORK/aux-linux-$ARCH.tar" "$WORK/aux-linux-$ARCH.sig.json" --activate --state-dir "$STATE" --owner-keys "$WORK/owner-keys.json" ||
+	if "$BIN/trellisd" ctl stage "$WORK/aux-linux-$ARCH.tar" "$WORK/aux-linux-$ARCH.sig.json" --activate --state-dir "$STATE" --owner-keys "$WORK/owner-keys.json"; then
+		# The staged slot starts in probation; `trellisd serve` ends it by reading the SYSTEM owner keys (/etc/trellis/owner-keys.json),
+		# so install the checked key set there or probation never clears (live defect 26 Nov).
+		mkdir -p "$ETC" && cp "$WORK/owner-keys.json" "$ETC/owner-keys.json" && chmod 0644 "$ETC/owner-keys.json" ||
+			say "could not install $ETC/owner-keys.json; aux probation will not end by itself"
+	else
 		say "aux bundle not staged (trellisd ctl stage failed); core-only install"
+	fi
 }
 
 install_main() {

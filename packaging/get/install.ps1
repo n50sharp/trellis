@@ -366,6 +366,12 @@ function Install-Trellis {
                 Test-TrellisFile $sums $auxKeys (Join-TrellisPath $work $auxKeys)
                 Invoke-Trellisd ctl stage (Join-TrellisPath $work $auxTar) (Join-TrellisPath $work $auxSig) --activate --state-dir $State --owner-keys (Join-TrellisPath $work $auxKeys) | Out-Host
                 if ($LASTEXITCODE -ne 0) { Write-Host 'trellis install: aux bundle not staged (trellisd ctl stage failed); core-only install' }
+                else {
+                    # The staged slot starts in probation; `trellisd serve` ends it by reading the SYSTEM owner keys
+                    # (%ProgramData%\Trellis\config\owner-keys.json). Install the checked key set there or probation never clears.
+                    try { [System.IO.File]::Copy((Join-TrellisPath $work $auxKeys), (Join-TrellisPath $ConfigDir 'owner-keys.json'), $true) }
+                    catch { Write-Host "trellis install: could not install owner-keys.json ($($_.Exception.Message)); aux probation will not end by itself" }
+                }
             } catch { Write-Host "trellis install: aux bundle not staged ($($_.Exception.Message)); core-only install" }
         }
 

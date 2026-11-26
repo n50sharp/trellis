@@ -33,6 +33,16 @@ class OverlordInstall(unittest.TestCase):
             self.assertIn(want, line)
         self.assertIn("aux-windows-amd64.sig.json", TEXT)
 
+    def test_owner_keys_installed_where_serve_reads_them(self):
+        # live defect 26 Nov: serve ends probation with the SYSTEM owner keys; the installer used to pass --owner-keys only
+        # as a temp path, so "probation check: read owner keys: ... no such file" and the slot stayed in probation forever
+        stage = TEXT.index("Invoke-Trellisd ctl stage ")
+        tail = TEXT[stage:TEXT.index("Start-Service -Name")]
+        self.assertRegex(tail, r"File\]::Copy\(\(Join-TrellisPath \$work \$auxKeys\), \(Join-TrellisPath \$ConfigDir 'owner-keys.json'\)")
+        sh = (ROOT / "packaging/get/install.sh").read_text()
+        self.assertIn('cp "$WORK/owner-keys.json" "$ETC/owner-keys.json"', sh)
+        self.assertLess(sh.index("ctl stage"), sh.index('"$ETC/owner-keys.json"'))
+
     def test_service_shared_with_minion(self):
         # one registration site: the minion path's `trellis-boot.exe install`
         self.assertEqual(len(re.findall(r"& \$boot install ", TEXT)), 1)

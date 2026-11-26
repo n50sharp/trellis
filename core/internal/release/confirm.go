@@ -73,6 +73,13 @@ func (m *Manager) ConfirmProbation(ctx context.Context, cfg ConfirmConfig) (stri
 		probe = func() (bool, int) { return true, 0 }
 	}
 	_, base := probe()
+	// A core started after deadline+grace (the check could not run before, or the host was down) has not seen its aux
+	// reconnect yet: the grace counts from this start when the deadline is already behind us, so a healthy slot is not
+	// rolled back on the first poll.
+	graceEnd := until.Add(cfg.Grace)
+	if late := m.nowFn().UTC().Add(cfg.Grace); late.After(graceEnd) {
+		graceEnd = late
+	}
 	for {
 		running, restarts := probe()
 		if restarts-base >= cfg.MaxRestarts {
@@ -90,7 +97,7 @@ func (m *Manager) ConfirmProbation(ctx context.Context, cfg ConfirmConfig) (stri
 				logf("release: slot %s confirmed healthy after probation", m.Status().Current)
 				return ConfirmPromoted, nil
 			}
-			if !now.Before(until.Add(cfg.Grace)) {
+			if !now.Before(graceEnd) {
 				return m.rollbackConfirm(logf, "aux not running at end of probation")
 			}
 		}

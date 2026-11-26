@@ -139,3 +139,39 @@ func TestConfirmProbationRestartResumesTimerAndDoesNotConfirmEarly(t *testing.T)
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 }
+
+// Live defect 26 Nov: a core restarted AFTER deadline+grace (e.g. the owner-keys file was missing at the first start, so
+// the check never ran) rolled a healthy slot back because the aux had not reconnected yet. The grace window now starts
+// at the core's own start when the deadline is already past.
+func TestConfirmProbationLateStartGivesTheAuxItsGraceFromStart(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)}
+	mgr, _ := stagedProbation(t, filepath.Join(t.TempDir(), "root"), clock)
+	clock.Advance(30 * time.Minute) // far past deadline + grace
+	calls := 0
+	out, err := mgr.ConfirmProbation(context.Background(), ConfirmConfig{
+		Poll: time.Millisecond, Grace: time.Minute,
+		Sleep: func(ctx context.Context, d time.Duration) error { clock.Advance(10 * time.Second); return ctx.Err() },
+		Probe: func() (bool, int) { calls++; return calls > 4, 0 }, // the aux reconnects on the 4th poll (~30s in)
+	})
+	if err != nil || out != ConfirmPromoted {
+		t.Fatalf("out=%q err=%v (a late-started core must wait out the grace, not roll back at once)", out, err)
+	}
+	// an aux that never comes back still rolls back once the grace from the start has run out
+	mgr2, stage := stagedProbation(t, filepath.Join(t.TempDir(), "root2"), clock)
+	if out, _ := mgr2.ConfirmProbation(context.Background(), confirmCfg(clock, func() (bool, int) { return true, 0 })); out != ConfirmPromoted {
+		t.Fatal(out)
+	}
+	stage("0.2.0")
+	if err := mgr2.Activate(); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(30 * time.Minute)
+	out, err = mgr2.ConfirmProbation(context.Background(), ConfirmConfig{
+		Poll: time.Millisecond, Grace: time.Minute,
+		Sleep: func(ctx context.Context, d time.Duration) error { clock.Advance(10 * time.Second); return ctx.Err() },
+		Probe: func() (bool, int) { return false, 0 },
+	})
+	if err != nil || out != ConfirmRolledBack {
+		t.Fatalf("never-reconnecting aux: out=%q err=%v", out, err)
+	}
+}
