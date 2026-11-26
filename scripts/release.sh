@@ -112,6 +112,19 @@ else
   echo "release: packaging/get not present; release has no installer scripts"
 fi
 
+# E16-S18: build and include the Chrome extension zip so the node serves it at /get/trellis-browser-ext.zip.
+EXT_PKG="${ROOT}/aux/packages/browser-ext"
+if [[ -f "${EXT_PKG}/scripts/build.mjs" ]]; then
+  if [[ "${NO_AUX}" == "0" ]] && command -v node >/dev/null; then
+    node "${EXT_PKG}/scripts/build.mjs" >/dev/null || die "building @trellis/browser-ext failed"
+  fi
+  if [[ -f "${EXT_PKG}/dist/trellis-browser-ext.zip" ]]; then
+    mkdir -p "${OUT}/get"
+    cp "${EXT_PKG}/dist/trellis-browser-ext.zip" "${OUT}/get/trellis-browser-ext.zip"
+    echo "release: copied trellis-browser-ext.zip to get/"
+  fi
+fi
+
 CACHE_DIR="${TRELLIS_RELEASE_CACHE:-${HOME:-}/trellis-cache}"
 if [[ ",${TARGETS}," == *",windows/"* ]]; then
   for cand in "${CACHE_DIR}/chs-win64.zip" "${CACHE_DIR}/chrome-headless-shell-win64.zip"; do

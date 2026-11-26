@@ -1,0 +1,161 @@
+// Shared wire contract and input/URL helpers for @trellis/browser-ext.
+// Implements docs/spec/01-prd.md E16-S18 and docs/spec/notes/e16-from-hermes-browser-extension.md.
+
+export type ExtErrorCode =
+  | "stale_ref"
+  | "approval_denied"
+  | "timeout"
+  | "detached"
+  | "E_BAD_REQUEST"
+  | "E_EXPIRED"
+  | "E_UNAUTHENTICATED"
+  | "E_INTERNAL";
+
+export class ExtError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export interface AttachedTabInfo {
+  tab_id: number;
+  title: string;
+  url: string;
+}
+
+export interface PairResult {
+  session_token: string;
+  node_id: string;
+  expires_at: string;
+  node_origin: string;
+}
+
+export type BrowserActionKind = "click" | "type" | "key" | "scroll" | "navigate" | "select";
+
+export interface BrowserAction {
+  kind: BrowserActionKind;
+  ref?: string;
+  text?: string;
+  key?: string;
+  direction?: "up" | "down" | "left" | "right";
+  url?: string;
+  value?: string;
+}
+
+export interface SnapshotRequestMsg {
+  type: "snapshot";
+  req_id: string;
+  tab_id: number;
+  budget?: number | "turn" | "postAction" | "snapshot" | "full";
+}
+
+export interface ActRequestMsg {
+  type: "act";
+  req_id: string;
+  tab_id: number;
+  action: BrowserAction;
+}
+
+export type NodeToExtMsg = SnapshotRequestMsg | ActRequestMsg;
+
+export type ExtToNodeMsg =
+  | { type: "hello"; ext_version: string; browser: string }
+  | { type: "tab_attached"; tab: AttachedTabInfo }
+  | { type: "tab_detached"; tab_id: number }
+  | { type: "snapshot_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
+  | { type: "act_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
+  | { type: "frame"; tab_id: number; jpeg_b64: string; w: number; h: number };
+
+export function normalizeNodeOrigin(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new ExtError("E_BAD_REQUEST", "Node address is required");
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ExtError("E_BAD_REQUEST", `Invalid node URL: ${trimmed}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ExtError("E_BAD_REQUEST", `Node URL must use http or https: ${parsed.protocol}`);
+  }
+  return parsed.origin;
+}
+
+/**
+ * Parses either two separate fields (node address + ticket) or a single pasted line containing both
+ * (e.g. "https://ryzen:4443 tkt_123", "tkt_123 | https://ryzen:4443", or JSON {"node","ticket"}).
+ */
+export function parseConnectInput(nodeOrCombined: string, ticketInput = ""): { nodeOrigin: string; ticket: string } {
+  const rawNode = nodeOrCombined.trim();
+  let rawTicket = ticketInput.trim();
+
+  if (!rawNode && !rawTicket) {
+    throw new ExtError("E_BAD_REQUEST", "Node address and ticket are required");
+  }
+
+  if (!rawTicket && rawNode.startsWith("{")) {
+    try {
+      const obj = JSON.parse(rawNode) as Record<string, unknown>;
+      const nodeVal = typeof obj.node === "string" ? obj.node : typeof obj.node_url === "string" ? obj.node_url : "";
+      const tktVal = typeof obj.ticket === "string" ? obj.ticket : "";
+      if (nodeVal && tktVal) {
+        return { nodeOrigin: normalizeNodeOrigin(nodeVal), ticket: tktVal.trim() };
+      }
+    } catch {
+      /* fall through to token splitting */
+    }
+  }
+
+  if (!rawTicket) {
+    const tokens = rawNode
+      .split(/[\s|,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const urlIdx = tokens.findIndex((t) => /^https?:\/\//i.test(t));
+    if (urlIdx >= 0 && tokens.length >= 2) {
+      const urlTok = tokens[urlIdx];
+      const otherTok = tokens.find((_, i) => i !== urlIdx) ?? "";
+      return { nodeOrigin: normalizeNodeOrigin(urlTok), ticket: otherTok };
+    }
+  }
+
+  const nodeOrigin = normalizeNodeOrigin(rawNode);
+  if (!rawTicket) {
+    throw new ExtError("E_BAD_REQUEST", "Pairing ticket is required");
+  }
+  return { nodeOrigin, ticket: rawTicket };
+}
+
+export function buildSessionWsUrl(nodeOrigin: string): string {
+  const origin = normalizeNodeOrigin(nodeOrigin);
+  const wsOrigin = origin.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+  return `${wsOrigin}/mission/api/browser/session`;
+}
+
+const METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.goog",
+  "100.100.100.200",
+]);
+
+/** Validates navigation URLs: allows http/https only and blocks cloud-metadata hosts. */
+export function validateNavUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? "").trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ExtError("E_BAD_REQUEST", `Invalid navigation URL: ${trimmed}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ExtError("approval_denied", `Blocked navigation protocol: ${parsed.protocol}`);
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (METADATA_HOSTS.has(host) || host.startsWith("169.254.")) {
+    throw new ExtError("approval_denied", `Blocked cloud metadata address: ${host}`);
+  }
+  return parsed.toString();
+}

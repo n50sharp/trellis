@@ -1,0 +1,66 @@
+/* Trellis ember theme (docs/spec/05-design.md section 11.1) for @trellis/browser-ext side panel. */
+:root {
+  --bg: #160800;
+  --bg-2: #100600;
+  --card: #1e0e04;
+  --card-2: #24120a;
+  --elev: #2a1408;
+  --card-glass: rgba(30, 14, 4, 0.92);
+  --border: #3a1c08;
+  --border-2: #4a2410;
+  --text: #ffd8b0;
+  --text-2: #f0c9a4;
+  --muted: #aa7a56;
+  --faint: #a87c5c;
+  --link: #e8a86a;
+  --ok: #22c55e;
+  --attn: #f59e0b;
+  --block: #ef4444;
+  --off: #6b7280;
+  --ok-text: #86efac;
+  --attn-text: #fcd34d;
+  --block-text: #fca5a5;
+  --off-text: #b9a795;
+  --accent: #e0a24a;
+  --accent-2: #c0553a;
+  --accent-2-d: #a8432b;
+  --grad: linear-gradient(135deg, #e0a24a, #c0553a);
+  --grad-btn: linear-gradient(135deg, #8a4a1e, #a33a1f);
+  --success: #22c55e;
+  --warning: #f97316;
+  --danger: #c92d0f;
+  --danger-text: #fca5a5;
+  --focus-ring: #d97316;
+  --font-sans: "Spectral", Georgia, "Times New Roman", serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: radial-gradient(900px 460px at 85% 108%, rgba(201, 45, 15, 0.14), transparent 66%),
+    radial-gradient(700px 420px at 12% -8%, rgba(224, 162, 74, 0.08), transparent 62%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+.card {
+  background: linear-gradient(180deg, rgba(255, 216, 176, 0.035), rgba(255, 216, 176, 0.008)), var(--card-glass);
+  border: 1px solid var(--border);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}

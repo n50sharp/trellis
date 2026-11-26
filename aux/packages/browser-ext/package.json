@@ -1,0 +1,19 @@
+{
+  "name": "@trellis/browser-ext",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "static",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"src/**/*.test.ts\" \"test/**/*.test.ts\""
+  }
+}

@@ -1,0 +1,37 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("build outputs dist/trellis-browser-ext/ (unpacked) and dist/trellis-browser-ext.zip", () => {
+  execFileSync(process.execPath, [path.join(pkgRoot, "scripts/build.mjs")], {
+    cwd: pkgRoot,
+    stdio: "pipe",
+  });
+
+  const unpacked = path.join(pkgRoot, "dist/trellis-browser-ext");
+  const zipFile = path.join(pkgRoot, "dist/trellis-browser-ext.zip");
+
+  for (const rel of [
+    "manifest.json",
+    "background.js",
+    "sidepanel.html",
+    "sidepanel.css",
+    "ember.css",
+    "sidepanel.js",
+    "protocol.js",
+    "debugger_driver.js",
+    "session_client.js",
+    "assets/icon-16.png",
+    "assets/icon-128.png",
+  ]) {
+    assert.ok(fs.existsSync(path.join(unpacked, rel)), `missing build output: ${rel}`);
+  }
+
+  assert.ok(fs.existsSync(zipFile), "missing trellis-browser-ext.zip");
+  assert.ok(fs.statSync(zipFile).size > 500, "zip file should be non-empty");
+});

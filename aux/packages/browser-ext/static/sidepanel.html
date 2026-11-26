@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trellis Browser</title>
+  <link rel="stylesheet" href="ember.css" />
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="sp-root">
+    <section class="sp-connect card" aria-label="Node connection">
+      <div class="sp-status-row">
+        <span class="sp-status-label">
+          <span id="conn-dot" class="assist-dot assist-dot-off" aria-hidden="true">●</span>
+          <span id="conn-status">Disconnected</span>
+        </span>
+        <button id="disconnect-btn" class="sp-btn sp-btn-sm" type="button" hidden>Disconnect</button>
+      </div>
+      <form id="connect-form" class="sp-fields">
+        <input
+          id="node-input"
+          class="sp-input"
+          type="text"
+          placeholder="Node address (or paste address + ticket)"
+          autocomplete="off"
+        />
+        <div class="sp-row">
+          <input
+            id="ticket-input"
+            class="sp-input"
+            type="text"
+            placeholder="30s pairing ticket"
+            autocomplete="off"
+          />
+          <button id="connect-btn" class="sp-btn sp-btn-primary" type="submit">Connect</button>
+        </div>
+      </form>
+      <p id="conn-error" class="assist-error" aria-live="polite"></p>
+    </section>
+
+    <section class="sp-tabs card" aria-label="Attached tabs">
+      <div class="sp-tabs-head">
+        <h2 class="sp-tabs-title">Attached tabs</h2>
+        <button id="attach-btn" class="sp-btn sp-btn-primary sp-btn-sm" type="button">Attach this tab</button>
+      </div>
+      <ul id="tab-list" class="sp-tab-list"></ul>
+      <div id="tab-empty" class="sp-empty">No tabs attached. Click "Attach this tab" on a tab you want the agent to see.</div>
+    </section>
+
+    <section class="assist-panel card" aria-label="Agent Chat">
+      <header class="assist-header">
+        <h3 class="assist-title">
+          <span>Agent Chat</span>
+          <span id="chat-dot" class="assist-dot assist-dot-off" aria-hidden="true">●</span>
+        </h3>
+      </header>
+      <div id="chat-log" class="assist-log" aria-live="polite"></div>
+      <p id="chat-error" class="assist-error" aria-live="polite"></p>
+      <form id="chat-form" class="assist-form">
+        <textarea
+          id="chat-input"
+          class="assist-input"
+          rows="1"
+          placeholder="Ask your agent about the attached tab…"
+        ></textarea>
+        <button id="chat-send" class="assist-send" type="submit">Send</button>
+      </form>
+    </section>
+  </div>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
