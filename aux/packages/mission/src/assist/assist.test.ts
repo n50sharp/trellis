@@ -75,5 +75,33 @@ test("history persists in assist.json", async () => {
 
 test("source never mentions secrets", () => {
   const src = fs.readFileSync(new URL("./assist.ts", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
-  assert.doesNotMatch(src, /\bkey\b|token|secret/i);
+  assert.doesNotMatch(src, /\bapi[_ -]?key\b|token|secret/i); // "key" is the pane_act key press, not a credential
+});
+
+// card t_9ecd4077: the assist agent can read and drive apps
+test("prompt tells the agent about its pane tools and lists the canvas panes", async () => {
+  const s = scripted(['{"say":"ok","patch":null}']);
+  await createAssist({ runTurn: s.runTurn }).ask({ screen: "operate", text: "what is on screen?", canvas: [{ node: "n_min", pane_id: "p1", app: "mc", url: "https://mc.test/" }] });
+  assert.match(s.prompts[0]!, /pane_list, pane_snapshot, pane_act, pane_open/);
+  assert.doesNotMatch(s.prompts[0]!, /no tools/);
+  assert.match(s.prompts[0]!, /node n_min pane p1 app mc https:\/\/mc\.test\//);
+});
+
+test("a pane_act in the answer is routed to paneAct with the validated op, and the outcome is told to the owner", async () => {
+  const s = scripted([JSON.stringify({ say: "Clicking Missions.", patch: null, pane_act: { node: "n_min", pane_id: "p1", kind: "click", ref: "e12", evil: 1, intent: "open missions" } })]);
+  const ops: unknown[] = [];
+  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => (ops.push(op), "step 1 click: ok") });
+  const r = await a.ask({ screen: "operate", text: "open missions", mission_id: "m1" });
+  assert.deepEqual(ops, [{ node: "n_min", pane_id: "p1", kind: "click", ref: "e12", intent: "open missions" }]);
+  assert.match(r.say, /Clicking Missions\.\n\nDone: click on n_min\. step 1 click: ok/);
+  assert.equal(r.acted?.ok, true);
+});
+
+test("a failed pane action is told, never hidden; no paneAct dep leaves the answer alone", async () => {
+  const bad = scripted([JSON.stringify({ say: "Trying.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click", ref: "e1" } })]);
+  const r = await createAssist({ runTurn: bad.runTurn, paneAct: async () => { throw new Error("E_FORBIDDEN: a human holds the pane"); } }).ask({ screen: "team", text: "x" });
+  assert.equal(r.acted?.ok, false);
+  assert.match(r.say, /Could not do it: click on n1\. E_FORBIDDEN: a human holds the pane/);
+  const none = scripted([JSON.stringify({ say: "Trying.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click" } })]);
+  assert.equal((await createAssist({ runTurn: none.runTurn }).ask({ screen: "team", text: "x" })).say, "Trying.");
 });

@@ -1,11 +1,21 @@
 // Routes POST and GET /mission/api/assist (spec 015, tasks.md 'HTTP shapes'; T197).
 // Accepts (req, res, deps) and the card's (deps, req, res) order.
 import type http from "node:http";
-import { AssistError, type Assist, type AssistScreen } from "./assist.ts";
+import { AssistError, type Assist, type AssistScreen, type CanvasPane } from "./assist.ts";
 
 export interface AssistApiDeps {
   assist: Assist;
   owner: (req: http.IncomingMessage) => string | null;
+}
+
+/** The canvas panes the page says are open; only string fields, at most 20. */
+function canvasOf(raw: unknown[]): CanvasPane[] {
+  return raw.slice(0, 20).flatMap((c) => {
+    const o = (c ?? {}) as Record<string, unknown>;
+    if (typeof o.node !== "string" || !o.node || typeof o.pane_id !== "string" || !o.pane_id) return [];
+    const s = (v: unknown) => (typeof v === "string" ? v.slice(0, 500) : undefined);
+    return [{ node: o.node.slice(0, 128), pane_id: o.pane_id.slice(0, 128), ...(s(o.app) ? { app: s(o.app)! } : {}), ...(s(o.url) ? { url: s(o.url)! } : {}) }];
+  });
 }
 
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_UNAVAILABLE: 503 };
@@ -53,6 +63,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         text: b.text as string,
         form: b.form,
         ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : {}),
+        ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),
         by,
       });
       send(res, 200, out);

@@ -46,7 +46,7 @@ test("ui routes answer through startMissions (overlord)", async () => {
   try {
     // the assistant profile exists, with the planner's model
     const prof = fs.readFileSync(path.join(cfg, "agents", "overlord-assist.toml"), "utf8");
-    assert.ok(/model = "m-old"/.test(prof) && /toolsets = \[\]/.test(prof), prof);
+    assert.ok(/model = "m-old"/.test(prof) && /toolsets = \["memory", "history", "pane"\]/.test(prof), prof);
 
     const flow = (await (await fetch(`${base}/flow`, { headers: H })).json()) as any;
     assert.equal(flow.step, "welcome", JSON.stringify(flow));
@@ -360,4 +360,44 @@ test("open-app: the main machine answers with its real node id, not the picker's
     // the page closes with the id it was given
     assert.equal((await post("close-app", { node_id: "ov.example.test", pane_id: "p-ov-3" })).status, 200);
   } finally { await new Promise<void>((r) => server.close(() => r())); await ui(); }
+});
+
+// card t_9ecd4077: Agent Chat (/mission/api/assist) acts on the canvas panes, local and minion
+test("assist pane_act: the main machine's pane reaches the local controller; a minion's pane rides terminal.run and its terminal.out answers", async () => {
+  const core = new Core();
+  const acts: unknown[][] = [];
+  const localPanes = { async snapshot() { return { text: "page" }; }, async act(...a: unknown[]) { acts.push(a); return { ok: true, step: 1, kind: "click", summary: "clicked e5" }; } };
+  const replies = [
+    { say: "Clicking here.", patch: null, pane_act: { node: "ov.example.test", pane_id: "pL", kind: "click", ref: "e5" } },
+    { say: "Reading there.", patch: null, pane_act: { node: "m1.example.test", pane_id: "pM", kind: "snapshot" } },
+  ];
+  const turn = async () => ({ text: JSON.stringify(replies.shift()) });
+  const ui = wireUiOverlord({ port: core, append: async () => [], router: {}, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: turn as never, localPanes: localPanes as never });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  const ask = async (text: string) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text, canvas: [{ node: "m1.example.test", pane_id: "pM" }] }) })).json()) as any;
+  try {
+    const a = await ask("click it");
+    assert.equal(acts.length, 1);
+    assert.deepEqual(acts[0], ["pL", "overlord", { kind: "click", ref: "e5" }, undefined]);
+    assert.match(a.say, /Done: click on ov\.example\.test\. step 1 click: clicked e5/);
+    assert.equal(core.calls.some((c) => c.method === "fleet.send"), false);
+
+    const pending = ask("read the minion page");
+    for (let i = 0; i < 50 && !core.calls.some((c) => c.method === "fleet.send"); i++) await new Promise((r) => setTimeout(r, 10));
+    const sent = core.calls.find((c) => c.method === "fleet.send")!;
+    assert.equal(sent.params.kind, "terminal.run");
+    assert.equal(sent.params.to, "m1.example.test");
+    assert.deepEqual(sent.params.payload.pane_op, { pane_id: "pM", kind: "snapshot" });
+    assert.equal(sent.params.payload.command, "pane_op");
+    const answer = { request_id: sent.params.payload.request_id, exit_code: 0, output: "", truncated: false, decision: "permit", pane_op_result: { text: "[e1] Missions link" } };
+    for (const s of core.subs) if (s.kinds.includes("terminal.out")) s.cb({ from: "m1.example.test", envelope: { kind: "terminal.out", payload: answer } } as never);
+    const b = await pending;
+    assert.match(b.say, /Done: snapshot on m1\.example\.test\. \[e1\] Missions link/);
+  } finally {
+    server.close();
+    await ui.close?.();
+  }
 });

@@ -35,6 +35,7 @@ import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { wireTrustOverlord } from "./wire_trust_overlord.ts";
 import { wireTailOverlord } from "./wire_tail_overlord.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
+import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { planEdit, missionStart, planMission } from "../../mission/src/plan/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
@@ -351,7 +352,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
   const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
-  const planDeps = { missions: missions as never, fleetStatus: () => port.call("fleet.status", {}), tasks: tasks as never };
+  // the planner may assign a step to the main machine (card t_9ecd4077): fleet.status plus the overlord's own row
+  const planDeps = {
+    missions: missions as never,
+    fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
+    tasks: tasks as never,
+  };
   const webErr = (err: unknown): never => {
     if (err instanceof MissionWebError) throw err;
     const code = (err as { code?: unknown })?.code;

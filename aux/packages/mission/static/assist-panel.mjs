@@ -321,6 +321,12 @@ export function mountAssist(el, opts = {}) {
       form: typeof opts.getForm === "function" ? opts.getForm() : undefined,
     };
     if (missionId) payload.mission_id = missionId;
+    if (typeof opts.getCanvas === "function") {
+      try {
+        const canvas = opts.getCanvas();
+        if (Array.isArray(canvas) && canvas.length) payload.canvas = canvas;
+      } catch {}
+    }
 
     try {
       const res = await doFetch(`${base}/assist`, {

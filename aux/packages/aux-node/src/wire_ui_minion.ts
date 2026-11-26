@@ -9,6 +9,7 @@ import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
 import type { AuxTurns } from "./wire_turns.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
+import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 
 export interface UiMinionDeps {
   port: FleetCorePort;
@@ -39,7 +40,18 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });
+  // Agent Chat on the overlord acts on a pane shown in the canvas (card t_9ecd4077): same carrier, same pane controller
+  const paneOp = createPaneOpMinion({
+    panes: () => ((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as PaneOpPanes | null | undefined),
+    agent: deps.agent,
+    send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
+    onError: deps.onError,
+  });
   const unsub = deps.port.subscribe(["terminal.run"], (d) => {
+    if (paneOp.handles(d.envelope.payload)) {
+      paneOp.handle(d.envelope.payload).catch(deps.onError);
+      return;
+    }
     // the owner's "Open app..." rides terminal.run too (no new fleet kind): it is never a command
     if (openApp.handles(d.envelope.payload)) {
       openApp.handle(d.envelope.payload).catch(deps.onError);

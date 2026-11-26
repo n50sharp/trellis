@@ -163,10 +163,59 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   const tasks = new FleetTasks({ store: taskStore, append });
   const hellos = new Map<string, MinionInfo["agents"]>();
   const fleetStatus = () => port.call("fleet.status", {});
+  // Card t_9ecd4077: the main machine can take a step (the planner may name it). With a pane controller and a local
+  // agents port the overlord runs those steps itself: dispatch lists it as one more online node, task.assign to its
+  // own id goes to a local TaskRunner, and the runner's task.* answers loop straight back into the task queue.
+  const selfHost = Boolean(ctx.paneController && ctx.agents);
+  let selfIdCache = "";
+  const selfId = async (): Promise<string> => {
+    if (selfIdCache) return selfIdCache;
+    const st = (await fleetStatus().catch(() => ({}))) as { node_id?: unknown } | null;
+    const hello = (await port.hello().catch(() => undefined)) as { node_id?: string } | undefined;
+    selfIdCache = (typeof st?.node_id === "string" && st.node_id) || hello?.node_id || "";
+    return selfIdCache;
+  };
+  const selfSender = {
+    async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
+      const from = await selfId();
+      const r = await consumeTaskEvent({ kind, from, payload }, { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases });
+      if (r.applied) void tick();
+      else onError(new Error(`${kind} from the main machine not applied: ${r.reason ?? "unknown"}`));
+      return { msg_id: "self" };
+    },
+  };
+  const selfRunner = selfHost ? new TaskRunner({ sender: selfSender, agents: ctx.agents!, onError }) : null;
+  const selfAgent = async (): Promise<string | undefined> => {
+    const names = (await ctx.agents!.listAgents().catch(() => [])).map((a) => a.agent);
+    return names.includes("worker") ? "worker" : names[0];
+  };
+  const selfSend = async (msg: { kind: string; to: string; payload: Record<string, unknown> }): Promise<unknown> => {
+    if (selfRunner && msg.to === (await selfId())) {
+      if (msg.kind === "task.assign") {
+        let p: Record<string, unknown> = msg.payload;
+        if (p.agent === undefined) {
+          const agent = await selfAgent();
+          if (agent) p = { ...p, agent };
+        }
+        const res = await selfRunner.assign(p);
+        if (res === "refused" || res === "invalid") onError(new Error(`task.assign ${String(p.task_id)} ${res} on the main machine (agent ${String(p.agent)})`));
+      } else {
+        await selfRunner.handle(msg.kind, msg.payload);
+      }
+      return { msg_id: "self" };
+    }
+    return port.call("fleet.send", msg);
+  };
   const dispatch = new DispatchLoop({
     queue: tasks as never,
-    fleet: { send: (msg) => port.call("fleet.send", msg) },
-    minions: async () => minionDirectory(await fleetStatus(), hellos),
+    fleet: { send: selfSend },
+    minions: async () => {
+      const dir = minionDirectory(await fleetStatus(), hellos);
+      const id = selfRunner ? await selfId() : "";
+      if (!selfRunner || !id || dir.some((m) => m.node_id === id)) return dir;
+      const agents = (await ctx.agents!.listAgents().catch(() => [])).map((a) => ({ agent: a.agent }));
+      return [...dir, { node_id: id, online: true, scopes: ["work"], agents }];
+    },
   });
 
   let ticking: Promise<void> | null = null;

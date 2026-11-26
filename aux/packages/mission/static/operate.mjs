@@ -453,6 +453,23 @@ export function mountOperate(rootOrDoc, opts = {}) {
     emptyEl.hidden = false;
   }
 
+  /** The panes both canvases show right now, for Agent Chat: {node, pane_id, app?, url?} (card t_9ecd4077). */
+  function canvasPanes() {
+    const seen = new Set();
+    const out = [];
+    for (const picker of [el.panePickerMain, el.panePickerSecond]) {
+      const key = picker?.value || "";
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const [node, paneId] = key.split("\0");
+      if (!node || !paneId) continue;
+      const row = state.ownerPanes.find((p) => paneOptionKey(p) === key) ?? state.panes.find((p) => paneOptionKey(p) === key);
+      const app = row?.app || row?.origin || "";
+      out.push({ node, pane_id: paneId, ...(app ? { app: String(app) } : {}) });
+    }
+    return out;
+  }
+
   const ownerKey = (key) => state.ownerPanes.some((p) => paneOptionKey(p) === key);
 
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key) {
@@ -638,6 +655,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           mission: state.selectedMission,
           apiBase,
           fetch: slotFetch,
+          getCanvas: canvasPanes,
         });
       } else {
         renderPlaceholder(doc, el.assistSlot, "Agent Chat ready in T205");

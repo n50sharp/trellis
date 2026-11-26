@@ -455,3 +455,23 @@ test("every page that mounts the Agent Chat links assist-panel.css before its ow
     assert.ok(a < own, `${page}.html: assist-panel.css must come before ${page}.css so page rules can size the column`);
   }
 });
+
+test("getCanvas panes ride along in the POST so Agent Chat can act on a minion pane (card t_9ecd4077)", async () => {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "POST /mission/api/assist": () => ({ status: 200, body: { msg_id: "c1", say: "ok" } }),
+  });
+  const panel = mountAssist(host, {
+    screen: "operate",
+    getCanvas: () => [{ node: "minion-1", pane_id: "p1", app: "http://x" }],
+    fetch,
+    doc,
+  });
+  await panel.ready;
+  host.querySelector(".assist-input").value = "click it";
+  host.querySelector(".assist-form").dispatch("submit");
+  await new Promise((r) => setTimeout(r, 0));
+  const post = calls.find((c) => c.method === "POST");
+  assert.deepEqual(post?.body.canvas, [{ node: "minion-1", pane_id: "p1", app: "http://x" }]);
+});

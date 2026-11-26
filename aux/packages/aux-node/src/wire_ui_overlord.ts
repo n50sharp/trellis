@@ -1,6 +1,7 @@
 // Overlord wiring of the spec 015 UI flow (tasks.md 'HTTP shapes'; T211): welcome, flow, assist, team and terminal
 // services. Reached from missions.ts startMissions next to wireTailOverlord; missions.ts chains http() into its own.
 // Each service is built on its own: one that throws at start is reported through onError and the others stay mounted.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welc
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
+import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
+import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 
 export interface UiOverlordDeps {
   port: FleetCorePort;
@@ -43,24 +46,6 @@ export interface UiOverlordDeps {
 export interface UiOverlordHandle extends Disposer {
   /** The UI routes; true when one answered. */
   http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
-}
-
-const ASSIST_PROFILE = "overlord-assist";
-const ASSIST_PERSONA =
-  "You are the Trellis setup assistant. Answer briefly and in plain words about the screen the owner is on: " +
-  "what to fill in, what a button does, what to do next. You have no tools; never claim to have changed anything.";
-
-function ensureAssistProfile(configDir: string): void {
-  const file = path.join(configDir, "agents", `${ASSIST_PROFILE}.toml`);
-  if (fs.existsSync(file)) return;
-  let model = "";
-  try {
-    const m = /^\s*model\s*=\s*"([^"]*)"/m.exec(fs.readFileSync(path.join(configDir, "agents", "overlord.toml"), "utf8"));
-    model = m?.[1] ?? "";
-  } catch { /* no planner profile yet: the Welcome save sets the model */ }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const lines = [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...(model ? [`model = ${JSON.stringify(model)}`] : []), "toolsets = []", ""];
-  fs.writeFileSync(file, lines.join("\n"));
 }
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
@@ -99,11 +84,11 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   })();
 
   mount("welcome", () => {
-    if (deps.configDir) { try { ensureAssistProfile(deps.configDir); } catch (err) { onError(err); } }
+    if (deps.configDir) { try { ensureOverlordAgentProfiles(deps.configDir); } catch (err) { onError(err); } }
     const welcome = createWelcome({
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       ...(deps.configDir ? { configDir: deps.configDir } : {}),
-      agents: ["overlord", ASSIST_PROFILE],
+      agents: ["overlord", ASSIST_PROFILE, WORKER_PROFILE],
     });
     const flow = createFlow({
       welcomeDone: async () => (await welcome.get()).done,
@@ -141,10 +126,37 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return (req, res) => handleWelcome(api, req, res);
   });
 
+  const localPanes = (): PaneOpPanes | null | undefined => (typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes) as unknown as PaneOpPanes | null | undefined;
+  // pane actions of Agent Chat on a minion's pane (card t_9ecd4077): answers carry pane_op_result, told apart like open_app_result
+  const paneOpPending = new Map<string, { node: string; resolve: (r: PaneOpResult) => void }>();
+  const selfIds = new Set<string>(["overlord"]);
+  const isSelf = async (node: string): Promise<boolean> => {
+    if (selfIds.has(node)) return true;
+    const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { node_id?: string };
+    const hello = (await Promise.resolve(port.call("core.hello", {})).catch(() => undefined)) as { node_id?: string } | undefined;
+    for (const id of [st.node_id, hello?.node_id]) if (typeof id === "string" && id) selfIds.add(id);
+    return selfIds.has(node);
+  };
+  const paneTimeoutMs = deps.openAppTimeoutMs ?? 30_000;
+  const remotePane = (node: string, op: Parameters<typeof paneOpCarrier>[1]): Promise<PaneOpResult> =>
+    new Promise<PaneOpResult>((resolve, reject) => {
+      const requestId = `pane_${randomUUID().slice(0, 12)}`;
+      const timer = setTimeout(() => { paneOpPending.delete(requestId); reject(new Error(`E_TIMEOUT: ${node} did not answer in ${Math.round(paneTimeoutMs / 1000)} s`)); }, paneTimeoutMs);
+      timer.unref?.();
+      paneOpPending.set(requestId, { node, resolve: (r) => { clearTimeout(timer); resolve(r); } });
+      Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload: paneOpCarrier(requestId, op) })).catch((err) => {
+        clearTimeout(timer);
+        paneOpPending.delete(requestId);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+  disposers.push(() => { for (const w of paneOpPending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); paneOpPending.clear(); });
+
   mount("assist", () => {
     const runTurn = deps.runTurn;
     const assist = createAssist({
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+      paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });
     return (req, res) => handleAssist({ assist, owner }, req, res);
@@ -158,7 +170,14 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   // ONE terminal.out subscription serves the terminal and the owner's Open app answers (open_app_result), told apart by payload.
   let terminalOut: ((d: FleetDelivery) => void) | null = null;
   let openAppOut: ((d: FleetDelivery) => void) | null = null;
+  // pane actions of Agent Chat on a minion's pane (card t_9ecd4077): answers carry pane_op_result, told apart like open_app_result
   disposers.push(port.subscribe(["terminal.out"], (d) => {
+    const po = d.envelope.payload as { request_id?: unknown; pane_op_result?: PaneOpResult } | null;
+    if (po?.pane_op_result !== undefined) {
+      const w = typeof po.request_id === "string" ? paneOpPending.get(po.request_id) : undefined;
+      if (w && (!d.from || d.from === w.node)) { paneOpPending.delete(po.request_id as string); w.resolve(po.pane_op_result); }
+      return;
+    }
     const hasOpenAnswer = (d.envelope.payload as { open_app_result?: unknown } | null)?.open_app_result !== undefined;
     (hasOpenAnswer ? openAppOut : terminalOut)?.(d);
   }));

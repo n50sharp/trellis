@@ -117,6 +117,36 @@ test("overlord: queue, dispatch and mission services start; a task reaches its m
   }
 });
 
+test("overlord with panes + agents runs a step assigned to the main machine itself (card t_9ecd4077)", async () => {
+  const core = new FakeCore("overlord", { node_id: "ryzen", nodes: [], health: [] });
+  const turns: string[] = [];
+  const agents = {
+    listAgents: async () => [{ agent: "overlord" }, { agent: "worker" }],
+    runTurn: async (req: { agent: string }) => {
+      turns.push(req.agent);
+      return { stop_reason: "end", text: "clicked" };
+    },
+    cancelTurn: async () => {},
+  };
+  const h = (await startFleet({ core: null, fleetCore: core, stateDir: tmp(), configDir: tmp(), tickMs: 60_000, agents, paneController: {} })) as FleetHandle;
+  try {
+    const created = (await h.handlers["fleet.tasks.create"]!({ idempotency_key: "s1", title: "look", body: "click the button", assignee: "minion:ryzen", app: { origin: "http://app.test:4173" } })) as { task: { task_id: string } };
+    await h.tick();
+    await settle();
+    for (let i = 0; i < 20; i++) {
+      const got = (await h.handlers["fleet.tasks.get"]!({ task_id: created.task.task_id })) as { task: { state: string } };
+      if (got.task.state === "review") break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const got = (await h.handlers["fleet.tasks.get"]!({ task_id: created.task.task_id })) as { task: { state: string } };
+    assert.equal(got.task.state, "review", JSON.stringify(core.sent));
+    assert.deepEqual(turns, ["worker"]);
+    assert.ok(!core.sent.some((s) => s.kind === "task.assign"), "no fleet.send for the main machine");
+  } finally {
+    await h.close();
+  }
+});
+
 test("overlord with [mission] enabled = false serves fleet.tasks.* only", async () => {
   const cfg = tmp();
   fs.writeFileSync(path.join(cfg, "aux.toml"), "[mission]\nenabled = false\n");

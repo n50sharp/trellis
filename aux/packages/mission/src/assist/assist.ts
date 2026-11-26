@@ -15,7 +15,7 @@ export interface AssistMessage {
   at: string;
 }
 
-/** The turn runner: one prompt in, the agent's final text out. The agent has no tools (profile overlord-assist). */
+/** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
 export type AssistRunTurn = (prompt: string, opts: { session_id: string; profile: string }) => Promise<string>;
 
 export interface AssistStore {
@@ -31,16 +31,40 @@ export interface AssistDeps {
   now?: () => Date;
   /** Operate screen: a snapshot of the running mission (fields, plan steps, last 10 chat messages, machines online). */
   context?: (mission_id: string) => Promise<unknown>;
+  /**
+   * Card t_9ecd4077: does one pane action the agent asked for in its answer ({"pane_act": {...}}) on the machine
+   * `node` names (a minion shown in the canvas, or the main machine). The agent drives the main machine's own panes
+   * with its pane tools directly; this is the route to a minion's pane. Returns the text the owner is told.
+   */
+  paneAct?: (op: PaneOp) => Promise<string>;
+}
+
+/** An app the owner has open in the canvas: which machine, which pane. */
+export interface CanvasPane {
+  node: string;
+  pane_id: string;
+  app?: string;
+  url?: string;
+}
+
+/** One pane action; the fields are those of the pane_act tool (kind click|type|key|scroll|navigate|select|wait|screenshot|snapshot). */
+export interface PaneOp {
+  node: string;
+  pane_id: string;
+  kind: string;
+  [field: string]: unknown;
 }
 
 export interface AssistAnswer {
   msg_id: string;
   say: string;
   patch: Record<string, unknown> | null;
+  /** The pane action taken for this answer, with its outcome (card t_9ecd4077). */
+  acted?: { op: PaneOp; ok: boolean; result: string };
 }
 
 export interface Assist {
-  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string }): Promise<AssistAnswer>;
+  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string): Promise<AssistMessage[]>;
 }
 
@@ -61,7 +85,7 @@ const SYSTEM: Record<AssistScreen, string> = {
   mission:
     "You help the owner fill in the mission setup form. Suggest an objective, sub_objectives (strings), roles ({name, does}) and systems (strings: a web app origin or a desktop app name).",
   team: "You help the owner size and name the team of agents. Suggest a size (number) and members ({name}).",
-  operate: "You answer the owner's questions about the running mission from the snapshot below. You cannot act on it; patch is always null.",
+  operate: "You answer the owner's questions about the running mission from the snapshot below. You cannot change the mission; patch is always null.",
 };
 
 const SHAPE: Record<AssistScreen, string> = {
@@ -70,14 +94,22 @@ const SHAPE: Record<AssistScreen, string> = {
   operate: "null",
 };
 
-export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown): string {
+const PANE_HELP =
+  "You can read and drive apps: your pane tools (pane_list, pane_snapshot, pane_act, pane_open) work on the main machine's own panes. " +
+  "To act on a pane of another machine listed under Canvas panes, add to your JSON answer " +
+  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
+  "(one action per answer; kind snapshot reads the page with refs). Never type passwords.";
+
+export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[]): string {
   const lines = [
-    "You are the overlord assistant. You have no tools in this session.",
+    "You are the overlord assistant.",
+    PANE_HELP,
     SYSTEM[screen],
     "",
     `Current form values: ${JSON.stringify(form ?? {})}`,
   ];
   if (screen === "operate") lines.push(`Mission snapshot: ${JSON.stringify(snapshot ?? {})}`);
+  if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
   lines.push(
     "",
     `Owner: ${text}`,
@@ -139,11 +171,24 @@ export function validatePatch(screen: AssistScreen, raw: unknown): Record<string
   return Object.keys(out).length ? out : null;
 }
 
-function parseReply(screen: AssistScreen, text: string): { say: string; patch: Record<string, unknown> | null } | null {
+/** The pane action in an answer, or undefined: needs node, pane_id and kind as strings; only known fields pass. */
+export function validatePaneOp(raw: unknown): PaneOp | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const p = raw as Record<string, unknown>;
+  if (typeof p.node !== "string" || !p.node || typeof p.pane_id !== "string" || !p.pane_id || typeof p.kind !== "string" || !p.kind) return undefined;
+  const out: PaneOp = { node: p.node.slice(0, 128), pane_id: p.pane_id.slice(0, 128), kind: p.kind.slice(0, 20) };
+  for (const k of ["ref", "text", "key", "direction", "url", "intent", "value", "label"]) if (typeof p[k] === "string") out[k] = (p[k] as string).slice(0, 2000);
+  for (const k of ["x", "y", "amount", "index"]) if (typeof p[k] === "number" && Number.isFinite(p[k])) out[k] = p[k];
+  for (const k of ["clear", "submit"]) if (typeof p[k] === "boolean") out[k] = p[k];
+  return out;
+}
+
+function parseReply(screen: AssistScreen, text: string): { say: string; patch: Record<string, unknown> | null; pane?: PaneOp } | null {
   try {
-    const v = extractJson(text) as { say?: unknown; patch?: unknown };
+    const v = extractJson(text) as { say?: unknown; patch?: unknown; pane_act?: unknown };
     if (typeof v.say !== "string") return null;
-    return { say: v.say, patch: validatePatch(screen, v.patch) };
+    const pane = validatePaneOp(v.pane_act);
+    return { say: v.say, patch: validatePatch(screen, v.patch), ...(pane ? { pane } : {}) };
   } catch {
     return null;
   }
@@ -186,14 +231,14 @@ export function createAssist(deps: AssistDeps): Assist {
     else mem = d;
   };
 
-  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string }): Promise<AssistAnswer> {
+  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
     const { screen, text } = input;
     if (!["mission", "team", "operate"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team or operate");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
     if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = sessionId(screen, input.mission_id);
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const prompt = assistPrompt(screen, text, input.form, snapshot);
+    const prompt = assistPrompt(screen, text, input.form, snapshot, input.canvas);
     const opts = { session_id: sid, profile: "overlord-assist" };
     let raw = await deps.runTurn(prompt, opts);
     let parsed = parseReply(screen, raw);
@@ -212,6 +257,17 @@ export function createAssist(deps: AssistDeps): Assist {
       if (parsed.say === raw && !parseReply(screen, again)) raw = again;
     }
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
+    let acted: AssistAnswer["acted"];
+    if (parsed.pane && deps.paneAct) {
+      const op = parsed.pane;
+      try {
+        const result = await deps.paneAct(op);
+        acted = { op, ok: true, result };
+      } catch (err) {
+        acted = { op, ok: false, result: (err as Error)?.message ?? String(err) };
+      }
+      parsed = { ...parsed, say: `${parsed.say}\n\n${acted.ok ? "Done" : "Could not do it"}: ${op.kind} on ${op.node}. ${acted.result}`.trim() };
+    }
     return serial(async () => {
       const data = await load();
       const list = data[sid] ?? [];
@@ -220,7 +276,7 @@ export function createAssist(deps: AssistDeps): Assist {
       list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
       data[sid] = list.slice(-KEEP);
       await save(data);
-      return { msg_id, say: parsed!.say, patch: parsed!.patch };
+      return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
     });
   }
 
