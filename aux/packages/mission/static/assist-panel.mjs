@@ -306,6 +306,7 @@ export function mountAssist(el, opts = {}) {
       });
       if (canvas.ok) {
         msg.approval = { ...msg.approval, state };
+        if (String(msg.msg_id).startsWith("ord-")) msg.text = orderText(state, msg.approval.summary);
       } else if (canvas.status !== 404 && canvas.status !== 405 && canvas.status !== 501) {
         const errBody = await canvas.json().catch(() => null);
         errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${canvas.status}`;
@@ -347,6 +348,8 @@ export function mountAssist(el, opts = {}) {
           messages.push(m);
           changed = true;
         } else if (messages[i].approval?.state !== m.approval.state || messages[i].text !== m.text) {
+          // the owner just decided here: a poll that still reads the old pending row must not bring the buttons back
+          if (m.approval.state === "pending" && messages[i].approval?.state && messages[i].approval.state !== "pending") continue;
           messages[i] = m;
           changed = true;
         }
@@ -369,6 +372,13 @@ export function mountAssist(el, opts = {}) {
     pollTimer.unref?.();
   }
 
+  function orderText(state, what) {
+    return state === "pending" ? `I need your approval to do this: ${what}.`
+      : state === "approved" ? `Approved: ${what}.`
+      : state === "denied" ? `Denied: ${what}. I did not run it.`
+      : `The approval expired before it was used, so I did not run: ${what}.`;
+  }
+
   /** The mission's order-card rows as chat approvals (the same request ids the Plan & approvals drawer decides). */
   async function orderRowMessages(known) {
     if (screen !== "operate" || !missionId || !doFetch) return [];
@@ -386,11 +396,7 @@ export function mountAssist(el, opts = {}) {
           const state = ["pending", "approved", "denied", "expired"].includes(r.state) ? r.state : "pending";
           const deadline = Date.parse(r.expires_at ?? "") || 0;
           const what = typeof r.what === "string" && r.what !== "" && !r.what.startsWith("sha256:") ? r.what : "a click or typing in the app on the minion";
-          const text =
-            state === "pending" ? `I need your approval to do this: ${what}.`
-            : state === "approved" ? `Approved: ${what}.`
-            : state === "denied" ? `Denied: ${what}. I did not run it.`
-            : `The approval expired before it was used, so I did not run: ${what}.`;
+          const text = orderText(state, what);
           out.push({
             msg_id: `ord-${r.request_id}`,
             role: "agent",

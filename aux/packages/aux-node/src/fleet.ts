@@ -189,7 +189,9 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   const selfRunner = selfHost ? new TaskRunner({ sender: selfSender, agents: ctx.agents!, onError }) : null;
   const selfAgent = async (): Promise<string | undefined> => {
     const names = (await ctx.agents!.listAgents().catch(() => [])).map((a) => a.agent);
-    return names.includes("worker") ? "worker" : names[0];
+    // The overlord runs as a core account the installer made; a worker.toml profile has no account (the core answers
+    // proc: agent "worker" does not exist), so the main machine's steps run on the overlord agent (it has the pane toolset).
+    return names.includes("overlord") ? "overlord" : names[0];
   };
   const selfSend = async (msg: { kind: string; to: string; payload: Record<string, unknown> }): Promise<unknown> => {
     if (selfRunner && msg.to === (await selfId())) {

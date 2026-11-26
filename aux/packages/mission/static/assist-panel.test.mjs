@@ -684,3 +684,19 @@ test("a request id the chat already lists (the pane controller's own notice) is 
   await panel.ready;
   assert.equal(host.querySelectorAll(".assist-msg-approval").length, 1);
 });
+
+test("after Approve here, a poll that still reads the row as pending keeps it approved (no flicker back to buttons)", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/m-1/chat": () => ({ status: 200, body: [orderCard([row("pending")])] }), // the card lags: still pending
+    "POST /canvas/approvals/req-9": () => ({ status: 200, body: { ok: true } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 10, idlePollMs: 10 });
+  await panel.ready;
+  await settle(60);
+  host.querySelector(".assist-approve").dispatch("click");
+  await settle(100);
+  assert.equal(host.querySelector(".assist-approve"), null, "buttons stay gone");
+  assert.match(host.querySelector(".assist-msg-approval").textContent, /Approved/);
+});

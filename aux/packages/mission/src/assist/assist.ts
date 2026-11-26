@@ -79,6 +79,7 @@ export class AssistError extends Error {
 
 export const NO_MODEL = "set up a model on the Welcome page first";
 const KEEP = 100;
+const HISTORY_TURNS = 6;
 const MAX_STR = 2000;
 const MAX_ARR = 20;
 
@@ -97,14 +98,16 @@ const SHAPE: Record<AssistScreen, string> = {
 
 const PANE_HELP =
   "You can read and drive apps: your pane tools (pane_list, pane_snapshot, pane_act, pane_open) work on the main machine's own panes. " +
-  "To act on a pane of another machine listed under Canvas panes, add to your JSON answer " +
-  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
-  "(one action per answer; kind snapshot reads the page with refs). Never type passwords. " +
-  "A click or type needs a ref: when you have none, answer with kind snapshot first, you are then given what the pane showed and answer again with the click or type itself. " +
-  "You may chain up to 6 pane_act answers for one request; do the click or typing yourself, never tell the owner to do it. " +
-  "When the request is done, answer with no pane_act and say in plain words what you did and what the page shows now (for a read: the app name and the visible text).";
+  "To act on a pane of any machine listed under Canvas panes or named in the app on screen, put in your JSON answer " +
+  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
+  "(one action per answer; the result of each comes back to you and you answer again, up to 6 times for one request). You can do this; never say you cannot. Rules: " +
+  "(1) To tell the owner what is on screen, first answer with kind snapshot, then name the app and quote the visible text from what came back. " +
+  "(2) A click or typing needs a ref from a snapshot: snapshot first, then act with that ref. " +
+  "(3) After you click or type, read the page again if the result does not show it, and tell the owner what the page now shows (for a search: the title of the first result). " +
+  "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
+  "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords.";
 
-export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown): string {
+export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[]): string {
   const lines = [
     "You are the overlord assistant.",
     PANE_HELP,
@@ -117,6 +120,10 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     lines.push(formatCanvasContext(context as OperateCanvasContext | undefined));
   }
   if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
+  if (history?.length) {
+    lines.push("", "Conversation so far, oldest first (each turn starts a new session, this is all you remember):");
+    for (const m of history.slice(-HISTORY_TURNS)) lines.push(`${m.role === "owner" ? "Owner" : "You"}: ${m.text.slice(0, 500).replace(/\s+/g, " ")}`);
+  }
   lines.push(
     "",
     `Owner: ${text}`,
@@ -196,7 +203,8 @@ export const MAX_PANE_STEPS = 6;
 const REFUSED = /denied|refused|forbidden|E_FORBIDDEN|not allowed/i;
 
 function shortResult(result: string): string {
-  const first = result.trim().split("\n")[0] ?? "";
+  // the page text the pane returns sits inside an <untrusted> block: skip its wrapper lines, keep the first real line
+  const first = result.split("\n").map((l) => l.trim()).find((l) => l !== "" && !l.startsWith("<untrusted") && !l.startsWith("The content below")) ?? "";
   return first.length > 200 ? `${first.slice(0, 200)}...` : first;
 }
 
@@ -271,7 +279,8 @@ export function createAssist(deps: AssistDeps): Assist {
     if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = sessionId(screen, input.mission_id);
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const prompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context);
+    const earlier = ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-"));
+    const prompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier);
     const opts = { session_id: sid, profile: "overlord-assist" };
     let raw = await deps.runTurn(prompt, opts);
     let parsed = parseReply(screen, raw);
@@ -312,7 +321,7 @@ export function createAssist(deps: AssistDeps): Assist {
         parsed = { ...next, say: next.say.trim() === "" ? parsed.say : next.say };
         if (!next.pane) break;
       }
-      const lines = done.map((d) => `${d.ok ? "Done" : "Could not do it"}: ${d.op.kind} on ${d.op.node}. ${shortResult(d.result)}`);
+      const lines = done.map((d) => `${d.ok ? "Done" : "Could not do it"}: ${d.op.kind} on ${d.op.node}.${d.op.kind === "snapshot" && d.ok ? "" : ` ${shortResult(d.result)}`}`);
       parsed = { ...parsed, say: `${parsed.say}\n\n${lines.join("\n")}`.trim() };
     }
     return serial(async () => {

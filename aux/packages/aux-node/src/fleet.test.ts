@@ -140,7 +140,7 @@ test("overlord with panes + agents runs a step assigned to the main machine itse
     }
     const got = (await h.handlers["fleet.tasks.get"]!({ task_id: created.task.task_id })) as { task: { state: string } };
     assert.equal(got.task.state, "review", JSON.stringify(core.sent));
-    assert.deepEqual(turns, ["worker"]);
+    assert.deepEqual(turns, ["overlord"], "the overlord agent is the core account; a worker.toml profile has none");
     assert.ok(!core.sent.some((s) => s.kind === "task.assign"), "no fleet.send for the main machine");
   } finally {
     await h.close();
