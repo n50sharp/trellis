@@ -42,6 +42,22 @@ function makeOperateDom() {
   approvalsBadge.hidden = true;
   drawerToggleBtn.append(approvalsBadge);
   const ownerLogin = make("span", "owner-login");
+  const menuWrap = make("div", "menu-wrap", "menu-wrap");
+  const menuToggleBtn = make("button", "menu-toggle-btn");
+  menuToggleBtn.setAttribute("aria-expanded", "false");
+  const operateMenu = make("div", "operate-menu", "operate-menu card");
+  operateMenu.hidden = true;
+  const menuNewMission = make("a", "menu-new-mission", "menu-item");
+  menuNewMission.href = "./mission-setup.html?new=1";
+  const menuSettingsOwner = make("a", "menu-settings-owner", "menu-item");
+  menuSettingsOwner.href = "./welcome.html";
+  const menuSettingsMissions = make("a", "menu-settings-missions", "menu-item");
+  menuSettingsMissions.href = "./mission-setup.html";
+  const menuSettingsTeam = make("a", "menu-settings-team", "menu-item");
+  menuSettingsTeam.href = "./team.html";
+  const menuResetBtn = make("button", "menu-reset-btn", "menu-item");
+  operateMenu.append(menuNewMission, menuSettingsOwner, menuSettingsMissions, menuSettingsTeam, menuResetBtn);
+  menuWrap.append(menuToggleBtn, operateMenu);
   const stopSlot = make("div", "stop-slot");
   header.append(
     missionState,
@@ -52,6 +68,7 @@ function makeOperateDom() {
     refreshBtn,
     drawerToggleBtn,
     ownerLogin,
+    menuWrap,
     stopSlot,
   );
 
@@ -90,7 +107,17 @@ function makeOperateDom() {
   const opsTabs = make("div", "ops-tabs");
   opsDrawer.append(drawerCloseBtn, kanban, opsTabs);
 
-  doc.body.append(flowSlot, header, feedback, main, opsDrawer);
+  const resetDialogBackdrop = make("div", "reset-dialog-backdrop", "dialog-backdrop");
+  resetDialogBackdrop.hidden = true;
+  const resetDialog = make("section", "reset-dialog", "card confirm-dialog");
+  const resetDialogError = make("p", "reset-dialog-error", "feedback-line");
+  resetDialogError.hidden = true;
+  const resetCancelBtn = make("button", "reset-cancel-btn");
+  const resetConfirmBtn = make("button", "reset-confirm-btn");
+  resetDialog.append(resetDialogError, resetCancelBtn, resetConfirmBtn);
+  resetDialogBackdrop.append(resetDialog);
+
+  doc.body.append(flowSlot, header, feedback, main, opsDrawer, resetDialogBackdrop);
   return doc;
 }
 
@@ -98,12 +125,13 @@ function makeFakeFetch(routes) {
   const calls = [];
   const fetch = async (url, init = {}) => {
     const method = (init.method || "GET").toUpperCase();
-    calls.push({ method, url });
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
     const handler = routes[`${method} ${url}`];
     if (!handler) {
       return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
     }
-    const res = await handler();
+    const res = await handler(body);
     return {
       ok: res.status >= 200 && res.status < 300,
       status: res.status,
@@ -567,6 +595,98 @@ test("alerts drawer tab reads bare array from /chat and terminal slot remounts o
 
   assert.deepEqual(termMounts, ["m-1", "m-2"]);
   assert.equal(termCloses, 1);
+
+  op.close();
+});
+
+test("operate.html header menu entries, targets, and reset dialog copy match contract", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="new-mission-btn"[^>]*href="\.\/mission-setup\.html\?new=1"/);
+  assert.match(html, /id="menu-toggle-btn"[^>]*>[\s\S]*Menu[\s\S]*<\/button>/);
+  assert.match(html, /id="menu-new-mission"[^>]*href="\.\/mission-setup\.html\?new=1"[^>]*>New mission<\/a>/);
+  assert.match(html, /id="menu-settings-owner"[^>]*href="\.\/welcome\.html"[^>]*>Owner and AI<\/a>/);
+  assert.match(html, /id="menu-settings-missions"[^>]*href="\.\/mission-setup\.html"[^>]*>Missions<\/a>/);
+  assert.match(html, /id="menu-settings-team"[^>]*href="\.\/team\.html"[^>]*>Team<\/a>/);
+  assert.match(html, /id="menu-reset-btn"[^>]*>[\s\S]*Reset setup\.\.\.[\s\S]*<\/button>/);
+  assert.match(
+    html,
+    /Start the setup again from the Welcome page\? Your missions, machines and AI key are kept\./,
+  );
+});
+
+test("menu opens/closes, Reset setup opens dialog, Cancel closes without fetch, Reset posts confirm and navigates", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  let failReset = true;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { login: "owner@example.test", missions: [{ mission_id: "m-1", state: "running", objective: "Run" }] },
+    }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { columns: {} } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "POST /mission/api/flow/reset": (body) => {
+      assert.deepEqual(body, { confirm: "reset" });
+      if (failReset) {
+        return { status: 400, body: { error: { code: "E_BAD_REQUEST", message: "confirm word missing" } } };
+      }
+      return { status: 200, body: { step: "welcome" } };
+    },
+  });
+
+  const navigated = [];
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: storage,
+    location: { search: "", hash: "" },
+    navigate: (url) => navigated.push(url),
+  });
+  await op.ready;
+
+  const menuToggle = doc.getElementById("menu-toggle-btn");
+  const menu = doc.getElementById("operate-menu");
+  const backdrop = doc.getElementById("reset-dialog-backdrop");
+  const resetErr = doc.getElementById("reset-dialog-error");
+
+  assert.equal(menu.hidden, true);
+  assert.equal(backdrop.hidden, true);
+
+  // Open menu, then click outside to close
+  menuToggle.click();
+  assert.equal(menu.hidden, false);
+  assert.equal(menuToggle.getAttribute("aria-expanded"), "true");
+  doc.getElementById("owner-login").click();
+  assert.equal(menu.hidden, true);
+
+  // Open menu, click Reset setup... -> closes menu, opens dialog
+  menuToggle.click();
+  doc.getElementById("menu-reset-btn").click();
+  assert.equal(menu.hidden, true);
+  assert.equal(backdrop.hidden, false);
+
+  // Cancel closes dialog without calling reset endpoint
+  const callsBeforeCancel = calls.length;
+  doc.getElementById("reset-cancel-btn").click();
+  assert.equal(backdrop.hidden, true);
+  assert.equal(calls.length, callsBeforeCancel);
+
+  // Open dialog again and confirm when server returns error -> shows body.error.message
+  doc.getElementById("menu-reset-btn").click();
+  assert.equal(backdrop.hidden, false);
+  assert.equal(await op.submitReset(), false);
+  assert.equal(resetErr.hidden, false);
+  assert.equal(resetErr.textContent, "confirm word missing");
+  assert.deepEqual(navigated, []);
+
+  // Confirm when server succeeds -> navigates to welcome.html
+  failReset = false;
+  doc.getElementById("reset-confirm-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(backdrop.hidden, true);
+  assert.deepEqual(navigated, ["./welcome.html"]);
 
   op.close();
 });

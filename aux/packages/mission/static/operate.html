@@ -29,7 +29,7 @@
           <option value="">No missions yet</option>
         </select>
         <button id="refresh-missions-btn" type="button" class="btn btn-small">Refresh</button>
-        <a id="new-mission-btn" href="./mission-setup.html" class="btn btn-small btn-primary">New mission</a>
+        <a id="new-mission-btn" href="./mission-setup.html?new=1" class="btn btn-small btn-primary">New mission</a>
         <button
           id="drawer-toggle-btn"
           type="button"
@@ -40,6 +40,32 @@
           Plan &amp; approvals <span id="approvals-badge" class="count-pill" hidden>0</span>
         </button>
         <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
+        <div id="menu-wrap" class="menu-wrap">
+          <button
+            id="menu-toggle-btn"
+            type="button"
+            class="btn btn-small"
+            aria-expanded="false"
+            aria-haspopup="menu"
+            aria-controls="operate-menu"
+          >
+            Menu
+          </button>
+          <div id="operate-menu" class="operate-menu card" role="menu" hidden>
+            <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
+            <div class="menu-divider" role="separator"></div>
+            <div class="menu-group" role="group" aria-label="Settings">
+              <div class="menu-group-label">Settings</div>
+              <a id="menu-settings-owner" class="menu-item" role="menuitem" href="./welcome.html">Owner and AI</a>
+              <a id="menu-settings-missions" class="menu-item" role="menuitem" href="./mission-setup.html">Missions</a>
+              <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
+            </div>
+            <div class="menu-divider" role="separator"></div>
+            <button id="menu-reset-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
+              Reset setup...
+            </button>
+          </div>
+        </div>
         <div id="stop-slot"></div>
       </div>
     </header>
@@ -106,6 +132,27 @@
       </section>
       <div id="ops-tabs" class="ops-tabs"></div>
     </aside>
+
+    <div id="reset-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="reset-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reset-dialog-title"
+        aria-describedby="reset-dialog-message"
+      >
+        <h2 id="reset-dialog-title">Reset setup</h2>
+        <p id="reset-dialog-message">
+          Start the setup again from the Welcome page? Your missions, machines and AI key are kept.
+        </p>
+        <p id="reset-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="reset-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="reset-confirm-btn" type="button" class="btn btn-small btn-danger">Reset</button>
+        </div>
+      </section>
+    </div>
 
     <script type="module" src="./operate.mjs"></script>
   </body>

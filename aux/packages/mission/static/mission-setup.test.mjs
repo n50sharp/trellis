@@ -63,6 +63,9 @@ function makeMissionSetupDom() {
   );
 
   const setupFeedback = make("span", "setup-feedback");
+  const btnBackOperate = make("a", "btn-back-operate");
+  btnBackOperate.href = "./operate.html";
+  btnBackOperate.hidden = true;
   const btnNext = make("button", "btn-next");
   const assistSlot = make("aside", "assist-slot");
 
@@ -78,6 +81,7 @@ function makeMissionSetupDom() {
     btnAddSystem,
     moreDetails,
     setupFeedback,
+    btnBackOperate,
     btnNext,
     assistSlot,
   );
@@ -410,4 +414,78 @@ test("falls back to built-in sample fixture and shows Sample data tag when GET /
 
   const assist = doc.getElementById("assist-slot");
   assert.ok(assist.children.length > 0, "assist-slot renders fallback content when mountAssist is absent");
+});
+
+test("?new=1 starts empty, labels button Create mission, creates a mission and opens operate.html?mission=<id>", async () => {
+  const { doc } = makeMissionSetupDom();
+  const storage = makeFakeStorage();
+  storage.setItem(MISSION_ID_STORAGE_KEY, "mis_old_1");
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({
+      status: 200,
+      body: { step: "operate", setup_complete: true },
+    }),
+    "POST /mission/api/missions": () => ({
+      status: 201,
+      body: { mission: { mission_id: "mis_new_99", state: "draft" } },
+    }),
+  });
+
+  let navigated = "";
+  const api = mountMissionSetup({
+    doc,
+    fetchFn,
+    storage,
+    location: { search: "?new=1" },
+    navigate: (u) => {
+      navigated = u;
+    },
+  });
+  await api.ready;
+
+  // Starts empty and does not query existing missions or show sample data
+  assert.equal(doc.getElementById("field-objective").value, "");
+  assert.equal(doc.getElementById("sample-data-tag").hidden, true);
+  assert.equal(calls.some((c) => c.method === "GET" && c.url === "/mission/api/missions"), false);
+
+  const btnNext = doc.getElementById("btn-next");
+  assert.equal(btnNext.hidden, false);
+  assert.equal(btnNext.textContent, "Create mission");
+
+  const backBtn = doc.getElementById("btn-back-operate");
+  assert.equal(backBtn.hidden, false);
+
+  doc.getElementById("field-objective").value = "Brand new mission";
+  await api.handleNext();
+
+  const post = calls.find((c) => c.method === "POST" && c.url === "/mission/api/missions");
+  assert.ok(post);
+  assert.equal(post.body.text, "Brand new mission");
+  assert.equal(navigated, "./operate.html?mission=mis_new_99");
+});
+
+test("when setup_complete is true without ?new=1, shows Back to Operation instead of Next", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: {
+        missions: [{ mission_id: "mis_1", state: "draft", objective: "Current mission" }],
+      },
+    }),
+    "GET /mission/api/flow": () => ({
+      status: 200,
+      body: { step: "operate", setup_complete: true },
+    }),
+  });
+
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
+  await api.ready;
+
+  assert.equal(doc.getElementById("field-objective").value, "Current mission");
+  assert.equal(doc.getElementById("btn-next").hidden, true);
+  const backBtn = doc.getElementById("btn-back-operate");
+  assert.equal(backBtn.hidden, false);
+  assert.equal(backBtn.textContent, "Back to Operation");
+  assert.equal(backBtn.href, "./operate.html");
 });

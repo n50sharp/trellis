@@ -321,6 +321,23 @@ textarea.bad {
   color: var(--ok-text);
 }
 
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn[hidden] {
+  display: none !important;
+}
+
 .next-btn {
   padding: 9px 22px;
   font-weight: 600;

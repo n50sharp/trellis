@@ -139,6 +139,7 @@ async function apiJson(doFetch, url, init = {}) {
     const err = new Error(code ? `${code}: ${msg}` : msg);
     err.code = code;
     err.status = res.status;
+    err.rawMessage = data?.error?.message || "";
     throw err;
   }
   return data;
@@ -258,6 +259,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
         ? sessionStorage
         : null;
   const loc = opts.location ?? (typeof window !== "undefined" ? window.location : { search: "", hash: "" });
+  const navigate =
+    opts.navigate ??
+    (typeof window !== "undefined"
+      ? (url) => {
+          if (typeof window.location?.assign === "function") window.location.assign(url);
+          else window.location.href = url;
+        }
+      : () => {});
   const apiBase = opts.apiBase ?? API_BASE;
   const panesUrl = opts.panesUrl ?? "/api/panes";
 
@@ -274,6 +283,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
     opsDrawer: getById("ops-drawer"),
     drawerCloseBtn: getById("drawer-close-btn"),
     ownerLogin: getById("owner-login"),
+    menuWrap: getById("menu-wrap"),
+    menuToggleBtn: getById("menu-toggle-btn"),
+    operateMenu: getById("operate-menu"),
+    menuResetBtn: getById("menu-reset-btn"),
+    resetDialogBackdrop: getById("reset-dialog-backdrop"),
+    resetDialog: getById("reset-dialog"),
+    resetDialogError: getById("reset-dialog-error"),
+    resetCancelBtn: getById("reset-cancel-btn"),
+    resetConfirmBtn: getById("reset-confirm-btn"),
     stopSlot: getById("stop-slot"),
     feedback: getById("operate-feedback"),
     panePickerMain: getById("pane-picker-main"),
@@ -299,6 +317,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     sampleMode: false,
     lastError: "",
     drawerOpen: false,
+    menuOpen: false,
+    resetOpen: false,
+    resetting: false,
   };
 
   const probeSeq = { main: 0, second: 0 };
@@ -342,6 +363,68 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   setDrawerOpen(false);
+
+  function isInside(node, container) {
+    for (let cur = node; cur; cur = cur.parentNode) {
+      if (cur === container) return true;
+    }
+    return false;
+  }
+
+  function setMenuOpen(open) {
+    state.menuOpen = Boolean(open);
+    if (el.operateMenu) {
+      el.operateMenu.hidden = !state.menuOpen;
+    }
+    if (el.menuToggleBtn) {
+      el.menuToggleBtn.setAttribute?.("aria-expanded", state.menuOpen ? "true" : "false");
+    }
+  }
+
+  function setResetDialogError(text) {
+    if (!el.resetDialogError) return;
+    el.resetDialogError.textContent = text || "";
+    el.resetDialogError.hidden = !text;
+  }
+
+  function setResetDialogOpen(open) {
+    state.resetOpen = Boolean(open);
+    if (el.resetDialogBackdrop) {
+      el.resetDialogBackdrop.hidden = !state.resetOpen;
+    }
+    if (!state.resetOpen) {
+      setResetDialogError("");
+    }
+  }
+
+  async function submitReset() {
+    if (!doFetch || state.resetting) return false;
+    state.resetting = true;
+    if (el.resetConfirmBtn) el.resetConfirmBtn.disabled = true;
+    if (el.resetCancelBtn) el.resetCancelBtn.disabled = true;
+    setResetDialogError("");
+    try {
+      await apiJson(doFetch, `${apiBase}/flow/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ confirm: "reset" }),
+      });
+      setResetDialogOpen(false);
+      navigate("./welcome.html");
+      return true;
+    } catch (err) {
+      const msg = err?.rawMessage || (err instanceof Error ? err.message : String(err));
+      setResetDialogError(msg);
+      return false;
+    } finally {
+      state.resetting = false;
+      if (el.resetConfirmBtn) el.resetConfirmBtn.disabled = false;
+      if (el.resetCancelBtn) el.resetCancelBtn.disabled = false;
+    }
+  }
+
+  setMenuOpen(false);
+  setResetDialogOpen(false);
 
   function showEmptyCanvas(frame, emptyEl) {
     frame.hidden = true;
@@ -670,11 +753,40 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
   el.drawerCloseBtn?.addEventListener("click", () => setDrawerOpen(false));
+  el.menuToggleBtn?.addEventListener("click", (ev) => {
+    ev?.stopPropagation?.();
+    setMenuOpen(!state.menuOpen);
+  });
+  el.menuResetBtn?.addEventListener("click", () => {
+    setMenuOpen(false);
+    setResetDialogOpen(true);
+  });
+  el.resetCancelBtn?.addEventListener("click", () => {
+    if (!state.resetting) setResetDialogOpen(false);
+  });
+  el.resetConfirmBtn?.addEventListener("click", () => {
+    void submitReset();
+  });
+  el.resetDialogBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.resetDialogBackdrop && !state.resetting) {
+      setResetDialogOpen(false);
+    }
+  });
+
   const keyTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
   const onKeyDown = (ev) => {
-    if (ev?.key === "Escape" && state.drawerOpen) setDrawerOpen(false);
+    if (ev?.key !== "Escape") return;
+    if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
+    else if (state.menuOpen) setMenuOpen(false);
+    else if (state.drawerOpen) setDrawerOpen(false);
+  };
+  const onDocClick = (ev) => {
+    if (state.menuOpen && el.menuWrap && !isInside(ev?.target, el.menuWrap)) {
+      setMenuOpen(false);
+    }
   };
   keyTarget?.addEventListener?.("keydown", onKeyDown);
+  keyTarget?.addEventListener?.("click", onDocClick);
 
   el.missionPicker?.addEventListener("change", () => {
     void selectMission(el.missionPicker.value);
@@ -690,10 +802,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     refresh,
     selectMission,
     setDrawerOpen,
+    setMenuOpen,
+    setResetDialogOpen,
+    submitReset,
     state: () => ({ ...state }),
     drawerTabs: () => drawerTabs,
     close() {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
+      keyTarget?.removeEventListener?.("click", onDocClick);
       kanbanHandle?.close?.();
       modeHandle?.destroy?.();
       stopHandle?.close?.();

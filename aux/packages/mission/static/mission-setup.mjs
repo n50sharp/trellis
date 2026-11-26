@@ -109,10 +109,13 @@ export function mountMissionSetup({
   doc = typeof document !== "undefined" ? document : null,
   fetchFn = typeof fetch !== "undefined" ? fetch : null,
   storage = typeof sessionStorage !== "undefined" ? sessionStorage : null,
+  location = typeof window !== "undefined" ? window.location : { search: "" },
   navigate = typeof window !== "undefined" ? (url) => { window.location.href = url; } : () => {},
   mountAssist = null,
 } = {}) {
   if (!doc) throw new Error("document is required");
+
+  const isNewMode = new URLSearchParams(location?.search || "").get("new") === "1";
 
   const el = {
     fieldObjective: doc.getElementById("field-objective"),
@@ -138,16 +141,50 @@ export function mountMissionSetup({
     interestsList: doc.getElementById("interests-list"),
     setupFeedback: doc.getElementById("setup-feedback"),
     btnNext: doc.getElementById("btn-next"),
+    btnBackOperate: doc.getElementById("btn-back-operate"),
     assistSlot: doc.getElementById("assist-slot"),
     sampleDataTag: doc.getElementById("sample-data-tag"),
   };
 
   const state = {
     existingDraftId: "",
+    setupComplete: false,
     draftCriteria: [],
     draftConstraints: [],
     draftInterests: [],
   };
+
+  function syncActionButtons() {
+    if (isNewMode) {
+      if (el.btnNext) {
+        el.btnNext.hidden = false;
+        el.btnNext.textContent = "Create mission";
+      }
+      if (el.btnBackOperate) {
+        el.btnBackOperate.hidden = !state.setupComplete;
+        el.btnBackOperate.className = "btn next-btn";
+      }
+      return;
+    }
+    if (state.setupComplete) {
+      if (el.btnNext) {
+        el.btnNext.hidden = true;
+      }
+      if (el.btnBackOperate) {
+        el.btnBackOperate.hidden = false;
+        el.btnBackOperate.textContent = "Back to Operation";
+        el.btnBackOperate.className = "btn btn-primary next-btn";
+      }
+      return;
+    }
+    if (el.btnNext) {
+      el.btnNext.hidden = false;
+      el.btnNext.textContent = "Next →";
+    }
+    if (el.btnBackOperate) {
+      el.btnBackOperate.hidden = true;
+    }
+  }
 
   function createRemoveButton(onRemove, label) {
     const btn = makeEl(doc, "button", "btn del-btn", "✕");
@@ -383,7 +420,7 @@ export function mountMissionSetup({
       return;
     }
 
-    if (state.existingDraftId) {
+    if (!isNewMode && state.existingDraftId) {
       storage?.setItem?.(MISSION_ID_STORAGE_KEY, state.existingDraftId);
       const nextUrl = await resolveNextRoute();
       navigate(nextUrl);
@@ -404,8 +441,13 @@ export function mountMissionSetup({
         storage?.setItem?.(MISSION_ID_STORAGE_KEY, missionId);
       }
       setSampleTagVisible(false);
-      const nextUrl = await resolveNextRoute();
-      navigate(nextUrl);
+      if (isNewMode) {
+        const nextUrl = missionId ? `./operate.html?mission=${encodeURIComponent(missionId)}` : "./operate.html";
+        navigate(nextUrl);
+      } else {
+        const nextUrl = await resolveNextRoute();
+        navigate(nextUrl);
+      }
     } catch (err) {
       setFeedback(el.setupFeedback, err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -424,13 +466,28 @@ export function mountMissionSetup({
   }
 
   async function loadExistingDraft() {
+    syncActionButtons();
     if (!fetchFn) {
-      prefillFromMission(SAMPLE_MISSION_FIXTURE);
-      setSampleTagVisible(true);
+      if (!isNewMode) {
+        prefillFromMission(SAMPLE_MISSION_FIXTURE);
+        setSampleTagVisible(true);
+      } else {
+        setSampleTagVisible(false);
+      }
+      return;
+    }
+    const flowPromise = apiJson(`${API_BASE}/flow`).catch(() => null);
+    if (isNewMode) {
+      const flow = await flowPromise;
+      state.setupComplete = Boolean(flow?.setup_complete);
+      syncActionButtons();
+      setSampleTagVisible(false);
       return;
     }
     try {
-      const data = await apiJson(`${API_BASE}/missions`);
+      const [data, flow] = await Promise.all([apiJson(`${API_BASE}/missions`), flowPromise]);
+      state.setupComplete = Boolean(flow?.setup_complete);
+      syncActionButtons();
       const missions = Array.isArray(data?.missions) ? data.missions : [];
       const savedId = storage?.getItem?.(MISSION_ID_STORAGE_KEY) || "";
       const draft =
@@ -443,6 +500,9 @@ export function mountMissionSetup({
         prefillFromMission(draft);
       }
     } catch {
+      const flow = await flowPromise;
+      state.setupComplete = Boolean(flow?.setup_complete);
+      syncActionButtons();
       state.existingDraftId = "";
       prefillFromMission(SAMPLE_MISSION_FIXTURE);
       setSampleTagVisible(true);

@@ -318,3 +318,54 @@ test("falls back to built-in sample fixture and shows Sample data tag when backe
   assert.equal(doc.getElementById("model").value, "deepseek/deepseek-v4-flash-0731");
   assert.equal(doc.getElementById("welcome-error").textContent, "");
 });
+
+test("when setup_complete is true, welcome acts as settings: prefilled, Save button, Back to Operation link, never navigates into flow", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const navigated = [];
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: {
+        name: "Alice",
+        provider: "nous",
+        model: "hermes-4-70b",
+        done: true,
+        providers: SAMPLE_PROVIDERS,
+      },
+    }),
+    "GET /ops/setup/provider": () => ({
+      status: 200,
+      body: { provider: "nous", key_set: true },
+    }),
+    "GET /mission/api/flow": () => ({
+      status: 200,
+      body: { step: "operate", setup_complete: true, welcome_done: true },
+    }),
+    "POST /ops/setup/provider": () => ({
+      status: 200,
+      body: { ok: true, key_set: true },
+    }),
+    "PUT /mission/api/welcome": (body) => ({
+      status: 200,
+      body: { name: body.name, provider: body.provider, model: body.model, done: true, providers: SAMPLE_PROVIDERS },
+    }),
+  });
+
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: (u) => navigated.push(u) });
+  await ctrl.ready;
+
+  assert.equal(doc.getElementById("name").value, "Alice");
+  assert.equal(doc.getElementById("continue-btn").textContent, "Save");
+  const backLink = doc.getElementById("back-to-operate-btn");
+  assert.ok(backLink, "Back to Operation link must exist");
+  assert.equal(backLink.hidden, false);
+  assert.equal(backLink.textContent, "Back to Operation");
+  assert.equal(backLink.href, "/mission/static/operate.html");
+
+  doc.getElementById("name").value = "Alice Updated";
+  const ok = await ctrl.submit();
+  assert.equal(ok, true);
+  assert.deepEqual(navigated, [], "must not navigate into setup flow when setup_complete is true");
+  assert.equal(doc.getElementById("welcome-error").textContent, "Saved.");
+  assert.equal(calls.some((c) => c.method === "PUT" && c.url === "/mission/api/welcome"), true);
+});

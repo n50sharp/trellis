@@ -157,8 +157,35 @@ export function mountWelcome(root, opts = {}) {
     selectedModel: "",
     keySet: false,
     flow: null,
+    setupComplete: false,
     submitting: false,
   };
+
+  function ensureBackToOperateButton() {
+    if (!doc || !dom.form) return null;
+    let backLink = byId("back-to-operate-btn");
+    if (!backLink) {
+      backLink = doc.createElement("a");
+      backLink.id = "back-to-operate-btn";
+      backLink.className = "btn";
+      backLink.href = STEP_URLS.operate;
+      backLink.textContent = "Back to Operation";
+      if (typeof dom.form.insertBefore === "function" && dom.errorLine && dom.errorLine.parentNode === dom.form) {
+        dom.form.insertBefore(backLink, dom.errorLine);
+      } else {
+        dom.form.appendChild(backLink);
+      }
+    }
+    backLink.hidden = !state.setupComplete;
+    return backLink;
+  }
+
+  function syncSettingsMode() {
+    if (dom.continueBtn) {
+      dom.continueBtn.textContent = state.setupComplete ? "Save" : "Continue";
+    }
+    ensureBackToOperateButton();
+  }
 
   function currentProvider() {
     return state.providers.find((p) => p.id === state.selectedProviderId) || state.providers[0] || null;
@@ -297,9 +324,11 @@ export function mountWelcome(root, opts = {}) {
       }
       if (flowRes?.ok) {
         state.flow = await readJsonSafe(flowRes);
+        state.setupComplete = Boolean(state.flow?.setup_complete);
       }
 
       applyWelcomeData(welcomeData, false);
+      syncSettingsMode();
     } catch {
       applyWelcomeData(SAMPLE_WELCOME, true);
     }
@@ -377,6 +406,15 @@ export function mountWelcome(root, opts = {}) {
       if (!welcomeRes.ok) {
         setFeedback(dom.errorLine, errorMessage(welcomeData, `Welcome save failed (${welcomeRes.status})`), "err");
         return false;
+      }
+
+      if (state.setupComplete) {
+        if (rawKey) {
+          state.keySet = true;
+          renderKeyHint();
+        }
+        setFeedback(dom.errorLine, "Saved.", "ok");
+        return true;
       }
 
       let nextStep = "mission";
