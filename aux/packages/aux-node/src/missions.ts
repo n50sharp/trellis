@@ -199,7 +199,18 @@ const noAgent: MissionAgentPort = {
 
 // ---- minion -----------------------------------------------------------------------------------------------------
 
-function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
+/**
+ * The T107 mission runner of this node with its onTask hook and the finding tool context. A minion runs its mission
+ * tasks with it; the overlord uses it for the steps assigned to the main machine (its own TaskRunner, fleet.ts).
+ * `sender` carries the runner's task.progress and steer answers.
+ */
+function localMissionRunner(
+  ctx: MissionsContext,
+  port: MissionsCorePort,
+  config: MissionsConfig,
+  onError: (err: unknown) => void,
+  sender: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> },
+): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; stop: () => void } {
   const runner = createMissionRunner({
     host: ctx.appHost ?? noHost,
     agent: ctx.missionAgent ?? noAgent,
@@ -214,7 +225,7 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
       return r.sha256.startsWith("sha256:") ? r.sha256 : `sha256:${r.sha256}`;
     },
     // Steer answers and step progress of mission tasks are task.* too: ledger first, as the TaskRunner's (fleet.ts).
-    sender: ledgerFirstSender(port, onError),
+    sender: sender as never,
     onError,
   });
 
@@ -236,12 +247,18 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
     return res;
   };
   const unhook = onTask(hook);
-  const unsteer = port.subscribe(["task.steer"], (d) => {
-    runner.steer(d.envelope.payload as never).catch(onError);
-  });
   const handlers: Record<string, Handler> = {
     ...findingToolHandlers({ core: port, ...(ctx.pane ? { pane: ctx.pane } : {}), context: () => current }),
   };
+  return { runner, hook, handlers, stop: unhook };
+}
+
+function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
+  const local = localMissionRunner(ctx, port, config, onError, ledgerFirstSender(port, onError));
+  const { runner, hook, handlers } = local;
+  const unsteer = port.subscribe(["task.steer"], (d) => {
+    runner.steer(d.envelope.payload as never).catch(onError);
+  });
   return {
     role,
     handlers,
@@ -250,7 +267,7 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
     poll: async () => {},
     degradedTick: async () => {},
     async close() {
-      unhook();
+      local.stop();
       unsteer();
     },
   };
@@ -275,6 +292,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     return { role: "overlord", handlers: {}, poll: async () => {}, degradedTick: async () => {}, close: async () => {} };
   }
   const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
+  // Steps assigned to the main machine run on the overlord's own TaskRunner (fleet.ts); with an app host (a pane
+  // controller) they run through the same T107 mission runner as a minion's: the app opens in a pane, the agent gets
+  // the pane, approvals and findings of the mission. Progress of those steps has no minion to be sent to.
+  const local = ctx.appHost ? localMissionRunner(ctx, port, config, onError, { send: async () => ({ msg_id: "self" }) }) : null;
   // The same mission.db and fleet.db files the T106 fleet services keep (a second connection each).
   const missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
   const missions = new Missions({ store: missionStore, append });
@@ -581,7 +602,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
 
   return {
     role: "overlord",
-    handlers: {},
+    handlers: local ? local.handlers : {},
+    ...(local ? { runner: local.runner, hook: local.hook } : {}),
     consumer,
     kanban,
     chat,
@@ -598,6 +620,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     poll,
     degradedTick,
     async close() {
+      local?.stop();
       clearInterval(timer);
       unsub();
       await polling;

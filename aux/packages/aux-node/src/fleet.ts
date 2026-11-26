@@ -186,7 +186,11 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
       return { msg_id: "self" };
     },
   };
-  const selfRunner = selfHost ? new TaskRunner({ sender: selfSender, agents: ctx.agents!, onError }) : null;
+  // A mission step runs through the mission runner (ctx.missionRunner, missions.ts) like a minion's: app pane, mission agent turn, findings.
+  const smr = selfHost ? ctx.missionRunner : undefined;
+  const selfRunner = selfHost
+    ? new TaskRunner({ sender: smr ? smr.sender(selfSender) : selfSender, agents: smr ? smr.agents(ctx.agents!) : ctx.agents!, onError, ...(smr ? { storeResult: smr.storeResult() } : {}) })
+    : null;
   const selfAgent = async (): Promise<string | undefined> => {
     const names = (await ctx.agents!.listAgents().catch(() => [])).map((a) => a.agent);
     // The overlord runs as a core account the installer made; a worker.toml profile has no account (the core answers

@@ -239,3 +239,20 @@ test("config: [fleet] agent names the minion default agent", () => {
 test("no core: nothing starts", async () => {
   assert.equal(await startFleet({ core: null }), undefined);
 });
+
+test("main machine steps go through the mission runner when the overlord has one (app pane, mission turn, stored result)", async () => {
+  const core = new FakeCore("overlord", { node_id: "ryzen", nodes: [], health: [] });
+  const used: string[] = [];
+  const agents = { listAgents: async () => [{ agent: "overlord" }], runTurn: async () => ({ stop_reason: "end", text: "clicked" }), cancelTurn: async () => {} };
+  const missionRunner = {
+    agents: (inner: unknown) => (used.push("agents"), inner),
+    sender: (inner: unknown) => (used.push("sender"), inner),
+    storeResult: () => (used.push("storeResult"), async () => "sha256:aa"),
+  };
+  const h = (await startFleet({ core: null, fleetCore: core, stateDir: tmp(), configDir: tmp(), tickMs: 60_000, agents, paneController: {}, missionRunner: missionRunner as never })) as FleetHandle;
+  try {
+    assert.deepEqual([...used].sort(), ["agents", "sender", "storeResult"]);
+  } finally {
+    await h.close();
+  }
+});

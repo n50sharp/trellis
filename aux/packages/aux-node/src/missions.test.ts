@@ -293,3 +293,21 @@ test("overlord: a capability_gap block raises one gap, a build task for the mini
 test("no core: startMissions returns nothing", async () => {
   assert.equal(await startMissions({ core: null }), undefined);
 });
+
+test("overlord with an app host builds the same mission runner as a minion (steps assigned to the main machine); without one, none", async () => {
+  const host = { open: async () => ({ pane_id: "p1" }), close: async () => {} };
+  const withHost = (await startMissions({ core: null, missionsCore: new FakeCore("overlord"), stateDir: tmp(), configDir: tmp(), pollMs: 60_000, appHost: host as never })) as MissionsHandle;
+  try {
+    assert.ok(withHost.runner, "runner for the main machine's steps");
+    assert.equal(typeof withHost.hook, "function");
+    assert.ok(Object.keys(withHost.handlers).some((k) => k.includes("finding")), "finding tool handlers on the overlord");
+  } finally {
+    await withHost.close();
+  }
+  const plain = (await startMissions({ core: null, missionsCore: new FakeCore("overlord"), stateDir: tmp(), configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
+  try {
+    assert.equal(plain.runner, undefined);
+  } finally {
+    await plain.close();
+  }
+});
