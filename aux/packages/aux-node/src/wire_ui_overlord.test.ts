@@ -241,7 +241,7 @@ test("open-app: asks the minion over fleet.send, answers {pane_id,node_id,url}, 
     status = { ...status, node_id: "ov.example.test" };
     const ov = await post({ node_id: "ov.example.test", url: "http://wiki.lan:3000/" });
     assert.equal(ov.status, 400, JSON.stringify(ov.body));
-    assert.equal(ov.body.error.message, "The main machine cannot open apps in a canvas; pick a minion");
+    assert.equal(ov.body.error.message, "Opening apps on the main machine is coming soon; pick the Linux minion for now");
     assert.equal(core.sent.length, sentBefore);
     status = { nodes: status.nodes, health: status.health };
 

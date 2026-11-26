@@ -114,7 +114,7 @@ test("the main machine (overlord) is a plain 400 and nothing is asked or audited
     const out = await s.post("/open-app", { node_id: "ov.test", url: "http://wiki.lan:3000/" });
     assert.equal(out.status, 400);
     assert.equal(out.body.error.code, "E_BAD_REQUEST");
-    assert.equal(out.body.error.message, "The main machine cannot open apps in a canvas; pick a minion");
+    assert.equal(out.body.error.message, "Opening apps on the main machine is coming soon; pick the Linux minion for now");
     assert.equal(r.asked.length, 0);
     assert.equal(r.events.length, 0);
   } finally { await s.close(); }

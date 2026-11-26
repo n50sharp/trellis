@@ -210,8 +210,6 @@ export function mountOpenApp(doc, slot, opts = {}) {
     toggle.setAttribute("aria-expanded", "true");
     try {
       s.machines = opts.machines ? await opts.machines() : doFetch ? ((await (await doFetch(`${apiBase}/machines`, { headers: { Accept: "application/json" } })).json())?.machines ?? []) : [];
-      // the main machine (overlord) runs no canvas panes: the list is joined minions only
-      s.machines = s.machines.filter((m) => m.role !== "overlord");
     } catch (err) {
       s.machines = [];
       s.error = `Machines unavailable: ${err?.message ?? err}`;

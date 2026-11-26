@@ -6,7 +6,6 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { canOpen, hostKeyOf, mountOpenApp, needsAllow } from "./open-app.mjs";
 
 const MACHINES = [
-  { node_id: "ov", host: "main-box", role: "overlord", online: true, state: "active" },
   { node_id: "m1", host: "build-box", online: true, state: "active" },
   { node_id: "m2", host: "laptop", online: false, state: "active" },
 ];
@@ -44,7 +43,7 @@ test("pure helpers: host key, allow need, open gate", () => {
   assert.equal(canOpen({ node: "", url: "http://new.lan:1/", allowNeeded: false }), false);
 });
 
-test("the form lists the joined minions by name (never the overlord), offline ones disabled, and starts closed", async () => {
+test("the form lists the joined machines by name, offline ones disabled, and starts closed", async () => {
   const r = rig();
   assert.equal(r.q("open-app-form").hidden, true);
   assert.equal(r.q("open-app-btn").textContent, "Open app...");
