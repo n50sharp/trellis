@@ -50,3 +50,10 @@ test("socketFleetCore keeps the caller's params.request_id and adds a transport 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("socketFleetCore.hello keeps the core's node_id: the overlord uses it as the main machine's dispatch node (selfId)", async () => {
+  const port = socketFleetCore({ endpoint: "unused", hello: async () => ({ role: "overlord", node_id: "n-local" }) } as never);
+  assert.deepEqual(await port.hello(), { role: "overlord", node_id: "n-local" });
+  const none = socketFleetCore({ endpoint: "unused", hello: async () => ({ role: "" }) } as never);
+  assert.deepEqual(await none.hello(), { role: "minion" });
+});

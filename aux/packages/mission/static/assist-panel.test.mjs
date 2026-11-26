@@ -617,3 +617,70 @@ test("a refused canvas decision shows the error and keeps the buttons", async ()
   assert.ok(host.querySelector(".assist-approve"), "still pending, buttons stay");
   assert.match(host.textContent, /only the owner decides/);
 });
+
+// ---- a mission step that waits for the owner shows up in the chat by itself (live check 27 Nov) ----
+
+const orderCard = (rows) => ({ msg_id: "order:m-1:1", mission_id: "m-1", from: "overlord", type: "approval", text: "1 confirmation", at: "2026-11-27T10:00:02Z", rows });
+const row = (state, what = "sha256:abc") => ({ request_id: "req-9", node: "n_min", minion: "n_min", what, irreversible_class: "none", expires_at: "2026-11-27T10:02:02Z", state });
+
+test("idle poll: an approval that arrives while the owner types nothing is drawn, Approve and Deny included", async () => {
+  const { doc, host } = makeHost();
+  let polled = 0;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => {
+      polled += 1;
+      return { status: 200, body: { messages: polled > 1 ? [approvalMsg("pending", "I need your approval.")] : [] } };
+    },
+  });
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 10, idlePollMs: 10 });
+  await panel.ready;
+  assert.equal(host.querySelector(".assist-approve"), null, "nothing yet");
+  await settle(120);
+  assert.ok(host.querySelector(".assist-approve"), "the approval appears without the owner typing");
+  assert.ok(host.querySelector(".assist-deny"));
+});
+
+test("no idle poll option, no polling while idle (other screens keep their old behaviour)", async () => {
+  const { doc, host } = makeHost();
+  let polled = 0;
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ((polled += 1), { status: 200, body: { messages: [] } }) });
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 10 });
+  await panel.ready;
+  await settle(80);
+  assert.equal(polled, 1);
+});
+
+test("a minion step in the mission's order card is a chat approval: Approve goes to the canvas route with the minion node, then the row state follows", async () => {
+  const { doc, host } = makeHost();
+  let state = "pending";
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/m-1/chat": () => ({ status: 200, body: [orderCard([row(state)])] }),
+    "POST /canvas/approvals/req-9": (body) => ((state = body.decision === "approve" ? "approved" : "denied"), { status: 200, body: { ok: true } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 10, idlePollMs: 10 });
+  await panel.ready;
+  await settle(60);
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.ok(msg, "the order row is drawn as a chat approval");
+  assert.doesNotMatch(msg.textContent, /sha256/, "a hash is not shown to the owner");
+  host.querySelector(".assist-approve").dispatch("click");
+  await settle(80);
+  const post = calls.find((c) => c.method === "POST");
+  assert.equal(post.url, "/canvas/approvals/req-9");
+  assert.deepEqual(post.body, { decision: "approve", node: "n_min" });
+  assert.equal(host.querySelector(".assist-approve"), null, "buttons gone after the decision");
+  assert.match(host.querySelector(".assist-msg-approval").textContent, /Approved/);
+  assert.equal(host.querySelectorAll(".assist-msg-approval").length, 1);
+});
+
+test("a request id the chat already lists (the pane controller's own notice) is not drawn twice from the order card", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: [{ ...approvalMsg("pending", "I need your approval."), approval: { ...approvalMsg("pending", "x").approval, request_id: "req-9" } }] } }),
+    "GET /mission/api/m-1/chat": () => ({ status: 200, body: { messages: [orderCard([row("pending", "Click Agents")])] } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelectorAll(".assist-msg-approval").length, 1);
+});

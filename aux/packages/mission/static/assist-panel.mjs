@@ -53,6 +53,10 @@ function buildAssistUrl(base, screen, missionId) {
  * opts = { screen, missionId?, getForm?, applyPatch?, fetch?, doc?, apiBase?, pollMs? }
  * pollMs (default 1500, 0 = off): while the agent works, or an approval waits for the owner, the panel asks for
  * approval messages (msg.approval) so Approve / Deny show up in the chat before the answer arrives.
+ * idlePollMs (default 0 = off; the Operation page sets it): keep asking while the owner has typed nothing, so a mission
+ * step that waits for the owner shows up in the chat by itself. On the operate screen with a mission, the confirmations
+ * of that mission's order card (the minions' pane actions the overlord's own pane controller never announces) are chat
+ * approvals too.
  */
 export function mountAssist(el, opts = {}) {
   const doc = opts.doc ?? el.ownerDocument;
@@ -69,6 +73,7 @@ export function mountAssist(el, opts = {}) {
   const appliedIds = new Set();
   const appliedMsgs = new WeakSet();
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
+  const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
   let pollTimer = null;
   const deciding = new Set();
 
@@ -334,6 +339,7 @@ export function mountAssist(el, opts = {}) {
       if (!res.ok) return;
       const data = await res.json();
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
+      for (const m of await orderRowMessages(fresh)) fresh.push(m);
       let changed = false;
       for (const m of fresh) {
         const i = messages.findIndex((x) => x.msg_id === m.msg_id);
@@ -355,12 +361,49 @@ export function mountAssist(el, opts = {}) {
   function schedulePoll() {
     if (pollTimer || !pollMs || !doFetch) return;
     const pending = messages.some((m) => m?.approval?.state === "pending");
-    if (!waiting && !pending) return;
+    if (!waiting && !pending && !(idlePollMs && screen === "operate" && missionId)) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void pollApprovals();
-    }, pollMs);
+    }, waiting || pending ? pollMs : idlePollMs);
     pollTimer.unref?.();
+  }
+
+  /** The mission's order-card rows as chat approvals (the same request ids the Plan & approvals drawer decides). */
+  async function orderRowMessages(known) {
+    if (screen !== "operate" || !missionId || !doFetch) return [];
+    try {
+      const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, { headers: { Accept: "application/json" } });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : Array.isArray(data?.messages) ? data.messages : [];
+      const have = new Set([...known, ...messages.filter((m) => !String(m?.msg_id).startsWith("ord-"))].map((m) => m?.approval?.request_id).filter(Boolean));
+      const out = [];
+      for (const card of list) {
+        if (!String(card?.msg_id ?? "").startsWith("order:") || !Array.isArray(card.rows)) continue;
+        for (const r of card.rows) {
+          if (!r?.request_id || have.has(r.request_id)) continue;
+          const state = ["pending", "approved", "denied", "expired"].includes(r.state) ? r.state : "pending";
+          const deadline = Date.parse(r.expires_at ?? "") || 0;
+          const what = typeof r.what === "string" && r.what !== "" && !r.what.startsWith("sha256:") ? r.what : "a click or typing in the app on the minion";
+          const text =
+            state === "pending" ? `I need your approval to do this: ${what}.`
+            : state === "approved" ? `Approved: ${what}.`
+            : state === "denied" ? `Denied: ${what}. I did not run it.`
+            : `The approval expired before it was used, so I did not run: ${what}.`;
+          out.push({
+            msg_id: `ord-${r.request_id}`,
+            role: "agent",
+            text,
+            at: card.at ?? new Date().toISOString(),
+            approval: { request_id: r.request_id, state, label: "", summary: what, kind: "", wait_s: 120, deadline, ...(r.node ? { node: r.node } : {}) },
+          });
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
   }
 
   async function refresh() {
@@ -391,6 +434,7 @@ export function mountAssist(el, opts = {}) {
       }
       const data = await res.json();
       messages = Array.isArray(data?.messages) ? data.messages : [];
+      messages.push(...(await orderRowMessages(messages)));
       schedulePoll();
       if (Array.isArray(data?.suggestions)) {
         renderSuggestions(data.suggestions);

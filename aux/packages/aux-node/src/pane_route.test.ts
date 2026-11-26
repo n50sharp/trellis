@@ -18,7 +18,8 @@ test("an assist click on an overlord pane reaches the local pane controller (not
   const remote: unknown[] = [];
   const paneAct = createPaneRouter({ local: () => f.panes, isSelf: (n) => n === "overlord" || n === "n_ryzen", remote: async (n, o) => (remote.push([n, o]), { text: "x" }) });
   const reply = JSON.stringify({ say: "Clicking.", patch: null, pane_act: { node: "n_ryzen", pane_id: "p1", kind: "click", ref: "e1", intent: "open missions" } });
-  const a = createAssist({ runTurn: async () => reply, paneAct });
+  const replies = [reply, JSON.stringify({ say: "Clicked.", patch: null })]; // the loop hands the result back; the agent then answers plainly
+  const a = createAssist({ runTurn: async () => replies.shift() ?? "", paneAct });
   const r = await a.ask({ screen: "operate", text: "click Missions", mission_id: "m1" });
   assert.deepEqual(f.calls, [["act", "p1", "overlord", { kind: "click", ref: "e1" }, { intent: "open missions" }]]);
   assert.deepEqual(remote, []);

@@ -699,6 +699,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           apiBase,
           getContext: getCanvasContext,
           getCanvas: canvasPanes,
+          idlePollMs: 3000,
           fetch: makeAssistFetch(slotFetch),
         });
       } else {

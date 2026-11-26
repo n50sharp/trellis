@@ -40,7 +40,7 @@ export interface FleetDelivery {
 
 /** The core calls the fleet services need. socketFleetCore adapts the real core; tests pass a fake. */
 export interface FleetCorePort {
-  hello(): Promise<{ role: string }>;
+  hello(): Promise<{ role: string; node_id?: string }>;
   call<T = unknown>(method: string, params?: unknown): Promise<T>;
   /** fleet.subscribe: deliveries of the given kinds until the returned function is called. */
   subscribe(kinds: string[], cb: (d: FleetDelivery) => void): () => void;
@@ -493,7 +493,7 @@ export function socketFleetCore(core: CoreClient, onError?: (err: unknown) => vo
       });
     });
   return {
-    hello: () => core.hello({ api: ["core.v1"] }, { timeoutMs: 1000 }).then((h) => ({ role: h.role || "minion" })),
+    hello: () => core.hello({ api: ["core.v1"] }, { timeoutMs: 1000 }).then((h) => ({ role: h.role || "minion", ...(typeof h.node_id === "string" && h.node_id ? { node_id: h.node_id } : {}) })),
     call,
     ledgerAppend: (events) => core.ledgerAppend(events),
     // The core has no aux-side reply call for O2M requests yet (schema/v1/core-api.json); live.reply is the
