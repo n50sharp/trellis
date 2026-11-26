@@ -4,7 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { formatCanvasContext, type OperateCanvasContext } from "./context.ts";
+import { formatCanvasContext, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 
 export type AssistScreen = "mission" | "team" | "operate";
 
@@ -80,6 +80,8 @@ export class AssistError extends Error {
 export const NO_MODEL = "set up a model on the Welcome page first";
 const KEEP = 100;
 const HISTORY_TURNS = 6;
+const PAGE_CHARS = 6000;
+const PAGE_READ_MS = 20_000;
 const MAX_STR = 2000;
 const MAX_ARR = 20;
 
@@ -97,8 +99,8 @@ const SHAPE: Record<AssistScreen, string> = {
 };
 
 const PANE_HELP =
-  "You can read and drive apps: your pane tools (pane_list, pane_snapshot, pane_act, pane_open) work on the main machine's own panes. " +
-  "To act on a pane of any machine listed under Canvas panes or named in the app on screen, put in your JSON answer " +
+  "You can read and drive the apps open on screen on any machine. Do it with the pane_act field of your JSON answer (it is part of the answer, not a tool call: never call a tool for it). " +
+  "For the pane named in the app on screen or listed under Canvas panes, put in your JSON answer " +
   '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
   "(one action per answer; the result of each comes back to you and you answer again, up to 6 times for one request). You can do this; never say you cannot. Rules: " +
   "(1) To tell the owner what is on screen, first answer with kind snapshot, then name the app and quote the visible text from what came back. " +
@@ -107,7 +109,7 @@ const PANE_HELP =
   "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
   "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords.";
 
-export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[]): string {
+export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string): string {
   const lines = [
     "You are the overlord assistant.",
     PANE_HELP,
@@ -118,6 +120,7 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
   if (screen === "operate") {
     lines.push(`Mission snapshot: ${JSON.stringify(snapshot ?? {})}`);
     lines.push(formatCanvasContext(context as OperateCanvasContext | undefined));
+    if (pageText) lines.push("The main canvas pane, read just now (snapshot; the refs work for a click or typing now):", pageText.slice(0, PAGE_CHARS));
   }
   if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
   if (history?.length) {
@@ -280,7 +283,22 @@ export function createAssist(deps: AssistDeps): Assist {
     const sid = sessionId(screen, input.mission_id);
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
     const earlier = ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-"));
-    const prompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier);
+    // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
+    // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
+    const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
+    let pageText: string | undefined;
+    if (main && main.node_id && deps.paneAct) {
+      try {
+        pageText = await Promise.race([
+          deps.paneAct({ node: main.node_id, pane_id: main.pane_id, kind: "snapshot" }),
+          new Promise<string>((_, no) => setTimeout(() => no(new Error("pane read timed out")), PAGE_READ_MS).unref?.()),
+        ]);
+      } catch {
+        pageText = undefined;
+      }
+    }
+    const plainPrompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier);
+    const prompt = pageText ? assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier, pageText) : plainPrompt;
     const opts = { session_id: sid, profile: "overlord-assist" };
     let raw = await deps.runTurn(prompt, opts);
     let parsed = parseReply(screen, raw);
@@ -316,7 +334,7 @@ export function createAssist(deps: AssistDeps): Assist {
         done.push(step);
         acted = step;
         if (done.length >= MAX_PANE_STEPS || (!step.ok && REFUSED.test(step.result))) break;
-        const next = parseReply(screen, await deps.runTurn(followUpPrompt(prompt, done), opts));
+        const next = parseReply(screen, await deps.runTurn(followUpPrompt(plainPrompt, done), opts));
         if (!next) break;
         parsed = { ...next, say: next.say.trim() === "" ? parsed.say : next.say };
         if (!next.pane) break;
