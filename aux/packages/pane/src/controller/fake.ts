@@ -34,6 +34,7 @@ export function fakeBrowser(sink: Logged) {
   const toBrowser = new PassThrough();
   const fromBrowser = new PassThrough();
   let url = "about:blank";
+  let navError: string | null = null; // net error Page.navigate answers with (e.g. net::ERR_NAME_NOT_RESOLVED)
   const gone = new Set<number>();
   const boxless = new Set<number>(); // node still there but DOM.getBoxModel carries no model (display:none)
   const send = (m: unknown) => fromBrowser.write(`${JSON.stringify(m)}\0`);
@@ -78,6 +79,10 @@ export function fakeBrowser(sink: Logged) {
           break;
         }
         case "Page.navigate":
+          if (navError) {
+            result = { frameId: "main", loaderId: "L1", errorText: navError }; // Chrome: no load event, an error page
+            break;
+          }
           url = String(p.url);
           result = { frameId: "main" };
           queueMicrotask(() => {
@@ -95,6 +100,7 @@ export function fakeBrowser(sink: Logged) {
   return {
     stream: { readable: fromBrowser, writable: toBrowser },
     emit: (method: string, params: Record<string, unknown>) => send({ method, params, sessionId: "S1" }),
+    failNavigate: (errorText: string | null) => { navError = errorText; },
     removeNode: (id: number) => gone.add(id),
     hideBox: (id: number) => boxless.add(id),
     end: () => fromBrowser.end(),

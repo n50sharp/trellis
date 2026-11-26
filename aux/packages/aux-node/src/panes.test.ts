@@ -313,3 +313,32 @@ describe("pane tools socket overlay (card t_2b450745, e2e008 S04/S05)", () => {
     }
   });
 });
+
+describe("live pane navigation failures reach the canvas (card t_d6dd7916 rework)", () => {
+  it("an unreachable open keeps the pane streaming: nav_error is published on live.overlay, a later nav_ok clears it", async () => {
+    const { fakeCore } = await import("../../pane/src/controller/fake.ts");
+    const { LivePaneController } = await import("./panes.ts");
+    const core = fakeCore();
+    core.browser.failNavigate("net::ERR_NAME_NOT_RESOLVED");
+    const published: Array<Record<string, unknown>> = [];
+    const publisher = {
+      publish: async (header: Record<string, unknown>, body: Uint8Array | string) => {
+        const text = typeof body === "string" ? body : Buffer.from(body).toString("utf8");
+        if (header.kind === "live.overlay") published.push(JSON.parse(text) as Record<string, unknown>);
+        return { ok: true };
+      },
+    };
+    const liveCore = { call: async () => ({}), subscribe: () => () => {} };
+    const ctl = new LivePaneController({ api: core.api, minion: "m1" }, liveCore as never, publisher as never);
+    await assert.rejects(ctl.open({ agentId: "coder", url: "https://nope.example/" }), (e: Error & { code?: string }) => e.code === "E_UNREACHABLE");
+    await new Promise((r) => setTimeout(r, 20));
+    const err = published.find((p) => p.item === "nav_error");
+    assert.ok(err, `published: ${JSON.stringify(published)}`);
+    assert.match(String(err.message), /nope\.example/);
+    core.browser.failNavigate(null);
+    core.browser.emit("Page.frameNavigated", { frame: { id: "main", url: "https://ok.example/" } });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(published.some((p) => p.item === "nav_ok"), `published: ${JSON.stringify(published)}`);
+    await ctl.closeAll("stop");
+  });
+});

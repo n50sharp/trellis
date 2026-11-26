@@ -334,7 +334,7 @@ interface PaneLiveRuntime {
   cleanup: Array<() => void>;
 }
 
-class LivePaneController extends PaneController {
+export class LivePaneController extends PaneController {
   private readonly liveRuntimes = new Map<string, PaneLiveRuntime>();
   private readonly liveCore: SocketCoreApi;
   private readonly publisher: SerialPublisher;
@@ -354,7 +354,19 @@ class LivePaneController extends PaneController {
   }
 
   override async open(params: OpenParams): Promise<{ pane: PaneInfo; snapshot?: string }> {
-    const out = await super.open(params);
+    let out: { pane: PaneInfo; snapshot?: string };
+    try {
+      out = await super.open(params);
+    } catch (err) {
+      // An unreachable address keeps the pane open (E_UNREACHABLE carries its id): stream it too, so a later failed or
+      // fixed navigation reaches the canvas, and replay the nav_error that fired before the live runtime existed.
+      const kept = err instanceof PaneControlError && err.paneId ? this.get(err.paneId) : undefined;
+      if (kept) {
+        this.attachLive(kept);
+        if (kept.navError) this.publishOverlay(kept.id, { item: "nav_error", t_ms: Math.floor(kept.clock()), ...kept.navError });
+      }
+      throw err;
+    }
     const pane = this.get(out.pane.pane_id);
     if (pane) this.attachLive(pane);
     return out;
@@ -427,6 +439,8 @@ class LivePaneController extends PaneController {
     if (kind === "action") void rt.overlay.action(item as unknown as OverlayAction).catch(report);
     else if (kind === "action_update") void rt.overlay.actionUpdate(item as unknown as OverlayActionUpdate).catch(report);
     else if (kind === "lease") void rt.overlay.lease(item as unknown as OverlayLease).catch(report);
+    else if (kind === "nav_error") void rt.overlay.navError(item as unknown as { code: string; message: string; url: string; t_ms?: number }).catch(report);
+    else if (kind === "nav_ok") void rt.overlay.navOk(typeof item.t_ms === "number" ? item.t_ms : undefined).catch(report);
   }
 }
 

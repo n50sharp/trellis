@@ -10,8 +10,11 @@ import { validateAppUrl, type AppUrl } from "./url.ts";
 export class OpenAppError extends Error {
   code: string;
   status: number;
-  constructor(code: string, status: number, message: string) {
+  /** a pane the machine kept open although the open failed (unreachable address): the canvas shows it with the message */
+  pane_id?: string;
+  constructor(code: string, status: number, message: string, pane_id?: string) {
     super(message);
+    if (pane_id) this.pane_id = pane_id;
     this.code = code;
     this.status = status;
   }
@@ -79,7 +82,7 @@ export interface OpenAppDeps {
   newId?: () => string;
 }
 
-export type MinionAnswer = { pane_id?: string; url?: string; error?: { code?: string; message?: string } };
+export type MinionAnswer = { pane_id?: string; url?: string; error?: { code?: string; message?: string; pane_id?: string } };
 
 export interface OpenAppResult {
   pane_id: string;
@@ -134,7 +137,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
   function failure(m: MachineInfo, a: MinionAnswer): OpenAppError {
     const e = a.error ?? {};
     // the machine's own words, unchanged (a Windows pane defect must read plainly)
-    return new OpenAppError(typeof e.code === "string" && e.code ? e.code : "E_OPEN_FAILED", 502, e.message || `${m.name} could not open the app`);
+    return new OpenAppError(typeof e.code === "string" && e.code ? e.code : "E_OPEN_FAILED", 502, e.message || `${m.name} could not open the app`, typeof e.pane_id === "string" ? e.pane_id : undefined);
   }
 
   // the main machine opens on its own pane controller, every other machine over the fleet

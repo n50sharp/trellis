@@ -17,6 +17,8 @@ export interface CoreApi {
 /** An error for the agent: a core E_* code or a pane error code, with a model-actionable message. */
 export class PaneControlError extends Error {
   readonly code: string;
+  /** Set when the failure left a pane open (an unreachable address): the caller may keep showing it. */
+  paneId?: string;
   constructor(code: string, message: string) {
     super(message);
     this.name = "PaneControlError";

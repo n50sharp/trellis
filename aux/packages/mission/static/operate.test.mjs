@@ -778,6 +778,50 @@ test("Open app...: the new pane shows in that canvas at once, is in both pickers
   op.close();
 });
 
+test("Open app... unreachable: the kept pane shows in the canvas with the reason in the frame address, and Try again closes and reopens", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const msg = "node-1 could not reach wiki.lan:3000 (the connection was refused; nothing is listening there)";
+  const failedHref = embedCanvasHref("n1\0p-bad", msg);
+  assert.match(failedHref, /&nav_error=node-1%20could%20not%20reach/);
+  assert.equal(embedCanvasHref("n1\0p-bad"), "/canvas/?pane=n1%00p-bad&embed=1", "no message, no param");
+  let posts = 0;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    [`GET ${failedHref}`]: () => ({ status: 200, body: {} }),
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "n1", host: "node-1", online: true, state: "active" }] } }),
+    "GET /mission/api/missions/m-1/open-app?node_id=n1": () => ({ status: 200, body: { apps: [{ url: "http://wiki.lan:3000/", host: "wiki.lan:3000", source: "mission" }] } }),
+    "POST /mission/api/missions/m-1/open-app": () => (++posts === 1
+      ? { status: 502, body: { error: { code: "E_UNREACHABLE", message: msg, pane_id: "p-bad" } } }
+      : { status: 502, body: { error: { code: "E_UNREACHABLE", message: msg, pane_id: "p-bad2" } } }),
+    "POST /mission/api/missions/m-1/close-app": () => ({ status: 200, body: { pane_id: "p-bad", node_id: "n1" } }),
+  });
+  const op = mountOperate(doc, { fetch, storage });
+  await op.ready;
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  await tick();
+  const slot = doc.getElementById("open-app-slot-main");
+  slot.querySelector(".open-app-btn").click();
+  await tick();
+  await tick();
+  slot.querySelector(".open-app-machine").value = "n1";
+  slot.querySelector(".open-app-url").value = "http://wiki.lan:3000/";
+  slot.querySelector(".open-app-url").dispatch("input");
+  slot.querySelector(".open-app-open").click();
+  await tick();
+  await tick();
+  assert.equal(slot.querySelector(".open-app-error").textContent, msg, "the form says why");
+  assert.equal(doc.getElementById("canvas-frame-main").src, failedHref, "the canvas gets the reason, not a blank frame");
+  // Try again: the failed pane is closed on its machine and the same address is posted once more
+  assert.equal(await op.retryFailedApp("main"), true);
+  await tick();
+  assert.ok(calls.some((c) => c.method === "POST" && c.url.endsWith("/close-app") && c.body.pane_id === "p-bad"));
+  assert.equal(calls.filter((c) => c.method === "POST" && c.url.endsWith("/open-app")).length, 2);
+  op.close();
+});
+
 test("operate.html has an Open app slot in each canvas header and operate.css uses only ember tokens for it", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   assert.ok(html.includes('id="open-app-slot-main"') && html.includes('id="open-app-slot-second"'));

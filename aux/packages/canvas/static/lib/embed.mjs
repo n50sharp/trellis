@@ -3,22 +3,25 @@
 /**
  * Parse ?pane=<node>%00<pane> (or bare <pane>) and &embed=1 from window.location.search.
  * @param {string | undefined | null} search
- * @returns {{ pane: { node: string, pane: string } | null, embed: boolean }}
+ * @returns {{ pane: { node: string, pane: string } | null, embed: boolean, navError?: string }}
  */
 export function parseEmbed(search) {
   const params = new URLSearchParams(typeof search === "string" ? search : "");
   const embed = params.get("embed") === "1";
+  // why the machine could not reach the pane's address (the Open app form's answer); shown instead of a blank frame
+  const navError = (params.get("nav_error") || "").slice(0, 400);
+  const extra = navError ? { navError } : {};
   const raw = params.get("pane");
   if (!raw) {
-    return { pane: null, embed };
+    return { pane: null, embed, ...extra };
   }
   const sep = raw.indexOf("\0");
   if (sep >= 0) {
     const node = raw.slice(0, sep);
     const pane = raw.slice(sep + 1);
-    return { pane: pane ? { node, pane } : null, embed };
+    return { pane: pane ? { node, pane } : null, embed, ...extra };
   }
-  return { pane: { node: "", pane: raw }, embed };
+  return { pane: { node: "", pane: raw }, embed, ...extra };
 }
 
 /**

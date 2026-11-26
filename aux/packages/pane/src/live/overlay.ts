@@ -84,6 +84,22 @@ export class OverlayPublisher {
     return this.send({ item: "lease", ...l, t_ms: this.t(l.t_ms) });
   }
 
+  /** Publishes `nav_error`: the pane's address could not be reached (the canvas shows the message, not a blank frame).
+   * Not a ledger action, so it carries no event_id. */
+  navError(n: { code: string; message: string; url: string; t_ms?: number }): Promise<LivePublishResult> {
+    return this.sendBare({ item: "nav_error", code: n.code, url: n.url, message: clip(n.message, 300), t_ms: this.t(n.t_ms) });
+  }
+
+  /** Publishes `nav_ok`: a later navigation landed; clears a nav_error. */
+  navOk(t_ms?: number): Promise<LivePublishResult> {
+    return this.sendBare({ item: "nav_ok", t_ms: this.t(t_ms) });
+  }
+
+  private sendBare(item: Record<string, unknown>): Promise<LivePublishResult> {
+    const body = Buffer.from(canonicalJson(item), "utf8");
+    return this.o.publisher.publish({ kind: "live.overlay", pane_id: this.o.paneId, body_type: "application/json" }, body);
+  }
+
   private t(v: number | undefined): number {
     return Math.round(v ?? this.o.paneClock());
   }

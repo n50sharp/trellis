@@ -44,6 +44,57 @@ describe("A10 pane controller", () => {
     await ctl.closeAll("stop");
   });
 
+  test("open: a failed Page.navigate (errorText) answers a clear error naming host and machine, keeps the pane, marks it failed", async () => {
+    const core = fakeCore();
+    core.browser.failNavigate("net::ERR_NAME_NOT_RESOLVED");
+    const overlay: Array<Record<string, unknown>> = [];
+    const ctl = new PaneController({ api: core.api, minion: "trellis-m-trellis-demo-mn", onOverlay: (_id, item) => overlay.push(item as Record<string, unknown>) });
+    await assert.rejects(
+      ctl.open({ agentId: AGENT, url: "https://ngom-virtualbox.taile6e66b.ts.net:51763/" }),
+      (e: Error & { code?: string; paneId?: string }) => {
+        assert.equal(e.code, "E_UNREACHABLE");
+        assert.equal(e.message, "trellis-m-trellis-demo-mn could not reach ngom-virtualbox.taile6e66b.ts.net:51763 (the name does not resolve on that machine)");
+        assert.match(e.paneId ?? "", /^p-/);
+        return true;
+      },
+    );
+    const [info] = ctl.list(AGENT);
+    assert.ok(info, "the pane stays open so the owner can fix the network and reload");
+    assert.equal(info.nav_error?.code, "E_UNREACHABLE");
+    assert.match(info.nav_error?.message ?? "", /ngom-virtualbox/);
+    assert.ok(overlay.some((i) => i.item === "nav_error" && /could not reach/.test(String(i.message))));
+    await ctl.closeAll("stop");
+  });
+
+  test("open: connection refused and timeouts read plainly; a good URL clears nothing and opens as before", async () => {
+    for (const [text, want] of [["net::ERR_CONNECTION_REFUSED", /connection was refused/], ["net::ERR_ADDRESS_UNREACHABLE", /unreachable from that machine/], ["net::ERR_CONNECTION_TIMED_OUT", /did not answer in time/], ["net::ERR_SOMETHING_NEW", /ERR_SOMETHING_NEW/]] as const) {
+      const core = fakeCore();
+      core.browser.failNavigate(text);
+      const ctl = new PaneController({ api: core.api });
+      await assert.rejects(ctl.open({ agentId: AGENT, url: "http://trellis-overlord-ryzen:4443/" }), (e: Error) => want.test(e.message) && /trellis-overlord-ryzen:4443/.test(e.message));
+      await ctl.closeAll("stop");
+    }
+    const ok = await opened();
+    assert.equal(ok.ctl.list(AGENT)[0]!.nav_error, undefined);
+    assert.ok(!ok.overlay.some((i) => i.item === "nav_error"));
+    await ok.ctl.closeAll("stop");
+  });
+
+  test("a later navigation that lands on the browser error page raises nav_error; a good one clears it", async () => {
+    const { core, ctl, id, overlay } = await opened();
+    core.browser.emit("Page.frameNavigated", { frame: { id: "main", url: "chrome-error://chromewebdata/", unreachableUrl: "http://gone.example:9/x" } });
+    await new Promise((r) => setTimeout(r, 10));
+    const failed = overlay.find((i) => i.item === "nav_error");
+    assert.ok(failed, JSON.stringify(overlay));
+    assert.match(String(failed.message), /could not reach gone\.example:9/);
+    assert.equal(ctl.list(AGENT).find((p) => p.pane_id === id)!.nav_error?.code, "E_UNREACHABLE");
+    core.browser.emit("Page.frameNavigated", { frame: { id: "main", url: "https://shop.example/orders" } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(overlay.some((i) => i.item === "nav_ok"));
+    assert.equal(ctl.list(AGENT).find((p) => p.pane_id === id)!.nav_error, undefined);
+    await ctl.closeAll("stop");
+  });
+
   test("open: proc.launch kind pane, pane.cdp, proxy auth with the token, pane_opened; close writes pane_closed", async () => {
     const { core, ctl, id, res } = await opened();
     const launch = core.calls.find((c) => c.method === "proc.launch")!;

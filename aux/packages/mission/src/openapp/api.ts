@@ -52,7 +52,7 @@ export async function handleOpenApp(deps: OpenAppApiDeps, req: http.IncomingMess
     return true;
   } catch (err) {
     const e = err instanceof OpenAppError ? err : null;
-    json(res, e?.status ?? 500, { error: { code: e?.code ?? "E_INTERNAL", message: err instanceof Error ? err.message : "internal error", retryable: false } });
+    json(res, e?.status ?? 500, { error: { code: e?.code ?? "E_INTERNAL", message: err instanceof Error ? err.message : "internal error", retryable: false, ...(e?.pane_id ? { pane_id: e.pane_id } : {}) } });
     return true;
   }
 }

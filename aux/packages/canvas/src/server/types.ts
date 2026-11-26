@@ -140,6 +140,8 @@ export interface PaneSummary {
   last_seq?: number;
   updated_at: string;
   pending_approval: PendingApprovalSummary | null;
+  /** The pane's last navigation could not reach its address (overlay nav_error); cleared by nav_ok. */
+  nav_error?: { code: string; message: string; url: string };
 }
 
 export interface CoreBridge {

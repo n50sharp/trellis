@@ -58,6 +58,7 @@ interface PaneRecord {
   stepOrder: string[];
   pendingUpdates: Map<string, Record<string, unknown>>;
   pendingApproval: PendingApprovalSummary | null;
+  navError?: { code: string; message: string; url: string };
 }
 
 export class PaneOverlayCache {
@@ -194,6 +195,16 @@ export class PaneOverlayCache {
         if (typeof item.title === "string") rec.title = item.title;
         break;
       }
+      case "nav_error": {
+        if (typeof item.message === "string" && item.message) {
+          rec.navError = { code: typeof item.code === "string" ? item.code : "E_UNREACHABLE", message: item.message, url: typeof item.url === "string" ? item.url : "" };
+        }
+        break;
+      }
+      case "nav_ok": {
+        delete rec.navError;
+        break;
+      }
       case "action": {
         this.#applyAction(rec, item, nowMs);
         break;
@@ -226,6 +237,7 @@ export class PaneOverlayCache {
         ...(rec.lastSeq !== undefined ? { last_seq: rec.lastSeq } : {}),
         updated_at: rec.updatedAt,
         pending_approval: rec.pendingApproval ? { ...rec.pendingApproval } : null,
+        ...(rec.navError ? { nav_error: { ...rec.navError } } : {}),
       });
     }
     return out.sort((a, b) => a.node_name.localeCompare(b.node_name) || a.pane_id.localeCompare(b.pane_id));

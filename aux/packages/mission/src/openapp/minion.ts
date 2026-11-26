@@ -74,7 +74,9 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
         await fail("E_BAD_REQUEST", "unknown request");
       } catch (err) {
         const code = err && typeof err === "object" && typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "E_OPEN_FAILED";
-        await fail(code, err instanceof Error ? err.message : String(err));
+        // an unreachable address leaves the pane open (the owner may fix the network and retry): name it so the canvas can show it
+        const kept = err && typeof err === "object" && typeof (err as { paneId?: unknown }).paneId === "string" ? (err as { paneId: string }).paneId : "";
+        await reply({ error: { code, message: err instanceof Error ? err.message : String(err), ...(kept ? { pane_id: kept } : {}) } });
       }
     },
   };

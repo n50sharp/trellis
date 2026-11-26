@@ -66,3 +66,12 @@ test("close_app closes the pane", async () => {
   assert.deepEqual(r.closed, [["p-9", "owner_close"]]);
   assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "p-9" });
 });
+
+test("an unreachable address keeps the pane: the answer carries the controller's message and the kept pane_id", async () => {
+  const msg = "trellis-m-demo could not reach wiki.lan:3000 (the name does not resolve on that machine)";
+  const err = Object.assign(new Error(msg), { code: "E_UNREACHABLE", paneId: "p-kept" });
+  const r = rig({ panes: { open: async () => { throw err; }, close: async () => {} } });
+  await r.m.handle({ request_id: "r9", open_app: { url: "http://wiki.lan:3000/" } });
+  assert.deepEqual(r.sent[0]!.payload.open_app_result, { error: { code: "E_UNREACHABLE", message: msg, pane_id: "p-kept" } });
+  assertSchema(r.sent[0]!.payload);
+});

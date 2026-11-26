@@ -843,6 +843,17 @@ test("PaneOverlayCache preserves lease_id across optional-field lease overlays a
   assert.equal(pane.lease.paused_from, undefined);
 });
 
+test("PaneOverlayCache: nav_error marks the pane failed in listPanes, nav_ok clears it", async () => {
+  const { PaneOverlayCache } = await import("./cache.ts");
+  const cache = new PaneOverlayCache();
+  const send = (jsonBody: Record<string, unknown>, seq: number) =>
+    cache.ingest({ from: "m-1", header: { v: 1, kind: "live.overlay", sender: "m-1", pane_id: "p-1", seq }, body: new Uint8Array(), jsonBody });
+  send({ item: "nav_error", t_ms: 5, code: "E_UNREACHABLE", message: "m-1 could not reach wiki.lan:3000 (the name does not resolve on that machine)", url: "http://wiki.lan:3000/" }, 1);
+  assert.equal(cache.listPanes()[0]!.nav_error?.message, "m-1 could not reach wiki.lan:3000 (the name does not resolve on that machine)");
+  send({ item: "nav_ok", t_ms: 9 }, 2);
+  assert.equal(cache.listPanes()[0]!.nav_error, undefined);
+});
+
 test("an overlord-local pane streams to its own canvas like a minion pane", async () => {
   const dir = makeTempDir();
   const core = await startFakeCore(path.join(dir, "core.sock"));

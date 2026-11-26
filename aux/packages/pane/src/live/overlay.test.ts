@@ -31,6 +31,16 @@ describe("OverlayPublisher", () => {
     assert.equal(p.header.body_len, p.body.byteLength);
   });
 
+  test("nav_error and nav_ok publish without a ledger event_id", async () => {
+    const { core, ov } = setup();
+    await ov.navError({ code: "E_UNREACHABLE", message: "m could not reach h:1 (the name does not resolve on that machine)", url: "http://h:1/" });
+    await ov.navOk();
+    const [a, b] = core.published.map((p) => p.json!);
+    assert.equal(a!.item, "nav_error");
+    assert.match(String(a!.message), /could not reach h:1/);
+    assert.equal(b!.item, "nav_ok");
+  });
+
   test("clips summary, label and text_preview; secret preview is masked", async () => {
     const { core, ov } = setup();
     await ov.action({ ...base, kind: "type", summary: "s".repeat(300), label: "l".repeat(300), text_preview: "abc", secret: true });

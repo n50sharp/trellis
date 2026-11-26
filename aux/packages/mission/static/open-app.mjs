@@ -41,7 +41,7 @@ async function errorOf(res) {
     /* not json */
   }
   const code = body?.error?.code || `HTTP_${res.status}`;
-  return Object.assign(new Error(body?.error?.message || `request failed (${res.status})`), { code, status: res.status });
+  return Object.assign(new Error(body?.error?.message || `request failed (${res.status})`), { code, status: res.status, pane_id: body?.error?.pane_id || "" });
 }
 
 /** POST open-app; resolves {pane_id,node_id,url}; rejects with an Error carrying .code and .status. */
@@ -244,6 +244,11 @@ export function mountOpenApp(doc, slot, opts = {}) {
       s.busy = false;
       s.errorCode = err?.code || "";
       s.error = err?.message || String(err);
+      // the machine kept the pane although the address was unreachable: hand it over so the canvas says why, not a blank frame
+      if (err?.pane_id) {
+        const m = s.machines.find((x) => x.node_id === node());
+        opts.onFailed?.({ pane_id: err.pane_id, node_id: node(), node_name: m ? machineName(m) : node(), url: url(), title: url(), origin: url(), canvas, nav_error: s.error });
+      }
       // the server wants the owner's OK (the list was stale): show the box instead of a dead end
       if (err?.code === "E_APPROVAL_REQUIRED") s.known = s.known.filter((a) => hostKeyOf(a.url) !== hostKeyOf(url()));
       refreshState();
@@ -279,6 +284,14 @@ export function mountOpenApp(doc, slot, opts = {}) {
       closeBtn.hidden = !on;
     },
     state: () => ({ ...s, openDisabled: openBtn.disabled, allowVisible: !allowRow.hidden, allowLabel: allowText.textContent }),
+    /** "Try again" on a failed pane: fill the machine and address and submit once more (the old pane is closed first). */
+    async retry({ node_id, url: again }) {
+      if (!s.open) await open();
+      if (node_id) machineSel.value = node_id;
+      urlIn.value = again || "";
+      await loadKnown();
+      await submit();
+    },
     close() {
       root.remove();
     },

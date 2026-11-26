@@ -209,3 +209,14 @@ test("the audit row shows in the mission Audit (observations): who, machine, url
     assert.match(row.summary, /alice opened http:\/\/other.lan:8080\/a on build-box; allowed other.lan:8080 for this mission/);
   } finally { server.close(); }
 });
+
+test("an unreachable address: the machine's message and the kept pane_id reach the owner as a 502", async () => {
+  const msg = "trellis-m-demo could not reach x.lan:81 (the connection was refused; nothing is listening there)";
+  const r = rig({ answer: { error: { code: "E_UNREACHABLE", message: msg, pane_id: "p-kept" } } });
+  const s = await serve(r);
+  try {
+    const out = await s.post("/open-app", { node_id: "m1.test", url: "http://x.lan:81/", allow: true });
+    assert.equal(out.status, 502);
+    assert.deepEqual([out.body.error.code, out.body.error.message, out.body.error.pane_id], ["E_UNREACHABLE", msg, "p-kept"]);
+  } finally { await s.close(); }
+});

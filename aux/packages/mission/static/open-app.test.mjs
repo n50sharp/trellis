@@ -150,6 +150,30 @@ test("a server error shows its message plainly with body.error.code, and nothing
   assert.equal(r2.q("open-app-error").dataset.code, "E_CONFLICT");
 });
 
+test("an unreachable address: the form says why under the address field and hands the kept pane to the canvas", async () => {
+  const msg = "build-box could not reach ngom-virtualbox.taile6e66b.ts.net:51763 (the name does not resolve on that machine)";
+  const failed = [];
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const fetch = async (url, init = {}) => init.method === "POST"
+    ? { ok: false, status: 502, json: async () => ({ error: { code: "E_UNREACHABLE", message: msg, pane_id: "p-kept" } }) }
+    : { ok: true, status: 200, json: async () => ({ apps: KNOWN }) };
+  mountOpenApp(doc, slot, { canvas: "second", getMissionId: () => "mis1", fetch, machines: async () => MACHINES, onFailed: (p) => failed.push(p) });
+  slot.querySelector(".open-app-btn").click();
+  await new Promise((x) => setTimeout(x, 0));
+  slot.querySelector(".open-app-machine").value = "m1";
+  slot.querySelector(".open-app-url").value = "http://wiki.lan:3000/";
+  slot.querySelector(".open-app-url").dispatch("input");
+  slot.querySelector(".open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(slot.querySelector(".open-app-error").hidden, false);
+  assert.equal(slot.querySelector(".open-app-error").textContent, msg);
+  assert.equal(slot.querySelector(".open-app-error").dataset.code, "E_UNREACHABLE");
+  assert.equal(slot.querySelector(".open-app-form").hidden, false, "the form stays open to fix the address");
+  assert.deepEqual([failed[0].pane_id, failed[0].node_id, failed[0].nav_error, failed[0].canvas], ["p-kept", "m1", msg, "second"]);
+});
+
 test("setClosable shows the Close app button; clicking it calls onClose", () => {
   const doc = new FakeDocument();
   const slot = doc.createElement("div");

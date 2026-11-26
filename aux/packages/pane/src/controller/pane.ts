@@ -32,6 +32,14 @@ export interface PaneInfo {
   lease: { state: LeaseState; holder: string; lease_id?: string };
   opened_at: string;
   next_step: number;
+  /** Set while the pane's last navigation could not reach its address (the pane stays open to retry). */
+  nav_error?: NavError;
+}
+
+export interface NavError {
+  code: string;
+  message: string;
+  url: string;
 }
 
 export interface Pane {
@@ -48,6 +56,8 @@ export interface Pane {
   /** The core's proc.launch id: only for pane.cdp and proc.signal, never the public pane id. */
   launchId: string;
   closed: boolean;
+  /** The last navigation failed to reach its address; cleared by the next one that lands. */
+  navError?: NavError;
   /** Trust-mode gate the pane was opened under (spec 012); refreshed at every act. */
   modeGate?: ModeGate;
   /** Pane clock: ms since pane_opened (design 10). */
@@ -146,15 +156,33 @@ export class PaneController {
       lease.onChange((c: LeaseChange) => this.o.onOverlay?.(id, { item: "lease", t_ms: Math.floor(pane.clock()), state: c.state, holder: c.holder, lease_id: c.leaseId, event_id: c.eventId }));
       // A navigation the page made by itself (a link, a redirect) invalidates refs like an agent navigate.
       page.on("Page.frameNavigated", (p) => {
-        const f = p.frame as { parentId?: string; url?: string } | undefined;
+        const f = p.frame as { parentId?: string; url?: string; unreachableUrl?: string } | undefined;
         if (!f || f.parentId || !f.url) return;
+        // Chrome shows its own error page (chrome-error://) and names the address it could not load in unreachableUrl.
+        if (f.unreachableUrl || f.url.startsWith("chrome-error:")) {
+          this.failNav(pane, f.unreachableUrl || now0(pane), undefined);
+          return;
+        }
+        if (pane.navError) this.clearNav(pane);
         const now = pane.actor.driver.getState().currentUrl;
         if (normUrl(f.url) !== normUrl(now)) pane.actor.driver.notifyNavigation(f.url);
       });
       cdp.onClose(() => void this.exitReason().then((r) => this.close(id, r)).catch(() => {}));
       this.panes.set(id, pane);
       await appendEvent(api, ev, "pane_opened", { pane_id: id, agent_id: params.agentId, app: v.origin, source: "cdp" });
-      await page.send("Page.navigate", { url: v.url }, { timeoutMs: 15_000 }).catch(() => {});
+      // Page.navigate answers {errorText} when the address could not be reached (name not resolved, refused...). It used to be
+      // swallowed here with .catch(() => {}), which left a blank white pane and an open that claimed success.
+      let navFailure: string | undefined;
+      const nav = await page.send<{ errorText?: string }>("Page.navigate", { url: v.url }, { timeoutMs: 15_000 }).catch((e: unknown) => {
+        navFailure = /time/i.test(String((e as Error)?.message)) ? "net::ERR_TIMED_OUT" : "net::ERR_FAILED";
+        return undefined;
+      });
+      const errorText = nav?.errorText ?? navFailure;
+      if (errorText) {
+        const e = this.failNav(pane, v.url, errorText);
+        e.paneId = id;
+        throw e;
+      }
       const snap = await pane.actor.freshSnapshot();
       return { pane: this.info(pane), ...(snap ? { snapshot: snap.text } : {}) };
     } catch (err) {
@@ -164,6 +192,19 @@ export class PaneController {
       }
       throw err;
     }
+  }
+
+  /** Marks the pane failed, tells the canvas (overlay nav_error) and returns the error for the open answer. */
+  private failNav(pane: Pane, url: string, errorText: string | undefined): PaneControlError {
+    const message = netErrorMessage(this.o.minion ?? pane.agentId, url, errorText);
+    pane.navError = { code: "E_UNREACHABLE", message, url };
+    this.o.onOverlay?.(pane.id, { item: "nav_error", t_ms: Math.floor(pane.clock()), code: "E_UNREACHABLE", message, url });
+    return new PaneControlError("E_UNREACHABLE", message);
+  }
+
+  private clearNav(pane: Pane): void {
+    delete pane.navError;
+    this.o.onOverlay?.(pane.id, { item: "nav_ok", t_ms: Math.floor(pane.clock()) });
   }
 
   /** Why a pane's browser went away on its own: "stop" while an emergency stop is in force (the core killed it,
@@ -244,6 +285,7 @@ export class PaneController {
       lease: { state: l.state, holder: l.holder, ...(l.leaseId ? { lease_id: l.leaseId } : {}) },
       opened_at: p.openedAt,
       next_step: p.actor.nextStep,
+      ...(p.navError ? { nav_error: { ...p.navError } } : {}),
     };
   }
 }
@@ -277,4 +319,31 @@ async function proxyAuth(page: CdpSession, user: string, token?: string): Promis
     void page.send("Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse }).catch(() => {});
   });
   await page.send("Fetch.enable", { handleAuthRequests: true, patterns: [{ urlPattern: "*" }] });
+}
+
+function now0(pane: Pane): string {
+  return pane.actor.driver.getState().currentUrl;
+}
+
+const NET_REASONS: Record<string, string> = {
+  ERR_NAME_NOT_RESOLVED: "the name does not resolve on that machine",
+  ERR_CONNECTION_REFUSED: "the connection was refused; nothing is listening there",
+  ERR_ADDRESS_UNREACHABLE: "the address is unreachable from that machine",
+  ERR_CONNECTION_TIMED_OUT: "it did not answer in time",
+  ERR_TIMED_OUT: "it did not answer in time",
+  ERR_INTERNET_DISCONNECTED: "that machine has no network connection",
+  ERR_NETWORK_CHANGED: "the network changed while loading",
+  ERR_CONNECTION_RESET: "the connection was reset",
+  ERR_CONNECTION_CLOSED: "the connection was closed",
+};
+
+/** "<machine> could not reach <host:port> (<reason>)": plain words for a Chrome net error text. */
+export function netErrorMessage(machine: string, url: string, errorText: string | undefined): string {
+  let host = url;
+  try {
+    host = new URL(url).host || url;
+  } catch { /* keep the raw text */ }
+  const code = (errorText ?? "").replace(/^net::/, "");
+  const reason = NET_REASONS[code] ?? (code ? `the browser reported ${code}` : "the browser could not load the page");
+  return `${machine} could not reach ${host} (${reason})`;
 }

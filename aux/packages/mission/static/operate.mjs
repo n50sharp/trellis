@@ -115,9 +115,10 @@ export function paneOptionKey(pane) {
   return `${node}\0${pane.pane_id}`;
 }
 
-export function embedCanvasHref(paneKey) {
+export function embedCanvasHref(paneKey, navError = "") {
   if (!paneKey) return "";
-  return `/canvas/?pane=${encodeURIComponent(paneKey)}&embed=1`;
+  // navError: why the machine could not reach the pane's address; the canvas shows it instead of a blank frame
+  return `/canvas/?pane=${encodeURIComponent(paneKey)}&embed=1${navError ? `&nav_error=${encodeURIComponent(navError)}` : ""}`;
 }
 
 export function formatPaneLabel(pane) {
@@ -462,7 +463,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     showEmptyCanvas(frame, emptyEl);
     if (!key) return;
 
-    const src = embedCanvasHref(key);
+    const src = embedCanvasHref(key, state.ownerPanes.find((p) => paneOptionKey(p) === key)?.nav_error || "");
     const probeFetch = doFetch;
     if (!probeFetch) return;
 
@@ -774,6 +775,29 @@ export function mountOperate(rootOrDoc, opts = {}) {
     await renderPanePickers();
   }
 
+  /** The machine could not reach the address but kept the pane: show it with the reason (the canvas draws the overlay). */
+  async function onAppFailed(pane) {
+    const key = paneOptionKey(pane);
+    const row = { pane_id: pane.pane_id, node_id: pane.node_id, node_name: pane.node_name, title: pane.url, origin: pane.url, app: pane.url, nav_error: pane.nav_error };
+    const at = state.ownerPanes.findIndex((p) => paneOptionKey(p) === key);
+    if (at >= 0) state.ownerPanes[at] = row;
+    else state.ownerPanes.push(row);
+    saveOwnerPanes();
+    const slot = pane.canvas === "second" ? "second" : "main";
+    writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
+    await renderPanePickers();
+  }
+
+  /** "Try again" on a failed pane: close it on the machine, then open the same address once more. */
+  async function retryFailedApp(slot) {
+    const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
+    const pane = state.ownerPanes.find((p) => paneOptionKey(p) === (picker?.value || ""));
+    if (!pane?.nav_error) return false;
+    await onAppClose(slot);
+    await openAppHandles[slot]?.retry({ node_id: pane.node_id, url: pane.app });
+    return true;
+  }
+
   /** "Close app" on a canvas showing an owner-opened pane: ask the machine to close it, drop it from both pickers. */
   async function onAppClose(slot) {
     const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
@@ -805,6 +829,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       fetch: doFetch,
       getMissionId: () => (state.sampleMode ? "" : state.selectedId),
       onOpened: (pane) => void onAppOpened(pane),
+      onFailed: (pane) => void onAppFailed(pane),
       onClose: () => void onAppClose(slot),
     });
   }
@@ -867,10 +892,20 @@ export function mountOperate(rootOrDoc, opts = {}) {
     void refresh(state.selectedId);
   });
 
+  // The embedded canvas asks for "Try again" with a postMessage (it cannot reach this page's state); the sender's frame picks the slot.
+  const win = opts.window ?? (typeof window !== "undefined" ? window : null);
+  const onMessage = (ev) => {
+    if (ev?.data?.type !== "trellis-canvas-retry") return;
+    const slot = el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow ? "second" : "main";
+    void retryFailedApp(slot);
+  };
+  win?.addEventListener?.("message", onMessage);
+
   const ready = refresh();
 
   return {
     ready,
+    retryFailedApp,
     refresh,
     selectMission,
     setDrawerOpen,
@@ -882,6 +917,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     close() {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
       keyTarget?.removeEventListener?.("click", onDocClick);
+      win?.removeEventListener?.("message", onMessage);
       kanbanHandle?.close?.();
       modeHandle?.destroy?.();
       stopHandle?.close?.();

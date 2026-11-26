@@ -8,6 +8,7 @@ import { OverlayScheduler } from "./lib/overlay-scheduler.mjs";
 import { formatStepText, StepListModel } from "./lib/step-list.mjs";
 import { canvasToCss, cdpMods, InputBatcher, mouseButton } from "./lib/input-batcher.mjs";
 import { chooseEmbedPane, parseEmbed } from "./lib/embed.mjs";
+import { applyNavItem, mountNavError, navErrorOf } from "./lib/nav-error.mjs";
 
 const BASE_PREFIX = window.location.pathname.startsWith("/canvas") ? "/canvas" : "";
 const embedOpts = parseEmbed(window.location?.search ?? "");
@@ -594,7 +595,29 @@ async function handleLiveFrame(header, body) {
   scheduler.onFrame(state.frameMeta.t_ms, performance.now());
 }
 
+// An unreachable address shows its reason over the stage instead of a blank frame; Try again asks the page that embeds
+// this canvas (it owns the machine and the address) or, standalone, reloads.
+let navError = null;
+let navOkSeen = false;
+const navOverlay = mountNavError(document, el.canvasStage, {
+  onRetry: () => {
+    if (embedOpts.embed && window.parent && window.parent !== window) window.parent.postMessage({ type: "trellis-canvas-retry" }, window.location.origin);
+    else window.location.reload();
+  },
+});
+function showNavError(next) {
+  navError = next;
+  if (next) navOverlay.show(next);
+  else navOverlay.hide();
+}
+showNavError(navErrorOf(null, embedOpts.navError));
+
 function handleLiveOverlay(item) {
+  if (item.item === "nav_error" || item.item === "nav_ok") {
+    if (item.item === "nav_ok") navOkSeen = true;
+    showNavError(applyNavItem(navError, item));
+    return;
+  }
   scheduler.push(item);
   if (item.item === "nav") {
     if (item.origin) state.currentOrigin = item.origin;
@@ -763,6 +786,9 @@ async function refreshPanes() {
       opt.textContent = `${p.node_name} · ${p.pane_id} (${p.lease?.state || "agent"})`;
       el.panePicker.appendChild(opt);
     }
+
+    // a pane the api lists tells its own story (nav_error / cleared); the embed URL's message only holds until a nav_ok
+    showNavError(navErrorOf(state.panes.find((p) => p.node_id === chosen.node_id && p.pane_id === chosen.pane_id), navOkSeen ? "" : embedOpts.navError));
 
     const chosenVal = `${chosen.node_id}\0${chosen.pane_id}`;
     el.panePicker.value = chosenVal;
