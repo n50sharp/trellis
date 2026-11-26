@@ -262,28 +262,17 @@ type traceSpan struct {
 
 func (r *e9Rig) traces(t *testing.T, node string) ([]traceSpan, string) {
 	t.Helper()
-	spans, raw, err := r.tracesSoft(t, node)
-	if err != nil {
-		t.Fatalf("%v", err)
-	}
-	return spans, raw
-}
-
-// tracesSoft is traces for polling: a non-200 (the mission app behind a just-restarted overlord answers 502 until it
-// is up) or an undecodable body is an error to retry, not a failure.
-func (r *e9Rig) tracesSoft(t *testing.T, node string) ([]traceSpan, string, error) {
-	t.Helper()
 	code, b := r.ownerJSON(t, "GET", "/mission/api/traces?limit=2000&node="+url.QueryEscape(node), nil)
 	if code != 200 {
-		return nil, string(b), fmt.Errorf("GET traces: status %d: %s", code, string(b))
+		t.Fatalf("GET traces: status %d: %s", code, string(b))
 	}
 	var out struct {
 		Spans []traceSpan `json:"spans"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, string(b), fmt.Errorf("decode traces: %v", err)
+		t.Fatalf("decode traces: %v", err)
 	}
-	return out.Spans, string(b), nil
+	return out.Spans, string(b)
 }
 
 // tracesSoft is traces for a poll right after the overlord restarted: its app answers 502 until trellis-aux is up
