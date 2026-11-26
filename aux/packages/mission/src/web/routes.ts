@@ -60,6 +60,7 @@ const FLOW_PAGES: Record<string, string> = {
   welcome: "/mission/static/welcome.html",
   mission: "/mission/static/mission-setup.html",
   team: "/mission/static/team.html",
+  join: "/mission/static/join.html",
   operate: "/mission/static/operate.html",
 };
 
@@ -426,6 +427,16 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         res.writeHead(302, { Location: FLOW_PAGES[flow.step] ?? FLOW_PAGES.welcome });
         res.end();
         return true;
+      }
+
+      // Card T216: before Finish the Operation page forwards to the step the owner is on; after it, every page is reachable.
+      if (welcome && pathname === "/mission/static/operate.html" && (method === "GET" || method === "HEAD")) {
+        const flow = await welcome.flow.get(welcome.owner(req) ?? "");
+        if (flow.step !== "operate") {
+          res.writeHead(302, { Location: FLOW_PAGES[flow.step] ?? FLOW_PAGES.welcome });
+          res.end();
+          return true;
+        }
       }
 
       if (pathname === "/mission/api/missions") {

@@ -89,20 +89,31 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     });
     const flow = createFlow({
       welcomeDone: async () => (await welcome.get()).done,
+      setupComplete: () => welcome.setupComplete(),
       missionId: async () => {
         const list = (await web?.listMissions?.()) ?? [];
         return list.length ? list[list.length - 1]!.mission_id : null;
       },
       team: async () => {
+        // a core that cannot answer must not make the page gate answer 500: count it as an empty team
+        try {
         const t = team ? await team.list() : { size: 0, members: [] as Array<{ state: string }> };
-        return { size: t.size, joined: t.members.filter((m) => m.state === "joined").length };
+        const joined = t.members.filter((m) => m.state === "joined").length;
+        const invited = t.members.filter((m) => m.state === "joined" || m.state === "pending" || m.state === "request_sent").length;
+        return { size: t.size, joined, invited };
+        } catch { return { size: 0, joined: 0, invited: 0 }; }
       },
       machinesOnline: async () => {
+        try {
         const st = ((await deps.fleetStatus()) ?? {}) as { nodes?: Array<{ role?: string; state?: string }> };
         return (st.nodes ?? []).filter((n) => n.role === "minion" && n.state === "active").length;
+        } catch { return 0; }
       },
     });
-    return (req, res) => handleWelcome({ welcome, flow, owner }, req, res);
+    const api = { welcome, flow, owner };
+    // The page gate in mission/src/web/routes.ts reads service.welcome (GET /mission/, setup.html, operate.html).
+    if (deps.router && typeof deps.router === "object") (deps.router as { welcome?: unknown }).welcome = api;
+    return (req, res) => handleWelcome(api, req, res);
   });
 
   mount("assist", () => {

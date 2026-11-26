@@ -341,9 +341,9 @@ test("assist patch updates members and Next navigates to step from GET /mission/
         })),
       },
     }),
-    "GET /mission/api/flow": () => ({
+    "POST /mission/api/flow/finish": () => ({
       status: 200,
-      body: { step: "operate" },
+      body: { step: "operate", setup_complete: true },
     }),
   });
 
@@ -365,7 +365,31 @@ test("assist patch updates members and Next navigates to step from GET /mission/
   assert.equal(ctrl.state().members[0].name, "Node A");
   assert.equal(ctrl.state().members[1].name, "Node B");
 
-  await ctrl.goNext();
+  assert.equal(await ctrl.finish(), true);
+  assert.deepEqual(navigated, ["/mission/static/operate.html"]);
+  ctrl.close();
+});
+
+test("Finish setup posts finish, stays on the page on 409 and shows the reason in plain words", async () => {
+  const { doc, root } = makeTeamDom();
+  const navigated = [];
+  let answer = { status: 409, body: { error: { code: "E_CONFLICT", message: "Create your mission first." } } };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "a@example.test", authkey_present: true } }),
+    "GET /mission/api/team": () => ({ status: 200, body: { size: 0, members: [] } }),
+    "POST /mission/api/flow/finish": () => answer,
+  });
+  const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {}, navigate: (h) => navigated.push(h), mountAssist: () => {} });
+  await ctrl.ready;
+  const btn = root.children.find((c) => c.id === "next-btn");
+  assert.match(readFileSync(new URL("./team.html", import.meta.url), "utf8"), />Finish setup</);
+  assert.equal(await ctrl.finish(), false);
+  assert.deepEqual(navigated, []);
+  assert.equal(root.children.find((c) => c.id === "status").textContent, "Create your mission first.");
+  assert.notEqual(btn.disabled, true, "button is usable again after a refusal");
+  assert.equal(calls.filter((c) => c.url === "/mission/api/flow/finish" && c.method === "POST").length, 1);
+  answer = { status: 200, body: { step: "operate", setup_complete: true } };
+  assert.equal(await ctrl.finish(), true);
   assert.deepEqual(navigated, ["/mission/static/operate.html"]);
   ctrl.close();
 });

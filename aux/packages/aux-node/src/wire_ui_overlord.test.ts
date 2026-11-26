@@ -104,3 +104,61 @@ test("a service that throws at start leaves the others answering", async () => {
     await ui();
   }
 });
+
+test("finish and reset through the wired chain; setup_complete survives a restart; router carries the page gate port", async () => {
+  const core = new Core();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t216-"));
+  fs.mkdirSync(path.join(dir, "agents"));
+  fs.writeFileSync(path.join(dir, "agents", "overlord.toml"), 'persona = "p"\nrole = "overlord"\nmodel = "m-old"\ntoolsets = []\n');
+  const missions = [{ mission_id: "m1" }];
+  const router: { listMissions: () => unknown; welcome?: { flow: { get(l: string): Promise<{ step: string }> } } } = { listMissions: () => missions };
+  const boot = () => {
+    const errors: unknown[] = [];
+    const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: async () => ({ nodes: [{ node_id: "n_abcdefghij1", role: "minion", state: "active" }] }), config: {}, onError: (e) => errors.push(e), configDir: dir, stateDir: dir });
+    const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+    return { ui, server, errors };
+  };
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  let { ui, server, errors } = boot();
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  let base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  try {
+    assert.deepEqual(errors, []);
+    assert.ok(router.welcome, "service.welcome is set so routes.ts can gate the pages");
+    assert.equal((await router.welcome!.flow.get("alice")).step, "welcome");
+    const post = (p: string, body?: unknown) => fetch(`${base}/flow/${p}`, { method: "POST", headers: H, body: body === undefined ? undefined : JSON.stringify(body) });
+    assert.equal((await post("finish")).status, 409);
+    const wb = (await (await fetch(`${base}/welcome`, { headers: H })).json()) as any;
+    await fetch(`${base}/welcome`, { method: "PUT", headers: H, body: JSON.stringify({ name: "Alice", provider: wb.providers[0].id, model: wb.providers[0].models[0].id }) });
+    // a team with nobody invited or joined is refused with the reason in plain words
+    await fetch(`${base}/team`, { method: "PUT", headers: H, body: JSON.stringify({ members: [{ name: "a" }] }) });
+    const refused = await post("finish");
+    assert.equal(refused.status, 409);
+    assert.match(((await refused.json()) as any).error.message, /team/i);
+    // a joined member (node known to the fleet) lets Finish through
+    await fetch(`${base}/team`, { method: "PUT", headers: H, body: JSON.stringify({ members: [{ name: "a", node_id: "n_abcdefghij1" }] }) });
+    const team = (await (await fetch(`${base}/team`, { headers: H })).json()) as any;
+    assert.equal(team.members[0].state, "joined", JSON.stringify(team));
+    const fin = await post("finish");
+    assert.equal(fin.status, 200, await fin.clone().text());
+    assert.equal(((await fin.json()) as any).step, "operate");
+  } finally {
+    server.close();
+    await ui();
+  }
+  // restart: a new wiring on the same dir reads setup_complete from the file
+  ({ ui, server, errors } = boot());
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  try {
+    const f = (await (await fetch(`${base}/flow`, { headers: H })).json()) as any;
+    assert.deepEqual([f.step, f.setup_complete, f.role], ["operate", true, "overlord"]);
+    assert.equal((await fetch(`${base}/flow/reset`, { method: "POST", headers: H, body: "{}" })).status, 400);
+    const r = (await (await fetch(`${base}/flow/reset`, { method: "POST", headers: H, body: JSON.stringify({ confirm: "reset" }) })).json()) as any;
+    assert.deepEqual([r.step, r.setup_complete, r.mission_id], ["welcome", false, "m1"]);
+    assert.equal((await router.listMissions() as unknown[]).length, 1, "missions kept");
+  } finally {
+    server.close();
+    await ui();
+  }
+});

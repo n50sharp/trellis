@@ -125,7 +125,10 @@ test("ui flow wired from the main.ts entry functions: routes, pages, terminal ap
       const r = await req(sock, "GET", `/mission/api/${p}`);
       assert.equal(r.status, 200, `${p}: ${r.status} ${r.text}`);
     }
-    for (const page of ["welcome", "mission-setup", "team", "operate"]) {
+    // T216: before Finish the Operation page forwards to the step the owner is on (a fresh node: Welcome)
+    const op = await req(sock, "GET", "/mission/static/operate.html");
+    assert.equal(op.status, 302, "operate.html before setup is finished");
+    for (const page of ["welcome", "mission-setup", "team"]) {
       const r = await req(sock, "GET", `/mission/static/${page}.html`);
       assert.equal(r.status, 200, `${page}.html: ${r.status}`);
       assert.ok(r.text.includes("<html") || r.text.includes("<!doctype") || r.text.includes("<!DOCTYPE"), page);

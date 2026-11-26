@@ -33,5 +33,33 @@ test("flow bar still renders when fetch fails; no element is a no-op", async () 
   await bar.ready;
   assert.equal(bar.nav.children.length, 4);
   assert.equal(mountFlowNav(null, { doc }), null);
-  assert.deepEqual(stepsDone(null), { welcome: false, mission: false, team: false, operate: false });
+  assert.deepEqual(stepsDone(null), { welcome: false, mission: false, team: false, join: false, operate: false });
+});
+
+const answer = (flow) => async () => ({ ok: true, json: async () => flow });
+
+test("before Finish the bar shows the current step; after Finish it is hidden on operate.html only", async () => {
+  const pre = mountFlowNav(node("div"), { doc, current: "operate", fetch: answer({ setup_complete: false, welcome_done: true, mission_id: "m1", team: { size: 1, joined: 1 } }) });
+  await pre.ready;
+  assert.notEqual(pre.nav.hidden, true);
+  assert.equal(pre.links.operate.attrs["aria-current"], "step");
+
+  const post = mountFlowNav(node("div"), { doc, current: "operate", fetch: answer({ setup_complete: true, welcome_done: true, mission_id: "m1", team: { size: 1, joined: 1 } }) });
+  await post.ready;
+  assert.equal(post.nav.hidden, true);
+  assert.ok(post.links.operate.classList.contains("done"));
+
+  // a settings page stays visible after completion
+  const settings = mountFlowNav(node("div"), { doc, current: "team", fetch: answer({ setup_complete: true, welcome_done: true, mission_id: "m1", team: { size: 1, joined: 1 } }) });
+  await settings.ready;
+  assert.notEqual(settings.nav.hidden, true);
+});
+
+test("a minion sees Welcome, Join, Operate and no Mission or Team step", async () => {
+  const bar = mountFlowNav(node("div"), { doc, current: "join", fetch: answer({ role: "minion", setup_complete: false, welcome_done: true, join: { state: "pending" } }) });
+  await bar.ready;
+  assert.deepEqual(bar.nav.children.map((a) => a.textContent), ["1. Welcome", "2. Join", "3. Operate"]);
+  assert.equal(bar.links.join.attrs["aria-current"], "step");
+  assert.ok(bar.links.welcome.classList.contains("done"));
+  assert.equal(bar.links.team, undefined);
 });

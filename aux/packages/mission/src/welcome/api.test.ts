@@ -13,6 +13,7 @@ test("GET/PUT welcome and GET flow over http", async () => {
   const welcome = createWelcome({ configDir: dir, stateDir: dir });
   const flow = createFlow({
     welcomeDone: async () => (await welcome.get()).done,
+    setupComplete: () => welcome.setupComplete(),
     missionId: async () => null,
     team: async () => ({ size: 0, joined: 0 }),
     machinesOnline: async () => 0,
@@ -41,6 +42,59 @@ test("GET/PUT welcome and GET flow over http", async () => {
     const bad = await fetch(`${base}/mission/api/welcome`, { method: "PUT", headers: h, body: JSON.stringify({ name: "A", provider: "zz", model: "m" }) });
     assert.equal(bad.status, 400);
     assert.equal(((await bad.json()) as { error: { code: string } }).error.code, "E_BAD_REQUEST");
+  } finally {
+    srv.close();
+  }
+});
+
+test("finish answers 409 until every step is done, then 200 and operate; reset needs the confirm word and keeps missions", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-finish-"));
+  const welcome = createWelcome({ configDir: dir, stateDir: dir });
+  const world = { mission: null as string | null, team: { size: 0, joined: 0, invited: 0 }, online: 0 };
+  const flow = createFlow({
+    welcomeDone: async () => (await welcome.get()).done,
+    setupComplete: () => welcome.setupComplete(),
+    missionId: async () => world.mission,
+    team: async () => world.team,
+    machinesOnline: async () => world.online,
+  });
+  const deps = { welcome, flow, owner: (r: http.IncomingMessage) => (typeof r.headers["trellis-login"] === "string" ? r.headers["trellis-login"] : null) };
+  const srv = http.createServer(async (req, res) => {
+    if (!(await handleWelcome(deps, req, res))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const h = { "trellis-login": "ada", "content-type": "application/json" };
+  const post = (p: string, body?: unknown, headers = h) => fetch(`${base}/mission/api/flow/${p}`, { method: "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  try {
+    assert.equal((await post("finish", undefined, { "content-type": "application/json" })).status, 401);
+    let r = await post("finish");
+    assert.equal(r.status, 409);
+    const err = (await r.json()) as { error: { code: string; message: string } };
+    assert.equal(err.error.code, "E_CONFLICT");
+    assert.match(err.error.message, /welcome/i);
+    await fetch(`${base}/mission/api/welcome`, { method: "PUT", headers: h, body: JSON.stringify({ name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731" }) });
+    assert.match(((await (await post("finish")).json()) as { error: { message: string } }).error.message, /mission/i);
+    world.mission = "m1";
+    assert.match(((await (await post("finish")).json()) as { error: { message: string } }).error.message, /team/i);
+    world.team = { size: 2, joined: 0, invited: 1 };
+    r = await post("finish");
+    assert.equal(r.status, 200);
+    const f = (await r.json()) as { step: string; setup_complete: boolean };
+    assert.deepEqual([f.step, f.setup_complete], ["operate", true]);
+    // finishing twice is fine; offline machines never send the owner back
+    assert.equal((await post("finish")).status, 200);
+    world.team = { size: 0, joined: 0, invited: 0 };
+    assert.equal(((await (await fetch(`${base}/mission/api/flow`, { headers: h })).json()) as { step: string }).step, "operate");
+
+    assert.equal((await post("reset", {})).status, 400);
+    assert.equal((await post("reset", { confirm: "yes" })).status, 400);
+    assert.equal((await post("reset", { confirm: "reset" }, { "content-type": "application/json" })).status, 401);
+    r = await post("reset", { confirm: "reset" });
+    assert.equal(r.status, 200);
+    const g = (await r.json()) as { step: string; setup_complete: boolean; mission_id: string | null };
+    assert.deepEqual([g.step, g.setup_complete, g.mission_id], ["welcome", false, "m1"]);
+    assert.equal((await fetch(`${base}/mission/api/flow/finish`, { headers: h })).status, 404);
   } finally {
     srv.close();
   }

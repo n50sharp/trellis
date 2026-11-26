@@ -565,18 +565,33 @@ export function mountTeam(root, opts = {}) {
     await saveTeam();
   }
 
-  async function goNext() {
+  /** Finish setup (card T216): POST /mission/api/flow/finish, then open the Operation page. A 409 shows its reason. */
+  async function finish() {
     if (!doFetch) {
       navigate(FLOW_ROUTES.operate);
-      return;
+      return false;
     }
+    if (dom.nextBtn) dom.nextBtn.disabled = true;
     try {
-      const res = await doFetch("/mission/api/flow", { headers: { Accept: "application/json" } });
+      const res = await doFetch("/mission/api/flow/finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
       const data = await readJsonSafe(res);
-      navigate(flowTargetHref(res.ok ? data?.step : "operate"));
-    } catch {
-      navigate(FLOW_ROUTES.operate);
+      if (res.ok) {
+        state.statusText = "Setup finished";
+        render();
+        navigate(FLOW_ROUTES.operate);
+        return true;
+      }
+      state.statusText = data?.error?.message || data?.message || `Could not finish setup (${res.status})`;
+    } catch (err) {
+      state.statusText = `Could not finish setup: ${err?.message ?? err}`;
     }
+    if (dom.nextBtn) dom.nextBtn.disabled = false;
+    render();
+    return false;
   }
 
   async function initAssist() {
@@ -623,7 +638,7 @@ export function mountTeam(root, opts = {}) {
     dom.sizeInput.addEventListener("change", () => void setSize(dom.sizeInput.value));
   }
   if (dom.nextBtn) {
-    dom.nextBtn.addEventListener("click", () => void goNext());
+    dom.nextBtn.addEventListener("click", () => void finish());
   }
 
   render();
@@ -640,7 +655,8 @@ export function mountTeam(root, opts = {}) {
     sendRequest,
     approveMember,
     applyPatch,
-    goNext,
+    finish,
+    goNext: finish,
     state: () => ({ ...state, members: state.members.map((m) => ({ ...m })) }),
     close() {
       if (timerId !== null) {

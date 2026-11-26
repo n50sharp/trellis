@@ -14,6 +14,9 @@ export interface WelcomeState {
   base_url: string;
   api: string;
   done: boolean;
+  /** Finish was pressed (card T216); reset clears it. */
+  setup_complete: boolean;
+  role: "overlord" | "minion";
   providers: ProviderPreset[];
 }
 
@@ -25,6 +28,8 @@ export interface WelcomeDeps {
   /** overlord agent profiles whose model is set on save (missing files are skipped) */
   agents?: string[];
   presets?: ProviderPreset[];
+  /** which node this record belongs to (default overlord) */
+  role?: "overlord" | "minion";
 }
 
 export interface SaveInput {
@@ -38,6 +43,11 @@ export interface Welcome {
   get(): Promise<WelcomeState>;
   save(input: SaveInput): Promise<WelcomeState>;
   put(input: SaveInput): Promise<WelcomeState>;
+  /** Marks setup_complete=true; E_CONFLICT when no welcome record exists. Idempotent. */
+  complete(): Promise<WelcomeState>;
+  /** Forgets the welcome record and setup_complete so the next visit starts at Welcome. Models, missions, keys stay. */
+  reset(): Promise<WelcomeState>;
+  setupComplete(): Promise<boolean>;
 }
 
 interface Saved {
@@ -46,6 +56,10 @@ interface Saved {
   model: string;
   by: string;
   at: string;
+  /** added by T216; files written before it read as not complete */
+  setup_complete?: boolean;
+  completed_at?: string;
+  role?: "overlord" | "minion";
 }
 
 function bad(message: string): CoreError {
@@ -80,6 +94,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
   const presets = deps.presets ?? PROVIDER_PRESETS;
   const now = deps.now ?? (() => new Date());
   const agents = deps.agents ?? ["overlord", "assistant"];
+  const role = deps.role ?? "overlord";
   const stateFile = deps.stateDir ? path.join(deps.stateDir, "welcome.json") : null;
   const modelsFile = deps.configDir ? path.join(deps.configDir, "models.toml") : null;
 
@@ -135,6 +150,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       base_url: preset?.base_url ?? "",
       api: preset?.api ?? "",
       done: s !== null,
+      setup_complete: s?.setup_complete === true,
+      role,
       providers: presets,
     };
   };
@@ -176,10 +193,25 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         }
       }
     }
-    const saved: Saved = { name, provider: preset.id, model, by: input.by ?? "", at: now().toISOString() };
+    const prev = readSaved();
+    const saved: Saved = { name, provider: preset.id, model, by: input.by ?? "", at: now().toISOString(), setup_complete: prev?.setup_complete === true, completed_at: prev?.completed_at ?? "", role };
     if (stateFile) atomicWrite(stateFile, JSON.stringify(saved) + "\n");
     return view(saved);
   };
 
-  return { get: async () => view(readSaved()), save, put: save };
+  const complete = async (): Promise<WelcomeState> => {
+    const s = readSaved();
+    if (!s) throw new CoreError({ code: "E_CONFLICT", message: "welcome is not saved yet" });
+    if (s.setup_complete === true) return view(s);
+    const next: Saved = { ...s, setup_complete: true, completed_at: now().toISOString(), role };
+    if (stateFile) atomicWrite(stateFile, JSON.stringify(next) + "\n");
+    return view(next);
+  };
+
+  const reset = async (): Promise<WelcomeState> => {
+    if (stateFile) fs.rmSync(stateFile, { force: true });
+    return view(null);
+  };
+
+  return { get: async () => view(readSaved()), save, put: save, complete, reset, setupComplete: async () => readSaved()?.setup_complete === true };
 }

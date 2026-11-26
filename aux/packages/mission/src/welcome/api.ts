@@ -1,7 +1,8 @@
-// Routes GET /mission/api/flow, GET and PUT /mission/api/welcome (spec 015, tasks.md 'HTTP shapes').
+// Routes GET /mission/api/flow, POST /mission/api/flow/finish, POST /mission/api/flow/reset, GET and PUT /mission/api/welcome
+// (spec 015, tasks.md 'HTTP shapes'; finish and reset: card T216).
 import type http from "node:http";
 import type { Welcome } from "./welcome.ts";
-import type { FlowState } from "./flow.ts";
+import { finishBlocker, type FlowState } from "./flow.ts";
 
 export interface WelcomeApiDeps {
   welcome: Welcome;
@@ -30,11 +31,44 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
   const url = new URL(req.url ?? "/", "http://x");
   const p = url.pathname;
   const m = req.method ?? "GET";
-  if (p !== "/mission/api/welcome" && p !== "/mission/api/flow") return false;
+  if (p !== "/mission/api/welcome" && p !== "/mission/api/flow" && p !== "/mission/api/flow/finish" && p !== "/mission/api/flow/reset") return false;
   try {
     const login = deps.owner(req);
     if (p === "/mission/api/flow" && m === "GET") {
       json(res, 200, await deps.flow.get(login ?? ""));
+      return true;
+    }
+    if ((p === "/mission/api/flow/finish" || p === "/mission/api/flow/reset") && m === "POST") {
+      if (!login) {
+        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
+        return true;
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = await readJson(req);
+      } catch {
+        json(res, 400, { error: { code: "E_BAD_REQUEST", message: "bad json" } });
+        return true;
+      }
+      if (p === "/mission/api/flow/reset") {
+        if (body.confirm !== "reset") {
+          json(res, 400, { error: { code: "E_BAD_REQUEST", message: 'send {"confirm":"reset"} to start again' } });
+          return true;
+        }
+        await deps.welcome.reset();
+        json(res, 200, await deps.flow.get(login));
+        return true;
+      }
+      const before = await deps.flow.get(login);
+      if (!before.setup_complete) {
+        const why = finishBlocker(before);
+        if (why) {
+          json(res, 409, { error: { code: "E_CONFLICT", message: why } });
+          return true;
+        }
+        await deps.welcome.complete();
+      }
+      json(res, 200, await deps.flow.get(login));
       return true;
     }
     if (p === "/mission/api/welcome" && m === "GET") {

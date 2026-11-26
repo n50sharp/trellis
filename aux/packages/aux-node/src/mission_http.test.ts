@@ -78,7 +78,9 @@ test("overlord canvas server serves /mission/ routes; canvas routes keep their r
     assert.equal(list.status, 200, list.text);
     assert.match(list.text, /watch the river/);
     const kb = await req(sock, "GET", "/mission/api/kanban?minion=n1"); assert.equal(kb.status, 200, kb.text);
-    const page = await req(sock, "GET", "/mission/");
+    // T216: before setup is finished /mission/ forwards to the Welcome page, which is served
+    assert.equal((await req(sock, "GET", "/mission/")).status, 302);
+    const page = await req(sock, "GET", "/mission/static/welcome.html");
     assert.equal(page.status, 200);
     assert.match(page.text, /<html/i);
     assert.equal((await req(sock, "GET", "/canvas/")).status, 200);

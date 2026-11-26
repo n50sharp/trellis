@@ -56,3 +56,34 @@ test("free model id and unknown provider", async () => {
   assert.equal((await w.save({ name: "A", provider: "openrouter", model: "free/model-x" })).model, "free/model-x");
   await assert.rejects(w.save({ name: "A", provider: "nope", model: "m" }));
 });
+
+test("setup_complete: complete needs a saved welcome, survives a restart, reset clears it and keeps models", async () => {
+  const { cfg, state, w } = setup();
+  await assert.rejects(() => w.complete(), (e: { code?: string }) => e.code === "E_CONFLICT");
+  await w.save({ name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731", by: "human:ada" });
+  assert.equal((await w.get()).setup_complete, false);
+  const done = await w.complete();
+  assert.deepEqual([done.setup_complete, done.done, done.role], [true, true, "overlord"]);
+  // a new store on the same dir reads the file
+  const w2 = createWelcome({ configDir: cfg, stateDir: state });
+  assert.equal(await w2.setupComplete(), true);
+  const rec = JSON.parse(fs.readFileSync(path.join(state, "welcome.json"), "utf8"));
+  assert.deepEqual([rec.setup_complete, rec.role, rec.completed_at, rec.name], [true, "overlord", "2026-11-25T00:00:00.000Z", "Ada"]);
+  assert.deepEqual(fs.readdirSync(state), ["welcome.json"], "no tmp file left behind");
+  // re-saving settings after completion keeps it complete
+  await w2.save({ name: "Ada L", provider: "nous", model: "deepseek/deepseek-v4-flash-0731" });
+  assert.equal(await w2.setupComplete(), true);
+  const r = await w2.reset();
+  assert.deepEqual([r.done, r.setup_complete], [false, false]);
+  assert.equal(await createWelcome({ configDir: cfg, stateDir: state }).setupComplete(), false);
+  assert.match(fs.readFileSync(path.join(cfg, "models.toml"), "utf8"), /deepseek-v4-flash-0731/);
+});
+
+test("an old welcome.json without the new fields still reads, as not complete", async () => {
+  const { cfg, state } = setup();
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "welcome.json"), JSON.stringify({ name: "Old", provider: "nous", model: "m", by: "x", at: "2026-01-01T00:00:00Z" }));
+  const w = createWelcome({ configDir: cfg, stateDir: state });
+  const g = await w.get();
+  assert.deepEqual([g.done, g.name, g.setup_complete], [true, "Old", false]);
+});

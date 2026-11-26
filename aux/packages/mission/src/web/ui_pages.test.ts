@@ -25,7 +25,7 @@ async function withServer(flow: ReturnType<typeof flowState>, fn: (base: string)
   }
 }
 
-const base = { welcome_done: true, mission_id: "m1", team: { size: 2, joined: 1 }, machines_online: 1 };
+const base = { setup_complete: true, welcome_done: true, mission_id: "m1", team: { size: 2, joined: 1 }, machines_online: 1 };
 
 test("serves the four pages, the flow bar module and its css with the right types", async () => {
   await withServer(flowState(base), async (url) => {
@@ -52,22 +52,25 @@ test("serves the four pages, the flow bar module and its css with the right type
 
 test("/mission forwards by flow state", async () => {
   const cases: Array<[string, Partial<typeof base>, string | null]> = [
-    ["no welcome", { welcome_done: false, mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/welcome.html"],
-    ["welcome, no mission", { mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/mission-setup.html"],
-    ["mission, no team", { team: { size: 2, joined: 0 } }, "/mission/static/team.html"],
-    ["all done", {}, "/mission/static/operate.html"],
+    ["no welcome", { setup_complete: false, welcome_done: false, mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/welcome.html"],
+    ["welcome, no mission", { setup_complete: false, mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/mission-setup.html"],
+    ["mission, no team", { setup_complete: false, team: { size: 2, joined: 0 } }, "/mission/static/team.html"],
+    ["steps done, Finish not pressed", { setup_complete: false }, "/mission/static/team.html"],
+    ["complete, nothing online", { machines_online: 0 }, null],
+    ["complete, mission gone", { mission_id: null }, null],
+    ["all done", {}, null],
   ];
   for (const [name, patch, want] of cases) {
     await withServer(flowState({ ...base, ...patch }), async (url) => {
       const r = await fetch(`${url}/mission`, { redirect: "manual" });
       assert.equal(r.status, 302, name);
       const r2 = await fetch(`${url}${r.headers.get("location")}`, { redirect: "manual" });
-      if (want) {
-        assert.equal(r2.status, 302, name);
-        assert.equal(r2.headers.get("location"), want, name);
-      } else {
-        assert.equal(r2.status, 200, name);
-        assert.match(r2.headers.get("content-type") ?? "", /text\/html/);
+      assert.equal(r2.status, 302, name);
+      assert.equal(r2.headers.get("location"), want ?? "/mission/static/operate.html", name);
+      if (!want) {
+        const r3 = await fetch(`${url}/mission/static/operate.html`, { redirect: "manual" });
+        assert.equal(r3.status, 200, name);
+        assert.match(r3.headers.get("content-type") ?? "", /text\/html/);
       }
     });
   }
@@ -81,7 +84,7 @@ test("GET /mission/api/flow answers from the flow port", async () => {
 });
 
 test("late-bound service.welcome forwards /mission/ and the legacy setup page by step", async () => {
-  const flow = flowState({ ...base, welcome_done: false, mission_id: null, team: { size: 0, joined: 0 } });
+  const flow = flowState({ ...base, setup_complete: false, welcome_done: false, mission_id: null, team: { size: 0, joined: 0 } });
   const service = { welcome: { welcome: {} as never, flow: { get: async () => flow }, owner: () => "owner@example.test" } };
   const handler = createMissionHandler({ service: service as never });
   const server = http.createServer((req, res) => {
@@ -98,4 +101,33 @@ test("late-bound service.welcome forwards /mission/ and the legacy setup page by
   } finally {
     server.close();
   }
+});
+
+test("operate.html forwards to the current step before Finish and opens after it; settings pages stay reachable", async () => {
+  const pre = { setup_complete: false };
+  const cases: Array<[string, Partial<typeof base>, string]> = [
+    ["no welcome", { ...pre, welcome_done: false, mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/welcome.html"],
+    ["no mission", { ...pre, mission_id: null, team: { size: 0, joined: 0 } }, "/mission/static/mission-setup.html"],
+    ["no finish", pre, "/mission/static/team.html"],
+  ];
+  for (const [name, patch, want] of cases) {
+    await withServer(flowState({ ...base, ...patch }), async (url) => {
+      const r = await fetch(`${url}/mission/static/operate.html`, { redirect: "manual" });
+      assert.equal(r.status, 302, name);
+      assert.equal(r.headers.get("location"), want, name);
+      assert.equal((await fetch(`${url}/mission/static/setup.html`, { redirect: "manual" })).headers.get("location"), want, name);
+    });
+  }
+  await withServer(flowState({ ...base, machines_online: 0 }), async (url) => {
+    assert.equal((await fetch(`${url}/mission/static/operate.html`, { redirect: "manual" })).status, 200);
+    for (const p of ["welcome.html", "mission-setup.html", "team.html"]) assert.equal((await fetch(`${url}/mission/static/${p}`, { redirect: "manual" })).status, 200, p);
+  });
+});
+
+test("minion flow forwards to the join page before Finish", async () => {
+  await withServer(flowState({ ...base, role: "minion", setup_complete: false, join: { state: "none" } }), async (url) => {
+    const r = await fetch(`${url}/mission/static/operate.html`, { redirect: "manual" });
+    assert.equal(r.headers.get("location"), "/mission/static/join.html");
+    assert.equal((await fetch(`${url}/mission/`, { redirect: "manual" })).headers.get("location"), "/mission/static/join.html");
+  });
 });
