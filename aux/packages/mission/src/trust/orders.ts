@@ -148,7 +148,8 @@ export function createOrderGrouping(): OrderGrouping {
       const card = rid ? st.orderOf.get(rid) : undefined;
       const row = card?.rows.find((r) => r.request_id === rid);
       if (card && row) {
-        const d = (str(p, "decision") ?? str(p, "outcome") ?? "").toLowerCase();
+        // The core's approval_decided payload (audit.Approval) has no decision field: a deny is recorded with reason "denied" (broker Decide).
+        const d = (str(p, "decision") ?? str(p, "outcome") ?? str(p, "reason") ?? "").toLowerCase();
         row.state = ev.kind === "approval_expired" ? "expired" : d.startsWith("deny") || d === "denied" ? "denied" : "approved";
         refresh(card);
       }

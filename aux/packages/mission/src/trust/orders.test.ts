@@ -46,3 +46,9 @@ test("rows without mode_rule keep the single approval message", () => {
   assert.equal(out[0]!.msg_id.startsWith("order:"), false);
   assert.equal(out[0]!.refs.request_id, "z");
 });
+
+test("the core's approval_decided carries reason denied (no decision field): the row shows denied, not approved", () => {
+  const out = project([req("a", "n1"), mark("a"), req("b", "n1"), mark("b"), ev("approval_decided", { request_id: "a", reason: "denied" }), ev("approval_decided", { request_id: "b", reason: "approved" })]);
+  const card = out.find((m) => m.msg_id.startsWith("order:")) as OrderCard;
+  assert.deepEqual(card.rows.map((r) => r.state), ["denied", "approved"]);
+});
