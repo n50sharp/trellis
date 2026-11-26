@@ -147,7 +147,7 @@ func (s *Server) paneSocketPath() string {
 	if p := strings.TrimSpace(os.Getenv("TRELLIS_PANE_SOCKET")); p != "" {
 		return p
 	}
-	return DefaultPaneSocket
+	return platformPaneSocket()
 }
 
 func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw json.RawMessage) (any, int, *errs.Error) {
@@ -290,7 +290,7 @@ func (s *Server) dialPane(ctx context.Context) (net.Conn, error) {
 	}
 	path := s.paneSocketPath()
 	if runtime.GOOS == "windows" && strings.HasPrefix(path, `\\`) {
-		return nil, fmt.Errorf("named pipe %s needs Server.PaneDial", path)
+		return dialPanePipe(ctx, path)
 	}
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", path)
