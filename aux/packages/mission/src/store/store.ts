@@ -102,6 +102,11 @@ const DERIVED_TABLES = ["mission_modes", "mission_tasks", "missions", "mission_s
 
 const STATE_CHECK = MISSION_STATES.map((s) => `'${s}'`).join(",");
 
+// Indexes on columns that older databases get from ALTER TABLE: created only after migrateMissions().
+const MIGRATED_INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS missions_archived ON missions(archived);
+`;
+
 const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS missions (
   mission_id TEXT PRIMARY KEY,
@@ -133,7 +138,6 @@ CREATE TABLE IF NOT EXISTS missions (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS missions_state ON missions(state);
-CREATE INDEX IF NOT EXISTS missions_archived ON missions(archived);
 CREATE TABLE IF NOT EXISTS mission_tasks (
   mission_id TEXT NOT NULL REFERENCES missions(mission_id),
   step_no INTEGER NOT NULL,
@@ -261,7 +265,11 @@ export class MissionStore {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
     this.db.exec(BASE_SQL);
     this.db.exec(DERIVED_SQL);
-    // A fleet.db made before spec 012 has a missions table without the mode columns.
+    this.migrateMissions();
+  }
+
+  /** Idempotent: add columns missing from an older missions table, then the indexes that need them. */
+  private migrateMissions(): void {
     const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
     for (const [c, ddl] of [
       ["name", "TEXT"],
@@ -277,6 +285,7 @@ export class MissionStore {
     ] as const) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE missions ADD COLUMN ${c} ${ddl}`);
     }
+    this.db.exec(MIGRATED_INDEX_SQL);
   }
 
   close(): void {
@@ -310,6 +319,7 @@ export class MissionStore {
     this.cache.clear();
     for (const t of DERIVED_TABLES) this.db.exec(`DROP TABLE IF EXISTS ${t}`);
     this.db.exec(DERIVED_SQL);
+    this.migrateMissions();
     this.setCursor(0);
   }
 

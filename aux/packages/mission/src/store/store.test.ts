@@ -243,3 +243,32 @@ test("archive and unarchive record events, hide from default list, and survive r
     }
   });
 });
+
+// D2 (v0.10.1): a mission.db made by 0.9.21 has no name/archived/... columns; opening it must migrate before indexing.
+test("opens a 0.9.21-shaped mission.db: columns migrated before the archived index", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = mkdtempSync(join(tmpdir(), "mission-old-"));
+  const path = join(dir, "mission.db");
+  try {
+    const old = new DatabaseSync(path);
+    old.exec(`CREATE TABLE missions (
+      mission_id TEXT PRIMARY KEY, text TEXT NOT NULL, objective TEXT,
+      success_criteria TEXT NOT NULL DEFAULT '[]', scope TEXT, area_asset TEXT,
+      apps TEXT NOT NULL DEFAULT '[]', time_window TEXT, constraints TEXT NOT NULL DEFAULT '[]',
+      interests TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL, plan_revision INTEGER NOT NULL DEFAULT 0,
+      planned_by TEXT, created_by TEXT, report_ref TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO missions (mission_id, text, state, created_at, updated_at) VALUES ('m1','old','active','t','t');`);
+    old.close();
+    for (let i = 0; i < 2; i++) { // second open proves idempotence
+      const store = new MissionStore(path);
+      const cols = (store.db.prepare("PRAGMA table_info(missions)").all() as { name: string }[]).map((c) => c.name);
+      assert.ok(cols.includes("archived") && cols.includes("name"));
+      const idx = store.db.prepare("PRAGMA index_list(missions)").all() as { name: string }[];
+      assert.ok(idx.some((x) => x.name === "missions_archived"));
+      assert.equal((store.db.prepare("SELECT archived FROM missions WHERE mission_id='m1'").get() as { archived: number }).archived, 0);
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
