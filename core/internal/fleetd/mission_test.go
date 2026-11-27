@@ -189,15 +189,48 @@ func TestMissionBrowserExtensionOriginAndProxy(t *testing.T) {
 		}
 	}
 
-	// Same chrome-extension origin on /mission/api/other still 403s for the owner.
-	if resp, _ := missionDo(t, g, g.owner, "POST", "/mission/api/other", map[string]string{"x": "1"}, extHdr); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("owner POST /mission/api/other with ext origin = %d, want 403", resp.StatusCode)
+	// Same chrome-extension origin on /mission/api/other or /mission/api/assistant still 403s for the owner.
+	for _, p := range []string{"/mission/api/other", "/mission/api/assistant"} {
+		if resp, _ := missionDo(t, g, g.owner, "POST", p, map[string]string{"x": "1"}, extHdr); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("owner POST %s with ext origin = %d, want 403", p, resp.StatusCode)
+		}
 	}
 
-	// Non-extension cross-site origin on /mission/api/browser/pair still 403s.
+	// Owner GET+POST /mission/api/assist and /mission/api/assist/approval succeed with chrome-extension origin.
+	for _, tc := range []struct {
+		method, reqPath, wantBody string
+		body                      any
+	}{
+		{"GET", "/mission/api/assist?screen=browser", "aux:/mission/api/assist", nil},
+		{"POST", "/mission/api/assist", "aux:/mission/api/assist", map[string]string{"screen": "browser", "text": "hi"}},
+		{"POST", "/mission/api/assist/approval", "aux:/mission/api/assist/approval", map[string]string{"request_id": "r1", "decision": "approve"}},
+	} {
+		resp, body := missionDo(t, g, g.owner, tc.method, tc.reqPath, tc.body, extHdr)
+		if resp.StatusCode != http.StatusOK || body != tc.wantBody {
+			t.Fatalf("owner %s %s = %d %q, want 200 %q", tc.method, tc.reqPath, resp.StatusCode, body, tc.wantBody)
+		}
+		<-seen
+	}
+
+	// Non-owner and tagged device with chrome-extension origin still 403 on /mission/api/assist*.
+	for _, from := range []*tailnet.FakeNode{g.other, g.tagged} {
+		if resp, _ := missionDo(t, g, from, "GET", "/mission/api/assist?screen=browser", nil, extHdr); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s GET /mission/api/assist = %d, want 403", from.Self().Host, resp.StatusCode)
+		}
+		if resp, _ := missionDo(t, g, from, "POST", "/mission/api/assist", map[string]string{"text": "hi"}, extHdr); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s POST /mission/api/assist = %d, want 403", from.Self().Host, resp.StatusCode)
+		}
+		if resp, _ := missionDo(t, g, from, "POST", "/mission/api/assist/approval", map[string]string{"request_id": "r1", "decision": "approve"}, extHdr); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s POST /mission/api/assist/approval = %d, want 403", from.Self().Host, resp.StatusCode)
+		}
+	}
+
+	// Non-extension cross-site origin on /mission/api/browser/pair and /mission/api/assist still 403s.
 	evilHdr := http.Header{"Origin": {"https://evil.example.com"}, "Sec-Fetch-Site": {"cross-site"}}
-	if resp, _ := missionDo(t, g, g.owner, "POST", "/mission/api/browser/pair", map[string]string{"code": "123"}, evilHdr); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("owner POST pair with https origin = %d, want 403", resp.StatusCode)
+	for _, p := range []string{"/mission/api/browser/pair", "/mission/api/assist"} {
+		if resp, _ := missionDo(t, g, g.owner, "POST", p, map[string]string{"code": "123"}, evilHdr); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("owner POST %s with https origin = %d, want 403", p, resp.StatusCode)
+		}
 	}
 
 	// WebSocket upgrade on /mission/api/browser/session is proxied to the aux socket.

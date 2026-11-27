@@ -153,7 +153,7 @@ func (r *Runtime) canvasSameOrigin(q *http.Request) bool {
 		return false
 	}
 	o := q.Header.Get("Origin")
-	browserExt := strings.HasPrefix(q.URL.Path, "/mission/api/browser/") && isChromeExtensionOrigin(o)
+	browserExt := isBrowserExtAllowedPath(q.URL.Path) && isChromeExtensionOrigin(o)
 	if s := q.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" && !(browserExt && s == "cross-site") {
 		return false
 	}
@@ -165,6 +165,12 @@ func (r *Runtime) canvasSameOrigin(q *http.Request) bool {
 	}
 	u, err := url.Parse(o)
 	return err == nil && u.Host == q.Host && r.canvasOwnHost(u.Host)
+}
+
+func isBrowserExtAllowedPath(path string) bool {
+	return strings.HasPrefix(path, "/mission/api/browser/") ||
+		path == "/mission/api/assist" ||
+		strings.HasPrefix(path, "/mission/api/assist/")
 }
 
 func isChromeExtensionOrigin(origin string) bool {
