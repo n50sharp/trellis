@@ -55,7 +55,7 @@ planner's skills.
 |---|---|---|---|
 | B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | released v0.10.0 (ryzen + Linux minion) |
 | B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | released v0.10.0 (ryzen + Linux minion) |
-| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Not fixed | found 27 Nov (v0.10.0 upgrade), waits for Cheng |
+| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Not fixed | asked (suggested for v0.10.1; Cheng to decide) |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
@@ -81,6 +81,6 @@ first) once every item below is on main; then only the changed items are checked
 Not in v0.10.0: R24 (harness as capable as Hermes; comparison done, batches A/B/C waiting for Cheng's choice).
 
 ### Planned (Cheng, 27 Nov; each built only when Cheng approves it)
-- **v0.10.1:** R26 version number in every Trellis panel title and the browser extension; R27 full Nous model list in the model picker, fetched live from the Nous API or MCP; R29 ember colour scheme.
+- **v0.10.1:** R26 version number in every Trellis panel title and the browser extension; R27 full Nous model list in the model picker, fetched live from the Nous API or MCP; R29 ember colour scheme (lighter tone). Suggested to add: D2 upgrade crash-loop fix (Cheng to confirm).
 - **v0.10.2:** R24 Trellis harness enhancements (Cheng decides which of batches A / B / C in `docs/harness-vs-hermes.md`).
 - **v0.11.0:** R28 control of non-web apps.
