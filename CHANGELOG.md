@@ -4,7 +4,9 @@ One file for what Cheng asked for, what is done, and what goes into each beta re
 Rules (Cheng, 27 Nov 2026):
 1. Changes and bug fixes are **collected**, not built and pushed one by one. Cheng reviews the list and says
    when to build and push a release.
-2. Beta releases are versioned from **v0.0.1** (see "Releases" below).
+2. Beta releases are versioned. Cheng asked for v0.0.1, then chose **v0.10.0** for the first beta release
+   (Trellis only installs a version higher than the one it has, and the machines run 0.9.x builds). Later beta
+   releases count up from there (v0.10.1, v0.11.0, ...).
 3. Every request Cheng makes is written here first, with its status.
 
 Status words: **asked** (written down, nothing started) · **approved** (Cheng said build it) · **building** ·
@@ -35,7 +37,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | building |
 | R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | partly: effibit01 on internal 0.9.19-ui, held |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
-| R22 | 27 Nov | Start version control: this beta release is v0.0.1 | asked |
+| R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
 
 Offered, not asked yet: Agent Chat remembering more than the last 6 messages; the chat agent sharing the
@@ -48,9 +50,11 @@ planner's skills.
 
 ## Releases
 
-Beta releases start at **v0.0.1**. Before that, the machines ran internal builds numbered 0.9.x-ui (the last
+Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machines ran internal builds numbered 0.9.x-ui (the last
 ones: 0.9.20-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01, 0.9.21-ui being installed on ryzen and
 the Linux minion now).
 
-### v0.0.1 (not released yet)
-Will contain everything marked "on main" or "building" above once Cheng approves the release.
+### v0.10.0 (not released yet)
+Will contain everything marked "on main" or "building" above. Built and pushed to ryzen, the Linux minion and
+effibit01 only when Cheng approves it. Until then nothing new is shipped (Cheng, 27 Nov): the internal 0.9.21-ui update
+now finishing on ryzen and the Linux minion, and the two cards still building (R18, R19), are the last work let through.
