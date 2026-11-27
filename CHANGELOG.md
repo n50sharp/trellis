@@ -34,7 +34,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R16 | 27 Nov | Browser extension at the minion end | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
 | R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
 | R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | on main (v0.10.0) |
-| R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | building |
+| R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | on main (v0.10.0) |
 | R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | effibit01 on internal 0.9.21-ui (27 Nov); gets v0.10.0 with the others |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
