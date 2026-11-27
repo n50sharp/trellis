@@ -123,3 +123,29 @@ test("egressModelsGet asks the core socket for /egress/<provider>/v1/models and 
     srv.close();
   }
 });
+
+test("D3: models_catalog returns source live with many models from a fake 200 response and never leaks the key", async () => {
+  const dir = tmp();
+  const sock = path.join(dir, "core.sock");
+  const many = Array.from({ length: 410 }, (_, i) => ({ id: `nous/model-${i + 1}`, context_length: 131072 }));
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/egress/nous/v1/models" && req.headers["x-trellis-purpose"] === "model") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: many }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((r) => srv.listen(sock, r));
+  try {
+    const cat = createModelsCatalog({ stateDir: dir, get: egressModelsGet(sock) });
+    const res = await cat.list("nous");
+    assert.equal(res.source, "live");
+    assert.equal(res.models.length, 410);
+    assert.equal(res.message, "");
+    assert.ok(!JSON.stringify(res).includes(KEY));
+  } finally {
+    srv.close();
+  }
+});

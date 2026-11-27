@@ -31,6 +31,7 @@ import (
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/telemetry"
+	"trellis.dev/core/internal/version"
 )
 
 const (
@@ -556,5 +557,99 @@ func TestStreamingResponseKeepsRequestBodyOpenForUpstream(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || string(body) != "ok" {
 		t.Fatalf("body %q err=%v rec=%v", body, err, e.rec.Snapshot())
+	}
+}
+
+func TestDefaultUserAgentAndCallerOverride(t *testing.T) {
+	var seenUA []string
+	e := newEnv(t, "agent:coder", anthropicProfile, func(w http.ResponseWriter, r *http.Request) {
+		seenUA = append(seenUA, r.Header.Get("User-Agent"))
+		w.WriteHeader(200)
+	})
+
+	// 1. Caller omits User-Agent (like Node's http.request): core sets Trellis/<version>.
+	req := httptest.NewRequest("GET", "/egress/anthropic/v1/models", nil).WithContext(api.WithPrincipal(context.Background(), "agent:coder", api.Peer{PID: 4242}))
+	rw := httptest.NewRecorder()
+	e.h.ServeHTTP(rw, req)
+	if rw.Code != 200 {
+		t.Fatalf("no-UA status = %d body=%s", rw.Code, rw.Body.String())
+	}
+
+	// 2. Caller sets an empty User-Agent: core still sets Trellis/<version>.
+	reqEmpty := httptest.NewRequest("GET", "/egress/anthropic/v1/models", nil).WithContext(api.WithPrincipal(context.Background(), "agent:coder", api.Peer{PID: 4242}))
+	reqEmpty.Header.Set("User-Agent", "")
+	rwEmpty := httptest.NewRecorder()
+	e.h.ServeHTTP(rwEmpty, reqEmpty)
+	if rwEmpty.Code != 200 {
+		t.Fatalf("empty-UA status = %d", rwEmpty.Code)
+	}
+
+	// 3. Caller sets a custom User-Agent: core preserves it.
+	resp := e.do("GET", "/egress/anthropic/v1/models", map[string]string{"User-Agent": "CustomClient/2.0"}, "")
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("custom-UA status = %d", resp.StatusCode)
+	}
+
+	wantDefault := "Trellis/" + version.Version + " (+https://trellis)"
+	if len(seenUA) != 3 || seenUA[0] != wantDefault || seenUA[1] != wantDefault || seenUA[2] != "CustomClient/2.0" {
+		t.Fatalf("upstream User-Agent headers = %q, want [%q, %q, %q]", seenUA, wantDefault, wantDefault, "CustomClient/2.0")
+	}
+	if strings.Contains(seenUA[0], "Go-http-client") {
+		t.Fatalf("default User-Agent must not be Go-http-client: %q", seenUA[0])
+	}
+}
+
+func TestAuxPrincipalModelListOnMissionerProfile(t *testing.T) {
+	const missionerOnly = `
+[profile.nous]
+base_url = "https://api.trellis.internal"
+secret = "anthropic"
+header = "authorization"
+scheme = "Bearer"
+agents = ["missioner"]
+`
+	var gotAuth string
+	e := newEnv(t, "aux", missionerOnly, func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"hermes-4-70b"}]}`)
+	})
+
+	// aux gets through for GET .../v1/models with X-Trellis-Purpose: model even though agents = ["missioner"].
+	resp := e.do("GET", "/egress/nous/v1/models", map[string]string{"X-Trellis-Purpose": "model"}, "")
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "hermes-4-70b") {
+		t.Fatalf("aux model list: status %d body %q", resp.StatusCode, body)
+	}
+	if gotAuth != "Bearer "+testSecret {
+		t.Fatalf("upstream authorization = %q, want Bearer secret", gotAuth)
+	}
+	if decs := e.decisions(); len(decs) != 1 || decs[0]["decision"] != "permit" {
+		t.Fatalf("expected audited permit decision, got %v", decs)
+	}
+
+	// Missing purpose, wrong method, or non-models route remain forbidden for aux.
+	for _, tc := range []struct {
+		method string
+		path   string
+		hdr    map[string]string
+	}{
+		{"GET", "/egress/nous/v1/models", nil},
+		{"POST", "/egress/nous/v1/models", map[string]string{"X-Trellis-Purpose": "model"}},
+		{"GET", "/egress/nous/v1/chat/completions", map[string]string{"X-Trellis-Purpose": "model"}},
+	} {
+		r := e.do(tc.method, tc.path, tc.hdr, "")
+		if r.StatusCode != 403 || errorCode(t, r) != errs.EForbidden {
+			t.Errorf("%s %s %v: status %d, want 403 E_FORBIDDEN", tc.method, tc.path, tc.hdr, r.StatusCode)
+		}
+	}
+
+	// Other non-listed agents are still forbidden even on GET .../v1/models with purpose=model.
+	eOther := newEnv(t, "agent:stranger", missionerOnly, func(w http.ResponseWriter, r *http.Request) {})
+	rOther := eOther.do("GET", "/egress/nous/v1/models", map[string]string{"X-Trellis-Purpose": "model"}, "")
+	if rOther.StatusCode != 403 || errorCode(t, rOther) != errs.EForbidden {
+		t.Fatalf("stranger model list: status %d, want 403 E_FORBIDDEN", rOther.StatusCode)
 	}
 }

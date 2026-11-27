@@ -22,6 +22,7 @@ import (
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/telemetry"
+	"trellis.dev/core/internal/version"
 )
 
 // Secrets is the vault as the proxy sees it (T022 plugs in core/internal/vault). Use returns the value of
@@ -146,7 +147,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	if !isAgent {
 		agentID = principal
 	}
-	if !slices.Contains(p.Agents, agentID) && !slices.Contains(p.Agents, "*") {
+	if !slices.Contains(p.Agents, agentID) && !slices.Contains(p.Agents, "*") && !auxModelListAllowed(principal, r, rest) {
 		return http.StatusForbidden, errs.New(errs.EForbidden, fmt.Sprintf("principal %q may not use egress profile %q", principal, name))
 	}
 	for _, seg := range strings.Split(rest, "/") {
@@ -172,6 +173,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		Context: policy.Context{Risk: 2},
 	}
 	dec := h.decide(preq)
+	if dec.Effect != policy.Forbid && dec.Effect != policy.Permit && auxModelListAllowed(principal, r, rest) {
+		dec = openDecision() // prototype rule: aux model-list is permitted by default, still audited
+	}
 	h.recordDecision(r.Context(), principal, agentID, isAgent, preq, dec)
 	switch dec.Effect {
 	case policy.Permit:
@@ -193,6 +197,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		if strings.HasPrefix(k, "X-Trellis-") {
 			delete(out, k)
 		}
+	}
+	if strings.TrimSpace(out.Get("User-Agent")) == "" {
+		out.Set("User-Agent", defaultUserAgent())
 	}
 	lane := strings.TrimSpace(r.Header.Get("X-Trellis-Lane"))
 	credential := ""
@@ -398,4 +405,21 @@ func DefaultClientWith(p Prototype) *http.Client {
 		tr.Proxy = http.ProxyURL(p.UpstreamProxy)
 	}
 	return &http.Client{Transport: tr}
+}
+
+func defaultUserAgent() string {
+	v := strings.TrimSpace(version.Version)
+	if v == "" {
+		v = "dev"
+	}
+	return "Trellis/" + v + " (+https://trellis)"
+}
+
+// auxModelListAllowed lets the aux principal list models (GET .../v1/models with purpose "model")
+// on any provider egress profile, even when older configs list only specific agents like "missioner".
+func auxModelListAllowed(principal string, r *http.Request, rest string) bool {
+	return principal == "aux" &&
+		r.Method == http.MethodGet &&
+		(rest == "v1/models" || rest == "models") &&
+		strings.TrimSpace(r.Header.Get("X-Trellis-Purpose")) == "model"
 }
