@@ -183,3 +183,14 @@ test("minion-operate.html: ember theme, assist-panel.css, no plan board, team or
   assert.doesNotMatch(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /innerHTML/);
   assert.doesNotMatch(readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8"), /url\(|#[0-9a-f]{3,6}\b/i);
 });
+
+test("minion page Menu drop-down stacks above the Agent Chat and Tasks columns", () => {
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  const m = css.match(/(?:^|\n)\.topbar\s*\{([^}]*)\}/);
+  assert.ok(m, "missing CSS rule for .topbar");
+  const topbar = m[1];
+  assert.match(topbar, /position\s*:\s*relative\s*;/);
+  assert.match(topbar, /overflow\s*:\s*visible\s*;/);
+  const z = Number((topbar.match(/z-index\s*:\s*(\d+)\s*;/) || [])[1]);
+  assert.ok(z > 1, "topbar must sit above ember.css body > * z-index:1 siblings");
+});

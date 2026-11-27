@@ -27,6 +27,11 @@ body {
 }
 
 .topbar {
+  /* ember.css puts every body child in its own z-index:1 stacking context; lift the header so the Menu
+     drop-down paints above the later Tasks / Agent Chat columns (same fix as operate.css). */
+  position: relative;
+  z-index: 30;
+  overflow: visible;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
