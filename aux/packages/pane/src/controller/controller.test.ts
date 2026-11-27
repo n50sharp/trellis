@@ -496,4 +496,17 @@ describe("open waits for the page load", () => {
     assert.deepEqual(ctl.list().map((x) => x.pane_id).sort(), [otherSession.pane.pane_id, otherAgent.pane.pane_id, owner.pane.pane_id].sort());
     await ctl.closeAll("stop");
   });
+
+  test("a pane the agent opens in a task's session inherits the task stamp (the trust-mode gate finds the mission); owner panes and other sessions do not", async () => {
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    await ctl.open({ agentId: "a", sessionId: "s1", url: "https://shop.example.test/", stamp: { task_id: "t1", mission_id: "m1" } });
+    const own = await ctl.open({ agentId: "a", sessionId: "s1", url: "https://shop.example.test/orders" });
+    const owner = await ctl.open({ agentId: "a", sessionId: "s1", url: "https://shop.example.test/o", stamp: { source: "owner_open_app" } });
+    const other = await ctl.open({ agentId: "a", sessionId: "s2", url: "https://shop.example.test/x" });
+    assert.deepEqual(ctl.get(own.pane.pane_id)!.ev.stamp, { task_id: "t1", mission_id: "m1" });
+    assert.equal(ctl.get(owner.pane.pane_id)!.ev.stamp?.task_id, undefined);
+    assert.equal(ctl.get(other.pane.pane_id)!.ev.stamp, undefined);
+    await ctl.closeAll("stop");
+  });
 });

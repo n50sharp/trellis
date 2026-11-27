@@ -145,9 +145,12 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
       return { name: skill.name, description: skill.description, version: skill.version ?? "", entries, valid: !err, ...(err ? { reason: err } : {}) };
     });
 
+  // This node's id the way fleet.ts selfId finds it: fleet.status.node_id, else the core hello (the live core answers it there).
   const isSelf = async (node: string): Promise<boolean> => {
     const st = (await port.call("fleet.status", {}).catch(() => null)) as { node_id?: unknown } | null;
-    return typeof st?.node_id === "string" && st.node_id === node;
+    const hello = typeof st?.node_id === "string" && st.node_id ? undefined : ((await port.hello?.().catch(() => undefined)) as { node_id?: unknown } | undefined);
+    const id = typeof st?.node_id === "string" && st.node_id ? st.node_id : typeof hello?.node_id === "string" ? hello.node_id : "";
+    return id !== "" && id === node;
   };
 
   const modes = createModes({

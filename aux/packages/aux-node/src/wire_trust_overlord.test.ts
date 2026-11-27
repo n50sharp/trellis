@@ -10,6 +10,7 @@ import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { wireTrustOverlord } from "./wire_trust_overlord.ts";
+import { wireTrustMinion } from "./wire_trust_minion.ts";
 
 type Ev = { seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown>; node_id?: string; imported?: number; import_seq?: number };
 
@@ -18,8 +19,9 @@ class FakeCore implements MissionsCorePort {
   ledger: Ev[] = [];
   imported: Ev[] = [];
   nodes: Array<Record<string, unknown>> = [{ node_id: "n1", state: "active", scopes: ["view", "work"] }];
+  helloNode: string | undefined;
   async hello() {
-    return { role: "overlord" };
+    return { role: "overlord", ...(this.helloNode ? { node_id: this.helloNode } : {}) };
   }
   async call<T>(method: string, params?: unknown): Promise<T> {
     if (method === "fleet.send") {
@@ -264,6 +266,31 @@ test("replicated minion approvals (request_id only) join the order card through 
     assert.equal(cards.length, 1, JSON.stringify(chat.body));
     assert.deepEqual(cards[0]!.rows!.map((r) => [r.request_id, r.node]).sort(), [["req-n1", "n1"], ["req-n2", "n2"]]);
   } finally {
+    server.close();
+    await h.close();
+  }
+});
+
+test("a mode set for a step on the main machine goes to this node's own pane gate (live check 27 Nov: fleet.status carries no node_id, the core hello does)", async () => {
+  const core = new FakeCore();
+  core.helloNode = "n-main"; // fleet.status answers { nodes } only
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const { server, get } = await serve(h);
+  let gate: ((a: Record<string, unknown>) => { decision: string }) | null = null;
+  const off = wireTrustMinion({ port: core as never, paneController: { setModeGate: (g: never) => void (gate = g) }, onError: (e) => assert.fail(String(e)), local: true });
+  try {
+    await core.ledgerAppend([
+      { kind: "mission_created", payload: { mission_id: "m7", text: "t", objective: "o", success_criteria: ["c"], scope: "", apps: [], constraints: [], interests: [], state: "draft" } },
+      { kind: "mission_planned", payload: { mission_id: "m7", revision: 1, planned_by: "overlord", steps: [{ step_no: 1, assignee: "minion:n-main", instruction: "click" }] } },
+    ]);
+    await h.poll();
+    const set = await get("/mission/api/m7/mode", { method: "POST", body: JSON.stringify({ mode: "operator" }) });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    const act = { kind: "click", label: "Agents", origin: "http://app.test", irreversible: false, irreversible_class: "none", state_changing: true, mission_id: "m7" };
+    assert.equal(gate!(act).decision, "confirm", "Operator mode reached the main machine's gate");
+    assert.ok(!core.sent.some((m) => m.kind === "mission.mode"), "no fleet message to itself");
+  } finally {
+    await off();
     server.close();
     await h.close();
   }

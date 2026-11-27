@@ -100,6 +100,8 @@ export class PaneController {
   private readonly o: ControllerOptions;
   private readonly panes = new Map<string, Pane>();
   private modeGate: ModeGate | null = null;
+  /** agent + session -> the mission task running in that session (set when its stamped pane opens, dropped when the task ends). */
+  private readonly taskSessions = new Map<string, { task_id: string; mission_id?: string }>();
   private canvas: { main?: string; second?: string } = {};
 
   constructor(o: ControllerOptions) {
@@ -145,7 +147,17 @@ export class PaneController {
       const page = await attachPage(cdp);
       await proxyAuth(page, this.o.proxyUser ?? PROXY_USER, launch.proxy_token);
       await page.send("Page.enable").catch(() => {});
-      const ev: EventCtx = { agentId: params.agentId, sessionId: params.sessionId, ...(params.stamp ? { stamp: { ...params.stamp } } : {}) };
+      // A mission task's pane carries the task stamp (mission_id, task_id) and its turn's session. A pane the agent opens
+      // itself (pane_open) in that turn has no stamp, so the trust-mode gate could not find the mission's mode and let its
+      // clicks through unasked: it inherits the stamp of the task running in its session (never an owner-opened pane).
+      let stamp = params.stamp ? { ...params.stamp } : undefined;
+      const sk = params.sessionId ? `${params.agentId}\0${params.sessionId}` : "";
+      if (sk && stamp?.task_id && stamp.source !== "owner_open_app") this.taskSessions.set(sk, { task_id: stamp.task_id, ...(stamp.mission_id ? { mission_id: stamp.mission_id } : {}) });
+      else if (sk && !stamp?.task_id && stamp?.source !== "owner_open_app") {
+        const t = this.taskSessions.get(sk);
+        if (t) stamp = { ...(stamp ?? {}), task_id: t.task_id, ...(t.mission_id ? { mission_id: t.mission_id } : {}) };
+      }
+      const ev: EventCtx = { agentId: params.agentId, sessionId: params.sessionId, ...(stamp ? { stamp } : {}) };
       const t0 = performance.now();
       const lease = new Lease({ paneId: id, idleMs: this.o.idleMs, record: (payload) => appendEvent(api, ev, "lease_change", payload) });
       const pane: Pane = {
@@ -272,6 +284,7 @@ export class PaneController {
 
   /** Closes the open panes stamped with `taskId` (a mission task ended); owner-opened panes (source owner_open_app) stay. */
   async closeForTask(taskId: string, reason: string): Promise<string[]> {
+    for (const [k, t] of this.taskSessions) if (t.task_id === taskId) this.taskSessions.delete(k);
     const mine = [...this.panes.values()].filter((p) => p.ev.stamp?.task_id === taskId && p.ev.stamp?.source !== "owner_open_app");
     // A pane the agent opened itself with its pane_open tool carries no task stamp but the session of the turn that
     // opened it, the session the task's own pane was opened for: it ends with the task too (live check 27 Nov: one
