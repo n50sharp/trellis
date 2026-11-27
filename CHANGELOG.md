@@ -35,7 +35,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
 | R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | building (follow-up: picking a mission must move the tab) |
 | R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | building |
-| R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | partly: effibit01 on internal 0.9.19-ui, held |
+| R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | effibit01 on internal 0.9.19-ui; gets v0.10.0 with the others (Cheng, 27 Nov) |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
@@ -46,7 +46,7 @@ planner's skills.
 ## Bugs found (not fixed yet; fixing waits for Cheng)
 | # | Found | Bug | Status |
 |---|---|---|---|
-| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | asked |
+| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | approved for v0.10.0, building |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
