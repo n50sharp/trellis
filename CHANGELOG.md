@@ -41,7 +41,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R23 | 27 Nov | Keep this change file | done (this file) |
 | R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | approved for v0.10.0, building |
 | R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked |
-|  |  | R24 comparison written (not built): `docs/harness-vs-hermes.md`. Owner picks the batch | |
+|  |  | R24 comparison written (not built): `docs/harness-vs-hermes.md`, batches A (chat remembers, real model size up to 1M), B (agents learn: starter/shared skills, lessons after each job), C (more tools). Cheng 27 Nov: keep all on the list, decide later | asked |
 
 Offered, not asked yet: Agent Chat remembering more than the last 6 messages; the chat agent sharing the
 planner's skills.
@@ -72,4 +72,4 @@ first) once every item below is on main; then only the changed items are checked
 - R19 archive a mission, "Clean up old missions", restore (then the old missions are cleaned up on ryzen)
 - B1 minion page canvas shows the app's picture
 - B2 + R25 reliable clicking: e29 / @e29 refs, stale refs heal, click by text, pointer-only menus, x/y click
-Not in v0.10.0: R24 (harness as capable as Hermes; comparison document being written first).
+Not in v0.10.0: R24 (harness as capable as Hermes; comparison done, batches A/B/C waiting for Cheng's choice).
