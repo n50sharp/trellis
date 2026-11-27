@@ -1,0 +1,142 @@
+// Release version resolution for GET /mission/api/version (R26; docs/spec/05-design.md 2.2, 9).
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { CoreClient } from "@trellis/aux-sdk";
+
+export interface VersionBuildInfo {
+  core_version: string;
+  aux_version: string;
+  source: "core.hello" | "release.state" | "aux.manifest" | "none";
+}
+
+export interface VersionInfo {
+  version: string;
+  build: VersionBuildInfo;
+}
+
+export interface VersionResolverOptions {
+  /** Override core.hello for tests. */
+  hello?: () => Promise<{ core_version?: string; aux_version?: string }>;
+  /** Core socket/pipe override; pass null to skip core.hello. */
+  coreEndpoint?: string | null;
+  /** Node state dir; used to locate <releaseRoot>/aux/state.json. */
+  stateDir?: string;
+  /** Override aux bundle manifest.json path. */
+  manifestPath?: string;
+}
+
+const DEFAULT_LINUX_CORE_SOCKET = "/run/trellis/core/aux.sock";
+const DEFAULT_WINDOWS_CORE_PIPE = "\\\\.\\pipe\\trellis-core-aux";
+const DEFAULT_AUX_MANIFEST = path.resolve(
+  fileURLToPath(new URL("../../../../manifest.json", import.meta.url)),
+);
+
+function normalizeVersion(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.trim().replace(/^v(?=\d)/i, "");
+}
+
+function defaultCoreEndpoint(): string {
+  const fromEnv = process.env.TRELLIS_CORE_SOCKET?.trim();
+  if (fromEnv) return fromEnv;
+  return process.platform === "win32" ? DEFAULT_WINDOWS_CORE_PIPE : DEFAULT_LINUX_CORE_SOCKET;
+}
+
+async function queryCoreHello(
+  opts: VersionResolverOptions,
+): Promise<{ core_version?: string; aux_version?: string } | null> {
+  if (opts.hello) {
+    try {
+      return await opts.hello();
+    } catch {
+      return null;
+    }
+  }
+  if (opts.coreEndpoint === null) return null;
+  const endpoint = opts.coreEndpoint?.trim() || defaultCoreEndpoint();
+  if (process.platform !== "win32" && !fs.existsSync(endpoint)) {
+    return null;
+  }
+  const client = new CoreClient({ endpoint, clientVersion: "0.0.0", defaultTimeoutMs: 800 });
+  try {
+    return await client.hello({ api: ["core.v1"] }, { timeoutMs: 800 });
+  } catch {
+    return null;
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+function readReleaseStateVersion(stateDir: string | undefined): string {
+  if (!stateDir) return "";
+  const stateFile = path.join(path.dirname(path.resolve(stateDir)), "aux", "state.json");
+  try {
+    const raw = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
+      current?: string;
+      slots?: Record<string, { version?: string }>;
+    };
+    const slot = typeof raw.current === "string" ? raw.slots?.[raw.current] : undefined;
+    return normalizeVersion(slot?.version);
+  } catch {
+    return "";
+  }
+}
+
+function readAuxManifestVersion(manifestPath: string): string {
+  try {
+    const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
+      kind?: string;
+      version?: string;
+    };
+    if (raw.kind !== "aux") return "";
+    return normalizeVersion(raw.version);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Resolves the running Trellis release version from core.hello, release state
+ * (<releaseRoot>/aux/state.json), or the aux bundle manifest.json.
+ */
+export async function resolveReleaseVersion(opts: VersionResolverOptions = {}): Promise<VersionInfo> {
+  const hello = await queryCoreHello(opts);
+  const coreVer = normalizeVersion(hello?.core_version);
+  const auxVer = normalizeVersion(hello?.aux_version);
+
+  if (auxVer && auxVer !== "dev") {
+    return {
+      version: auxVer,
+      build: { core_version: coreVer, aux_version: auxVer, source: "core.hello" },
+    };
+  }
+  if (coreVer && coreVer !== "dev") {
+    return {
+      version: coreVer,
+      build: { core_version: coreVer, aux_version: auxVer, source: "core.hello" },
+    };
+  }
+
+  const stateVer = readReleaseStateVersion(opts.stateDir);
+  if (stateVer) {
+    return {
+      version: stateVer,
+      build: { core_version: coreVer, aux_version: stateVer, source: "release.state" },
+    };
+  }
+
+  const manifestVer = readAuxManifestVersion(opts.manifestPath ?? DEFAULT_AUX_MANIFEST);
+  if (manifestVer) {
+    return {
+      version: manifestVer,
+      build: { core_version: coreVer, aux_version: manifestVer, source: "aux.manifest" },
+    };
+  }
+
+  return {
+    version: "",
+    build: { core_version: coreVer || "dev", aux_version: "", source: "none" },
+  };
+}

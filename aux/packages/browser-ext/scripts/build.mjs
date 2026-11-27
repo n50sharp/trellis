@@ -13,12 +13,36 @@ const distDir = path.join(pkgRoot, "dist");
 const unpackedDir = path.join(distDir, "trellis-browser-ext");
 const zipPath = path.join(distDir, "trellis-browser-ext.zip");
 
+function parseVersionArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--version" && i + 1 < argv.length) return argv[i + 1];
+    if (argv[i].startsWith("--version=")) return argv[i].slice("--version=".length);
+  }
+  return process.env.TRELLIS_VERSION || "";
+}
+
+function toChromeVersion(raw) {
+  const m = String(raw || "").trim().replace(/^v/i, "").match(/^(\d+(?:\.\d+){0,3})/);
+  return m ? m[1] : "";
+}
+
 fs.rmSync(unpackedDir, { recursive: true, force: true });
 fs.rmSync(zipPath, { force: true });
 fs.mkdirSync(unpackedDir, { recursive: true });
 
 // 1. Copy static assets (manifest.json, sidepanel.html, css, icons).
 fs.cpSync(staticDir, unpackedDir, { recursive: true });
+
+const releaseVersion = toChromeVersion(parseVersionArg(process.argv.slice(2)));
+if (releaseVersion) {
+  const manifestPath = path.join(unpackedDir, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.version = releaseVersion;
+  if (manifest.action && typeof manifest.action === "object") {
+    manifest.action.default_title = `Trellis Browser Extension Beta v${releaseVersion}`;
+  }
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+}
 
 // 2. Strip TypeScript types from src/*.ts -> unpackedDir/*.js and rewrite .ts imports to .js.
 const tsImportRe = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;

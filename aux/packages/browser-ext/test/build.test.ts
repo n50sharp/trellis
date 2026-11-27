@@ -35,3 +35,15 @@ test("build outputs dist/trellis-browser-ext/ (unpacked) and dist/trellis-browse
   assert.ok(fs.existsSync(zipFile), "missing trellis-browser-ext.zip");
   assert.ok(fs.statSync(zipFile).size > 500, "zip file should be non-empty");
 });
+
+test("build --version stamps manifest version and action.default_title while keeping name", () => {
+  execFileSync(process.execPath, [path.join(pkgRoot, "scripts/build.mjs"), "--version", "v0.10.1-beta"], {
+    cwd: pkgRoot,
+    stdio: "pipe",
+  });
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(pkgRoot, "dist/trellis-browser-ext/manifest.json"), "utf8"));
+  assert.equal(manifest.version, "0.10.1");
+  assert.equal(manifest.name, "Trellis Browser Extension Beta");
+  assert.equal(manifest.action?.default_title, "Trellis Browser Extension Beta v0.10.1");
+});

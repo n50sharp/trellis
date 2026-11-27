@@ -321,3 +321,28 @@ test("fake extension pairs with minion over WS and attached tab appears in minio
   ws.close();
   svc.close();
 });
+
+test("minion pages serve GET /mission/api/version and /mission/static/version-label.mjs", async () => {
+  const releaseRoot = tmp();
+  const stateDir = path.join(releaseRoot, "state");
+  fs.mkdirSync(path.join(releaseRoot, "aux"), { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(releaseRoot, "aux", "state.json"),
+    JSON.stringify({
+      current: "a",
+      slots: { a: { version: "0.10.1", status: "active" }, b: { version: "", status: "idle" } },
+    }),
+  );
+
+  const { get } = await up(stateDir);
+  const verRes = await get("/mission/api/version");
+  assert.equal(verRes.status, 200);
+  assert.match(verRes.headers.get("content-type") ?? "", /application\/json/);
+  const verBody = (await verRes.json()) as { version: string; build: { source: string } };
+  assert.equal(verBody.version, "0.10.1");
+
+  const jsRes = await get("/mission/static/version-label.mjs");
+  assert.equal(jsRes.status, 200);
+  assert.equal(jsRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+});

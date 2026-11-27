@@ -116,7 +116,7 @@ fi
 EXT_PKG="${ROOT}/aux/packages/browser-ext"
 if [[ -f "${EXT_PKG}/scripts/build.mjs" ]]; then
   if [[ "${NO_AUX}" == "0" ]] && command -v node >/dev/null; then
-    node "${EXT_PKG}/scripts/build.mjs" >/dev/null || die "building @trellis/browser-ext failed"
+    node "${EXT_PKG}/scripts/build.mjs" --version "${VERSION}" >/dev/null || die "building @trellis/browser-ext failed"
   fi
   if [[ -f "${EXT_PKG}/dist/trellis-browser-ext.zip" ]]; then
     mkdir -p "${OUT}/get"

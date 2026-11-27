@@ -88,6 +88,12 @@ test("side panel shows the heading Trellis Browser Extension Beta", () => {
   assert.match(html, /<h1 class="sp-title">Trellis Browser Extension Beta<\/h1>/);
 });
 
+test("sidepanel.ts reads chrome.runtime.getManifest().version to set title and heading with version", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../src/sidepanel.ts"), "utf8");
+  assert.match(src, /chrome\??\.runtime\??\.getManifest\??\.\(\)/);
+  assert.match(src, /Trellis Browser Extension Beta v/);
+});
+
 test("side panel chat carries the mission id; history says which mission; label reads Mission: <name> or No mission selected", async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {

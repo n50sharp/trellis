@@ -13,6 +13,7 @@ import {
 
 declare const chrome: {
   runtime: {
+    getManifest?(): { version?: string };
     sendMessage(msg: unknown): Promise<{ ok: boolean; state?: BgState; error?: { code: string; message: string } }>;
     onMessage: { addListener(fn: (msg: BgState) => void): void };
   };
@@ -35,6 +36,16 @@ interface BgState {
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+{
+  const ver = chrome?.runtime?.getManifest?.()?.version?.trim().replace(/^v(?=\d)/i, "");
+  if (ver) {
+    const label = `Trellis Browser Extension Beta v${ver}`;
+    document.title = label;
+    const h1 = document.querySelector<HTMLElement>(".sp-title");
+    if (h1) h1.textContent = label;
+  }
+}
 
 const connDot = $<HTMLSpanElement>("conn-dot");
 const connStatus = $<HTMLSpanElement>("conn-status");

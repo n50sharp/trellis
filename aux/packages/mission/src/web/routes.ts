@@ -55,6 +55,7 @@ import { handleMode, type ModeApiDeps } from "../trust/api.ts";
 import { handleRecommendation } from "../trust/recommend.ts";
 import { handleAudit, type AuditDeps } from "../trust/audit.ts";
 import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
+import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "./version.ts";
 
 const FLOW_PAGES: Record<string, string> = {
   welcome: "/mission/static/welcome.html",
@@ -82,6 +83,8 @@ export interface MountMissionRoutesOptions {
   changes?: ChangesDeps;
   /** Welcome and flow ports (spec 015): serves GET /mission/api/flow and /mission/api/welcome and forwards /mission by step. */
   welcome?: WelcomeApiDeps;
+  /** Release version resolver override for GET /mission/api/version (tests). */
+  version?: VersionResolverOptions | (() => Promise<VersionInfo> | VersionInfo);
 }
 
 export interface MountedMissionRoutes {
@@ -595,6 +598,16 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         if (part === "audit") await handleAudit(deps as AuditDeps, req, res);
         else if (part.startsWith("recommendations")) await handleRecommendation(deps as Parameters<typeof handleRecommendation>[0], req, res);
         else await handleMode(deps as ModeApiDeps, req, res);
+        return true;
+      }
+
+      if (pathname === "/mission/api/version") {
+        if (method !== "GET" && method !== "HEAD") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        const info = typeof options.version === "function" ? await options.version() : await resolveReleaseVersion(options.version);
+        sendJson(res, 200, info);
         return true;
       }
 

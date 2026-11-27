@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
 import { parseTomlSubset } from "./config.ts";
 
 export const MINION_PAGES_HOST = "127.0.0.1";
@@ -38,6 +39,7 @@ const PAGES: Record<string, string> = {
   "assist-panel.mjs": "assist-panel.mjs",
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "assist-panel.css": "assist-panel.css",
+  "version-label.mjs": "version-label.mjs",
 };
 
 /** Files that come from the minionui source dir instead of the shared static dir. */
@@ -118,6 +120,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   approvals?: ChatApprovals;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
+  /** Release version resolver override for GET /mission/api/version (tests). */
+  version?: VersionResolverOptions | (() => Promise<VersionInfo> | VersionInfo);
   /** Override path to trellis-browser-ext.zip for tests. */
   extZipPath?: string;
   onError?: (err: unknown) => void;
@@ -321,6 +325,11 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     }
     if (pathname === "/get/trellis-browser-ext.zip" && (method === "GET" || method === "HEAD")) {
       return sendFile(extZipPath, method, res);
+    }
+    if (pathname === "/mission/api/version") {
+      if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
+      const info = typeof opts.version === "function" ? await opts.version() : await resolveReleaseVersion({ stateDir: opts.stateDir, ...opts.version });
+      return sendJson(res, 200, info);
     }
     if (opts.browserExt && (await opts.browserExt.handle(req, res))) return;
     if (opts.panesHost && opts.canvas && (await canvasRoute(req, res, method, pathname))) return;
