@@ -27,3 +27,43 @@ test("missionAgentPort sends the task's mission ids with the turn and steers the
   assert.deepEqual(seen?.mission, { mission_id: "m-1", task_id: "task-1", pane_id: "p1" }); // pane_id: finding evidence
   assert.deepEqual(steers, [["alice", "s-1", "use the blue one", "owner"]]);
 });
+
+// Card t_e199a150: after the owner's Deny the task ends blocked (capability_gap), whatever the agent's final text says.
+test("missionAgentPort: an owner denial in the task ends it blocked with the refused action as the need", async () => {
+  let denied: string | undefined;
+  const turns: Pick<AuxTurns, "turn" | "steer"> = {
+    async turn(_a, _t, opts) {
+      opts?.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act" } });
+      denied = "click Agents item";
+      opts?.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: false } });
+      return { stop_reason: "end", text: "The heading is Fleet Configuration (read from another pane)" };
+    },
+    async steer() {},
+  };
+  const port = missionAgentPort(turns, { ownerDenied: () => denied });
+  const out = await port.runTurn({ agent: "a", session_id: "s", turn_id: "t", text: "go", trigger: "fleet", tools: [], pane_id: "p", mission_id: "m", task_id: "task-1" } as never, { step: async () => [] });
+  assert.match(out.capability_gap ?? "", /owner refused click Agents item/);
+});
+
+test("missionAgentPort: an agent that keeps going after the Deny is cancelled after the grace and the task ends blocked", async () => {
+  let denied: string | undefined;
+  const cancelled: string[] = [];
+  let release: () => void = () => {};
+  const turns = {
+    async turn(_a: string, _t: string, opts?: TurnOptions) {
+      opts?.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: false } });
+      await new Promise<void>((r) => (release = r));
+      return { stop_reason: "cancelled" as never, text: "" };
+    },
+    async steer() {},
+    async cancel(a: string, s: string) {
+      cancelled.push(`${a}/${s}`);
+      release();
+    },
+  };
+  denied = "navigate /agents";
+  const port = missionAgentPort(turns as never, { ownerDenied: () => denied, graceMs: 20 });
+  const out = await port.runTurn({ agent: "a", session_id: "s", turn_id: "t", text: "go", trigger: "fleet", tools: [], pane_id: "p", mission_id: "m", task_id: "task-1" } as never, { step: async () => [] });
+  assert.deepEqual(cancelled, ["a/s"]);
+  assert.match(out.capability_gap ?? "", /owner refused navigate/);
+});

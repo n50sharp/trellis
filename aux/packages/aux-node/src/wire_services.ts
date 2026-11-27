@@ -29,6 +29,8 @@ export interface PaneOpener {
   closeForTask?(taskId: string, reason: string): Promise<string[]>;
   /** True while the pane is still open (a reused pane may have been closed by the owner or exited). */
   isOpen?(paneId: string): boolean;
+  /** The action the owner refused in this task (one Deny covers the task), or undefined. */
+  ownerDenied?(taskId: string): string | undefined;
   /** Spec 012: wireTrustMinion installs the trust-mode gate here. */
   setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void;
 }
@@ -132,7 +134,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     runTurn,
     missionsCore: opts.missionsCore,
     pollMs: opts.pollMs,
-    missionAgent: missionAgentPort(lazy),
+    missionAgent: missionAgentPort(lazy, opts.paneController?.ownerDenied ? { ownerDenied: (t) => opts.paneController!.ownerDenied!(t) } : {}),
     ...(opts.paneController ? { appHost: paneAppHost(opts.paneController), localPanes: opts.paneController } : {}),
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(opts.browserExt ? { browserTabs: () => opts.browserExt!.service.list() } : {}),

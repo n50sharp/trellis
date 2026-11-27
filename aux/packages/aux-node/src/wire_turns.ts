@@ -187,9 +187,19 @@ export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "list
  * pane toolset drives the app the runner opened; the pane id is in the turn text), and every finished tool call is
  * one step for io.step, which the runner turns into a task.progress line.
  */
-export function missionAgentPort(turns: Pick<AuxTurns, "turn" | "steer">): MissionAgentPort {
+export function missionAgentPort(
+  turns: Pick<AuxTurns, "turn" | "steer"> & Partial<Pick<AuxTurns, "cancel">>,
+  opts: { ownerDenied?: (taskId: string) => string | undefined; graceMs?: number } = {},
+): MissionAgentPort {
   return {
     async runTurn(req, io) {
+      // Card t_e199a150: the owner pressed Deny for this task. The agent is told to end the step as blocked; if it keeps
+      // going, the turn is cancelled after a short grace and the task ends blocked either way (capability_gap).
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      const watchDenial = (): void => {
+        if (grace || !opts.ownerDenied?.(req.task_id)) return;
+        grace = setTimeout(() => void turns.cancel?.(req.agent, req.session_id).catch(() => undefined), opts.graceMs ?? 15_000);
+      };
       const names = new Map<string, string>();
       let steps: Promise<unknown> = Promise.resolve();
       const onEvent = (ev: TurnEvent): void => {
@@ -202,6 +212,7 @@ export function missionAgentPort(turns: Pick<AuxTurns, "turn" | "steer">): Missi
           names.delete(id);
           const summary = typeof d.summary === "string" && d.summary !== "" ? d.summary : `${tool} ${d.ok === false ? "failed" : "done"}`;
           // Steers the owner sent while the task runs (E28): handed to the agent for its next model call.
+          watchDenial();
           steps = steps
             .then(async () => {
               for (const st of await io.step({ tools: [tool], summary })) await turns.steer(req.agent, req.session_id, st.text, st.by);
@@ -216,6 +227,12 @@ export function missionAgentPort(turns: Pick<AuxTurns, "turn" | "steer">): Missi
         onEvent,
       });
       await steps;
+      if (grace) clearTimeout(grace);
+      const refused = opts.ownerDenied?.(req.task_id);
+      if (refused !== undefined) {
+        const need = `the owner refused ${refused || "an action"} (Deny in Agent Chat); the task cannot go on without it`;
+        return { stop_reason: "end", capability_gap: need, text: out.text ?? "" };
+      }
       // docs/e2e009.md (T115 contract): a final answer starting `CAPABILITY_GAP: <need>` ends the task blocked
       // capability_gap with the need as detail.
       const gap = /^\s*CAPABILITY_GAP:\s*([\s\S]*)$/.exec(out.text ?? "");

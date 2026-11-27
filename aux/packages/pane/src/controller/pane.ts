@@ -14,6 +14,7 @@ import { type ActOutcome, type OverlayItem, PaneActor, resolveNavigateUrl } from
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
 import { Lease, type LeaseChange } from "./lease.ts";
 import type { LocalDecisions } from "./local_decisions.ts";
+import { OwnerDenials } from "./denials.ts";
 import type { ApprovalNotice, OwnerTurns } from "./owner_turns.ts";
 
 export interface OpenParams {
@@ -103,6 +104,8 @@ export class PaneController {
   /** agent + session -> the mission task running in that session (set when its stamped pane opens, dropped when the task ends). */
   private readonly taskSessions = new Map<string, { task_id: string; mission_id?: string }>();
   private canvas: { main?: string; second?: string } = {};
+  /** Owner denials per mission task: after one Deny the task's later gated actions are refused without a card. */
+  private readonly denials = new OwnerDenials();
 
   constructor(o: ControllerOptions) {
     this.o = o;
@@ -188,6 +191,7 @@ export class PaneController {
         ...(this.o.ownerTurns ? { ownerTurns: this.o.ownerTurns } : {}),
         ...(this.o.onApprovalNotice ? { onApprovalNotice: (n: ApprovalNotice) => this.o.onApprovalNotice?.(params.agentId, n) } : {}),
         ...(this.o.localDecisions ? { localDecisions: this.o.localDecisions } : {}),
+        denials: this.denials,
         ...(this.o.minion ? { minion: this.o.minion } : {}),
         ...(this.modeGate ? { modeGate: this.modeGate } : {}),
         onOverlay: (item) => this.o.onOverlay?.(id, item),
@@ -277,6 +281,11 @@ export class PaneController {
     await appendEvent(this.o.api, p.ev, "pane_closed", { pane_id: p.id, agent_id: p.agentId, app: p.app, source: "cdp", reason });
   }
 
+  /** The action the owner refused in this task (one Deny covers the task), if any. */
+  ownerDenied(taskId: string): string | undefined {
+    return this.denials.get(taskId)?.action;
+  }
+
   isOpen(paneId: string): boolean {
     const p = this.panes.get(paneId);
     return !!p && !p.closed;
@@ -284,6 +293,7 @@ export class PaneController {
 
   /** Closes the open panes stamped with `taskId` (a mission task ended); owner-opened panes (source owner_open_app) stay. */
   async closeForTask(taskId: string, reason: string): Promise<string[]> {
+    this.denials.clear(taskId);
     for (const [k, t] of this.taskSessions) if (t.task_id === taskId) this.taskSessions.delete(k);
     const mine = [...this.panes.values()].filter((p) => p.ev.stamp?.task_id === taskId && p.ev.stamp?.source !== "owner_open_app");
     // A pane the agent opened itself with its pane_open tool carries no task stamp but the session of the turn that

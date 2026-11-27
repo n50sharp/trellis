@@ -26,6 +26,7 @@ import type { Point, RefStore, SnapshotResult } from "../driver/snapshot.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob, ulid } from "./core.ts";
 import type { Lease, LeaseChange } from "./lease.ts";
 import type { LocalDecisions } from "./local_decisions.ts";
+import { OWNER_DENIED_EARLIER, OWNER_REFUSED_MESSAGE, type OwnerDenials } from "./denials.ts";
 import { type ActionReport, type ApprovalNotice, OWNER_CHAT_RULE, type OwnerTurns } from "./owner_turns.ts";
 
 /** Longest wait for an owner decision (design decision 8). */
@@ -96,6 +97,8 @@ export interface ActorOptions {
   onApprovalNotice?(notice: ApprovalNotice): void;
   /** Owner decisions made on this node (a minion's own page): they end the wait at once, no core admin call. */
   localDecisions?: LocalDecisions;
+  /** Owner denials of the mission task (shared by every pane of the controller): one Deny covers the task. */
+  denials?: OwnerDenials;
 }
 
 interface StepCtx {
@@ -546,6 +549,12 @@ export class PaneActor {
     const ctx = this.cur;
     if (!ctx) return { approved: false, reason: "denied", message: "no step in progress" };
     ctx.irreversible = true;
+    // The owner already refused something in this task: refuse at once, raise no new approval card.
+    const taskId = this.o.ev.stamp?.task_id;
+    if (taskId && this.o.denials?.get(taskId)) {
+      ctx.approvalError = OWNER_DENIED_EARLIER;
+      return { approved: false, reason: "denied", message: OWNER_REFUSED_MESSAGE };
+    }
     const signal = this.abort?.signal;
     const api = this.o.api;
     const waitMs = this.o.approvalWaitMs ?? APPROVAL_WAIT_MS;
@@ -618,7 +627,8 @@ export class PaneActor {
     if (state !== "approved") {
       ctx.approvalState = "denied";
       this.notice(ctx, "denied", waitMs, deadline);
-      return { approved: false, reason: "denied", message: `approval ${state}` };
+      if (taskId) this.o.denials?.record(taskId, clip(ctx.label ? `${ctx.kind} ${ctx.label}` : ctx.summary, 120));
+      return { approved: false, reason: "denied", message: OWNER_REFUSED_MESSAGE };
     }
     if (local === "approve") {
       // Decided by the owner on this node: the core never saw a decision, so there is nothing to consume. The wait is
