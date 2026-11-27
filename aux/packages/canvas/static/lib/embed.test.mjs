@@ -105,7 +105,7 @@ function makeFakeDom() {
       };
     },
     getBoundingClientRect() {
-      return { left: 0, top: 0, width: 1280, height: 800 };
+      return { left: 0, top: 0, width: 1280, height: 720 };
     },
     focus() {},
   });

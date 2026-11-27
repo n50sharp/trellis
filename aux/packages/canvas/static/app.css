@@ -234,7 +234,13 @@ input[type="text"]:disabled {
 
 .canvas-stage {
   position: relative;
-  flex: 1;
+  /* 16:9 box (app viewport is 1280x720): frame fills it, no letterbox */
+  flex: 0 1 auto;
+  aspect-ratio: 16 / 9;
+  width: min(100%, calc((100dvh - 9rem) * 16 / 9));
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
   min-height: 0;
   display: flex;
   align-items: center;

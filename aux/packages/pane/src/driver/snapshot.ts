@@ -736,7 +736,7 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
   const lv = metricsRes?.cssLayoutViewport ?? metricsRes?.layoutViewport ?? metricsRes?.cssVisualViewport ?? metricsRes?.visualViewport;
   const viewport = {
     w: Number(lv?.clientWidth) > 0 ? Number(lv!.clientWidth) : 1280,
-    h: Number(lv?.clientHeight) > 0 ? Number(lv!.clientHeight) : 800,
+    h: Number(lv?.clientHeight) > 0 ? Number(lv!.clientHeight) : 720,
   };
 
   const axNodes = Array.isArray(axRes?.nodes) ? axRes.nodes : [];

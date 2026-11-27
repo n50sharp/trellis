@@ -1,5 +1,5 @@
 // A10 frame pipeline (architecture A10 'Frame pipeline'; docs/spec/05-design.md 10.2; specs/008-app-control-slice
-// design decision 10). Page.startScreencast {jpeg, quality 70, max 1280x800} runs only while a full watch is live.
+// design decision 10). Page.startScreencast {jpeg, quality 70, max 1280x720} runs only while a full watch is live.
 // Each frame is stamped with the pane clock t_ms, the last step and the lease, published with live.publish, and
 // acked with Page.screencastFrameAck only after publish returns (back-pressure: a slow link slows the source, the
 // newest frame wins). A frame over 512 KB is re-encoded at lower quality with Page.captureScreenshot. A page that
@@ -9,7 +9,7 @@ import type { LeaseState } from "../index.ts";
 import type { SerialPublisher } from "./publish.ts";
 import { type CdpLike, type Clock, systemClock } from "./types.ts";
 
-export const SCREENCAST_PARAMS = { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800 } as const;
+export const SCREENCAST_PARAMS = { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 720 } as const;
 export const FRAME_CAP_BYTES = 512 * 1024;
 export const KEEPALIVE_MS = 5_000;
 export const REENCODE_QUALITIES = [50, 35, 20] as const;

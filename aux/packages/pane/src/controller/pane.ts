@@ -140,7 +140,7 @@ export class PaneController {
       kind: "pane",
       owner_agent: params.agentId,
       app_origin: v.origin,
-      viewport: params.viewport ?? { w: 1280, h: 800 },
+      viewport: params.viewport ?? { w: 1280, h: 720 },
     });
     const launchId = launch.launch_id;
     const id = `p-${ulid()}`;

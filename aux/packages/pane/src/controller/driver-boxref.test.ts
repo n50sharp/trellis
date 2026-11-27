@@ -37,7 +37,7 @@ function mockBrowser() {
           };
           break;
         case "Page.getLayoutMetrics":
-          result = { cssLayoutViewport: { clientWidth: 1280, clientHeight: 800 } };
+          result = { cssLayoutViewport: { clientWidth: 1280, clientHeight: 720 } };
           break;
         case "Page.getFrameTree":
           result = { frameTree: { frame: { id: "main", url: "https://shop.example/orders" } } };

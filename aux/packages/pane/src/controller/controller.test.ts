@@ -130,7 +130,7 @@ describe("A10 pane controller", () => {
   test("open: proc.launch kind pane, pane.cdp, proxy auth with the token, pane_opened; close writes pane_closed", async () => {
     const { core, ctl, id, res } = await opened();
     const launch = core.calls.find((c) => c.method === "proc.launch")!;
-    assert.deepEqual(launch.params, { kind: "pane", owner_agent: AGENT, app_origin: "https://shop.example", viewport: { w: 1280, h: 800 } });
+    assert.deepEqual(launch.params, { kind: "pane", owner_agent: AGENT, app_origin: "https://shop.example", viewport: { w: 1280, h: 720 } });
     assert.ok(core.sink.log.includes("api:pane.cdp"));
     assert.ok(core.sink.log.includes("cdp:Fetch.enable"));
     const po = core.sink.events.find((e) => e.kind === "pane_opened")!;

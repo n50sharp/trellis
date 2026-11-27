@@ -120,7 +120,7 @@ function createMockBrowser() {
         axCallCount += 1;
         result = { nodes: axNodes };
       } else if (req.method === "Page.getLayoutMetrics") {
-        result = { cssLayoutViewport: { clientWidth: 1280, clientHeight: 800 } };
+        result = { cssLayoutViewport: { clientWidth: 1280, clientHeight: 720 } };
       } else if (req.method === "Page.getFrameTree") {
         result = { frameTree: { frame: { id: "main", url: currentUrl } } };
       } else if (req.method === "DOM.getBoxModel") {
@@ -531,7 +531,7 @@ describe("PaneDriver actions, batch, ledger fields, and error codes", () => {
           "--disable-gpu",
           "--no-first-run",
           `--user-data-dir=${profileDir}`,
-          "--window-size=1280,800",
+          "--window-size=1280, 720",
           "--remote-debugging-pipe",
           "about:blank",
         ],

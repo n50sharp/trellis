@@ -6,10 +6,10 @@ import { SerialPublisher } from "./publish.ts";
 import { FakeCdp, FakeClock, FakeCore, fakeJpeg, flush } from "./testkit.ts";
 import { WatchTracker } from "./watch.ts";
 
-const META = { deviceWidth: 1280, deviceHeight: 800, scrollOffsetX: 0, scrollOffsetY: 340, timestamp: 1763892723.5,
+const META = { deviceWidth: 1280, deviceHeight: 720, scrollOffsetX: 0, scrollOffsetY: 340, timestamp: 1763892723.5,
   pageScaleFactor: 1, offsetTop: 0 };
 
-function frame(sessionId: number, jpeg = fakeJpeg(1280, 800)) {
+function frame(sessionId: number, jpeg = fakeJpeg(1280, 720)) {
   return { data: Buffer.from(jpeg).toString("base64"), metadata: META, sessionId };
 }
 
@@ -54,7 +54,7 @@ describe("FrameLoop", () => {
     watchMsg();
     await settle(loop);
     assert.deepEqual(cdp.callsOf("Page.startScreencast")[0]!.params,
-      { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800 });
+      { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 720 });
     assert.deepEqual(SCREENCAST_PARAMS.quality, 70);
     let open!: () => void;
     core.gate = new Promise((r) => (open = r));
@@ -75,7 +75,7 @@ describe("FrameLoop", () => {
     assert.equal(h.step, 3);
     assert.deepEqual(h.lease, { state: "agent", holder: "agent:a1" });
     assert.equal(h.w, 1280);
-    assert.equal(h.h, 800);
+    assert.equal(h.h, 720);
     assert.equal(h.css_w, 1280);
     assert.equal(h.scale, 1);
     assert.equal(h.scroll_y, 340);
@@ -110,8 +110,8 @@ describe("FrameLoop", () => {
 
   test("keep-alive frame every 5 s while watched and idle", async () => {
     const { cdp, core, loop, clock, watchMsg } = setup();
-    cdp.responses.set("Page.captureScreenshot", () => ({ data: Buffer.from(fakeJpeg(1280, 800)).toString("base64") }));
-    cdp.responses.set("Page.getLayoutMetrics", () => ({ cssVisualViewport: { clientWidth: 1280, clientHeight: 800, pageX: 0, pageY: 0 } }));
+    cdp.responses.set("Page.captureScreenshot", () => ({ data: Buffer.from(fakeJpeg(1280, 720)).toString("base64") }));
+    cdp.responses.set("Page.getLayoutMetrics", () => ({ cssVisualViewport: { clientWidth: 1280, clientHeight: 720, pageX: 0, pageY: 0 } }));
     watchMsg();
     await settle(loop);
     clock.advance(4_999);
@@ -131,10 +131,10 @@ describe("FrameLoop", () => {
   test("a frame over 512 KB is re-encoded at a lower quality", async () => {
     const { cdp, core, loop, watchMsg } = setup();
     cdp.responses.set("Page.captureScreenshot", (p) =>
-      ({ data: Buffer.from(fakeJpeg(1280, 800, p.quality === 50 ? FRAME_CAP_BYTES + 10 : 200_000)).toString("base64") }));
+      ({ data: Buffer.from(fakeJpeg(1280, 720, p.quality === 50 ? FRAME_CAP_BYTES + 10 : 200_000)).toString("base64") }));
     watchMsg();
     await settle(loop);
-    cdp.emit("Page.screencastFrame", frame(2, fakeJpeg(1280, 800, FRAME_CAP_BYTES + 1)));
+    cdp.emit("Page.screencastFrame", frame(2, fakeJpeg(1280, 720, FRAME_CAP_BYTES + 1)));
     await settle(loop);
     const shots = cdp.callsOf("Page.captureScreenshot").map((c) => c.params.quality);
     assert.deepEqual(shots, [50, 35]);
@@ -150,13 +150,13 @@ describe("FrameLoop", () => {
     let calls = 0;
     cdp.responses.set("Page.captureScreenshot", () => {
       if (calls++ === 0) throw new Error("E_CDP");
-      return { data: Buffer.from(fakeJpeg(1280, 800, 200_000)).toString("base64") };
+      return { data: Buffer.from(fakeJpeg(1280, 720, 200_000)).toString("base64") };
     });
     watchMsg();
     await settle(loop);
-    cdp.emit("Page.screencastFrame", frame(5, fakeJpeg(1280, 800, FRAME_CAP_BYTES + 1)));
+    cdp.emit("Page.screencastFrame", frame(5, fakeJpeg(1280, 720, FRAME_CAP_BYTES + 1)));
     await settle(loop);
-    cdp.emit("Page.screencastFrame", frame(6, fakeJpeg(1280, 800, FRAME_CAP_BYTES + 1)));
+    cdp.emit("Page.screencastFrame", frame(6, fakeJpeg(1280, 720, FRAME_CAP_BYTES + 1)));
     await settle(loop);
     assert.equal(loop.stats.errors, 1);
     assert.equal(core.published.length, 2);

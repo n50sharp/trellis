@@ -11,13 +11,23 @@ import {
   splitTextByUtf8Bytes,
 } from "./input-batcher.mjs";
 
+test("maps clicks at the 16:9 stage corners and centre onto the right CSS pixel", () => {
+  assert.deepEqual(canvasToCss(0, 0, 1280, 720, 1280, 720), { x: 0, y: 0 });
+  assert.deepEqual(canvasToCss(1280, 0, 1280, 720, 1280, 720), { x: 1280, y: 0 });
+  assert.deepEqual(canvasToCss(0, 720, 1280, 720, 1280, 720), { x: 0, y: 720 });
+  assert.deepEqual(canvasToCss(1280, 720, 1280, 720, 1280, 720), { x: 1280, y: 720 });
+  assert.deepEqual(canvasToCss(640, 360, 1280, 720, 1280, 720), { x: 640, y: 360 });
+  // a 16:9 canvas backing store of another size still hits the corners
+  assert.deepEqual(canvasToCss(1920, 1080, 1920, 1080, 1280, 720), { x: 1280, y: 720 });
+});
+
 test("maps canvas px to CSS px and computes CDP mods bitmask", () => {
-  // High-DPI canvas (2560x1600) mapped to 1280x800 CSS px
-  assert.deepEqual(canvasToCss(640, 400, 2560, 1600, 1280, 800), { x: 320, y: 200 });
+  // High-DPI canvas (2560x1440) mapped to 1280x720 CSS px
+  assert.deepEqual(canvasToCss(640, 360, 2560, 1440, 1280, 720), { x: 320, y: 180 });
   // Clamps out-of-bounds values
-  assert.deepEqual(canvasToCss(-20, 9999, 1280, 800, 1280, 800), { x: 0, y: 800 });
-  // Scaled canvas (e.g. 640x400 canvas displaying 1280x800 CSS)
-  assert.deepEqual(canvasToCss(320, 200, 640, 400, 1280, 800), { x: 640, y: 400 });
+  assert.deepEqual(canvasToCss(-20, 9999, 1280, 720, 1280, 720), { x: 0, y: 720 });
+  // Scaled canvas (e.g. 640x360 canvas displaying 1280x720 CSS)
+  assert.deepEqual(canvasToCss(320, 180, 640, 360, 1280, 720), { x: 640, y: 360 });
 
   assert.equal(cdpMods({}), 0);
   assert.equal(cdpMods({ altKey: true }), CDP_MODS.ALT);

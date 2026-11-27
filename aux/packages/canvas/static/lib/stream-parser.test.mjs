@@ -27,7 +27,7 @@ test("parses single frame and empty-body overlay message", () => {
 
 test("handles arbitrary 1-byte and split-boundary chunks", () => {
   const m1 = encodeFrameMessage(
-    { kind: "live.frame", pane_id: "p-1", seq: 1, t_ms: 10, w: 1280, h: 800 },
+    { kind: "live.frame", pane_id: "p-1", seq: 1, t_ms: 10, w: 1280, h: 720 },
     new Uint8Array([10, 20, 30, 40, 50])
   );
   const m2 = encodeFrameMessage(

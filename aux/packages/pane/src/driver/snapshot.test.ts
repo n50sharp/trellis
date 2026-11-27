@@ -45,7 +45,7 @@ function setupCdpFixture(opts: {
       if (req.method === "Accessibility.getFullAXTree") {
         result = { nodes: opts.axNodes };
       } else if (req.method === "Page.getLayoutMetrics") {
-        const vp = opts.viewport ?? { w: 1280, h: 800 };
+        const vp = opts.viewport ?? { w: 1280, h: 720 };
         result = { cssLayoutViewport: { clientWidth: vp.w, clientHeight: vp.h } };
       } else if (req.method === "Page.getFrameTree") {
         result = { frameTree: { frame: { id: "main", url: opts.url ?? "https://shop.example/" } } };
@@ -145,7 +145,7 @@ describe("snapshot & RefStore", () => {
       101: { quad: quad(20, 40, 200, 32), tagName: "INPUT", attributes: ["type", "search", "placeholder", "Order #"] },
       102: { quad: quad(20, 90, 200, 32), tagName: "INPUT", attributes: ["type", "password", "autocomplete", "current-password"] },
       103: { quad: quad(20, 140, 120, 36), tagName: "BUTTON" },
-      104: { quad: quad(20, 1200, 140, 36), tagName: "BUTTON" }, // off-screen for 1280x800 viewport
+      104: { quad: quad(20, 1200, 140, 36), tagName: "BUTTON" }, // off-screen for 1280x720 viewport
     };
 
     const { cdp } = setupCdpFixture({ axNodes, domMeta });
@@ -242,7 +242,7 @@ describe("snapshot & RefStore", () => {
     const raw = {
       url: "https://shop.example/big",
       title: "Big Page",
-      viewport: { w: 1280, h: 800 },
+      viewport: { w: 1280, h: 720 },
       nodes: manyNodes,
       headings: Array.from({ length: 50 }, (_, i) => ({ level: 2, name: `Section ${i} Heading Title` })),
       text: longText,

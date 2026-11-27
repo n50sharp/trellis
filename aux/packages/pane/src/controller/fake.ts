@@ -64,7 +64,7 @@ export function fakeBrowser(sink: Logged) {
           result = { nodes: AX.filter((n) => !n.backendDOMNodeId || !gone.has(n.backendDOMNodeId)) };
           break;
         case "Page.getLayoutMetrics":
-          result = { cssLayoutViewport: { clientWidth: 1280, clientHeight: 800 } };
+          result = { cssLayoutViewport: { clientWidth: 1280, clientHeight: 720 } };
           break;
         case "Page.getFrameTree":
           result = { frameTree: { frame: { id: "main", url } } };

@@ -66,7 +66,7 @@ const state = {
   selectedPane: "",
   lease: { state: "agent", holder: "agent", lease_id: null },
   pausedFrom: null,
-  frameMeta: { w: 1280, h: 800, css_w: 1280, css_h: 800, t_ms: 0 },
+  frameMeta: { w: 1280, h: 720, css_w: 1280, css_h: 720, t_ms: 0 },
   currentBitmap: null,
   decodeSeq: 0,
   withheldReason: null,
@@ -344,7 +344,7 @@ function clearPaneView() {
 
 function drawWithheldVeil(reason) {
   const w = el.frameCanvas.width || 1280;
-  const h = el.frameCanvas.height || 800;
+  const h = el.frameCanvas.height || 720;
   frameCtx.save();
   frameCtx.fillStyle = "rgba(18, 22, 29, 0.78)";
   frameCtx.fillRect(0, 0, w, h);
@@ -363,7 +363,7 @@ function drawWithheldVeil(reason) {
 
 function ensureOverlayCanvasSize() {
   const cssW = Math.max(1, state.frameMeta.css_w || 1280);
-  const cssH = Math.max(1, state.frameMeta.css_h || 800);
+  const cssH = Math.max(1, state.frameMeta.css_h || 720);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const targetW = Math.round(cssW * dpr);
   const targetH = Math.round(cssH * dpr);
