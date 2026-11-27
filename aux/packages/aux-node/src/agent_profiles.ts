@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
+import { defaultToolsetsLine } from "./skills_home.ts";
 
 export const PANE_TOOLSET = "pane";
 export const ASSIST_PROFILE = "overlord-assist";
@@ -138,10 +139,10 @@ export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
       changed.push(name);
     } else migrate(name, text);
   };
-  create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...modelLine, `toolsets = ["memory", "history", "pane"]`]);
+  create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...modelLine, defaultToolsetsLine()]);
   // a worker without a model would only fail its first turn: write it once the planner has one
   if (model || readText(path.join(dir, `${WORKER_PROFILE}.toml`)) !== null) {
-    create(WORKER_PROFILE, [`persona = ${JSON.stringify(WORKER_PERSONA)}`, `role = "worker"`, ...modelLine, `toolsets = ["memory", "history", "pane"]`]);
+    create(WORKER_PROFILE, [`persona = ${JSON.stringify(WORKER_PERSONA)}`, `role = "worker"`, ...modelLine, defaultToolsetsLine()]);
   }
 
   const modelsFile = path.join(configDir, "models.toml");

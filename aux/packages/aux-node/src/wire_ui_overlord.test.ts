@@ -47,7 +47,7 @@ test("ui routes answer through startMissions (overlord)", async () => {
   try {
     // the assistant profile exists, with the planner's model
     const prof = fs.readFileSync(path.join(cfg, "agents", "overlord-assist.toml"), "utf8");
-    assert.ok(/model = "m-old"/.test(prof) && /toolsets = \["memory", "history", "pane"\]/.test(prof), prof);
+    assert.ok(/model = "m-old"/.test(prof) && /toolsets = \["memory", "history", "pane", "skills"/.test(prof), prof);
 
     const flow = (await (await fetch(`${base}/flow`, { headers: H })).json()) as any;
     assert.equal(flow.step, "welcome", JSON.stringify(flow));

@@ -7,6 +7,7 @@ import path from "node:path";
 import { ensureOverlordAgentProfiles, withToolset } from "./agent_profiles.ts";
 import { loadAgentProfile, loadModelsCatalog } from "./config.ts";
 import { paneTools, Registry } from "../../tools/src/index.ts";
+import { DEFAULT_AGENT_TOOLSETS } from "./skills_home.ts";
 
 const dirWith = (files: Record<string, string>): string => {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "t9ecd-"));
@@ -95,4 +96,15 @@ test("A1b: a models.toml entry without a window takes the table value, never zer
   assert.equal(m[0]!.context_window, 1_000_000);
   assert.equal(m[1]!.context_window, 128_000);
   assert.ok(m[1]!.max_output > 0);
+});
+
+test("B1: new assist and worker profiles are written with the v0.10.2 default toolsets (skills, notes, todo, clarify, files, web, terminal ...)", () => {
+  const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory", "history"]\n' });
+  ensureOverlordAgentProfiles(cfg);
+  for (const n of ["overlord-assist", "worker"]) {
+    const p = loadAgentProfile(cfg, n);
+    if (!p) continue;
+    for (const t of DEFAULT_AGENT_TOOLSETS) assert.ok(p.toolsets.includes(t), `${n} has ${t}`);
+  }
+  assert.ok(loadAgentProfile(cfg, "overlord-assist"), "assist profile written");
 });
