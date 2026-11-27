@@ -148,6 +148,15 @@ export function installStarterSkills(sharedDir: string, source: string | null = 
  * env). Merge, copy-missing only, never overwrite: skills an agent created in its mirror are copied up to the
  * shared folder, then every shared skill is copied into each mirror. Runs on start; returns the names copied.
  */
+/** True when `<dir>/.archive` holds an archived copy of skill `name` (`<name>-<timestamp>`). */
+function isArchivedIn(dir: string, name: string): boolean {
+  try {
+    return fs.readdirSync(path.join(dir, ".archive")).some((d) => d.startsWith(`${name}-`));
+  } catch {
+    return false;
+  }
+}
+
 export function syncSharedSkills(sharedDir: string, agentHomesDir: string): string[] {
   const copied: string[] = [];
   let homes: string[];
@@ -167,6 +176,8 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
     for (const name of skillNames(from)) {
       const dest = path.join(to, name);
       if (fs.existsSync(dest)) continue;
+      // B2: a skill the curator archived (merged duplicate) in this folder stays archived; do not copy it back
+      if (isArchivedIn(to, name)) continue;
       fs.mkdirSync(to, { recursive: true });
       fs.cpSync(path.join(from, name), dest, { recursive: true, errorOnExist: true, force: false });
       copied.push(name);

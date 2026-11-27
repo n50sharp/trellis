@@ -47,6 +47,7 @@ const PROFILE: AgentProfile = {
   role: "worker",
   model: "claude-test",
   toolsets: ["files", "web"],
+  learning: { review: false }, // B2: these tests count model calls; the post-turn review has its own tests
   caps: { turns: 20, tool_calls: 40, input_tokens: 5_000_000, wall_s: 60 },
 };
 

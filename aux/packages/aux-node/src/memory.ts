@@ -14,7 +14,7 @@ import { CoreError } from "@trellis/aux-sdk";
 import type { CoreClient, JsonRpcPeer, LedgerEvent } from "@trellis/aux-sdk";
 import {
   BuiltinProvider,
-  HashEmbedder,
+  selectEmbedder,
   historyExpand,
   historyGrep,
   historySearch,
@@ -221,7 +221,12 @@ export class MemoryService {
     const db = openNodeDb(path.join(opts.stateDir, NODE_DB), { vectors: opts.embedder !== "off" });
     const svc = new MemoryService(db, opts);
     try {
-      if (opts.embedder === "hash") db.embeddings.setEmbedder(new HashEmbedder());
+      if (opts.embedder !== "off") {
+        // B2: "minilm" loads the real model and falls back to hash with a warning; setting an embedder starts the
+        // one-time background re-index of existing memories (EmbeddingManager generations).
+        const sel = await selectEmbedder(opts.embedder, { stateDir: opts.stateDir, log: (level, msg, f) => svc.#log(level, msg, f) });
+        if (sel.embedder) db.embeddings.setEmbedder(sel.embedder);
+      }
       const t0 = Date.now();
       const before = db.cursor();
       svc.#pageCache = [];

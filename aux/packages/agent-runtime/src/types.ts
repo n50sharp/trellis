@@ -30,6 +30,8 @@ export interface AgentProfile {
     tool_result_blob_tokens?: number;
   };
   lanes?: Partial<Record<"compaction" | "curation" | "search", { model?: string; fallback?: string[] }>>;
+  /** B2 (v0.10.2): agents learn by themselves. review = one background review after a non-trivial turn; curator = daily skills tidy-up. */
+  learning?: { review?: boolean; min_tool_calls?: number; curator?: boolean };
 }
 
 export interface CatalogModelCost {

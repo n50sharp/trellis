@@ -12,6 +12,7 @@ import { l2normalise, type Embedder } from "./embed.ts";
 import {
   MINILM_SPEC,
   ModelFilesError,
+  findExistingModelDir,
   resolveModelDir,
   verifyModelFiles,
   type ModelSpec,
@@ -121,7 +122,9 @@ export class MiniLmEmbedder implements Embedder {
    */
   static async load(opts: MiniLmLoadOptions = {}): Promise<MiniLmEmbedder> {
     const spec = opts.spec ?? MINILM_SPEC;
-    const modelDir = resolveModelDir({ modelDir: opts.modelDir, stateDir: opts.stateDir, repo: spec.repo });
+    const modelDir =
+      findExistingModelDir({ modelDir: opts.modelDir, stateDir: opts.stateDir, repo: spec.repo }, spec) ??
+      resolveModelDir({ modelDir: opts.modelDir, stateDir: opts.stateDir, repo: spec.repo });
     const paths = verifyModelFiles(modelDir, spec);
     const maxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS;
     const tokenizer = BertWordPieceTokenizer.fromFiles(paths.tokenizerPath, paths.tokenizerConfigPath, maxTokens);

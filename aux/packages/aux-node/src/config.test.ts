@@ -15,6 +15,8 @@ import {
   listAgentProfiles,
   loadAgentProfile,
   loadModelsCatalog,
+  loadAuxConfig,
+  loadBusProfile,
   parseTomlSubset,
   resolveAuxConfigDir,
   rewriteAgentModel,
@@ -243,4 +245,38 @@ test("resolveAuxConfigDir honors env override and platform defaults", () => {
     if (prev === undefined) delete process.env.TRELLIS_AUX_CONFIG;
     else process.env.TRELLIS_AUX_CONFIG = prev;
   }
+});
+
+// B2 (card t_e2ac88e6): meaning-based memory search needs embedder = "minilm" to be choosable.
+test("aux.toml memory.embedder accepts minilm, hash and off; rejects others", () => {
+  for (const v of ["minilm", "hash", "off"]) {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, "aux.toml"), `[memory]\nembedder = "${v}"\n`);
+    assert.equal(loadAuxConfig(dir, { modelPresent: () => false }).memory.embedder, v);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const dir = makeTempDir();
+  fs.writeFileSync(path.join(dir, "aux.toml"), `[memory]\nembedder = "gpt"\n`);
+  assert.throws(() => loadAuxConfig(dir), /minilm/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("embedder defaults to minilm when the model file is present, else hash", () => {
+  const dir = makeTempDir();
+  assert.equal(loadAuxConfig(dir, { modelPresent: () => true }).memory.embedder, "minilm");
+  assert.equal(loadAuxConfig(dir, { modelPresent: () => false }).memory.embedder, "hash");
+  assert.equal(loadAuxConfig(dir, { modelPresent: () => { throw new Error("boom"); } }).memory.embedder, "hash");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("agent [learning] switches the post-turn review and the curator off; both default on", () => {
+  const dir = makeTempDir();
+  fs.mkdirSync(path.join(dir, "agents"));
+  fs.writeFileSync(path.join(dir, "agents", "a.toml"), `model = "m1"\n`);
+  fs.writeFileSync(path.join(dir, "agents", "b.toml"), `model = "m1"\n[learning]\nreview = false\nmin_tool_calls = 5\n`);
+  fs.writeFileSync(path.join(dir, "agents", "c.toml"), `model = "m1"\n[learning]\nreview = "no"\n`);
+  assert.equal(loadBusProfile(dir, "a")!.learning, undefined, "absent: the runtime default (on)");
+  assert.deepEqual(loadBusProfile(dir, "b")!.learning, { review: false, min_tool_calls: 5, curator: true });
+  assert.throws(() => loadBusProfile(dir, "c"), /learning\.review/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

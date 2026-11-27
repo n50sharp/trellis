@@ -26,7 +26,7 @@ turns = 10
 test("config defaults: no aux.toml, no context.toml, agent without skills/notes", (t) => {
   const dir = tempDir(t);
   const configDir = writeConfig(dir, { "agents/coder.toml": AGENT_TOML });
-  assert.deepEqual(loadAuxConfig(configDir).memory, { embedder: "hash" });
+  assert.deepEqual(loadAuxConfig(configDir, { modelPresent: () => false }).memory, { embedder: "hash" });
   assert.deepEqual(loadContextConfig(configDir), DEFAULT_CONTEXT);
   const p = loadBusProfile(configDir, "coder");
   assert.ok(p);

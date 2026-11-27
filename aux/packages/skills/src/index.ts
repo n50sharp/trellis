@@ -13,6 +13,8 @@ export const PACKAGE = "@trellis/skills";
 export * from "./loader.ts";
 export * from "./skills.ts";
 export * from "./notes.ts";
+export * from "./usage.ts";
+export * from "./curator.ts";
 export * from "./scan.ts";
 export { parseYaml, splitFrontmatter, YamlError, type YamlValue } from "./yaml.ts";
 export type { AppendEvent, AppendFn } from "./common.ts";

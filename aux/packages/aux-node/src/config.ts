@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CoreError } from "@trellis/aux-sdk";
+import { findExistingModelDir } from "@trellis/memory";
 
 export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/aux";
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -744,7 +745,8 @@ export function rewriteAgentModel(configDir: string, agent: string, model: strin
 // - schema/v1/aux-api.json transport.aux_state.memory_config and bus bus.hello result.profile
 // - docs/spec/01-prd.md E06-S07 (background model lanes), E02-S01 (note budgets), E08 (context)
 
-export type EmbedderMode = "hash" | "off";
+/** "minilm" = the real MiniLM model (meaning-based search), "hash" = test-only feature hashing, "off" = keyword only. */
+export type EmbedderMode = "hash" | "minilm" | "off";
 export const LANE_NAMES = ["compaction", "curation", "search"] as const;
 export type LaneName = (typeof LANE_NAMES)[number];
 
@@ -786,6 +788,8 @@ export interface BusProfile extends AgentProfile {
   notes: { memory_chars: number; user_chars: number };
   context: Omit<ContextConfig, "handover">;
   lanes: Record<LaneName, { model: string; fallback: string[] }>;
+  /** B2: [learning] in agents/<agent>.toml, present only when the file has it. Absent = the runtime defaults (review and curator on). */
+  learning?: { review: boolean; min_tool_calls: number; curator: boolean };
 }
 
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -818,16 +822,33 @@ function positive(file: string, key: string, v: unknown, fallback: number, opts:
   return v;
 }
 
-/** aux.toml: [memory] embedder ("hash" default, "off") and [lanes.compaction|curation|search] model, fallback[]. */
-export function loadAuxConfig(configDir: string): AuxConfig {
+export interface AuxConfigDeps {
+  /** Whether the MiniLM model files are present (default: memory's findExistingModelDir). */
+  modelPresent?: () => boolean;
+}
+
+/**
+ * aux.toml: [memory] embedder ("minilm", "hash", "off") and [lanes.compaction|curation|search] model, fallback[].
+ * B2 (v0.10.2): without an `embedder` key the default is "minilm" when its model file is present, else "hash".
+ * A "minilm" that cannot load at start falls back to "hash" with a logged warning (memory.ts / selectEmbedder).
+ */
+export function loadAuxConfig(configDir: string, deps: AuxConfigDeps = {}): AuxConfig {
   const parsed = readTomlFile(path.join(configDir, "aux.toml")) ?? {};
   const mem = table(parsed.memory);
-  let embedder: EmbedderMode = "hash";
+  let embedder: EmbedderMode;
   if (mem.embedder !== undefined) {
-    if (mem.embedder !== "hash" && mem.embedder !== "off") {
-      throw configError("aux.toml", `memory.embedder must be "hash" or "off", got ${JSON.stringify(mem.embedder)}`);
+    if (mem.embedder !== "hash" && mem.embedder !== "minilm" && mem.embedder !== "off") {
+      throw configError("aux.toml", `memory.embedder must be "minilm", "hash" or "off", got ${JSON.stringify(mem.embedder)}`);
     }
     embedder = mem.embedder;
+  } else {
+    let present = false;
+    try {
+      present = deps.modelPresent ? deps.modelPresent() : findExistingModelDir() !== null;
+    } catch {
+      present = false;
+    }
+    embedder = present ? "minilm" : "hash";
   }
   const lanesRaw = table(parsed.lanes);
   const lanes = {} as Record<LaneName, LaneConfig>;
@@ -903,8 +924,21 @@ export function loadBusProfile(configDir: string, agent: string): BusProfile | n
     }
   }
   const { handover: _handover, ...context } = ctx;
+  const learning = table(parsed.learning);
+  for (const k of ["review", "curator"] as const) {
+    if (learning[k] !== undefined && typeof learning[k] !== "boolean") throw configError(f, `learning.${k} must be true or false`);
+  }
   return {
     ...base,
+    ...(parsed.learning !== undefined
+      ? {
+          learning: {
+            review: learning.review !== false,
+            min_tool_calls: positive(f, "learning.min_tool_calls", learning.min_tool_calls, 3, { int: true }),
+            curator: learning.curator !== false,
+          },
+        }
+      : {}),
     skills: asStringArray(parsed.skills),
     notes: {
       memory_chars: positive(f, "notes.memory_chars", notes.memory_chars, DEFAULT_NOTES.memory_chars, { int: true }),

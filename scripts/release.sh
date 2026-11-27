@@ -202,6 +202,26 @@ if [[ "${NO_AUX}" == "0" ]]; then
     done
     # B1 (v0.10.2): the starter skills, copied into <state>/skills on first start (aux-node/src/skills_home.ts)
     if [[ -d "${ROOT}/skills/starter" ]]; then cp -R "${ROOT}/skills/starter" "${bdir}/starter-skills"; fi
+    # B2 (v0.10.2): the MiniLM embedder model (all-MiniLM-L6-v2 int8, ~23 MB) for meaning-based memory search.
+    # Bundled at <bundle>/models/Xenova/all-MiniLM-L6-v2 (memory/src/model-files.ts finds it there) when a verified
+    # copy is in the release cache or the spike cache and its size is within MODEL_MAX_BYTES (default 100 MB);
+    # over that size it is skipped with a note and the node falls back to the hash embedder.
+    model_src=""
+    for cand in "${CACHE_DIR}/models/Xenova/all-MiniLM-L6-v2" "${ROOT}/docs/spikes/m1-embed/models/Xenova/all-MiniLM-L6-v2"; do
+      if [[ -s "${cand}/onnx/model_quantized.onnx" && -s "${cand}/tokenizer.json" ]]; then model_src="${cand}"; break; fi
+    done
+    if [[ -n "${model_src}" ]]; then
+      model_bytes="$(du -sb "${model_src}" | cut -f1)"
+      if (( model_bytes > ${MODEL_MAX_BYTES:-104857600} )); then
+        echo "release: NOTE embedder model is ${model_bytes} bytes, over the bundle limit; not bundled (hash fallback)" >&2
+      else
+        mkdir -p "${bdir}/models/Xenova"
+        cp -R "${model_src}" "${bdir}/models/Xenova/all-MiniLM-L6-v2"
+        echo "release: bundled embedder model (${model_bytes} bytes)"
+      fi
+    else
+      echo "release: NOTE no embedder model in ${CACHE_DIR}/models or docs/spikes/m1-embed; aux falls back to the hash embedder" >&2
+    fi
     if [[ -d "${ROOT}/aux/node_modules" ]]; then
       if command -v pnpm >/dev/null; then
         # production dependencies only: a workspace skeleton in the bundle dir, installed with --prod from the lockfile

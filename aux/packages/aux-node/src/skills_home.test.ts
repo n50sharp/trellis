@@ -166,3 +166,24 @@ test("matchOwner does nothing when not root (tests, Windows, a user install)", (
   matchOwner(home, home, { isRoot: () => false, stat: () => ({ uid: 1, gid: 1 }), chown: () => { called++; }, readdir: () => [] });
   assert.equal(called, 0);
 });
+
+test("B2: a skill the curator archived in an agent mirror is not copied back from the shared folder", async () => {
+  const { syncSharedSkills } = await import("./skills_home.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-b2-archived-"));
+  try {
+    const shared = path.join(root, "state", "skills");
+    const homes = path.join(root, "agents");
+    const mk = (d: string, n: string) => {
+      fs.mkdirSync(path.join(d, n), { recursive: true });
+      fs.writeFileSync(path.join(d, n, "SKILL.md"), `---\nname: ${n}\ndescription: d ${n}\n---\nbody\n`);
+    };
+    mk(shared, "dup-skill");
+    mk(shared, "other");
+    fs.mkdirSync(path.join(homes, "a", "shared-skills", ".archive", "dup-skill-20261127-100000"), { recursive: true });
+    syncSharedSkills(shared, homes);
+    assert.ok(!fs.existsSync(path.join(homes, "a", "shared-skills", "dup-skill")), "stays archived");
+    assert.ok(fs.existsSync(path.join(homes, "a", "shared-skills", "other", "SKILL.md")));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

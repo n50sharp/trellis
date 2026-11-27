@@ -22,6 +22,8 @@ export interface ResolvedProfile {
   };
   lanes: { compaction: LaneConfig; curation: LaneConfig; search: LaneConfig };
   toolsets: string[];
+  /** B2: post-turn review (default on), the tool-call count that makes a turn worth reviewing, the daily skills curator (default on). */
+  learning: { review: boolean; min_tool_calls: number; curator: boolean };
 }
 
 export const PROFILE_DEFAULTS = {
@@ -100,5 +102,10 @@ export function resolveProfile(p: AgentProfile): ResolvedProfile {
       search: lane(lanes.search, p.model, fb),
     },
     toolsets: effectiveToolsets(p.toolsets),
+    learning: {
+      review: obj(raw.learning).review !== false,
+      min_tool_calls: Math.max(1, Math.floor(num(obj(raw.learning).min_tool_calls, 3))),
+      curator: obj(raw.learning).curator !== false,
+    },
   };
 }

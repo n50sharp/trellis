@@ -119,3 +119,5 @@ export { estimateTokens, normaliseText } from "./text.ts";
 export * from "./redact.ts";
 export * from "./propose.ts";
 export * from "./pull.ts";
+export { selectEmbedder } from "./select-embedder.ts";
+export type { EmbedderChoice, SelectEmbedderOptions, SelectedEmbedder } from "./select-embedder.ts";

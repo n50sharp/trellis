@@ -46,7 +46,7 @@ import {
   type TurnInput,
   type ViewItem,
 } from "@trellis/context";
-import { createAgentFiles, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
+import { createAgentFiles, runCuratorIfDue, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
 import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
@@ -63,7 +63,8 @@ import {
   MAX_PROVIDER_RETRIES,
 } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
-import { makeLaneSummarize } from "./lane.ts";
+import { makeLaneChat, makeLaneSummarize } from "./lane.ts";
+import { REVIEW_TOOL_NAMES, ReviewScheduler, assistantText, runReview, type ReviewResult, type ReviewTool, type TurnDigest } from "./review.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
 import { isTrivialPrompt } from "./retrieval.ts";
@@ -158,6 +159,10 @@ interface ActiveTurnState {
   denials: DenialBreaker;
   denialBreakerDetail?: string;
   toolReceipts: Map<string, { event_id: string; seq: number; toolName: string; content: unknown; isError: boolean; details?: unknown }>;
+  /** B2: what the post-turn review sees: the owner text, each tool call's outcome, steers received during the turn. */
+  userText: string;
+  digestTools: Array<{ name: string; ok: boolean; args: string }>;
+  steers: string[];
 }
 
 interface SessionEntry {
@@ -169,6 +174,10 @@ interface SessionEntry {
   lastKnownSkillIndex: string;
   lastTurnId?: string;
   lastTurnEndedAt?: number;
+  /** B2: the last user message of the session; remember / notes source it when the post-turn review runs after the turn. */
+  lastUserMsgEventId?: string;
+  /** B2: the tool context of this session (the review runs its memory / notes / skills tools with it). */
+  toolCtx?: ToolContext;
   retrievalGuardEmitted?: boolean;
   sessionModelOverride?: CatalogModel;
   activeTurn?: ActiveTurnState;
@@ -324,17 +333,22 @@ export class AgentRuntime {
       enabled: this.resolved.skills,
       budgets: this.resolved.notes,
       sourceEventIds: (ctx) => {
-        const id = ctx ? this.sessions.get(ctx.sessionId)?.activeTurn?.userMsgEventId : undefined;
+        const sess = ctx ? this.sessions.get(ctx.sessionId) : undefined;
+        const id = sess?.activeTurn?.userMsgEventId ?? sess?.lastUserMsgEventId;
         return id ? [id] : [];
       },
     });
     this.skills = files.skills;
     this.notes = files.notes;
+    this.startCurator();
 
     for (const tool of [
       ...busTools({
         bus: this.bus,
-        currentUserMsgId: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.userMsgEventId,
+        currentUserMsgId: (sessionId) => {
+          const sess = this.sessions.get(sessionId);
+          return sess?.activeTurn?.userMsgEventId ?? sess?.lastUserMsgEventId;
+        },
       }),
       ...files.tools,
       ...escalationTools({
@@ -487,6 +501,8 @@ export class AgentRuntime {
     this.sessions.clear();
     this.provenanceTables.clear();
     this.checkpointers.clear();
+    if (this.curatorTimer) clearInterval(this.curatorTimer);
+    this.reviewAbort.abort();
   }
 
   private async handleBusRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -818,6 +834,7 @@ export class AgentRuntime {
       lastTurnId: rebuilt.lastTurnId,
       sessionModelOverride: rebuilt.sessionModelOverride,
       toolCtxState,
+      toolCtx,
       steerQueue: [],
       followUps: [],
     };
@@ -993,6 +1010,7 @@ export class AgentRuntime {
           turn.sessionId,
           turn.turnId,
         );
+        turn.digestTools.push({ name: ev.toolName, ok: !ev.isError, args: "" });
         turn.toolReceipts.set(ev.toolCallId, {
           event_id: toolReceipt.event_id,
           seq: toolReceipt.seq,
@@ -1289,6 +1307,9 @@ export class AgentRuntime {
       wallCapHit: false,
       lastEstimatedInputChars: 0,
       toolReceipts: new Map(),
+      userText: params.text,
+      digestTools: [],
+      steers: [],
       unattended,
       denials: new DenialBreaker(this.resolved.context.denial_breaker),
     };
@@ -1343,6 +1364,7 @@ export class AgentRuntime {
       // T078: text from another agent or node is data: fenced, never a slash command, never trusted provenance.
       const fromFleet = params.trigger === FLEET_TRIGGER;
       const slash = fromFleet ? undefined : await slashSkill(params.text, activeSkills);
+      if (slash) void this.skills.recordUse(slash.skill); // B2: usage count for the skill index
       let promptText = fromFleet ? fenceFleetText(params.text) : slash ? slash.text : params.text;
       // Follow-ups the owner sent while no turn was running ride in front of this turn's prompt.
       if (session.followUps.length > 0) {
@@ -1363,6 +1385,7 @@ export class AgentRuntime {
         turn.turnId,
       );
       turn.userMsgEventId = userReceipt.event_id;
+      session.lastUserMsgEventId = userReceipt.event_id;
       if (fromFleet) this.provenanceTable(turn.sessionId).register(userReceipt.event_id, FLEET_TRIGGER);
       session.lastTurnId = turn.turnId;
       session.viewSeq = Math.max(session.viewSeq + 1, userReceipt.seq);
@@ -1464,6 +1487,98 @@ export class AgentRuntime {
       }
     }
   }
+
+  // --- B2 (v0.10.2): agents learn by themselves -------------------------------------------------------------
+
+  private reviewSession: SessionEntry | undefined;
+  private readonly reviewAbort = new AbortController();
+  private curatorTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly reviewer: ReviewScheduler = new ReviewScheduler({
+    enabled: () => this.resolved.learning.review,
+    minToolCalls: () => this.resolved.learning.min_tool_calls,
+    run: (d, reason) => this.runReviewFor(d, reason),
+    onDone: (r, reason, err) => {
+      const detail = err ? `error: ${err instanceof Error ? err.message : String(err)}` : r?.error ? `error: ${r.error}` : `${r?.writes.filter((w) => w.ok).length ?? 0} writes`;
+      console.error(JSON.stringify({ level: err || r?.error ? "warn" : "info", msg: "post-turn review", agent: this.agentId, reason, detail }));
+    },
+  });
+
+  /** Test hook: resolves when the running post-turn review (if any) is done. */
+  async reviewIdle(): Promise<void> {
+    await this.reviewer.idle();
+  }
+
+  private startReview(session: SessionEntry, turn: ActiveTurnState, stopReason: TurnStopReason): void {
+    try {
+      if (this.reviewer.running) return;
+      this.reviewSession = session;
+      const digest: TurnDigest = {
+        userText: turn.userText,
+        assistantText: turn.lastAssistantText ?? assistantText(turn.lastAssistantMsg),
+        tools: turn.digestTools,
+        steers: turn.steers,
+        stopReason,
+      };
+      this.reviewer.maybeStart(digest);
+    } catch {
+      // learning must never break a turn
+    }
+  }
+
+  /** One review: the `curation` lane with the memory / notes / skills tools of the session. Costs are `usage` events. */
+  private async runReviewFor(digest: TurnDigest, reason: string): Promise<ReviewResult> {
+    const session = this.reviewSession;
+    if (!session?.toolCtx) return { rounds: 0, writes: [], error: "no session" };
+    const raw = await this.registry.toAgentTools(session.toolCtx, ["memory", "notes", "skills"]);
+    const tools = new Map<string, ReviewTool>();
+    let n = 0;
+    for (const t of raw) {
+      if (!(REVIEW_TOOL_NAMES as readonly string[]).includes(t.name)) continue;
+      tools.set(t.name, {
+        declaration: toToolDeclaration(t) as never,
+        run: async (args, signal) => {
+          const r = (await t.execute(`review-${Date.now()}-${n++}`, args, signal)) as {
+            content: Array<{ type: string; text?: string }>;
+            isError?: boolean;
+          };
+          const text = r.content.filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n");
+          return { text, isError: r.isError === true };
+        },
+      });
+    }
+    const chat = makeLaneChat({
+      lane: "curation",
+      config: this.resolved.lanes.curation,
+      catalog: this.catalog,
+      coreEndpoint: this.coreEndpoint,
+      onUsage: async (u) => {
+        await this.appendLedger("usage", u, session.sessionId, null);
+      },
+    });
+    return runReview({ chat, tools, digest, reason, signal: this.reviewAbort.signal });
+  }
+
+  /** Once a day, when no session has worked for 5 minutes: tidy the skills folder (merge duplicates, flag stale, fix front matter). */
+  private startCurator(): void {
+    if (!this.resolved.learning.curator) return;
+    const tick = async () => {
+      const now = Date.now();
+      for (const s of this.sessions.values()) {
+        if (s.activeTurn || (s.lastTurnEndedAt !== undefined && now - s.lastTurnEndedAt < 5 * 60_000)) return;
+      }
+      try {
+        const rep = await runCuratorIfDue(this.skills);
+        if (rep) console.error(JSON.stringify({ level: "info", msg: "skills curator", agent: this.agentId, actions: rep.actions.length }));
+      } catch (e) {
+        console.error(JSON.stringify({ level: "warn", msg: "skills curator failed", agent: this.agentId, error: e instanceof Error ? e.message : String(e) }));
+      }
+    };
+    this.curatorTimer = setInterval(() => void tick(), 15 * 60_000);
+    this.curatorTimer.unref?.();
+    /** Test hook. */
+    this.runCuratorNow = tick;
+  }
+  runCuratorNow: (() => Promise<void>) | undefined;
 
   /** True while a core budget stop holds: until its period rolls over or a later budget_state clears it. */
   private async stillBudgetStopped(): Promise<boolean> {
@@ -1838,6 +1953,9 @@ export class AgentRuntime {
       usage: turn.turnUsage,
     });
 
+    // B2: the answer is out; the review (if the turn qualifies) starts on a later tick and never delays the result.
+    this.startReview(session, turn, stopReason);
+
     return {
       stop_reason: stopReason,
       usage: turn.turnUsage,
@@ -1904,6 +2022,7 @@ export class AgentRuntime {
       const turnId = session.activeTurn.turnId ?? null;
       const receipt = await this.appendLedgerReceipt("steer", item, session.sessionId, turnId);
       session.steerQueue.push({ ...item, receipt: { event_id: receipt.event_id, seq: receipt.seq } });
+      session.activeTurn.steers.push(item.text);
       return { ok: true, queued: "steer" };
     }
     session.followUps.push(item);

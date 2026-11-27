@@ -123,6 +123,15 @@ export function findExistingModelDir(opts: ResolveModelDirOptions = {}, spec: Mo
   if (opts.modelDir?.trim()) candidates.push(opts.modelDir.trim());
   if (process.env.TRELLIS_EMBED_MODEL_DIR?.trim()) candidates.push(process.env.TRELLIS_EMBED_MODEL_DIR.trim());
   candidates.push(path.join(resolvePlatformStateDir(opts.stateDir), "models", ...spec.repo.split("/")));
+  // B2: the release bundle ships the model at <bundle>/models/<repo>; this module sits at <bundle>/packages/memory/src
+  // or <bundle>/node_modules/@trellis/memory/src, so look in every ancestor directory's models/ folder.
+  let anc = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 7; i++) {
+    candidates.push(path.join(anc, "models", ...spec.repo.split("/")));
+    const up = path.dirname(anc);
+    if (up === anc) break;
+    anc = up;
+  }
 
   const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const spikeDir = path.resolve(pkgDir, "..", "..", "spikes", "m1-embed", "models", ...spec.repo.split("/"));

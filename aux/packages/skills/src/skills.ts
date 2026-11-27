@@ -32,6 +32,7 @@ import {
 } from "./loader.ts";
 import { splitFrontmatter } from "./yaml.ts";
 import { scanText, type ScanResult } from "./scan.ts";
+import { readUsage, recordUse, usageFile, type UsageMap } from "./usage.ts";
 import { atomicWrite, countOccurrences, freshPath, isInside, realpathLoose, stamp, type AppendFn } from "./common.ts";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -170,11 +171,11 @@ export class SkillStore {
   }
 
   /** Skills folders, shared first. */
-  private roots(): string[] {
+  roots(): string[] {
     return this.sharedDir ? [this.sharedDir, this.dir] : [this.dir];
   }
   /** The folder that holds skill `s` (own folder when none matches). */
-  private rootOf(s: { path: string }): string {
+  rootOf(s: { path: string }): string {
     return this.roots().find((r) => isInside(r, s.path)) ?? this.dir;
   }
   /** Loads every root; the first skill of a name wins (shared before own). Shared ones are marked `shared`. */
@@ -228,10 +229,31 @@ export class SkillStore {
     return s;
   }
 
+  /** Counts one use of skill `name` (skill_view of SKILL.md or a `/skill-name` message). Best effort, never throws. */
+  async recordUse(name: string): Promise<void> {
+    try {
+      const s = (await this.loadAll()).find((k) => k.name === name);
+      if (!s) return;
+      await recordUse(usageFile(this.rootOf(s)), name, this.now());
+    } catch {
+      // a usage counter must never break a turn
+    }
+  }
+
+  /** Use counts of the skills in every root (name -> {count, last_used}); the first root that has a name wins. */
+  async usage(): Promise<UsageMap> {
+    const out: UsageMap = {};
+    for (const r of this.roots()) {
+      for (const [k, v] of Object.entries(await readUsage(usageFile(r)))) if (!(k in out)) out[k] = v;
+    }
+    return out;
+  }
+
   /** SKILL.md body (frontmatter removed) or one file under the skill directory. */
   async view(name: string, file?: string): Promise<{ text: string; skill: Skill; file: string }> {
     const s = await this.find(name, false);
     if (file === undefined || file === "" || file === SKILL_FILE) {
+      await this.recordUse(s.name);
       const text = await fsp.readFile(path.join(s.path, SKILL_FILE), "utf8");
       const { body } = parseSkillText(text);
       return { text: body, skill: s, file: SKILL_FILE };
@@ -267,7 +289,7 @@ export class SkillStore {
   }
 
   /** Copies the skill directory to `.backup/<ts>/<dir name>/`. */
-  private async backup(s: Skill, ts: string): Promise<string> {
+  async backup(s: Skill, ts: string): Promise<string> {
     const root = await freshPath(path.join(this.rootOf(s), BACKUP_DIR), ts);
     const dest = path.join(root, path.basename(s.path));
     await fsp.mkdir(root, { recursive: true });
@@ -300,7 +322,7 @@ export class SkillStore {
   }
 
   /** Ledger first, then backup (when asked), then the files. */
-  private async commit(
+  async commit(
     s: { name: string },
     op: SkillOp,
     diff: string,
@@ -494,9 +516,22 @@ export function skillTools(store: SkillStore): ToolSpec[] {
     replay: "safe",
     async run() {
       const skills = await store.list();
-      const rows = skills.map((s) => ({ name: s.name, description: s.description, version: s.version, pinned: s.pinned, state: "active" as const, path: s.path }));
+      const use = await store.usage();
+      const rows = skills.map((s) => ({
+        name: s.name,
+        description: s.description,
+        version: s.version,
+        pinned: s.pinned,
+        state: "active" as const,
+        path: s.path,
+        uses: use[s.name]?.count ?? 0,
+        last_used: use[s.name]?.last_used ?? null,
+        stale: s.frontmatter["stale"] === true,
+      }));
       const text = rows.length
-        ? rows.map((r) => `${r.name}${r.version ? ` v${r.version}` : ""}${r.pinned ? " (pinned)" : ""}: ${r.description.replace(/\s+/g, " ").trim()}`).join("\n")
+        ? rows
+            .map((r) => `${r.name}${r.version ? ` v${r.version}` : ""}${r.pinned ? " (pinned)" : ""}${r.stale ? " (stale)" : ""}: ${r.description.replace(/\s+/g, " ").trim()} [used ${r.uses}x]`)
+            .join("\n")
         : "(no skills yet)";
       return { text, details: { skills: rows } };
     },
