@@ -418,3 +418,11 @@ test("existing Main Canvas picker shows attached browser_ext panes from /mission
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00x-42-112233&embed=1");
   page.close();
 });
+
+test("minion pages are titled Trellis minion beta (owner 27 Nov)", () => {
+  for (const name of ["minion-operate.html", "join.html"]) {
+    const html = readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+    assert.match(html, /<title>Trellis minion beta · /, name);
+    assert.match(html, /<h1>Trellis minion beta<span>\.<\/span><\/h1>/, name);
+  }
+});
