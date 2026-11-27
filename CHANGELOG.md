@@ -29,13 +29,13 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R11 | 27 Nov | Agent Chat 1.2x wider | released (internal 0.9.20-ui) |
 | R12 | 27 Nov | Browser extension title "Trellis Browser Extension Beta" | released (internal 0.9.20-ui) |
 | R13 | 27 Nov | Extension side panel chat failed "Assist failed (403)" | released (internal 0.9.20-ui) |
-| R14 | 27 Nov | Minion page Menu drop-down hidden behind the chat (seen on effibit01) | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
-| R15 | 27 Nov | Minion page: canvas, open apps there, show what the overlord opened on that machine | released on ryzen + Linux minion (internal 0.9.21-ui) with bug B1; effibit01 not yet (prepared, waits for Cheng) |
-| R16 | 27 Nov | Browser extension at the minion end | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
-| R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
+| R14 | 27 Nov | Minion page Menu drop-down hidden behind the chat (seen on effibit01) | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
+| R15 | 27 Nov | Minion page: canvas, open apps there, show what the overlord opened on that machine | released on ryzen + Linux minion (internal 0.9.21-ui) with bug B1; effibit01 too (27 Nov) |
+| R16 | 27 Nov | Browser extension at the minion end | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
+| R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
 | R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | building (follow-up: picking a mission must move the tab) |
 | R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | building |
-| R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | effibit01 on internal 0.9.19-ui; gets v0.10.0 with the others (Cheng, 27 Nov) |
+| R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | effibit01 on internal 0.9.21-ui (27 Nov); gets v0.10.0 with the others |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
