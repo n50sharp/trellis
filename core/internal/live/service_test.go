@@ -730,3 +730,49 @@ func TestOverlordLocalPaneLoopback(t *testing.T) {
 		t.Fatal("canvas never received the local frame")
 	}
 }
+
+// Request to the overlord's own node is answered in process by the local pane controller (lease then input);
+// an unknown node still has no responder and fails E_UNAVAILABLE rather than hanging.
+func TestOverlordLocalRequestLoopback(t *testing.T) {
+	_, realmPriv, _ := ed25519.GenerateKey(rand.Reader)
+	svc, err := live.New(live.Config{
+		Role: "overlord", NodeID: "n-ov", Realm: "r_01", Epoch: func() int64 { return 1 }, RealmKey: realmPriv,
+		Pins: func() envelope.Pins { return envelope.Pins{Realm: "r_01", MinEpoch: 1} },
+		Bus:  newFakeBus(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	ctrl, cancel, err := svc.Subscribe([]string{"live.lease", "live.input"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	go func() {
+		for m := range ctrl {
+			if m.Header.CorrID == nil {
+				continue
+			}
+			_ = svc.Reply(context.Background(), *m.Header.CorrID, []byte(`{"ok":true,"state":"human"}`))
+		}
+	}()
+	for _, kind := range []string{"live.lease", "live.input"} {
+		rep, err := svc.Request(context.Background(), "n-ov", kind, []byte(`{"pane_id":"p-1","op":"take_over"}`), 2*time.Second)
+		if err != nil {
+			t.Fatalf("%s local request: %v", kind, err)
+		}
+		if string(rep.Body) != `{"ok":true,"state":"human"}` || rep.Header.CorrID == nil {
+			t.Fatalf("%s reply %+v", kind, rep)
+		}
+	}
+	// A kind nobody subscribes to locally has no responder.
+	cancel()
+	if _, err := svc.Request(context.Background(), "n-ov", "live.lease", []byte(`{"pane_id":"p-1"}`), time.Second); err == nil || !strings.Contains(err.Error(), "E_UNAVAILABLE") {
+		t.Fatalf("no local subscriber: want E_UNAVAILABLE, got %v", err)
+	}
+	// Another node still goes over the bus (fake bus: no responders).
+	if _, err := svc.Request(context.Background(), "n-unknown", "live.lease", []byte(`{"pane_id":"p-1"}`), time.Second); err == nil {
+		t.Fatal("unknown node must not succeed")
+	}
+}

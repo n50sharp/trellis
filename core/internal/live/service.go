@@ -72,6 +72,7 @@ type Config struct {
 type pendingReply struct {
 	replyTo, paneID string
 	expires         time.Time
+	local           chan []byte // in-process request (requestLocal): the reply goes here, not onto NATS
 }
 
 type subscriber struct {
@@ -587,6 +588,10 @@ func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error 
 	if s.cfg.Now().After(p.expires) {
 		return errs.New(errs.EExpired, "live.reply: corr_id expired")
 	}
+	if p.local != nil {
+		p.local <- append([]byte(nil), payload...) // buffered 1, entry already removed: one reply only
+		return nil
+	}
 	selfID, selfKey := s.self()
 	if len(selfKey) != ed25519.PrivateKeySize || selfID == "" || strings.HasPrefix(selfID, "realm:") {
 		return errs.New(errs.EUnavailable, "live.reply: node key not configured")
@@ -615,6 +620,11 @@ func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte,
 	}
 	if spec.Origin != fleet.OriginC {
 		return Message{}, errs.New(errs.EForbidden, "live: Request requires origin core kind")
+	}
+	if s.cfg.Role == "overlord" {
+		if self, _ := s.self(); self != "" && nodeID == self {
+			return s.requestLocal(ctx, self, kind, body, timeout)
+		}
 	}
 	key, sender, err := s.signerFor(envelope.OriginCore, fleet.DirO2M)
 	if err != nil {
@@ -662,6 +672,91 @@ func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte,
 		return Message{}, errs.New(errs.EBadSignature, "live: reply corr_id mismatch")
 	}
 	return Message{Subject: rep.Subject, From: repHdr.Sender, Header: repHdr, Body: rep.Data}, nil
+}
+
+// requestLocal is Request to this overlord's own node: the pane controller subscribes in-process, so the request is
+// handed to it directly (like publishLocal) and its Reply comes back on a channel. Nothing is signed or put on NATS,
+// so the expected-sender check and "no responders" never apply.
+func (s *Service) requestLocal(ctx context.Context, self, kind string, body []byte, timeout time.Duration) (Message, error) {
+	var pane struct {
+		PaneID string `json:"pane_id"`
+	}
+	_ = json.Unmarshal(body, &pane)
+	subj, err := SubjectFor(kind, self, pane.PaneID)
+	if err != nil {
+		return Message{}, errs.New(errs.EBadRequest, err.Error())
+	}
+	if len(body) > MaxBodyBytes {
+		return Message{}, errs.New(errs.EBadRequest, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
+	}
+	corrID := envelope.NewULID()
+	now := s.cfg.Now()
+	h := Header{V: Version, Realm: s.cfg.Realm, Epoch: s.cfg.Epoch(), Sender: self, Kind: kind, Origin: envelope.OriginCore,
+		PaneID: pane.PaneID, CorrID: &corrID, TS: now.UTC().Format(time.RFC3339Nano), BodyType: "application/json",
+		BodyLen: len(body), BodySHA256: BodySHA256(body)}
+	if kind == "live.lease" {
+		ttl := int64(10)
+		h.TTLS = &ttl
+	}
+	msg := Message{Subject: subj, From: self, Header: h, Body: append([]byte(nil), body...)}
+	reply := make(chan []byte, 1)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return Message{}, errs.New(errs.EUnavailable, "live: service closed")
+	}
+	for id, p := range s.pending {
+		if now.After(p.expires) {
+			delete(s.pending, id)
+		}
+	}
+	s.pending[corrID] = pendingReply{paneID: pane.PaneID, expires: now.Add(30 * time.Second), local: reply}
+	if s.cfg.Approve != nil && kind == "live.lease" {
+		var raw map[string]string
+		if json.Unmarshal(body, &raw) == nil && raw["op"] == "decide_approval" {
+			s.mu.Unlock()
+			go s.decideApproval(corrID, raw["login"], raw["approval_id"], raw["decision"] == "approve", raw["reason"])
+			return s.awaitLocal(ctx, corrID, reply, self, subj, h, timeout)
+		}
+	}
+	delivered := false
+	for _, sub := range s.subs {
+		if len(sub.kinds) == 0 || sub.kinds[kind] {
+			select {
+			case sub.ch <- msg:
+				delivered = true
+			default:
+			}
+		}
+	}
+	if !delivered {
+		delete(s.pending, corrID)
+		s.mu.Unlock()
+		return Message{}, errs.New(errs.EUnavailable, "live: no local subscriber for "+kind)
+	}
+	s.mu.Unlock()
+	return s.awaitLocal(ctx, corrID, reply, self, subj, h, timeout)
+}
+
+func (s *Service) awaitLocal(ctx context.Context, corrID string, reply <-chan []byte, self, subj string, h Header, timeout time.Duration) (Message, error) {
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case out := <-reply:
+		rh := h
+		rh.Origin = envelope.OriginAux
+		rh.BodyLen, rh.BodySHA256 = len(out), BodySHA256(out)
+		return Message{Subject: subj, From: self, Header: rh, Body: out}, nil
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	delete(s.pending, corrID)
+	s.mu.Unlock()
+	return Message{}, errs.New(errs.ETimeout, "live: request timed out")
 }
 
 // decideApproval answers a live.lease decide_approval request: the broker ticket, or {ok:false,error,message}.
