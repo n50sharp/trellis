@@ -482,6 +482,7 @@
       "by": "overlord",
       "params": {
         "text": "string (the goal in plain words)",
+        "name": "string? (optional readable mission name, trimmed, max 80 chars; empty is omitted; mission_id stays the id)",
         "fields": "{objective?, success_criteria[]?, scope?, area_asset?, apps[]?, time_window?, constraints[]?, interests[]?, sub_objectives[]?, roles[{name, does}]?, systems[]?}?"
       },
       "result": {

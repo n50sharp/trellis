@@ -183,6 +183,8 @@ export class MissionProjection {
     const text = str(p, "text");
     if (!text) throw new Reject("text is required");
     const row = { mission_id, text, at } as Parameters<MissionStore["insertMission"]>[0];
+    const name = str(p, "name");
+    if (name) row.name = name.trim().slice(0, 80);
     for (const k of ["objective", "scope", "area_asset"] as const) {
       const v = str(p, k);
       if (v !== undefined) row[k] = v;

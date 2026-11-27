@@ -282,6 +282,13 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   if (!text) {
     throw new MissionWebError("E_BAD_REQUEST", "text must be a non-empty string");
   }
+  let name: string | undefined;
+  if (body.name !== undefined && body.name !== null) {
+    if (typeof body.name !== "string") throw new MissionWebError("E_BAD_REQUEST", "name must be a string");
+    const trimmed = body.name.trim();
+    if (trimmed.length > 80) throw new MissionWebError("E_BAD_REQUEST", "name must be at most 80 characters");
+    if (trimmed) name = trimmed;
+  }
   const src =
     body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)
       ? (body.fields as Record<string, unknown>)
@@ -311,7 +318,9 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   const systems = asStringList(src.systems, "systems");
   if (systems) fields.systems = systems;
 
-  return Object.keys(fields).length > 0 ? { text, fields } : { text };
+  const out: CreateMissionInput = Object.keys(fields).length > 0 ? { text, fields } : { text };
+  if (name) out.name = name;
+  return out;
 }
 
 function parsePlanSteps(raw: unknown): PlanStep[] {

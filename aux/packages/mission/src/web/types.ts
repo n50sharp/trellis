@@ -43,6 +43,8 @@ export interface MissionRole {
 export interface MissionRecord {
   mission_id: string;
   text: string;
+  /** Optional human-readable name; absent for missions created without one. */
+  name?: string;
   objective: string;
   success_criteria: string[];
   scope: string;
@@ -78,6 +80,7 @@ export interface MissionPlan {
 
 export interface CreateMissionInput {
   text: string;
+  name?: string;
   fields?: MissionFields;
 }
 

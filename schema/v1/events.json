@@ -3022,6 +3022,11 @@
         "text": {
           "type": "string"
         },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional readable mission name; mission_id stays the id."
+        },
         "objective": {
           "type": "string"
         },

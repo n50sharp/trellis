@@ -356,7 +356,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindRealmConflict:             {"what", "realm_id", "epoch", "other_node", "other_realm", "other_epoch", "detail"},
 	KindPeerRejected:              {"reason", "sender", "kind", "msg_id", "realm_id", "epoch", "peer_addr", "detail"},
 	KindNodeHealth:                {"node_id", "state", "missed", "last_seen", "detail"},
-	KindMissionCreated:            {"mission_id", "text", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "by"},
+	KindMissionCreated:            {"mission_id", "text", "name", "objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "by"},
 	KindMissionPlanned:            {"mission_id", "revision", "steps", "planned_by", "by"},
 	KindMissionStateChange:        {"mission_id", "from", "to", "reason", "by"},
 	KindUpdateOffered:             {"offer_id", "version", "node", "targets", "by"},

@@ -48,6 +48,8 @@ export interface MissionFields {
 
 export interface CreateParams {
   text: string;
+  /** Optional human-readable mission name, trimmed, at most MISSION_NAME_MAX chars; mission_id stays the id. */
+  name?: string;
   fields?: MissionFields;
   /** human:<login>, overlord, or agent:<id>. */
   by?: string;
@@ -86,6 +88,8 @@ export function ulid(now = Date.now()): string {
   for (let i = 0; i < 16; i++) rand += CROCKFORD[rnd[i]! % 32];
   return time + rand;
 }
+
+export const MISSION_NAME_MAX = 80;
 
 const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles"] as const;
 
@@ -128,6 +132,12 @@ export class Missions {
     if (typeof p.text !== "string" || p.text.trim() === "") throw bad("text must be a non-empty string");
     const fields = p.fields === undefined ? {} : obj(p.fields, "fields");
     const payload: Record<string, unknown> = { mission_id: this.newId(), text: p.text };
+    if (p.name !== undefined && p.name !== null) {
+      if (typeof p.name !== "string") throw bad("name must be a string");
+      const name = p.name.trim();
+      if (name.length > MISSION_NAME_MAX) throw bad(`name must be at most ${MISSION_NAME_MAX} characters`);
+      if (name !== "") payload.name = name;
+    }
     for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
     if (Array.isArray(fields.systems) && fields.systems.length > 0) {
       const extra = systemsToApps(fields.systems as string[]);

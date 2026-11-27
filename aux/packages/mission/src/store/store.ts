@@ -47,6 +47,8 @@ export interface MinionMode {
 export interface Mission {
   mission_id: string;
   text: string;
+  /** Optional human-readable name; absent for missions created without one. */
+  name?: string;
   objective: string | null;
   success_criteria: string[];
   scope: string | null;
@@ -101,6 +103,7 @@ const DERIVED_SQL = `
 CREATE TABLE IF NOT EXISTS missions (
   mission_id TEXT PRIMARY KEY,
   text TEXT NOT NULL,
+  name TEXT,
   objective TEXT,
   success_criteria TEXT NOT NULL DEFAULT '[]',
   scope TEXT,
@@ -165,6 +168,7 @@ function toMission(r: Row): Mission {
   return {
     mission_id: String(r.mission_id),
     text: String(r.text),
+    ...(typeof r.name === "string" && r.name !== "" ? { name: r.name } : {}),
     objective: strOrNull(r.objective),
     success_criteria: json(r.success_criteria, []),
     scope: strOrNull(r.scope),
@@ -216,6 +220,7 @@ function toMinionMode(r: Row): MinionMode {
 export interface NewMissionRow {
   mission_id: string;
   text: string;
+  name?: string;
   objective?: string;
   success_criteria?: string[];
   scope?: string;
@@ -248,7 +253,7 @@ export class MissionStore {
     this.db.exec(DERIVED_SQL);
     // A fleet.db made before spec 012 has a missions table without the mode columns.
     const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
-    for (const [c, ddl] of [["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"], ["roles", "TEXT NOT NULL DEFAULT '[]'"], ["mode", "TEXT"], ["sops_json", "TEXT NOT NULL DEFAULT '[]'"], ["mode_by", "TEXT"], ["mode_at", "TEXT"]] as const) {
+    for (const [c, ddl] of [["name", "TEXT"], ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"], ["roles", "TEXT NOT NULL DEFAULT '[]'"], ["mode", "TEXT"], ["sops_json", "TEXT NOT NULL DEFAULT '[]'"], ["mode_by", "TEXT"], ["mode_at", "TEXT"]] as const) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE missions ADD COLUMN ${c} ${ddl}`);
     }
   }
@@ -339,11 +344,12 @@ export class MissionStore {
 
   insertMission(m: NewMissionRow): void {
     this.stmt(
-      `INSERT INTO missions(mission_id, text, objective, success_criteria, scope, area_asset, apps, time_window, constraints,
-         interests, sub_objectives, roles, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
+      `INSERT INTO missions(mission_id, text, name, objective, success_criteria, scope, area_asset, apps, time_window, constraints,
+         interests, sub_objectives, roles, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
     ).run(
       m.mission_id,
       m.text,
+      m.name ?? null,
       m.objective ?? null,
       JSON.stringify(m.success_criteria ?? []),
       m.scope ?? null,

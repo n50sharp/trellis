@@ -392,7 +392,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     listMissions: () => missions.list({}).missions as never,
     async createMission(input, actor) {
       try {
-        const created = await missions.create({ text: input.text, fields: input.fields as never, by: actor });
+        const created = await missions.create({ text: input.text, name: input.name, fields: input.fields as never, by: actor });
         // Spec 009: create -> the overlord agent plans (mission_planned) -> owner reviews -> start. Fire and forget.
         const runTurn = ctx.runTurn;
         const id = (created as { mission?: { mission_id?: string } }).mission?.mission_id;
