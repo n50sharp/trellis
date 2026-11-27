@@ -16,6 +16,8 @@
 // (api.ts), passed from main.ts.
 
 import type { CoreClient } from "@trellis/aux-sdk";
+import { SHARED_SKILLS_ENV } from "@trellis/skills";
+import { installStarterSkills, syncSharedSkills, sharedSkillsDir, upgradeOldToolsets } from "./skills_home.ts";
 import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
@@ -171,7 +173,44 @@ export function bindBrowserTabMission(
   };
 }
 
+/**
+ * B1 (card t_824855c4): on start, (1) the node's shared skills folder <state>/skills is exported to the agents
+ * (SHARED_SKILLS_ENV, read by the skills store) and filled with the starter skills once; (2) agent profiles that
+ * still have the old toolsets are upgraded, audited in the ledger. Never throws: a failure goes to onError.
+ */
+export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "configDir" | "stateDir" | "onError"> & { agentHomesDir?: string }): Promise<void> {
+  const onError = opts.onError ?? (() => {});
+  if (opts.stateDir) {
+    try {
+      const dir = sharedSkillsDir(opts.stateDir);
+      process.env[SHARED_SKILLS_ENV] = dir;
+      installStarterSkills(dir);
+      syncSharedSkills(dir, opts.agentHomesDir ?? (process.env.TRELLIS_AGENT_HOMES?.trim() || "/var/lib/trellis/agents"));
+    } catch (err) {
+      onError(err);
+    }
+  }
+  if (opts.configDir) {
+    try {
+      await upgradeOldToolsets(opts.configDir, async (changes) => {
+        if (!opts.core) return;
+        await opts.core.ledgerAppend(
+          changes.map((c) => ({
+            kind: "scope_change" as const,
+            agent_id: c.agent,
+            sensitivity: "internal" as const,
+            payload: { what: "agent_toolsets_upgrade", agent: c.agent, from: c.from, to: c.to, at: new Date().toISOString() },
+          })),
+        );
+      });
+    } catch (err) {
+      onError(err);
+    }
+  }
+}
+
 export async function startServices(opts: ServicesOptions): Promise<ServicesHandle> {
+  await prepareSkillsHome(opts);
   let turns: Promise<AuxTurns> | null = null;
   const getTurns = (): Promise<AuxTurns> => {
     turns ??= opts.connectTurns().catch((err) => {

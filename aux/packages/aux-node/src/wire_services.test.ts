@@ -35,3 +35,31 @@ describe("paneAppHost", () => {
     await ctl.closeAll("stop");
   });
 });
+
+// B1 (card t_824855c4): prepareSkillsHome exports the shared skills folder, installs starters, upgrades old profiles.
+test("prepareSkillsHome: shared folder env, starter skills, old toolsets upgraded and audited", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const pathMod = await import("node:path");
+  const { prepareSkillsHome } = await import("./wire_services.ts");
+  const root = fs.mkdtempSync(pathMod.join(os.tmpdir(), "trellis-b1-ws-"));
+  const prev = process.env.TRELLIS_SHARED_SKILLS_DIR;
+  try {
+    const cfg = pathMod.join(root, "cfg");
+    fs.mkdirSync(pathMod.join(cfg, "agents"), { recursive: true });
+    fs.writeFileSync(pathMod.join(cfg, "agents", "worker.toml"), `toolsets = ["memory", "history", "pane"]\n`);
+    const events: any[] = [];
+    const errors: unknown[] = [];
+    await prepareSkillsHome({ core: { ledgerAppend: async (e: any[]) => { events.push(...e); return []; } } as any, configDir: cfg, stateDir: pathMod.join(root, "state"), onError: (e) => errors.push(e) });
+    assert.deepEqual(errors, []);
+    assert.equal(process.env.TRELLIS_SHARED_SKILLS_DIR, pathMod.join(root, "state", "skills"));
+    assert.ok(fs.existsSync(pathMod.join(root, "state", "skills", "plan-a-mission", "SKILL.md")));
+    assert.match(fs.readFileSync(pathMod.join(cfg, "agents", "worker.toml"), "utf8"), /"skills"/);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].payload.what, "agent_toolsets_upgrade");
+  } finally {
+    if (prev === undefined) delete process.env.TRELLIS_SHARED_SKILLS_DIR;
+    else process.env.TRELLIS_SHARED_SKILLS_DIR = prev;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

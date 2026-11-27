@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { loadSkills, parseSkillText, skillIndex, skillsListRows } from "./loader.ts";
+import { SKILLS_GUIDANCE, loadSkills, parseSkillText, skillIndex, skillsListRows } from "./loader.ts";
 import { splitFrontmatter } from "./yaml.ts";
 import { FIXTURES, homeWithFixtures, rmrf, snapshotTree, tempHome } from "./testutil.ts";
 
@@ -54,7 +54,8 @@ test("skill index has only name and description, sorted, byte-stable", async () 
       a,
       "<skills>\nSkills you can load by name before a task they fit (only name and description shown here):\n" +
         "- caveman: Ultra-compressed reply mode to cut output tokens on request.\n" +
-        "- worktree-audit: Use when worktrees pile up. Read-only prune audit.\n</skills>",
+        "- worktree-audit: Use when worktrees pile up. Read-only prune audit.\n" +
+        SKILLS_GUIDANCE + "\n</skills>",
     );
     assert.doesNotMatch(a, /0\.1\.0|MIT|Respond terse/, "no version, metadata or body in the index");
     // order does not depend on input order, and folded descriptions become one line

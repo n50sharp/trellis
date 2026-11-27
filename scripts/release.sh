@@ -200,6 +200,8 @@ if [[ "${NO_AUX}" == "0" ]]; then
         if [[ -e "${pkg}${part}" ]]; then cp -RL "${pkg}${part}" "${bdir}/packages/${name}/${part}"; fi
       done
     done
+    # B1 (v0.10.2): the starter skills, copied into <state>/skills on first start (aux-node/src/skills_home.ts)
+    if [[ -d "${ROOT}/skills/starter" ]]; then cp -R "${ROOT}/skills/starter" "${bdir}/starter-skills"; fi
     if [[ -d "${ROOT}/aux/node_modules" ]]; then
       if command -v pnpm >/dev/null; then
         # production dependencies only: a workspace skeleton in the bundle dir, installed with --prod from the lockfile

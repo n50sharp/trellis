@@ -9,6 +9,7 @@
 // throws before any file changes), back up when more than one file in the skill changes, then write each file
 // atomically (temp + rename).
 
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -36,11 +37,29 @@ import { atomicWrite, countOccurrences, freshPath, isInside, realpathLoose, stam
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_FILE_BYTES = 1024 * 1024;
 
+/** Environment variable that names the node-wide shared skills folder (set by aux-node at start). */
+export const SHARED_SKILLS_ENV = "TRELLIS_SHARED_SKILLS_DIR";
+
+/** Folder inside an agent home that mirrors the node's shared skills (the agent sandbox cannot read <state>/skills). */
+export const SHARED_MIRROR_DIR = "shared-skills";
+function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export type SkillOp = "create" | "patch" | "write_file" | "archive";
 
 export interface SkillsOptions {
   /** Agent home; skills live in `<home>/skills`. Default os.homedir() (the core sets HOME for the agent). */
   home?: string;
+  /**
+   * Shared skills folder (one per node, `<state>/skills`) used by every agent on the node. Listed before the
+   * agent's own folder; `skill_manage create` writes here by default. Absent = the agent's own folder only.
+   */
+  sharedDir?: string;
   /** Core `ledger.append`, called before any file changes. */
   append: AppendFn;
   /** Profile `skills[]`: names offered to the model (empty or absent = all). skill_manage sees every skill. */
@@ -135,11 +154,41 @@ interface FileChange {
 /** Skill store over `<home>/skills`. The tool specs below wrap it; T033/T034 can call it directly. */
 export class SkillStore {
   readonly dir: string;
+  /** Shared skills folder, or undefined. Listed first; `create` writes here. */
+  readonly sharedDir: string | undefined;
   private readonly opts: SkillsOptions;
 
   constructor(opts: SkillsOptions) {
     this.opts = opts;
     this.dir = path.join(opts.home ?? os.homedir(), "skills");
+    // The runtime builds the store without a sharedDir option (loop.ts), so the node exports it in the environment.
+    // An agent runs in its own sandbox and does not inherit the node's environment, so it also looks for the
+    // node's shared folder mirrored into its own home (`<home>/shared-skills`, kept in sync by aux-node).
+    const mirror = path.join(opts.home ?? os.homedir(), SHARED_MIRROR_DIR);
+    const shared = opts.sharedDir ?? (process.env[SHARED_SKILLS_ENV] || undefined) ?? (isDir(mirror) ? mirror : undefined);
+    this.sharedDir = shared && path.resolve(shared) !== path.resolve(this.dir) ? path.resolve(shared) : undefined;
+  }
+
+  /** Skills folders, shared first. */
+  private roots(): string[] {
+    return this.sharedDir ? [this.sharedDir, this.dir] : [this.dir];
+  }
+  /** The folder that holds skill `s` (own folder when none matches). */
+  private rootOf(s: { path: string }): string {
+    return this.roots().find((r) => isInside(r, s.path)) ?? this.dir;
+  }
+  /** Loads every root; the first skill of a name wins (shared before own). Shared ones are marked `shared`. */
+  private async loadAll(enabled?: readonly string[]): Promise<Skill[]> {
+    const out: Skill[] = [];
+    const seen = new Set<string>();
+    for (const r of this.roots()) {
+      for (const k of (await loadSkills(r, enabled)).skills) {
+        if (seen.has(k.name)) continue;
+        seen.add(k.name);
+        out.push(r === this.sharedDir ? { ...k, shared: true } : k);
+      }
+    }
+    return out;
   }
 
   private now(): Date {
@@ -152,19 +201,30 @@ export class SkillStore {
 
   /** Skills offered to the model (profile `enabled` applies). */
   async list(): Promise<Skill[]> {
-    return (await loadSkills(this.dir, this.opts.enabled)).skills;
+    return this.loadAll(this.opts.enabled);
   }
 
   /** `skills.list` rows: active (enabled) and archived. */
   async rows(): Promise<SkillListRow[]> {
-    return skillsListRows(this.dir, this.opts.enabled);
+    const seen = new Set<string>();
+    const rows: SkillListRow[] = [];
+    for (const r of this.roots()) {
+      for (const row of await skillsListRows(r, this.opts.enabled)) {
+        const key = `${row.state}:${row.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push(row);
+      }
+    }
+    return rows;
   }
 
   private async find(name: string, all: boolean): Promise<Skill> {
-    const { skills } = await loadSkills(this.dir, all ? undefined : this.opts.enabled);
+    const skills = await this.loadAll(all ? undefined : this.opts.enabled);
     const s = skills.find((k) => k.name === name);
     if (!s) throw new ToolError("E_NOT_FOUND", `no skill named ${JSON.stringify(name)}; list the skills to see the names`);
-    if (!isInside(this.dir, s.path) || s.path === this.dir) throw new ToolError("E_FORBIDDEN", `skill ${name} is outside the skills directory`);
+    const root = this.rootOf(s);
+    if (!isInside(root, s.path) || s.path === root) throw new ToolError("E_FORBIDDEN", `skill ${name} is outside the skills directory`);
     return s;
   }
 
@@ -208,7 +268,7 @@ export class SkillStore {
 
   /** Copies the skill directory to `.backup/<ts>/<dir name>/`. */
   private async backup(s: Skill, ts: string): Promise<string> {
-    const root = await freshPath(path.join(this.dir, BACKUP_DIR), ts);
+    const root = await freshPath(path.join(this.rootOf(s), BACKUP_DIR), ts);
     const dest = path.join(root, path.basename(s.path));
     await fsp.mkdir(root, { recursive: true });
     await fsp.cp(s.path, dest, { recursive: true, errorOnExist: true, force: false });
@@ -216,10 +276,10 @@ export class SkillStore {
   }
 
   /** New SKILL.md text and version after a write: frontmatter bump, else the `.versions.json` counter. */
-  private async nextVersion(name: string, skillText: string): Promise<{ skillText: string; version: string; counter?: Record<string, number> }> {
+  private async nextVersion(name: string, skillText: string, rootDir: string = this.dir): Promise<{ skillText: string; version: string; counter?: Record<string, number> }> {
     const bumped = bumpVersionText(skillText);
     if (bumped) return { skillText: bumped.text, version: bumped.version };
-    const versions = await readVersions(this.dir);
+    const versions = await readVersions(rootDir);
     versions[name] = (versions[name] ?? 0) + 1;
     return { skillText, version: String(versions[name]), counter: versions };
   }
@@ -246,14 +306,14 @@ export class SkillStore {
     diff: string,
     version: string,
     changes: FileChange[],
-    opts: { backupOf?: Skill; counter?: Record<string, number>; after?: () => Promise<void> } = {},
+    opts: { backupOf?: Skill; counter?: Record<string, number>; counterDir?: string; after?: () => Promise<void> } = {},
   ): Promise<{ diff_ref: string; backup?: string }> {
     const diff_ref = await this.ref(diff);
     await this.opts.append([{ kind: "skill_write", payload: { skill: s.name, op, diff_ref, version }, sensitivity: "internal" }]);
     let backup: string | undefined;
     if (opts.backupOf) backup = await this.backup(opts.backupOf, stamp(this.now()));
     for (const c of changes) await atomicWrite(c.abs, c.data);
-    if (opts.counter) await atomicWrite(path.join(this.dir, VERSIONS_FILE), JSON.stringify(opts.counter, Object.keys(opts.counter).sort(cmp), 2) + "\n");
+    if (opts.counter) await atomicWrite(path.join(opts.counterDir ?? this.dir, VERSIONS_FILE), JSON.stringify(opts.counter, Object.keys(opts.counter).sort(cmp), 2) + "\n");
     if (opts.after) await opts.after();
     return backup ? { diff_ref, backup } : { diff_ref };
   }
@@ -269,9 +329,11 @@ export class SkillStore {
     }
     if (parsed.name !== a.name) throw new ToolError("E_BAD_REQUEST", `frontmatter name ${JSON.stringify(parsed.name)} must equal the skill name ${JSON.stringify(a.name)}`);
     if (Buffer.byteLength(a.content, "utf8") > MAX_FILE_BYTES) throw new ToolError("E_BAD_REQUEST", "SKILL.md is larger than 1 MiB");
-    const { skills } = await loadSkills(this.dir);
-    if (skills.some((k) => k.name === a.name)) throw new ToolError("E_CONFLICT", `skill ${a.name} already exists; patch it instead`);
-    const dir = path.join(this.dir, a.name);
+    const target = this.sharedDir ?? this.dir;
+    for (const r of this.roots()) {
+      if ((await loadSkills(r)).skills.some((k) => k.name === a.name)) throw new ToolError("E_CONFLICT", `skill ${a.name} already exists; patch it instead`);
+    }
+    const dir = path.join(target, a.name);
     try {
       await fsp.lstat(dir);
       throw new ToolError("E_CONFLICT", `directory skills/${a.name} already exists`);
@@ -284,11 +346,11 @@ export class SkillStore {
     let counter: Record<string, number> | undefined;
     if (fmVersion !== undefined && fmVersion !== null) version = String(fmVersion).trim();
     else {
-      counter = await readVersions(this.dir);
+      counter = await readVersions(target);
       counter[a.name] = (counter[a.name] ?? 0) + 1;
       version = String(counter[a.name]);
     }
-    const r = await this.commit({ name: a.name }, "create", smallDiff("", a.content), version, [{ abs: path.join(dir, SKILL_FILE), data: a.content }], { counter });
+    const r = await this.commit({ name: a.name }, "create", smallDiff("", a.content), version, [{ abs: path.join(dir, SKILL_FILE), data: a.content }], { counter, counterDir: target });
     return { text: `created skill ${a.name} (version ${version})`, skill: a.name, op: "create", version, path: dir, ...r };
   }
 
@@ -324,14 +386,14 @@ export class SkillStore {
     if ((this.opts.scan ?? scanText)(before).ok) this.scan(after);
     else this.scan(a.new_string);
 
-    const v = await this.nextVersion(s.name, skillAfterPatch);
+    const v = await this.nextVersion(s.name, skillAfterPatch, this.rootOf(s));
     const changes: FileChange[] = [];
     if (isSkillFile) changes.push({ abs: skillPath, data: v.skillText });
     else {
       changes.push({ abs: target, data: after });
       if (v.skillText !== skillBefore) changes.push({ abs: skillPath, data: v.skillText });
     }
-    const r = await this.commit(s, "patch", smallDiff(before, after), v.version, changes, { counter: v.counter, backupOf: changes.length > 1 ? s : undefined });
+    const r = await this.commit(s, "patch", smallDiff(before, after), v.version, changes, { counter: v.counter, counterDir: this.rootOf(s), backupOf: changes.length > 1 ? s : undefined });
     return { text: `patched ${a.name}/${rel} (version ${v.version})${r.backup ? `; backup at ${r.backup}` : ""}\n${smallDiff(before, after)}`, skill: s.name, op: "patch", version: v.version, path: s.path, ...r };
   }
 
@@ -353,12 +415,13 @@ export class SkillStore {
     const before = (await readIfExists(target)) ?? "";
     const skillPath = path.join(s.path, SKILL_FILE);
     const skillBefore = await fsp.readFile(skillPath, "utf8");
-    const v = await this.nextVersion(s.name, skillBefore);
+    const v = await this.nextVersion(s.name, skillBefore, this.rootOf(s));
     const changes: FileChange[] = [{ abs: target, data: a.content }];
     if (v.skillText !== skillBefore) changes.push({ abs: skillPath, data: v.skillText });
     const rel = segs.join("/");
     const r = await this.commit(s, "write_file", `--- ${rel}\n${smallDiff(before, a.content)}`, v.version, changes, {
       counter: v.counter,
+      counterDir: this.rootOf(s),
       backupOf: changes.length > 1 ? s : undefined,
     });
     return { text: `wrote ${a.name}/${rel} (${Buffer.byteLength(a.content, "utf8")} bytes, version ${v.version})${r.backup ? `; backup at ${r.backup}` : ""}`, skill: s.name, op: "write_file", version: v.version, path: s.path, ...r };
@@ -368,11 +431,12 @@ export class SkillStore {
     const s = await this.find(a.name, true);
     if (s.pinned) throw new ToolError("E_FORBIDDEN", `skill ${s.name} is pinned; pinned skills are never archived`);
     const ts = stamp(this.now());
-    const archiveRoot = path.join(this.dir, ARCHIVE_DIR);
+    const sRoot = this.rootOf(s);
+    const archiveRoot = path.join(sRoot, ARCHIVE_DIR);
     await fsp.mkdir(archiveRoot, { recursive: true });
     const dest = await freshPath(archiveRoot, `${path.basename(s.path)}-${ts}`);
     const version = s.version ?? "0";
-    const rel = (p: string) => path.relative(this.dir, p).split(path.sep).join("/");
+    const rel = (p: string) => path.relative(sRoot, p).split(path.sep).join("/");
     let moved = "";
     const r = await this.commit(s, "archive", `archive ${rel(s.path)} -> ${rel(dest)}\nfiles: ${s.files.join(", ")}`, version, [], {
       backupOf: s.files.length > 1 ? s : undefined,

@@ -23,6 +23,8 @@ export interface Skill {
   files: string[];
   /** The whole frontmatter, unknown keys kept. */
   frontmatter: { [k: string]: YamlValue };
+  /** True when the skill comes from the node's shared skills folder (set by SkillStore; listed first in the index). */
+  shared?: boolean;
 }
 
 export interface InvalidSkill {
@@ -200,12 +202,24 @@ function oneLine(s: string): string {
  * bytes do not change unless a skill's name or description does (ADR-005 cached prefix). Empty string when
  * there are no skills.
  */
-export function skillIndex(skills: readonly Pick<Skill, "name" | "description">[]): string {
+export function skillIndex(skills: readonly Pick<Skill, "name" | "description" | "shared">[]): string {
   if (skills.length === 0) return "";
-  const sorted = [...skills].sort((a, b) => cmp(a.name, b.name));
+  // Shared skills (one folder per node) first, then the agent's own; each group sorted by name.
+  const sorted = [...skills].sort((a, b) => Number(!!b.shared) - Number(!!a.shared) || cmp(a.name, b.name));
   const lines = sorted.map((s) => `- ${oneLine(s.name)}: ${oneLine(s.description)}`);
-  return `<skills>\nSkills you can load by name before a task they fit (only name and description shown here):\n${lines.join("\n")}\n</skills>`;
+  return `<skills>\nSkills you can load by name before a task they fit (only name and description shown here):\n${lines.join("\n")}\n${SKILLS_GUIDANCE}\n</skills>`;
 }
+
+/**
+ * Short rules at the end of the skills index block (Hermes build_skills_system_prompt and memory guidance).
+ * Part of the frozen prompt prefix, so keep it constant text.
+ */
+export const SKILLS_GUIDANCE = [
+  "Rules for skills and memory:",
+  "- Before a task, scan the skills above. If one matches even partly, open it with skill_view and follow it.",
+  "- After a hard task (several tries, a fix that needed discovery, or a workflow worth repeating), save the steps with skill_manage (create, or patch an existing skill). Skills you create are shared with the other agents on this node.",
+  "- Save durable facts (how this machine or project works) with memory. Save the owner's preferences and how they like things done with notes.",
+].join("\n");
 
 /** One row of the `skills.list` result (schema/v1/aux-api.json). */
 export interface SkillListRow {
