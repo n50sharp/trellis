@@ -33,7 +33,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R15 | 27 Nov | Minion page: canvas, open apps there, show what the overlord opened on that machine | released on ryzen + Linux minion (internal 0.9.21-ui) with bug B1; effibit01 too (27 Nov) |
 | R16 | 27 Nov | Browser extension at the minion end | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
 | R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
-| R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | building (follow-up: picking a mission must move the tab) |
+| R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | on main (v0.10.0) |
 | R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | building |
 | R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | effibit01 on internal 0.9.21-ui (27 Nov); gets v0.10.0 with the others |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
@@ -50,7 +50,7 @@ planner's skills.
 | # | Found | Bug | Status |
 |---|---|---|---|
 | B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | approved for v0.10.0, building |
-| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | approved for v0.10.0, building |
+| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | on main (v0.10.0) |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
