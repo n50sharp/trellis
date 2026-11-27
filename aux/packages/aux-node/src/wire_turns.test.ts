@@ -99,3 +99,39 @@ test("overlordRunTurn: two assist messages reach the runtime with the same sessi
   assert.equal(calls[2]!.agent, "overlord");
   assert.equal(calls[2]!.opts?.session_id, undefined);
 });
+
+test("D4: when the core has no agent account for overlord-assist, the assist turn runs on overlord with the same session, and the missing agent is not asked again", async () => {
+  const calls: Array<{ agent: string; sid?: string }> = [];
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() {
+      return ["overlord", "overlord-assist"];
+    },
+    async turn(agent, _text, opts) {
+      calls.push({ agent, ...(opts?.session_id ? { sid: opts.session_id } : {}) });
+      if (agent === "overlord-assist") throw Object.assign(new Error('proc: agent "overlord-assist" does not exist'), { code: "E_NOT_FOUND" });
+      return { stop_reason: "end", text: "ok" };
+    },
+  };
+  const runTurn = overlordRunTurn(turns, "overlord");
+  const r1 = await runTurn({ mission_id: "assist:assist-operate-m1", prompt: "hi", attempt: 1 });
+  assert.equal(r1.text, "ok");
+  const r2 = await runTurn({ mission_id: "assist:assist-operate-m1", prompt: "again", attempt: 1 });
+  assert.equal(r2.text, "ok");
+  assert.deepEqual(calls, [
+    { agent: "overlord-assist", sid: "assist-operate-m1" },
+    { agent: "overlord", sid: "assist-operate-m1" },
+    { agent: "overlord", sid: "assist-operate-m1" },
+  ]);
+});
+
+test("D4: other turn errors are not hidden by the fallback", async () => {
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() {
+      return ["overlord", "overlord-assist"];
+    },
+    async turn() {
+      throw Object.assign(new Error("budget exceeded"), { code: "E_BUDGET" });
+    },
+  };
+  await assert.rejects(overlordRunTurn(turns, "overlord")({ mission_id: "assist:x", prompt: "hi", attempt: 1 }), /budget exceeded/);
+});

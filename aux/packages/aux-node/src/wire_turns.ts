@@ -163,20 +163,36 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
 
 /** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". */
 export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string): RunTurnFn {
+  const missing = new Set<string>();
   return async (req) => {
     const names = await turns.listAgents();
     const reqExt = req as typeof req & { session_id?: string; profile?: string };
     const isAssist = req.mission_id.startsWith("assist:");
     const session_id = reqExt.session_id || (isAssist ? req.mission_id.slice("assist:".length) : undefined);
     const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
-    const agent =
-      (profile && names.includes(profile) ? profile : undefined) ??
-      (preferred && names.includes(preferred) ? preferred : undefined) ??
-      (names.includes("overlord") ? "overlord" : names[0]);
+    const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
+    const wanted = profile && names.includes(profile) && !missing.has(profile) ? profile : undefined;
+    const agent = wanted ?? fallback;
     if (!agent) throw new Error("no agent configured on this node to run the mission turn");
-    const out = await turns.turn(agent, req.prompt, session_id ? { session_id } : undefined);
-    return { text: out.text ?? "", stop_reason: out.stop_reason };
+    const opts = session_id ? { session_id } : undefined;
+    try {
+      const out = await turns.turn(agent, req.prompt, opts);
+      return { text: out.text ?? "", stop_reason: out.stop_reason };
+    } catch (err) {
+      // D4 (v0.10.2 on ryzen): a profile file can exist (agent.list names it) while the core has no agent account of
+      // that name, so the core answers "proc: agent \"overlord-assist\" does not exist". Run the turn on the main
+      // agent instead (as v0.10.1 did), keeping the session, and stop asking for the missing one.
+      if (!wanted || !fallback || fallback === wanted || !isMissingAgent(err)) throw err;
+      missing.add(wanted);
+      const out = await turns.turn(fallback, req.prompt, opts);
+      return { text: out.text ?? "", stop_reason: out.stop_reason };
+    }
   };
+}
+
+function isMissingAgent(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  return /does not exist/.test(String(e?.message ?? "")) && (e?.code === undefined || e.code === "E_NOT_FOUND");
 }
 
 /** Minion task turns on the local agents (fleet TaskRunner AgentsPort). */
