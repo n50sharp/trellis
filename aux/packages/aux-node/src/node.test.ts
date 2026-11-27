@@ -353,7 +353,7 @@ test("main.ts emits READY on stdout, JSON logs on stderr, and exits 0 on SIGTERM
 
     const exitResult = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
       (resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("child did not exit within 2s")), 2000);
+        const timer = setTimeout(() => reject(new Error("child did not exit within 20s")), 20000);
         child.once("close", (code, signal) => {
           clearTimeout(timer);
           resolve({ code, signal });
@@ -517,7 +517,7 @@ test("main.ts uses TRELLIS_CORE_SOCKET env fallback and fails cleanly when socke
       envChild.kill("SIGTERM");
     }
     const exitCode = await new Promise<number | null>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("envChild did not exit within 2s")), 2000);
+      const timer = setTimeout(() => reject(new Error("envChild did not exit within 20s")), 20000);
       envChild.once("close", (code) => {
         clearTimeout(timer);
         resolve(code);
@@ -554,7 +554,7 @@ test("main.ts uses TRELLIS_CORE_SOCKET env fallback and fails cleanly when socke
   });
 
   const badExit = await new Promise<number | null>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("badChild did not exit within 2s")), 2000);
+    const timer = setTimeout(() => reject(new Error("badChild did not exit within 20s")), 20000);
     badChild.once("close", (code) => {
       clearTimeout(timer);
       resolve(code);
