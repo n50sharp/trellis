@@ -29,11 +29,11 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R11 | 27 Nov | Agent Chat 1.2x wider | released (internal 0.9.20-ui) |
 | R12 | 27 Nov | Browser extension title "Trellis Browser Extension Beta" | released (internal 0.9.20-ui) |
 | R13 | 27 Nov | Extension side panel chat failed "Assist failed (403)" | released (internal 0.9.20-ui) |
-| R14 | 27 Nov | Minion page Menu drop-down hidden behind the chat (seen on effibit01) | on main; ryzen + Linux minion getting it now (internal 0.9.21-ui); effibit01 not yet |
-| R15 | 27 Nov | Minion page: canvas, open apps there, show what the overlord opened on that machine | on main; ryzen + Linux minion getting it now (internal 0.9.21-ui); effibit01 not yet |
-| R16 | 27 Nov | Browser extension at the minion end | on main; ryzen + Linux minion getting it now (internal 0.9.21-ui); effibit01 not yet |
-| R17 | 27 Nov | Minion title "Trellis minion beta" | on main; ryzen + Linux minion getting it now (internal 0.9.21-ui); effibit01 not yet |
-| R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | building |
+| R14 | 27 Nov | Minion page Menu drop-down hidden behind the chat (seen on effibit01) | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
+| R15 | 27 Nov | Minion page: canvas, open apps there, show what the overlord opened on that machine | released on ryzen + Linux minion (internal 0.9.21-ui) with bug B1; effibit01 not yet (prepared, waits for Cheng) |
+| R16 | 27 Nov | Browser extension at the minion end | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
+| R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 not yet (prepared, waits for Cheng) |
+| R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | building (follow-up: picking a mission must move the tab) |
 | R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | building |
 | R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | partly: effibit01 on internal 0.9.19-ui, held |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
@@ -43,6 +43,11 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 Offered, not asked yet: Agent Chat remembering more than the last 6 messages; the chat agent sharing the
 planner's skills.
 
+## Bugs found (not fixed yet; fixing waits for Cheng)
+| # | Found | Bug | Status |
+|---|---|---|---|
+| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | asked |
+
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
 - Google and DuckDuckGo block this network's searches (bot check); tests use Wikipedia.
@@ -51,8 +56,8 @@ planner's skills.
 ## Releases
 
 Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machines ran internal builds numbered 0.9.x-ui (the last
-ones: 0.9.20-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01, 0.9.21-ui being installed on ryzen and
-the Linux minion now).
+ones: 0.9.21-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01 with 0.9.21-ui copied there but not
+installed).
 
 ### v0.10.0 (not released yet)
 Will contain everything marked "on main" or "building" above. Built and pushed to ryzen, the Linux minion and
