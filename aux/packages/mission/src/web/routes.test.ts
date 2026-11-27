@@ -149,7 +149,7 @@ test("GET /mission/ serves static HTML and ember.css theme asset without breakin
   assert.equal(pageRes.status, 200);
   assert.match(pageRes.headers.get("content-type") ?? "", /text\/html/);
   const html = await pageRes.text();
-  assert.match(html, /Trellis Mission/);
+  assert.match(html, /Trellis beta Mission/);
 
   const themeRes = await fetch(`${baseUrl}/mission/theme/ember.css`);
   assert.equal(themeRes.status, 200);

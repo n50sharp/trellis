@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { sendAssistMessage, fetchAssistHistory, requestNodeHostPermission } from "../src/index.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const sidepanelHtmlPath = path.resolve(__dirname, "../static/sidepanel.html");
+
+test("sidepanel.html title is Trellis Browser Extension Beta", () => {
+  const html = fs.readFileSync(sidepanelHtmlPath, "utf8");
+  assert.match(html, /<title>Trellis Browser Extension Beta<\/title>/);
+});
 
 test("sendAssistMessage sends screen:'browser' and context:{attached_tabs, active_tab}", async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
@@ -70,4 +81,9 @@ test("requestNodeHostPermission requests only the paired node origin", async () 
   const granted = await requestNodeHostPermission("https://ryzen:4443", fakePerms);
   assert.equal(granted, true);
   assert.deepEqual(requested, [{ origins: ["https://ryzen:4443/*"] }]);
+});
+
+test("side panel shows the heading Trellis Browser Extension Beta", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../static/sidepanel.html"), "utf8");
+  assert.match(html, /<h1 class="sp-title">Trellis Browser Extension Beta<\/h1>/);
 });

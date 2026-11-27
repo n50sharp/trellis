@@ -12,6 +12,10 @@ test("manifest.json is MV3 with least-privilege permissions", () => {
   const manifest = JSON.parse(raw);
 
   assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.name, "Trellis Browser Extension Beta");
+  assert.equal(manifest.short_name, "Trellis beta");
+  assert.ok(manifest.short_name.length <= 12, `short_name exceeds Chrome 12-char limit: ${manifest.short_name.length}`);
+  assert.equal(manifest.action?.default_title, "Trellis Browser Extension Beta");
   assert.equal(manifest.side_panel?.default_path, "sidepanel.html");
   assert.equal(manifest.background?.service_worker, "background.js");
   assert.equal(manifest.background?.type, "module");
