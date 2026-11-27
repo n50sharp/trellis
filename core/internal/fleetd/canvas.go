@@ -152,15 +152,27 @@ func (r *Runtime) canvasSameOrigin(q *http.Request) bool {
 	if mt, _, err := mime.ParseMediaType(q.Header.Get("Content-Type")); !bodiless && (err != nil || mt != "application/json") {
 		return false
 	}
-	if s := q.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
+	o := q.Header.Get("Origin")
+	browserExt := strings.HasPrefix(q.URL.Path, "/mission/api/browser/") && isChromeExtensionOrigin(o)
+	if s := q.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" && !(browserExt && s == "cross-site") {
 		return false
 	}
-	o := q.Header.Get("Origin")
 	if o == "" {
 		return true // not a browser: non-browser clients on the owner's device pass WhoIs alone
 	}
+	if browserExt {
+		return true
+	}
 	u, err := url.Parse(o)
 	return err == nil && u.Host == q.Host && r.canvasOwnHost(u.Host)
+}
+
+func isChromeExtensionOrigin(origin string) bool {
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Scheme == "chrome-extension" && u.Host != ""
 }
 
 // canvasOwnHost: host[:port] is this node's tailnet IP, its short name or its MagicDNS name (<host>.<tailnet>.ts.net).

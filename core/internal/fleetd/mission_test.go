@@ -1,6 +1,7 @@
 package fleetd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,5 +100,146 @@ func TestMissionOwnerOnlyProxyAndHomeRedirect(t *testing.T) {
 	resp, _ := missionDo(t, g, g.owner, "GET", "/", nil, nil)
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/mission/" {
 		t.Fatalf("GET / = %d Location %q, want 302 /mission/", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestMissionBrowserExtensionOriginAndProxy(t *testing.T) {
+	g := newCanvasRig(t)
+	type capturedReq struct {
+		path, login, fwdHost, fwdProto, protoHdr string
+	}
+	seen := make(chan capturedReq, 8)
+	dir, err := os.MkdirTemp("", "mext")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "aux.sock")
+	aln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auxSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		seen <- capturedReq{
+			path:     q.URL.Path,
+			login:    q.Header.Get(HeaderLogin),
+			fwdHost:  q.Header.Get("X-Forwarded-Host"),
+			fwdProto: q.Header.Get("X-Forwarded-Proto"),
+			protoHdr: q.Header.Get("Sec-WebSocket-Protocol"),
+		}
+		if strings.EqualFold(q.Header.Get("Upgrade"), "websocket") {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: " + q.Header.Get("Sec-WebSocket-Protocol") + "\r\n\r\n")
+			_ = rw.Flush()
+			buf := make([]byte, 64)
+			n, err := rw.Read(buf)
+			if err != nil {
+				return
+			}
+			_, _ = rw.WriteString("echo:" + string(buf[:n]))
+			_ = rw.Flush()
+			return
+		}
+		_, _ = io.WriteString(w, "aux:"+q.URL.Path)
+	})}
+	go func() { _ = auxSrv.Serve(aln) }()
+	t.Cleanup(func() { _ = auxSrv.Close() })
+
+	g.rt.SetCanvas(Canvas{OwnerLogin: "cheng@example.com", AuxSocket: sock, Live: g.lv, Approvals: g.ap})
+	ln, err := g.ov.Listen("tcp", ":"+missionTestPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: g.rt.frontDoor()}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); canvases.Delete(g.rt) })
+
+	extOrigin := "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+	extHdr := http.Header{
+		"Origin":           {extOrigin},
+		"Sec-Fetch-Site":   {"cross-site"},
+		"X-Forwarded-Host": {"evil.example.com"},
+	}
+
+	// Owner POST /mission/api/browser/pair succeeds and forwards real host/proto.
+	resp, body := missionDo(t, g, g.owner, "POST", "/mission/api/browser/pair", map[string]string{"code": "123"}, extHdr)
+	if resp.StatusCode != http.StatusOK || body != "aux:/mission/api/browser/pair" {
+		t.Fatalf("owner POST pair = %d %q, want 200 aux:/mission/api/browser/pair", resp.StatusCode, body)
+	}
+	addr, _ := g.ov.Self().Addr()
+	wantHost := net.JoinHostPort(addr.String(), missionTestPort)
+	got := <-seen
+	if got.login != "cheng@example.com" || got.fwdHost != wantHost || got.fwdProto != "http" {
+		t.Fatalf("upstream saw %+v, want login cheng@example.com fwdHost %q fwdProto http", got, wantHost)
+	}
+
+	// Non-owner and tagged device with chrome-extension origin still 403.
+	for _, from := range []*tailnet.FakeNode{g.other, g.tagged} {
+		if resp, _ := missionDo(t, g, from, "POST", "/mission/api/browser/pair", map[string]string{"code": "123"}, extHdr); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s POST pair = %d, want 403", from.Self().Host, resp.StatusCode)
+		}
+	}
+
+	// Same chrome-extension origin on /mission/api/other still 403s for the owner.
+	if resp, _ := missionDo(t, g, g.owner, "POST", "/mission/api/other", map[string]string{"x": "1"}, extHdr); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("owner POST /mission/api/other with ext origin = %d, want 403", resp.StatusCode)
+	}
+
+	// Non-extension cross-site origin on /mission/api/browser/pair still 403s.
+	evilHdr := http.Header{"Origin": {"https://evil.example.com"}, "Sec-Fetch-Site": {"cross-site"}}
+	if resp, _ := missionDo(t, g, g.owner, "POST", "/mission/api/browser/pair", map[string]string{"code": "123"}, evilHdr); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("owner POST pair with https origin = %d, want 403", resp.StatusCode)
+	}
+
+	// WebSocket upgrade on /mission/api/browser/session is proxied to the aux socket.
+	conn, err := g.owner.Dial(t.Context(), "tcp", wantHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	rawReq := "GET /mission/api/browser/session HTTP/1.1\r\n" +
+		"Host: " + wantHost + "\r\n" +
+		"Origin: " + extOrigin + "\r\n" +
+		"Sec-Fetch-Site: cross-site\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Sec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Sec-WebSocket-Protocol: trellis-ext.secret-token\r\n\r\n"
+	if _, err := io.WriteString(conn, rawReq); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	wsResp, err := http.ReadResponse(br, &http.Request{Method: "GET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wsResp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("WS upgrade status = %d, want 101", wsResp.StatusCode)
+	}
+	wsGot := <-seen
+	if wsGot.path != "/mission/api/browser/session" || wsGot.login != "cheng@example.com" ||
+		wsGot.fwdHost != wantHost || wsGot.fwdProto != "http" || wsGot.protoHdr != "trellis-ext.secret-token" {
+		t.Fatalf("WS upstream saw %+v", wsGot)
+	}
+	if _, err := io.WriteString(conn, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	echo := make([]byte, len("echo:ping"))
+	if _, err := io.ReadFull(br, echo); err != nil {
+		t.Fatal(err)
+	}
+	if string(echo) != "echo:ping" {
+		t.Fatalf("WS tunnel got %q, want %q", echo, "echo:ping")
 	}
 }
