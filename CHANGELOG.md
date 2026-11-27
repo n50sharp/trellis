@@ -39,9 +39,10 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
-| R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | approved for v0.10.0, building |
+| R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | on main (v0.10.0) |
 | R26 | 27 Nov | Show the version number in the title of every Trellis panel/page and the browser extension | planned for v0.10.1 |
 | R27 | 27 Nov | Nous model picker lists the whole Nous model list, fetched live from the Nous API (or MCP) | planned for v0.10.1 |
+| R29 | 27 Nov | Change the colour scheme to ember | planned for v0.10.1 (which pages to confirm with Cheng) |
 | R28 | 27 Nov | Non-web apps that Trellis can control (desktop / native apps, not just web pages) | planned for v0.11.0 |
 | R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked |
 |  |  | R24 comparison written (not built): `docs/harness-vs-hermes.md`, batches A (chat remembers, real model size up to 1M), B (agents learn: starter/shared skills, lessons after each job), C (more tools). Cheng 27 Nov: keep all on the list, decide later | asked |
@@ -52,7 +53,7 @@ planner's skills.
 ## Bugs found (not fixed yet; fixing waits for Cheng)
 | # | Found | Bug | Status |
 |---|---|---|---|
-| B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | approved for v0.10.0, building |
+| B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | on main (v0.10.0) |
 | B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | on main (v0.10.0) |
 
 ## Known gaps (not requests)
@@ -78,6 +79,6 @@ first) once every item below is on main; then only the changed items are checked
 Not in v0.10.0: R24 (harness as capable as Hermes; comparison done, batches A/B/C waiting for Cheng's choice).
 
 ### Planned (Cheng, 27 Nov; each built only when Cheng approves it)
-- **v0.10.1:** R26 version number in every Trellis panel title and the browser extension; R27 full Nous model list in the model picker, fetched live from the Nous API or MCP.
+- **v0.10.1:** R26 version number in every Trellis panel title and the browser extension; R27 full Nous model list in the model picker, fetched live from the Nous API or MCP; R29 ember colour scheme.
 - **v0.10.2:** R24 Trellis harness enhancements (Cheng decides which of batches A / B / C in `docs/harness-vs-hermes.md`).
 - **v0.11.0:** R28 control of non-web apps.
