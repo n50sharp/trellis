@@ -42,6 +42,8 @@
               <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
             </div>
             <div class="menu-divider" role="separator"></div>
+            <button id="menu-connect-browser-btn" type="button" class="menu-item" role="menuitem">Connect my browser...</button>
+            <div class="menu-divider" role="separator"></div>
             <button id="menu-reset-btn" type="button" class="menu-item menu-item-danger" role="menuitem">
               Start setup again (reset)...
             </button>
@@ -154,6 +156,45 @@
         <div class="dialog-actions">
           <button id="reset-cancel-btn" type="button" class="btn btn-small">Cancel</button>
           <button id="reset-confirm-btn" type="button" class="btn btn-small btn-danger">Reset</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="browser-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="browser-dialog"
+        class="card confirm-dialog browser-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="browser-dialog-title"
+      >
+        <h2 id="browser-dialog-title">Connect my browser</h2>
+        <p class="browser-lede">
+          Let your agent work in the tabs you already have open and logged in, in your own Chrome. Only the tabs you attach are shared.
+        </p>
+        <ol class="browser-steps">
+          <li>
+            <a id="browser-download" class="btn btn-small btn-primary" href="/get/trellis-browser-ext.zip" download>Download extension</a>
+            and unzip it.
+          </li>
+          <li>In Chrome open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong>, then choose <strong>Load unpacked</strong> (or drag the zip in).</li>
+          <li>Open the Trellis extension, enter this address and ticket, then attach the tabs you want the agent to use.</li>
+        </ol>
+        <dl class="browser-facts">
+          <dt>Node address</dt>
+          <dd><code id="browser-address">—</code></dd>
+          <dt>Ticket</dt>
+          <dd>
+            <code id="browser-ticket" class="browser-ticket">—</code>
+            <span id="browser-timer" class="browser-timer" aria-live="polite"></span>
+          </dd>
+        </dl>
+        <p id="browser-status" class="browser-status" aria-live="polite">Waiting for the extension.</p>
+        <ul id="browser-tabs" class="browser-tabs"></ul>
+        <p id="browser-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="browser-new-btn" type="button" class="btn btn-small">New ticket</button>
+          <button id="browser-close-btn" type="button" class="btn btn-small btn-primary">Close</button>
         </div>
       </section>
     </div>

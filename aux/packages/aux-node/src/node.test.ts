@@ -129,7 +129,7 @@ function sendRpcError(socket: net.Socket, id: string, code: string, message: str
 
 async function waitForCondition(
   predicate: () => boolean,
-  timeoutMs = 6000,
+  timeoutMs = 20000, // spawned main.ts takes 5-7 s to start under heavy load
   pollMs = 10,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -432,8 +432,8 @@ test("main.ts exits with code 3 after 3 consecutive failed beats", async () => {
   const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null; exitedAt: number }>(
     (resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new Error(`child did not exit 3 within 5s (stderr=${stderr})`)),
-        5000,
+        () => reject(new Error(`child did not exit 3 within 20s (stderr=${stderr})`)),
+        20000,
       );
       child.once("close", (code, signal) => {
         clearTimeout(timer);

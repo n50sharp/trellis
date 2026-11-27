@@ -637,3 +637,14 @@ select {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Connect my browser (browser extension, card t_67ea0d28) */
+.browser-dialog { max-width: 34rem; }
+.browser-steps { margin: 0.5rem 0 0.75rem 1.1rem; padding: 0; display: grid; gap: 0.4rem; }
+.browser-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0 0 0.5rem; }
+.browser-facts dt { color: var(--muted); }
+.browser-facts dd { margin: 0; }
+.browser-ticket { font-size: 1.5rem; letter-spacing: 0.12em; font-weight: 600; }
+.browser-timer { margin-left: 0.5rem; color: var(--muted); font-size: 0.85rem; }
+.browser-status { margin: 0.25rem 0; }
+.browser-tabs { margin: 0 0 0.5rem 1.1rem; padding: 0; max-height: 8rem; overflow: auto; }

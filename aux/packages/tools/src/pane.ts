@@ -7,7 +7,7 @@
 import { obj, str, int, num, bool, opt, oneOf, arr } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 
-export type PaneSource = "owner_open_app" | "mission_task";
+export type PaneSource = "owner_open_app" | "mission_task" | "browser_ext";
 export type PaneCanvasSlot = "main" | "second" | "none";
 
 export interface PaneLeaseView {
@@ -179,7 +179,8 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
   const paneList: ToolSpec<Record<string, never>> = {
     ...base,
     name: "pane_list",
-    description: "List your open panes with their app, title, current URL, source, who opened them, when, canvas slot, and who holds control.",
+    description:
+      "List your open panes with their app, title, current URL, source (owner_open_app, mission_task, or browser_ext: a tab the owner attached from his own Chrome, which you read and drive like any pane), who opened them, when, canvas slot, and who holds control.",
     schema: obj({}),
     timeoutMs: 5_000,
     maxResultBytes: 16_000,
@@ -191,7 +192,13 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
         .catch(err);
       const ps = raw.map((p) => {
         const stamp = p.stamp ?? {};
-        const source: PaneSource = p.source === "owner_open_app" || stamp.source === "owner_open_app" ? "owner_open_app" : "mission_task";
+        // browser_ext: a tab the owner attached from his own Chrome (card t_67ea0d28); read and driven over the extension session.
+        const source: PaneSource =
+          p.source === "browser_ext" || stamp.source === "browser_ext"
+            ? "browser_ext"
+            : p.source === "owner_open_app" || stamp.source === "owner_open_app"
+              ? "owner_open_app"
+              : "mission_task";
         const inCanvas: PaneCanvasSlot =
           p.in_canvas === "main" || p.in_canvas === "second" || p.in_canvas === "none"
             ? p.in_canvas

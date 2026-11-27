@@ -87,6 +87,8 @@ export interface ServicesOptions {
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
   /** The overlord canvas server (panes.canvas); /mission/ routes are mounted on it. */
   canvas?: Parameters<typeof mountMissionHttp>[0];
+  /** Overlord: the browser extension (panes.browserExt); its routes are mounted on the canvas server and its tabs reach Agent Chat. */
+  browserExt?: import("./browser_ext.ts").BrowserExtWiring | null;
   /** Opens the aux.v1 turn client on first use (main.ts: connect to the aux socket). */
   connectTurns: () => Promise<AuxTurns>;
   /** Overlord agent that plans and judges (default: "overlord", else the first agent). */
@@ -133,6 +135,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missionAgent: missionAgentPort(lazy),
     ...(opts.paneController ? { appHost: paneAppHost(opts.paneController), localPanes: opts.paneController } : {}),
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
+    ...(opts.browserExt ? { browserTabs: () => opts.browserExt!.service.list() } : {}),
   });
   const fleet = await startFleet({
     ...base,
@@ -144,7 +147,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
-  mountMissionHttp(opts.canvas, missions);
+  mountMissionHttp(opts.canvas, missions, opts.browserExt?.http);
 
   return {
     fleet,

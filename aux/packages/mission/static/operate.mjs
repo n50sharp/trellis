@@ -289,6 +289,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuToggleBtn: getById("menu-toggle-btn"),
     operateMenu: getById("operate-menu"),
     menuResetBtn: getById("menu-reset-btn"),
+    menuConnectBrowserBtn: getById("menu-connect-browser-btn"),
+    browserBackdrop: getById("browser-dialog-backdrop"),
+    browserAddress: getById("browser-address"),
+    browserTicket: getById("browser-ticket"),
+    browserTimer: getById("browser-timer"),
+    browserStatus: getById("browser-status"),
+    browserTabs: getById("browser-tabs"),
+    browserError: getById("browser-error"),
+    browserDownload: getById("browser-download"),
+    browserNewBtn: getById("browser-new-btn"),
+    browserCloseBtn: getById("browser-close-btn"),
     resetDialogBackdrop: getById("reset-dialog-backdrop"),
     resetDialog: getById("reset-dialog"),
     resetDialogError: getById("reset-dialog-error"),
@@ -484,6 +495,99 @@ export function mountOperate(rootOrDoc, opts = {}) {
       if (el.resetCancelBtn) el.resetCancelBtn.disabled = false;
     }
   }
+
+  // Menu -> "Connect my browser" (card t_67ea0d28): a single-use ticket (valid 30 s), the node address, the extension download,
+  // and the tabs the owner attached (polled while the dialog is open).
+  const browserUi = { open: false, expiresAt: 0, tick: null, poll: null, seq: 0 };
+  const everySecond = opts.setInterval ?? (typeof setInterval === "function" ? setInterval : null);
+  const stopEvery = opts.clearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
+  const nowMs = opts.now ?? (() => Date.now());
+  function setBrowserError(text) {
+    if (!el.browserError) return;
+    el.browserError.textContent = text || "";
+    el.browserError.hidden = !text;
+  }
+  function renderBrowserTimer() {
+    if (!el.browserTimer) return;
+    const left = Math.max(0, Math.ceil((browserUi.expiresAt - nowMs()) / 1000));
+    el.browserTimer.textContent = left > 0 ? `valid for ${left} s` : "expired: choose New ticket";
+    if (left <= 0 && el.browserTicket) el.browserTicket.textContent = "—";
+  }
+  function renderBrowserStatus(status) {
+    const tabs = Array.isArray(status?.tabs) ? status.tabs : [];
+    if (el.browserStatus) {
+      el.browserStatus.textContent = status?.connected
+        ? `Connected${status.browser ? ` (${status.browser})` : ""}: ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"} attached.`
+        : "Waiting for the extension.";
+    }
+    if (el.browserTabs) {
+      el.browserTabs.textContent = "";
+      for (const t of tabs) {
+        const li = doc.createElement("li");
+        li.textContent = `${t.title || t.app || t.pane_id} · ${t.url || ""}`;
+        el.browserTabs.append(li);
+      }
+    }
+  }
+  async function pollBrowserStatus() {
+    if (!doFetch || !browserUi.open) return;
+    try {
+      renderBrowserStatus(await apiJson(doFetch, `${apiBase}/browser/status`, { headers: { Accept: "application/json" } }));
+    } catch {
+      // the next poll tries again
+    }
+  }
+  async function newBrowserTicket() {
+    if (!doFetch) return false;
+    const seq = ++browserUi.seq;
+    setBrowserError("");
+    try {
+      const t = await apiJson(doFetch, `${apiBase}/browser/ticket`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      if (seq !== browserUi.seq) return false;
+      if (el.browserTicket) el.browserTicket.textContent = t.ticket;
+      if (el.browserAddress) el.browserAddress.textContent = (t.address && !/^https?:\/\/canvas\/?$/i.test(t.address) ? t.address : (typeof location !== "undefined" ? location.origin : ""));
+      if (el.browserDownload && t.download) el.browserDownload.href = t.download;
+      browserUi.expiresAt = nowMs() + (Number(t.ttl_s) || 30) * 1000;
+      renderBrowserTimer();
+      return true;
+    } catch (err) {
+      setBrowserError(err?.rawMessage || (err instanceof Error ? err.message : String(err)));
+      return false;
+    }
+  }
+  function setBrowserDialogOpen(open) {
+    browserUi.open = Boolean(open);
+    if (el.browserBackdrop) el.browserBackdrop.hidden = !browserUi.open;
+    if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
+    if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
+    browserUi.tick = browserUi.poll = null;
+    if (!browserUi.open) {
+      browserUi.seq++;
+      setBrowserError("");
+      return;
+    }
+    void newBrowserTicket();
+    void pollBrowserStatus();
+    if (everySecond) {
+      browserUi.tick = everySecond(renderBrowserTimer, 1000);
+      browserUi.poll = everySecond(() => void pollBrowserStatus(), 3000);
+      browserUi.tick?.unref?.();
+      browserUi.poll?.unref?.();
+    }
+  }
+  el.menuConnectBrowserBtn?.addEventListener("click", () => {
+    setMenuOpen(false);
+    setBrowserDialogOpen(true);
+  });
+  el.browserNewBtn?.addEventListener("click", () => void newBrowserTicket());
+  el.browserCloseBtn?.addEventListener("click", () => setBrowserDialogOpen(false));
+  el.browserBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.browserBackdrop) setBrowserDialogOpen(false);
+  });
 
   setMenuOpen(false);
   setResetDialogOpen(false);
@@ -946,7 +1050,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const keyTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
   const onKeyDown = (ev) => {
     if (ev?.key !== "Escape") return;
-    if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
+    if (browserUi.open) setBrowserDialogOpen(false);
+    else if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
     else if (state.drawerOpen) setDrawerOpen(false);
   };
@@ -997,6 +1102,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       stageHandle?.close?.();
       assistHandle?.close?.();
       terminalHandle?.close?.();
+      setBrowserDialogOpen(false);
       openAppHandles.main?.close();
       openAppHandles.second?.close();
     },

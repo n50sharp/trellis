@@ -916,7 +916,7 @@ test("main.ts starts aux.v1 server alongside heartbeat and prints READY once", a
 
   try {
     await new Promise<void>((resolve, reject) => {
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + 15000; // spawned node + type stripping; 3 s timed out under heavy build load
       const poll = (): void => {
         if (stdout === "READY\n") {
           resolve();

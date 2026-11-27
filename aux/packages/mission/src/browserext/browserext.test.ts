@@ -1,0 +1,315 @@
+// Browser extension node side (card t_67ea0d28): ticket single use + 30 s expiry, pair -> session, a fake extension
+// attaches a tab -> the pane is listed -> act reaches the fake extension -> result + audit row, detach removes the pane,
+// a frame reaches the canvas hook. Real http server, real WebSocket (the global client), no network beyond loopback.
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+
+import { createBrowserExtHttp } from "./http.ts";
+import { BrowserExtService, sensitiveRefs, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
+
+interface Rig {
+  svc: BrowserExtService;
+  base: string;
+  audits: Array<{ agent: string; payload: Record<string, unknown> }>;
+  frames: Array<{ paneId: string; bytes: number; w: number }>;
+  events: ExtPaneEvent[];
+  items: ExtActionItem[];
+  clock: { t: number };
+  close(): Promise<void>;
+}
+
+async function rig(extra: { requestTimeoutMs?: number } = {}): Promise<Rig> {
+  const clock = { t: 1_000_000 };
+  const audits: Rig["audits"] = [];
+  const frames: Rig["frames"] = [];
+  const events: ExtPaneEvent[] = [];
+  const items: ExtActionItem[] = [];
+  const svc = new BrowserExtService({
+    nodeId: "ryzen",
+    now: () => clock.t,
+    requestTimeoutMs: extra.requestTimeoutMs ?? 2000,
+    audit: async (agent, payload) => {
+      audits.push({ agent, payload });
+      return `ev${audits.length}`;
+    },
+    onFrame: (paneId, f) => frames.push({ paneId, bytes: f.jpeg.length, w: f.w }),
+    onPane: (e) => events.push(e),
+    onAction: (_p, i) => items.push(i),
+  });
+  const h = createBrowserExtHttp(svc);
+  const server = http.createServer((req, res) => {
+    void h.handle(req, res).then((done) => {
+      if (!done) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  server.on("upgrade", (req, socket, head) => {
+    if (!h.upgrade(req, socket, head)) socket.destroy();
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    svc,
+    base,
+    audits,
+    frames,
+    events,
+    items,
+    clock,
+    close: async () => {
+      svc.close();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
+
+const post = async (base: string, path: string, body?: unknown): Promise<{ status: number; json: any }> => {
+  const r = await fetch(`http://${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  return { status: r.status, json: await r.json() };
+};
+
+/** A fake extension: pairs, opens the session, answers snapshot and act from a script. */
+async function fakeExt(r: Rig, answers: { snapshot?: (m: any) => any; act?: (m: any) => any } = {}) {
+  const t = await post(r.base, "/mission/api/browser/ticket");
+  const paired = await post(r.base, "/mission/api/browser/pair", { ticket: t.json.ticket });
+  assert.equal(paired.status, 200);
+  const ws = new WebSocket(`ws://${r.base}/mission/api/browser/session`, [`trellis-ext.${paired.json.session_token}`]);
+  const got: any[] = [];
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("ws failed"));
+  });
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    got.push(m);
+    if (m.type === "snapshot") ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ...(answers.snapshot ? answers.snapshot(m) : { ok: true, result: { text: "[e1] button Save\n[e2] textbox Search", url: "https://mail.example.com/inbox", title: "Inbox" } }) }));
+    if (m.type === "act") ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ...(answers.act ? answers.act(m) : { ok: true, result: "done" }) }));
+  };
+  ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.0", browser: "Chrome 140" }));
+  const attach = (id: number, title = "Inbox", url = "https://mail.example.com/inbox") => ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: id, title, url } }));
+  const until = async (fn: () => boolean) => {
+    for (let i = 0; i < 100 && !fn(); i++) await new Promise((x) => setTimeout(x, 10));
+    assert.ok(fn(), "condition not met in time");
+  };
+  return { ws, got, attach, until, session: paired.json };
+}
+
+test("the ticket address is the page Origin, not the front door's rewritten Host", async () => {
+  const r = await rig();
+  try {
+    const res = await fetch(`http://${r.base}/mission/api/browser/ticket`, { method: "POST", headers: { Origin: "https://ryzen.example:8443", Host: "canvas", "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(((await res.json()) as { address: string }).address, "https://ryzen.example:8443");
+  } finally {
+    await r.close();
+  }
+});
+
+test("a ticket is single use and expires after 30 s", async () => {
+  const r = await rig();
+  try {
+    const a = await post(r.base, "/mission/api/browser/ticket");
+    assert.equal(a.status, 200);
+    assert.match(a.json.ticket, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.equal(a.json.ttl_s, 30);
+    assert.equal(a.json.node_id, "ryzen");
+    assert.equal(a.json.address, `http://${r.base}`);
+    assert.equal(a.json.download, "/get/trellis-browser-ext.zip");
+    const ok = await post(r.base, "/mission/api/browser/pair", { ticket: a.json.ticket });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.node_id, "ryzen");
+    assert.ok(ok.json.session_token.length > 20 && ok.json.expires_at);
+    const again = await post(r.base, "/mission/api/browser/pair", { ticket: a.json.ticket });
+    assert.equal(again.status, 401);
+    assert.equal(again.json.error.code, "E_UNAUTHENTICATED");
+    const b = await post(r.base, "/mission/api/browser/ticket");
+    r.clock.t += 31_000;
+    const late = await post(r.base, "/mission/api/browser/pair", { ticket: b.json.ticket });
+    assert.equal(late.status, 401);
+    const bad = await post(r.base, "/mission/api/browser/pair", {});
+    assert.equal(bad.status, 401);
+  } finally {
+    await r.close();
+  }
+});
+
+test("the session needs the token in Sec-WebSocket-Protocol; a bad token is refused", async () => {
+  const r = await rig();
+  try {
+    const ws = new WebSocket(`ws://${r.base}/mission/api/browser/session`, ["trellis-ext.nope"]);
+    const failed = await new Promise<boolean>((res) => {
+      ws.onopen = () => res(false);
+      ws.onerror = () => res(true);
+    });
+    assert.ok(failed);
+  } finally {
+    await r.close();
+  }
+});
+
+test("an attached tab is a pane; snapshot and act go over the session and the act is audited", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r);
+    x.attach(42);
+    await x.until(() => r.svc.list().length === 1);
+    const [pane] = r.svc.list();
+    assert.match(pane!.pane_id, /^x-42-[0-9a-f]{6}$/);
+    assert.equal(pane!.source, "browser_ext");
+    assert.equal(pane!.title, "Inbox");
+    assert.equal(pane!.url, "https://mail.example.com/inbox");
+    assert.equal(r.events[0]!.type, "attached");
+
+    const snap = await r.svc.snapshot(pane!.pane_id);
+    assert.match(snap.text, /\[e1\] button Save/);
+    assert.equal(x.got.find((m) => m.type === "snapshot").tab_id, 42);
+
+    const res = await r.svc.act(pane!.pane_id, "overlord", { kind: "click", ref: "e1" }, { intent: "save it" });
+    assert.equal(res.ok, true);
+    assert.equal(res.event_id, "ev1");
+    const sent = x.got.find((m) => m.type === "act");
+    assert.deepEqual(sent.action, { kind: "click", ref: "e1" });
+    assert.equal(sent.tab_id, 42);
+    assert.equal(r.audits.length, 1);
+    const row = r.audits[0]!;
+    assert.equal(row.agent, "overlord");
+    assert.equal(row.payload.actor, "agent");
+    assert.equal(row.payload.url, "https://mail.example.com/inbox");
+    assert.equal(row.payload.kind, "click");
+    assert.equal(row.payload.result, "ok");
+    assert.equal(row.payload.source, "browser_ext");
+    assert.equal(row.payload.pane_id, pane!.pane_id);
+    assert.equal(r.items[0]!.event_id, "ev1");
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("errors keep the contract codes (stale_ref) and are audited as failed", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r, { act: () => ({ ok: false, error: { code: "stale_ref", message: "ref e9 is gone" } }) });
+    x.attach(7);
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    const res = await r.svc.act(id, "overlord", { kind: "click", ref: "e9" });
+    assert.equal(res.ok, false);
+    assert.equal(res.error!.code, "stale_ref");
+    assert.equal(r.audits[0]!.payload.result, "failed");
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("no answer in time is timeout", async () => {
+  const r = await rig({ requestTimeoutMs: 80 });
+  try {
+    const x = await fakeExt(r, { act: () => ({ ok: true }) });
+    x.ws.onmessage = null; // a browser that never answers
+    x.attach(3);
+    await x.until(() => r.svc.list().length === 1);
+    const res = await r.svc.act(r.svc.list()[0]!.pane_id, "overlord", { kind: "scroll", direction: "down" });
+    assert.equal(res.error!.code, "timeout");
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("typing into a password field is refused and never reaches the extension", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r, { snapshot: () => ({ ok: true, result: { text: "[e1] textbox Email\n[e2] textbox Password (password)", url: "https://bank.example/login", title: "Login" } }) });
+    x.attach(5, "Login", "https://bank.example/login");
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    await r.svc.snapshot(id);
+    const bad = await r.svc.act(id, "overlord", { kind: "type", ref: "e2", text: "hunter2" });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error!.code, "E_FORBIDDEN");
+    assert.equal(x.got.filter((m) => m.type === "act").length, 0);
+    assert.equal(r.audits[0]!.payload.result, "denied");
+    assert.equal(r.audits[0]!.payload.secret, true);
+    assert.equal(r.audits[0]!.payload.text_preview, "••••");
+    const fine = await r.svc.act(id, "overlord", { kind: "type", ref: "e1", text: "me@example.com" });
+    assert.equal(fine.ok, true);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("sensitiveRefs reads the refs metadata as well as the text", () => {
+  const s = sensitiveRefs("[e3] textbox Name", { e3: { type: "text" }, e4: { type: "password" }, e5: { autocomplete: "one-time-code" }, e6: { name: "Card number" } });
+  assert.deepEqual([...s].sort(), ["e4", "e5", "e6"]);
+});
+
+test("detach removes the pane; a closed browser removes them all and ends the session", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r);
+    x.attach(1);
+    x.attach(2, "Docs", "https://docs.example.com/d");
+    await x.until(() => r.svc.list().length === 2);
+    const [a, b] = r.svc.list();
+    x.ws.send(JSON.stringify({ type: "tab_detached", tab_id: 1 }));
+    await x.until(() => r.svc.list().length === 1);
+    assert.ok(r.events.some((e) => e.type === "detached" && e.pane_id === a!.pane_id));
+    await assert.rejects(r.svc.snapshot(a!.pane_id), (e: any) => e.code === "detached");
+    x.ws.close();
+    await x.until(() => r.svc.list().length === 0);
+    assert.ok(r.events.some((e) => e.type === "detached" && e.pane_id === b!.pane_id));
+    // the session is over: its token does not open a second one
+    const ws2 = new WebSocket(`ws://${r.base}/mission/api/browser/session`, [`trellis-ext.${x.session.session_token}`]);
+    assert.ok(await new Promise<boolean>((res) => { ws2.onopen = () => res(false); ws2.onerror = () => res(true); }));
+  } finally {
+    await r.close();
+  }
+});
+
+test("a screencast frame reaches the canvas hook, at most 2 a second", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r);
+    x.attach(9);
+    await x.until(() => r.svc.list().length === 1);
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+    const frame = () => x.ws.send(JSON.stringify({ type: "frame", tab_id: 9, jpeg_b64: jpeg, w: 800, h: 600 }));
+    frame();
+    await x.until(() => r.frames.length === 1);
+    frame();
+    await new Promise((y) => setTimeout(y, 50));
+    assert.equal(r.frames.length, 1, "a second frame inside 500 ms is dropped");
+    r.clock.t += 510;
+    frame();
+    await x.until(() => r.frames.length === 2);
+    assert.equal(r.frames[0]!.paneId, r.svc.list()[0]!.pane_id);
+    assert.equal(r.frames[0]!.w, 800);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("batch stops at the first failed step; navigate takes http(s) only", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r);
+    x.attach(4);
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    const out = await r.svc.act(id, "overlord", { kind: "batch", actions: [{ kind: "navigate", url: "javascript:alert(1)" }, { kind: "click", ref: "e1" }] });
+    assert.equal(out.ok, false);
+    assert.equal(out.steps!.length, 1);
+    assert.equal(x.got.filter((m) => m.type === "act").length, 0);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});

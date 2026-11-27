@@ -218,3 +218,40 @@ test("a pane that cannot be read leaves the prompt without page text; follow-up 
   assert.match(s2.prompts[0]!, /OLDPAGE e7/);
   assert.doesNotMatch(s2.prompts[1]!, /OLDPAGE/);
 });
+
+// Card t_67ea0d28: the owner's attached browser tabs are in the prompt of the browser screen and the operate screen.
+const TABS = [
+  { node: "overlord", pane_id: "x-1-aaaaaa", title: "Docs", url: "https://docs.example.com/d" },
+  { node: "overlord", pane_id: "x-2-aaaaaa", title: "Inbox", url: "https://mail.example.com/inbox" },
+];
+
+test("browser screen: lists attached tabs, reads the newest one fresh and acts on it with pane_act", async () => {
+  const s = scripted([
+    JSON.stringify({ say: "opening it", patch: null, pane_act: { node: "overlord", pane_id: "x-2-aaaaaa", kind: "click", ref: "e1" } }),
+    JSON.stringify({ say: "done", patch: null }),
+  ]);
+  const ops: Array<{ pane_id: string; kind: string }> = [];
+  const a = createAssist({
+    runTurn: s.runTurn,
+    browserTabs: () => TABS,
+    paneAct: async (op) => (ops.push(op), op.kind === "snapshot" ? "<untrusted>[e1] link Compose</untrusted>" : "step 1 click: ok"),
+  });
+  const r = await a.ask({ screen: "browser", text: "click Compose in my tab" });
+  assert.equal(s.opts[0]!.session_id, "assist-browser");
+  assert.match(s.prompts[0]!, /Attached browser tabs/);
+  assert.match(s.prompts[0]!, /pane x-2-aaaaaa title "Inbox" https:\/\/mail\.example\.com\/inbox/);
+  assert.match(s.prompts[0]!, /\[e1\] link Compose/);
+  assert.deepEqual(ops.map((o) => `${o.pane_id}:${o.kind}`), ["x-2-aaaaaa:snapshot", "x-2-aaaaaa:click"]);
+  assert.equal(r.patch, null);
+  assert.equal(r.acted?.ok, true);
+});
+
+test("operate screen sees the attached tabs too; no tab says how to attach one", async () => {
+  const s = scripted([JSON.stringify({ say: "ok", patch: null }), JSON.stringify({ say: "ok", patch: null })]);
+  const a = createAssist({ runTurn: s.runTurn, browserTabs: () => TABS, context: async () => ({}) });
+  await a.ask({ screen: "operate", text: "what tabs?", mission_id: "m1" });
+  assert.match(s.prompts[0]!, /node overlord pane x-1-aaaaaa title "Docs"/);
+  const b = createAssist({ runTurn: s.runTurn, browserTabs: () => [] });
+  await b.ask({ screen: "browser", text: "hi" });
+  assert.match(s.prompts[1]!, /No browser tab is attached/);
+});

@@ -180,3 +180,26 @@ test("pane_list returns pane_id, title, url, source, opened_by, opened_at, and i
   assert.match(out, /p-task .*source=mission_task opened_by=agent-test opened_at=2026-11-27T01:05:00\.000Z in_canvas=none/);
   s.done();
 });
+
+test("pane_list keeps source browser_ext for a tab the owner attached from his own Chrome", async () => {
+  const s = setup();
+  s.f.host.list = () => [
+    {
+      pane_id: "x-42-abc123",
+      app: "mail.example.com",
+      url: "https://mail.example.com/inbox",
+      title: "Inbox",
+      source: "browser_ext",
+      opened_by: "owner",
+      opened_at: "2026-11-27T02:00:00.000Z",
+      in_canvas: "second",
+      lease: { state: "agent", holder: "agent" },
+    },
+  ];
+  const r = await s.call("pane_list", {});
+  const panes = (r.details.data as { panes: Array<Record<string, unknown>> }).panes;
+  assert.equal(panes[0]!.source, "browser_ext");
+  assert.equal(panes[0]!.in_canvas, "second");
+  assert.match(text(r), /x-42-abc123 mail\.example\.com .*title="Inbox" source=browser_ext opened_by=owner/);
+  s.done();
+});

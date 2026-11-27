@@ -45,6 +45,7 @@ import {
   type CanvasLogger,
   type MissionMountableCanvasHandle,
 } from "../../canvas/src/server/index.ts";
+import { createBrowserExt, type BrowserExtWiring } from "./browser_ext.ts";
 
 export interface PanesContext {
   core: CoreClient | null;
@@ -62,6 +63,8 @@ export interface PanesHandle {
   controller: PaneController | null;
   canvas: MissionMountableCanvasHandle | null;
   paneSocket: PaneSocketHandle | null;
+  /** The browser extension of this node (pairing, session, attached tabs as panes); card t_67ea0d28. */
+  browserExt: BrowserExtWiring;
   close(): Promise<void>;
 }
 
@@ -467,6 +470,8 @@ export interface PaneSocketHandle {
   close(): Promise<void>;
 }
 
+const EXT_PANE_CODES = new Set(["stale_ref", "approval_denied", "timeout", "detached"]);
+
 class PaneRpcError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -571,7 +576,8 @@ export async function startPaneSocket(ctl: PaneRpcController, socketPath: string
           },
           (err: unknown) => {
             const code = (err as { code?: unknown })?.code;
-            const c = typeof code === "string" && code.startsWith("E_") ? code : "E_INTERNAL";
+            // E_* codes, and the browser extension's own (stale_ref, approval_denied, timeout, detached; card t_67ea0d28)
+            const c = typeof code === "string" && (code.startsWith("E_") || EXT_PANE_CODES.has(code)) ? code : "E_INTERNAL";
             const message = err instanceof Error ? err.message : String(err);
             const rpc = c === "E_BAD_REQUEST" ? -32602 : c === "E_NOT_FOUND" && message.startsWith("unknown method") ? -32601 : -32000;
             if (!sock.destroyed) sock.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: rpc, message, data: { code: c, message } } })}\n`);
@@ -604,9 +610,11 @@ export async function startPaneSocket(ctl: PaneRpcController, socketPath: string
 export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void> {
   if (!ctx.core) return;
   let role = "minion";
+  let nodeId = "";
   try {
     const hello = await ctx.core.hello({ api: ["core.v1"] }, { timeoutMs: 1000 });
     role = hello.role || "minion";
+    nodeId = hello.node_id || "";
   } catch (err) {
     ctx.onError?.(err);
     return;
@@ -636,6 +644,10 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   }
 
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
+  const publisher = new SerialPublisher(coreApi);
+  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.onError ? { onError: ctx.onError } : {}) });
+  // The extension session upgrades on the overlord canvas server (a minion mounts it on its loopback page server).
+  canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head));
   let paneEnabled = false;
   try {
     await coreApi.call("pane.cdp", {});
@@ -648,7 +660,6 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   let unsubLease: (() => void) | null = null;
   let paneSocket: PaneSocketHandle | null = null;
   if (paneEnabled) {
-    const publisher = new SerialPublisher(coreApi);
     controller = new LivePaneController({ api: coreApi, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
     unsubLease = coreApi.subscribe(["live.lease"], (m) => {
       void (async () => {
@@ -667,7 +678,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
     const explicit = Boolean(ctx.paneSocketPath?.trim() || process.env.TRELLIS_PANE_SOCKET?.trim());
     try {
-      paneSocket = await startPaneSocket(controller!, sockPath);
+      paneSocket = await startPaneSocket(browserExt.panes(controller!), sockPath);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (explicit || !(code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT")) {
@@ -679,19 +690,27 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
       ctx.onError?.(err); // unprivileged run on the default path: agents get E_UNAVAILABLE from the core
     }
   } else {
-    coreApi.close();
+    // No CDP on this node: the agent still reaches the owner's attached browser tabs through the pane tools.
+    const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
+    try {
+      paneSocket = await startPaneSocket(browserExt.panes<PaneRpcController>(null), sockPath);
+    } catch (err) {
+      ctx.onError?.(err);
+    }
   }
 
   return {
     role,
-    controller,
+    controller: controller ? browserExt.panes(controller) : null,
     canvas,
     paneSocket,
+    browserExt,
     async close(): Promise<void> {
       await paneSocket?.close();
+      browserExt.service.close();
       unsubLease?.();
       await controller?.closeAll("stop");
-      if (paneEnabled) coreApi.close();
+      coreApi.close();
       await canvas?.close();
     },
   };

@@ -1,0 +1,577 @@
+// Browser extension node side (docs/spec/01-prd.md E16-S18; card t_67ea0d28). The owner's own Chrome, with the Trellis
+// extension, pairs to this node with a single-use 30-second ticket and opens one session (WebSocket). Every tab the
+// owner attaches becomes a pane (pane_id x-<tab_id>-<session>, source browser_ext) the agent reads (snapshot) and
+// drives (act) over that session. Prototype, open mode: no gate beyond the trust mode; typing into a password, payment
+// or one-time-code field is refused here, and every act is recorded like a pane action (audit + overlay).
+import { randomBytes, randomUUID } from "node:crypto";
+
+import type { WsConn } from "./ws.ts";
+
+export const TICKET_TTL_MS = 30_000;
+export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const SNAPSHOT_BUDGET = 6000;
+/** At most 2 frames a second reach the canvas (the extension caps itself; the node enforces it too). */
+const FRAME_MIN_GAP_MS = 500;
+const FRAME_MAX_BYTES = 1_500_000;
+const TICKET_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const PAIR_FAIL_LIMIT = 10;
+const PAIR_FAIL_WINDOW_MS = 60_000;
+
+export class BrowserExtError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "BrowserExtError";
+    this.code = code;
+  }
+}
+
+export interface ExtTab {
+  tab_id: string;
+  title: string;
+  url: string;
+}
+
+export interface ExtPaneView {
+  pane_id: string;
+  app: string;
+  url: string;
+  title: string;
+  source: "browser_ext";
+  opened_by: string;
+  opened_at: string;
+  in_canvas: "main" | "second" | "none";
+  lease: { state: "agent"; holder: string };
+  next_step: number;
+}
+
+export interface ExtActView {
+  ok: boolean;
+  step: number;
+  kind: string;
+  summary: string;
+  result?: string;
+  event_id?: string;
+  error?: { code: string; message: string };
+  steps?: ExtActView[];
+  snapshot?: { text: string };
+}
+
+export type ExtPaneEvent =
+  | { type: "attached"; pane: ExtPaneView }
+  | { type: "updated"; pane: ExtPaneView }
+  | { type: "detached"; pane_id: string; reason: string };
+
+export interface ExtActionItem {
+  event_id: string;
+  step: number;
+  actor: string;
+  kind: string;
+  tier: "ax";
+  label?: string;
+  summary: string;
+  text_preview?: string;
+  secret: boolean;
+  irreversible: boolean;
+  result: "ok" | "failed" | "waiting" | "denied";
+}
+
+export interface BrowserExtOptions {
+  nodeId: string | (() => string);
+  ticketTtlMs?: number;
+  requestTimeoutMs?: number;
+  now?: () => number;
+  /** Records one act like a pane_action (ledger.append); resolves with the event id. */
+  audit?: (agentId: string, payload: Record<string, unknown>) => Promise<string | undefined>;
+  onFrame?: (paneId: string, frame: { jpeg: Uint8Array; w: number; h: number; step: number }) => void;
+  onPane?: (ev: ExtPaneEvent) => void;
+  onAction?: (paneId: string, item: ExtActionItem) => void;
+  onError?: (err: unknown) => void;
+}
+
+interface Pending {
+  paneId: string;
+  resolve: (v: Record<string, unknown>) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface Session {
+  id: string;
+  token: string;
+  expiresAt: number;
+  ws?: WsConn;
+  browser?: string;
+  extVersion?: string;
+  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number }>;
+  pending: Map<string, Pending>;
+}
+
+const norm = (t: string): string => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const str = (v: unknown, max = 2048): string => (typeof v === "string" ? v.slice(0, max) : "");
+
+function appOf(url: string): string {
+  try {
+    return new URL(url).hostname || "browser tab";
+  } catch {
+    return "browser tab";
+  }
+}
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+}
+
+const SENSITIVE = /pass(word|wd|code)|\bpin\b|card[ -]?(number|no)|credit card|cc-(number|csc|exp)|cvv|cvc|security code|one[- ]time|\botp\b|2fa|verification code|autocomplete=["']?(cc-|one-time)/i;
+
+/** Refs of fields the agent must never type into (password, payment, one-time code), from the snapshot text and refs. */
+export function sensitiveRefs(text: string, refs?: unknown): Set<string> {
+  const out = new Set<string>();
+  for (const line of text.split("\n")) {
+    const m = /\b(e\d+)\b/.exec(line);
+    if (m && SENSITIVE.test(line) && /\b(textbox|input|field|password|combobox|spinbutton|searchbox|edit)\b/i.test(line)) out.add(m[1]!);
+  }
+  const entries: Array<[string, unknown]> = Array.isArray(refs)
+    ? refs.flatMap((r) => (r && typeof r === "object" && typeof (r as { ref?: unknown }).ref === "string" ? [[(r as { ref: string }).ref, r] as [string, unknown]] : []))
+    : refs && typeof refs === "object"
+      ? Object.entries(refs as Record<string, unknown>)
+      : [];
+  for (const [ref, meta] of entries) {
+    const m = (meta ?? {}) as Record<string, unknown>;
+    const blob = [m.type, m.name, m.label, m.autocomplete, m.role].map((x) => (typeof x === "string" ? x : "")).join(" ");
+    if (m.sensitive === true || m.type === "password" || SENSITIVE.test(blob)) out.add(ref);
+  }
+  return out;
+}
+
+export class BrowserExtService {
+  private readonly o: BrowserExtOptions;
+  private readonly tickets = new Map<string, number>(); // normalized ticket -> expires at
+  private readonly sessions = new Map<string, Session>(); // token -> session
+  private failures: number[] = [];
+  private canvas: { main: string | null; second: string | null } = { main: null, second: null };
+  private now: () => number;
+
+  constructor(opts: BrowserExtOptions) {
+    this.o = opts;
+    this.now = opts.now ?? Date.now;
+  }
+
+  get nodeId(): string {
+    return typeof this.o.nodeId === "function" ? this.o.nodeId() : this.o.nodeId;
+  }
+
+  /** A single-use ticket, valid 30 s. */
+  issueTicket(): { ticket: string; expires_at: string; ttl_s: number } {
+    const ttl = this.o.ticketTtlMs ?? TICKET_TTL_MS;
+    for (const [t, exp] of this.tickets) if (exp <= this.now()) this.tickets.delete(t);
+    const bytes = randomBytes(8);
+    let raw = "";
+    for (const b of bytes) raw += TICKET_ALPHABET[b % TICKET_ALPHABET.length];
+    const expires = this.now() + ttl;
+    this.tickets.set(raw, expires);
+    return { ticket: `${raw.slice(0, 4)}-${raw.slice(4)}`, expires_at: new Date(expires).toISOString(), ttl_s: Math.round(ttl / 1000) };
+  }
+
+  /** Spends a ticket and opens a session token for the WebSocket. */
+  pair(ticket: unknown): { session_token: string; node_id: string; expires_at: string } {
+    const t = this.now();
+    this.failures = this.failures.filter((x) => t - x < PAIR_FAIL_WINDOW_MS);
+    if (this.failures.length >= PAIR_FAIL_LIMIT) throw new BrowserExtError("E_UNAVAILABLE", "too many wrong tickets; wait a minute and try again");
+    const key = typeof ticket === "string" ? norm(ticket) : "";
+    const exp = key ? this.tickets.get(key) : undefined;
+    if (key) this.tickets.delete(key); // single use, even when it has expired
+    if (exp === undefined || exp <= t) {
+      this.failures.push(t);
+      throw new BrowserExtError("E_UNAUTHENTICATED", "the ticket is wrong, used or older than 30 seconds; show a new one");
+    }
+    const token = randomBytes(24).toString("base64url");
+    const expiresAt = t + SESSION_TTL_MS;
+    this.sessions.set(token, { id: randomUUID().replace(/-/g, "").slice(0, 6), token, expiresAt, tabs: new Map(), pending: new Map() });
+    return { session_token: token, node_id: this.nodeId, expires_at: new Date(expiresAt).toISOString() };
+  }
+
+  /** True when the token names a live, unconnected session (the upgrade then goes ahead). */
+  canConnect(token: string): boolean {
+    const s = this.sessions.get(token);
+    return !!s && !s.ws && s.expiresAt > this.now();
+  }
+
+  /** Binds the WebSocket to the session. One session per pairing: it ends when the socket closes. */
+  connect(token: string, ws: WsConn): void {
+    const s = this.sessions.get(token);
+    if (!s || s.ws) {
+      ws.close(1008, "no session");
+      return;
+    }
+    s.ws = ws;
+    ws.onMessage((text) => this.onMessage(s, text));
+    ws.onClose(() => this.endSession(s, "disconnected"));
+  }
+
+  private paneId(s: Session, tabId: string): string {
+    return `x-${tabId}-${s.id}`;
+  }
+
+  private view(s: Session, tabId: string): ExtPaneView {
+    const t = s.tabs.get(tabId)!;
+    const pid = this.paneId(s, tabId);
+    return {
+      pane_id: pid,
+      app: appOf(t.url),
+      url: t.url,
+      title: t.title || appOf(t.url),
+      source: "browser_ext",
+      opened_by: "owner",
+      opened_at: t.openedAt,
+      in_canvas: this.canvas.main === pid ? "main" : this.canvas.second === pid ? "second" : "none",
+      lease: { state: "agent", holder: "agent" },
+      next_step: t.step,
+    };
+  }
+
+  private onMessage(s: Session, text: string): void {
+    let m: Record<string, unknown>;
+    try {
+      const v = JSON.parse(text) as unknown;
+      if (!v || typeof v !== "object" || Array.isArray(v)) return;
+      m = v as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    switch (m.type) {
+      case "hello":
+        s.browser = str(m.browser, 80);
+        s.extVersion = str(m.ext_version, 40);
+        return;
+      case "tab_attached": {
+        const tab = (m.tab ?? {}) as Record<string, unknown>;
+        const id = tab.tab_id === undefined || tab.tab_id === null ? "" : String(tab.tab_id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
+        if (!id) return;
+        const known = s.tabs.get(id);
+        const title = str(tab.title, 300);
+        const url = str(tab.url);
+        if (known) {
+          known.title = title || known.title;
+          known.url = url || known.url;
+          this.o.onPane?.({ type: "updated", pane: this.view(s, id) });
+          return;
+        }
+        s.tabs.set(id, { tab_id: id, title, url, openedAt: new Date(this.now()).toISOString(), step: 1, sensitive: new Set(), lastFrame: 0 });
+        this.o.onPane?.({ type: "attached", pane: this.view(s, id) });
+        return;
+      }
+      case "tab_detached": {
+        const id = String(m.tab_id ?? "");
+        if (!s.tabs.has(id)) return;
+        this.dropTab(s, id, "detached");
+        return;
+      }
+      case "snapshot_result":
+      case "act_result": {
+        const p = s.pending.get(String(m.req_id ?? ""));
+        if (!p) return;
+        s.pending.delete(String(m.req_id));
+        clearTimeout(p.timer);
+        if (m.ok === true) p.resolve(m);
+        else {
+          const e = (m.error ?? {}) as Record<string, unknown>;
+          p.reject(new BrowserExtError(str(e.code, 40) || "E_INTERNAL", str(e.message, 500) || "the browser extension reported an error"));
+        }
+        return;
+      }
+      case "frame": {
+        const id = String(m.tab_id ?? "");
+        const tab = s.tabs.get(id);
+        if (!tab || typeof m.jpeg_b64 !== "string" || !this.o.onFrame) return;
+        const t = this.now();
+        if (t - tab.lastFrame < FRAME_MIN_GAP_MS) return;
+        const jpeg = Buffer.from(m.jpeg_b64, "base64");
+        if (jpeg.length === 0 || jpeg.length > FRAME_MAX_BYTES) return;
+        tab.lastFrame = t;
+        this.o.onFrame(this.paneId(s, id), { jpeg, w: Number(m.w) || 0, h: Number(m.h) || 0, step: tab.step - 1 });
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private dropTab(s: Session, tabId: string, reason: string): void {
+    const pid = this.paneId(s, tabId);
+    s.tabs.delete(tabId);
+    for (const [rid, p] of s.pending) {
+      if (p.paneId === pid) {
+        clearTimeout(p.timer);
+        s.pending.delete(rid);
+        p.reject(new BrowserExtError("detached", "the owner detached this tab"));
+      }
+    }
+    if (this.canvas.main === pid) this.canvas.main = null;
+    if (this.canvas.second === pid) this.canvas.second = null;
+    this.o.onPane?.({ type: "detached", pane_id: pid, reason });
+  }
+
+  private endSession(s: Session, reason: string): void {
+    if (this.sessions.get(s.token) !== s) return;
+    this.sessions.delete(s.token);
+    for (const id of [...s.tabs.keys()]) this.dropTab(s, id, reason);
+    for (const p of s.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new BrowserExtError("detached", "the browser disconnected"));
+    }
+    s.pending.clear();
+    if (s.ws && !s.ws.closed) s.ws.close(1000, reason);
+  }
+
+  list(): ExtPaneView[] {
+    const out: ExtPaneView[] = [];
+    for (const s of this.sessions.values()) for (const id of s.tabs.keys()) out.push(this.view(s, id));
+    return out;
+  }
+
+  has(paneId: string): boolean {
+    return paneId.startsWith("x-") && this.find(paneId) !== null;
+  }
+
+  /** True for any id shaped like an extension pane (also one that was detached: it answers `detached`). */
+  isExtId(paneId: string): boolean {
+    return /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(paneId);
+  }
+
+  private find(paneId: string): { s: Session; tabId: string } | null {
+    for (const s of this.sessions.values()) {
+      for (const id of s.tabs.keys()) if (this.paneId(s, id) === paneId) return { s, tabId: id };
+    }
+    return null;
+  }
+
+  /** The Operation page reports which pane each canvas shows. */
+  setCanvas(slots: { main?: string | null; second?: string | null }): void {
+    this.canvas = { main: slots.main ?? null, second: slots.second ?? null };
+  }
+
+  status(): { connected: boolean; browser?: string; ext_version?: string; tabs: ExtPaneView[] } {
+    let browser: string | undefined;
+    let ext: string | undefined;
+    let connected = false;
+    for (const s of this.sessions.values()) {
+      if (!s.ws) continue;
+      connected = true;
+      browser = s.browser || browser;
+      ext = s.extVersion || ext;
+    }
+    return { connected, ...(browser ? { browser } : {}), ...(ext ? { ext_version: ext } : {}), tabs: this.list() };
+  }
+
+  private request(s: Session, paneId: string, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const ws = s.ws;
+    if (!ws || ws.closed) return Promise.reject(new BrowserExtError("detached", "the browser is not connected"));
+    const reqId = randomUUID().slice(0, 12);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        s.pending.delete(reqId);
+        reject(new BrowserExtError("timeout", `the browser did not answer in ${Math.round((this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000)} s`));
+      }, this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
+      timer.unref?.();
+      s.pending.set(reqId, { paneId, resolve, reject, timer });
+      if (!ws.send(JSON.stringify({ ...msg, req_id: reqId }))) {
+        clearTimeout(timer);
+        s.pending.delete(reqId);
+        reject(new BrowserExtError("detached", "the browser is not connected"));
+      }
+    });
+  }
+
+  private target(paneId: string): { s: Session; tabId: string } {
+    const f = this.find(paneId);
+    if (!f) throw new BrowserExtError("detached", `${paneId} is not attached any more (the owner detached the tab or closed the browser)`);
+    return f;
+  }
+
+  /** Reads the tab: text with refs for act. */
+  async snapshot(paneId: string, opts: { full?: boolean } = {}): Promise<{ text: string; url: string; title: string }> {
+    const { s, tabId } = this.target(paneId);
+    const m = await this.request(s, paneId, { type: "snapshot", tab_id: tabIdOut(tabId), budget: opts.full ? SNAPSHOT_BUDGET * 4 : SNAPSHOT_BUDGET });
+    const r = m.result;
+    const o = r && typeof r === "object" && !Array.isArray(r) ? (r as Record<string, unknown>) : {};
+    const text = typeof r === "string" ? r : str(o.text, 400_000) || str(o.snapshot, 400_000);
+    const tab = s.tabs.get(tabId);
+    if (tab) {
+      if (str(o.url)) tab.url = str(o.url);
+      if (str(o.title, 300)) tab.title = str(o.title, 300);
+      tab.sensitive = sensitiveRefs(text, o.refs);
+    }
+    return { text, url: tab?.url ?? "", title: tab?.title ?? "" };
+  }
+
+  /** One action (or a batch) on the tab, answered from the extension and recorded. */
+  async act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ExtActView> {
+    const { s, tabId } = this.target(paneId);
+    const kind = str(request.kind, 20);
+    if (kind === "batch") {
+      const list = Array.isArray(request.actions) ? (request.actions as Array<Record<string, unknown>>).slice(0, 20) : [];
+      const steps: ExtActView[] = [];
+      for (const a of list) {
+        const r = await this.act(paneId, agentId, a, opts).catch((e) => failView(0, str(a.kind, 20), e));
+        steps.push(r);
+        if (!r.ok) break;
+      }
+      const last = steps[steps.length - 1];
+      const bad = steps.find((x) => !x.ok);
+      return { ok: !bad, step: last?.step ?? 0, kind: "batch", summary: `batch: ${steps.filter((x) => x.ok).length} of ${list.length} steps done`, steps, ...(bad?.error ? { error: bad.error } : {}) };
+    }
+    const tab = s.tabs.get(tabId)!;
+    const step = tab.step++;
+    const url = tab.url;
+    const secretTarget = (kind === "type" || kind === "select") && typeof request.ref === "string" && tab.sensitive.has(request.ref);
+    const label = typeof request.ref === "string" ? request.ref : "";
+    const summary = summarize(kind, request);
+    let ok = false;
+    let result = "failed";
+    let error: { code: string; message: string } | undefined;
+    let snapshot: { text: string } | undefined;
+    let outSummary = summary;
+    try {
+      if (opts.signal?.aborted) throw new BrowserExtError("timeout", "the request was cancelled");
+      if (secretTarget) throw new BrowserExtError("E_FORBIDDEN", "refused: the agent never types into a password, payment or one-time-code field; ask the owner to type it");
+      if (kind === "wait") {
+        await sleep(Math.min(Math.max(Number(request.ms) || 1000, 0), 30_000));
+        ok = true;
+        result = "ok";
+      } else if (kind === "screenshot") {
+        ok = true;
+        result = "ok";
+        outSummary = "screenshot: the canvas shows the tab live; use pane_snapshot to read it";
+      } else {
+        const action = toExtAction(kind, request);
+        if (!action) throw new BrowserExtError("E_BAD_REQUEST", `unknown action kind ${kind || "(none)"}`);
+        if (kind === "navigate" && !/^https?:\/\//i.test(String(action.url))) throw new BrowserExtError("E_BAD_REQUEST", "navigate needs an http or https address");
+        const m = await this.request(s, paneId, { type: "act", tab_id: tabIdOut(tabId), action });
+        ok = true;
+        result = "ok";
+        const r = m.result;
+        const o = r && typeof r === "object" && !Array.isArray(r) ? (r as Record<string, unknown>) : {};
+        if (typeof r === "string" && r) outSummary = `${summary}: ${r.slice(0, 160)}`;
+        else if (str(o.summary, 200)) outSummary = `${summary}: ${str(o.summary, 200)}`;
+        const snap = str(o.snapshot, 400_000) || str(o.text, 400_000);
+        if (snap) {
+          snapshot = { text: snap };
+          tab.sensitive = sensitiveRefs(snap, o.refs);
+        }
+        if (str(o.url)) tab.url = str(o.url);
+        if (str(o.title, 300)) tab.title = str(o.title, 300);
+        if (request.submit === true && kind === "type") await this.request(s, paneId, { type: "act", tab_id: tabIdOut(tabId), action: { kind: "key", key: "Enter" } });
+        if (kind === "navigate" || kind === "click") tab.sensitive = new Set(); // refs expire on a page change
+      }
+    } catch (e) {
+      const be = e as { code?: unknown; message?: unknown };
+      const code = typeof be.code === "string" ? be.code : "E_INTERNAL";
+      error = { code, message: typeof be.message === "string" ? be.message : String(e) };
+      result = code === "E_FORBIDDEN" || code === "approval_denied" ? "denied" : "failed";
+    }
+    const view: ExtActView = { ok, step, kind, summary: outSummary, result, ...(error ? { error } : {}), ...(snapshot ? { snapshot } : {}) };
+    // The record of the act (actor, tab url, action, result): a failed append never hides the act's own answer.
+    const payload = {
+      pane_id: paneId,
+      step,
+      t_ms: Math.max(0, this.now() - Date.parse(tab.openedAt)),
+      actor: "agent",
+      kind,
+      tier: "ax",
+      ...(label ? { label } : {}),
+      summary: outSummary.slice(0, 200),
+      ...(kind === "type" && typeof request.text === "string" ? { text_preview: secretTarget ? "••••" : request.text.slice(0, 80), chars: request.text.length } : {}),
+      secret: secretTarget,
+      irreversible: false,
+      origin: originOf(url),
+      url,
+      title: tab.title,
+      tab_id: tabId,
+      source: "browser_ext",
+      result,
+      ...(opts.intent ? { intent: opts.intent.slice(0, 120) } : {}),
+      ...(error ? { error_code: error.code, error: error.message.slice(0, 300) } : {}),
+    };
+    try {
+      const id = await this.o.audit?.(agentId, payload);
+      if (id) {
+        view.event_id = id;
+        this.o.onAction?.(paneId, {
+          event_id: id,
+          step,
+          actor: "agent",
+          kind,
+          tier: "ax",
+          ...(label ? { label } : {}),
+          summary: outSummary,
+          ...(payload.text_preview !== undefined ? { text_preview: payload.text_preview } : {}),
+          secret: secretTarget,
+          irreversible: false,
+          result: result as ExtActionItem["result"],
+        });
+      }
+    } catch (e) {
+      this.o.onError?.(e);
+    }
+    return view;
+  }
+
+  /** Ends every session (node shutdown). */
+  close(): void {
+    for (const s of [...this.sessions.values()]) this.endSession(s, "node stopping");
+    this.tickets.clear();
+  }
+}
+
+function tabIdOut(id: string): number | string {
+  return /^\d+$/.test(id) ? Number(id) : id;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => {
+    const t = setTimeout(r, ms);
+    t.unref?.();
+  });
+}
+
+function summarize(kind: string, r: Record<string, unknown>): string {
+  const ref = typeof r.ref === "string" ? ` ${r.ref}` : "";
+  if (kind === "type") return `type${ref} ${JSON.stringify(String(r.text ?? "").slice(0, 40))}`;
+  if (kind === "navigate") return `navigate ${str(r.url, 200)}`;
+  if (kind === "key") return `key ${str(r.key, 40)}`;
+  if (kind === "scroll") return `scroll ${str(r.direction, 10) || "down"}`;
+  if (kind === "select") return `select${ref} ${JSON.stringify(String(r.value ?? r.label ?? r.text ?? "").slice(0, 40))}`;
+  return `${kind}${ref}`;
+}
+
+function failView(step: number, kind: string, e: unknown): ExtActView {
+  const o = e as { code?: unknown; message?: unknown };
+  return { ok: false, step, kind, summary: kind, result: "failed", error: { code: typeof o.code === "string" ? o.code : "E_INTERNAL", message: typeof o.message === "string" ? o.message : String(e) } };
+}
+
+/** The pane tool request as the extension's action vocabulary (contract: click, type, key, scroll, navigate, select). */
+function toExtAction(kind: string, r: Record<string, unknown>): Record<string, unknown> | null {
+  const ref = typeof r.ref === "string" ? { ref: r.ref } : {};
+  const xy = typeof r.x === "number" && typeof r.y === "number" ? { x: r.x, y: r.y } : {};
+  switch (kind) {
+    case "click":
+      return { kind, ...ref, ...xy };
+    case "type":
+      return { kind, ...ref, text: str(r.text, 4000), ...(r.clear === true ? { clear: true } : {}) };
+    case "key":
+      return { kind, key: str(r.key, 40), ...(Array.isArray(r.modifiers) ? { modifiers: r.modifiers } : {}) };
+    case "scroll":
+      return { kind, direction: str(r.direction, 10) || "down", ...(typeof r.amount === "number" ? { amount: r.amount } : {}), ...ref };
+    case "navigate":
+      return { kind, url: str(r.url) };
+    case "select":
+      return { kind, ...ref, text: str(r.value, 500) || str(r.label, 500) || str(r.text, 500) };
+    default:
+      return null;
+  }
+}

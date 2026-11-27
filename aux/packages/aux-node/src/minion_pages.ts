@@ -88,6 +88,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   themeDir?: string;
   /** Approve / Deny of Agent Chat: POST /mission/api/assist/approval (Host and Origin are checked above it). */
   approvals?: ChatApprovals;
+  /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
+  browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
   onError?: (err: unknown) => void;
 }
 
@@ -162,12 +164,15 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (!hostOk(req)) return plain(res, 403, "E_FORBIDDEN", "this page answers on 127.0.0.1 only");
     const method = req.method ?? "GET";
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
+    // The extension's pairing call comes from chrome-extension://..., not from this page: the single-use ticket guards it.
+    if (opts.browserExt && pathname === "/mission/api/browser/pair" && (await opts.browserExt.handle(req, res))) return;
     if (method !== "GET" && method !== "HEAD" && !originOk(req)) return plain(res, 403, "E_FORBIDDEN", "cross-origin request refused");
 
     if (pathname === "/" || pathname === "/mission" || pathname === "/mission/" || pathname === "/mission/index.html") {
       const flow = await ui.flow();
       return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
     }
+    if (opts.browserExt && (await opts.browserExt.handle(req, res))) return;
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
@@ -193,6 +198,11 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       if (!res.headersSent) plain(res, 500, "E_INTERNAL", "internal error");
       else res.destroy();
     });
+  });
+  server.on("upgrade", (req, socket, head) => {
+    // The extension dials 127.0.0.1 from the owner's own Chrome on this machine; the Host check stays, Origin is the extension's.
+    if (hostOk(req) && opts.browserExt?.upgrade(req, socket, head)) return;
+    socket.destroy();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

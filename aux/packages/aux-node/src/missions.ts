@@ -88,6 +88,8 @@ export interface MissionsContext {
   appHost?: AppHost;
   /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here (card t_b0b0a212). */
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
+  /** The tabs the owner attached from his own Chrome on this node (browser extension); Agent Chat lists them (card t_67ea0d28). */
+  browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
   /** Overlord: the approvals Agent Chat shows (own panes announce here; minion panes forward their notices). */
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
   /** Minion: mission agent turns (used by a TaskRunner wrapped with runner.agents()). */
@@ -594,7 +596,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireUi = wireUiOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
-    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
+    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
@@ -641,11 +643,20 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
  * socket): first the missions http() chain (ops, kanban, chat, judge), then the mission web router (pages,
  * /mission/api/missions, plan, start, changes) over the real service; everything else falls to the canvas routes.
  */
-export function mountMissionHttp(canvas: { mountMission(h: MissionRequestHandler | null): void } | null | undefined, missions: MissionsHandle | void): void {
-  if (!canvas || !missions || !missions.http || !missions.web) return;
+export function mountMissionHttp(
+  canvas: { mountMission(h: MissionRequestHandler | null): void } | null | undefined,
+  missions: MissionsHandle | void,
+  /** The browser extension routes (/mission/api/browser/*, card t_67ea0d28); they answer first and need no mission service. */
+  ext?: { handle(req: Parameters<MissionRequestHandler>[0], res: Parameters<MissionRequestHandler>[1]): Promise<boolean> } | null,
+): void {
+  if (!canvas) return;
+  if (!missions || !missions.http || !missions.web) {
+    if (ext) canvas.mountMission((req, res) => ext.handle(req, res));
+    return;
+  }
   const router = createMissionHandler({ service: missions.web });
   const chain = missions.http.bind(missions);
-  canvas.mountMission(async (req, res) => (await chain(req, res)) || router.handle(req, res));
+  canvas.mountMission(async (req, res) => (ext && (await ext.handle(req, res))) || (await chain(req, res)) || router.handle(req, res));
 }
 
 // ---- real core adapter ------------------------------------------------------------------------------------------

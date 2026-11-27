@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { formatCanvasContext, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 
-export type AssistScreen = "mission" | "team" | "operate";
+export type AssistScreen = "mission" | "team" | "operate" | "browser";
 
 export interface AssistMessage {
   msg_id: string;
@@ -38,6 +38,20 @@ export interface AssistDeps {
    * with its pane tools directly; this is the route to a minion's pane. Returns the text the owner is told.
    */
   paneAct?: (op: PaneOp) => Promise<string>;
+  /**
+   * Card t_67ea0d28: the tabs the owner attached from his own Chrome (browser extension), each a pane on a node.
+   * The operate and browser screens list them, so "click X in my tab" acts on one through paneAct.
+   */
+  browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
+}
+
+/** A tab the owner attached from his own browser: a pane on `node`. */
+export interface BrowserTab {
+  node: string;
+  pane_id: string;
+  title?: string;
+  url?: string;
+  app?: string;
 }
 
 /** An app the owner has open in the canvas: which machine, which pane. */
@@ -90,12 +104,15 @@ const SYSTEM: Record<AssistScreen, string> = {
     "You help the owner fill in the mission setup form. Suggest an objective, sub_objectives (strings), roles ({name, does}) and systems (strings: a web app origin or a desktop app name).",
   team: "You help the owner size and name the team of agents. Suggest a size (number) and members ({name}).",
   operate: "You answer the owner's questions about the running mission from the snapshot below. You cannot change the mission; patch is always null.",
+  browser:
+    "You work in the owner's own browser, in the tabs he attached for you (listed below as Attached browser tabs; they are logged in as him). Answer from the tab and act on it with pane_act. patch is always null. Never type a password, card number or one-time code: ask the owner to.",
 };
 
 const SHAPE: Record<AssistScreen, string> = {
   mission: '{"objective"?: string, "sub_objectives"?: [string], "roles"?: [{"name": string, "does": string}], "systems"?: [string]}',
   team: '{"size"?: number, "members"?: [{"name": string}]}',
   operate: "null",
+  browser: "null",
 };
 
 const PANE_HELP =
@@ -109,7 +126,7 @@ const PANE_HELP =
   "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
   "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords.";
 
-export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string): string {
+export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[]): string {
   const lines = [
     "You are the overlord assistant.",
     PANE_HELP,
@@ -122,6 +139,15 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     lines.push(formatCanvasContext(context as OperateCanvasContext | undefined));
     if (pageText) lines.push("The main canvas pane, read just now (snapshot; the refs work for a click or typing now):", pageText.slice(0, PAGE_CHARS));
   }
+  if (tabs?.length) {
+    lines.push(
+      "Attached browser tabs (the owner's own browser; to act on one use its node and pane_id in pane_act):",
+      ...tabs.map((t) => `  node ${t.node} pane ${t.pane_id}${t.title ? ` title ${JSON.stringify(t.title.slice(0, 120))}` : ""}${t.url ? ` ${t.url.slice(0, 200)}` : ""}`),
+    );
+  } else if (screen === "browser" || screen === "operate") {
+    lines.push("No browser tab is attached (Menu, Connect my browser, then attach a tab in the extension).");
+  }
+  if (screen === "browser" && pageText) lines.push("The newest attached tab, read just now (snapshot; the refs work for a click or typing now):", pageText.slice(0, PAGE_CHARS));
   if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
   if (history?.length) {
     lines.push("", "Conversation so far, oldest first (each turn starts a new session, this is all you remember):");
@@ -154,7 +180,7 @@ function strList(v: unknown): string[] | undefined {
 
 /** Known fields, types and lengths only; unknown keys are dropped. Null when nothing valid is left. */
 export function validatePatch(screen: AssistScreen, raw: unknown): Record<string, unknown> | null {
-  if (screen === "operate" || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (screen === "operate" || screen === "browser" || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const p = raw as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   if (screen === "mission") {
@@ -277,7 +303,7 @@ export function createAssist(deps: AssistDeps): Assist {
 
   async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
     const { screen, text } = input;
-    if (!["mission", "team", "operate"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team or operate");
+    if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
     if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = sessionId(screen, input.mission_id);
@@ -297,8 +323,23 @@ export function createAssist(deps: AssistDeps): Assist {
         pageText = undefined;
       }
     }
-    const plainPrompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier);
-    const prompt = pageText ? assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier, pageText) : plainPrompt;
+    // The owner's attached browser tabs (extension): both screens list them; the browser screen also reads the newest one.
+    let tabs: BrowserTab[] = [];
+    if ((screen === "operate" || screen === "browser") && deps.browserTabs) tabs = await Promise.resolve(deps.browserTabs()).catch(() => []);
+    if (screen === "browser" && tabs.length && deps.paneAct) {
+      const want = (input.context as { pane_id?: unknown } | undefined)?.pane_id;
+      const tab = tabs.find((t) => t.pane_id === want) ?? tabs[tabs.length - 1]!;
+      try {
+        pageText = await Promise.race([
+          deps.paneAct({ node: tab.node, pane_id: tab.pane_id, kind: "snapshot" }),
+          new Promise<string>((_, no) => setTimeout(() => no(new Error("pane read timed out")), PAGE_READ_MS).unref?.()),
+        ]);
+      } catch {
+        pageText = undefined;
+      }
+    }
+    const plainPrompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier, undefined, tabs);
+    const prompt = pageText ? assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, earlier, pageText, tabs) : plainPrompt;
     const opts = { session_id: sid, profile: "overlord-assist" };
     let raw = await deps.runTurn(prompt, opts);
     let parsed = parseReply(screen, raw);

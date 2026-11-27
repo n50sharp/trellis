@@ -86,6 +86,12 @@ export class PaneOverlayCache {
     const paneId = msg.header.pane_id || "";
     if (!nodeId || !paneId) return;
 
+    // A pane that closed (a detached browser tab) leaves the picker: pane_closed overlay item, no pane is made for it.
+    if (msg.header.kind === "live.overlay" && msg.jsonBody?.item === "pane_closed") {
+      this.#panes.delete(this.#key(nodeId, paneId));
+      return;
+    }
+
     const rec = this.#getOrCreate(nodeId, paneId, nowMs);
     rec.updatedAt = new Date(nowMs).toISOString();
     if (typeof msg.header.seq === "number") {

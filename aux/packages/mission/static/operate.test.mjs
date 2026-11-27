@@ -56,7 +56,8 @@ function makeOperateDom() {
   const menuSettingsTeam = make("a", "menu-settings-team", "menu-item");
   menuSettingsTeam.href = "./team.html";
   const menuResetBtn = make("button", "menu-reset-btn", "menu-item");
-  operateMenu.append(menuNewMission, menuSettingsOwner, menuSettingsMissions, menuSettingsTeam, menuResetBtn);
+  const menuConnectBrowserBtn = make("button", "menu-connect-browser-btn", "menu-item");
+  operateMenu.append(menuNewMission, menuSettingsOwner, menuSettingsMissions, menuSettingsTeam, menuConnectBrowserBtn, menuResetBtn);
   menuWrap.append(menuToggleBtn, operateMenu);
   const stopSlot = make("div", "stop-slot");
   header.append(
@@ -119,7 +120,25 @@ function makeOperateDom() {
   resetDialog.append(resetDialogError, resetCancelBtn, resetConfirmBtn);
   resetDialogBackdrop.append(resetDialog);
 
-  doc.body.append(flowSlot, header, feedback, main, opsDrawer, resetDialogBackdrop);
+  const browserBackdrop = make("div", "browser-dialog-backdrop", "dialog-backdrop");
+  browserBackdrop.hidden = true;
+  const browserDialog = make("section", "browser-dialog", "card confirm-dialog");
+  const browserError = make("p", "browser-error", "feedback-line");
+  browserError.hidden = true;
+  browserDialog.append(
+    make("a", "browser-download"),
+    make("code", "browser-address"),
+    make("code", "browser-ticket"),
+    make("span", "browser-timer"),
+    make("p", "browser-status"),
+    make("ul", "browser-tabs"),
+    browserError,
+    make("button", "browser-new-btn"),
+    make("button", "browser-close-btn"),
+  );
+  browserBackdrop.append(browserDialog);
+
+  doc.body.append(flowSlot, header, feedback, main, opsDrawer, resetDialogBackdrop, browserBackdrop);
   return doc;
 }
 
@@ -960,4 +979,80 @@ test("Agent Chat turns carry context with main_canvas and second_canvas panes", 
     },
   });
   ctrl.close();
+});
+
+
+test("Menu -> Connect my browser: shows a new ticket with the node address and download link, lists attached tabs, a new ticket replaces it, close stops polling", async () => {
+  const doc = makeOperateDom();
+  let n = 0;
+  let status = { connected: false, tabs: [] };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "owner@example.test", missions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "POST /mission/api/browser/ticket": () => ({
+      status: 200,
+      body: { ticket: n++ === 0 ? "ABCD-2345" : "WXYZ-6789", ttl_s: 30, node_id: "ryzen", address: "https://ryzen.tail.example", download: "/get/trellis-browser-ext.zip" },
+    }),
+    "GET /mission/api/browser/status": () => ({ status: 200, body: status }),
+  });
+  const intervals = [];
+  let clock = 1_000_000;
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+    now: () => clock,
+    setInterval: (fn, ms) => (intervals.push({ fn, ms, live: true }), intervals.length),
+    clearInterval: (id) => { intervals[id - 1].live = false; },
+  });
+  await op.ready;
+  const backdrop = doc.getElementById("browser-dialog-backdrop");
+  assert.equal(backdrop.hidden, true);
+
+  doc.getElementById("menu-toggle-btn").click();
+  doc.getElementById("menu-connect-browser-btn").click();
+  assert.equal(doc.getElementById("operate-menu").hidden, true);
+  assert.equal(backdrop.hidden, false);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(doc.getElementById("browser-ticket").textContent, "ABCD-2345");
+  assert.equal(doc.getElementById("browser-address").textContent, "https://ryzen.tail.example");
+  assert.equal(doc.getElementById("browser-download").href, "/get/trellis-browser-ext.zip");
+  assert.match(doc.getElementById("browser-timer").textContent, /valid for 30 s/);
+  assert.ok(calls.some((c) => c.method === "POST" && c.url === "/mission/api/browser/ticket"));
+  assert.match(doc.getElementById("browser-status").textContent, /Waiting for the extension/);
+
+  // 31 s later the ticket is shown as expired
+  clock += 31_000;
+  intervals.find((i) => i.ms === 1000).fn();
+  assert.match(doc.getElementById("browser-timer").textContent, /expired/);
+  assert.equal(doc.getElementById("browser-ticket").textContent, "—");
+
+  // the extension connects and attaches a tab: the poll lists it
+  status = { connected: true, browser: "Chrome 140", tabs: [{ pane_id: "x-1-abc123", title: "Inbox", url: "https://mail.example.com/inbox" }] };
+  await intervals.find((i) => i.ms === 3000).fn();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(doc.getElementById("browser-status").textContent, /Connected \(Chrome 140\): 1 tab attached/);
+  assert.equal(doc.getElementById("browser-tabs").children.length, 1);
+  assert.match(doc.getElementById("browser-tabs").children[0].textContent, /Inbox · https:\/\/mail\.example\.com\/inbox/);
+
+  doc.getElementById("browser-new-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(doc.getElementById("browser-ticket").textContent, "WXYZ-6789");
+
+  doc.getElementById("browser-close-btn").click();
+  assert.equal(backdrop.hidden, true);
+  assert.ok(intervals.every((i) => !i.live), "polling stops when the dialog closes");
+  op.close();
+});
+
+test("operate.html has the Connect my browser menu item, the install steps and the download link", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="menu-connect-browser-btn"[^>]*>\s*Connect my browser\.\.\./);
+  assert.match(html, /href="\/get\/trellis-browser-ext\.zip"/);
+  assert.match(html, /chrome:\/\/extensions/);
+  assert.match(html, /Developer mode/);
+  assert.match(html, /Load unpacked/);
 });

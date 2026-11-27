@@ -19,17 +19,33 @@ function startFakeCore(opts: { role: string; paneEnabled: boolean; liveEnabled?:
   socketPath: string;
   requests: Array<{ method: string; params: unknown }>;
   pushLive(msg: Record<string, unknown>): void;
+  /** live.publish calls (HTTP POST over the core socket): the header the node sent and the body size. */
+  published: Array<{ header: Record<string, unknown>; body: Buffer }>;
   close(): Promise<void>;
 } {
   const dir = makeTempDir("trellis-panes-");
   const socketPath = path.join(dir, "core.sock");
   const requests: Array<{ method: string; params: unknown }> = [];
   const liveSockets = new Set<net.Socket>();
+  const published: Array<{ header: Record<string, unknown>; body: Buffer }> = [];
 
   const server = net.createServer((sock) => {
     let buf = Buffer.alloc(0);
     sock.on("data", (chunk) => {
       buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+      if (buf.subarray(0, 5).toString() === "POST ") {
+        // live.publish is an HTTP POST on the core socket
+        const end = buf.indexOf("\r\n\r\n");
+        if (end === -1) return;
+        const head = buf.subarray(0, end).toString("utf8");
+        const len = Number(/content-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
+        if (buf.length < end + 4 + len) return;
+        const hdr = /trellis-live-req:\s*(.+)/i.exec(head)?.[1];
+        if (hdr) published.push({ header: JSON.parse(hdr) as Record<string, unknown>, body: Buffer.from(buf.subarray(end + 4, end + 4 + len)) });
+        buf = Buffer.alloc(0);
+        sock.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{"dropped":false}');
+        return;
+      }
       const nl = buf.indexOf(0x0a);
       if (nl === -1) return;
       const line = buf.subarray(0, nl).toString("utf8").trim();
@@ -59,6 +75,11 @@ function startFakeCore(opts: { role: string; paneEnabled: boolean; liveEnabled?:
         sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { subscribed: true } })}\n`);
         return;
       }
+      if (req.method === "ledger.append") {
+        const evs = (req.params as { events: unknown[] }).events;
+        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: evs.map((_, i) => ({ event_id: `ev-${requests.length}-${i}` })) })}\n`);
+        return;
+      }
       if (req.method === "live.reply") {
         sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } })}\n`);
         return;
@@ -75,6 +96,7 @@ function startFakeCore(opts: { role: string; paneEnabled: boolean; liveEnabled?:
   return {
     socketPath,
     requests,
+    published,
     pushLive(msg: Record<string, unknown>) {
       const line = `${JSON.stringify(msg)}\n`;
       for (const s of liveSockets) s.write(line);
@@ -252,13 +274,20 @@ describe("startPanes", () => {
     const client = new CoreClient({ endpoint: coreSrv.socketPath });
     handles.push(() => client.close());
 
-    const h = (await startPanes({ core: client })) as PanesHandle;
+    const sockDir = makeTempDir("trellis-nopane-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const paneSocketPath = path.join(sockDir, "pane.sock");
+    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
     handles.push(() => h.close());
 
     assert.equal(h.role, "minion");
     assert.equal(h.controller, null);
     assert.equal(h.canvas, null);
-    assert.equal(h.paneSocket, null);
+    // Card t_67ea0d28: the pane tools socket still serves, for the owner's attached browser tabs; opening a pane says why not.
+    assert.equal(h.paneSocket?.socketPath, paneSocketPath);
+    assert.deepEqual(await paneCall(paneSocketPath, "pane.list", { agent_id: "coder" }), { result: { panes: [] } });
+    const open = await paneCall(paneSocketPath, "pane.open", { agent_id: "coder", url: "https://x.example" });
+    assert.equal(open.error?.data?.code, "E_UNAVAILABLE");
   });
 
   it("starts A10 on minion with [pane] enabled and replies to live.lease", async () => {
@@ -375,5 +404,96 @@ describe("live pane navigation failures reach the canvas (card t_d6dd7916 rework
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(published.some((p) => p.item === "nav_ok"), `published: ${JSON.stringify(published)}`);
     await ctl.closeAll("stop");
+  });
+});
+
+
+describe("browser extension on the node (card t_67ea0d28)", () => {
+  const handles: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    while (handles.length > 0) await handles.pop()!();
+  });
+
+  it("a fake extension attaches a tab: pane tools list it, snapshot and act go to it, the act is a ledger pane_action, the canvas gets nav and frame, detach closes it", async () => {
+    const http = await import("node:http");
+    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    handles.push(() => coreSrv.close());
+    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    handles.push(() => client.close());
+    const sockDir = makeTempDir("trellis-ext-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const paneSocketPath = path.join(sockDir, "pane.sock");
+    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
+    handles.push(() => h.close());
+
+    // what a minion's page server does with the extension routes
+    const srv = http.createServer((req, res) => void h.browserExt.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
+    srv.on("upgrade", (req, sock, head) => void (h.browserExt.http.upgrade(req, sock, head) || sock.destroy()));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    handles.push(async () => { srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); });
+    const base = `127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+
+    const post = async (p: string, body: unknown) => (await fetch(`http://${base}${p}`, { method: "POST", body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+    const t = await post("/mission/api/browser/ticket", {});
+    const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+    const ws = new WebSocket(`ws://${base}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+    handles.push(async () => ws.close());
+    const got: Array<Record<string, any>> = [];
+    await new Promise<void>((r) => (ws.onopen = () => r()));
+    ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data)) as Record<string, any>;
+      got.push(m);
+      if (m.type === "snapshot") ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "[e1] button Save", url: "https://mail.example.com/inbox", title: "Inbox" } }));
+      if (m.type === "act") ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: "clicked" }));
+    };
+    ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 42, title: "Inbox", url: "https://mail.example.com/inbox" } }));
+    const until = async (fn: () => boolean) => {
+      for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(fn(), "condition not met in time");
+    };
+    await until(() => (h.browserExt.service.list().length === 1));
+
+    // the pane tools (what the core proxies agent pane_* calls to)
+    const listed = (await paneCall(paneSocketPath, "pane.list", { agent_id: "overlord" })).result as { panes: Array<Record<string, unknown>> };
+    assert.equal(listed.panes.length, 1);
+    const paneId = String(listed.panes[0]!.pane_id);
+    assert.match(paneId, /^x-42-[0-9a-f]{6}$/);
+    assert.equal(listed.panes[0]!.source, "browser_ext");
+    const snap = (await paneCall(paneSocketPath, "pane.snapshot", { agent_id: "overlord", pane_id: paneId })).result as { text: string; url: string };
+    assert.match(snap.text, /<untrusted source="pane">[\s\S]*\[e1\] button Save/);
+    assert.equal(snap.url, "https://mail.example.com/inbox");
+    const act = (await paneCall(paneSocketPath, "pane.act", { agent_id: "overlord", pane_id: paneId, request: { kind: "click", ref: "e1" }, intent: "save" })).result as { ok: boolean; event_id?: string };
+    assert.equal(act.ok, true);
+    assert.ok(act.event_id);
+    assert.deepEqual(got.find((m) => m.type === "act")!.action, { kind: "click", ref: "e1" });
+    const ledger = coreSrv.requests.find((r) => r.method === "ledger.append");
+    const ev = (ledger!.params as { events: Array<{ agent_id: string; kind: string; payload: Record<string, unknown> }> }).events[0]!;
+    assert.equal(ev.kind, "pane_action");
+    assert.equal(ev.agent_id, "overlord");
+    assert.equal(ev.payload.url, "https://mail.example.com/inbox");
+    assert.equal(ev.payload.result, "ok");
+
+    // the canvas: nav (title) when attached, an action overlay for the act, a frame from the screencast
+    const kinds = () => coreSrv.published.map((p) => `${p.header.kind}:${p.header.pane_id}`);
+    await until(() => coreSrv.published.some((p) => p.header.kind === "live.overlay" && JSON.parse(p.body.toString()).item === "action"));
+    const nav = coreSrv.published.find((p) => p.header.kind === "live.overlay" && JSON.parse(p.body.toString()).item === "nav")!;
+    assert.equal(JSON.parse(nav.body.toString()).title, "Inbox");
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+    ws.send(JSON.stringify({ type: "frame", tab_id: 42, jpeg_b64: jpeg, w: 640, h: 480 }));
+    await until(() => coreSrv.published.some((p) => p.header.kind === "live.frame"));
+    const frame = coreSrv.published.find((p) => p.header.kind === "live.frame")!;
+    assert.equal(frame.header.pane_id, paneId);
+    assert.equal(frame.header.body_type, "image/jpeg");
+    assert.equal(frame.header.w, 640);
+    assert.deepEqual([...frame.body], [0xff, 0xd8, 0xff, 0xd9]);
+    assert.ok(kinds().every((k) => k.endsWith(paneId)));
+
+    // detach removes the pane from the tools and from the canvas
+    ws.send(JSON.stringify({ type: "tab_detached", tab_id: 42 }));
+    await until(() => h.browserExt.service.list().length === 0);
+    assert.deepEqual((await paneCall(paneSocketPath, "pane.list", { agent_id: "overlord" })).result, { panes: [] });
+    await until(() => coreSrv.published.some((p) => p.header.kind === "live.overlay" && JSON.parse(p.body.toString()).item === "pane_closed"));
+    const gone = await paneCall(paneSocketPath, "pane.snapshot", { agent_id: "overlord", pane_id: paneId });
+    assert.equal(gone.error?.data?.code, "detached");
   });
 });

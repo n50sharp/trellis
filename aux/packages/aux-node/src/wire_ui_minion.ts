@@ -189,6 +189,8 @@ export interface MinionPagesWiring {
   configDir?: string;
   /** Agent control from Agent Chat (agent_control.ts); without it the chat is a plain turn. */
   control?: { ownerTurns: Pick<OwnerTurns, "begin">; approvals: ChatApprovals };
+  /** The browser extension of this node: Connect my browser, pairing and the session on the loopback page server. */
+  browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
   onError: (err: unknown) => void;
 }
 
@@ -208,6 +210,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       tasks: tracker.tasks,
       chat: createMinionChat({ turns: w.turns, agent, ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
       ...(w.control ? { approvals: w.control.approvals } : {}),
+      ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       onError: w.onError,
     });
     return {

@@ -172,6 +172,7 @@ async function main(): Promise<void> {
     stateDir: auxApiServer?.stateDir,
     canvas: panes ? panes.canvas : null,
     paneController: panes ? panes.controller : null,
+    browserExt: panes ? panes.browserExt : null,
     chatApprovals: agentControl.approvals,
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) }),
@@ -196,6 +197,7 @@ async function main(): Promise<void> {
       ),
       runner: fleetHandle.runner ?? null,
       control: agentControl,
+      ...(panes ? { browserExt: panes.browserExt.http } : {}),
       turns: () => (pageTurns ??= connectAuxRpc(auxSocketForTurns).then(createAuxTurns)),
       stateDir: auxApiServer?.stateDir,
       configDir: auxApiServer?.configDir,

@@ -151,7 +151,11 @@ function prepareUnixSocket(socketPath: string): void {
 /** The canvas handle plus the /mission/ mount point (aux-node mounts the missions chain and the mission web router here). */
 export interface MissionMountableCanvasHandle extends CanvasServerHandle {
   mountMission(handler: MissionRequestHandler | null): void;
+  /** WebSocket upgrades (the browser extension session, /mission/api/browser/session); the handler returns true when it took the socket. */
+  mountUpgrade(handler: UpgradeHandler | null): void;
 }
+
+export type UpgradeHandler = (req: http.IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => boolean;
 
 export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<MissionMountableCanvasHandle> {
   const socketPath = resolveCanvasSocketPath({
@@ -301,6 +305,19 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
     missionHandler = handler;
   }
 
+  let upgradeHandler: UpgradeHandler | null = null;
+  function mountUpgrade(handler: UpgradeHandler | null): void {
+    upgradeHandler = handler;
+  }
+  server.on("upgrade", (req, socket, head) => {
+    try {
+      if (upgradeHandler && upgradeHandler(req, socket, head)) return;
+    } catch (err) {
+      log("error", "upgrade failed", { error: err instanceof Error ? err.message : String(err) });
+    }
+    socket.destroy();
+  });
+
   async function closeServer(): Promise<void> {
     if (closing) return;
     closing = true;
@@ -341,6 +358,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
       address,
       cache,
       mountMission,
+      mountUpgrade,
       close: closeServer,
     };
   }
@@ -367,6 +385,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
     address: socketPath,
     cache,
     mountMission,
+    mountUpgrade,
     close: closeServer,
   };
 }

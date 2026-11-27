@@ -39,6 +39,8 @@ export interface UiOverlordDeps {
   /** Prototype open mode for Open app (no allow step); default: env TRELLIS_PROTOTYPE_OPEN=1. Demos only. */
   prototypeOpen?: boolean;
   localPanes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
+  /** Attached browser tabs of the main machine, for Agent Chat's prompt (browser extension, card t_67ea0d28). */
+  browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
   /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
    * minion's notices arrive over the fleet while its pane action waits. The page decides through the core canvas route. */
   approvals?: ChatApprovals;
@@ -163,6 +165,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     const assist = createAssist({
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
+      ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });
     return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}) }, req, res);
