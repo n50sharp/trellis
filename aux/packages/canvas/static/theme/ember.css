@@ -3,35 +3,35 @@
    Every Trellis page and side panel links this file first: <link rel="stylesheet" href="theme/ember.css">
    Chosen backdrop: shape candidate 1 "Translucent polyhedra", assets/bg-shapes-final.webp. */
 :root{
-  --bg:#160800; --bg-2:#100600; --card:#1e0e04; --card-2:#24120a; --elev:#2a1408;
-  --card-glass:rgba(30,14,4,.90);
-  --border:#3a1c08; --border-2:#4a2410;
-  --text:#ffd8b0; --text-2:#f0c9a4; --muted:#aa7a56; --faint:#a87c5c;
-  --link:#e8a86a;
+  --bg:#4a382f; --bg-2:#42322a; --card:#5a463b; --card-2:#634d41; --elev:#6e5648;
+  --card-glass:rgba(90,70,59,.92);
+  --border:#7d6454; --border-2:#92776a;
+  --text:#fff1e2; --text-2:#f6e0c8; --muted:#e8d0b8; --faint:#d2b59a;
+  --link:#ffc98f;
   --ok:#22C55E; --attn:#F59E0B; --block:#EF4444; --off:#6B7280;
-  --ok-text:#86EFAC; --attn-text:#FCD34D; --block-text:#FCA5A5; --off-text:#B9A795;
-  --accent:#e0a24a; --accent-2:#c0553a; --accent-2-d:#a8432b;
-  --grad:linear-gradient(135deg,#E0A24A,#C0553A);
-  --grad-btn:linear-gradient(135deg,#8A4A1E,#A33A1F);
-  --success:#22C55E; --warning:#F97316; --danger:#C92D0F; --danger-text:#FCA5A5;
-  --focus-ring:#D97316; --estop:#C92D0F; --estop-text:#FFFFFF;
+  --ok-text:#86EFAC; --attn-text:#FCD34D; --block-text:#FECACA; --off-text:#D8C8B8;
+  --accent:#f2b45e; --accent-2:#e07a4f; --accent-2-d:#c4633b;
+  --grad:linear-gradient(135deg,#F2B45E,#E07A4F);
+  --grad-btn:linear-gradient(135deg,#9a5222,#b4472a);
+  --success:#22C55E; --warning:#F97316; --danger:#C92D0F; --danger-text:#FECACA;
+  --focus-ring:#F59B3A; --estop:#C92D0F; --estop-text:#FFFFFF;
   --font-sans:"Spectral",Georgia,"Times New Roman",serif;
   --font-mono:"IBM Plex Mono",ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
 }
 html,body{background:var(--bg);color:var(--text);font-family:var(--font-sans)}
 body::before{
   content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
-    radial-gradient(1100px 520px at 82% 108%,rgba(201,45,15,.10),transparent 66%),
-    radial-gradient(900px 500px at 12% -8%,rgba(224,162,74,.07),transparent 62%),
-    linear-gradient(rgba(22,8,0,.58),rgba(18,6,0,.78)),
+    radial-gradient(1100px 520px at 82% 108%,rgba(224,122,79,.14),transparent 66%),
+    radial-gradient(900px 500px at 12% -8%,rgba(242,180,94,.10),transparent 62%),
+    linear-gradient(rgba(74,56,47,.62),rgba(66,50,42,.80)),
     url("assets/bg-shapes-final.webp") center/cover no-repeat fixed;
 }
 body::after{
-  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.05;
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.04;
   background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='.9'/></svg>");
 }
 body > *{position:relative;z-index:1}
-.card{background:linear-gradient(180deg,rgba(255,216,176,.035),rgba(255,216,176,.008)),var(--card-glass);border:1px solid var(--border)}
+.card{background:linear-gradient(180deg,rgba(255,226,196,.05),rgba(0,0,0,0)),var(--card-glass);border:1px solid var(--border)}
 :focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
 @media (prefers-reduced-transparency:reduce){
   body::before{background-image:none;background:var(--bg)}
@@ -40,7 +40,7 @@ body > *{position:relative;z-index:1}
 }
 @media (max-width:640px){
   body::before{background:
-    radial-gradient(700px 420px at 50% 105%,rgba(201,45,15,.10),transparent 70%),
-    linear-gradient(rgba(22,8,0,.58),rgba(18,6,0,.78)),
+    radial-gradient(700px 420px at 50% 105%,rgba(224,122,79,.14),transparent 70%),
+    linear-gradient(rgba(74,56,47,.62),rgba(66,50,42,.80)),
     url("assets/bg-shapes-final.webp") 78% 12%/auto 125% no-repeat fixed}
 }

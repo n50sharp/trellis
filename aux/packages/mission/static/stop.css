@@ -49,7 +49,7 @@
   border-radius: 10px;
   padding: 12px 16px;
   border-color: rgba(239, 68, 68, 0.55);
-  background: linear-gradient(180deg, rgba(201, 45, 15, 0.18), rgba(90, 16, 6, 0.36)), var(--card-glass);
+  background: linear-gradient(180deg, rgba(201, 45, 15, 0.18), transparent), var(--card-glass);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -157,7 +157,7 @@
   padding: 8px 12px;
   border-radius: 8px;
   border: 1px solid rgba(239, 68, 68, 0.48);
-  background: rgba(90, 16, 6, 0.44);
+  background: var(--card-2);
   color: var(--block-text);
   font-size: 13px;
 }

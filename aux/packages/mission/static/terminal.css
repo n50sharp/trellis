@@ -188,7 +188,7 @@
   margin: 2px 0 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--bg-2);
   border: 1px solid var(--border);
   color: var(--text-2);
   white-space: pre-wrap;

@@ -155,7 +155,7 @@ test("GET /mission/ serves static HTML and ember.css theme asset without breakin
   assert.equal(themeRes.status, 200);
   assert.match(themeRes.headers.get("content-type") ?? "", /text\/css/);
   const css = await themeRes.text();
-  assert.match(css, /--bg:#160800/);
+  assert.match(css, /--bg:#4a382f/);
 
   // Non-/mission/ paths pass through to the existing canvas server listener.
   const canvasRes = await fetch(`${baseUrl}/api/panes`);

@@ -218,7 +218,7 @@ textarea.bad {
   margin-top: 8px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: rgba(16, 6, 0, 0.45);
+  background: var(--bg-2);
   padding: 10px 14px;
 }
 
