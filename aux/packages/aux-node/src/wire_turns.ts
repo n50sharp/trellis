@@ -161,13 +161,20 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   };
 }
 
-/** The overlord planning/judging turn: the configured agent, else one named "overlord", else the first listed. */
+/** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". */
 export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string): RunTurnFn {
   return async (req) => {
     const names = await turns.listAgents();
-    const agent = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
+    const reqExt = req as typeof req & { session_id?: string; profile?: string };
+    const isAssist = req.mission_id.startsWith("assist:");
+    const session_id = reqExt.session_id || (isAssist ? req.mission_id.slice("assist:".length) : undefined);
+    const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
+    const agent =
+      (profile && names.includes(profile) ? profile : undefined) ??
+      (preferred && names.includes(preferred) ? preferred : undefined) ??
+      (names.includes("overlord") ? "overlord" : names[0]);
     if (!agent) throw new Error("no agent configured on this node to run the mission turn");
-    const out = await turns.turn(agent, req.prompt);
+    const out = await turns.turn(agent, req.prompt, session_id ? { session_id } : undefined);
     return { text: out.text ?? "", stop_reason: out.stop_reason };
   };
 }

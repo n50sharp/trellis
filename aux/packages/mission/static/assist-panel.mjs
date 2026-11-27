@@ -66,6 +66,10 @@ export function mountAssist(el, opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   let screen = opts.screen ?? "mission";
   let missionId = opts.missionId ?? "";
+  let customSessionId = null;
+  function currentSessionId() {
+    return customSessionId || `assist-${screen || "mission"}${missionId ? `-${missionId}` : ""}`;
+  }
   let sending = false;
   let waiting = false;
   let hasLoadedOnce = false;
@@ -100,7 +104,10 @@ export function mountAssist(el, opts = {}) {
 
   const sampleTag = node(doc, "span", "sample-tag", "Sample data");
   sampleTag.hidden = true;
-  header.append(titleWrap, sampleTag);
+  const newChatBtn = node(doc, "button", "btn assist-new-chat", "New chat");
+  newChatBtn.type = "button";
+  newChatBtn.setAttribute("aria-label", "New chat");
+  header.append(titleWrap, sampleTag, newChatBtn);
 
   const log = node(doc, "div", "assist-log");
   log.setAttribute("aria-live", "polite");
@@ -612,6 +619,7 @@ export function mountAssist(el, opts = {}) {
       form: typeof opts.getForm === "function" ? opts.getForm() : undefined,
     };
     if (missionId) payload.mission_id = missionId;
+    if (customSessionId) payload.session_id = customSessionId;
     if (typeof opts.getCanvas === "function") {
       try {
         const canvas = opts.getCanvas();
@@ -706,18 +714,65 @@ export function mountAssist(el, opts = {}) {
     void submitPrompt();
   });
 
+  async function newChat() {
+    if (doFetch) {
+      try {
+        const res = await doFetch(`${base}/assist/new`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ screen, ...(missionId ? { mission_id: missionId } : {}) }),
+        });
+        if (res.status === 404 || res.status === 405) {
+          newChatBtn.hidden = true;
+          newChatBtn.disabled = true;
+          errorLine.textContent = "New chat is not supported on this page.";
+          return currentSessionId();
+        }
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          errorLine.textContent = errBody?.error?.message ?? `HTTP ${res.status}`;
+          setStatus("error");
+          return currentSessionId();
+        }
+        const data = await res.json().catch(() => null);
+        if (typeof data?.session_id === "string" && data.session_id) customSessionId = data.session_id;
+      } catch (err) {
+        errorLine.textContent = err?.message ?? String(err);
+        setStatus("error");
+        return currentSessionId();
+      }
+    }
+    messages = [];
+    hasLoadedOnce = false;
+    waiting = false;
+    sending = false;
+    errorLine.textContent = "";
+    setStatus("ok");
+    draw(true);
+    return currentSessionId();
+  }
+
+  newChatBtn.addEventListener("click", (ev) => {
+    ev.preventDefault?.();
+    void newChat();
+  });
+
   const ready = refresh();
 
   return {
     ready,
     refresh,
+    newChat,
+    getSessionId: currentSessionId,
     setMission(nextId) {
       missionId = nextId || "";
+      customSessionId = null;
       hasLoadedOnce = false;
       return refresh();
     },
     setScreen(nextScreen) {
       screen = nextScreen || "mission";
+      customSessionId = null;
       hasLoadedOnce = false;
       return refresh();
     },

@@ -208,6 +208,23 @@ test("tasks, chat and provider routes", async () => {
     assert.equal(k.status, 503);
     assert.doesNotMatch(JSON.stringify(k.body), /sk-secret/);
     assert.equal((await s.call("GET", "/mission/api/nope")).status, 404);
+    assert.equal((await s.call("POST", "/mission/api/assist/new", { screen: "operate" })).status, 404, "no reset on this chat");
+  } finally {
+    await s.close();
+  }
+});
+
+test("minion page New chat route returns the new session id", async () => {
+  const state = tmp();
+  let resets = 0;
+  const s = await start(state, { cur: { state: "joined" } }, {
+    chat: { history: () => [], ask: async () => "ok", reset: () => (resets++, "minion-page-1") },
+  });
+  try {
+    const r = await s.call("POST", "/mission/api/assist/new", { screen: "operate" });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.session_id, "minion-page-1");
+    assert.equal(resets, 1);
   } finally {
     await s.close();
   }

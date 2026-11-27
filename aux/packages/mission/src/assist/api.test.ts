@@ -84,3 +84,33 @@ test("browser side panel: history and chat use the selected mission (card t_88ec
     assert.equal(g3.messages.length, 0);
   } finally { srv.close(); }
 });
+
+test("POST and GET pass explicit session_id for New chat isolation", async () => {
+  const sids: string[] = [];
+  const assist = createAssist({
+    runTurn: async (_p, o) => {
+      sids.push(o.session_id);
+      return '{"say":"ok","patch":null}';
+    },
+  });
+  const srv = http.createServer(async (req, res) => {
+    const ok = await handleAssist(req, res, { assist, owner: () => "human:ana" });
+    if (!ok) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1", session_id: "s-custom-1", text: "hi" }) });
+    assert.equal(sids[0], "s-custom-1");
+    const g1 = (await (await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m1&session_id=s-custom-1`, { headers: H })).json()) as { messages: unknown[] };
+    assert.equal(g1.messages.length, 2);
+    const g2 = (await (await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m1&session_id=s-custom-2`, { headers: H })).json()) as { messages: unknown[] };
+    assert.equal(g2.messages.length, 0);
+
+    // POST /mission/api/assist/new starts a fresh server-side session for that screen + mission
+    const n = (await (await fetch(`${base}/mission/api/assist/new`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1" }) })).json()) as { session_id: string };
+    assert.match(n.session_id, /^assist-operate-m1-/);
+    await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1", text: "after new" }) });
+    assert.equal(sids[1], n.session_id);
+  } finally { srv.close(); }
+});

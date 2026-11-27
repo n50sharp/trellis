@@ -59,6 +59,22 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return handleChatApprovalHttp(deps.approvals, req, res);
   }
+  if (url.pathname === "/mission/api/assist/new" && req.method === "POST") {
+    try {
+      const by = deps.owner(req);
+      if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
+      const b = await readBody(req);
+      const screen = b.screen as AssistScreen;
+      const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
+      const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
+      const session_id = await deps.assist.newChat(screen, missionId);
+      send(res, 200, { session_id });
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "E_INTERNAL";
+      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+    }
+    return true;
+  }
   if (url.pathname !== "/mission/api/assist") return false;
   if (req.method !== "GET" && req.method !== "POST") return false;
   try {
@@ -67,9 +83,10 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     if (req.method === "GET") {
       const screen = url.searchParams.get("screen") as AssistScreen;
       const asked = url.searchParams.get("mission_id") || undefined;
+      const sid = url.searchParams.get("session_id") || undefined;
       // The side panel (screen browser) works in the selected mission's context and history.
       const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
-      const messages = await deps.assist.history(screen, asked ?? mission?.id);
+      const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       const withApprovals = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
       send(res, 200, { messages: withApprovals, ...(screen === "browser" ? { mission: mission ?? null } : {}) });
@@ -82,6 +99,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         form: b.form,
         ...(b.context !== undefined ? { context: b.context } : {}),
         ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
+        ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
         ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),
         by,
       });

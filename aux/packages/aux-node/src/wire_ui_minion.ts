@@ -157,11 +157,20 @@ export function createMinionChat(deps: {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 60;
   const log: ChatMessage[] = [];
+  // One continuing agent session for the minion page; New chat (POST /mission/api/assist/new) starts another.
+  let generation = 0;
+  let sessionId = "minion-page";
   const push = (role: ChatMessage["role"], text: string): void => {
     log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
   };
   return {
+    reset() {
+      generation += 1;
+      sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
+      log.splice(0, log.length);
+      return sessionId;
+    },
     history: () => (deps.approvals ? [...log, ...deps.approvals.messages()].sort((a, b) => a.at.localeCompare(b.at)) : log.slice()),
     async ask(text) {
       const agent = await deps.agent();
@@ -172,7 +181,7 @@ export function createMinionChat(deps: {
       const turn = deps.ownerTurns?.begin(agent);
       let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>;
       try {
-        out = await (await deps.turns()).turn(agent, text, { session_id: "minion-page" });
+        out = await (await deps.turns()).turn(agent, text, { session_id: sessionId });
       } finally {
         turn?.end();
       }

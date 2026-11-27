@@ -64,6 +64,8 @@ export interface MinionChat {
   history(): ChatMessage[];
   /** One owner message in; the agent's answer out. Throws a CoreError E_UNAVAILABLE when no agent can answer. */
   ask(text: string): Promise<string>;
+  /** New chat: forget the shown history and start a fresh agent session; returns the new session id. */
+  reset?(): string;
 }
 
 export interface MinionUiDeps {
@@ -249,6 +251,10 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;
       }
       if (p === "/mission/api/assist" && m === "GET") return json(res, 200, { messages: deps.chat?.history() ?? [] }), true;
+      if (p === "/mission/api/assist/new" && m === "POST") {
+        if (!deps.chat?.reset) throw err("E_NOT_FOUND", "New chat is not supported on this page.");
+        return json(res, 200, { session_id: deps.chat.reset() }), true;
+      }
       if (p === "/mission/api/assist" && m === "POST") {
         const text = String((await readBody(req)).text ?? "").trim();
         if (!text) throw err("E_BAD_REQUEST", "text is required");

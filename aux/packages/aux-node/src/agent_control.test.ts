@@ -162,3 +162,20 @@ test("a decision for an approval nothing waits on fails loudly and the approval 
   await assert.rejects(control.approvals.decide("req-9", "approve"), /no action on this node waits/);
   assert.equal(control.approvals.messages()[0]!.approval.state, "pending");
 });
+
+test("minion page New chat: reset starts a fresh agent session and clears the shown history", async () => {
+  const sessions: string[] = [];
+  const chat = createMinionChat({
+    agent: async () => "worker",
+    turns: async () => ({ turn: async (_a: string, _t: string, o?: { session_id?: string }) => (sessions.push(o?.session_id ?? ""), { stop_reason: "end", text: "ok" }) }),
+  });
+  await chat.ask("one");
+  await chat.ask("two");
+  assert.equal(sessions[0], sessions[1], "same session across messages");
+  assert.equal(chat.history().length, 4);
+  const fresh = chat.reset!();
+  assert.equal(chat.history().length, 0);
+  await chat.ask("three");
+  assert.equal(sessions[2], fresh);
+  assert.notEqual(sessions[2], sessions[0]);
+});

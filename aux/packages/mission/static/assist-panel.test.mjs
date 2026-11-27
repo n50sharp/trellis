@@ -801,3 +801,60 @@ test("plain text and an unknown @name still go to /assist", async () => {
   assert.equal(posts.length, 2);
   assert.ok(posts.every((p) => p.url === "/mission/api/assist"));
 });
+
+test("New chat posts /assist/new, clears chat, and mission switch reloads the new mission", async () => {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method, url, body });
+    if (url.endsWith("/assist/new")) {
+      return { ok: true, status: 200, json: async () => ({ session_id: `assist-${body.screen}-${body.mission_id}-new1` }) };
+    }
+    if (method === "GET") return { ok: true, status: 200, json: async () => ({ messages: [{ msg_id: "1", role: "agent", text: "old", at: "" }] }) };
+    return { ok: true, status: 200, json: async () => ({ msg_id: "m1", say: "ok", patch: null }) };
+  };
+  const { doc, host } = makeHost();
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelectorAll(".assist-msg").length, 1);
+
+  const newChatBtn = host.querySelector(".assist-new-chat");
+  assert.ok(newChatBtn, "New chat button rendered");
+  newChatBtn.dispatch("click");
+  await tick();
+  await tick();
+  const newPost = calls.find((c) => c.url === "/mission/api/assist/new");
+  assert.deepEqual(newPost?.body, { screen: "operate", mission_id: "m-1" });
+  assert.equal(panel.getSessionId(), "assist-operate-m-1-new1");
+  assert.equal(host.querySelectorAll(".assist-msg").length, 0);
+
+  await panel.setMission("m-2");
+  assert.equal(panel.getSessionId(), "assist-operate-m-2");
+  assert.ok(calls.some((c) => c.url === "/mission/api/assist?screen=operate&mission_id=m-2"));
+});
+
+test("New chat hides and disables button when /assist/new returns 404 without clearing messages", async () => {
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (url.endsWith("/assist/new")) {
+      return { ok: false, status: 404, json: async () => ({ error: { code: "E_NOT_FOUND", message: "not found" } }) };
+    }
+    if (method === "GET") return { ok: true, status: 200, json: async () => ({ messages: [{ msg_id: "1", role: "agent", text: "kept", at: "" }] }) };
+    return { ok: true, status: 200, json: async () => ({ msg_id: "m1", say: "ok", patch: null }) };
+  };
+  const { doc, host } = makeHost();
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelectorAll(".assist-msg").length, 1);
+
+  const newChatBtn = host.querySelector(".assist-new-chat");
+  assert.equal(newChatBtn.hidden, false);
+  assert.equal(newChatBtn.disabled, false);
+
+  await panel.newChat();
+  assert.equal(newChatBtn.hidden, true, "New chat button hidden on 404");
+  assert.equal(newChatBtn.disabled, true, "New chat button disabled on 404");
+  assert.equal(host.querySelectorAll(".assist-msg").length, 1, "existing messages are not cleared");
+  assert.match(host.querySelector(".assist-error")?.textContent ?? "", /not supported/i);
+});

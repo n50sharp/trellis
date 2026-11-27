@@ -4,11 +4,16 @@ import { type AttachedTabInfo, parseConnectInput } from "./protocol.ts";
 import {
   type AssistChatMessage,
   fetchAssistView,
+  getAssistSessionId,
   missionLabel,
   type AssistMission,
   type PermissionsApiLike,
+  pollAssistMission,
   requestNodeHostPermission,
+  resetAssistSessionId,
   sendAssistMessage,
+  setAssistSessionId,
+  startNewAssistChat,
 } from "./sidepanel_api.ts";
 
 declare const chrome: {
@@ -68,6 +73,20 @@ const chatError = $<HTMLParagraphElement>("chat-error");
 const chatForm = $<HTMLFormElement>("chat-form");
 const chatInput = $<HTMLTextAreaElement>("chat-input");
 const chatSend = $<HTMLButtonElement>("chat-send");
+const extStorage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+const newChatBtn = (() => {
+  const existing = document.getElementById("new-chat-btn") as HTMLButtonElement | null;
+  if (existing) return existing;
+  const header = chatDot.closest(".assist-header") ?? document.querySelector(".assist-panel .assist-header");
+  if (!header) return null;
+  const btn = document.createElement("button");
+  btn.id = "new-chat-btn";
+  btn.type = "button";
+  btn.className = "sp-btn sp-btn-sm assist-new-chat";
+  btn.textContent = "New chat";
+  header.append(btn);
+  return btn;
+})();
 
 let currentState: BgState = {
   status: "disconnected",
@@ -179,12 +198,16 @@ function renderMission(): void {
 async function refreshMission(): Promise<void> {
   if (!currentState.nodeOrigin || !currentState.sessionToken) return;
   try {
-    const v = await fetchAssistView({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken });
-    const changed = (v.mission?.id ?? "") !== (currentMission?.id ?? "");
-    currentMission = v.mission;
-    if (changed) chatMessages = v.messages; // another mission has its own history
+    const res = await pollAssistMission({
+      nodeOrigin: currentState.nodeOrigin,
+      sessionToken: currentState.sessionToken,
+      currentMission,
+      storage: extStorage,
+    });
+    currentMission = res.mission;
+    if (res.changed && res.messages) chatMessages = res.messages;
     renderMission();
-    if (changed) renderChat();
+    if (res.changed) renderChat();
   } catch {
     /* the next poll tries again */
   }
@@ -194,12 +217,21 @@ setInterval(() => void refreshMission(), 5000);
 async function loadChatHistory(): Promise<void> {
   if (!currentState.nodeOrigin) return;
   try {
-    const v = await fetchAssistView({
+    let v = await fetchAssistView({
       nodeOrigin: currentState.nodeOrigin,
       sessionToken: currentState.sessionToken,
     });
-    chatMessages = v.messages;
     currentMission = v.mission;
+    const storedSid = getAssistSessionId(extStorage, currentMission?.id ?? null);
+    if (storedSid) {
+      v = await fetchAssistView({
+        nodeOrigin: currentState.nodeOrigin,
+        sessionToken: currentState.sessionToken,
+        missionId: currentMission?.id ?? null,
+        sessionId: storedSid,
+      });
+    }
+    chatMessages = v.messages;
     renderMission();
     chatError.textContent = "";
     renderChat();
@@ -207,6 +239,37 @@ async function loadChatHistory(): Promise<void> {
     chatError.textContent = (err as Error).message;
   }
 }
+
+newChatBtn?.addEventListener("click", async () => {
+  if (currentState.nodeOrigin) {
+    try {
+      const res = await startNewAssistChat({
+        nodeOrigin: currentState.nodeOrigin,
+        sessionToken: currentState.sessionToken,
+        missionId: currentMission?.id ?? null,
+      });
+      if (!res.supported) {
+        newChatBtn.hidden = true;
+        newChatBtn.disabled = true;
+        chatError.textContent = "New chat is not supported on this node.";
+        return;
+      }
+      if (res.session_id) {
+        setAssistSessionId(extStorage, currentMission?.id ?? null, res.session_id);
+      } else {
+        resetAssistSessionId(extStorage, currentMission?.id ?? null);
+      }
+    } catch (err) {
+      chatError.textContent = (err as Error).message;
+      return;
+    }
+  } else {
+    resetAssistSessionId(extStorage, currentMission?.id ?? null);
+  }
+  chatMessages = [];
+  chatError.textContent = "";
+  renderChat();
+});
 
 connectForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -284,6 +347,7 @@ chatForm.addEventListener("submit", async (e) => {
       sessionToken: currentState.sessionToken,
       text,
       missionId: currentMission?.id ?? null,
+      sessionId: getAssistSessionId(extStorage, currentMission?.id ?? null),
       context: {
         attached_tabs: currentState.attachedTabs,
         active_tab: activeTab,

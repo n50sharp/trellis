@@ -43,6 +43,8 @@ export interface AssistDeps {
    * The operate and browser screens list them, so "click X in my tab" acts on one through paneAct.
    */
   browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
+  /** Fallback when the runtime session is unavailable: paste up to 6 recent turns into the prompt. */
+  sessionFallback?: boolean;
 }
 
 /** A tab the owner attached from his own browser: a pane on `node`. */
@@ -79,8 +81,10 @@ export interface AssistAnswer {
 }
 
 export interface Assist {
-  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
-  history(screen: AssistScreen, missionId?: string): Promise<AssistMessage[]>;
+  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
+  history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
+  newChat(screen: AssistScreen, missionId?: string): Promise<string>;
+  currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
 }
 
 export class AssistError extends Error {
@@ -281,7 +285,9 @@ function fileStore(dir: string): AssistStore {
   };
 }
 
-export function sessionId(screen: AssistScreen, missionId?: string): string {
+export function sessionId(screen: AssistScreen, missionId?: string, explicitSessionId?: string): string {
+  const clean = explicitSessionId?.trim();
+  if (clean) return clean.slice(0, 128);
   return `assist-${screen}${missionId ? `-${missionId}` : ""}`;
 }
 
@@ -289,6 +295,8 @@ export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
   let mem: Record<string, AssistMessage[]> = {};
+  let activeSessions: Record<string, string> = {};
+  const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn, fn);
@@ -300,15 +308,47 @@ export function createAssist(deps: AssistDeps): Assist {
     if (store) await store.write(d);
     else mem = d;
   };
+  const loadSessions = async (): Promise<Record<string, string>> => {
+    if (!sessionsFile) return activeSessions;
+    try {
+      return JSON.parse(await fs.readFile(sessionsFile, "utf8")) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  };
+  const saveSessions = async (d: Record<string, string>): Promise<void> => {
+    if (!sessionsFile) {
+      activeSessions = d;
+      return;
+    }
+    await fs.mkdir(deps.stateDir!, { recursive: true });
+    await fs.writeFile(sessionsFile, JSON.stringify(d));
+  };
+  const currentSessionId = async (screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<string> => {
+    const clean = explicitSessionId?.trim();
+    if (clean) return clean.slice(0, 128);
+    const key = sessionId(screen, missionId);
+    const map = await loadSessions();
+    return map[key] || key;
+  };
+  const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> =>
+    serial(async () => {
+      const key = sessionId(screen, missionId);
+      const next = `${key}-${randomUUID().slice(0, 8)}`;
+      const map = await loadSessions();
+      map[key] = next;
+      await saveSessions(map);
+      return next;
+    });
 
-  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
+  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
     const { screen, text } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
     if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
-    const sid = sessionId(screen, input.mission_id);
+    const sid = await currentSessionId(screen, input.mission_id, input.session_id);
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const earlier = ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-"));
+    const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-")) : undefined;
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
@@ -395,9 +435,10 @@ export function createAssist(deps: AssistDeps): Assist {
     });
   }
 
-  async function history(screen: AssistScreen, missionId?: string): Promise<AssistMessage[]> {
-    return (await load())[sessionId(screen, missionId)] ?? [];
+  async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
+    const sid = await currentSessionId(screen, missionId, explicitSessionId);
+    return (await load())[sid] ?? [];
   }
 
-  return { ask, history };
+  return { ask, history, newChat, currentSessionId };
 }

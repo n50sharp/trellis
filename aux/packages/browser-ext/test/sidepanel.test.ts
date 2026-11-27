@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { sendAssistMessage, fetchAssistHistory, fetchAssistView, missionLabel, requestNodeHostPermission } from "../src/index.ts";
+import { sendAssistMessage, fetchAssistHistory, fetchAssistView, missionLabel, pollAssistMission, requestNodeHostPermission, getAssistSessionId, resetAssistSessionId } from "../src/index.ts";
+import { startNewAssistChat } from "../src/sidepanel_api.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sidepanelHtmlPath = path.resolve(__dirname, "../static/sidepanel.html");
@@ -112,4 +113,93 @@ test("side panel chat carries the mission id; history says which mission; label 
   assert.equal(JSON.parse(String(calls[1].init.body)).mission_id, "m1");
   await sendAssistMessage({ nodeOrigin: "https://ryzen:4443", sessionToken: "t", text: "hi", context: { attached_tabs: [], active_tab: null } }, fakeFetch as typeof fetch);
   assert.equal("mission_id" in JSON.parse(String(calls[2].init.body)), false); // no mission selected: as today
+});
+
+test("sidepanel session_id: reload keeps it, New chat changes it, mission switch changes it, and API sends it", async () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+  };
+  assert.equal(getAssistSessionId(storage, "m1"), null);
+  const s1 = resetAssistSessionId(storage, "m1");
+  assert.match(s1, /^assist-browser-m1-/);
+  // Reload keeps it
+  assert.equal(getAssistSessionId(storage, "m1"), s1);
+  // Mission switch changes it, switching back restores it
+  assert.equal(getAssistSessionId(storage, "m2"), null);
+  const s2 = resetAssistSessionId(storage, "m2");
+  assert.notEqual(s2, s1);
+  assert.equal(getAssistSessionId(storage, "m1"), s1);
+
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    const body = init?.method === "POST" ? { msg_id: "m1", say: "ok", patch: null } : { messages: [], mission: { id: "m1" } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  await fetchAssistView({ nodeOrigin: "https://ryzen:4443", sessionToken: "t", missionId: "m1", sessionId: s1 }, fakeFetch as typeof fetch);
+  assert.match(calls[0].url, new RegExp(`session_id=${s1}`));
+  await sendAssistMessage({ nodeOrigin: "https://ryzen:4443", sessionToken: "t", text: "hi", missionId: "m1", sessionId: s1, context: { attached_tabs: [], active_tab: null } }, fakeFetch as typeof fetch);
+  assert.equal(JSON.parse(String(calls[1].init.body)).session_id, s1);
+});
+
+test("pollAssistMission keeps selected mission across polls without flickering to null when handleAssist omits mission on mission_id queries", async () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+  };
+  const s1 = resetAssistSessionId(storage, "m1");
+  const s2 = resetAssistSessionId(storage, "m2");
+  let selected: { id: string; name: string } | null = { id: "m1", name: "Inbox cleanup" };
+  const calls: string[] = [];
+  const fakeFetch = async (url: string | URL | Request) => {
+    const u = new URL(String(url));
+    calls.push(u.search);
+    const asked = u.searchParams.get("mission_id");
+    const sid = u.searchParams.get("session_id");
+    // Mirrors handleAssist: GET with mission_id returns mission: null.
+    const mission = asked ? null : selected;
+    const messages = sid === s2 ? [{ msg_id: "2", role: "agent", text: "From m2", at: "" }] : [];
+    return new Response(JSON.stringify({ messages, mission }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  // Same mission selected: no change, no flicker to null, no extra history fetch.
+  const poll1 = await pollAssistMission(
+    { nodeOrigin: "https://ryzen:4443", sessionToken: "t", currentMission: { id: "m1", name: "Inbox cleanup" }, storage },
+    fakeFetch as typeof fetch,
+  );
+  assert.equal(poll1.changed, false);
+  assert.deepEqual(poll1.mission, { id: "m1", name: "Inbox cleanup" });
+  assert.equal(calls.length, 1);
+
+  // Switch selected mission on node to m2: detects change, fetches m2's session history, and keeps mission m2.
+  selected = { id: "m2", name: "Triage" };
+  const poll2 = await pollAssistMission(
+    { nodeOrigin: "https://ryzen:4443", sessionToken: "t", currentMission: poll1.mission, storage },
+    fakeFetch as typeof fetch,
+  );
+  assert.equal(poll2.changed, true);
+  assert.deepEqual(poll2.mission, { id: "m2", name: "Triage" });
+  assert.equal(poll2.messages?.[0]?.text, "From m2");
+  assert.equal(calls.length, 3);
+  assert.match(calls[2], new RegExp(`mission_id=m2.*session_id=${s2}|session_id=${s2}.*mission_id=m2`));
+});
+
+test("startNewAssistChat returns supported:false on 404 and session_id on 200", async () => {
+  const notFound = await startNewAssistChat(
+    { nodeOrigin: "https://minion:4443", sessionToken: "t" },
+    async () => new Response(JSON.stringify({ error: { code: "E_NOT_FOUND", message: "not found" } }), { status: 404 }),
+  );
+  assert.deepEqual(notFound, { supported: false });
+
+  const ok = await startNewAssistChat(
+    { nodeOrigin: "https://ryzen:4443", sessionToken: "t", missionId: "m1" },
+    async () => new Response(JSON.stringify({ session_id: "assist-browser-m1-new" }), { status: 200 }),
+  );
+  assert.deepEqual(ok, { supported: true, session_id: "assist-browser-m1-new" });
 });

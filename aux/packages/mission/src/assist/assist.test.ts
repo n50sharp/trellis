@@ -169,15 +169,41 @@ test("the loop stops at MAX_PANE_STEPS, on a refusal and on a follow-up that is 
   assert.match(j.say, /^More\.\n\nDone: scroll on n1\. ok/);
 });
 
-test("the prompt tells the agent to snapshot first, never to promise, and carries the last turns of the chat", async () => {
-  const s = scripted([JSON.stringify({ say: "ok", patch: null }), JSON.stringify({ say: "ok2", patch: null })]);
-  const a = createAssist({ runTurn: s.runTurn, now });
+test("the prompt tells the agent to snapshot first, never to promise, and omits the 6-turn paste when runtime session is used", async () => {
+  const sessions = new Map<string, string[]>();
+  const prompts: string[] = [];
+  const sids: string[] = [];
+  const a = createAssist({
+    runTurn: async (p, o) => {
+      prompts.push(p);
+      sids.push(o.session_id);
+      const hist = sessions.get(o.session_id) ?? [];
+      const say = hist.length ? `heard:${hist[0]}` : "ok";
+      hist.push(p);
+      sessions.set(o.session_id, hist);
+      return JSON.stringify({ say, patch: null });
+    },
+    now,
+  });
   await a.ask({ screen: "operate", text: "search for Trellis", mission_id: "m1" });
-  assert.match(s.prompts[0]!, /first answer with kind snapshot/);
-  assert.match(s.prompts[0]!, /never say you cannot/);
-  assert.doesNotMatch(s.prompts[0]!, /Conversation so far/);
+  assert.match(prompts[0]!, /first answer with kind snapshot/);
+  assert.match(prompts[0]!, /never say you cannot/);
+  assert.doesNotMatch(prompts[0]!, /Conversation so far/);
+  const r2 = await a.ask({ screen: "operate", text: "read me the first title", mission_id: "m1" });
+  assert.equal(sids[0], sids[1]);
+  assert.doesNotMatch(prompts[1]!, /Conversation so far/);
+  assert.match(r2.say, /heard:[\s\S]*Owner: search for Trellis/);
+});
+
+test("sessionFallback keeps the short 6-turn paste when runtime session is unavailable, and explicit session_id starts a fresh session", async () => {
+  const s = scripted([JSON.stringify({ say: "ok", patch: null }), JSON.stringify({ say: "ok2", patch: null }), JSON.stringify({ say: "ok3", patch: null })]);
+  const a = createAssist({ runTurn: s.runTurn, now, sessionFallback: true });
+  await a.ask({ screen: "operate", text: "search for Trellis", mission_id: "m1" });
   await a.ask({ screen: "operate", text: "read me the first title", mission_id: "m1" });
   assert.match(s.prompts[1]!, /Conversation so far[\s\S]*Owner: search for Trellis\nYou: ok\n[\s\S]*Owner: read me the first title/);
+  await a.ask({ screen: "operate", text: "fresh", mission_id: "m1", session_id: "assist-operate-m1-new1" });
+  assert.equal(s.opts[2]!.session_id, "assist-operate-m1-new1");
+  assert.doesNotMatch(s.prompts[2]!, /Conversation so far/);
 });
 
 test("a snapshot is told as done without the page dump; other actions keep their first real result line", async () => {
@@ -244,6 +270,28 @@ test("browser screen: lists attached tabs, reads the newest one fresh and acts o
   assert.deepEqual(ops.map((o) => `${o.pane_id}:${o.kind}`), ["x-2-aaaaaa:snapshot", "x-2-aaaaaa:click"]);
   assert.equal(r.patch, null);
   assert.equal(r.acted?.ok, true);
+});
+
+test("newChat persists across reload (stateDir) and isolates per screen + mission", async () => {
+  const dir = fs.mkdtempSync("/tmp/assist-sess-");
+  const s1 = scripted([JSON.stringify({ say: "first", patch: null }), JSON.stringify({ say: "second", patch: null }), JSON.stringify({ say: "after-reload", patch: null })]);
+  const a1 = createAssist({ runTurn: s1.runTurn, stateDir: dir, now });
+  await a1.ask({ screen: "operate", text: "q1", mission_id: "m1" });
+  assert.equal(s1.opts[0]!.session_id, "assist-operate-m1");
+
+  const nextSid = await a1.newChat("operate", "m1");
+  assert.notEqual(nextSid, "assist-operate-m1");
+  await a1.ask({ screen: "operate", text: "q2", mission_id: "m1" });
+  assert.equal(s1.opts[1]!.session_id, nextSid);
+
+  // Reload from disk: keeps the new session for operate/m1, while m2 and browser keep their own sessions
+  const a2 = createAssist({ runTurn: s1.runTurn, stateDir: dir, now });
+  assert.equal(await a2.currentSessionId("operate", "m1"), nextSid);
+  assert.equal((await a2.history("operate", "m1")).map((m) => m.text).join(","), "q2,second");
+  await a2.ask({ screen: "operate", text: "q3", mission_id: "m1" });
+  assert.equal(s1.opts[2]!.session_id, nextSid);
+  assert.equal(await a2.currentSessionId("operate", "m2"), "assist-operate-m2");
+  assert.equal(await a2.currentSessionId("browser", "m1"), "assist-browser-m1");
 });
 
 test("operate screen sees the attached tabs too; no tab says how to attach one", async () => {

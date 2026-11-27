@@ -2,7 +2,7 @@
 // and the owner steers the runner hands back after a tool batch are passed to the agent's running turn (chat.steer).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { missionAgentPort, type AuxTurns, type TurnOptions } from "./wire_turns.ts";
+import { missionAgentPort, overlordRunTurn, type AuxTurns, type TurnOptions } from "./wire_turns.ts";
 
 test("missionAgentPort sends the task's mission ids with the turn and steers the running turn with the runner's steers", async () => {
   const steers: Array<[string, string, string, string]> = [];
@@ -66,4 +66,36 @@ test("missionAgentPort: an agent that keeps going after the Deny is cancelled af
   const out = await port.runTurn({ agent: "a", session_id: "s", turn_id: "t", text: "go", trigger: "fleet", tools: [], pane_id: "p", mission_id: "m", task_id: "task-1" } as never, { step: async () => [] });
   assert.deepEqual(cancelled, ["a/s"]);
   assert.match(out.capability_gap ?? "", /owner refused navigate/);
+});
+
+test("overlordRunTurn: two assist messages reach the runtime with the same session_id and overlord-assist profile, and turn 2 sees turn 1", async () => {
+  const calls: Array<{ agent: string; text: string; opts?: TurnOptions }> = [];
+  const sessions = new Map<string, string[]>();
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() {
+      return ["overlord", "overlord-assist"];
+    },
+    async turn(agent, text, opts) {
+      calls.push({ agent, text, ...(opts ? { opts } : {}) });
+      const sid = opts?.session_id ?? `ephemeral-${calls.length}`;
+      const history = sessions.get(sid) ?? [];
+      const reply = history.length ? `saw:${history.join("|")};now:${text}` : `first:${text}`;
+      history.push(text);
+      sessions.set(sid, history);
+      return { stop_reason: "end", text: JSON.stringify({ say: reply, patch: null }) };
+    },
+  };
+  const runTurn = overlordRunTurn(turns, "overlord");
+  const r1 = await runTurn({ mission_id: "assist:assist-operate-m1", prompt: "remember alpha", attempt: 1 });
+  const r2 = await runTurn({ mission_id: "assist:assist-operate-m1", prompt: "what did I say?", attempt: 1 });
+  assert.equal(calls[0]!.agent, "overlord-assist");
+  assert.equal(calls[0]!.opts?.session_id, "assist-operate-m1");
+  assert.equal(calls[1]!.agent, "overlord-assist");
+  assert.equal(calls[1]!.opts?.session_id, "assist-operate-m1");
+  assert.match(r2.text, /saw:remember alpha/);
+
+  // Non-assist planning turn still uses preferred overlord agent and no session_id.
+  await runTurn({ mission_id: "m1", prompt: "plan", attempt: 1 });
+  assert.equal(calls[2]!.agent, "overlord");
+  assert.equal(calls[2]!.opts?.session_id, undefined);
 });
