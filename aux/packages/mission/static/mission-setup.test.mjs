@@ -21,6 +21,7 @@ function makeMissionSetupDom() {
   sampleDataTag.textContent = "Sample data";
   sampleDataTag.hidden = true;
   sampleDataTag.setAttribute("hidden", "");
+  const fieldName = make("input", "field-name");
   const fieldObjective = make("textarea", "field-objective");
   const subObjectivesList = make("div", "sub-objectives-list");
   const btnAddSubObjective = make("button", "btn-add-sub-objective");
@@ -72,6 +73,7 @@ function makeMissionSetupDom() {
   doc.body.append(
     flowSlot,
     sampleDataTag,
+    fieldName,
     fieldObjective,
     subObjectivesList,
     btnAddSubObjective,
@@ -488,4 +490,65 @@ test("when setup_complete is true without ?new=1, shows Back to Operation instea
   assert.equal(backBtn.hidden, false);
   assert.equal(backBtn.textContent, "Back to Operation");
   assert.equal(backBtn.href, "./operate.html");
+});
+
+test("mission-setup.html has Trellis beta branding and #field-name above #field-objective", () => {
+  const html = readFileSync(new URL("./mission-setup.html", import.meta.url), "utf8");
+  assert.match(html, /<title>Trellis beta · Mission Setup<\/title>/);
+  assert.match(html, /<h1>Trellis beta<\/h1>/);
+  const nameIdx = html.indexOf('id="field-name"');
+  const objIdx = html.indexOf('id="field-objective"');
+  assert.ok(nameIdx > 0 && objIdx > nameIdx, "#field-name must appear before #field-objective");
+});
+
+test("typing a name puts trimmed name in POST body; empty name omits it", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }),
+    "POST /mission/api/missions": () => ({
+      status: 201,
+      body: { mission: { mission_id: "mis_named_1", state: "draft" } },
+    }),
+  });
+
+  const api = mountMissionSetup({
+    doc,
+    fetchFn,
+    storage: makeFakeStorage(),
+    location: { search: "?new=1" },
+    navigate: () => {},
+  });
+  await api.ready;
+
+  doc.getElementById("field-name").value = "  Weekly price check  ";
+  doc.getElementById("field-objective").value = "Check prices weekly";
+  await api.handleNext();
+
+  const postWithName = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/missions").at(-1);
+  assert.equal(postWithName.body.name, "Weekly price check");
+  assert.equal(postWithName.body.text, "Check prices weekly");
+
+  // Now clear name (whitespace only) -> omitted from POST body
+  doc.getElementById("field-name").value = "   ";
+  await api.handleNext();
+  const postWithoutName = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/missions").at(-1);
+  assert.equal("name" in postWithoutName.body, false);
+});
+
+test("loading an existing draft pre-fills #field-name", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: {
+        missions: [{ mission_id: "mis_1", name: "Nightly backup", state: "draft", objective: "Watch backups" }],
+      },
+    }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }),
+  });
+
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage() });
+  await api.ready;
+
+  assert.equal(doc.getElementById("field-name").value, "Nightly backup");
 });

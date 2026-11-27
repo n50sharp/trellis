@@ -3,6 +3,7 @@
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
 import { makeSharedEventSource } from "./shared-es.mjs";
+import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
@@ -702,8 +703,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     for (const m of state.missions) {
       const opt = doc.createElement("option");
       opt.value = m.mission_id;
-      const label = m.objective || m.text || m.mission_id;
-      opt.textContent = `${m.mission_id} [${m.state}] — ${label.slice(0, 60)}`;
+      opt.title = m.mission_id;
+      opt.textContent = `${missionLabel(m)} [${m.state}]`;
       if (m.mission_id === state.selectedId) opt.selected = true;
       el.missionPicker.appendChild(opt);
     }

@@ -1,6 +1,8 @@
 // Trellis Mission full-page shell (spec 009 design decisions 5, 6, 7; scenarios 1, 8; tasks.md T105).
 // Plain ES module, no build step. Every DOM text write uses textContent.
 
+import { missionLabel } from "./mission-label.mjs";
+
 const API_BASE = "/mission/api";
 
 const el = {
@@ -207,8 +209,8 @@ function renderMissionPicker() {
   for (const m of state.missions) {
     const opt = document.createElement("option");
     opt.value = m.mission_id;
-    const label = m.objective || m.text || m.mission_id;
-    opt.textContent = `${m.mission_id} [${m.state}] — ${label.slice(0, 60)}`;
+    opt.title = m.mission_id;
+    opt.textContent = `${missionLabel(m)} [${m.state}]`;
     if (m.mission_id === state.selectedId) {
       opt.selected = true;
     }
@@ -225,8 +227,11 @@ function renderMissionReview() {
     return;
   }
   el.missionReview?.classList.remove("hidden");
-  if (el.reviewObjective) el.reviewObjective.textContent = m.objective || "Mission";
-  if (el.reviewId) el.reviewId.textContent = m.mission_id;
+  if (el.reviewObjective) el.reviewObjective.textContent = missionLabel(m);
+  if (el.reviewId) {
+    el.reviewId.textContent = `${missionLabel(m)} [${m.state}]`;
+    el.reviewId.title = m.mission_id;
+  }
   setStatePill(el.reviewState, m.state);
   if (el.reviewText) el.reviewText.textContent = m.text || "";
   if (el.reviewCriteria) {

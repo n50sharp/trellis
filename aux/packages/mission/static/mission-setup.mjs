@@ -118,6 +118,7 @@ export function mountMissionSetup({
   const isNewMode = new URLSearchParams(location?.search || "").get("new") === "1";
 
   const el = {
+    fieldName: doc.getElementById("field-name"),
     fieldObjective: doc.getElementById("field-objective"),
     subObjectivesList: doc.getElementById("sub-objectives-list"),
     btnAddSubObjective: doc.getElementById("btn-add-sub-objective"),
@@ -277,7 +278,9 @@ export function mountMissionSetup({
   }
 
   function getForm() {
+    const name = (el.fieldName?.value ?? "").trim();
     return {
+      ...(name ? { name } : {}),
       objective: (el.fieldObjective?.value ?? "").trim(),
       sub_objectives: readSubObjectives(),
       roles: readRoles(),
@@ -308,6 +311,9 @@ export function mountMissionSetup({
 
   function applyPatch(patch) {
     if (!patch || typeof patch !== "object") return;
+    if ("name" in patch && el.fieldName) {
+      el.fieldName.value = String(patch.name ?? "");
+    }
     if ("objective" in patch && el.fieldObjective) {
       el.fieldObjective.value = String(patch.objective ?? "");
       el.fieldObjective.classList.remove("bad");
@@ -355,11 +361,15 @@ export function mountMissionSetup({
     if (state.draftConstraints.length > 0) fields.constraints = [...state.draftConstraints];
     if (state.draftInterests.length > 0) fields.interests = [...state.draftInterests];
 
-    return { text: objective, fields };
+    const name = (el.fieldName?.value ?? "").trim();
+    const payload = { text: objective, fields };
+    if (name) payload.name = name;
+    return payload;
   }
 
   function prefillFromMission(mission) {
     if (!mission) return;
+    if (el.fieldName) el.fieldName.value = mission.name || "";
     if (el.fieldObjective) el.fieldObjective.value = mission.objective || mission.text || "";
     setSubObjectives(mission.sub_objectives);
     setRoles(mission.roles);
