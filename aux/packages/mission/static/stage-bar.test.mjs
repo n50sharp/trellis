@@ -103,15 +103,17 @@ test("mountStageBar renders four stages in order, disables Setting-up with toolt
   await flushMicrotasks();
   assert.equal(posts.length, 0);
 
-  // Clicking Apprentice posts wire value "advisor"
+  // Clicking Apprentice -> confirm dialog -> posts wire value "advisor"
   apprenticeBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   assert.deepEqual(posts[0], { mode: "advisor", scope: "mission" });
   assert.equal(apprenticeBtn.classList.contains("is-active"), true);
   assert.equal(changes.at(-1)?.stage, "advisor");
 
-  // Clicking Supervisor posts "supervisor"
+  // Clicking Supervisor -> confirm dialog -> posts "supervisor"
   supervisorBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   assert.deepEqual(posts[1], { mode: "supervisor", scope: "mission", sops: [] });
   assert.equal(supervisorBtn.classList.contains("is-active"), true);
@@ -166,10 +168,75 @@ test("mountStageBar reads body.error.code on HTTP error and falls back to Sample
   await flushMicrotasks();
 
   slot.querySelector('[data-stage="advisor"]').click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   const errEl = slot.querySelector(".stage-error");
   assert.ok(errEl);
   assert.equal(errEl.hidden, false);
   assert.match(errEl.textContent, /E_CONFLICT/);
   errMount.destroy();
+});
+
+test("mountStageBar confirms before POST, cancels cleanly, and skips dialog on same-mode click", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+
+  let mode = "advisor";
+  const posts = [];
+
+  const fakeFetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "GET" && url === "/mission/api/missions") {
+      return jsonResponse(200, { missions: [{ mission_id: "M1", state: "running" }] });
+    }
+    if (method === "GET" && url === "/mission/api/M1/mode") {
+      return jsonResponse(200, { mission_id: "M1", mode, sops: [] });
+    }
+    if (method === "POST" && url === "/mission/api/M1/mode") {
+      const body = JSON.parse(init.body);
+      posts.push(body);
+      mode = body.mode;
+      return jsonResponse(200, { ok: true, to: body.mode });
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+
+  const mounted = mountStageBar(slot, { missionId: "M1", fetch: fakeFetch, doc });
+  await flushMicrotasks();
+
+  const apprenticeBtn = slot.querySelector('[data-stage="advisor"]');
+  const operatorBtn = slot.querySelector('[data-stage="operator"]');
+  assert.equal(apprenticeBtn.classList.contains("is-active"), true);
+
+  // Same-mode click -> no dialog, no fetch
+  apprenticeBtn.click();
+  await flushMicrotasks();
+  assert.equal(doc.body.querySelector('[role="dialog"]'), null);
+  assert.equal(posts.length, 0);
+
+  // Click Operator while Apprentice -> dialog shown naming Apprentice and Operator, no fetch yet
+  operatorBtn.click();
+  const dialog = doc.body.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  assert.match(dialog.textContent, /Apprentice/);
+  assert.match(dialog.textContent, /Operator/);
+  assert.equal(posts.length, 0);
+
+  // Cancel -> no fetch and old mode still active
+  dialog.querySelector(".mode-confirm-cancel")?.click();
+  await flushMicrotasks();
+  assert.equal(doc.body.querySelector('[role="dialog"]'), null);
+  assert.equal(posts.length, 0);
+  assert.equal(apprenticeBtn.classList.contains("is-active"), true);
+  assert.equal(apprenticeBtn.getAttribute("aria-pressed"), "true");
+
+  // Confirm -> exactly one POST with the new mode
+  operatorBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
+  await flushMicrotasks();
+  assert.deepEqual(posts, [{ mode: "operator", scope: "mission" }]);
+  assert.equal(operatorBtn.classList.contains("is-active"), true);
+
+  mounted.destroy();
 });

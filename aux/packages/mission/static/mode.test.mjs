@@ -8,6 +8,7 @@ import {
   MODE_DESCRIPTIONS,
   MODE_LABELS,
   buildModeControlModel,
+  confirmModeChange,
   effectiveModeForSurface,
   formatModeChipText,
   renderModeChip,
@@ -175,21 +176,23 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
   assert.equal(strip.hidden, true);
   assert.equal(slot.querySelector(".mode-desc")?.textContent, MODE_DESCRIPTIONS.operator);
 
-  // One click Apprentice (wire value stays "advisor")
+  // Click Apprentice -> confirm dialog -> posts wire value "advisor"
   assert.equal(MODE_LABELS.advisor, "Apprentice");
   const advisorBtn = slot.querySelector('[data-mode="advisor"]');
   assert.ok(advisorBtn);
   assert.equal(advisorBtn.textContent, "Apprentice");
   advisorBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   assert.deepEqual(posts[0], { mode: "advisor", scope: "mission" });
   assert.equal(slot.querySelector(".mode-desc")?.textContent, MODE_DESCRIPTIONS.advisor);
   assert.equal(strip.hidden, true);
 
-  // One click Supervisor -> opens SOP picker & shows override strip
+  // Click Supervisor -> confirm dialog -> opens SOP picker & shows override strip
   const supBtn = slot.querySelector('[data-mode="supervisor"]');
   assert.ok(supBtn);
   supBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   assert.deepEqual(posts[1], { mode: "supervisor", scope: "mission", sops: [] });
   assert.equal(strip.hidden, false);
@@ -205,10 +208,11 @@ test("one click posts the mode; Supervisor posts picked SOP names; override stri
   await flushMicrotasks();
   assert.deepEqual(posts[2], { mode: "supervisor", scope: "mission", sops: ["ack-alerts"] });
 
-  // Switch to Operator button in override strip -> one click
+  // Switch to Operator button in override strip -> confirm dialog -> posts operator
   const switchOpBtn = strip.querySelector(".mode-switch-operator-btn");
   assert.ok(switchOpBtn);
   switchOpBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
   await flushMicrotasks();
   assert.deepEqual(posts[3], { mode: "operator", scope: "mission" });
   assert.equal(strip.hidden, true);
@@ -282,4 +286,90 @@ test("renderModeChip shows effective mode per surface and refreshes on SSE missi
 
   c1.destroy();
   c2.destroy();
+});
+
+test("confirmModeChange supports Esc and backdrop cancel, and renderModeControl confirms before POST", async () => {
+  const doc = new FakeDocument();
+
+  // Direct confirmModeChange: Esc cancels, backdrop click cancels
+  const pEsc = confirmModeChange(doc, { from: "advisor", to: "operator" });
+  const dlgEsc = doc.body.querySelector('[role="dialog"]');
+  assert.ok(dlgEsc);
+  assert.equal(dlgEsc.getAttribute("aria-modal"), "true");
+  assert.match(dlgEsc.textContent, /Switch mode\?/);
+  assert.match(dlgEsc.textContent, /Apprentice -> Operator/);
+  assert.match(dlgEsc.textContent, new RegExp(MODE_DESCRIPTIONS.operator));
+  dlgEsc.dispatch("keydown", { key: "Escape" });
+  assert.equal(await pEsc, false);
+  assert.equal(doc.body.querySelector('[role="dialog"]'), null);
+
+  const pBackdrop = confirmModeChange(doc, { from: "operator", to: "supervisor" });
+  const backdrop = doc.body.querySelector(".mode-confirm-backdrop");
+  assert.ok(backdrop);
+  backdrop.click();
+  assert.equal(await pBackdrop, false);
+  assert.equal(doc.body.querySelector('[role="dialog"]'), null);
+
+  // renderModeControl: click Operator while Apprentice -> dialog shown, no fetch; Cancel -> no fetch; Confirm -> 1 POST
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  let mode = "advisor";
+  const posts = [];
+
+  const fakeFetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "GET" && url === "/mission/api/M1/mode") {
+      return jsonResponse(200, { mission_id: "M1", mode, sops: [], minions: [] });
+    }
+    if (method === "POST" && url === "/mission/api/M1/mode") {
+      const body = JSON.parse(init.body);
+      posts.push(body);
+      mode = body.mode;
+      return jsonResponse(200, { ok: true, to: body.mode });
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+
+  const mounted = renderModeControl(slot, { missionId: "M1", fetch: fakeFetch, autoRefresh: false });
+  await flushMicrotasks();
+
+  const advisorBtn = slot.querySelector('[data-mode="advisor"]');
+  const operatorBtn = slot.querySelector('[data-mode="operator"]');
+  assert.equal(advisorBtn.getAttribute("aria-pressed"), "true");
+
+  // Same-mode click -> no dialog, no fetch
+  advisorBtn.click();
+  await flushMicrotasks();
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
+  assert.equal(posts.length, 0);
+
+  // Click Operator while Apprentice -> dialog shown naming Apprentice and Operator, no fetch yet
+  operatorBtn.click();
+  const dialog = doc.body.querySelector(".mode-confirm-dialog");
+  assert.ok(dialog);
+  assert.equal(dialog.getAttribute("role"), "dialog");
+  assert.equal(dialog.getAttribute("aria-modal"), "true");
+  assert.match(dialog.textContent, /Apprentice/);
+  assert.match(dialog.textContent, /Operator/);
+  assert.equal(posts.length, 0);
+
+  // Cancel -> no fetch and old mode still pressed
+  dialog.querySelector(".mode-confirm-cancel")?.click();
+  await flushMicrotasks();
+  assert.equal(doc.body.querySelector(".mode-confirm-dialog"), null);
+  assert.equal(posts.length, 0);
+  assert.equal(advisorBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(operatorBtn.getAttribute("aria-pressed"), "false");
+
+  // Click Operator again and Confirm -> exactly one POST with the new mode
+  operatorBtn.click();
+  const dialog2 = doc.body.querySelector(".mode-confirm-dialog");
+  assert.ok(dialog2);
+  assert.equal(dialog2.querySelector(".mode-confirm-submit")?.textContent, "Switch to Operator");
+  dialog2.querySelector(".mode-confirm-submit")?.click();
+  await flushMicrotasks();
+  assert.deepEqual(posts, [{ mode: "operator", scope: "mission" }]);
+  assert.equal(operatorBtn.getAttribute("aria-pressed"), "true");
+
+  mounted.destroy();
 });

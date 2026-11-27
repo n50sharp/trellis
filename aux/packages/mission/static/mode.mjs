@@ -48,6 +48,70 @@ function ensureCss(doc) {
   doc.head.append(link);
 }
 
+/** Show an in-page modal confirming a mission trust mode change. Resolves true on confirm, false on cancel/Esc/backdrop. */
+export function confirmModeChange(doc, { from, to, description } = {}) {
+  if (!doc?.body || typeof doc.createElement !== "function") {
+    return Promise.resolve(false);
+  }
+  ensureCss(doc);
+
+  const fromLabel = MODE_LABELS[from] ?? String(from ?? "");
+  const toLabel = MODE_LABELS[to] ?? String(to ?? "");
+  const desc = description ?? MODE_DESCRIPTIONS[to] ?? "";
+
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const backdrop = node(doc, "div", "mode-confirm-backdrop");
+    const dialog = node(doc, "div", "card mode-confirm-dialog");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "mode-confirm-title");
+
+    const title = node(doc, "h2", "mode-confirm-title", "Switch mode?");
+    title.id = "mode-confirm-title";
+
+    const transition = node(doc, "p", "mode-confirm-transition", `${fromLabel} -> ${toLabel}`);
+    const bodyDesc = node(doc, "p", "mode-confirm-desc", desc);
+
+    const actions = node(doc, "div", "mode-confirm-actions");
+    const cancelBtn = node(doc, "button", "btn mode-confirm-cancel", "Cancel");
+    cancelBtn.type = "button";
+    const confirmBtn = node(doc, "button", "btn mode-confirm-submit", `Switch to ${toLabel}`);
+    confirmBtn.type = "button";
+
+    actions.append(cancelBtn, confirmBtn);
+    dialog.append(title, transition, bodyDesc, actions);
+    backdrop.append(dialog);
+
+    function finish(result) {
+      if (settled) return;
+      settled = true;
+      doc.removeEventListener?.("keydown", onKeyDown);
+      backdrop.remove();
+      resolve(result);
+    }
+
+    function onKeyDown(ev) {
+      if (ev?.key === "Escape") {
+        ev.preventDefault?.();
+        finish(false);
+      }
+    }
+
+    cancelBtn.addEventListener("click", () => finish(false));
+    confirmBtn.addEventListener("click", () => finish(true));
+    backdrop.addEventListener("click", (ev) => {
+      if (ev?.target === backdrop) finish(false);
+    });
+    backdrop.addEventListener("keydown", onKeyDown);
+    doc.addEventListener?.("keydown", onKeyDown);
+
+    doc.body.append(backdrop);
+    cancelBtn.focus?.();
+  });
+}
+
 /** Normalize GET /mission/api/<id>/mode and GET /mission/api/sops into a view model. */
 export function buildModeControlModel(modeData, sopsList = []) {
   const mode = normalizeMode(modeData?.mode);
@@ -307,7 +371,7 @@ export function renderModeControl(slot, ctx = {}) {
     btn.setAttribute("data-mode", m);
     btn.setAttribute("aria-pressed", "false");
     btn.addEventListener("click", () => {
-      void ctrl.setMissionMode(m);
+      void requestModeChange(m);
     });
     modeBtns.set(m, btn);
     seg.append(btn);
@@ -352,7 +416,16 @@ export function renderModeControl(slot, ctx = {}) {
     modalHost: ctx.modalHost,
   });
 
-  function render({ model, busy, error }) {
+  let latestState = {
+    model: buildModeControlModel(ctx.initialData ?? { mission_id: ctx.missionId ?? "", mode: "operator" }),
+    busy: false,
+    error: "",
+  };
+  let confirming = false;
+
+  function render(state) {
+    latestState = state;
+    const { model, busy, error } = state;
     for (const m of MODES) {
       const btn = modeBtns.get(m);
       const active = model.mode === m;
@@ -440,15 +513,32 @@ export function renderModeControl(slot, ctx = {}) {
     onChange: render,
   });
 
+  async function requestModeChange(nextMode) {
+    const targetMode = normalizeMode(nextMode);
+    if (confirming || latestState.busy || targetMode === latestState.model.mode) return;
+    confirming = true;
+    let ok = false;
+    try {
+      ok = await confirmModeChange(doc, {
+        from: latestState.model.mode,
+        to: targetMode,
+        description: MODE_DESCRIPTIONS[targetMode],
+      });
+    } finally {
+      confirming = false;
+    }
+    if (!ok) {
+      render(latestState);
+      return;
+    }
+    await ctrl.setMissionMode(targetMode);
+  }
+
   switchOpBtn.addEventListener("click", () => {
-    void ctrl.setMissionMode("operator");
+    void requestModeChange("operator");
   });
 
-  render({
-    model: buildModeControlModel(ctx.initialData ?? { mission_id: ctx.missionId ?? "", mode: "operator" }),
-    busy: false,
-    error: "",
-  });
+  render(latestState);
   if (ctx.missionId) void ctrl.refresh();
 
   return {

@@ -6,7 +6,7 @@
 //
 // Plain ES module, no build step. All DOM text goes through textContent; never writes HTML strings.
 
-import { MODE_LABELS, normalizeMode } from "./mode.mjs";
+import { MODE_DESCRIPTIONS, MODE_LABELS, confirmModeChange, normalizeMode } from "./mode.mjs";
 import { parseStreamEvent } from "./chat.mjs";
 
 const API_BASE = "/mission/api";
@@ -82,6 +82,7 @@ export function mountStageBar(el, opts = {}) {
   let selectedSops = [];
   let isSample = false;
   let busy = false;
+  let confirming = false;
   let errorText = "";
   let errorCode = "";
   let destroyed = false;
@@ -156,10 +157,29 @@ export function mountStageBar(el, opts = {}) {
   }
 
   async function selectStage(nextStage) {
-    if (destroyed || busy || nextStage === "setting_up") return;
+    if (destroyed || busy || confirming || nextStage === "setting_up") return;
     if (!doFetch || !missionId) return;
 
+    const fromMode = normalizeMode(currentMode);
     const mode = normalizeMode(nextStage);
+    if (mode === fromMode) return;
+
+    confirming = true;
+    let ok = false;
+    try {
+      ok = await confirmModeChange(doc, {
+        from: fromMode,
+        to: mode,
+        description: MODE_DESCRIPTIONS[mode],
+      });
+    } finally {
+      confirming = false;
+    }
+    if (destroyed || !ok) {
+      render();
+      return;
+    }
+
     busy = true;
     errorText = "";
     errorCode = "";
