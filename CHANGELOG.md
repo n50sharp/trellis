@@ -63,7 +63,13 @@ Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machine
 ones: 0.9.21-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01 with 0.9.21-ui copied there but not
 installed).
 
-### v0.10.0 (not released yet)
-Will contain everything marked "on main" or "building" above. Built and pushed to ryzen, the Linux minion and
-effibit01 only when Cheng approves it. Until then nothing new is shipped (Cheng, 27 Nov): the internal 0.9.21-ui update
-now finishing on ryzen and the Linux minion, and the two cards still building (R18, R19), are the last work let through.
+### v0.10.0 (approved by Cheng 27 Nov, not built yet)
+Cheng: "go with this list first for v0.10.0". Built and pushed to ryzen, the Linux minion and effibit01 (antivirus off
+first) once every item below is on main; then only the changed items are checked.
+- R14 minion page Menu above the chat; R15 minion page canvas + Open app + apps the overlord opened; R16 browser
+  extension at the minion; R17 "Trellis minion beta" title (already on the machines as internal 0.9.21-ui)
+- R18 an attached tab joins the selected mission and moves when another mission is picked
+- R19 archive a mission, "Clean up old missions", restore (then the old missions are cleaned up on ryzen)
+- B1 minion page canvas shows the app's picture
+- B2 + R25 reliable clicking: e29 / @e29 refs, stale refs heal, click by text, pointer-only menus, x/y click
+Not in v0.10.0: R24 (harness as capable as Hermes; comparison document being written first).
