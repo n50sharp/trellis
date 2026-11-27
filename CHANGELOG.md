@@ -40,9 +40,9 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
 | R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | released v0.10.0 (ryzen + Linux minion) |
-| R26 | 27 Nov | Show the version number in the title of every Trellis panel/page and the browser extension | on main (v0.10.1) |
-| R27 | 27 Nov | Nous model picker lists the whole Nous model list, fetched live from the Nous API (or MCP) | on main (v0.10.1) |
-| R29 | 27 Nov | Change the colour scheme to ember, in a lighter tone (today's ember is too dark); all Trellis pages and the browser extension | on main (v0.10.1) - Ember Dusk (A) |
+| R26 | 27 Nov | Show the version number in the title of every Trellis panel/page and the browser extension | released v0.10.1 (ryzen + Linux minion) |
+| R27 | 27 Nov | Nous model picker lists the whole Nous model list, fetched live from the Nous API (or MCP) | released v0.10.1 (ryzen + Linux minion); live list not working yet, see bug D3 |
+| R29 | 27 Nov | Change the colour scheme to ember, in a lighter tone (today's ember is too dark); all Trellis pages and the browser extension | released v0.10.1 (ryzen + Linux minion) - Ember Dusk (A) |
 | R28 | 27 Nov | Non-web apps that Trellis can control (desktop / native apps, not just web pages) | planned for v0.11.0 |
 | R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked |
 |  |  | R24 comparison written (not built): `docs/harness-vs-hermes.md`, batches A (chat remembers, real model size up to 1M), B (agents learn: starter/shared skills, lessons after each job), C (more tools). Cheng 27 Nov: keep all on the list, decide later | asked |
@@ -55,7 +55,8 @@ planner's skills.
 |---|---|---|---|
 | B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | released v0.10.0 (ryzen + Linux minion) |
 | B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | released v0.10.0 (ryzen + Linux minion) |
-| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Not fixed | on main (v0.10.1) |
+| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Fixed: schema migrations now run before the indexes; the v0.10.1 upgrade of ryzen and the Linux minion started the aux first time with 0 restarts | released v0.10.1 (ryzen + Linux minion) |
+| D3 | 27 Nov | Model picker shows only the built-in list ("No working Nous Research key is stored yet (HTTP 403)", Refresh list changes nothing). Two causes found: (1) on ryzen the core's call to Nous `GET /v1/models` is answered 403 by Cloudflare ("Sorry, you have been blocked") because the core sends Go's default User-Agent; the same URL with a curl User-Agent returns 200 and 410 models without any key; (2) on the Linux minion the egress profile `nous` has `agents = ["missioner"]`, so the aux principal is refused (E_FORBIDDEN "principal aux may not use egress profile nous"). Not fixed | open |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
@@ -79,6 +80,9 @@ first) once every item below is on main; then only the changed items are checked
 - B1 minion page canvas shows the app's picture
 - B2 + R25 reliable clicking: e29 / @e29 refs, stale refs heal, click by text, pointer-only menus, x/y click
 Not in v0.10.0: R24 (harness as capable as Hermes; comparison done, batches A/B/C waiting for Cheng's choice).
+
+### v0.10.1 (approved by Cheng 27 Nov; released 27 Nov on ryzen + Linux minion, tag v0.10.1 = main c1b6e98, local only; effibit01 prepared, not installed)
+- D2 upgrade no longer crash-loops (checked: 0 restarts, 0 'no such column' on both machines); R26 version in every page title/header and the extension (checked); R29 Ember Dusk colours (checked); R27 model picker built but the live list is blocked (bug D3 above).
 
 ### Planned (Cheng, 27 Nov; each built only when Cheng approves it)
 - **v0.10.1:** R26 version number in every Trellis panel title and the browser extension; R27 full Nous model list in the model picker, fetched live from the Nous API or MCP; R29 ember colour scheme (lighter tone). D2 upgrade crash-loop fix.
