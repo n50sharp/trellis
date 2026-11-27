@@ -22,11 +22,22 @@ function makeDom() {
     login: add("span", "owner-login"),
     menuBtn: add("button", "menu-btn"),
     menu: add("nav", "menu"),
+    menuConnectBrowserBtn: add("button", "menu-connect-browser-btn"),
     resetBtn: add("button", "reset-btn"),
     list: add("ul", "tasks-list"),
     empty: add("p", "tasks-empty"),
     count: add("span", "tasks-count"),
     assistSlot: add("div", "assist-slot"),
+    browserBackdrop: add("div", "browser-dialog-backdrop"),
+    browserAddress: add("code", "browser-address"),
+    browserTicket: add("code", "browser-ticket"),
+    browserTimer: add("span", "browser-timer"),
+    browserDownload: add("a", "browser-download"),
+    browserStatus: add("p", "browser-status"),
+    browserTabs: add("ul", "browser-tabs"),
+    browserError: add("p", "browser-error"),
+    browserNewBtn: add("button", "browser-new-btn"),
+    browserCloseBtn: add("button", "browser-close-btn"),
     dialog: add("div", "reset-dialog"),
     dialogError: add("p", "reset-error"),
     cancel: add("button", "reset-cancel"),
@@ -39,6 +50,7 @@ function makeDom() {
   };
   d.menu.hidden = true;
   d.dialog.hidden = true;
+  d.browserBackdrop.hidden = true;
   return d;
 }
 
@@ -186,6 +198,8 @@ test("minion-operate.html: ember theme, assist-panel.css, no plan board, team or
   assert.match(html, /id="pane-picker"/);
   assert.match(html, /id="open-app-slot"/);
   assert.match(html, /<iframe id="canvas-frame"/);
+  assert.match(html, /id="menu-connect-browser-btn"[^>]*>\s*Connect my browser\.\.\./);
+  assert.match(html, /href="\/get\/trellis-browser-ext\.zip"/);
   assert.match(html, /Reset setup/);
   assert.match(html, /Owner and AI/);
   assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission|Terminal/i);
@@ -316,4 +330,91 @@ test("minion page Menu drop-down stacks above the Agent Chat and Tasks columns",
   assert.match(topbar, /overflow\s*:\s*visible\s*;/);
   const z = Number((topbar.match(/z-index\s*:\s*(\d+)\s*;/) || [])[1]);
   assert.ok(z > 1, "topbar must sit above ember.css body > * z-index:1 siblings");
+});
+
+// ---- Connect my browser & browser_ext panes in the existing Main Canvas picker --------------------------------
+
+test("Menu -> Connect my browser: shows ticket, loopback address, download link, attached tabs, and stops polling on close", async () => {
+  const d = makeDom();
+  let n = 0;
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: [] } }),
+    "POST /mission/api/browser/ticket": () => ({
+      status: 200,
+      body: { ticket: n++ === 0 ? "ABCD-2345" : "WXYZ-6789", ttl_s: 30, node_id: "minion-1", address: "http://127.0.0.1:4480", download: "/get/trellis-browser-ext.zip" },
+    }),
+    "GET /mission/api/browser/status": () => ({
+      status: 200,
+      body: { connected: true, browser: "Chrome 140", tabs: [{ pane_id: "x-5-abc", title: "Inbox", url: "https://mail.example/", source: "browser_ext" }] },
+    }),
+  });
+  const intervals = [];
+  const cleared = [];
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    setInterval: (fn, ms) => {
+      const id = { fn, ms };
+      intervals.push(id);
+      return id;
+    },
+    clearInterval: (id) => cleared.push(id),
+    now: () => 1_000_000,
+  });
+  await page.ready;
+
+  d.menuConnectBrowserBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(d.browserBackdrop.hidden, false);
+  assert.equal(d.browserTicket.textContent, "ABCD-2345");
+  assert.equal(d.browserAddress.textContent, "http://127.0.0.1:4480");
+  assert.equal(d.browserDownload.href, "/get/trellis-browser-ext.zip");
+  assert.match(d.browserStatus.textContent, /Connected \(Chrome 140\): 1 tab attached\./);
+  assert.match(d.browserTabs.textContent, /Inbox/);
+
+  d.browserNewBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(d.browserTicket.textContent, "WXYZ-6789");
+
+  d.browserCloseBtn.click();
+  assert.equal(d.browserBackdrop.hidden, true);
+  assert.equal(cleared.length, intervals.length);
+  page.close();
+});
+
+test("existing Main Canvas picker shows attached browser_ext panes from /mission/api/minion/panes and keeps them non-closable", async () => {
+  const d = makeDom();
+  let closable = null;
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({
+      status: 200,
+      body: {
+        node_id: "n-1",
+        panes: [
+          { pane_id: "x-42-112233", source: "browser_ext", opened_by: "owner", title: "Inbox", app: "mail.example", url: "https://mail.example/" },
+        ],
+      },
+    }),
+  });
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    mountOpenApp: () => ({ setClosable: (on) => (closable = on), close() {} }),
+  });
+  await page.ready;
+  const opts = d.picker.querySelectorAll("option");
+  assert.equal(opts.length, 2);
+  assert.equal(opts[0].value, "");
+  assert.equal(opts[1].value, "n-1\0x-42-112233");
+  assert.match(opts[1].textContent, /Inbox · https:\/\/mail\.example\/ · browser_ext/);
+  assert.equal(d.picker.value, "n-1\0x-42-112233");
+  assert.equal(closable, false);
+  assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00x-42-112233&embed=1");
+  page.close();
 });

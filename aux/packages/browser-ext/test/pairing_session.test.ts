@@ -18,6 +18,21 @@ test("parseConnectInput supports separate fields and single-line pastes", () => 
     ticket: "tkt-xyz",
   });
 
+  assert.deepEqual(parseConnectInput("http://127.0.0.1:4480", "tkt-min"), {
+    nodeOrigin: "http://127.0.0.1:4480",
+    ticket: "tkt-min",
+  });
+
+  assert.deepEqual(parseConnectInput("http://localhost:4480", "tkt-loc"), {
+    nodeOrigin: "http://localhost:4480",
+    ticket: "tkt-loc",
+  });
+
+  assert.deepEqual(parseConnectInput("127.0.0.1:4480", "tkt-bare"), {
+    nodeOrigin: "http://127.0.0.1:4480",
+    ticket: "tkt-bare",
+  });
+
   assert.deepEqual(parseConnectInput("tkt-xyz | https://ryzen.tail.ts.net:4443", ""), {
     nodeOrigin: "https://ryzen.tail.ts.net:4443",
     ticket: "tkt-xyz",

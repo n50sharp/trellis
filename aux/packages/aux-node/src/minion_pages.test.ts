@@ -8,6 +8,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import { DEFAULT_MINION_PAGES_PORT, loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
+import { BrowserExtService, createBrowserExtHttp } from "../../mission/src/browserext/index.ts";
+import { createChatApprovals } from "../../mission/src/assist/index.ts";
 
 const dirs: string[] = [];
 const open: MinionPagesHandle[] = [];
@@ -168,4 +170,154 @@ test("the minion serves open-app.mjs for the Main Canvas, and no canvas or pane 
   assert.match(await js.text(), /mountOpenApp/);
   assert.equal((await get("/mission/api/minion/panes")).status, 404);
   assert.equal((await get("/canvas/api/panes")).status, 404);
+});
+
+test("chrome-extension origin passes for pair/session/assist and 403s elsewhere; evil origin 403s everywhere", async () => {
+  const stateDir = tmp();
+  const svc = new BrowserExtService({ nodeId: "minion-1" });
+  const browserExt = createBrowserExtHttp(svc);
+  const approvals = createChatApprovals({ decide: async () => true });
+  const h = await startMinionPages({
+    stateDir,
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    browserExt,
+    approvals,
+    chat: {
+      history: () => [{ msg_id: "c0", role: "agent", text: "hi from minion", at: "2026-11-27T00:00:00Z" }],
+      ask: async (text) => `minion echo: ${text}`,
+    },
+  });
+  open.push(h);
+  const extOrigin = "chrome-extension://abcdefghijklmnop";
+  const base = `http://127.0.0.1:${h.port}`;
+
+  // Allowed paths for chrome-extension://
+  const ticketRes = await fetch(`${base}/mission/api/browser/ticket`, { method: "POST" });
+  assert.equal(ticketRes.status, 200);
+  const ticket = ((await ticketRes.json()) as { ticket: string }).ticket;
+
+  const pairRes = await fetch(`${base}/mission/api/browser/pair`, {
+    method: "POST",
+    headers: { Origin: extOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket }),
+  });
+  assert.equal(pairRes.status, 200);
+
+  const assistGet = await fetch(`${base}/mission/api/assist?screen=browser`, {
+    headers: { Origin: extOrigin },
+  });
+  assert.equal(assistGet.status, 200);
+  assert.equal(((await assistGet.json()) as { messages: Array<{ text: string }> }).messages[0]?.text, "hi from minion");
+
+  const assistPost = await fetch(`${base}/mission/api/assist`, {
+    method: "POST",
+    headers: { Origin: extOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify({ screen: "browser", text: "check tab" }),
+  });
+  assert.equal(assistPost.status, 200);
+  assert.equal(((await assistPost.json()) as { say: string }).say, "minion echo: check tab");
+
+  const approvalPost = await fetch(`${base}/mission/api/assist/approval`, {
+    method: "POST",
+    headers: { Origin: extOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id: "missing", decision: "approve" }),
+  });
+  assert.notEqual(approvalPost.status, 403);
+
+  // Disallowed paths for chrome-extension:// must 403
+  for (const [method, p] of [
+    ["GET", "/mission/api/flow"],
+    ["POST", "/mission/api/flow/reset"],
+    ["GET", "/mission/api/minion/tasks"],
+    ["GET", "/mission/api/minion/panes"],
+    ["GET", "/mission/api/welcome"],
+  ] as const) {
+    const r = await fetch(`${base}${p}`, {
+      method,
+      headers: { Origin: extOrigin, "Content-Type": "application/json" },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+    assert.equal(r.status, 403, `${method} ${p} should 403 for chrome-extension`);
+  }
+
+  // Non-extension cross-origin must 403 even on pair and assist
+  for (const [method, p] of [
+    ["POST", "/mission/api/browser/pair"],
+    ["GET", "/mission/api/assist?screen=browser"],
+    ["POST", "/mission/api/assist"],
+  ] as const) {
+    const r = await fetch(`${base}${p}`, {
+      method,
+      headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+    assert.equal(r.status, 403, `${method} ${p} should 403 for evil.example`);
+  }
+  svc.close();
+});
+
+test("fake extension pairs with minion over WS and attached tab appears in minion pane list; zip is served", async () => {
+  const stateDir = tmp();
+  const svc = new BrowserExtService({ nodeId: "minion-1" });
+  const browserExt = createBrowserExtHttp(svc);
+  const builtZip = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../browser-ext/dist/trellis-browser-ext.zip");
+  const fallbackZip = path.join(stateDir, "trellis-browser-ext.zip");
+  if (!fs.existsSync(builtZip)) fs.writeFileSync(fallbackZip, Buffer.alloc(600, 0x50));
+  const h = await startMinionPages({
+    stateDir,
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    browserExt,
+    ...(fs.existsSync(builtZip) ? {} : { extZipPath: fallbackZip }),
+  });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+
+  // Extension zip download
+  const zipRes = await fetch(`${base}/get/trellis-browser-ext.zip`);
+  assert.equal(zipRes.status, 200);
+  assert.equal(zipRes.headers.get("content-type"), "application/zip");
+  assert.equal(zipRes.headers.get("x-content-type-options"), "nosniff");
+  assert.ok((await zipRes.arrayBuffer()).byteLength > 500);
+
+  // Pair with ticket
+  const ticketRes = await fetch(`${base}/mission/api/browser/ticket`, { method: "POST" });
+  const t = (await ticketRes.json()) as { ticket: string; address: string; download: string };
+  assert.equal(t.address, base);
+  assert.equal(t.download, "/get/trellis-browser-ext.zip");
+
+  const pairRes = await fetch(`${base}/mission/api/browser/pair`, {
+    method: "POST",
+    headers: { Origin: "chrome-extension://ext123", "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket: t.ticket }),
+  });
+  assert.equal(pairRes.status, 200);
+  const paired = (await pairRes.json()) as { session_token: string };
+
+  // Connect WebSocket session and attach a tab
+  const ws = new WebSocket(`ws://127.0.0.1:${h.port}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = () => reject(new Error("ws connect failed"));
+  });
+  ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.0", browser: "Chrome 140" }));
+  ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 99, title: "Minion Docs", url: "https://docs.example.com/" } }));
+
+  for (let i = 0; i < 50 && svc.list().length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  const panesRes = await fetch(`${base}/mission/api/minion/panes`);
+  assert.equal(panesRes.status, 200);
+  const panesData = (await panesRes.json()) as { panes: Array<{ pane_id: string; source: string; title: string; url: string }> };
+  assert.equal(panesData.panes.length, 1);
+  assert.equal(panesData.panes[0]?.source, "browser_ext");
+  assert.equal(panesData.panes[0]?.title, "Minion Docs");
+  assert.equal(panesData.panes[0]?.url, "https://docs.example.com/");
+
+  ws.close();
+  svc.close();
 });

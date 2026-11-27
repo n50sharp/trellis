@@ -17,6 +17,7 @@ export const MINION_PAGES_HOST = "127.0.0.1";
 export const DEFAULT_MINION_PAGES_PORT = 4480;
 
 const THEME_DIR = path.resolve(fileURLToPath(new URL("../../canvas/static/theme", import.meta.url)));
+const EXT_ZIP_FILE = path.resolve(fileURLToPath(new URL("../../browser-ext/dist/trellis-browser-ext.zip", import.meta.url)));
 
 /** What a minion serves from the mission static dir, by requested name -> file on disk. Nothing else is reachable. */
 const PAGES: Record<string, string> = {
@@ -59,6 +60,7 @@ const MIME: Record<string, string> = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".woff2": "font/woff2",
+  ".zip": "application/zip",
 };
 
 export interface MinionPagesConfig {
@@ -116,6 +118,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   approvals?: ChatApprovals;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
+  /** Override path to trellis-browser-ext.zip for tests. */
+  extZipPath?: string;
   onError?: (err: unknown) => void;
 }
 
@@ -186,10 +190,29 @@ function sendUnder(root: string, rel: string, method: string, res: http.ServerRe
   sendFile(target, method, res);
 }
 
+function isBrowserExtAllowedPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/mission/api/browser/") ||
+    pathname === "/mission/api/assist" ||
+    pathname.startsWith("/mission/api/assist/")
+  );
+}
+
+function isChromeExtensionOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const u = new URL(origin);
+    return u.protocol === "chrome-extension:" && u.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
 export async function startMinionPages(opts: MinionPagesOptions): Promise<MinionPagesHandle> {
   const ui = createMinionUi(opts);
   const staticDir = opts.staticDir ?? MISSION_STATIC_DIR;
   const themeDir = opts.themeDir ?? THEME_DIR;
+  const extZipPath = opts.extZipPath ?? EXT_ZIP_FILE;
   const onError = opts.onError ?? (() => {});
   let boundPort = 0;
 
@@ -197,9 +220,10 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     const h = (req.headers.host ?? "").toLowerCase();
     return h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`;
   };
-  const originOk = (req: http.IncomingMessage): boolean => {
+  const originOk = (req: http.IncomingMessage, pathname: string): boolean => {
     const o = req.headers.origin;
     if (o === undefined) return true;
+    if (isBrowserExtAllowedPath(pathname) && isChromeExtensionOrigin(o)) return true;
     try {
       return new URL(o).host.toLowerCase() === (req.headers.host ?? "").toLowerCase();
     } catch {
@@ -218,7 +242,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     };
     if (pathname === "/mission/api/minion/panes" && method === "GET") {
       const nodeId = await node();
-      sendJson(res, 200, { node_id: nodeId, panes: host.list().map((p) => ({ ...p, node_id: nodeId })) });
+      const localPanes = host.list().map((p) => ({ ...p, node_id: nodeId }));
+      const extPanes = (opts.browserExt?.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
+      sendJson(res, 200, { node_id: nodeId, panes: [...extPanes, ...localPanes] });
       return true;
     }
     if (pathname === "/mission/api/minion/open-app" && method === "POST") {
@@ -267,10 +293,16 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       // The local controller is the source of truth: a pane shows here even before its first frame reached the cache.
       const nodeId = await node();
       const known = new Map(opts.canvas!.cache.listPanes().map((p) => [p.pane_id, p]));
-      const panes = host.list().map((r) => {
-        const c = known.get(r.pane_id);
-        return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown>;
-      });
+      const panes = [
+        ...(opts.browserExt?.list?.() ?? []).map((r) => {
+          const c = known.get(r.pane_id);
+          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, source: r.source, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown>;
+        }),
+        ...host.list().map((r) => {
+          const c = known.get(r.pane_id);
+          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown>;
+        }),
+      ];
       sendJson(res, 200, { login: "owner", panes });
       return true;
     }
@@ -281,16 +313,22 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (!hostOk(req)) return plain(res, 403, "E_FORBIDDEN", "this page answers on 127.0.0.1 only");
     const method = req.method ?? "GET";
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
-    // The extension's pairing call comes from chrome-extension://..., not from this page: the single-use ticket guards it.
-    if (opts.browserExt && pathname === "/mission/api/browser/pair" && (await opts.browserExt.handle(req, res))) return;
-    if (method !== "GET" && method !== "HEAD" && !originOk(req)) return plain(res, 403, "E_FORBIDDEN", "cross-origin request refused");
+    if (!originOk(req, pathname)) return plain(res, 403, "E_FORBIDDEN", "cross-origin request refused");
 
     if (pathname === "/" || pathname === "/mission" || pathname === "/mission/" || pathname === "/mission/index.html") {
       const flow = await ui.flow();
       return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
     }
+    if (pathname === "/get/trellis-browser-ext.zip" && (method === "GET" || method === "HEAD")) {
+      return sendFile(extZipPath, method, res);
+    }
     if (opts.browserExt && (await opts.browserExt.handle(req, res))) return;
     if (opts.panesHost && opts.canvas && (await canvasRoute(req, res, method, pathname))) return;
+    if (pathname === "/mission/api/minion/panes" && method === "GET" && opts.browserExt) {
+      const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
+      const extPanes = (opts.browserExt.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
+      return sendJson(res, 200, { node_id: nodeId, panes: extPanes });
+    }
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
@@ -318,8 +356,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     });
   });
   server.on("upgrade", (req, socket, head) => {
-    // The extension dials 127.0.0.1 from the owner's own Chrome on this machine; the Host check stays, Origin is the extension's.
-    if (hostOk(req) && opts.browserExt?.upgrade(req, socket, head)) return;
+    // The extension dials 127.0.0.1 from the owner's own Chrome on this machine; Host and chrome-extension Origin are checked.
+    const pathname = new URL(req.url ?? "/", "http://x").pathname;
+    if (hostOk(req) && originOk(req, pathname) && opts.browserExt?.upgrade(req, socket, head)) return;
     socket.destroy();
   });
   await new Promise<void>((resolve, reject) => {

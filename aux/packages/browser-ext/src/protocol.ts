@@ -69,8 +69,11 @@ export type ExtToNodeMsg =
   | { type: "frame"; tab_id: number; jpeg_b64: string; w: number; h: number };
 
 export function normalizeNodeOrigin(raw: string): string {
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
   if (!trimmed) throw new ExtError("E_BAD_REQUEST", "Node address is required");
+  if (!trimmed.includes("://") && /^(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/i.test(trimmed)) {
+    trimmed = `http://${trimmed}`;
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);

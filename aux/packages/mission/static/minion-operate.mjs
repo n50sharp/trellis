@@ -37,11 +37,11 @@ export function embedHref(key) {
   return key ? `/canvas/?pane=${encodeURIComponent(key)}&embed=1` : "";
 }
 
-/** "Title · address · by owner|overlord|mission" */
+/** "Title · address · by owner|overlord|mission" (or "browser_ext" for attached extension tabs) */
 export function paneLabel(pane) {
-  const by = OPENED_BY_LABEL[pane.opened_by] ?? "mission";
+  const by = pane.source === "browser_ext" ? "browser_ext" : `by ${OPENED_BY_LABEL[pane.opened_by] ?? "mission"}`;
   const title = pane.title || pane.url || pane.pane_id;
-  return [title, pane.url && pane.url !== title ? pane.url : "", `by ${by}`].filter(Boolean).join(" · ");
+  return [title, pane.url && pane.url !== title ? pane.url : "", by].filter(Boolean).join(" · ");
 }
 
 /**
@@ -82,11 +82,22 @@ export function mountMinionOperate(opts = {}) {
     feedback: byId("operate-feedback"),
     menuBtn: byId("menu-btn"),
     menu: byId("menu"),
+    menuConnectBrowserBtn: byId("menu-connect-browser-btn"),
     resetBtn: byId("reset-btn"),
     list: byId("tasks-list"),
     empty: byId("tasks-empty"),
     count: byId("tasks-count"),
     assistSlot: byId("assist-slot"),
+    browserBackdrop: byId("browser-dialog-backdrop"),
+    browserAddress: byId("browser-address"),
+    browserTicket: byId("browser-ticket"),
+    browserTimer: byId("browser-timer"),
+    browserDownload: byId("browser-download"),
+    browserStatus: byId("browser-status"),
+    browserTabs: byId("browser-tabs"),
+    browserError: byId("browser-error"),
+    browserNewBtn: byId("browser-new-btn"),
+    browserCloseBtn: byId("browser-close-btn"),
     dialog: byId("reset-dialog"),
     dialogError: byId("reset-error"),
     cancel: byId("reset-cancel"),
@@ -145,7 +156,7 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  const owned = (key) => panes.some((p) => paneKey(p) === key && p.opened_by === "owner");
+  const owned = (key) => panes.some((p) => paneKey(p) === key && p.opened_by === "owner" && p.source !== "browser_ext");
 
   function paintCanvas() {
     if (!dom.picker) return;
@@ -284,7 +295,108 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
+  // Menu -> "Connect my browser": single-use 30 s ticket, loopback address, extension download, and attached tabs.
+  const browserUi = { open: false, expiresAt: 0, tick: null, poll: null, seq: 0 };
+  const everySecond = opts.setInterval ?? (typeof setInterval === "function" ? setInterval : null);
+  const stopEvery = opts.clearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
+  const nowMs = opts.now ?? (() => Date.now());
+
+  function setBrowserError(text) {
+    if (!dom.browserError) return;
+    dom.browserError.textContent = text || "";
+    dom.browserError.hidden = !text;
+  }
+
+  function renderBrowserTimer() {
+    if (!dom.browserTimer) return;
+    const left = Math.max(0, Math.ceil((browserUi.expiresAt - nowMs()) / 1000));
+    dom.browserTimer.textContent = left > 0 ? `valid for ${left} s` : "expired: choose New ticket";
+    if (left <= 0 && dom.browserTicket) dom.browserTicket.textContent = "—";
+  }
+
+  function renderBrowserStatus(status) {
+    const tabs = Array.isArray(status?.tabs) ? status.tabs : [];
+    if (dom.browserStatus) {
+      dom.browserStatus.textContent = status?.connected
+        ? `Connected${status.browser ? ` (${status.browser})` : ""}: ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"} attached.`
+        : "Waiting for the extension.";
+    }
+    if (dom.browserTabs) {
+      const rows = tabs.map((t) => node(doc, "li", "", `${t.title || t.app || t.pane_id} · ${t.url || ""}`));
+      dom.browserTabs.replaceChildren(...rows);
+    }
+  }
+
+  async function pollBrowserStatus() {
+    if (!doFetch || !browserUi.open) return;
+    try {
+      const res = await doFetch("/mission/api/browser/status", { headers: { Accept: "application/json" } });
+      if (res?.ok) renderBrowserStatus(await res.json());
+    } catch {
+      /* next poll tries again */
+    }
+  }
+
+  async function newBrowserTicket() {
+    if (!doFetch) return false;
+    const seq = ++browserUi.seq;
+    setBrowserError("");
+    try {
+      const res = await doFetch("/mission/api/browser/ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      const t = await res.json().catch(() => null);
+      if (!res?.ok || !t) {
+        setBrowserError(t?.error?.message || `Ticket failed (${res?.status ?? "error"})`);
+        return false;
+      }
+      if (seq !== browserUi.seq) return false;
+      if (dom.browserTicket) dom.browserTicket.textContent = t.ticket;
+      if (dom.browserAddress) {
+        dom.browserAddress.textContent =
+          t.address && !/^https?:\/\/canvas\/?$/i.test(t.address) ? t.address : typeof location !== "undefined" ? location.origin : "";
+      }
+      if (dom.browserDownload && t.download) dom.browserDownload.href = t.download;
+      browserUi.expiresAt = nowMs() + (Number(t.ttl_s) || 30) * 1000;
+      renderBrowserTimer();
+      return true;
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }
+
+  function setBrowserDialogOpen(open) {
+    browserUi.open = Boolean(open);
+    if (dom.browserBackdrop) dom.browserBackdrop.hidden = !browserUi.open;
+    if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
+    if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
+    browserUi.tick = browserUi.poll = null;
+    if (!browserUi.open) {
+      browserUi.seq++;
+      setBrowserError("");
+      return;
+    }
+    setMenu(false);
+    void newBrowserTicket();
+    void pollBrowserStatus();
+    if (everySecond) {
+      browserUi.tick = everySecond(renderBrowserTimer, 1000);
+      browserUi.poll = everySecond(() => void pollBrowserStatus(), 3000);
+      browserUi.tick?.unref?.();
+      browserUi.poll?.unref?.();
+    }
+  }
+
   dom.menuBtn?.addEventListener("click", () => setMenu(dom.menu ? dom.menu.hidden : false));
+  dom.menuConnectBrowserBtn?.addEventListener("click", () => setBrowserDialogOpen(true));
+  dom.browserNewBtn?.addEventListener("click", () => void newBrowserTicket());
+  dom.browserCloseBtn?.addEventListener("click", () => setBrowserDialogOpen(false));
+  dom.browserBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === dom.browserBackdrop) setBrowserDialogOpen(false);
+  });
   dom.resetBtn?.addEventListener("click", () => setDialog(true));
   dom.cancel?.addEventListener("click", () => setDialog(false));
   dom.confirm?.addEventListener("click", () => void reset());
@@ -316,6 +428,8 @@ export function mountMinionOperate(opts = {}) {
     state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
     close() {
       if (timer) clearInterval(timer);
+      if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
+      if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
       openApp?.close?.();
       assistHandle?.close?.();
     },
