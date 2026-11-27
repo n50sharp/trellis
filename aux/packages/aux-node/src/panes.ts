@@ -45,6 +45,7 @@ import {
   type CanvasLogger,
   type MissionMountableCanvasHandle,
 } from "../../canvas/src/server/index.ts";
+import type { CoreBridge, LiveMessage } from "../../canvas/src/server/types.ts";
 import { createBrowserExt, type BrowserExtWiring } from "./browser_ext.ts";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
 
@@ -377,6 +378,50 @@ export class LivePaneController extends PaneController {
     if (pane) this.attachLive(pane);
     return out;
   }
+
+  /**
+   * The canvas of this node's own page (minion_pages.ts) gets frames from here, not from the core: a minion's core only
+   * subscribes watch/lease/input and sends frames to the overlord over NATS, so live.subscribe(frame) and a live.watch to
+   * itself reach nobody (card t_c814f8a1, bug B1). Frames, overlays and withheld notices the panes publish are copied to
+   * the local viewers, and a viewer's watch goes straight to the pane's WatchTracker.
+   */
+  canvasBridge(from: () => string = () => "local"): CoreBridge {
+    if (this.bridge) return this.bridge;
+    const sinks = new Set<(m: LiveMessage) => void>();
+    const seqs = new Map<string, number>();
+    this.publisher.tap = (header, body) => {
+      if (sinks.size === 0) return;
+      const kind = header.kind as string;
+      if (kind !== "live.frame" && kind !== "live.overlay" && kind !== "live.withheld") return;
+      const key = `${header.pane_id}\u0000${kind}`;
+      const seq = (seqs.get(key) ?? 0) + 1;
+      seqs.set(key, seq);
+      let jsonBody: Record<string, unknown> | null = null;
+      if (kind !== "live.frame" && body.byteLength > 0) {
+        try {
+          const parsed = JSON.parse(Buffer.from(body).toString("utf8")) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) jsonBody = parsed as Record<string, unknown>;
+        } catch {
+          jsonBody = null;
+        }
+      }
+      const msg: LiveMessage = { from: from(), header: { ...header, seq, sender: from() } as never, body, jsonBody };
+      for (const f of [...sinks]) f(msg);
+    };
+    this.bridge = {
+      fleetStatus: async () => ({ nodes: [] }) as never,
+      publishWatch: async (_node, payload) => {
+        for (const rt of this.liveRuntimes.values()) rt.watch.handle(payload as never);
+        return true;
+      },
+      subscribeLive: async (_kinds, onMessage) => {
+        sinks.add(onMessage);
+        return { close: () => void sinks.delete(onMessage) };
+      },
+    };
+    return this.bridge;
+  }
+  private bridge: CoreBridge | null = null;
 
   override async close(paneId: string, reason: string): Promise<void> {
     this.detachLive(paneId);

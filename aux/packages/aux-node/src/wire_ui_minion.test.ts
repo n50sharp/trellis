@@ -389,3 +389,54 @@ test("take over, then input is accepted, then hand back, all on the local pane l
     await r.done();
   }
 });
+
+// Card t_c814f8a1 (bug B1), rework: the real pane controller and NO injected canvasCore, as on a real minion. The
+// injected-canvasCore rig above loops frames back and so hid the bug; here a frame only arrives if wireMinionPages
+// prefers panes.canvasBridge over the socket bridge and the node id in the stream URL matches fleet.status.
+test("B1: the minion pages server streams live.frame of a local pane to an embedded canvas client within 2 s (real controller, no canvasCore)", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const { LivePaneController } = await import("./panes.ts");
+  const { SerialPublisher } = await import("../../pane/src/live/publish.ts");
+  const { fakeCore: makeFakePaneCore } = await import("../../pane/src/controller/fake.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmb1-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const core = new FakeCore([]);
+  core.call = (async (method: string) => (method === "fleet.status" ? { state: "connected", overlord: "ov-1", node_id: "n-1" } : {})) as never;
+  const paneCore = makeFakePaneCore();
+  // a minion core takes live.publish (it goes to NATS) but never loops a frame back to a subscriber
+  const liveCore = { call: async () => ({}), subscribe: () => () => {}, publish: async () => ({ dropped: false }) };
+  const ctl = new LivePaneController({ api: paneCore.api, minion: "n-1" }, liveCore as never, new SerialPublisher(liveCore as never) as never);
+  const w = await wireMinionPages({
+    port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => ["worker"] }),
+    stateDir: path.join(dir, "state"), configDir, panes: ctl as never, onError() {},
+  } as never);
+  assert.ok(w);
+  const ac = new AbortController();
+  let tick: ReturnType<typeof setInterval> | undefined;
+  try {
+    const { pane } = await ctl.open({ agentId: "worker", url: "https://ok.example/" });
+    const paneId = (pane as { pane_id: string }).pane_id;
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x50, 0x00, 0x64, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]).toString("base64");
+    let sid = 0;
+    tick = setInterval(() => paneCore.browser.emit("Page.screencastFrame", { data: jpeg, sessionId: ++sid, metadata: { deviceWidth: 100, deviceHeight: 80 } }), 25);
+    const res = await fetch(`http://127.0.0.1:${w.handle.port}/canvas/n-1/${paneId}/stream?profile=full`, { signal: ac.signal });
+    assert.equal(res.status, 200);
+    const reader = res.body!.getReader();
+    let got = "";
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && !got.includes("live.frame")) {
+      const next = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), 500))]);
+      if (next?.done) break;
+      if (next) got += Buffer.from(next.value!).toString("latin1");
+    }
+    assert.match(got, /live\.frame/, `stream bytes: ${got.slice(0, 300)}`);
+  } finally {
+    if (tick) clearInterval(tick);
+    ac.abort();
+    await ctl.closeAll("stop");
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

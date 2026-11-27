@@ -22,6 +22,8 @@ export class SerialPublisher {
   private readonly core: LiveCore;
   private readonly now: () => number;
   private readonly tails = new Map<string, Promise<unknown>>();
+  /** Sees every message right before it goes to the core: a minion's own page shows its panes without a core round trip (card t_c814f8a1). */
+  tap: ((header: LivePublishHeader, body: Uint8Array) => void) | null = null;
 
   constructor(core: LiveCore, now: () => number = Date.now) {
     this.core = core;
@@ -42,6 +44,11 @@ export class SerialPublisher {
         body_len: body.byteLength,
         body_sha256: bodySha256(body),
       };
+      try {
+        this.tap?.(header, body);
+      } catch {
+        // a broken local viewer never stops the publish to the core
+      }
       return this.core.publish(header, body);
     });
     const tail = run.catch(() => undefined);

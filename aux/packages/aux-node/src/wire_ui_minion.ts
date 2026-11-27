@@ -210,6 +210,8 @@ export interface LocalPaneController {
   close(paneId: string, reason: string): Promise<void>;
   applyLease(req: LeaseRequest): Promise<unknown>;
   get?(paneId: string): LocalPane | undefined;
+  /** Frames of this node's own panes for the page's canvas, without the core (a minion core does not loop them back). */
+  canvasBridge?(from: () => string): CoreBridge;
 }
 /** The part of a controller Pane the human input path uses. */
 export interface LocalPane {
@@ -334,12 +336,15 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
   // The canvas box: the page's own pane host and the canvas routes fed by the local core's live frames.
   const paneHost = w.panes ? createMinionPaneHost({ panes: w.panes, core: w.port, agent }) : null;
-  const canvasCore = w.canvasCore ?? (w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
-  const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir }) : null;
   const nodeId = async (): Promise<string> => {
     const st = await w.port.call<{ node_id?: string }>("fleet.status", {}).catch(() => ({}) as { node_id?: string });
     return st.node_id || "local";
   };
+  // Frames come from the local pane controller: a minion core does not allow live.subscribe(frame) and never loops a
+  // watch to itself (card t_c814f8a1). The socket bridge stays for a controller that cannot do it.
+  let localId = "local";
+  const canvasCore = w.canvasCore ?? (w.panes?.canvasBridge ? (localId = await nodeId(), w.panes.canvasBridge(() => localId)) : w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
+  const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir }) : null;
   try {
     const handle = await startMinionPages({
       port: cfg.port,

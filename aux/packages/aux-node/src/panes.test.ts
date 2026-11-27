@@ -410,6 +410,37 @@ describe("live pane navigation failures reach the canvas (card t_d6dd7916 rework
 });
 
 
+describe("minion page canvas frames (card t_c814f8a1, bug B1)", () => {
+  it("a viewer watch on the local bridge makes a local pane stream live.frame to the canvas within 2 s, with no core live.subscribe", async () => {
+    const { fakeCore } = await import("../../pane/src/controller/fake.ts");
+    const { LivePaneController } = await import("./panes.ts");
+    const { SerialPublisher } = await import("../../pane/src/live/publish.ts");
+    const core = fakeCore();
+    // the minion core takes live.publish (it goes to NATS) but never loops frames back to a subscriber
+    const liveCore = { call: async () => ({}), subscribe: () => () => {}, publish: async () => ({ dropped: false }) };
+    const publisher = new SerialPublisher(liveCore as never);
+    const ctl = new LivePaneController({ api: core.api, minion: "m1" }, liveCore as never, publisher as never);
+    try {
+      const { pane } = await ctl.open({ agentId: "coder", url: "https://ok.example/" });
+      const bridge = ctl.canvasBridge();
+      const got: Array<{ kind: string; pane_id: string }> = [];
+      const sub = await bridge.subscribeLive(["frame", "overlay", "withheld"], (m) => got.push({ kind: m.header.kind, pane_id: m.header.pane_id }), () => {});
+      const ok = await bridge.publishWatch("m1", { viewer_id: "v1", pane_id: (pane as any).pane_id, profile: "full", until: new Date(Date.now() + 30000).toISOString() } as never);
+      assert.equal(ok, true);
+      const deadline = Date.now() + 2000;
+      let sid = 0;
+      while (Date.now() < deadline && !got.some((m) => m.kind === "live.frame")) {
+        core.browser.emit("Page.screencastFrame", { data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x50, 0x00, 0x64, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]).toString("base64"), sessionId: ++sid, metadata: { deviceWidth: 100, deviceHeight: 80 } });
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      sub.close();
+      assert.ok(got.some((m) => m.kind === "live.frame" && m.pane_id === (pane as any).pane_id), `messages: ${JSON.stringify(got)}`);
+    } finally {
+      await ctl.closeAll("stop");
+    }
+  });
+});
+
 describe("browser extension on the node (card t_67ea0d28)", () => {
   const handles: Array<() => Promise<void>> = [];
   afterEach(async () => {
