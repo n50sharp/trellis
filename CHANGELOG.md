@@ -39,6 +39,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
+| R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked |
 
 Offered, not asked yet: Agent Chat remembering more than the last 6 messages; the chat agent sharing the
 planner's skills.
