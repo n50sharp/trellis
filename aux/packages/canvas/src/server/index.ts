@@ -157,11 +157,18 @@ export interface MissionMountableCanvasHandle extends CanvasServerHandle {
 
 export type UpgradeHandler = (req: http.IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => boolean;
 
-export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<MissionMountableCanvasHandle> {
-  const socketPath = resolveCanvasSocketPath({
-    socketPath: options.socketPath,
-    configDir: options.configDir,
-  });
+export interface CanvasRoutes {
+  readonly cache: PaneOverlayCache;
+  /** Answers one GET/HEAD canvas request (static page, /api/panes, steps, stream); always true. */
+  handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+  close(): void;
+}
+
+/**
+ * The canvas routes without a listener. startCanvasServer serves them on the overlord socket; a minion's loopback
+ * page server mounts the same routes (card t_b1f33ebd), fed by its own core's live frames.
+ */
+export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRoutes {
   const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
   const watchIntervalMs = options.watchIntervalMs ?? DEFAULT_WATCH_INTERVAL_MS;
   const watchTtlMs = options.watchTtlMs ?? DEFAULT_WATCH_TTL_MS;
@@ -225,17 +232,8 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
 
   void connectLiveSubscribe();
 
-  let missionHandler: MissionRequestHandler | null = null;
 
-  const server = http.createServer(async (req, res) => {
-    try {
-      // Mounted /mission/ handlers (ops, kanban, chat, judge, web router) go first; canvas routes stay GET-only.
-      if (missionHandler && (await missionHandler(req, res))) return;
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        sendJson(res, 405, { error: { code: "E_BAD_REQUEST", message: "method not allowed" } });
-        return;
-      }
-
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {
       const parsedUrl = new URL(req.url || "/", "http://canvas.local");
       const pathname = normalizeCanvasPath(parsedUrl.pathname);
 
@@ -254,7 +252,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
           login,
           panes: cache.listPanes(),
         });
-        return;
+        return true;
       }
 
       const stepsMatch = /^\/api\/([^/]+)\/([^/]+)\/steps$/.exec(pathname);
@@ -266,7 +264,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
           pane_id: paneId,
           steps: cache.getSteps(nodeId, paneId),
         });
-        return;
+        return true;
       }
 
       const streamMatch = /^\/([^/]+)\/([^/]+)\/stream$/.exec(pathname);
@@ -285,10 +283,49 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
           watchTtlMs,
           onError: (err) => log("warn", "live.watch failed", { node_id: nodeId, pane_id: paneId, error: err.message }),
         });
-        return;
+        return true;
       }
 
       serveStaticFile(staticDir, pathname, res);
+      return true;
+  };
+
+  const close = (): void => {
+    closing = true;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (liveSubHandle) {
+      liveSubHandle.close();
+      liveSubHandle = null;
+    }
+    viewers.closeAll();
+  };
+
+  return { cache, handle, close };
+}
+
+export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<MissionMountableCanvasHandle> {
+  const socketPath = resolveCanvasSocketPath({
+    socketPath: options.socketPath,
+    configDir: options.configDir,
+  });
+  const log: CanvasLogger = options.log ?? (() => {});
+  const routes = createCanvasRoutes(options);
+  const cache = routes.cache;
+  let closing = false;
+  let missionHandler: MissionRequestHandler | null = null;
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      // Mounted /mission/ handlers (ops, kanban, chat, judge, web router) go first; canvas routes stay GET-only.
+      if (missionHandler && (await missionHandler(req, res))) return;
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        sendJson(res, 405, { error: { code: "E_BAD_REQUEST", message: "method not allowed" } });
+        return;
+      }
+      await routes.handle(req, res);
     } catch (err) {
       log("error", "canvas request failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -321,15 +358,7 @@ export async function startCanvasServer(options: CanvasServerOptions = {}): Prom
   async function closeServer(): Promise<void> {
     if (closing) return;
     closing = true;
-    if (reconnectTimer !== null) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    if (liveSubHandle) {
-      liveSubHandle.close();
-      liveSubHandle = null;
-    }
-    viewers.closeAll();
+    routes.close();
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (!options.tcpListen && !isWindowsPipePath(socketPath)) {

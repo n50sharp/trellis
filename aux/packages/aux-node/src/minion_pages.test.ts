@@ -160,3 +160,12 @@ test("the setup file survives a restart: the next start goes straight to operate
   assert.equal(r.headers.get("location"), "/mission/static/operate.html");
   assert.equal((await (await b.get("/mission/api/flow")).json()).setup_complete, true);
 });
+
+test("the minion serves open-app.mjs for the Main Canvas, and no canvas or pane API when the node has no pane controller", async () => {
+  const { get } = await up();
+  const js = await get("/mission/static/open-app.mjs");
+  assert.equal(js.status, 200);
+  assert.match(await js.text(), /mountOpenApp/);
+  assert.equal((await get("/mission/api/minion/panes")).status, 404);
+  assert.equal((await get("/canvas/api/panes")).status, 404);
+});

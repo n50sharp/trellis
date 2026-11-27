@@ -9,7 +9,11 @@ import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import type { ChatApprovals } from "../../mission/src/assist/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import { reportLines } from "./agent_control.ts";
-import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
+import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle, type MinionPaneHost, type MinionPaneRow } from "./minion_pages.ts";
+import { createCanvasRoutes, SocketCoreBridge, type CoreBridge } from "../../canvas/src/server/index.ts";
+import { validateAppUrl } from "../../mission/src/openapp/url.ts";
+import { InputForwarder, type InputBatch, type HumanPaneAction } from "../../pane/src/live/index.ts";
+import type { LeaseRequest } from "../../pane/src/index.ts";
 import type { AuxTurns } from "./wire_turns.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
@@ -191,7 +195,134 @@ export interface MinionPagesWiring {
   control?: { ownerTurns: Pick<OwnerTurns, "begin">; approvals: ChatApprovals };
   /** The browser extension of this node: Connect my browser, pairing and the session on the loopback page server. */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
+  /** This node's pane controller (the one the overlord and missions open apps on): the page's canvas shows its panes (card t_b1f33ebd). */
+  panes?: LocalPaneController | null;
+  /** The local core socket: live frames of the canvas stream come through it. Tests inject `canvasCore` instead. */
+  coreEndpoint?: string;
+  canvasCore?: CoreBridge;
   onError: (err: unknown) => void;
+}
+
+/** What the minion page needs of the node's pane controller (PaneController, behind the browser extension proxy). */
+export interface LocalPaneController {
+  list(agentId?: string): Array<Record<string, unknown>>;
+  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string; title?: string } }>;
+  close(paneId: string, reason: string): Promise<void>;
+  applyLease(req: LeaseRequest): Promise<unknown>;
+  get?(paneId: string): LocalPane | undefined;
+}
+/** The part of a controller Pane the human input path uses. */
+export interface LocalPane {
+  id: string;
+  page: import("../../pane/src/live/input.ts").InputForwarderOptions["cdp"];
+  lease: { state(): { state: "agent" | "human" | "paused"; holder: string; leaseId?: string }; humanInput(): void };
+  clock: () => number;
+  agentId: string;
+  actor: { nextStep: number };
+  ev: { sessionId?: string };
+}
+
+const OWNER_STAMP = "minion-page-owner";
+
+/** Who opened a pane, for the picker: the owner here, the overlord (Open app on its page), or a mission task. */
+export function paneOpener(row: { source?: unknown; opened_by?: unknown }): "owner" | "overlord" | "mission" {
+  if (row.source !== "owner_open_app") return "mission";
+  return row.opened_by === OWNER_STAMP ? "owner" : "overlord";
+}
+
+/**
+ * The local pane host of the minion page: list, open, close, take over / hand back and human input go straight to the
+ * node's own pane controller (no core round trip; only the ledger append of a human action uses the core port).
+ */
+export function createMinionPaneHost(d: {
+  panes: LocalPaneController;
+  core: Pick<FleetCorePort, "call">;
+  agent: () => Promise<string | undefined>;
+  now?: () => number;
+}): MinionPaneHost {
+  const now = d.now ?? Date.now;
+  const forwarders = new Map<string, { fwd: InputForwarder; seq: number }>();
+  const row = (p: Record<string, unknown>): MinionPaneRow => {
+    const lease = (p.lease ?? {}) as { state?: string; holder?: string; lease_id?: string };
+    return {
+      pane_id: String(p.pane_id),
+      title: String(p.title || p.app || p.url || p.pane_id),
+      url: String(p.url || p.app || ""),
+      opened_by: paneOpener(p as { source?: unknown; opened_by?: unknown }),
+      opened_at: String(p.opened_at ?? ""),
+      lease: { state: (lease.state as MinionPaneRow["lease"]["state"]) ?? "agent", holder: lease.holder ?? "", ...(lease.lease_id ? { lease_id: lease.lease_id } : {}) },
+      ...(p.nav_error ? { nav_error: p.nav_error as MinionPaneRow["nav_error"] } : {}),
+    };
+  };
+  return {
+    list: () =>
+      d.panes
+        .list()
+        .filter((p) => typeof p.pane_id === "string" && !String(p.pane_id).startsWith("ext:"))
+        .map(row)
+        .sort((a, b) => b.opened_at.localeCompare(a.opened_at)),
+    async open(input) {
+      const v = validateAppUrl(input.url);
+      if (!v.ok) throw Object.assign(new Error(v.message), { code: "E_BAD_REQUEST" });
+      const agentId = await d.agent();
+      if (!agentId) throw Object.assign(new Error("no agent on this machine"), { code: "E_UNAVAILABLE" });
+      const title = input.title?.trim() || v.value.host;
+      const opened = await d.panes.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title, opened_by: OWNER_STAMP } });
+      return { pane_id: opened.pane.pane_id, url: v.value.url, title: opened.pane.title?.trim() || title };
+    },
+    async close(paneId) {
+      await d.panes.close(paneId, "owner_close");
+    },
+    async lease(paneId, body) {
+      const op = body.op;
+      if (op !== "take_over" && op !== "hand_back" && op !== "pause" && op !== "resume_agent" && op !== "resume_human") {
+        return { ok: false, error: "E_BAD_REQUEST" };
+      }
+      const req: LeaseRequest = {
+        pane_id: paneId,
+        op,
+        login: "owner",
+        role: "owner",
+        ...(typeof body.note === "string" ? { note: body.note.slice(0, 2000) } : {}),
+        ...(typeof body.lease_id === "string" && body.lease_id ? { lease_id: body.lease_id } : {}),
+      };
+      return (await d.panes.applyLease(req)) as Awaited<ReturnType<MinionPaneHost["lease"]>>;
+    },
+    async input(paneId, leaseId, body) {
+      const pane = d.panes.get?.(paneId);
+      if (!pane) return { ok: false, reason: "wrong_pane" };
+      let entry = forwarders.get(paneId);
+      if (!entry) {
+        let humanStep = 0;
+        entry = {
+          seq: 0,
+          fwd: new InputForwarder({
+            cdp: pane.page,
+            paneId,
+            lease: () => pane.lease.state(),
+            append: async (ev: HumanPaneAction) => {
+              const res = await d.core.call<Array<{ event_id: string }>>("ledger.append", {
+                events: [{ agent_id: pane.agentId, ...(pane.ev.sessionId ? { session_id: pane.ev.sessionId } : {}), kind: "pane_action", sensitivity: "internal", payload: ev }],
+              });
+              const event_id = Array.isArray(res) ? res[0]?.event_id : undefined;
+              if (!event_id) throw new Error("ledger.append returned no event_id");
+              return { event_id };
+            },
+            nextStep: () => {
+              humanStep = Math.max(humanStep + 1, pane.actor.nextStep);
+              return humanStep;
+            },
+            paneClock: pane.clock,
+            onActivity: () => pane.lease.humanInput(),
+          }),
+        };
+        forwarders.set(paneId, entry);
+      }
+      entry.seq += 1;
+      const batch: InputBatch = { pane_id: paneId, lease_id: leaseId, login: "owner", seq: entry.seq, sent_at: now(), events: Array.isArray(body.events) ? (body.events as InputBatch["events"]) : [] };
+      return entry.fwd.handle(batch);
+    },
+  };
 }
 
 /** Starts the loopback page server on a minion (aux.toml [minion_pages] enabled/port). Null when off or not startable. */
@@ -201,6 +332,14 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   const fleetAgent = loadFleetConfig(w.configDir, "minion").agent;
   const agent = async (): Promise<string | undefined> => fleetAgent || (await (await w.turns()).listAgents().catch(() => []))[0];
   const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
+  // The canvas box: the page's own pane host and the canvas routes fed by the local core's live frames.
+  const paneHost = w.panes ? createMinionPaneHost({ panes: w.panes, core: w.port, agent }) : null;
+  const canvasCore = w.canvasCore ?? (w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
+  const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir }) : null;
+  const nodeId = async (): Promise<string> => {
+    const st = await w.port.call<{ node_id?: string }>("fleet.status", {}).catch(() => ({}) as { node_id?: string });
+    return st.node_id || "local";
+  };
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -211,17 +350,20 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       chat: createMinionChat({ turns: w.turns, agent, ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
       ...(w.control ? { approvals: w.control.approvals } : {}),
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
+      ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
       onError: w.onError,
     });
     return {
       handle,
       async close() {
         tracker.close();
+        canvas?.close();
         await handle.close();
       },
     };
   } catch (err) {
     tracker.close();
+    canvas?.close();
     w.onError(err); // a busy port must not stop the node
     return null;
   }

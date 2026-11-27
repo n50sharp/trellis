@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { FLOW_STEPS, mountFlowNav } from "../src/minionui/flow-nav.mjs";
-import { mountMinionOperate, taskStateLabel } from "./minion-operate.mjs";
+import { embedHref, localOpenAppFetch, mountMinionOperate, paneKey, paneLabel, taskStateLabel } from "./minion-operate.mjs";
 
 function makeDom() {
   const doc = new FakeDocument();
@@ -31,6 +31,11 @@ function makeDom() {
     dialogError: add("p", "reset-error"),
     cancel: add("button", "reset-cancel"),
     confirm: add("button", "reset-confirm"),
+    picker: add("select", "pane-picker"),
+    frame: add("iframe", "canvas-frame"),
+    canvasEmpty: add("div", "canvas-empty"),
+    openSlot: add("span", "open-app-slot"),
+    appName: add("input", "open-app-name"),
   };
   d.menu.hidden = true;
   d.dialog.hidden = true;
@@ -177,11 +182,129 @@ test("minion-operate.html: ember theme, assist-panel.css, no plan board, team or
   assert.match(html, /theme\/ember\.css/);
   assert.match(html, /assist-panel\.css/);
   assert.match(html, /Agent Chat/);
+  assert.match(html, /Main Canvas/);
+  assert.match(html, /id="pane-picker"/);
+  assert.match(html, /id="open-app-slot"/);
+  assert.match(html, /<iframe id="canvas-frame"/);
   assert.match(html, /Reset setup/);
   assert.match(html, /Owner and AI/);
-  assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission|Canvas|Terminal/i);
+  assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission|Terminal/i);
   assert.doesNotMatch(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /innerHTML/);
   assert.doesNotMatch(readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8"), /url\(|#[0-9a-f]{3,6}\b/i);
+});
+
+// ---- the Main Canvas box (card t_b1f33ebd) ----------------------------------------------------------------------
+
+const PANES = [
+  { pane_id: "p3", node_id: "n-1", title: "My app", url: "http://127.0.0.1:5000/", opened_by: "owner", lease: { state: "agent", holder: "agent" } },
+  { pane_id: "p2", node_id: "n-1", title: "Grafana", url: "http://127.0.0.1:3000/", opened_by: "overlord", lease: { state: "agent", holder: "agent" } },
+  { pane_id: "p1", node_id: "n-1", title: "tool", url: "http://127.0.0.1:8000/", opened_by: "mission", lease: { state: "agent", holder: "agent" } },
+];
+
+function canvasFetch(state) {
+  return fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: state.panes } }),
+    "POST /mission/api/minion/open-app": () => ({ status: 200, body: { pane_id: "p9", node_id: "n-1", url: "http://127.0.0.1:9/", title: "Nine" } }),
+    "POST /mission/api/minion/close-app": () => ({ status: 200, body: { pane_id: "p3" } }),
+  });
+}
+
+test("the picker lists every pane on this machine with who opened it, and the newest shows in the canvas", async () => {
+  const d = makeDom();
+  const f = canvasFetch({ panes: PANES });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  const opts = d.picker.querySelectorAll("option");
+  assert.deepEqual(opts.map((o) => o.value), ["", "n-1\0p3", "n-1\0p2", "n-1\0p1"]);
+  assert.match(opts[1].textContent, /My app · http:\/\/127\.0\.0\.1:5000\/ · by owner/);
+  assert.match(opts[2].textContent, /by overlord/);
+  assert.match(opts[3].textContent, /by mission/);
+  assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00p3&embed=1");
+  assert.equal(d.frame.hidden, false);
+  assert.equal(d.canvasEmpty.hidden, true);
+  assert.equal(d.doc.body.all().some((e) => e.innerHTMLWrites > 0), false);
+});
+
+test("choosing another pane (the overlord's) embeds its canvas; No pane shows the empty box", async () => {
+  const d = makeDom();
+  const page = mountMinionOperate({ doc: d.doc, fetch: canvasFetch({ panes: PANES }), pollMs: 0 });
+  await page.ready;
+  d.picker.value = "n-1\0p2";
+  d.picker.dispatch("change");
+  await page.refresh();
+  assert.equal(page.state().selected, "n-1\0p2");
+  assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00p2&embed=1");
+  d.picker.value = "";
+  d.picker.dispatch("change");
+  await page.refresh();
+  assert.equal(d.frame.hidden, true);
+  assert.equal(d.canvasEmpty.hidden, false);
+});
+
+test("a refresh picks up a pane the overlord opened since, without moving the chosen pane", async () => {
+  const d = makeDom();
+  const state = { panes: PANES.slice(1) };
+  const page = mountMinionOperate({ doc: d.doc, fetch: canvasFetch(state), pollMs: 0 });
+  await page.ready;
+  assert.equal(d.picker.querySelectorAll("option").length, 3);
+  state.panes = PANES;
+  await page.refresh();
+  assert.equal(d.picker.querySelectorAll("option").length, 4);
+  assert.equal(page.state().selected, "n-1\0p2");
+});
+
+test("Open app... mounts open-app.mjs on a local adapter: this machine only, the address (and name) goes to the local open-app", async () => {
+  const d = makeDom();
+  const state = { panes: PANES };
+  const f = canvasFetch(state);
+  let mounted;
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    mountOpenApp: (doc, slot, o) => {
+      mounted = { slot, o, closable: null };
+      return { setClosable: (on) => (mounted.closable = on), close() {} };
+    },
+  });
+  await page.ready;
+  assert.equal(mounted.slot, d.openSlot);
+  assert.equal(mounted.o.getMissionId(), "local");
+  // one machine, this one
+  const machines = await (await mounted.o.fetch("/mission/api/machines")).json();
+  assert.deepEqual(machines.machines.map((m) => [m.node_id, m.online]), [["n-1", true]]);
+  assert.equal((await (await mounted.o.fetch("/mission/api/missions/local/open-app?node_id=n-1")).json()).open, true);
+  d.appName.value = "Nine";
+  const out = await mounted.o.fetch("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n-1", url: "http://127.0.0.1:9/", canvas: "main" }) });
+  assert.equal(out.ok, true);
+  const post = f.calls.find((c) => c.method === "POST" && c.url === "/mission/api/minion/open-app");
+  assert.deepEqual(post.body, { url: "http://127.0.0.1:9/", title: "Nine" });
+  // opened: the new pane is selected at once; owner panes are closable, the overlord's are not
+  state.panes = [{ pane_id: "p9", node_id: "n-1", title: "Nine", url: "http://127.0.0.1:9/", opened_by: "owner" }, ...PANES];
+  await mounted.o.onOpened({ pane_id: "p9", node_id: "n-1" });
+  assert.equal(page.state().selected, "n-1\0p9");
+  assert.equal(mounted.closable, true);
+  d.picker.value = "n-1\0p2"; // the overlord's pane: no Close app
+  d.picker.dispatch("change");
+  assert.equal(mounted.closable, false);
+  d.picker.value = "n-1\0p3";
+  d.picker.dispatch("change");
+  assert.equal(mounted.closable, true);
+  await mounted.o.onClose();
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/minion/close-app" && c.body.pane_id === "p3"));
+});
+
+test("helpers: pane key, embed href, label and the local open-app fetch passes other calls through", async () => {
+  assert.equal(paneKey({ node_id: "n", pane_id: "p" }), "n\0p");
+  assert.equal(paneKey({}), "");
+  assert.equal(embedHref(""), "");
+  assert.equal(paneLabel({ pane_id: "p", title: "T", url: "http://a/", opened_by: "overlord" }), "T · http://a/ · by overlord");
+  const seen = [];
+  const f = localOpenAppFetch(async (u) => (seen.push(u), { ok: true }), () => "n", () => "");
+  await f("/mission/api/other");
+  assert.deepEqual(seen, ["/mission/api/other"]);
 });
 
 test("minion page Menu drop-down stacks above the Agent Chat and Tasks columns", () => {

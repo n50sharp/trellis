@@ -47,6 +47,23 @@
         <p id="tasks-empty" class="tasks-empty">No tasks yet. The overlord will assign work to this machine.</p>
       </section>
 
+      <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
+        <div class="panel-header canvas-bar">
+          <h2>Main Canvas</h2>
+          <div class="canvas-controls">
+            <select id="pane-picker" aria-label="Main Canvas pane">
+              <option value="">No pane</option>
+            </select>
+            <input id="open-app-name" class="open-app-name" type="text" autocomplete="off" placeholder="Name (optional)" aria-label="Name of the app to open" />
+            <span id="open-app-slot" class="open-app-slot"></span>
+          </div>
+        </div>
+        <div id="canvas-view-main" class="canvas-view">
+          <iframe id="canvas-frame" title="Main Canvas" hidden></iframe>
+          <div id="canvas-empty" class="canvas-empty">No app is open on this machine yet. Use Open app... to open one.</div>
+        </div>
+      </section>
+
       <aside id="assist-panel" class="card panel assist-panel" aria-label="Agent Chat">
         <div id="assist-slot" class="assist-slot"></div>
       </aside>

@@ -1,6 +1,9 @@
 // Minion Operation page (served as /mission/static/operate.html on a minion): the tasks assigned to this machine
 // with their state, plus the Agent Chat. No plan board, team or fleet controls. Menu: Settings (Owner and AI, Join)
 // and Reset setup (POST /mission/api/flow/reset {"confirm":"reset"}, the same API as the overlord).
+// The Main Canvas box (card t_b1f33ebd): a pane picker over every pane open on THIS machine (the owner's, the overlord's,
+// a mission's), "Open app..." (the overlord page's open-app.mjs on a local adapter, no machine picker) and the canvas page
+// embedded for the selected pane, with Take over / Hand back inside it. All of it talks to this page's own loopback server.
 // All text goes in through textContent.
 
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
@@ -23,7 +26,51 @@ function defaultNavigate(url) {
   else globalThis.location.href = url;
 }
 
-/** opts = { doc, fetch, navigate, mountAssist, pollMs }. pollMs 0 turns the refresh timer off. */
+const OPENED_BY_LABEL = { owner: "owner", overlord: "overlord", mission: "mission" };
+
+export function paneKey(pane) {
+  return pane?.pane_id ? `${pane.node_id || ""}\0${pane.pane_id}` : "";
+}
+
+/** The canvas page for one pane, embedded (the overlord's Operation page uses the same URL shape). */
+export function embedHref(key) {
+  return key ? `/canvas/?pane=${encodeURIComponent(key)}&embed=1` : "";
+}
+
+/** "Title · address · by owner|overlord|mission" */
+export function paneLabel(pane) {
+  const by = OPENED_BY_LABEL[pane.opened_by] ?? "mission";
+  const title = pane.title || pane.url || pane.pane_id;
+  return [title, pane.url && pane.url !== title ? pane.url : "", `by ${by}`].filter(Boolean).join(" · ");
+}
+
+/**
+ * Open-app.mjs speaks the overlord's mission API. On a minion the same widget gets a fetch that answers it from this
+ * machine: one machine (this one), no allow box (prototype open mode), and Open goes to /mission/api/minion/open-app.
+ */
+export function localOpenAppFetch(doFetch, getNode, getName) {
+  const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  return async (url, init = {}) => {
+    const path = String(url);
+    const method = init.method ?? "GET";
+    if (method === "GET" && path === "/mission/api/machines") {
+      return json(200, { machines: [{ node_id: getNode(), host: "This machine", role: "minion", online: true, state: "active" }] });
+    }
+    if (method === "GET" && /^\/mission\/api\/missions\/[^/]+\/open-app\?/.test(path)) return json(200, { apps: [], open: true });
+    if (method === "POST" && /^\/mission\/api\/missions\/[^/]+\/open-app$/.test(path)) {
+      const body = JSON.parse(init.body || "{}");
+      const name = String(getName?.() || "").trim();
+      return doFetch("/mission/api/minion/open-app", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ url: body.url, ...(name ? { title: name } : {}) }),
+      });
+    }
+    return doFetch(url, init);
+  };
+}
+
+/** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, pollMs }. pollMs 0 turns the refresh timer off. */
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -44,7 +91,18 @@ export function mountMinionOperate(opts = {}) {
     dialogError: byId("reset-error"),
     cancel: byId("reset-cancel"),
     confirm: byId("reset-confirm"),
+    picker: byId("pane-picker"),
+    frame: byId("canvas-frame"),
+    canvasEmpty: byId("canvas-empty"),
+    openSlot: byId("open-app-slot"),
+    appName: byId("open-app-name"),
   };
+  let panes = [];
+  let nodeId = "local";
+  let selected = ""; // pane key; "" = nothing chosen yet
+  let chosenNone = false;
+  let paintedSig = "";
+  let openApp = null;
   let tasks = [];
   let resetting = false;
 
@@ -85,6 +143,90 @@ export function mountMinionOperate(opts = {}) {
     } catch {
       /* keep the list on screen; the next refresh tries again */
     }
+  }
+
+  const owned = (key) => panes.some((p) => paneKey(p) === key && p.opened_by === "owner");
+
+  function paintCanvas() {
+    if (!dom.picker) return;
+    const keys = panes.map(paneKey);
+    if (selected && !keys.includes(selected)) selected = "";
+    if (!selected && !chosenNone && keys.length) selected = keys[0]; // newest first
+    const sig = JSON.stringify([panes.map((p) => [paneKey(p), paneLabel(p)]), selected]);
+    if (sig !== paintedSig) {
+      paintedSig = sig;
+      const none = node(doc, "option", "", "No pane");
+      none.value = "";
+      dom.picker.replaceChildren(none, ...panes.map((p) => {
+        const o = node(doc, "option", "", paneLabel(p));
+        o.value = paneKey(p);
+        return o;
+      }));
+      dom.picker.value = selected;
+    }
+    openApp?.setClosable(Boolean(selected) && owned(selected));
+    const href = embedHref(selected);
+    if (dom.frame) {
+      if (href && dom.frame.getAttribute("src") !== href) dom.frame.setAttribute("src", href);
+      if (!href) dom.frame.removeAttribute?.("src");
+      dom.frame.hidden = !href;
+    }
+    if (dom.canvasEmpty) dom.canvasEmpty.hidden = Boolean(href);
+  }
+
+  async function loadPanes() {
+    if (!doFetch || !dom.picker) return;
+    try {
+      const res = await doFetch("/mission/api/minion/panes", { headers: { Accept: "application/json" } });
+      if (!res?.ok) return;
+      const data = await res.json();
+      panes = Array.isArray(data?.panes) ? data.panes : [];
+      if (data?.node_id) nodeId = data.node_id;
+      for (const p of panes) if (!p.node_id) p.node_id = nodeId;
+      paintCanvas();
+    } catch {
+      /* keep the box as it is; the next refresh tries again */
+    }
+  }
+
+  async function onOpened(pane) {
+    chosenNone = false;
+    selected = paneKey({ node_id: pane.node_id || nodeId, pane_id: pane.pane_id });
+    await loadPanes();
+    if (dom.appName) dom.appName.value = "";
+  }
+
+  async function closeSelected() {
+    const id = selected.split("\0")[1];
+    if (!id || !doFetch || !owned(selected)) return;
+    try {
+      await doFetch("/mission/api/minion/close-app", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ pane_id: id }),
+      });
+    } catch (err) {
+      feedback(dom.feedback, `Could not close the app: ${err?.message ?? err}`, "err");
+    }
+    selected = "";
+    await loadPanes();
+  }
+
+  dom.picker?.addEventListener("change", () => {
+    selected = dom.picker.value || "";
+    chosenNone = !selected;
+    paintCanvas();
+  });
+
+  if (dom.openSlot && opts.mountOpenApp && doFetch) {
+    openApp = opts.mountOpenApp(doc, dom.openSlot, {
+      canvas: "main",
+      apiBase: "/mission/api",
+      fetch: localOpenAppFetch(doFetch, () => nodeId, () => dom.appName?.value),
+      getMissionId: () => "local",
+      onOpened: (pane) => void onOpened(pane),
+      onClose: () => void closeSelected(),
+    });
   }
 
   async function loadFlow() {
@@ -155,24 +297,26 @@ export function mountMinionOperate(opts = {}) {
   }
 
   paintTasks();
-  const ready = Promise.all([loadTasks(), loadFlow()]).then(() => {});
+  const ready = Promise.all([loadTasks(), loadFlow(), loadPanes()]).then(() => {});
   const pollMs = opts.pollMs ?? 3000;
   let timer = null;
   if (pollMs > 0 && typeof setInterval === "function") {
     timer = setInterval(() => {
       void loadTasks();
       void loadFlow();
+      void loadPanes();
     }, pollMs);
     timer.unref?.();
   }
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadFlow()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes()]).then(() => {}),
     reset,
-    state: () => ({ tasks: tasks.slice(), resetting }),
+    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
     close() {
       if (timer) clearInterval(timer);
+      openApp?.close?.();
       assistHandle?.close?.();
     },
   };
@@ -182,7 +326,7 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
   import("./flow-nav.mjs")
     .then((m) => m.mountFlowNav(document.getElementById("flow-slot"), { current: "operate" }))
     .catch(() => {});
-  import("./assist-panel.mjs")
-    .then((m) => mountMinionOperate({ mountAssist: m.mountAssist }))
-    .catch(() => mountMinionOperate({}));
+  Promise.all([import("./assist-panel.mjs").catch(() => null), import("./open-app.mjs").catch(() => null)]).then(([assist, app]) =>
+    mountMinionOperate({ ...(assist ? { mountAssist: assist.mountAssist } : {}), ...(app ? { mountOpenApp: app.mountOpenApp } : {}) }),
+  );
 }

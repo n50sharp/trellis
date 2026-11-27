@@ -198,6 +198,7 @@ async function main(): Promise<void> {
       runner: fleetHandle.runner ?? null,
       control: agentControl,
       ...(panes ? { browserExt: panes.browserExt.http } : {}),
+      ...(panes?.controller ? { panes: panes.controller as unknown as import("./wire_ui_minion.ts").LocalPaneController, coreEndpoint: auxCoreClient.endpoint } : {}),
       turns: () => (pageTurns ??= connectAuxRpc(auxSocketForTurns).then(createAuxTurns)),
       stateDir: auxApiServer?.stateDir,
       configDir: auxApiServer?.configDir,

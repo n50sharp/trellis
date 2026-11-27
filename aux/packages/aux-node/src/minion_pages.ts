@@ -35,6 +35,7 @@ const PAGES: Record<string, string> = {
   "flow-nav.mjs": "flow-nav.mjs", // replaced by the minion bar (MINION_UI_FILES): Welcome, Join, Operation
   "flow-nav.css": "flow-nav.css",
   "assist-panel.mjs": "assist-panel.mjs",
+  "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "assist-panel.css": "assist-panel.css",
 };
 
@@ -81,7 +82,32 @@ export function loadMinionPagesConfig(configDir: string | undefined): MinionPage
   return cfg;
 }
 
+/** One pane open on this machine, as the minion page lists it (card t_b1f33ebd). */
+export interface MinionPaneRow {
+  pane_id: string;
+  title: string;
+  url: string;
+  /** Who opened it: the owner here, the overlord's Open app, or a mission task. */
+  opened_by: "owner" | "overlord" | "mission";
+  opened_at: string;
+  lease: { state: "agent" | "human" | "paused"; holder: string; lease_id?: string };
+  nav_error?: { code: string; message: string; url: string };
+}
+
+/** The local pane controller as the page uses it: no core round trip for list, open, close, lease and input. */
+export interface MinionPaneHost {
+  list(): MinionPaneRow[];
+  open(input: { url: string; title?: string }): Promise<{ pane_id: string; url: string; title: string }>;
+  close(paneId: string): Promise<void>;
+  lease(paneId: string, body: Record<string, unknown>): Promise<{ ok: true; [k: string]: unknown } | { ok: false; error: string; holder?: string }>;
+  input(paneId: string, leaseId: string, body: Record<string, unknown>): Promise<{ ok: true; events: number } | { ok: false; reason: string }>;
+}
+
 export interface MinionPagesOptions extends MinionUiDeps {
+  /** The canvas box: the node's pane host, the canvas routes (static page, frames) and this node's id. */
+  panesHost?: MinionPaneHost;
+  canvas?: import("../../canvas/src/server/index.ts").CanvasRoutes;
+  nodeId?: () => Promise<string>;
   /** TCP port on 127.0.0.1 (0 picks a free one). Default 4480. */
   port?: number;
   staticDir?: string;
@@ -110,6 +136,27 @@ function redirect(res: http.ServerResponse, to: string): void {
 function plain(res: http.ServerResponse, status: number, code: string, message: string): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify({ error: { code, message } }));
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req: http.IncomingMessage, max = 16 * 1024): Promise<Record<string, unknown> | null> {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of req) {
+    n += (c as Buffer).length;
+    if (n > max) return null;
+    chunks.push(c as Buffer);
+  }
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 function sendFile(file: string, method: string, res: http.ServerResponse): void {
@@ -160,6 +207,76 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     }
   };
 
+  /** Pane list, Open app / Close app, and the canvas (page, frames, lease, input) of this machine's own panes. */
+  const canvasRoute = async (req: http.IncomingMessage, res: http.ServerResponse, method: string, pathname: string): Promise<boolean> => {
+    const host = opts.panesHost!;
+    const node = async (): Promise<string> => (await opts.nodeId?.().catch(() => "")) || "local";
+    const fail = (err: unknown): void => {
+      const o = err as { code?: unknown; message?: unknown; paneId?: unknown };
+      const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
+      sendJson(res, code === "E_BAD_REQUEST" ? 400 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err), ...(typeof o?.paneId === "string" ? { pane_id: o.paneId } : {}) } });
+    };
+    if (pathname === "/mission/api/minion/panes" && method === "GET") {
+      const nodeId = await node();
+      sendJson(res, 200, { node_id: nodeId, panes: host.list().map((p) => ({ ...p, node_id: nodeId })) });
+      return true;
+    }
+    if (pathname === "/mission/api/minion/open-app" && method === "POST") {
+      const body = await readJson(req);
+      if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body"), true;
+      try {
+        const out = await host.open({ url: String(body.url ?? ""), ...(typeof body.title === "string" ? { title: body.title } : {}) });
+        sendJson(res, 200, { ...out, node_id: await node(), source: "owner_open_app", opened_by: "owner" });
+      } catch (err) {
+        fail(err);
+      }
+      return true;
+    }
+    if (pathname === "/mission/api/minion/close-app" && method === "POST") {
+      const body = await readJson(req);
+      if (!body || typeof body.pane_id !== "string") return plain(res, 400, "E_BAD_REQUEST", "pane_id is required"), true;
+      try {
+        await host.close(body.pane_id);
+        sendJson(res, 200, { pane_id: body.pane_id });
+      } catch (err) {
+        fail(err);
+      }
+      return true;
+    }
+    if (pathname !== "/canvas" && !pathname.startsWith("/canvas/")) return false;
+    const sub = pathname.slice("/canvas".length);
+    if (method === "POST") {
+      const m = /^\/([^/]+)\/([^/]+)\/(lease|input)$/.exec(sub);
+      if (!m) return plain(res, 404, "E_NOT_FOUND", "not found"), true;
+      const paneId = decodeURIComponent(m[2]!);
+      const body = await readJson(req);
+      if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body"), true;
+      if (m[3] === "lease") {
+        const out = await host.lease(paneId, body);
+        sendJson(res, out.ok ? 200 : out.error === "E_NOT_FOUND" ? 404 : 409, out);
+        return true;
+      }
+      const leaseId = new URL(req.url ?? "/", "http://x").searchParams.get("lease_id") ?? "";
+      const out = await host.input(paneId, leaseId, body);
+      if (out.ok) sendJson(res, 200, out);
+      else sendJson(res, 409, { error: "E_CONFLICT", message: `input dropped: ${out.reason}` });
+      return true;
+    }
+    if (method !== "GET" && method !== "HEAD") return false;
+    if (sub === "/api/panes") {
+      // The local controller is the source of truth: a pane shows here even before its first frame reached the cache.
+      const nodeId = await node();
+      const known = new Map(opts.canvas!.cache.listPanes().map((p) => [p.pane_id, p]));
+      const panes = host.list().map((r) => {
+        const c = known.get(r.pane_id);
+        return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown>;
+      });
+      sendJson(res, 200, { login: "owner", panes });
+      return true;
+    }
+    return opts.canvas!.handle(req, res);
+  };
+
   const route = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     if (!hostOk(req)) return plain(res, 403, "E_FORBIDDEN", "this page answers on 127.0.0.1 only");
     const method = req.method ?? "GET";
@@ -173,6 +290,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
     }
     if (opts.browserExt && (await opts.browserExt.handle(req, res))) return;
+    if (opts.panesHost && opts.canvas && (await canvasRoute(req, res, method, pathname))) return;
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");

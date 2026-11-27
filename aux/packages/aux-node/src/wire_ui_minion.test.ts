@@ -242,3 +242,150 @@ test("terminal.run with open_app opens a pane (not a command) and answers termin
     assert.deepEqual(errors, []);
   } finally { await off(); }
 });
+
+// ---- the canvas box of the minion page (card t_b1f33ebd) ---------------------------------------------------------
+
+async function canvasRig() {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmc-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const ledger: unknown[] = [];
+  const core = new FakeCore([]);
+  core.call = (async (method: string, params: unknown) => {
+    if (method === "fleet.status") return { state: "connected", overlord: "ov-1", node_id: "n-1" };
+    if (method === "ledger.append") {
+      ledger.push(params);
+      return [{ event_id: `ev${ledger.length}` }];
+    }
+    return {};
+  }) as never;
+  // a fake pane controller: two panes (one the overlord opened, one a mission) and a real lease state machine
+  const cdp: Array<{ method: string; params?: unknown }> = [];
+  let lease: { state: "agent" | "human"; holder: string; leaseId?: string } = { state: "agent", holder: "agent" };
+  const opened: Array<Record<string, unknown>> = [];
+  const rows: Array<Record<string, unknown>> = [
+    { pane_id: "p-ov", title: "Grafana", url: "http://127.0.0.1:3000/", app: "http://127.0.0.1:3000", source: "owner_open_app", opened_by: "alice", opened_at: "2026-11-27T10:00:00Z", lease: { state: "agent", holder: "agent" } },
+    { pane_id: "p-task", title: "tool", url: "http://127.0.0.1:8000/", app: "http://127.0.0.1:8000", source: "mission_task", opened_by: "", opened_at: "2026-11-27T09:00:00Z", lease: { state: "agent", holder: "agent" } },
+  ];
+  const controller = {
+    list: () => rows.map((r) => (r.pane_id === "p-ov" ? { ...r, lease: { state: lease.state, holder: lease.holder, ...(lease.leaseId ? { lease_id: lease.leaseId } : {}) } } : r)),
+    async open(p: { url: string; stamp?: Record<string, string> }) {
+      opened.push(p);
+      rows.push({ pane_id: `p-new${opened.length}`, title: p.stamp?.title, url: p.url, app: p.url, source: "owner_open_app", opened_by: p.stamp?.opened_by, opened_at: "2026-11-27T11:00:00Z", lease: { state: "agent", holder: "agent" } });
+      return { pane: { pane_id: `p-new${opened.length}`, title: p.stamp?.title } };
+    },
+    async close(id: string) {
+      rows.splice(rows.findIndex((r) => r.pane_id === id), 1);
+    },
+    async applyLease(req: { pane_id: string; op: string }) {
+      if (req.pane_id !== "p-ov") return { ok: false, error: "E_NOT_FOUND" };
+      if (req.op === "take_over") lease = { state: "human", holder: "owner", leaseId: "L1" };
+      else if (req.op === "hand_back") lease = { state: "agent", holder: "agent" };
+      return { ok: true, state: lease.state, holder: lease.holder, lease_id: lease.leaseId ?? "", since: "now", event_id: "e" };
+    },
+    get: (id: string) =>
+      id === "p-ov"
+        ? { id, agentId: "worker", ev: {}, actor: { nextStep: 1 }, clock: () => 0, page: { send: async (method: string, params?: unknown) => (cdp.push({ method, params }), {}), on: () => () => {} }, lease: { state: () => lease, humanInput() {} } }
+        : undefined,
+  };
+  let push: (m: unknown) => void = () => {};
+  const watches: unknown[] = [];
+  const canvasCore = {
+    fleetStatus: async () => ({ nodes: [] }),
+    publishWatch: async (to: string, payload: unknown) => (watches.push({ to, payload }), true),
+    subscribeLive: async (_k: string[], on: (m: unknown) => void) => ((push = on), { close() {} }),
+  };
+  const w = await wireMinionPages({
+    port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => ["worker"] }),
+    stateDir: path.join(dir, "state"), configDir, panes: controller as never, canvasCore: canvasCore as never, onError() {},
+  } as never);
+  assert.ok(w);
+  const base = `http://127.0.0.1:${w.handle.port}`;
+  return { w, base, opened, cdp, ledger, watches, push: (m: unknown) => push(m), done: async () => { await w.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test("minion page lists the overlord's pane, a mission's pane and a local one with who opened it, newest first", async () => {
+  const r = await canvasRig();
+  try {
+    const open = await fetch(`${r.base}/mission/api/minion/open-app`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: "http://127.0.0.1:5000/app", title: "My app" }) });
+    assert.equal(open.status, 200);
+    const out = await open.json();
+    assert.equal(out.pane_id, "p-new1");
+    assert.equal(out.node_id, "n-1");
+    // Open app opened the pane on the local controller, stamped as the owner's
+    assert.equal(r.opened.length, 1);
+    assert.equal(r.opened[0]!.agentId, "worker");
+    assert.deepEqual(r.opened[0]!.stamp, { source: "owner_open_app", url: "http://127.0.0.1:5000/app", title: "My app", opened_by: "minion-page-owner" });
+    const list = await (await fetch(`${r.base}/mission/api/minion/panes`)).json();
+    assert.equal(list.node_id, "n-1");
+    assert.deepEqual(list.panes.map((p: { pane_id: string; opened_by: string; title: string }) => [p.pane_id, p.opened_by, p.title]), [
+      ["p-new1", "owner", "My app"],
+      ["p-ov", "overlord", "Grafana"],
+      ["p-task", "mission", "tool"],
+    ]);
+    const bad = await fetch(`${r.base}/mission/api/minion/open-app`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: "file:///etc/passwd" }) });
+    assert.equal(bad.status, 400);
+    const close = await fetch(`${r.base}/mission/api/minion/close-app`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane_id: "p-new1" }) });
+    assert.equal(close.status, 200);
+    assert.equal((await (await fetch(`${r.base}/mission/api/minion/panes`)).json()).panes.length, 2);
+  } finally {
+    await r.done();
+  }
+});
+
+test("the canvas route serves the page, lists local panes and streams frames of a local pane", async () => {
+  const r = await canvasRig();
+  try {
+    const page = await fetch(`${r.base}/canvas/?pane=${encodeURIComponent("n-1\0p-ov")}&embed=1`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<html/i);
+    const panes = await (await fetch(`${r.base}/canvas/api/panes`)).json();
+    assert.deepEqual(panes.panes.map((p: { pane_id: string; node_id: string }) => [p.node_id, p.pane_id]), [["n-1", "p-ov"], ["n-1", "p-task"]]);
+    const ac = new AbortController();
+    const frame = { from: "n-1", header: { kind: "live.frame", pane_id: "p-ov", seq: 1, w: 2, h: 2, body_type: "image/jpeg", lease: { state: "agent", holder: "agent" } }, body: new Uint8Array([1, 2, 3]) };
+    // the viewer registers when the stream opens: keep publishing frames while the test reads
+    const tick = setInterval(() => r.push(frame), 50);
+    const res = await fetch(`${r.base}/canvas/n-1/p-ov/stream?profile=full`, { signal: ac.signal });
+    assert.equal(res.status, 200);
+    assert.ok(r.watches.length >= 1, "the viewer asks the node to watch the pane");
+    const reader = res.body!.getReader();
+    let got = "";
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !got.includes("p-ov")) {
+      const next = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+      if (!next || next.done) break;
+      got += Buffer.from(next.value!).toString("latin1");
+    }
+    clearInterval(tick);
+    assert.match(got, /p-ov/);
+    ac.abort();
+  } finally {
+    await r.done();
+  }
+});
+
+test("take over, then input is accepted, then hand back, all on the local pane lease", async () => {
+  const r = await canvasRig();
+  try {
+    const post = (p: string, body: unknown) => fetch(`${r.base}${p}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const tap = { events: [{ type: "tap", x: 10, y: 12 }] };
+    // no lease yet: the input is refused
+    assert.equal((await post("/canvas/n-1/p-ov/input?lease_id=", tap)).status, 409);
+    const took = await (await post("/canvas/n-1/p-ov/lease", { op: "take_over" })).json();
+    assert.deepEqual([took.ok, took.state, took.holder, took.lease_id], [true, "human", "owner", "L1"]);
+    const sent = await post("/canvas/n-1/p-ov/input?lease_id=L1", tap);
+    assert.equal(sent.status, 200);
+    assert.ok(r.cdp.some((c) => c.method === "Input.dispatchMouseEvent"), "the click reached the pane's CDP session");
+    assert.equal(r.ledger.length, 1, "the human action is in the ledger");
+    // a stale lease id is refused
+    assert.equal((await post("/canvas/n-1/p-ov/input?lease_id=OLD", tap)).status, 409);
+    const back = await (await post("/canvas/n-1/p-ov/lease", { op: "hand_back", lease_id: "L1", note: "done" })).json();
+    assert.deepEqual([back.ok, back.state], [true, "agent"]);
+    assert.equal((await post("/canvas/n-1/p-ov/input?lease_id=L1", tap)).status, 409);
+    assert.equal((await post("/canvas/n-1/nope/lease", { op: "take_over" })).status, 404);
+  } finally {
+    await r.done();
+  }
+});

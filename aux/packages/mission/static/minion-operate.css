@@ -205,7 +205,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) 380px;
   gap: 12px;
 }
 
@@ -329,7 +329,162 @@ body {
     grid-template-columns: 1fr;
   }
 
+  .canvas-panel {
+    min-height: 60vh;
+  }
+
   .assist-panel {
     height: 70vh;
   }
 }
+
+
+/* Main Canvas (card t_b1f33ebd): the same box as the overlord Operation page, 16:9, for the panes open on this machine. */
+.canvas-panel {
+  position: relative;
+  z-index: 1;
+}
+
+.canvas-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.canvas-controls select,
+.canvas-controls input {
+  min-width: 0;
+  max-width: 260px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-2, transparent);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+.canvas-view {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.canvas-view iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* the minion has one machine: the machine row of Open app... stays out of the way */
+.open-app-row:has(.open-app-machine) {
+  display: none;
+}
+
+/* "Open app..." form (open-app.mjs, same rules as the overlord Operation page) */
+/* "Open app..." (card t_da4bf081): a form dropping from the canvas header, over the canvas, ember.css tokens only. */
+.canvas-bar {
+  position: relative;
+}
+
+.open-app-slot,
+.open-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.open-app-form {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100% - 16px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.open-app-form[hidden],
+.open-app-form [hidden] {
+  display: none;
+}
+
+.open-app-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.open-app-row select,
+.open-app-row input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.open-app-allow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--attn);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--attn-text);
+}
+
+.open-app-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--block-text);
+  overflow-wrap: anywhere;
+}
+
+.open-app-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.open-app-actions button[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Connect my browser (browser extension, card t_67ea0d28) */
+.browser-dialog { max-width: 34rem; }
+.browser-steps { margin: 0.5rem 0 0.75rem 1.1rem; padding: 0; display: grid; gap: 0.4rem; }
+.browser-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0 0 0.5rem; }
+.browser-facts dt { color: var(--muted); }
+.browser-facts dd { margin: 0; }
+.browser-ticket { font-size: 1.5rem; letter-spacing: 0.12em; font-weight: 600; }
+.browser-timer { margin-left: 0.5rem; color: var(--muted); font-size: 0.85rem; }
+.browser-status { margin: 0.25rem 0; }
+.browser-tabs { margin: 0 0 0.5rem 1.1rem; padding: 0; max-height: 8rem; overflow: auto; }
