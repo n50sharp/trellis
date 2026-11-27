@@ -40,9 +40,9 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
 | R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | released v0.10.0 (ryzen + Linux minion) |
-| R26 | 27 Nov | Show the version number in the title of every Trellis panel/page and the browser extension | planned for v0.10.1 |
-| R27 | 27 Nov | Nous model picker lists the whole Nous model list, fetched live from the Nous API (or MCP) | planned for v0.10.1 |
-| R29 | 27 Nov | Change the colour scheme to ember, in a lighter tone (today's ember is too dark); all Trellis pages and the browser extension | planned for v0.10.1 |
+| R26 | 27 Nov | Show the version number in the title of every Trellis panel/page and the browser extension | approved for v0.10.1, building |
+| R27 | 27 Nov | Nous model picker lists the whole Nous model list, fetched live from the Nous API (or MCP) | approved for v0.10.1, building |
+| R29 | 27 Nov | Change the colour scheme to ember, in a lighter tone (today's ember is too dark); all Trellis pages and the browser extension | approved for v0.10.1; 3 lighter options being made for Cheng to pick |
 | R28 | 27 Nov | Non-web apps that Trellis can control (desktop / native apps, not just web pages) | planned for v0.11.0 |
 | R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked |
 |  |  | R24 comparison written (not built): `docs/harness-vs-hermes.md`, batches A (chat remembers, real model size up to 1M), B (agents learn: starter/shared skills, lessons after each job), C (more tools). Cheng 27 Nov: keep all on the list, decide later | asked |
@@ -55,7 +55,7 @@ planner's skills.
 |---|---|---|---|
 | B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | released v0.10.0 (ryzen + Linux minion) |
 | B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | released v0.10.0 (ryzen + Linux minion) |
-| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Not fixed | planned for v0.10.1 (Cheng 27 Nov) |
+| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Not fixed | approved for v0.10.1, building |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
