@@ -17,6 +17,7 @@ import {
 import { compactText, escapeUntrustedFence, isSensitiveTarget, type TargetMetadata } from "./sensitive.ts";
 import {
   type BoundRef,
+  normalizeRef,
   type Point,
   type RefScope,
   RefStore,
@@ -32,6 +33,8 @@ export const PANE_ERROR_CODES = [
   "stale_ref", // ref taken before a navigation or a lease change
   "unknown_ref", // ref never issued for this pane
   "invalid_ref", // malformed ref
+  "target_not_found", // click by text: no interactive or clickable element shows that text
+  "ambiguous_target", // click by text: more than one element shows that text; the message lists them
   "page_changed", // document changed between snapshot and action
   "navigation_failed",
   "url_blocked", // metadata address, secret in URL, or a host the policy refuses
@@ -89,6 +92,8 @@ const MUTATING_KINDS = new Set<ActionKind>(["click", "type", "key", "scroll", "n
 export interface ClickAction {
   kind: "click";
   ref?: string;
+  /** Visible text of the element to click (R25): exact, then case-insensitive equal, then contains. */
+  text?: string;
   x?: number;
   y?: number;
   button?: "left" | "middle" | "right";
@@ -199,6 +204,10 @@ export interface ActionSuccessResult extends ActionLedgerFields {
   url?: string;
   title?: string;
   navigated?: boolean;
+  /** The ref was stale; the element was found again by role and name (R25). */
+  healed?: { from: string; to: string };
+  /** Page size in CSS px, stated on a screenshot so x/y clicks can be aimed. */
+  viewport?: { w: number; h: number };
   screenshot?: { data: Uint8Array; base64: string; mimeType: string };
   snapshot?: SnapshotResult;
   snapshot_error?: string;
@@ -274,7 +283,13 @@ export interface ActionExecutionOptions {
   skipSnapshot?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** The caller already ran resolveTarget (text click, stale-ref heal) for this request. */
+  targetResolved?: boolean;
 }
+
+export type ResolvedTarget =
+  | { ok: true; request: BatchStepAction | ScreenshotAction; healed?: { from: string; to: string } }
+  | { ok: false; error: { code: DriverErrorCode; message: string } };
 
 /** Trust-mode hook (spec 012, tasks.md Contracts). */
 export interface ActInfo {
@@ -625,6 +640,88 @@ export class PaneDriver {
     return { point: bound.point };
   }
 
+  /**
+   * Turns a click-by-text request into a click on a ref, and re-finds a stale ref by its role, name and nearest
+   * heading (R25). Both take a fresh snapshot; the fresh snapshot never clicks anything itself. A heal that is not
+   * exactly one match is a stale_ref carrying an excerpt of the fresh snapshot so the agent can pick.
+   */
+  async resolveTarget(request: BatchStepAction | ScreenshotAction, o: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ResolvedTarget> {
+    const timeoutMs = Math.max(1, Math.floor(o.timeoutMs ?? this.defaultTimeoutMs));
+    const fresh = async (): Promise<SnapshotResult> => {
+      await this.syncState();
+      return captureSnapshot({ cdp: this.cdp, refs: this.refs, scope: this.getScope(), budget: "snapshot", url: this.state.currentUrl || undefined, timeoutMs, signal: o.signal });
+    };
+    const fail = (code: DriverErrorCode, message: string): ResolvedTarget => ({ ok: false, error: { code, message } });
+    const label = (r: { ref: string; role: string; name: string }) => `${r.ref} ${r.role}${r.name ? ` "${compactText(r.name, 80)}"` : ""}`;
+
+    const hasCoords = "x" in request && "y" in request && typeof request.x === "number" && typeof request.y === "number";
+    if (request.kind === "click" && typeof request.text === "string" && request.text.trim() && request.ref === undefined && !hasCoords) {
+      const want = compactText(request.text, 200);
+      try {
+        await fresh();
+      } catch (err) {
+        const m = mapCdpError(err);
+        return fail(m.code, m.message);
+      }
+      const all = this.refs.list(this.getScope()).filter((r) => !r.sensitive);
+      const lower = want.toLowerCase();
+      const tiers = [
+        all.filter((r) => compactText(r.name, 300) === want),
+        all.filter((r) => compactText(r.name, 300).toLowerCase() === lower),
+        all.filter((r) => compactText(r.name, 300).toLowerCase().includes(lower)),
+      ];
+      const hits = tiers.find((t) => t.length > 0) ?? [];
+      if (hits.length === 0) {
+        return fail("target_not_found", `No interactive or clickable element shows "${want}". Elements now: ${all.slice(0, 12).map(label).join("; ") || "(none)"}`);
+      }
+      if (hits.length > 1) {
+        return fail("ambiguous_target", `"${want}" matches ${hits.length} elements: ${hits.slice(0, 12).map(label).join("; ")}. Click one by ref.`);
+      }
+      const { text: _text, ...rest } = request;
+      return { ok: true, request: { ...rest, ref: hits[0]!.ref } };
+    }
+
+    const healable = request.kind === "click" || request.kind === "type" || request.kind === "select" || request.kind === "scroll" || request.kind === "screenshot";
+    if (!healable || !("ref" in request) || request.ref === undefined) return { ok: true, request };
+
+    const resolved = this.refs.resolve(this.getScope(), request.ref);
+    let old: BoundRef | undefined;
+    if (!resolved.ok) {
+      if (resolved.error !== "stale_ref") return { ok: true, request };
+      old = this.refs.lookupBound(this.state.paneId, request.ref) ?? undefined;
+    } else {
+      // The ref is current, but its node may be gone since (the page re-rendered without a navigation).
+      try {
+        const geom = await this.resolveBoxForRef(resolved.target, timeoutMs, o.signal);
+        if (!geom.stale) return { ok: true, request };
+      } catch {
+        return { ok: true, request };
+      }
+      old = resolved.target;
+    }
+    if (!old) return { ok: true, request };
+
+    let snap: SnapshotResult;
+    try {
+      snap = await fresh();
+    } catch (err) {
+      const m = mapCdpError(err);
+      return fail(m.code, m.message);
+    }
+    const oldName = compactText(old.name, 300);
+    let cands = old.sensitive || !oldName ? [] : this.refs.list(this.getScope()).filter((r) => !r.sensitive && r.role === old!.role && compactText(r.name, 300) === oldName);
+    if (cands.length > 1 && old.heading) {
+      const near = cands.filter((r) => r.heading === old!.heading);
+      if (near.length >= 1) cands = near;
+    }
+    if (cands.length === 1) {
+      const to = cands[0]!.ref;
+      return { ok: true, request: { ...request, ref: to }, healed: { from: normalizeRef(request.ref), to } };
+    }
+    const why = cands.length === 0 ? "no element has that role and name now" : `${cands.length} elements have that role and name now (${cands.slice(0, 8).map(label).join("; ")})`;
+    return fail("stale_ref", `Ref ${normalizeRef(request.ref)} (${old.role}${oldName ? ` "${compactText(oldName, 80)}"` : ""}) is stale and ${why}. Pick a ref from this fresh snapshot:\n${snap.text.slice(0, 2500)}`);
+  }
+
   private async runSingle(request: BatchStepAction | ScreenshotAction, options: ActionExecutionOptions): Promise<SingleActionResult> {
     await this.syncState();
     const timeoutMs = Math.max(1, Math.floor(request.timeoutMs ?? options.timeoutMs ?? this.defaultTimeoutMs));
@@ -678,10 +775,18 @@ export class PaneDriver {
     let label: string | undefined;
     let targetMeta: TargetMetadata | undefined;
 
+    let healed: { from: string; to: string } | undefined;
+    if (!options.targetResolved) {
+      const rt = await this.resolveTarget(request, { timeoutMs, signal: options.signal });
+      if (!rt.ok) return fail(rt.error.code, rt.error.message);
+      request = rt.request;
+      healed = rt.healed;
+    }
+
     if ("ref" in request && request.ref !== undefined) {
-      targetRef = request.ref;
+      targetRef = normalizeRef(request.ref);
       tier = "ax";
-      const resolved = this.refs.resolve(this.getScope(), request.ref);
+      const resolved = this.refs.resolve(this.getScope(), targetRef);
       if (!resolved.ok) {
         return fail(resolved.error, `Ref ${request.ref} is not valid (${resolved.error}).`, { tier, target_ref: targetRef });
       }
@@ -926,6 +1031,7 @@ export class PaneDriver {
     let landedUrl: string | undefined;
     let landedTitle: string | undefined;
     let screenshotOut: ActionSuccessResult["screenshot"];
+    let viewportOut: { w: number; h: number } | undefined;
 
     try {
       if (kind === "click") {
@@ -1164,6 +1270,16 @@ export class PaneDriver {
           mimeType: format === "png" ? "image/png" : "image/jpeg",
         };
         summary = label ? `Captured screenshot of ${label}` : "Captured screenshot";
+        if (!box) {
+          const lm = await this.cdp
+            .send<{ cssLayoutViewport?: { clientWidth?: number; clientHeight?: number }; layoutViewport?: { clientWidth?: number; clientHeight?: number } }>("Page.getLayoutMetrics", {}, callOpts)
+            .catch(() => null);
+          const v = lm?.cssLayoutViewport ?? lm?.layoutViewport;
+          if (Number(v?.clientWidth) > 0 && Number(v?.clientHeight) > 0) {
+            viewportOut = { w: Number(v!.clientWidth), h: Number(v!.clientHeight) };
+            summary = `${summary} (page is ${viewportOut.w}x${viewportOut.h} CSS px; x and y clicks use these units)`;
+          }
+        }
       }
     } catch (err) {
       const mapped = mapCdpError(err);
@@ -1207,7 +1323,7 @@ export class PaneDriver {
       point,
       box,
       label,
-      summary: boundSummary(summary),
+      summary: boundSummary(healed ? `${summary} (ref ${healed.from} was stale; used ${healed.to})` : summary),
       secret: isSecret,
       irreversible: isIrreversible,
       irreversible_class: classification.irreversibleClass,
@@ -1217,6 +1333,8 @@ export class PaneDriver {
       ...(landedTitle ? { title: landedTitle } : {}),
       ...(navigated ? { navigated } : {}),
       ...(screenshotOut ? { screenshot: screenshotOut } : {}),
+      ...(viewportOut ? { viewport: viewportOut } : {}),
+      ...(healed ? { healed } : {}),
       ...(snapshot ? { snapshot } : {}),
       ...(snapshotError ? { snapshot_error: snapshotError } : {}),
     };

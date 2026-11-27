@@ -251,6 +251,59 @@ test("sensitiveRefs reads the refs metadata as well as the text", () => {
   assert.deepEqual([...s].sort(), ["e4", "e5", "e6"]);
 });
 
+test("B2: every ref spelling reaches the extension as e<N>, and the sensitive refusal holds for each", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r, { snapshot: () => ({ ok: true, result: { text: "[@e1] textbox Email\n[@e2] textbox Password (password)", refs: [{ ref: "@e2", role: "textbox", name: "Password" }], url: "https://bank.example/login", title: "Login" } }) });
+    x.attach(5, "Login", "https://bank.example/login");
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    await r.svc.snapshot(id);
+    for (const spelling of ["e1", "@e1", "[e1]", "[@e1]"]) {
+      const ok = await r.svc.act(id, "overlord", { kind: "click", ref: spelling });
+      assert.equal(ok.ok, true, spelling);
+    }
+    assert.deepEqual(x.got.filter((m) => m.type === "act").map((m) => m.action), Array(4).fill({ kind: "click", ref: "e1" }));
+    await r.svc.snapshot(id);
+    for (const spelling of ["e2", "@e2", "[e2]"]) {
+      const bad = await r.svc.act(id, "overlord", { kind: "type", ref: spelling, text: "hunter2" });
+      assert.equal(bad.error?.code, "E_FORBIDDEN", spelling);
+    }
+    assert.equal(x.got.filter((m) => m.type === "act").length, 4, "no typing reached the extension");
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("R25: click by text and click at x,y are passed on and recorded; a screenshot states the page size", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r, {
+      snapshot: () => ({ ok: true, result: { text: "Page: Map\nViewport: 1280x720 CSS px (x and y clicks use these units)\n[e1] clickable \"Layers\"", url: "https://maps.example/", title: "Map" } }),
+      act: () => ({ ok: true, result: { summary: "ref e4 was stale; clicked e9 button \"Layers\"" } }),
+    });
+    x.attach(8, "Map", "https://maps.example/");
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    const byText = await r.svc.act(id, "overlord", { kind: "click", text: "Layers" });
+    assert.equal(byText.ok, true);
+    assert.match(byText.summary, /click text "Layers".*was stale/);
+    const xy = await r.svc.act(id, "overlord", { kind: "click", x: 612, y: 345 });
+    assert.equal(xy.ok, true);
+    assert.deepEqual(x.got.filter((m) => m.type === "act").map((m) => m.action), [{ kind: "click", text: "Layers" }, { kind: "click", x: 612, y: 345 }]);
+    assert.equal(r.audits.length, 2);
+    assert.equal(r.audits[0]!.payload.label, 'text "Layers"');
+    assert.match(String(r.audits[1]!.payload.summary), /click at \(612, 345\)/);
+    await r.svc.snapshot(id);
+    const shot = await r.svc.act(id, "overlord", { kind: "screenshot" });
+    assert.match(shot.summary, /1280x720 CSS px/);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
 test("detach removes the pane; a closed browser removes them all and ends the session", async () => {
   const r = await rig();
   try {

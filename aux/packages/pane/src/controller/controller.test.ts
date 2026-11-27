@@ -265,8 +265,10 @@ describe("A10 pane controller", () => {
     await assert.rejects(ctl.snapshot(id, AGENT), { code: "E_FORBIDDEN" });
     const back = await ctl.applyLease(human(id, "hand_back", { note: "order 1042 is fixed", lease_id: r.ok ? r.lease_id : "" }));
     assert.equal(back.ok, true);
-    const stale = await ctl.act(id, AGENT, { kind: "click", ref });
-    assert.equal(stale.error?.code, "stale_ref");
+    // R25: the old ref is re-found by role and name instead of failing, and says so.
+    const healed = await ctl.act(id, AGENT, { kind: "click", ref });
+    assert.equal(healed.ok, true, JSON.stringify(healed.error));
+    assert.match(healed.summary, /was stale/);
     const s1 = await ctl.snapshot(id, AGENT);
     assert.equal(s1.note, "order 1042 is fixed");
     const s2 = await ctl.snapshot(id, AGENT);
@@ -295,16 +297,40 @@ describe("A10 pane controller", () => {
     // The click followed an order link: the main frame navigates to a new document.
     core.browser.emit("Page.frameNavigated", { frame: { id: "main", url: "https://shop.example/orders/1042" } });
     await new Promise((r) => setTimeout(r, 20));
+    // The new document no longer has the search box (R25: an element that is still there would heal instead).
+    core.browser.removeNode(101);
     await ctl.snapshot(id, AGENT);
     const start = core.sink.log.length;
     const stale = await ctl.act(id, AGENT, { kind: "click", ref: search });
     assert.equal(stale.ok, false);
     assert.equal(stale.error?.code, "stale_ref");
     assert.ok(!core.sink.log.slice(start).some((l) => l.startsWith("cdp:Input.")), "no input dispatched");
-    const fresh = await refOf("Search orders");
-    assert.notEqual(fresh, search);
+    const fresh = await refOf("View order");
+    assert.notEqual(fresh, view);
     const ok = await ctl.act(id, AGENT, { kind: "click", ref: fresh });
     assert.equal(ok.ok, true, JSON.stringify(ok.error));
+    // The old view ref from before the navigation heals onto the same-named button of the new document.
+    const healed = await ctl.act(id, AGENT, { kind: "click", ref: view });
+    assert.equal(healed.ok, true, JSON.stringify(healed.error));
+    assert.match(healed.summary, /was stale/);
+  });
+
+  test("B2 + R25: every ref spelling works, a click by text works, an unknown or ambiguous text names the elements", async () => {
+    const { core, ctl, id, refOf } = await opened();
+    const ref = await refOf("View order");
+    for (const spelling of [ref, `@${ref}`, `[${ref}]`]) {
+      const out = await ctl.act(id, AGENT, { kind: "click", ref: spelling });
+      assert.equal(out.ok, true, `${spelling}: ${JSON.stringify(out.error)}`);
+    }
+    const byText = await ctl.act(id, AGENT, { kind: "click", text: "view order" });
+    assert.equal(byText.ok, true, JSON.stringify(byText.error));
+    const none = await ctl.act(id, AGENT, { kind: "click", text: "Teleport" });
+    assert.equal(none.error?.code, "target_not_found");
+    const start = core.sink.log.length;
+    const many = await ctl.act(id, AGENT, { kind: "click", text: "order" });
+    assert.equal(many.error?.code, "ambiguous_target");
+    assert.match(many.error?.message ?? "", /View order/);
+    assert.ok(!core.sink.log.slice(start).some((l) => l.startsWith("cdp:Input.")), "an ambiguous text clicks nothing");
   });
 
   test("a node gone since the snapshot fails with stale_ref and a fresh snapshot, never a click at old coordinates", async () => {

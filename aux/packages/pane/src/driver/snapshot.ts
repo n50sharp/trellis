@@ -44,6 +44,8 @@ export interface SnapshotElementInput {
   name: string;
   label?: string;
   tagName?: string;
+  /** Nearest heading above the element in document order (R25: re-finds a stale ref). */
+  heading?: string;
   inputType?: string;
   type?: string;
   autocomplete?: string;
@@ -72,6 +74,7 @@ export interface BoundRef {
   documentGeneration: number;
   backendDOMNodeId?: number;
   tagName?: string;
+  heading?: string;
   inputType?: string;
   autocomplete?: string;
   placeholder?: string;
@@ -131,6 +134,18 @@ export type RefResolveResult =
   | { ok: false; error: "invalid_ref" | "unknown_ref" | "stale_ref" };
 
 const REF_FORMAT_RE = /^e[1-9]\d*$/;
+const MAX_REMEMBERED_REFS_PER_PANE = 2_000;
+
+/**
+ * One spelling for refs (B2): "e29", "@e29" and "[e29]" (also "[@e29]") all name the same element.
+ * Returns the canonical `e<N>` form, or the trimmed input when it is not a ref (the caller rejects it).
+ */
+export function normalizeRef(raw: unknown): string {
+  let ref = typeof raw === "string" ? raw.trim() : "";
+  ref = ref.replace(/^\[\s*/, "").replace(/\s*\]$/, "").trim();
+  if (ref.startsWith("@")) ref = ref.slice(1).trim();
+  return ref.toLowerCase();
+}
 const MAX_REFS_PER_DOCUMENT = 500;
 const MAX_DOCUMENTS = 32;
 const FRAME_ELEMENT_SHARE = 0.25;
@@ -209,6 +224,8 @@ export class RefStore {
   private readonly issuedByPane = new Map<string, Map<string, number>>();
   // Ref numbers are pane-wide and never reused, so a new document never reissues an old ref name.
   private readonly nextByPane = new Map<string, number>();
+  // Every ref ever bound in a pane keeps its role, name and heading so a stale ref can be re-found (R25).
+  private readonly boundByPane = new Map<string, Map<string, BoundRef>>();
 
   constructor(options: { maxRefsPerDocument?: number; maxDocuments?: number } = {}) {
     this.maxRefsPerDocument = Math.max(1, Math.floor(options.maxRefsPerDocument ?? MAX_REFS_PER_DOCUMENT));
@@ -263,6 +280,7 @@ export class RefStore {
       const backendId = Number(node.backendDOMNodeId);
       if (Number.isInteger(backendId) && backendId > 0) bound.backendDOMNodeId = backendId;
       if (node.tagName) bound.tagName = compactText(node.tagName, 40).toLowerCase();
+      if (node.heading) bound.heading = compactText(node.heading, 160);
       if (node.inputType) bound.inputType = compactText(node.inputType, 40).toLowerCase();
       if (node.autocomplete) bound.autocomplete = compactText(node.autocomplete, 120);
       if (node.placeholder) bound.placeholder = compactText(node.placeholder, 200);
@@ -278,6 +296,21 @@ export class RefStore {
       if (node.point) bound.point = { ...node.point };
       return bound;
     });
+
+    let remembered = this.boundByPane.get(scope.paneId);
+    if (!remembered) {
+      remembered = new Map<string, BoundRef>();
+      this.boundByPane.set(scope.paneId, remembered);
+    }
+    for (const r of visible) {
+      remembered.delete(r.ref);
+      remembered.set(r.ref, { ...r });
+    }
+    while (remembered.size > MAX_REMEMBERED_REFS_PER_PANE) {
+      const oldest = remembered.keys().next().value;
+      if (oldest === undefined) break;
+      remembered.delete(oldest);
+    }
 
     const byRef = new Map<string, BoundRef>(visible.map((r) => [r.ref, r]));
     this.documents.delete(key);
@@ -295,8 +328,22 @@ export class RefStore {
     };
   }
 
+  /** The binding a ref had when it was issued in this pane, even after the document changed (null if never issued). */
+  lookupBound(paneId: string, rawRef: string): BoundRef | null {
+    const found = this.boundByPane.get(paneId)?.get(normalizeRef(rawRef));
+    return found ? { ...found } : null;
+  }
+
+  /** Every element bound in the document of this scope (not only the ones the rendered snapshot kept). */
+  list(rawScope: RefScope): BoundRef[] {
+    const scope = normalizeScope(rawScope);
+    if (!scope) return [];
+    const doc = this.documents.get(scopeKey(scope));
+    return doc ? Array.from(doc.byRef.values(), (r) => ({ ...r })) : [];
+  }
+
   resolve(rawScope: RefScope, rawRef: string): RefResolveResult {
-    const ref = compactText(rawRef, 32);
+    const ref = compactText(normalizeRef(rawRef), 32);
     if (!REF_FORMAT_RE.test(ref)) {
       return { ok: false, error: "invalid_ref" };
     }
@@ -357,6 +404,7 @@ export class RefStore {
   clear(): void {
     this.documents.clear();
     this.issuedByPane.clear();
+    this.boundByPane.clear();
   }
 }
 
@@ -619,6 +667,7 @@ const INTERACTIVE_ROLES = new Set([
   "menuitemradio",
   "treeitem",
   "gridcell",
+  "clickable", // not an ARIA role: a div/span with cursor:pointer, a click handler or tabindex (R25)
 ]);
 
 const NON_INTERACTIVE_ROLES = new Set([
@@ -696,6 +745,97 @@ function isInteractiveAxNode(node: CdpAxNode): boolean {
 
 export type CdpCaller = Pick<CdpClient | CdpSession, "send">;
 
+const MAX_POINTER_NODES = 40;
+const NATIVE_INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "option", "optgroup", "label", "summary", "html", "body", "head", "script", "style"]);
+
+interface DomSnapshotDocument {
+  nodes?: {
+    parentIndex?: number[];
+    nodeType?: number[];
+    nodeName?: number[];
+    nodeValue?: number[];
+    backendNodeId?: number[];
+    attributes?: number[][];
+    isClickable?: { index?: number[] };
+  };
+  layout?: { nodeIndex?: number[]; styles?: number[][] };
+}
+
+/**
+ * Elements a person can click but the accessibility tree does not call interactive (custom div menus, R25):
+ * cursor:pointer (outermost only, the cursor is inherited), a click handler (DOMSnapshot isClickable or an
+ * onclick attribute) or a tabindex. Needs a visible name; skips native controls and containers of AX controls.
+ * Best effort: a browser without DOMSnapshot gives none.
+ */
+export async function findPointerNodes(cdp: CdpCaller, axBackendIds: Set<number>, callOpts: { timeoutMs?: number; signal?: AbortSignal }): Promise<CdpAxNode[]> {
+  let res: { documents?: DomSnapshotDocument[]; strings?: string[] } | null;
+  try {
+    res = await cdp.send<{ documents?: DomSnapshotDocument[]; strings?: string[] }>(
+      "DOMSnapshot.captureSnapshot",
+      { computedStyles: ["cursor"] },
+      callOpts,
+    );
+  } catch {
+    return [];
+  }
+  const strings = Array.isArray(res?.strings) ? res!.strings! : [];
+  const str = (i: number | undefined): string => (typeof i === "number" && i >= 0 ? strings[i] ?? "" : "");
+  const out: CdpAxNode[] = [];
+  for (const doc of res?.documents ?? []) {
+    const nodes = doc.nodes;
+    const parent = nodes?.parentIndex ?? [];
+    const types = nodes?.nodeType ?? [];
+    const backend = nodes?.backendNodeId ?? [];
+    if (!nodes || !backend.length) continue;
+    const cursorOf = new Map<number, string>();
+    const layoutNodes = doc.layout?.nodeIndex ?? [];
+    const styles = doc.layout?.styles ?? [];
+    layoutNodes.forEach((nodeIdx, i) => cursorOf.set(nodeIdx, str(styles[i]?.[0])));
+    const clickable = new Set(nodes.isClickable?.index ?? []);
+    const attrsOf = (i: number): Record<string, string> => {
+      const out: Record<string, string> = {};
+      const a = nodes.attributes?.[i] ?? [];
+      for (let k = 0; k + 1 < a.length; k += 2) out[str(a[k]).toLowerCase()] = str(a[k + 1]);
+      return out;
+    };
+    // Ancestors of real AX controls: a wrapper around a button is not a second control.
+    const holdsControl = new Set<number>();
+    backend.forEach((bid, i) => {
+      if (!axBackendIds.has(bid)) return;
+      for (let p = parent[i] ?? -1, guard = 0; p >= 0 && guard < 64; p = parent[p] ?? -1, guard += 1) holdsControl.add(p);
+    });
+    const picked = new Map<number, { attrs: Record<string, string>; text: string[] }>();
+    for (let i = 0; i < backend.length; i += 1) {
+      if (types[i] !== 1 || axBackendIds.has(backend[i]!)) continue;
+      const tag = str(nodes.nodeName?.[i]).toLowerCase();
+      if (!tag || NATIVE_INTERACTIVE_TAGS.has(tag) || tag.startsWith("#") || holdsControl.has(i)) continue;
+      const attrs = attrsOf(i);
+      const pointer = cursorOf.get(i) === "pointer";
+      const parentPointer = (parent[i] ?? -1) >= 0 && cursorOf.get(parent[i]!) === "pointer";
+      const tabindex = attrs.tabindex !== undefined && attrs.tabindex.trim() !== "" && attrs.tabindex.trim() !== "-1";
+      if (attrs.onclick !== undefined || clickable.has(i) || tabindex || (pointer && !parentPointer)) {
+        picked.set(i, { attrs, text: [] });
+      }
+    }
+    if (!picked.size) continue;
+    for (let i = 0; i < backend.length; i += 1) {
+      if (types[i] !== 3) continue;
+      const value = str(nodes.nodeValue?.[i]).trim();
+      if (!value) continue;
+      for (let p = parent[i] ?? -1, guard = 0; p >= 0 && guard < 8; p = parent[p] ?? -1, guard += 1) {
+        picked.get(p)?.text.push(value);
+      }
+    }
+    for (const [i, info] of picked) {
+      const name = compactText(info.attrs["aria-label"] || info.attrs.title || info.text.join(" "), 120);
+      if (!name) continue;
+      out.push({ nodeId: `ptr-${backend[i]}`, role: { value: "clickable" }, name: { value: name }, backendDOMNodeId: backend[i] });
+      if (out.length >= MAX_POINTER_NODES) return out;
+    }
+  }
+  return out;
+}
+
 export interface CaptureSnapshotOptions {
   cdp: CdpCaller;
   refs: RefStore;
@@ -755,7 +895,12 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
   const frameTextLines: string[] = [];
   const candidates: SnapshotElementInput[] = [];
 
-  for (const node of axNodes) {
+  const axBackendIds = new Set<number>();
+  for (const n of axNodes) if (!n.ignored && isInteractiveAxNode(n) && typeof n.backendDOMNodeId === "number") axBackendIds.add(n.backendDOMNodeId);
+  const pointerNodes = await findPointerNodes(cdp, axBackendIds, callOpts);
+
+  let lastHeading = "";
+  for (const node of [...axNodes, ...pointerNodes]) {
     if (node.ignored) continue;
     const role = axString(node.role);
     const roleLower = role.toLowerCase();
@@ -763,6 +908,7 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
     const frameId = compactText(node.frameId || scope.frameId, 160) || scope.frameId;
 
     if (roleLower === "heading") {
+      if (name) lastHeading = name;
       if (name) {
         const level = Number(axProp(node, "level"));
         headings.push({ ...(Number.isFinite(level) ? { level } : {}), name });
@@ -861,6 +1007,7 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
       role: roleLower || "generic",
       name,
       tagName,
+      ...(lastHeading && roleLower !== "clickable" ? { heading: lastHeading } : {}),
       inputType,
       autocomplete,
       placeholder,

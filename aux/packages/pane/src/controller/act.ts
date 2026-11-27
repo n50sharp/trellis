@@ -392,8 +392,19 @@ export class PaneActor {
     return out;
   }
 
-  private async stepRun(a: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
+  private async stepRun(a0: BatchStepAction, intent: string | undefined, signal: AbortSignal): Promise<StepOutcome> {
     const step = ++this.stepNo;
+    // R25: a click by text becomes a click on a ref, and a stale ref is re-found by role and name before the step runs.
+    let a: BatchStepAction = a0;
+    let healedNote = "";
+    if (a0 && typeof a0 === "object" && a0.kind !== "wait") {
+      const rt = await this.driver.resolveTarget(a0, { signal });
+      if (!rt.ok) {
+        return { ok: false, step, kind: a0.kind ?? "click", summary: `${a0.kind} failed (${rt.error.code})`, error: { code: rt.error.code, message: rt.error.message } };
+      }
+      a = rt.request as BatchStepAction;
+      if (rt.healed) healedNote = ` (ref ${rt.healed.from} was stale; used ${rt.healed.to})`;
+    }
     const ctx: StepCtx = {
       step,
       kind: a?.kind ?? "click",
@@ -462,7 +473,7 @@ export class PaneActor {
         }
         await this.appendFirst(ctx, "ok");
       }
-      res = (await this.driver.act(driverReq, { skipSnapshot: true, signal })) as SingleActionResult;
+      res = (await this.driver.act(driverReq, { skipSnapshot: true, signal, targetResolved: true })) as SingleActionResult;
     } catch (err) {
       const code = errCode(err) || (err instanceof CdpError ? err.code : "E_INTERNAL");
       res = { ok: false, kind: ctx.kind as never, tier: ctx.tier, target_ref: ctx.target_ref, summary: ctx.summary, secret: ctx.secret, irreversible: ctx.irreversible, irreversible_class: "none", error: { code: code as never, message: String((err as Error)?.message ?? err) } };
@@ -482,7 +493,7 @@ export class PaneActor {
       ok: res.ok,
       step,
       kind: ctx.kind,
-      summary: res.ok ? ctx.summary : clip(res.summary || ctx.summary, 160),
+      summary: res.ok ? `${a.kind === "screenshot" as string && res.summary ? res.summary : ctx.summary}${healedNote}` : clip(res.summary || ctx.summary, 160),
       before_hash: ctx.before_hash,
       ...(code ? { error: { code, message: code === res.error?.code ? res.error.message : `${code}: ${res.ok ? "" : res.error.message}` } } : {}),
     };

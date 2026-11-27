@@ -203,3 +203,16 @@ test("pane_list keeps source browser_ext for a tab the owner attached from his o
   assert.match(text(r), /x-42-abc123 mail\.example\.com .*title="Inbox" source=browser_ext opened_by=owner/);
   s.done();
 });
+
+test("R25: pane_act takes a click by text and by x/y, and the description tells the agent how", async () => {
+  const t = setup();
+  const act = t.reg.get?.("pane_act") ?? paneTools(() => t.f.host).find((x) => x.name === "pane_act")!;
+  assert.match(String(act.description), /visible text/);
+  assert.match(String(act.description), /x\/y in CSS px/);
+  await t.call("pane_act", { pane_id: "p-1", kind: "click", text: "Layers" });
+  await t.call("pane_act", { pane_id: "p-1", kind: "click", x: 612, y: 345 });
+  await t.call("pane_act", { pane_id: "p-1", kind: "click", ref: "@e12" });
+  const sent = t.f.calls.filter((c) => c.m === "act").map((c) => c.args[2]);
+  assert.deepEqual(sent, [{ kind: "click", text: "Layers" }, { kind: "click", x: 612, y: 345 }, { kind: "click", ref: "@e12" }]);
+  t.done();
+});

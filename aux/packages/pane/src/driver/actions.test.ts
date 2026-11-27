@@ -483,7 +483,8 @@ describe("PaneDriver actions, batch, ledger fields, and error codes", () => {
     assert.equal(staleDoc.ok, false);
     assert.equal(staleDoc.error?.code, "stale_document");
 
-    // 8. stale_ref after documentGeneration changed
+    // 8. stale_ref after documentGeneration changed, when the element is not on the new page (R25: the same element would heal)
+    mock.setAxNodes([{ nodeId: "1", role: { type: "role", value: "RootWebArea" }, name: { type: "computedString", value: "Shop Orders" } }]);
     const staleRef = await driver.act({ kind: "click", ref: "e2" });
     assert.equal(staleRef.ok, false);
     assert.equal(staleRef.error?.code, "stale_ref");

@@ -89,11 +89,12 @@ describe("PaneDriver live box for a ref (T090 review fix)", () => {
     const fresh = (await driver.snapshot()).refs.find((r) => r.name === "View order")!.ref;
     assert.notEqual(fresh, old, "a new document never reissues an old ref name");
     const start = mock.methods.length;
-    const stale = await driver.act({ kind: "click", ref: old });
-    assert.equal(stale.ok, false);
-    if (stale.ok || stale.kind === "batch") return;
-    assert.equal(stale.error.code, "stale_ref");
-    assert.ok(!mock.methods.slice(start).some((m) => m.startsWith("Input.")), "no input dispatched");
+    // R25: the old ref is not clicked as it was, it is re-found by role and name on the new document.
+    const healed = await driver.act({ kind: "click", ref: old });
+    assert.equal(healed.ok, true);
+    if (!healed.ok || healed.kind === "batch") return;
+    assert.deepEqual(healed.healed, { from: old, to: fresh });
+    assert.ok(mock.methods.slice(start).some((m) => m.startsWith("Input.")));
     const ok = await driver.act({ kind: "click", ref: fresh });
     assert.equal(ok.ok, true);
   });

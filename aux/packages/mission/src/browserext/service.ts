@@ -116,11 +116,13 @@ interface Session {
   ws?: WsConn;
   browser?: string;
   extVersion?: string;
-  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission }>;
+  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission; viewport?: { w: number; h: number } }>;
   pending: Map<string, Pending>;
 }
 
 const norm = (t: string): string => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+/** One spelling for refs (B2): "e29", "@e29", "[e29]" and "[@e29]" are the same ref, kept as "e29". */
+export const normRef = (v: unknown): string => (typeof v === "string" ? v.trim().replace(/^\[\s*/, "").replace(/\s*\]$/, "").replace(/^@\s*/, "").toLowerCase() : "");
 const str = (v: unknown, max = 2048): string => (typeof v === "string" ? v.slice(0, max) : "");
 
 function appOf(url: string): string {
@@ -144,13 +146,13 @@ const SENSITIVE = /pass(word|wd|code)|\bpin\b|card[ -]?(number|no)|credit card|c
 export function sensitiveRefs(text: string, refs?: unknown): Set<string> {
   const out = new Set<string>();
   for (const line of text.split("\n")) {
-    const m = /\b(e\d+)\b/.exec(line);
+    const m = /(?:^|[^A-Za-z0-9])@?(e\d+)\b/.exec(line);
     if (m && SENSITIVE.test(line) && /\b(textbox|input|field|password|combobox|spinbutton|searchbox|edit)\b/i.test(line)) out.add(m[1]!);
   }
   const entries: Array<[string, unknown]> = Array.isArray(refs)
-    ? refs.flatMap((r) => (r && typeof r === "object" && typeof (r as { ref?: unknown }).ref === "string" ? [[(r as { ref: string }).ref, r] as [string, unknown]] : []))
+    ? refs.flatMap((r) => (r && typeof r === "object" && typeof (r as { ref?: unknown }).ref === "string" ? [[normRef((r as { ref: string }).ref), r] as [string, unknown]] : []))
     : refs && typeof refs === "object"
-      ? Object.entries(refs as Record<string, unknown>)
+      ? Object.entries(refs as Record<string, unknown>).map(([k, v]): [string, unknown] => [normRef(k), v])
       : [];
   for (const [ref, meta] of entries) {
     const m = (meta ?? {}) as Record<string, unknown>;
@@ -479,6 +481,8 @@ export class BrowserExtService {
       if (str(o.url)) tab.url = str(o.url);
       if (str(o.title, 300)) tab.title = str(o.title, 300);
       tab.sensitive = sensitiveRefs(text, o.refs);
+      const vp = /Viewport: (\d+)x(\d+) CSS px/.exec(text);
+      if (vp) tab.viewport = { w: Number(vp[1]), h: Number(vp[2]) };
     }
     return { text, url: tab?.url ?? "", title: tab?.title ?? "" };
   }
@@ -502,8 +506,8 @@ export class BrowserExtService {
     const tab = s.tabs.get(tabId)!;
     const step = tab.step++;
     const url = tab.url;
-    const secretTarget = (kind === "type" || kind === "select") && typeof request.ref === "string" && tab.sensitive.has(request.ref);
-    const label = typeof request.ref === "string" ? request.ref : "";
+    const secretTarget = (kind === "type" || kind === "select") && typeof request.ref === "string" && tab.sensitive.has(normRef(request.ref));
+    const label = typeof request.ref === "string" ? normRef(request.ref) : typeof request.text === "string" && kind === "click" ? `text "${request.text.slice(0, 60)}"` : "";
     const summary = summarize(kind, request);
     let ok = false;
     let result = "failed";
@@ -520,7 +524,7 @@ export class BrowserExtService {
       } else if (kind === "screenshot") {
         ok = true;
         result = "ok";
-        outSummary = "screenshot: the canvas shows the tab live; use pane_snapshot to read it";
+        outSummary = `screenshot: the canvas shows the tab live; use pane_snapshot to read it${tab.viewport ? `. The page is ${tab.viewport.w}x${tab.viewport.h} CSS px; x and y clicks use these units` : ""}`;
       } else {
         const action = toExtAction(kind, request);
         if (!action) throw new BrowserExtError("E_BAD_REQUEST", `unknown action kind ${kind || "(none)"}`);
@@ -614,7 +618,9 @@ function sleep(ms: number): Promise<void> {
 }
 
 function summarize(kind: string, r: Record<string, unknown>): string {
-  const ref = typeof r.ref === "string" ? ` ${r.ref}` : "";
+  const ref = typeof r.ref === "string" ? ` ${normRef(r.ref)}` : "";
+  if (kind === "click" && !ref && typeof r.text === "string" && r.text) return `click text ${JSON.stringify(r.text.slice(0, 60))}`;
+  if (kind === "click" && !ref && typeof r.x === "number" && typeof r.y === "number") return `click at (${Math.round(r.x)}, ${Math.round(r.y)})`;
   if (kind === "type") return `type${ref} ${JSON.stringify(String(r.text ?? "").slice(0, 40))}`;
   if (kind === "navigate") return `navigate ${str(r.url, 200)}`;
   if (kind === "key") return `key ${str(r.key, 40)}`;
@@ -630,11 +636,12 @@ function failView(step: number, kind: string, e: unknown): ExtActView {
 
 /** The pane tool request as the extension's action vocabulary (contract: click, type, key, scroll, navigate, select). */
 function toExtAction(kind: string, r: Record<string, unknown>): Record<string, unknown> | null {
-  const ref = typeof r.ref === "string" ? { ref: r.ref } : {};
+  const ref: { ref?: string } = typeof r.ref === "string" ? { ref: normRef(r.ref) } : {};
+  const text = kind === "click" && !ref.ref && typeof r.text === "string" && r.text.trim() ? { text: str(r.text, 200) } : {};
   const xy = typeof r.x === "number" && typeof r.y === "number" ? { x: r.x, y: r.y } : {};
   switch (kind) {
     case "click":
-      return { kind, ...ref, ...xy };
+      return { kind, ...ref, ...text, ...xy };
     case "type":
       return { kind, ...ref, text: str(r.text, 4000), ...(r.clear === true ? { clear: true } : {}) };
     case "key":

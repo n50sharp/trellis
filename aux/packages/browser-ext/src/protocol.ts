@@ -37,7 +37,11 @@ export type BrowserActionKind = "click" | "type" | "key" | "scroll" | "navigate"
 export interface BrowserAction {
   kind: BrowserActionKind;
   ref?: string;
+  /** click: the visible text of the element to click (exact, then case-insensitive equal, then contains). */
   text?: string;
+  /** click: a point in CSS pixels of the page, for menus drawn on a canvas. */
+  x?: number;
+  y?: number;
   key?: string;
   direction?: "up" | "down" | "left" | "right";
   url?: string;

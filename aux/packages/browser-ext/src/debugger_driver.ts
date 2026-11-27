@@ -13,6 +13,9 @@ import { compactText, isSensitiveTarget } from "./sensitive.ts";
 import {
   type BoundRef,
   isInteractiveRole,
+  isRefFormat,
+  normalizeRef,
+  pointerOnlyElements,
   RefStore,
   type RenderedSnapshot,
   renderSnapshot,
@@ -258,6 +261,7 @@ export class DebuggerTabDriver {
         url: location.href,
         title: document.title,
         text: (document.body && document.body.innerText ? document.body.innerText : "").slice(0, 20000),
+        viewport: { w: window.innerWidth, h: window.innerHeight },
         headings: Array.from(document.querySelectorAll("h1,h2,h3")).slice(0, 40).map(h => ({
           level: Number(h.tagName.slice(1)) || 1,
           name: (h.textContent || "").trim()
@@ -270,14 +274,22 @@ export class DebuggerTabDriver {
     const title = typeof pageVal.title === "string" && pageVal.title ? pageVal.title : tabInfo.title;
     const excerpt = typeof pageVal.text === "string" ? pageVal.text : "";
     const headings = Array.isArray(pageVal.headings) ? (pageVal.headings as SnapshotHeading[]) : [];
+    const vp = (pageVal.viewport ?? {}) as { w?: unknown; h?: unknown };
+    const viewport = typeof vp.w === "number" && typeof vp.h === "number" && vp.w > 0 && vp.h > 0 ? { w: vp.w, h: vp.h } : undefined;
 
     tabInfo.url = url;
     tabInfo.title = title;
 
     const elements: SnapshotElementInput[] = [];
+    let lastHeading = "";
     for (const node of rawNodes) {
       if (node.ignored) continue;
       const role = compactText(node.role?.value ?? "", 60).toLowerCase();
+      if (role === "heading") {
+        const h = compactText(node.name?.value ?? "", 160);
+        if (h) lastHeading = h;
+        continue;
+      }
       if (!isInteractiveRole(role)) continue;
       const autocomplete = axProp(node, "autocomplete");
       const disabled = axProp(node, "disabled") === true;
@@ -291,6 +303,7 @@ export class DebuggerTabDriver {
         backendDOMNodeId: typeof node.backendDOMNodeId === "number" ? node.backendDOMNodeId : undefined,
         role,
         name: compactText(node.name?.value ?? "", 300),
+        ...(lastHeading ? { heading: lastHeading } : {}),
         autocomplete: typeof autocomplete === "string" ? autocomplete : undefined,
         disabled,
         focused,
@@ -302,8 +315,19 @@ export class DebuggerTabDriver {
       });
     }
 
+    // Custom menus: cursor:pointer, click handlers or tabindex on elements the accessibility tree calls generic (R25).
+    const axIds = new Set(elements.flatMap((e) => (typeof e.backendDOMNodeId === "number" ? [e.backendDOMNodeId] : [])));
+    const domSnap = await this.send(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: ["cursor"] }).catch((err) => {
+      if ((err as { code?: string })?.code === "detached") throw err;
+      return {};
+    });
+    for (const p of pointerOnlyElements(domSnap, axIds)) {
+      elements.push({ backendDOMNodeId: p.backendDOMNodeId, role: "clickable", name: p.name });
+    }
+
     const { generation, refs } = this.refStore.bind(tabId, elements);
     return renderSnapshot({
+      viewport,
       url,
       title,
       refs,
@@ -314,15 +338,69 @@ export class DebuggerTabDriver {
     });
   }
 
-  private resolveBoundRef(tabId: number, ref?: string): BoundRef {
-    if (!ref || !ref.startsWith("@")) {
-      throw new ExtError("stale_ref", `Missing or invalid ref: ${String(ref ?? "")}`);
+  /**
+   * Finds the element an act names (R25): a ref in any spelling, or the visible text of the element. A stale ref
+   * (unknown now, or its node is gone) is re-found by role, name and nearest heading in a fresh snapshot when exactly one
+   * element matches; otherwise stale_ref carries an excerpt of that snapshot so the agent can pick.
+   */
+  private async acquire(
+    tabId: number,
+    action: BrowserAction,
+  ): Promise<{ bound: BoundRef; center: { x: number; y: number }; healed?: { from: string; to: string } }> {
+    const label = (r: BoundRef) => `${r.ref} ${r.role}${r.name ? ` "${compactText(r.name, 80)}"` : ""}`;
+    if (action.ref === undefined && action.kind === "click" && typeof action.text === "string" && action.text.trim()) {
+      const want = compactText(action.text, 200);
+      await this.snapshot(tabId);
+      const all = this.refStore.list(tabId).filter((r) => !r.sensitive);
+      const lower = want.toLowerCase();
+      const hits =
+        [
+          all.filter((r) => compactText(r.name, 300) === want),
+          all.filter((r) => compactText(r.name, 300).toLowerCase() === lower),
+          all.filter((r) => compactText(r.name, 300).toLowerCase().includes(lower)),
+        ].find((t) => t.length > 0) ?? [];
+      if (hits.length === 0) {
+        throw new ExtError("target_not_found", `No interactive or clickable element shows "${want}". Elements now: ${all.slice(0, 12).map(label).join("; ") || "(none)"}`);
+      }
+      if (hits.length > 1) {
+        throw new ExtError("ambiguous_target", `"${want}" matches ${hits.length} elements: ${hits.slice(0, 12).map(label).join("; ")}. Click one by ref.`);
+      }
+      const bound = hits[0]!;
+      return { bound, center: await this.getElementCenter(tabId, bound.backendDOMNodeId ?? 0) };
     }
-    const bound = this.refStore.resolve(tabId, ref);
-    if (!bound) {
-      throw new ExtError("stale_ref", `Stale or unknown ref ${ref}; take a new snapshot`);
+
+    const canonical = normalizeRef(action.ref);
+    if (!isRefFormat(canonical)) throw new ExtError("stale_ref", `Missing or invalid ref: ${String(action.ref ?? "")}`);
+    let old = this.refStore.resolve(tabId, canonical);
+    if (old) {
+      if (!old.backendDOMNodeId) throw new ExtError("stale_ref", `Ref ${old.ref} has no DOM node`);
+      try {
+        return { bound: old, center: await this.getElementCenter(tabId, old.backendDOMNodeId) };
+      } catch (err) {
+        if ((err as ExtError)?.code !== "stale_ref") throw err;
+      }
+    } else {
+      old = this.refStore.lookupBound(tabId, canonical) ?? undefined;
+      if (!old) throw new ExtError("stale_ref", `Stale or unknown ref ${canonical}; take a new snapshot`);
     }
-    return bound;
+
+    const fresh = await this.snapshot(tabId);
+    const oldName = compactText(old.name, 300);
+    let cands = old.sensitive || !oldName ? [] : this.refStore.list(tabId).filter((r) => !r.sensitive && r.role === old!.role && compactText(r.name, 300) === oldName);
+    if (cands.length > 1 && old.heading) {
+      const near = cands.filter((r) => r.heading === old!.heading);
+      if (near.length >= 1) cands = near;
+    }
+    if (cands.length === 1 && cands[0]!.backendDOMNodeId) {
+      try {
+        return { bound: cands[0]!, center: await this.getElementCenter(tabId, cands[0]!.backendDOMNodeId), healed: { from: canonical, to: cands[0]!.ref } };
+      } catch (err) {
+        if ((err as ExtError)?.code !== "stale_ref") throw err;
+        cands = [];
+      }
+    }
+    const why = cands.length === 0 ? "no element has that role and name now" : `${cands.length} elements have that role and name now (${cands.slice(0, 8).map(label).join("; ")})`;
+    throw new ExtError("stale_ref", `Ref ${canonical} (${old.role}${oldName ? ` "${compactText(oldName, 80)}"` : ""}) is stale and ${why}. Pick a ref from this fresh snapshot:\n${fresh.text.slice(0, 2500)}`);
   }
 
   private async assertNotSensitiveDomNode(tabId: number, bound: BoundRef): Promise<void> {
@@ -349,6 +427,19 @@ export class DebuggerTabDriver {
     }
   }
 
+  private async assertNotSensitiveAtPoint(tabId: number, x: number, y: number): Promise<void> {
+    let backendNodeId: number | undefined;
+    try {
+      const hit = await this.send(tabId, "DOM.getNodeForLocation", { x: Math.round(x), y: Math.round(y) });
+      backendNodeId = typeof hit.backendNodeId === "number" ? hit.backendNodeId : undefined;
+    } catch (err) {
+      if ((err as { code?: string })?.code === "detached") throw err;
+      return; // nothing to inspect (a canvas, or no node there): the click is aimed at pixels, not at a field
+    }
+    if (!backendNodeId) return;
+    await this.assertNotSensitiveDomNode(tabId, { sensitive: false, backendDOMNodeId: backendNodeId } as BoundRef);
+  }
+
   private async getElementCenter(tabId: number, backendNodeId: number): Promise<{ x: number; y: number }> {
     await this.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId }).catch(() => {});
     const box = await this.send(tabId, "DOM.getBoxModel", { backendNodeId });
@@ -367,21 +458,38 @@ export class DebuggerTabDriver {
 
     switch (kind) {
       case "click": {
-        const bound = this.resolveBoundRef(tabId, action.ref);
-        if (!bound.backendDOMNodeId) throw new ExtError("stale_ref", `Ref ${bound.ref} has no DOM node`);
-        const { x, y } = await this.getElementCenter(tabId, bound.backendDOMNodeId);
+        if (action.ref === undefined && !(typeof action.text === "string" && action.text.trim()) && typeof action.x === "number" && typeof action.y === "number") {
+          // A point in CSS pixels, for menus drawn on a canvas (R25). A sensitive field under the point is refused.
+          const { x, y } = action;
+          if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw new ExtError("E_BAD_REQUEST", "x and y must be non-negative numbers in CSS pixels");
+          await this.assertNotSensitiveAtPoint(tabId, x, y);
+          await this.send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+          await this.send(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+          await this.send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+          return { ok: true, kind, point: { x, y }, tier: "raw", summary: `clicked at (${Math.round(x)}, ${Math.round(y)})` };
+        }
+        const { bound, center, healed } = await this.acquire(tabId, action);
+        const { x, y } = center;
         await this.send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
         await this.send(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
         await this.send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
-        return { ok: true, kind, ref: bound.ref, point: { x, y } };
+        return {
+          ok: true,
+          kind,
+          ref: bound.ref,
+          point: { x, y },
+          ...(healed ? { healed, summary: `ref ${healed.from} was stale; clicked ${bound.ref} ${bound.role} "${compactText(bound.name, 80)}"` } : {}),
+        };
       }
 
       case "type": {
-        const bound = this.resolveBoundRef(tabId, action.ref);
+        const known = this.refStore.resolve(tabId, normalizeRef(action.ref));
+        if (known) await this.assertNotSensitiveDomNode(tabId, known);
+        const { bound, center } = await this.acquire(tabId, action);
         await this.assertNotSensitiveDomNode(tabId, bound);
         if (!bound.backendDOMNodeId) throw new ExtError("stale_ref", `Ref ${bound.ref} has no DOM node`);
         const text = String(action.text ?? "");
-        const { x, y } = await this.getElementCenter(tabId, bound.backendDOMNodeId);
+        const { x, y } = center;
         await this.send(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
         await this.send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
         await this.send(tabId, "DOM.focus", { backendNodeId: bound.backendDOMNodeId }).catch(() => {});
@@ -390,7 +498,9 @@ export class DebuggerTabDriver {
       }
 
       case "select": {
-        const bound = this.resolveBoundRef(tabId, action.ref);
+        const known = this.refStore.resolve(tabId, normalizeRef(action.ref));
+        if (known) await this.assertNotSensitiveDomNode(tabId, known);
+        const bound = (await this.acquire(tabId, action)).bound;
         await this.assertNotSensitiveDomNode(tabId, bound);
         if (!bound.backendDOMNodeId) throw new ExtError("stale_ref", `Ref ${bound.ref} has no DOM node`);
         const value = String(action.value ?? action.text ?? "");
