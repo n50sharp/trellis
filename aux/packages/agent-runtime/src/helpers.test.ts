@@ -15,8 +15,8 @@ describe("profile defaults (step 1)", () => {
     assert.deepEqual(r.skills, []);
     assert.deepEqual(r.notes, { memory_chars: 2200, user_chars: 1375 });
     assert.deepEqual(r.context, {
-      budget_ratio: 0.45,
-      budget_cap: 120000,
+      budget_ratio: 0.7,
+      budget_cap: 1_000_000_000,
       tail_floor: 20000,
       retrieval: { k: 5, max_tokens: 3000 },
       tool_result_blob_tokens: 8000,

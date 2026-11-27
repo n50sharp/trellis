@@ -1,6 +1,8 @@
 // Model provider presets (spec 015, tasks.md 'Provider presets'): DATA, never a branch in code.
 // Model ids are only ones already named in this repository; the page also offers a free "other model id".
 
+import { DEFAULT_MAX_OUTPUT, DEFAULT_WINDOW, lookupModelLimits } from "../../../agent-runtime/src/model_table.ts";
+
 export interface ProviderCost {
   input: number;
   output: number;
@@ -27,6 +29,12 @@ export interface ProviderPreset {
   default?: boolean;
 }
 
+/** A preset model: its window and max output come from the built-in model table (v0.10.2 A1b), never typed by hand here. */
+function preset(id: string, label: string, cost: ProviderCost): ProviderModel {
+  const known = lookupModelLimits(id);
+  return { id, label, context_window: known?.window ?? DEFAULT_WINDOW, max_output: known?.max_output ?? DEFAULT_MAX_OUTPUT, cost };
+}
+
 const zero: ProviderCost = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -38,7 +46,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "Authorization",
     key_scheme: "Bearer",
     default: true,
-    models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 128000, max_output: 8192, cost: zero }],
+    models: [preset("deepseek/deepseek-v4-flash-0731", "DeepSeek V4 Flash", zero)],
   },
   {
     id: "anthropic",
@@ -48,8 +56,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "x-api-key",
     key_scheme: "",
     models: [
-      { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", context_window: 200000, max_output: 4096, cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 } },
-      { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", context_window: 200000, max_output: 4096, cost: { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 } },
+      preset("claude-sonnet-4-6", "Claude Sonnet 4.6", { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }),
+      preset("claude-haiku-4-5", "Claude Haiku 4.5", { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 }),
     ],
   },
   {
@@ -60,8 +68,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "Authorization",
     key_scheme: "Bearer",
     models: [
-      { id: "gpt-5", label: "GPT-5", context_window: 128000, max_output: 8192, cost: zero },
-      { id: "gpt-4.1", label: "GPT-4.1", context_window: 128000, max_output: 8192, cost: zero },
+      preset("gpt-5", "GPT-5", zero),
+      preset("gpt-4.1", "GPT-4.1", zero),
     ],
   },
   {
@@ -80,6 +88,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     api: "openai-completions",
     key_header: "Authorization",
     key_scheme: "Bearer",
-    models: [{ id: "openai/gpt-4.1", label: "GPT-4.1 (OpenAI)", context_window: 128000, max_output: 8192, cost: zero }],
+    models: [preset("openai/gpt-4.1", "GPT-4.1 (OpenAI)", zero)],
   },
 ];

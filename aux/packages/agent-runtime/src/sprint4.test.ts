@@ -209,7 +209,7 @@ describe("@trellis/agent-runtime sprint 4", () => {
   test("step 3: 60-turn scripted session with one compaction, stable prefix before/after, lane usage, redaction, and frame", async () => {
     const h = await createSprint4Harness({
       profile: {
-        context: { budget_cap: 1400, tail_floor: 300 },
+        context: { budget_cap: 2000, tail_floor: 300 }, // A1b: B is the compaction trigger now (was 1.4 B), so the cap sits above the first trigger point
         lanes: { compaction: { model: "claude-compaction", fallback: ["claude-fallback"] } },
       },
     });
@@ -270,7 +270,8 @@ describe("@trellis/agent-runtime sprint 4", () => {
       // Clear any unused extra step
       h.fake.clearSteps();
 
-      const mainReq = h.fake.upstreamRequests[beforeReqCount]!;
+      // A1b: the preflight compacts BEFORE the next model call, so a compaction-lane request can precede the main one.
+      const mainReq = h.fake.upstreamRequests.slice(beforeReqCount).find((r) => r.parsedBody?.model !== "claude-compaction")!;
       const body = mainReq.parsedBody!;
       const msgs = (body.messages as Array<{ content: unknown }>) ?? [];
       const hasCapsule = msgs.some((m) => JSON.stringify(m).includes("<capsule id="));

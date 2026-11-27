@@ -3,6 +3,7 @@
 // - docs/spec/05-design.md section 8 (Config files: agents/<agent>.toml)
 // - schema/v1/aux-api.json (transport.aux_config, model.list, model.set, bus.hello.result.profile)
 
+import { resolveMaxOutput, resolveWindow, upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -512,6 +513,18 @@ function asStringArray(v: unknown): string[] {
   return v.filter((item): item is string => typeof item === "string");
 }
 
+/**
+ * v0.10.2 A1b: a model's window and max output by the lookup order explicit models.toml value > built-in table > safe
+ * default (the live /v1/models value is written into models.toml by Welcome, so it arrives here as the explicit one).
+ * A hand-typed old preset (128000 / 200000, Claude output 4096) for a model the table knows is bigger counts as an old
+ * preset and is upgraded; `ensureOverlordAgentProfiles` writes that to disk with a note in the audit file.
+ */
+export function modelLimits(id: string, window: number, maxOutput: number): { context_window: number; max_output: number } {
+  const w = window > 0 ? (upgradeLegacyWindow(id, window) ?? window) : resolveWindow({ id });
+  const o = maxOutput > 0 ? (upgradeLegacyMaxOutput(id, maxOutput) ?? maxOutput) : resolveMaxOutput({ id });
+  return { context_window: w, max_output: o };
+}
+
 export function loadModelsCatalog(configDir: string): ModelSpec[] {
   const modelsPath = path.join(configDir, "models.toml");
   let raw: string;
@@ -543,8 +556,7 @@ export function loadModelsCatalog(configDir: string): ModelSpec[] {
       provider: asString(obj.provider),
       api: asString(obj.api),
       egress_profile: asString(obj.egress_profile),
-      context_window: asNumber(obj.context_window, 0),
-      max_output: asNumber(obj.max_output, 0),
+      ...modelLimits(id, asNumber(obj.context_window, 0), asNumber(obj.max_output, 0)),
       cost: {
         input: asNumber(obj.cost_input ?? nestedCost?.input, 0),
         output: asNumber(obj.cost_output ?? nestedCost?.output, 0),
@@ -759,8 +771,8 @@ export interface ContextConfig {
 }
 
 export const DEFAULT_CONTEXT: ContextConfig = Object.freeze({
-  budget_ratio: 0.45,
-  budget_cap: 120000,
+  budget_ratio: 0.7,
+  budget_cap: 1_000_000_000,
   tail_floor: 20000,
   retrieval: Object.freeze({ k: 5, max_tokens: 3000 }),
   tool_result_blob_tokens: 8000,

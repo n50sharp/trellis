@@ -87,3 +87,17 @@ test("an old welcome.json without the new fields still reads, as not complete", 
   const g = await w.get();
   assert.deepEqual([g.done, g.name, g.setup_complete], [true, "Old", false]);
 });
+
+// Card t_f786764d (A1b): presets no longer hard-code windows; they come from the built-in model table.
+test("A1b: provider presets take window and output from the model table (DeepSeek V4 Flash 1M, Claude output not 4096)", () => {
+  const all = PROVIDER_PRESETS.flatMap((p) => p.models);
+  const ds = all.find((m) => m.id === "deepseek/deepseek-v4-flash-0731")!;
+  assert.equal(ds.context_window, 1_000_000);
+  const claude = all.filter((m) => m.id.startsWith("claude-"));
+  assert.ok(claude.length >= 2);
+  for (const m of claude) assert.ok(m.max_output > 4096, `${m.id} max_output ${m.max_output}`);
+  assert.equal(all.find((m) => m.id === "claude-haiku-4-5")!.context_window, 200_000);
+  assert.ok(all.every((m) => m.context_window > 0 && m.max_output > 0));
+  const src = fs.readFileSync(new URL("./providers.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /context_window: \d/, "no typed window left in the presets");
+});

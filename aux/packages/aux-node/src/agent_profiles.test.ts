@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ensureOverlordAgentProfiles, withToolset } from "./agent_profiles.ts";
-import { loadAgentProfile } from "./config.ts";
+import { loadAgentProfile, loadModelsCatalog } from "./config.ts";
 import { paneTools, Registry } from "../../tools/src/index.ts";
 
 const dirWith = (files: Record<string, string>): string => {
@@ -56,4 +56,43 @@ test("the assist and overlord profiles resolve the pane tools in the registry", 
     const names = reg.forAgent(loadAgentProfile(cfg, n)!.toolsets).map((t) => t.name);
     for (const t of ["pane_list", "pane_snapshot", "pane_act", "pane_open"]) assert.ok(names.includes(t), `${n} lacks ${t}`);
   }
+});
+
+// Card t_f786764d (A1b): old presets are upgraded on start, with a note in the audit.
+test("A1b: old window / output presets in models.toml and the 0.45 / 120000 context preset are upgraded, with an audit note", () => {
+  const cfg = dirWith({ overlord: 'model = "deepseek/deepseek-v4-flash-0731"\ntoolsets = ["pane"]\n[context]\nbudget_ratio = 0.45\nbudget_cap = 120000\ntail_floor = 5000\n' });
+  fs.writeFileSync(
+    path.join(cfg, "models.toml"),
+    `[model."deepseek/deepseek-v4-flash-0731"]\nprovider = "nous"\ncontext_window = 128000\nmax_output = 8192\n\n` +
+      `[model."claude-sonnet-4-6"]\nprovider = "anthropic"\ncontext_window = 200000\nmax_output = 4096\n\n` +
+      `[model."claude-haiku-4-5"]\nprovider = "anthropic"\ncontext_window = 200000 # keep\nmax_output = 4096\n\n` +
+      `[model."mine"]\nprovider = "x"\ncontext_window = 128000\nmax_output = 4096\n`,
+  );
+  const r = ensureOverlordAgentProfiles(cfg);
+  assert.ok(r.changed.includes("models"));
+  const models = loadModelsCatalog(cfg);
+  const by = (id: string) => models.find((m) => m.id === id)!;
+  assert.equal(by("deepseek/deepseek-v4-flash-0731").context_window, 1_000_000);
+  assert.equal(by("claude-sonnet-4-6").context_window, 1_000_000);
+  assert.ok(by("claude-sonnet-4-6").max_output > 4096);
+  assert.equal(by("claude-haiku-4-5").context_window, 200_000, "the table agrees: not an old preset");
+  assert.equal(by("mine").context_window, 128_000, "unknown model: the owner's value stays");
+  assert.match(fs.readFileSync(path.join(cfg, "models.toml"), "utf8"), /context_window = 1000000/);
+  assert.ok(fs.readdirSync(cfg).some((f) => f.startsWith("models.toml.bak-")), "backup of the old file");
+  const ov = read(cfg, "overlord");
+  assert.doesNotMatch(ov, /budget_ratio|budget_cap/);
+  assert.match(ov, /tail_floor = 5000/, "other owner settings stay");
+  assert.ok(r.notes.some((n) => /deepseek.*context_window 128000/.test(n)));
+  const audit = fs.readFileSync(path.join(cfg, "audit", "config-upgrades.jsonl"), "utf8");
+  assert.match(audit, /model_table_upgrade/);
+  assert.deepEqual(ensureOverlordAgentProfiles(cfg).notes, [], "second start: nothing left to upgrade");
+});
+
+test("A1b: a models.toml entry without a window takes the table value, never zero", () => {
+  const cfg = dirWith({});
+  fs.writeFileSync(path.join(cfg, "models.toml"), `[model."deepseek/deepseek-v4-flash-0731"]\nprovider = "nous"\n[model."zzz"]\nprovider = "x"\n`);
+  const m = loadModelsCatalog(cfg);
+  assert.equal(m[0]!.context_window, 1_000_000);
+  assert.equal(m[1]!.context_window, 128_000);
+  assert.ok(m[1]!.max_output > 0);
 });

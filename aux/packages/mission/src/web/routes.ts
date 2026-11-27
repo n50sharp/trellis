@@ -74,7 +74,31 @@ export interface MissionSelection {
   select(missionId: string | null): Promise<void> | void;
 }
 
+/** Card t_f786764d: what the context meter shows for a mission's agent session: tokens in the live view, B, the real window, the model. */
+export interface ContextUsage {
+  used: number;
+  budget: number;
+  window: number;
+  model: string;
+}
+
+/** Port behind GET /mission/api/context. The node binds it late on the service (`service.contextMeter`), like `selection`. */
+export interface ContextMeterPort {
+  usage(missionId: string): Promise<ContextUsage | null> | ContextUsage | null;
+}
+
+/** In-memory meter port: the node calls record() as the runtime's context_usage events arrive; the route reads usage(). */
+export function createContextMeter(): ContextMeterPort & { record(missionId: string, usage: ContextUsage): void } {
+  const latest = new Map<string, ContextUsage>();
+  return {
+    record: (missionId, usage) => void latest.set(missionId, { ...usage }),
+    usage: (missionId) => latest.get(missionId) ?? null,
+  };
+}
+
 export interface MountMissionRoutesOptions {
+  /** Context meter port; GET /mission/api/context answers 503 without it. */
+  contextMeter?: ContextMeterPort;
   service?: MissionWebService | null;
   getService?: () => MissionWebService | null | undefined;
   staticDir?: string;
@@ -479,6 +503,32 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           return true;
         }
         sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+        return true;
+      }
+
+      if (pathname === "/mission/api/context") {
+        if (method !== "GET") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        const port =
+          options.contextMeter ??
+          ((options.getService ? options.getService() : currentService) as { contextMeter?: ContextMeterPort } | undefined)?.contextMeter;
+        if (!port) {
+          sendError(res, 503, "E_UNAVAILABLE", "context meter is not available on this node");
+          return true;
+        }
+        const mission = parsedUrl.searchParams.get("mission")?.trim() ?? "";
+        if (!mission) {
+          sendError(res, 400, "E_BAD_REQUEST", "mission is required");
+          return true;
+        }
+        const usage = await port.usage(mission);
+        if (!usage) {
+          sendError(res, 404, "E_NOT_FOUND", "no agent session for this mission yet");
+          return true;
+        }
+        sendJson(res, 200, { used: usage.used, budget: usage.budget, window: usage.window, model: usage.model });
         return true;
       }
 

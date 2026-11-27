@@ -7,7 +7,7 @@ test("package exports the compiler, prune, compaction, handover and prompts", ()
   for (const name of ["ContextCompiler", "budgetFor", "pruneToolResultText", "digestOldToolResults", "compact", "decide", "handover", "startView", "estimateTokens"]) {
     assert.equal(typeof (ctx as Record<string, unknown>)[name], "function", name);
   }
-  assert.equal(ctx.CONTEXT_DEFAULTS.budget_ratio, 0.45);
+  assert.equal(ctx.CONTEXT_DEFAULTS.budget_ratio, 0.7);
   assert.equal(ctx.CONTEXT_DEFAULTS.tool_result_blob_tokens, 8000);
   assert.equal(ctx.estimateTokens("abcdefgh"), 2);
   assert.match(ctx.SEGMENT_PROMPT_VERSION, /^segment\/\d+$/);

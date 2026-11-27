@@ -40,8 +40,8 @@ test("config defaults: no aux.toml, no context.toml, agent without skills/notes"
     skills: [],
     notes: { memory_chars: 2200, user_chars: 1375 },
     context: {
-      budget_ratio: 0.45,
-      budget_cap: 120000,
+      budget_ratio: 0.7,
+      budget_cap: 1_000_000_000,
       tail_floor: 20000,
       retrieval: { k: 5, max_tokens: 3000 },
       tool_result_blob_tokens: 8000,

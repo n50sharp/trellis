@@ -25,8 +25,10 @@ import type {
 
 /** context.toml defaults (design section 8). */
 export const CONTEXT_DEFAULTS = {
-  budget_ratio: 0.45,
-  budget_cap: 120_000,
+  /** Cheng 27 Nov (v0.10.2): working context = 70% of the model's real window. */
+  budget_ratio: 0.7,
+  /** No cap by default (the old 120k cap is gone); a profile can still set a lower budget_cap. */
+  budget_cap: 1_000_000_000,
   tail_floor: 20_000,
   retrieval: { k: 5, max_tokens: 3_000 },
   tool_result_blob_tokens: 8_000,
@@ -36,9 +38,14 @@ export const CONTEXT_DEFAULTS = {
   segment_tokens: 3_000,
 } as const;
 
-/** Working budget B = min(budget_ratio x window, budget_cap). */
-export function budgetFor(window: number, ratio: number = CONTEXT_DEFAULTS.budget_ratio, cap: number = CONTEXT_DEFAULTS.budget_cap): number {
-  return Math.min(Math.floor(ratio * window), cap);
+/** Working budget B = min(budget_ratio x (window - output reserve), budget_cap). */
+export function budgetFor(
+  window: number,
+  ratio: number = CONTEXT_DEFAULTS.budget_ratio,
+  cap: number = CONTEXT_DEFAULTS.budget_cap,
+  outputReserve = 0,
+): number {
+  return Math.min(Math.floor(ratio * Math.max(0, window - Math.max(0, outputReserve))), cap);
 }
 
 export interface CompilerOptions {
@@ -47,6 +54,8 @@ export interface CompilerOptions {
   window?: number;
   budget_ratio?: number;
   budget_cap?: number;
+  /** Tokens kept free for the model's reply: B = ratio x (window - output_reserve). */
+  output_reserve?: number;
   tail_floor?: number;
   retrieval?: { k?: number; max_tokens?: number };
   tool_result_blob_tokens?: number;
@@ -154,7 +163,7 @@ export class ContextCompiler {
     let budget = o.budget;
     if (budget === undefined) {
       if (o.window === undefined) throw new Error("ContextCompiler needs budget or window");
-      budget = budgetFor(o.window, o.budget_ratio ?? CONTEXT_DEFAULTS.budget_ratio, o.budget_cap ?? CONTEXT_DEFAULTS.budget_cap);
+      budget = budgetFor(o.window, o.budget_ratio ?? CONTEXT_DEFAULTS.budget_ratio, o.budget_cap ?? CONTEXT_DEFAULTS.budget_cap, o.output_reserve ?? 0);
     }
     this.config = {
       budget,
@@ -169,6 +178,14 @@ export class ContextCompiler {
       countTokens: o.countTokens ?? estimateTokens,
       putBlob: o.putBlob,
     };
+  }
+
+  /**
+   * Recompute B for another model (a turn that falls back to a smaller or bigger one). Sessions share this config
+   * object, so every session sees the new B at its next check.
+   */
+  setBudget(budget: number): void {
+    this.config.budget = Math.max(1, Math.floor(budget));
   }
 
   /** New session state; `capsules` is the start stack (handover.startView) for a new session. */

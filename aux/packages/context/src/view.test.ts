@@ -12,11 +12,17 @@ function text(m: Message): string {
   return (c as Array<{ type: string; text?: string }>).map((b) => b.text ?? "").join("\n");
 }
 
-test("budgetFor: B = min(ratio x window, cap)", () => {
-  assert.equal(budgetFor(200_000), 90_000);
-  assert.equal(budgetFor(1_000_000), 120_000);
+test("budgetFor: B = 70% of the window (128k, 200k, 1M), no 120k cap, a profile cap can lower it", () => {
+  assert.equal(budgetFor(128_000), 89_600);
+  assert.equal(budgetFor(200_000), 140_000);
+  assert.equal(budgetFor(1_000_000), 700_000);
+  assert.equal(budgetFor(1_000_000, 0.7, 120_000), 120_000, "an explicit lower cap still applies");
   assert.equal(budgetFor(100_000, 0.5, 40_000), 40_000);
-  assert.equal(new ContextCompiler({ window: 200_000 }).config.budget, 90_000);
+  assert.equal(budgetFor(1_000_000, 0.7, undefined, 100_000), 630_000, "output reserve comes off the window first");
+  assert.equal(new ContextCompiler({ window: 200_000 }).config.budget, 140_000);
+  const c = new ContextCompiler({ window: 200_000 });
+  c.setBudget(budgetFor(1_000_000));
+  assert.equal(c.config.budget, 700_000, "setBudget recomputes B (fallback to another model)");
   assert.throws(() => new ContextCompiler({}));
 });
 

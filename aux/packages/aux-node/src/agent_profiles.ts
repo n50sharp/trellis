@@ -5,6 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
+
 export const PANE_TOOLSET = "pane";
 export const ASSIST_PROFILE = "overlord-assist";
 export const WORKER_PROFILE = "worker";
@@ -52,6 +54,53 @@ function writeAtomic(file: string, text: string): void {
 export interface EnsureResult {
   /** profile names written or changed */
   changed: string[];
+  /** v0.10.2 A1b: one line per old preset upgraded (also appended to audit/config-upgrades.jsonl) */
+  notes: string[];
+}
+
+const LEGACY_CONTEXT_LINES = [/^[ \t]*budget_ratio[ \t]*=[ \t]*0?\.45[ \t]*(#.*)?\n/m, /^[ \t]*budget_cap[ \t]*=[ \t]*120[_]?000[ \t]*(#.*)?\n/m];
+
+/**
+ * v0.10.2 A1b: the 0.45 / 120000 working-budget values the old setup wrote are old presets: dropped, so the profile
+ * takes the new defaults (70% of the model's real window, no cap). Any other value is the owner's and stays.
+ */
+export function dropLegacyContextPreset(text: string): string {
+  let out = text;
+  for (const re of LEGACY_CONTEXT_LINES) out = out.replace(re, "");
+  return out;
+}
+
+/**
+ * models.toml: a hand-typed window (128000 / 200000) or Claude output cap (4096) for a model the built-in table knows is
+ * bigger is an old Welcome preset and is rewritten to the table's value. Returns the new text and one note per change.
+ */
+export function upgradeModelsText(text: string): { text: string; notes: string[] } {
+  const notes: string[] = [];
+  const lines = text.split("\n");
+  let id = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const head = /^\s*\[model\.(?:"([^"]+)"|([^\]\s]+))\]\s*$/.exec(line);
+    if (head) { id = head[1] ?? head[2] ?? ""; continue; }
+    if (/^\s*\[/.test(line)) { id = ""; continue; }
+    if (!id) continue;
+    const m = /^(\s*(context_window|max_output)\s*=\s*)(\d+)(\s*(?:#.*)?)$/.exec(line);
+    if (!m) continue;
+    const cur = Number(m[3]);
+    const next = m[2] === "context_window" ? upgradeLegacyWindow(id, cur) : upgradeLegacyMaxOutput(id, cur);
+    if (next === undefined) continue;
+    lines[i] = `${m[1]}${next}${m[4]}`;
+    notes.push(`models.toml ${id}: ${m[2]} ${cur} was an old preset; the model table says ${next}`);
+  }
+  return { text: lines.join("\n"), notes };
+}
+
+function appendAudit(configDir: string, notes: string[]): void {
+  if (notes.length === 0) return;
+  const file = path.join(configDir, "audit", "config-upgrades.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const ts = new Date().toISOString();
+  fs.appendFileSync(file, notes.map((note) => JSON.stringify({ ts, kind: "model_table_upgrade", note })).join("\n") + "\n");
 }
 
 /**
@@ -61,13 +110,19 @@ export interface EnsureResult {
 export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
   const dir = path.join(configDir, "agents");
   const changed: string[] = [];
+  const notes: string[] = [];
   const overlordText = readText(path.join(dir, "overlord.toml"));
   const model = overlordText ? (/^\s*model\s*=\s*"([^"]*)"/m.exec(overlordText)?.[1] ?? "") : "";
   const modelLine = model ? [`model = ${JSON.stringify(model)}`] : [];
 
   const migrate = (name: string, text: string | null): void => {
     if (text === null) return;
-    const next = withToolset(text, PANE_TOOLSET);
+    let next = withToolset(text, PANE_TOOLSET);
+    const noLegacy = dropLegacyContextPreset(next);
+    if (noLegacy !== next) {
+      notes.push(`agents/${name}.toml: budget_ratio 0.45 / budget_cap 120000 were old presets; the profile now takes the 70%-of-window defaults`);
+      next = noLegacy;
+    }
     if (next !== text) {
       writeAtomic(path.join(dir, `${name}.toml`), next);
       changed.push(name);
@@ -88,5 +143,18 @@ export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
   if (model || readText(path.join(dir, `${WORKER_PROFILE}.toml`)) !== null) {
     create(WORKER_PROFILE, [`persona = ${JSON.stringify(WORKER_PERSONA)}`, `role = "worker"`, ...modelLine, `toolsets = ["memory", "history", "pane"]`]);
   }
-  return { changed };
+
+  const modelsFile = path.join(configDir, "models.toml");
+  const modelsText = readText(modelsFile);
+  if (modelsText !== null) {
+    const up = upgradeModelsText(modelsText);
+    if (up.notes.length > 0) {
+      writeAtomic(`${modelsFile}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`, modelsText);
+      writeAtomic(modelsFile, up.text);
+      changed.push("models");
+      notes.push(...up.notes);
+    }
+  }
+  try { appendAudit(configDir, notes); } catch { /* the audit note is best effort; the upgrade itself is done */ }
+  return { changed, notes };
 }

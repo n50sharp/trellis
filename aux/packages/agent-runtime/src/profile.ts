@@ -27,8 +27,9 @@ export interface ResolvedProfile {
 export const PROFILE_DEFAULTS = {
   notes: { memory_chars: 2200, user_chars: 1375 },
   context: {
-    budget_ratio: 0.45,
-    budget_cap: 120_000,
+    // v0.10.2: 70% of the model's real window, no cap (a profile can still set a lower budget_cap)
+    budget_ratio: 0.7,
+    budget_cap: 1_000_000_000,
     tail_floor: 20_000,
     retrieval: { k: 5, max_tokens: 3_000 },
     tool_result_blob_tokens: 8_000,

@@ -159,7 +159,7 @@ wall_s = 120
       provider: "anthropic",
       api: "anthropic-messages",
       egress_profile: "anthropic",
-      context_window: 200000,
+      context_window: 1_000_000, // A1b: 200000 is an old preset for a model the table knows is 1M
       max_output: 8192,
       cost: { input: 3.0, output: 15.0, cache_read: 0.3, cache_write: 3.75 },
       capabilities: ["text", "tools"],

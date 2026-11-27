@@ -9,6 +9,7 @@
 // retry on a core credential cooldown, budget stop (E_CAP_REACHED ends the turn, later turns fail fast), cron run mode
 // (`trigger: "cron"`: no clarify, escalate never waits, final text returned, per-job model for that turn only).
 
+import { DEFAULT_MAX_CALLS_PER_TURN, effectiveTurnInputCap, resolveMaxOutput, resolveWindow } from "./model_table.ts";
 import os from "node:os";
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
@@ -26,6 +27,7 @@ import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-complet
 import { CoreClient, CoreError, type LedgerEvent } from "@trellis/aux-sdk";
 import {
   ContextCompiler,
+  budgetFor,
   compact,
   compactionFrame,
   decide,
@@ -348,15 +350,66 @@ export class AgentRuntime {
     }
 
     this.compiler = new ContextCompiler({
-      window: this.defaultModel.context_window,
-      budget_ratio: this.resolved.context.budget_ratio,
-      budget_cap: this.resolved.context.budget_cap,
+      budget: this.budgetOf(this.defaultModel),
       tail_floor: this.resolved.context.tail_floor,
       retrieval: this.resolved.context.retrieval,
       tool_result_blob_tokens: this.resolved.context.tool_result_blob_tokens,
     });
 
     this.bus.onRequest((method, params) => this.handleBusRequest(method, params));
+  }
+
+  /** The model's real window: the catalog value, else the model table, else the safe default (never 0). */
+  private windowOf(model: CatalogModel): number {
+    return resolveWindow({ id: model.id, explicit: model.context_window });
+  }
+
+  /**
+   * Working budget B for a model (v0.10.2 A1b): 70% of (its real window minus a reply reserve), under the profile's
+   * budget_cap (none by default). Compaction triggers at B.
+   */
+  private budgetOf(model: CatalogModel): number {
+    const window = this.windowOf(model);
+    const reserve = Math.min(resolveMaxOutput({ id: model.id, explicit: model.max_output }), Math.floor(window * 0.25));
+    return budgetFor(window, this.resolved.context.budget_ratio, this.resolved.context.budget_cap, reserve);
+  }
+
+  /** Per-turn input-token maximum for a model: 0.70 x window x max model calls per turn, unless the owner set a bigger value. */
+  private turnInputCapOf(model: CatalogModel): number {
+    const caps = this.profile.caps;
+    return effectiveTurnInputCap(caps?.input_tokens, this.windowOf(model), caps?.turns ?? DEFAULT_MAX_CALLS_PER_TURN);
+  }
+
+  /**
+   * Check before EVERY model call (Hermes agent/turn_preflight.py): B is recomputed for the model about to answer (a turn
+   * that fell back to another model has another window), and when the next request would exceed B the session is
+   * compacted first, in the middle of the turn.
+   */
+  private async preflight(session: SessionEntry): Promise<void> {
+    const turn = session.activeTurn;
+    if (!turn || session.ctxState.items.length === 0) return;
+    this.compiler.setBudget(this.budgetOf(turn.effectiveModel));
+    const retrieval = (turn.currentTurnInput?.retrieval ?? []).reduce((n, h) => n + this.compiler.config.countTokens(h.text), 0);
+    const next = this.compiler.liveTokens(session.ctxState) + retrieval;
+    if (next <= this.compiler.config.budget) return;
+    try {
+      await this.runCompaction(session, { trigger: "T2", force: true, turnId: turn.turnId });
+    } catch {
+      // compaction could not run: the request goes out and the provider's overflow path (errors.ts) takes over
+    }
+  }
+
+  /** Context meter: tokens in the live view, B, the window and the model of the session (the next model call's). */
+  contextUsage(sessionId: string): { used: number; budget: number; window: number; model: string } | undefined {
+    const s = this.sessions.get(sessionId);
+    if (!s) return undefined;
+    const model = s.activeTurn?.effectiveModel ?? s.sessionModelOverride ?? this.defaultModel;
+    return {
+      used: this.compiler.liveTokens(s.ctxState),
+      budget: this.budgetOf(model),
+      window: this.windowOf(model),
+      model: model.id,
+    };
   }
 
   /**
@@ -626,6 +679,7 @@ export class AgentRuntime {
       convertToLlm: async () => {
         // Owner steers queued during this turn become user messages before this model call.
         if (entry.steerQueue.length > 0) await this.injectSteers(entry);
+        await this.preflight(entry);
         const turnInput = entry.activeTurn?.currentTurnInput ?? { turn_id: entry.lastTurnId ?? "" };
         const built = this.compiler.build(entry.ctxState, turnInput);
         if (built.length > 0 && built[0]!.role === "system") {
@@ -738,10 +792,11 @@ export class AgentRuntime {
           turn.capHit = { reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` };
           return { action: "end" };
         }
-        if (caps?.input_tokens !== undefined && turn.turnUsage.input >= caps.input_tokens) {
+        const inputCap = this.turnInputCapOf(turn.effectiveModel);
+        if (turn.turnUsage.input >= inputCap) {
           turn.capHit = {
             reason: "token_cap",
-            detail: `input_tokens cap (${caps.input_tokens}) reached (used ${turn.turnUsage.input})`,
+            detail: `input_tokens cap (${inputCap}) reached (used ${turn.turnUsage.input})`,
           };
           return { action: "end" };
         }
@@ -788,6 +843,8 @@ export class AgentRuntime {
         this.emitBusEvent(turn.sessionId, turn.turnId, "turn_start", {
           model: turn.effectiveModel.id,
         });
+        const cu = this.contextUsage(turn.sessionId);
+        if (cu) this.emitBusEvent(turn.sessionId, turn.turnId, "context_usage", { ...cu });
         break;
       }
       case "message_update": {
@@ -1259,6 +1316,8 @@ export class AgentRuntime {
     }
 
     try {
+      // B follows the model this turn starts on (a per-turn model or an earlier fallback changed it).
+      this.compiler.setBudget(this.budgetOf(turn.effectiveModel));
       // Check epoch-boundary compaction (T2) if idle >= 5 min before this turn starts
       if (session.lastTurnEndedAt !== undefined && session.ctxState.items.length > 0) {
         const idleMs = Math.max(0, Date.now() - session.lastTurnEndedAt);
@@ -1671,6 +1730,7 @@ export class AgentRuntime {
         if (nextCat) {
           const prevId = turn.effectiveModel.id;
           turn.effectiveModel = nextCat;
+          this.compiler.setBudget(this.budgetOf(nextCat)); // B is the new model's; the next call's preflight compacts if needed
           session.sessionModelOverride = nextCat;
           session.agent.state.model = toPiModel(nextCat);
           triedModels.add(nextCat.id);
