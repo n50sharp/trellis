@@ -15,6 +15,7 @@ import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
+import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 
 export interface UiOverlordDeps {
@@ -33,6 +34,10 @@ export interface UiOverlordDeps {
   /** aux config dir (models.toml, agents/) and state dir (welcome.json, assist.json, team.json). */
   configDir?: string;
   stateDir?: string;
+  /** Core socket for the model list (GET /egress/<provider>/v1/models; the core adds the key). startMissions passes ctx.core.endpoint (the aux unit's --socket); else $TRELLIS_CORE_SOCKET (set only when something exports it). */
+  coreEndpoint?: string;
+  /** Overrides the egress fetch of the model list (tests). */
+  modelsGet?: ModelsGet;
   /** How long the owner's Open app waits for the minion to answer (default 30 s: a pane launch plus its first snapshot). */
   openAppTimeoutMs?: number;
   /** The overlord's own A10 pane controller (main.ts startPanes -> startServices -> startMissions); absent when [pane] is off. */
@@ -90,7 +95,14 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
 
   mount("welcome", () => {
     if (deps.configDir) { try { ensureOverlordAgentProfiles(deps.configDir); } catch (err) { onError(err); } }
+    const endpoint = deps.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
+    const modelsGet: ModelsGet | null = deps.modelsGet ?? (endpoint ? egressModelsGet(endpoint) : null);
+    const models = createModelsCatalog({
+      get: modelsGet ?? (async () => { throw new Error("no core socket"); }),
+      ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+    });
     const welcome = createWelcome({
+      modelInfo: (provider, model) => models.info(provider, model),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       ...(deps.configDir ? { configDir: deps.configDir } : {}),
       agents: ["overlord", ASSIST_PROFILE, WORKER_PROFILE],
@@ -125,7 +137,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         }
       },
     });
-    const api = { welcome, flow, owner };
+    const api = { welcome, flow, owner, models };
     // The page gate in mission/src/web/routes.ts reads service.welcome (GET /mission/, setup.html, operate.html).
     if (deps.router && typeof deps.router === "object") (deps.router as { welcome?: unknown }).welcome = api;
     return (req, res) => handleWelcome(api, req, res);

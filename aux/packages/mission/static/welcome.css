@@ -185,3 +185,6 @@ body {
 .term-sample-tag[hidden] {
   display: none !important;
 }
+
+#model-refresh { margin-top: 0.5rem; }
+#model-note { min-height: 1.2em; }

@@ -119,6 +119,19 @@ export function orderProviders(providers) {
   return list;
 }
 
+/** "200k" / "1.5M" for a context window the API reported; "" when unknown (never guessed). */
+export function formatTokens(n) {
+  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return "";
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
+  return `${Math.round(n / 1000)}k`;
+}
+
+export function modelOptionText(m) {
+  const base = m.label || m.id;
+  const ctx = formatTokens(m.context_window);
+  return ctx ? `${base} (${ctx})` : base;
+}
+
 function defaultNavigate(url) {
   if (typeof globalThis.location === "undefined") return;
   if (typeof globalThis.location.assign === "function") {
@@ -145,6 +158,8 @@ export function mountWelcome(root, opts = {}) {
     baseUrlLine: byId("provider-base-url"),
     modelSelect: byId("model"),
     modelOther: byId("model-other"),
+    modelRefresh: byId("model-refresh"),
+    modelNote: byId("model-note"),
     keyInput: byId("ai-key"),
     keyHint: byId("key-hint"),
     continueBtn: byId("continue-btn"),
@@ -159,7 +174,9 @@ export function mountWelcome(root, opts = {}) {
     flow: null,
     setupComplete: false,
     submitting: false,
+    modelsLoading: false,
   };
+  let modelsPending = Promise.resolve();
 
   function ensureBackToOperateButton() {
     if (!doc || !dom.form) return null;
@@ -213,7 +230,7 @@ export function mountWelcome(root, opts = {}) {
     const optsEls = models.map((m) => {
       const opt = doc.createElement("option");
       opt.value = m.id;
-      opt.textContent = m.label || m.id;
+      opt.textContent = modelOptionText(m);
       return opt;
     });
     const otherOpt = doc.createElement("option");
@@ -260,6 +277,7 @@ export function mountWelcome(root, opts = {}) {
     if (dom.baseUrlLine) dom.baseUrlLine.textContent = active?.base_url || "";
     renderModels("");
     setFeedback(dom.errorLine, "");
+    loadModels(false);
   }
 
   function onModelChange(nextVal) {
@@ -270,6 +288,48 @@ export function mountWelcome(root, opts = {}) {
       if (!showOther) dom.modelOther.value = "";
     }
     setFeedback(dom.errorLine, "");
+  }
+
+  function setModelNote(text) {
+    if (dom.modelNote) dom.modelNote.textContent = text;
+  }
+
+  function currentModelChoice() {
+    if (state.selectedModel === OTHER_MODEL_VALUE) return String(dom.modelOther?.value || "").trim();
+    return state.selectedModel || "";
+  }
+
+  /** R27: the full live model list of the provider (cached on the node; refresh=true asks the node to refetch). */
+  function loadModels(refresh) {
+    const run = (async () => {
+      const provider = currentProvider();
+      if (!doFetch || !provider) return;
+      const id = provider.id;
+      if (dom.modelRefresh) dom.modelRefresh.disabled = true;
+      let data = null;
+      try {
+        const res = await doFetch(`/mission/api/welcome/models?provider=${encodeURIComponent(id)}${refresh ? "&refresh=1" : ""}`, { headers: { Accept: "application/json" } });
+        if (res?.ok) data = await readJsonSafe(res);
+      } catch {
+        data = null;
+      }
+      if (dom.modelRefresh) dom.modelRefresh.disabled = false;
+      if (state.selectedProviderId !== id) return; // the owner moved on to another provider meanwhile
+      if (!data || !Array.isArray(data.models) || data.models.length === 0) {
+        setModelNote("Could not load the live model list. Showing the built-in list.");
+        return;
+      }
+      const keep = currentModelChoice();
+      const models = data.models.filter((m) => m && typeof m.id === "string" && m.id);
+      state.providers = state.providers.map((p) => (p.id === id ? { ...p, models } : p));
+      renderModels(keep);
+      const msg = typeof data.message === "string" ? data.message : "";
+      if (msg) setModelNote(msg);
+      else if (data.source === "builtin") setModelNote("Showing the built-in list.");
+      else setModelNote(`${models.length} models from ${provider.label || id}${data.fetched_at ? `, updated ${data.fetched_at}` : ""}.`);
+    })();
+    modelsPending = run;
+    return run;
   }
 
   function applyWelcomeData(welcomeData, isSample) {
@@ -329,6 +389,7 @@ export function mountWelcome(root, opts = {}) {
 
       applyWelcomeData(welcomeData, false);
       syncSettingsMode();
+      loadModels(false);
     } catch {
       applyWelcomeData(SAMPLE_WELCOME, true);
     }
@@ -450,6 +511,12 @@ export function mountWelcome(root, opts = {}) {
       onModelChange(dom.modelSelect.value);
     });
   }
+  if (dom.modelRefresh) {
+    dom.modelRefresh.addEventListener("click", (ev) => {
+      ev?.preventDefault?.();
+      loadModels(true);
+    });
+  }
   if (dom.form) {
     dom.form.addEventListener("submit", (ev) => {
       ev?.preventDefault?.();
@@ -464,6 +531,7 @@ export function mountWelcome(root, opts = {}) {
     submit,
     onProviderChange,
     onModelChange,
+    modelsReady: () => modelsPending,
     state: () => ({ ...state }),
   };
 }

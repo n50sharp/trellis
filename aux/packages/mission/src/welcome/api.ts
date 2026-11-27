@@ -1,4 +1,5 @@
 // Routes GET /mission/api/flow, POST /mission/api/flow/finish, POST /mission/api/flow/reset, GET and PUT /mission/api/welcome
+// plus GET /mission/api/welcome/models?provider=<id>[&refresh=1] (R27: the full live model list, cached; Refresh list)
 // (spec 015, tasks.md 'HTTP shapes'; finish and reset: card T216).
 import type http from "node:http";
 import type { Welcome } from "./welcome.ts";
@@ -8,6 +9,8 @@ export interface WelcomeApiDeps {
   welcome: Welcome;
   flow: { get(login: string): Promise<FlowState> };
   owner: (req: http.IncomingMessage) => string | null;
+  /** R27: the live model list of a provider (aux-node models_catalog.ts); absent -> the route answers 404. */
+  models?: { list(provider: string, opts?: { refresh?: boolean }): Promise<unknown> };
 }
 
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409 };
@@ -31,9 +34,23 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
   const url = new URL(req.url ?? "/", "http://x");
   const p = url.pathname;
   const m = req.method ?? "GET";
-  if (p !== "/mission/api/welcome" && p !== "/mission/api/flow" && p !== "/mission/api/flow/finish" && p !== "/mission/api/flow/reset") return false;
+  if (p !== "/mission/api/welcome" && p !== "/mission/api/welcome/models" && p !== "/mission/api/flow" && p !== "/mission/api/flow/finish" && p !== "/mission/api/flow/reset") return false;
   try {
     const login = deps.owner(req);
+    if (p === "/mission/api/welcome/models" && m === "GET") {
+      if (!deps.models) {
+        json(res, 404, { error: { code: "E_NOT_FOUND", message: "no model list on this node" } });
+        return true;
+      }
+      const refresh = url.searchParams.get("refresh") === "1";
+      // a refresh makes the node call the provider with the owner's key: owner only
+      if (refresh && !login) {
+        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
+        return true;
+      }
+      json(res, 200, await deps.models.list(url.searchParams.get("provider") ?? "", { refresh }));
+      return true;
+    }
     if (p === "/mission/api/flow" && m === "GET") {
       json(res, 200, await deps.flow.get(login ?? ""));
       return true;

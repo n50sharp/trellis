@@ -28,6 +28,8 @@ export interface WelcomeDeps {
   /** overlord agent profiles whose model is set on save (missing files are skipped) */
   agents?: string[];
   presets?: ProviderPreset[];
+  /** R27: limits the live model list reported for a model (context_window / max_output), when known; never guessed. */
+  modelInfo?: (provider: string, model: string) => { context_window?: number; max_output?: number } | undefined;
   /** which node this record belongs to (default overlord) */
   role?: "overlord" | "minion";
 }
@@ -164,6 +166,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     const model = typeof input.model === "string" ? input.model.trim() : "";
     if (!model) throw bad("model is required");
     const known = preset.models.find((m) => m.id === model);
+    const live = deps.modelInfo?.(preset.id, model);
     const cost = known?.cost ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
     if (deps.configDir && modelsFile) {
       let raw = "";
@@ -177,8 +180,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         `provider = ${JSON.stringify(preset.id)}\n` +
         `api = ${JSON.stringify(preset.api)}\n` +
         `egress_profile = ${JSON.stringify(preset.id)}\n` +
-        `context_window = ${known?.context_window ?? 128000}\n` +
-        `max_output = ${known?.max_output ?? 8192}\n` +
+        `context_window = ${live?.context_window ?? known?.context_window ?? 128000}\n` +
+        `max_output = ${live?.max_output ?? known?.max_output ?? 8192}\n` +
         `cost_input = ${cost.input}\n` +
         `cost_output = ${cost.output}\n` +
         `cost_cache_read = ${cost.cache_read}\n` +

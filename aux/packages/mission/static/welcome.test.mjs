@@ -56,6 +56,8 @@ function makeWelcomeDom() {
   const modelSelect = make("select", "model");
   const modelOther = make("input", "model-other");
   modelOther.hidden = true;
+  const modelRefresh = make("button", "model-refresh", "btn");
+  const modelNote = make("p", "model-note", "field-hint");
   const keyInput = make("input", "ai-key");
   keyInput.type = "password";
   const keyHint = make("p", "key-hint", "field-hint");
@@ -63,7 +65,7 @@ function makeWelcomeDom() {
   const continueBtn = make("button", "continue-btn", "btn pri");
   const errorLine = make("p", "welcome-error", "feedback-line");
 
-  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, keyInput, keyHint, continueBtn, errorLine);
+  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyInput, keyHint, continueBtn, errorLine);
   root.append(sampleTag, form);
   doc.body.append(root);
   return { doc, root };
@@ -368,4 +370,62 @@ test("when setup_complete is true, welcome acts as settings: prefilled, Save but
   assert.deepEqual(navigated, [], "must not navigate into setup flow when setup_complete is true");
   assert.equal(doc.getElementById("welcome-error").textContent, "Saved.");
   assert.equal(calls.some((c) => c.method === "PUT" && c.url === "/mission/api/welcome"), true);
+});
+
+const BASE_ROUTES = () => ({
+  "GET /mission/api/welcome": () => ({ status: 200, body: { name: "", provider: "nous", model: "hermes-4-70b", base_url: "", api: "", done: false, providers: SAMPLE_PROVIDERS } }),
+  "GET /ops/setup/provider": () => ({ status: 200, body: { provider: "", key_set: true } }),
+  "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false } }),
+});
+
+test("R27: the Nous picker lists the full live list with limits, keeps the saved model, and Refresh list refetches", async () => {
+  const { doc, root } = makeWelcomeDom();
+  let live = ["x/one", "x/two", "hermes-4-70b", "x/four"];
+  const { fetch, calls } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { provider: "nous", source: "cache", fetched_at: "2026-11-27T10:00:00Z", message: "", models: live.map((id, i) => ({ id, label: id, ...(i === 0 ? { context_window: 200000 } : {}) })) } }),
+    "GET /mission/api/welcome/models?provider=nous&refresh=1": () => {
+      live = [...live, "x/five"];
+      return { status: 200, body: { provider: "nous", source: "live", fetched_at: "2026-11-27T11:00:00Z", message: "", models: live.map((id) => ({ id, label: id })) } };
+    },
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  const sel = doc.getElementById("model");
+  assert.deepEqual(sel.children.map((o) => o.value), ["x/one", "x/two", "hermes-4-70b", "x/four", OTHER_MODEL_VALUE]);
+  assert.equal(sel.value, "hermes-4-70b", "the saved model stays selected");
+  assert.match(sel.children[0].textContent, /x\/one/);
+  assert.match(sel.children[0].textContent, /200k/, "a reported context window is shown, an unreported one is not guessed");
+  assert.doesNotMatch(sel.children[1].textContent, /\dk/);
+  doc.getElementById("model-refresh").click();
+  await ctrl.modelsReady();
+  assert.equal(sel.children.length, 6);
+  assert.ok(calls.some((c) => c.url === "/mission/api/welcome/models?provider=nous&refresh=1"));
+  assert.equal(sel.value, "hermes-4-70b");
+});
+
+test("R27: when the list call fails the preset list stays and the page says why in plain words", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { provider: "nous", source: "builtin", fetched_at: null, message: "No working Nous Research key is stored yet (HTTP 401). Showing the built-in list.", models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" }] } }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  assert.match(doc.getElementById("model-note").textContent, /No working Nous Research key/);
+  // the saved model is not in the built-in list: it becomes the "other" entry rather than being dropped
+  assert.equal(doc.getElementById("model").value, OTHER_MODEL_VALUE);
+  assert.equal(doc.getElementById("model-other").value, "hermes-4-70b");
+});
+
+test("R27: a failing list endpoint (404/offline) leaves the picker on the provider presets", async () => {
+  const { doc, root } = makeWelcomeDom();
+  const { fetch } = makeFakeFetch({ ...BASE_ROUTES() });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  assert.deepEqual(doc.getElementById("model").children.map((o) => o.value), ["deepseek/deepseek-v4-flash-0731", "hermes-4-70b", OTHER_MODEL_VALUE]);
+  assert.match(doc.getElementById("model-note").textContent, /built-in/i);
 });

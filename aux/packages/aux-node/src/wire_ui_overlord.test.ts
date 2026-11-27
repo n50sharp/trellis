@@ -410,3 +410,76 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
     await ui.close?.();
   }
 });
+
+test("R27: GET /mission/api/welcome/models lists the live Nous models, falls back with a message, refresh needs the owner, no key leaves the node", async () => {
+  const core = new Core();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r27-wire-"));
+  fs.mkdirSync(path.join(dir, "agents"));
+  fs.writeFileSync(path.join(dir, "agents", "overlord.toml"), 'persona = "p"\nrole = "overlord"\nmodel = "m-old"\ntoolsets = []\n');
+  const KEY = "sk-nous-SECRET-KEY-123";
+  let up = true;
+  const gets: string[] = [];
+  const ui = wireUiOverlord({
+    port: core, append: async () => [], router: {}, ledger: core, fleetStatus: async () => ({ nodes: [] }), config: {}, onError: () => {}, configDir: dir, stateDir: dir,
+    modelsGet: async (p) => { gets.push(p); return up ? { status: 200, body: JSON.stringify({ data: [{ id: "x/one", context_length: 200000 }, { id: "x/two", max_output_tokens: 4096 }, { id: "x/three" }] }) } : { status: 401, body: KEY }; },
+  });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "Trellis-Login": "alice", "Content-Type": "application/json" };
+  try {
+    const a = await (await fetch(`${base}/welcome/models?provider=nous`, { headers: H })).json() as any;
+    assert.equal(a.source, "live");
+    assert.deepEqual(a.models.map((m: any) => m.id), ["x/one", "x/two", "x/three"]);
+    assert.equal(a.models[0].context_window, 200000);
+    assert.equal("context_window" in a.models[2], false);
+    // choosing a live model writes its reported limit into models.toml, and 8192 / 128000 only where none was reported
+    const put = await fetch(`${base}/welcome`, { method: "PUT", headers: H, body: JSON.stringify({ name: "A", provider: "nous", model: "x/one" }) });
+    assert.equal(put.status, 200);
+    assert.match(fs.readFileSync(path.join(dir, "models.toml"), "utf8"), /context_window = 200000/);
+    // refresh without a login is refused and makes no upstream call
+    const n = gets.length;
+    const noLogin = await fetch(`${base}/welcome/models?provider=nous&refresh=1`);
+    assert.equal(noLogin.status, 401);
+    assert.equal(gets.length, n);
+    up = false;
+    const b = await (await fetch(`${base}/welcome/models?provider=nous&refresh=1`, { headers: H })).json() as any;
+    assert.equal(b.source, "cache");
+    assert.match(b.message, /could not refresh/i);
+    assert.ok(!JSON.stringify(b).includes(KEY));
+    const c = await (await fetch(`${base}/welcome/models?provider=openrouter&refresh=1`, { headers: H })).json() as any;
+    assert.equal(c.source, "builtin");
+    assert.ok(c.message.length > 0);
+    assert.ok(!JSON.stringify(c).includes(KEY));
+    assert.equal((await fetch(`${base}/welcome/models?provider=nope`, { headers: H })).status, 400);
+  } finally {
+    server.close();
+    await ui.close?.();
+  }
+});
+
+test("R27: startMissions carries ctx.core.endpoint to the model list (real unix socket, no injected fetch)", async () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "r27-cfg-"));
+  const sock = path.join(cfg, "core.sock");
+  const seen: string[] = [];
+  const egress = http.createServer((req, res) => {
+    seen.push(String(req.url));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id: "nous/live-a", context_length: 65536 }, { id: "nous/live-b" }] }));
+  });
+  await new Promise<void>((r) => egress.listen(sock, r));
+  const h = (await startMissions({ core: { endpoint: sock } as never, missionsCore: new Core(), pollMs: 60_000, configDir: cfg, stateDir: cfg, runTurn: async () => ({ text: "{}" }) } as never)) as MissionsHandle;
+  const server = http.createServer((req, res) => void h.http!(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  try {
+    const r = (await (await fetch(`${base}/welcome/models?provider=nous&refresh=1`, { headers: { "Trellis-Login": "alice" } })).json()) as any;
+    assert.equal(r.source, "live", JSON.stringify(r));
+    assert.deepEqual(r.models.map((m: any) => m.id), ["nous/live-a", "nous/live-b"]);
+    assert.deepEqual(seen, ["/egress/nous/v1/models"]);
+  } finally {
+    server.close();
+    egress.close();
+    await (h as any).close?.();
+  }
+});
