@@ -352,14 +352,130 @@ test("app.mjs preserves lease_id when lease overlay omits it and sends input bat
       await new Promise((r) => setTimeout(r, 90));
       closeStream!();
 
-      const inputPosts = requests.filter((r) => r.url.endsWith("/input"));
+      const inputPosts = requests.filter((r) => r.url.split("?")[0].endsWith("/input"));
       assert.ok(inputPosts.length >= 1, "human input must still be captured and POSTed");
+      assert.ok(inputPosts[0].url.includes("?lease_id=l-takeover-1"), "core reads lease_id from the query");
       const batch = inputPosts[0].body!;
       assert.equal(batch.lease_id, "l-takeover-1");
       assert.equal(batch.pane_id, "p-01");
       assert.equal("login" in batch, false, "client input batch must not carry self-asserted login");
       assert.equal("seq" in batch, false, "client input batch must not carry client seq");
       assert.ok(Array.isArray(batch.events) && (batch.events as unknown[]).length >= 2);
+    },
+  );
+});
+
+test("app.mjs shows Input refused in lease feedback when input POST is rejected", async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> | null }> = [];
+  let pushStreamMsg: ((chunk: Uint8Array) => void) | null = null;
+  let closeStream: (() => void) | null = null;
+
+  await withFakeBrowser(
+    "case=input-refused",
+    async (url, init) => {
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+      requests.push({ url, body });
+
+      if (url.endsWith("/api/panes")) {
+        return new Response(
+          JSON.stringify({
+            login: "cheng@example.com",
+            panes: [
+              {
+                node_id: "m-1",
+                node_name: "alpha",
+                pane_id: "p-01",
+                lease: { state: "agent", holder: "agent" },
+                step: 0,
+                updated_at: new Date().toISOString(),
+                pending_approval: null,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/steps")) {
+        return new Response(JSON.stringify({ steps: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/stream")) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            pushStreamMsg = (chunk) => controller.enqueue(chunk);
+            closeStream = () => controller.close();
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      if (url.includes("/input")) {
+        return new Response(
+          JSON.stringify({ error: "E_CONFLICT", message: "canvas: lease_id is not this login's current lease" }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/lease")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            state: "human",
+            holder: "cheng@example.com",
+            lease_id: "l-takeover-1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+    async ({ elements }) => {
+      // Let initial refreshPanes + openPaneStream settle
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(pushStreamMsg, "stream should be opened");
+
+      // Click take over -> sets lease_id = "l-takeover-1"
+      elements.get("btn-take-over")!.dispatch("click");
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Conforming lease overlay item omits optional lease_id
+      pushStreamMsg!(
+        encodeStreamMsg({
+          kind: "live.overlay",
+          pane_id: "p-01",
+          body_len: 0,
+          overlay: {
+            item: "lease",
+            t_ms: 100,
+            state: "human",
+            holder: "cheng@example.com",
+            event_id: "ev-lease-2",
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Trigger mouse + key input -> batcher flushes after 50 ms
+      const overlay = elements.get("overlay-canvas")!;
+      overlay.dispatch("mousedown", { clientX: 100, clientY: 200, button: 0, detail: 1 });
+      overlay.dispatch("keydown", {
+        key: "a",
+        code: "KeyA",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        preventDefault() {},
+      });
+
+      await new Promise((r) => setTimeout(r, 90));
+      closeStream!();
+
+      assert.ok(requests.some((r) => r.url.includes("/input?lease_id=")), "input must be posted");
+      assert.match(elements.get("lease-feedback")!.textContent, /Input refused/);
     },
   );
 });

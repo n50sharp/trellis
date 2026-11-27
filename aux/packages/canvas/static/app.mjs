@@ -877,18 +877,31 @@ async function sendApprovalDecision(decision) {
   }
 }
 
+let lastInputRefusalAt = 0;
+
 async function sendInputBatch(batch) {
   if (!state.selectedNode || !state.selectedPane || !isHumanLeaseActive()) return;
   const { login: _omitLogin, seq: _omitSeq, ...wireBatch } = batch;
+  // The core route reads the lease from the query only (canvasState.input).
+  const leaseQ = encodeURIComponent(state.lease.lease_id || wireBatch.lease_id || "");
   try {
-    await fetch(
-      `/canvas/${encodeURIComponent(state.selectedNode)}/${encodeURIComponent(state.selectedPane)}/input`,
+    const resp = await fetch(
+      `/canvas/${encodeURIComponent(state.selectedNode)}/${encodeURIComponent(state.selectedPane)}/input?lease_id=${leaseQ}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(wireBatch),
       },
     );
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      const now = Date.now();
+      if (now - lastInputRefusalAt >= 1000) {
+        lastInputRefusalAt = now;
+        el.leaseFeedback.textContent = `Input refused: ${data.message || data.error || `HTTP ${resp.status}`}`;
+        if (data.error === "E_CONFLICT") void refreshPanes();
+      }
+    }
   } catch {
     // Dropped batches are handled by A10 / lease state
   }
