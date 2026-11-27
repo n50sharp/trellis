@@ -700,3 +700,104 @@ test("after Approve here, a poll that still reads the row as pending keeps it ap
   assert.equal(host.querySelector(".assist-approve"), null, "buttons stay gone");
   assert.match(host.querySelector(".assist-msg-approval").textContent, /Approved/);
 });
+
+// ---- @ picks an agent (card t_1d2384f4) ----
+const KANBAN = {
+  "GET /mission/api/m-1/kanban": () => ({
+    status: 200,
+    body: { minions: [{ minion: "a1", online: true, current_task: "build" }, { minion: "a2", online: false }, { minion: "b1", online: true }] },
+  }),
+  "GET /mission/api/assist?screen=mission&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
+};
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function mountAt(extra = {}) {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({ ...KANBAN, ...extra });
+  const panel = mountAssist(host, { screen: "mission", missionId: "m-1", fetch, doc });
+  await panel.ready;
+  return { host, calls, input: host.querySelector(".assist-input") };
+}
+
+test("typing @ lists the kanban minions, a prefix filters, Enter inserts @id", async () => {
+  const { host, calls, input } = await mountAt();
+  input.value = "@";
+  input.dispatch("input");
+  await tick();
+  const list = host.querySelector(".assist-mention-list");
+  assert.equal(list.hidden, false);
+  assert.equal(list.getAttribute("role"), "listbox");
+  const opts = host.querySelectorAll(".assist-mention-option");
+  assert.equal(opts.length, 3);
+  assert.equal(opts[0].getAttribute("role"), "option");
+  assert.match(opts[0].textContent, /a1.*build/);
+  assert.match(opts[1].textContent, /a2.*idle/);
+
+  input.value = "@a";
+  input.dispatch("input");
+  await tick();
+  assert.equal(host.querySelectorAll(".assist-mention-option").length, 2);
+  assert.equal(calls.filter((c) => c.url.endsWith("/kanban")).length, 1, "cached");
+
+  input.dispatch("keydown", { key: "ArrowDown" });
+  input.dispatch("keydown", { key: "Enter" });
+  assert.equal(input.value, "@a2 ");
+  assert.equal(list.hidden, true);
+  assert.equal(calls.filter((c) => c.method === "POST").length, 0, "Enter picked, did not send");
+});
+
+test("Esc closes the list; a click on an option inserts it", async () => {
+  const { host, input } = await mountAt();
+  input.value = "hi @b";
+  input.dispatch("input");
+  await tick();
+  input.dispatch("keydown", { key: "Escape" });
+  assert.equal(host.querySelector(".assist-mention-list").hidden, true);
+  input.dispatch("input");
+  await tick();
+  host.querySelector(".assist-mention-option").dispatch("click");
+  assert.equal(input.value, "hi @b1 ");
+});
+
+test("@a1 text posts to the mission chat with to minion:a1, not /assist", async () => {
+  const { host, calls, input } = await mountAt({
+    "POST /mission/api/m-1/chat": () => ({ status: 200, body: {} }),
+  });
+  input.value = "@a1 do x";
+  input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  await tick();
+  await tick();
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "/mission/api/m-1/chat");
+  assert.deepEqual(posts[0].body, { text: "do x", to: "minion:a1" });
+  assert.match(host.textContent, /sent to @a1/);
+  assert.equal(input.value, "");
+});
+
+test("a 409 from the chat route shows its message in the error line", async () => {
+  const { host, input } = await mountAt({
+    "POST /mission/api/m-1/chat": () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: "minion:a2 has no running task" } } }),
+  });
+  input.value = "@a2 hello";
+  input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  await tick();
+  await tick();
+  assert.match(host.querySelector(".assist-error").textContent, /has no running task/);
+  assert.equal(input.value, "@a2 hello");
+});
+
+test("plain text and an unknown @name still go to /assist", async () => {
+  const { calls, input } = await mountAt({
+    "POST /mission/api/assist": () => ({ status: 200, body: { msg_id: "x", say: "ok" } }),
+  });
+  for (const t of ["hello", "@nobody hi"]) {
+    input.value = t;
+    input.dispatch("keydown", { key: "Enter", shiftKey: false });
+    await tick();
+    await tick();
+  }
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.equal(posts.length, 2);
+  assert.ok(posts.every((p) => p.url === "/mission/api/assist"));
+});

@@ -41,6 +41,8 @@ function node(doc, tag, cls, text) {
   return e;
 }
 
+const MINION_TTL_MS = 10000;
+
 function buildAssistUrl(base, screen, missionId) {
   const qs = new URLSearchParams();
   qs.set("screen", screen || "mission");
@@ -120,11 +122,17 @@ export function mountAssist(el, opts = {}) {
   input.placeholder = "Ask how to fill this in…";
   input.setAttribute("autocomplete", "off");
   input.setAttribute("aria-label", "Ask agent");
+  input.setAttribute("aria-haspopup", "listbox");
+  input.setAttribute("aria-expanded", "false");
   input.value = "";
 
   const sendBtn = node(doc, "button", "btn assist-send", "Send");
   sendBtn.type = "submit";
-  form.append(input, sendBtn);
+  const mentionList = node(doc, "ul", "assist-mention-list");
+  mentionList.setAttribute("role", "listbox");
+  mentionList.setAttribute("aria-label", "Agents");
+  mentionList.hidden = true;
+  form.append(mentionList, input, sendBtn);
 
   el.replaceChildren(header, log, newMsgChip, suggestionsRow, errorLine, form);
   el.dataset.assistMounted = "1";
@@ -463,11 +471,134 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
+
+  // "@" picks an agent (card t_1d2384f4): the board's minions, fetched once per open and cached for MINION_TTL_MS.
+  let minionCache = { at: 0, mission: "", list: [] };
+  let mentionItems = [];
+  let mentionIdx = 0;
+
+  async function loadMinions() {
+    if (!doFetch || !missionId) return [];
+    const now = Date.now();
+    if (minionCache.mission === missionId && now - minionCache.at < MINION_TTL_MS) return minionCache.list;
+    try {
+      const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/kanban`, { headers: { Accept: "application/json" } });
+      if (!res.ok) return minionCache.mission === missionId ? minionCache.list : [];
+      const data = await res.json();
+      const list = (Array.isArray(data?.minions) ? data.minions : []).filter((m) => typeof m?.minion === "string" && m.minion !== "");
+      minionCache = { at: now, mission: missionId, list };
+      return list;
+    } catch {
+      return minionCache.mission === missionId ? minionCache.list : [];
+    }
+  }
+
+  function mentionQuery() {
+    const caret = typeof input.selectionStart === "number" ? input.selectionStart : (input.value ?? "").length;
+    const m = /(^|\s)@([^\s@]*)$/.exec((input.value ?? "").slice(0, caret));
+    return m ? { prefix: m[2], start: caret - m[2].length - 1, caret } : null;
+  }
+
+  function closeMentions() {
+    mentionItems = [];
+    mentionList.replaceChildren();
+    mentionList.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+  }
+
+  function drawMentions() {
+    if (mentionItems.length === 0) return closeMentions();
+    const rows = mentionItems.map((m, i) => {
+      const li = node(doc, "li", "assist-mention-option");
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", i === mentionIdx ? "true" : "false");
+      if (i === mentionIdx) li.classList.add("assist-mention-active");
+      li.append(node(doc, "span", m.online ? "assist-mention-dot assist-mention-on" : "assist-mention-dot", "●"));
+      li.append(node(doc, "span", "assist-mention-id", m.minion));
+      const task = m.current_task ? (typeof m.current_task === "string" ? m.current_task : m.current_task.title ?? m.current_task.id ?? "") : "";
+      li.append(node(doc, "span", "assist-mention-task", task ? String(task) : "idle"));
+      li.addEventListener("mousedown", (ev) => ev.preventDefault?.());
+      li.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        pickMention(i);
+      });
+      return li;
+    });
+    mentionList.replaceChildren(...rows);
+    mentionList.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  async function updateMentions() {
+    const q = mentionQuery();
+    if (!q || !missionId || !doFetch) return closeMentions();
+    const list = await loadMinions();
+    const now = mentionQuery();
+    if (!now) return closeMentions();
+    mentionItems = list.filter((m) => m.minion.startsWith(now.prefix));
+    mentionIdx = 0;
+    drawMentions();
+  }
+
+  function pickMention(i) {
+    const m = mentionItems[i];
+    const q = mentionQuery();
+    if (!m || !q) return;
+    const v = input.value ?? "";
+    input.value = `${v.slice(0, q.start)}@${m.minion} ${v.slice(q.caret)}`;
+    closeMentions();
+    resizeInput();
+    input.focus?.();
+  }
+
+  /** "@<id> text" for a known minion of a selected mission: the board chat route, not /assist. */
+  async function agentTarget(text) {
+    const m = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
+    if (!m || !missionId) return null;
+    const known = (await loadMinions()).some((x) => x.minion === m[1]);
+    return known ? { id: m[1], rest: m[2].trim() } : null;
+  }
+
+  async function sendToAgent(text, target) {
+    errorLine.textContent = "";
+    messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
+    draw();
+    try {
+      const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: target.rest, to: `minion:${target.id}` }),
+      });
+      sending = false;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${res.status}`;
+        setStatus("error");
+      } else {
+        input.value = "";
+        resizeInput();
+        setStatus("ok");
+        messages.push({ msg_id: `sent-${Date.now()}`, role: "agent", text: `sent to @${target.id}`, at: new Date().toISOString() });
+      }
+    } catch (err) {
+      sending = false;
+      setStatus("error");
+      errorLine.textContent = err?.message ?? String(err);
+    }
+    draw();
+  }
+
   async function submitPrompt() {
     const text = input.value?.trim?.() ?? "";
     if (!text || sending || !doFetch) return;
+    closeMentions();
 
     sending = true;
+    if (text.startsWith("@") && missionId) {
+      const target = await agentTarget(text);
+      if (target) return sendToAgent(text, target);
+    }
+
     waiting = true;
     errorLine.textContent = "";
     messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
@@ -540,9 +671,30 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
-  input.addEventListener("input", resizeInput);
+  input.addEventListener("input", () => {
+    resizeInput();
+    void updateMentions();
+  });
 
   input.addEventListener("keydown", (ev) => {
+    if (!mentionList.hidden && mentionItems.length > 0 && !ev.isComposing) {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault?.();
+        mentionIdx = (mentionIdx + (ev.key === "ArrowDown" ? 1 : mentionItems.length - 1)) % mentionItems.length;
+        drawMentions();
+        return;
+      }
+      if ((ev.key === "Enter" && !ev.shiftKey) || ev.key === "Tab") {
+        ev.preventDefault?.();
+        pickMention(mentionIdx);
+        return;
+      }
+      if (ev.key === "Escape") {
+        ev.preventDefault?.();
+        closeMentions();
+        return;
+      }
+    }
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault?.();
       void submitPrompt();

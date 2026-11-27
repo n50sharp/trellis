@@ -301,3 +301,56 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+.assist-form {
+  position: relative;
+}
+
+.assist-mention-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  margin: 0 0 4px;
+  padding: 4px;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface, var(--bg));
+  z-index: 5;
+}
+
+.assist-mention-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.assist-mention-active,
+.assist-mention-option:hover {
+  background: var(--border);
+}
+
+.assist-mention-dot {
+  color: var(--muted, var(--border));
+  font-size: 0.7em;
+}
+
+.assist-mention-on {
+  color: var(--ok, #4caf50);
+}
+
+.assist-mention-task {
+  margin-left: auto;
+  font-size: 0.85em;
+  color: var(--muted, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
