@@ -33,13 +33,13 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R15 | 27 Nov | Minion page: canvas, open apps there, show what the overlord opened on that machine | released on ryzen + Linux minion (internal 0.9.21-ui) with bug B1; effibit01 too (27 Nov) |
 | R16 | 27 Nov | Browser extension at the minion end | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
 | R17 | 27 Nov | Minion title "Trellis minion beta" | released on ryzen + Linux minion (internal 0.9.21-ui); effibit01 too (27 Nov) |
-| R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | on main (v0.10.0) |
-| R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | on main (v0.10.0) |
+| R18 | 27 Nov | An attached browser tab joins the mission selected on the Operation page; that mission's agent can use it | released v0.10.0 (ryzen + Linux minion) |
+| R19 | 27 Nov | Clean up all the old missions (archive, "Clean up old missions", restore) | released v0.10.0 (ryzen + Linux minion) |
 | R20 | 27 Nov | Update effibit01 too (antivirus off first; Cheng is told before every effibit01 step) | effibit01 on internal 0.9.21-ui (27 Nov); gets v0.10.0 with the others |
 | R21 | 27 Nov | Use ryzen as the testing platform through herdr | done (test kit on ryzen, checks run in ryzen herdr) |
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
-| R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | on main (v0.10.0) |
+| R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | released v0.10.0 (ryzen + Linux minion) |
 | R26 | 27 Nov | Show the version number in the title of every Trellis panel/page and the browser extension | planned for v0.10.1 |
 | R27 | 27 Nov | Nous model picker lists the whole Nous model list, fetched live from the Nous API (or MCP) | planned for v0.10.1 |
 | R29 | 27 Nov | Change the colour scheme to ember, in a lighter tone (today's ember is too dark); all Trellis pages and the browser extension | planned for v0.10.1 |
@@ -53,13 +53,15 @@ planner's skills.
 ## Bugs found (not fixed yet; fixing waits for Cheng)
 | # | Found | Bug | Status |
 |---|---|---|---|
-| B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | on main (v0.10.0) |
-| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | on main (v0.10.0) |
+| B2 | 27 Nov | Browser extension: the agent could not click a menu in God's Eye View in an attached tab ("stale_ref ... Missing or invalid ref: e29"). Cause found: the extension names elements "@e29" but the agent sends "e29", and the extension rejects it instead of accepting both | released v0.10.0 (ryzen + Linux minion) |
+| B1 | 27 Nov | Minion page Main Canvas never shows the app's picture (stays on "Select an active pane"); the picker, Open app, take over and typing work | released v0.10.0 (ryzen + Linux minion) |
+| D2 | 27 Nov | Upgrading ryzen to v0.10.0: the overlord aux crash-looped about 5.6 minutes (92 restarts, "Error: no such column: archived") before it started by itself. Suspect: the mission store builds its `missions_archived` index before the migration that adds the `archived` column, so an existing database fails until the column exists. Not fixed | found 27 Nov (v0.10.0 upgrade), waits for Cheng |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
 - Google and DuckDuckGo block this network's searches (bot check); tests use Wikipedia.
-- A mission cannot be cancelled or removed until R19 ships.
+- A mission cannot be cancelled or removed: R19 archives it (hidden from the picker, restorable).
+- The mission audit page shows a tab move as "pane action: mission id ..., pane id ..., result ok"; the words "tab moved to mission" are not in the audit summary.
 
 ## Releases
 
@@ -67,7 +69,7 @@ Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machine
 ones: 0.9.21-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01 with 0.9.21-ui copied there but not
 installed).
 
-### v0.10.0 (approved by Cheng 27 Nov, not built yet)
+### v0.10.0 (approved by Cheng 27 Nov; released 27 Nov on ryzen + Linux minion, tag v0.10.0 = main e61d0f8, local only; effibit01 prepared, not installed)
 Cheng: "go with this list first for v0.10.0". Built and pushed to ryzen, the Linux minion and effibit01 (antivirus off
 first) once every item below is on main; then only the changed items are checked.
 - R14 minion page Menu above the chat; R15 minion page canvas + Open app + apps the overlord opened; R16 browser
