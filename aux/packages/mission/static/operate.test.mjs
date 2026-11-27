@@ -32,6 +32,11 @@ function makeOperateDom() {
   const sampleTag = make("span", "sample-tag", "sample-tag");
   sampleTag.hidden = true;
   const missionPicker = make("select", "mission-picker");
+  const showArchivedToggle = make("input", "show-archived-toggle");
+  showArchivedToggle.type = "checkbox";
+  showArchivedToggle.checked = false;
+  const restoreMissionBtn = make("button", "restore-mission-btn");
+  restoreMissionBtn.hidden = true;
   const refreshBtn = make("button", "refresh-missions-btn");
   const stageBar = make("div", "stage-bar", "stage-slot");
   const modeSlot = make("div", "mode-slot", "mode-slot");
@@ -49,6 +54,8 @@ function makeOperateDom() {
   operateMenu.hidden = true;
   const menuNewMission = make("a", "menu-new-mission", "menu-item");
   menuNewMission.href = "./mission-setup.html?new=1";
+  const menuArchiveBtn = make("button", "menu-archive-mission-btn", "menu-item");
+  const menuCleanupBtn = make("button", "menu-cleanup-missions-btn", "menu-item");
   const menuSettingsOwner = make("a", "menu-settings-owner", "menu-item");
   menuSettingsOwner.href = "./welcome.html";
   const menuSettingsMissions = make("a", "menu-settings-missions", "menu-item");
@@ -57,7 +64,16 @@ function makeOperateDom() {
   menuSettingsTeam.href = "./team.html";
   const menuResetBtn = make("button", "menu-reset-btn", "menu-item");
   const menuConnectBrowserBtn = make("button", "menu-connect-browser-btn", "menu-item");
-  operateMenu.append(menuNewMission, menuSettingsOwner, menuSettingsMissions, menuSettingsTeam, menuConnectBrowserBtn, menuResetBtn);
+  operateMenu.append(
+    menuNewMission,
+    menuArchiveBtn,
+    menuCleanupBtn,
+    menuSettingsOwner,
+    menuSettingsMissions,
+    menuSettingsTeam,
+    menuConnectBrowserBtn,
+    menuResetBtn,
+  );
   menuWrap.append(menuToggleBtn, operateMenu);
   const stopSlot = make("div", "stop-slot");
   header.append(
@@ -66,6 +82,8 @@ function makeOperateDom() {
     stageBar,
     modeSlot,
     missionPicker,
+    showArchivedToggle,
+    restoreMissionBtn,
     refreshBtn,
     drawerToggleBtn,
     ownerLogin,
@@ -138,7 +156,29 @@ function makeOperateDom() {
   );
   browserBackdrop.append(browserDialog);
 
-  doc.body.append(flowSlot, header, feedback, main, opsDrawer, resetDialogBackdrop, browserBackdrop);
+  const archiveDialogBackdrop = make("div", "archive-dialog-backdrop", "dialog-backdrop");
+  archiveDialogBackdrop.hidden = true;
+  const archiveDialog = make("section", "archive-dialog", "card confirm-dialog");
+  const archiveDialogMessage = make("p", "archive-dialog-message");
+  const archiveDialogError = make("p", "archive-dialog-error", "feedback-line");
+  archiveDialogError.hidden = true;
+  const archiveCancelBtn = make("button", "archive-cancel-btn");
+  const archiveConfirmBtn = make("button", "archive-confirm-btn");
+  archiveDialog.append(archiveDialogMessage, archiveDialogError, archiveCancelBtn, archiveConfirmBtn);
+  archiveDialogBackdrop.append(archiveDialog);
+
+  const cleanupDialogBackdrop = make("div", "cleanup-dialog-backdrop", "dialog-backdrop");
+  cleanupDialogBackdrop.hidden = true;
+  const cleanupDialog = make("section", "cleanup-dialog", "card confirm-dialog");
+  const cleanupDialogMessage = make("p", "cleanup-dialog-message");
+  const cleanupDialogError = make("p", "cleanup-dialog-error", "feedback-line");
+  cleanupDialogError.hidden = true;
+  const cleanupCancelBtn = make("button", "cleanup-cancel-btn");
+  const cleanupConfirmBtn = make("button", "cleanup-confirm-btn");
+  cleanupDialog.append(cleanupDialogMessage, cleanupDialogError, cleanupCancelBtn, cleanupConfirmBtn);
+  cleanupDialogBackdrop.append(cleanupDialog);
+
+  doc.body.append(flowSlot, header, feedback, main, opsDrawer, archiveDialogBackdrop, cleanupDialogBackdrop, resetDialogBackdrop, browserBackdrop);
   return doc;
 }
 
@@ -1078,4 +1118,99 @@ test("operate.css widens Agent Chat column to 408px and keeps .canvas-view ifram
     /\.canvas-view\s+iframe\s*\{[^}]*height:\s*min\(100cqh,\s*100cqw\s*\*\s*9\s*\/\s*16\)/s,
   );
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*margin:\s*auto/s);
+});
+
+test("Archive this mission, Show archived + Restore, and Clean up old missions... work through Menu and picker", async () => {
+  const doc = makeOperateDom();
+  const store = [
+    { mission_id: "m-1", objective: "First draft", state: "draft", created_at: "2026-11-25T10:00:00Z" },
+    { mission_id: "m-2", objective: "Older done", state: "done", created_at: "2026-11-26T10:00:00Z" },
+    { mission_id: "m-3", objective: "Newest blocked", state: "blocked", created_at: "2026-11-27T10:00:00Z" },
+    { mission_id: "m-4", objective: "Active run", state: "running", created_at: "2026-11-27T09:00:00Z" },
+  ];
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({
+      status: 200,
+      body: { login: "cheng", missions: store.filter((m) => !m.archived) },
+    }),
+    "GET /mission/api/missions?include_archived=1": () => ({
+      status: 200,
+      body: { login: "cheng", missions: store },
+    }),
+    "POST /mission/api/missions/m-1/archive": () => {
+      store[0].archived = true;
+      return { status: 200, body: { mission: store[0] } };
+    },
+    "POST /mission/api/missions/m-1/unarchive": () => {
+      delete store[0].archived;
+      return { status: 200, body: { mission: store[0] } };
+    },
+    "POST /mission/api/missions/cleanup": (body) => {
+      const keep = new Set(body?.keep ?? []);
+      let count = 0;
+      for (const m of store) {
+        if (!m.archived && m.state !== "running" && !keep.has(m.mission_id)) {
+          m.archived = true;
+          count++;
+        }
+      }
+      return { status: 200, body: { archived: count, count, mission_ids: [] } };
+    },
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+  });
+  await op.ready;
+  assert.equal(op.state().selectedId, "m-1");
+
+  // Menu -> Archive this mission -> confirm -> selects newest remaining mission (m-3) and hides m-1 from picker
+  doc.getElementById("menu-toggle-btn").click();
+  doc.getElementById("menu-archive-mission-btn").click();
+  assert.equal(doc.getElementById("archive-dialog-backdrop").hidden, false);
+  assert.match(doc.getElementById("archive-dialog-message").textContent, /First draft/);
+  doc.getElementById("archive-confirm-btn").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.getElementById("archive-dialog-backdrop").hidden, true);
+  assert.equal(op.state().selectedId, "m-3", "selects newest remaining mission after archiving selected");
+  assert.equal(
+    doc.getElementById("mission-picker").children.some((o) => o.value === "m-1"),
+    false,
+    "archived mission hidden from picker",
+  );
+
+  // Menu -> Clean up old missions... -> shows count (1: m-2; m-3 is selected and m-4 is running) -> confirm
+  doc.getElementById("menu-toggle-btn").click();
+  doc.getElementById("menu-cleanup-missions-btn").click();
+  assert.equal(doc.getElementById("cleanup-dialog-backdrop").hidden, false);
+  assert.match(doc.getElementById("cleanup-dialog-message").textContent, /Archive 1 old mission/);
+  doc.getElementById("cleanup-confirm-btn").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(
+    calls.some((c) => c.method === "POST" && c.url === "/mission/api/missions/cleanup" && c.body?.keep?.includes("m-3")),
+  );
+  assert.deepEqual(
+    doc.getElementById("mission-picker").children.map((o) => o.value),
+    ["m-3", "m-4"],
+  );
+
+  // Show archived toggle -> lists archived missions; selecting m-1 shows Restore button -> Restore unarchives it
+  const toggle = doc.getElementById("show-archived-toggle");
+  toggle.checked = true;
+  toggle.dispatch("change");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(doc.getElementById("mission-picker").children.some((o) => o.value === "m-1" && o.textContent.includes("(archived)")));
+
+  await op.selectMission("m-1");
+  assert.equal(doc.getElementById("restore-mission-btn").hidden, false);
+  doc.getElementById("restore-mission-btn").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.getElementById("restore-mission-btn").hidden, true);
+  assert.equal(store[0].archived, undefined);
+  op.close();
 });

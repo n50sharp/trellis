@@ -165,7 +165,7 @@ function serveStaticFile(
   res.end(method === "HEAD" ? undefined : data);
 }
 
-async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonBody(req: http.IncomingMessage, allowEmpty = false): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -178,6 +178,7 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
   }
   const raw = Buffer.concat(chunks).toString("utf8").trim();
   if (!raw) {
+    if (allowEmpty) return {};
     throw new MissionWebError("E_BAD_REQUEST", "empty JSON body");
   }
   let parsed: unknown;
@@ -481,7 +482,10 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
       if (pathname === "/mission/api/missions") {
         if (method === "GET") {
           const svc = resolveService();
-          const missions = await svc.listMissions();
+          const inc = parsedUrl.searchParams.get("include_archived");
+          const includeArchived = inc === "1" || inc === "true";
+          const raw = await svc.listMissions({ includeArchived });
+          const missions = includeArchived ? raw : raw.filter((m) => !m.archived);
           sendJson(res, 200, { login, missions });
           return true;
         }
@@ -494,6 +498,45 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           return true;
         }
         sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+        return true;
+      }
+
+      if (pathname === "/mission/api/missions/cleanup") {
+        if (method !== "POST") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        const svc = resolveService();
+        if (!svc.cleanupMissions) {
+          throw new MissionWebError("E_UNAVAILABLE", "mission cleanup not supported", false);
+        }
+        const body = await readJsonBody(req, true);
+        const keep = asStringList(body.keep, "keep");
+        const result = await svc.cleanupMissions(keep ? { keep } : {}, actor);
+        sendJson(res, 200, result);
+        return true;
+      }
+
+      const archiveMatch = /^\/mission\/api\/missions\/([^/]+)\/(archive|unarchive)$/.exec(pathname);
+      if (archiveMatch) {
+        if (method !== "POST") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        const missionId = decodeSegment(archiveMatch[1]);
+        const action = archiveMatch[2];
+        const svc = resolveService();
+        if (action === "archive") {
+          if (!svc.archiveMission) {
+            throw new MissionWebError("E_UNAVAILABLE", "mission archive not supported", false);
+          }
+          sendJson(res, 200, await svc.archiveMission(missionId, actor));
+        } else {
+          if (!svc.unarchiveMission) {
+            throw new MissionWebError("E_UNAVAILABLE", "mission unarchive not supported", false);
+          }
+          sendJson(res, 200, await svc.unarchiveMission(missionId, actor));
+        }
         return true;
       }
 

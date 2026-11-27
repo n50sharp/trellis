@@ -163,10 +163,54 @@ export class Missions {
     return { mission, tasks: this.store.tasks(id) };
   }
 
-  list(params: { state?: MissionState } = {}): { missions: Mission[] } {
-    const state = obj(params).state;
+  list(params: { state?: MissionState; includeArchived?: boolean } = {}): { missions: Mission[] } {
+    const p = obj(params);
+    const state = p.state;
     if (state !== undefined && !isMissionState(state)) throw bad("state must be a mission state");
-    return { missions: this.store.list(state === undefined ? {} : { state }) };
+    const includeArchived = p.includeArchived === true;
+    return {
+      missions: this.store.list({
+        ...(state !== undefined ? { state } : {}),
+        ...(includeArchived ? { includeArchived: true } : {}),
+      }),
+    };
+  }
+
+  /** Archive a mission: appends mission_archived {mission_id, by, at, reason?}; idempotent if already archived. */
+  archive(params: { mission_id: string; by?: string; reason?: string }): Promise<{ mission: Mission }> {
+    const p = obj(params);
+    const id = p.mission_id;
+    if (typeof id !== "string" || id === "") return Promise.reject(bad("mission_id is required"));
+    return this.serial(async () => {
+      const m = this.store.get(id);
+      if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+      if (m.archived) return { mission: m };
+      const payload: Record<string, unknown> = {
+        mission_id: id,
+        by: typeof p.by === "string" && p.by !== "" ? p.by : "overlord",
+      };
+      if (typeof p.reason === "string" && p.reason !== "") payload.reason = p.reason;
+      await this.recordLocked("mission_archived", payload);
+      return { mission: this.store.get(id)! };
+    });
+  }
+
+  /** Restore an archived mission: appends mission_unarchived {mission_id, by, at}; idempotent if not archived. */
+  unarchive(params: { mission_id: string; by?: string }): Promise<{ mission: Mission }> {
+    const p = obj(params);
+    const id = p.mission_id;
+    if (typeof id !== "string" || id === "") return Promise.reject(bad("mission_id is required"));
+    return this.serial(async () => {
+      const m = this.store.get(id);
+      if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+      if (!m.archived) return { mission: m };
+      const payload: Record<string, unknown> = {
+        mission_id: id,
+        by: typeof p.by === "string" && p.by !== "" ? p.by : "overlord",
+      };
+      await this.recordLocked("mission_unarchived", payload);
+      return { mission: this.store.get(id)! };
+    });
   }
 
   /** One state machine step: appends mission_state_change {from, to}; illegal moves are refused, nothing appended. */

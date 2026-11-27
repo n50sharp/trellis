@@ -34,6 +34,8 @@
           </button>
           <div id="operate-menu" class="operate-menu card" role="menu" hidden>
             <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
+            <button id="menu-archive-mission-btn" type="button" class="menu-item" role="menuitem">Archive this mission</button>
+            <button id="menu-cleanup-missions-btn" type="button" class="menu-item" role="menuitem">Clean up old missions...</button>
             <div class="menu-divider" role="separator"></div>
             <div class="menu-group" role="group" aria-label="Settings">
               <div class="menu-group-label">Settings</div>
@@ -58,6 +60,11 @@
         <select id="mission-picker" aria-label="Select mission">
           <option value="">No missions yet</option>
         </select>
+        <label class="show-archived-toggle" for="show-archived-toggle">
+          <input id="show-archived-toggle" type="checkbox" />
+          <span>Show archived</span>
+        </label>
+        <button id="restore-mission-btn" type="button" class="btn btn-small" hidden>Restore</button>
         <button id="refresh-missions-btn" type="button" class="btn btn-small">Refresh</button>
         <a id="new-mission-btn" href="./mission-setup.html?new=1" class="btn btn-small btn-primary">New mission</a>
         <button
@@ -138,6 +145,44 @@
       </section>
       <div id="ops-tabs" class="ops-tabs"></div>
     </aside>
+
+    <div id="archive-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="archive-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="archive-dialog-title"
+        aria-describedby="archive-dialog-message"
+      >
+        <h2 id="archive-dialog-title">Archive mission</h2>
+        <p id="archive-dialog-message">Archive this mission?</p>
+        <p id="archive-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="archive-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="archive-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="cleanup-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="cleanup-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cleanup-dialog-title"
+        aria-describedby="cleanup-dialog-message"
+      >
+        <h2 id="cleanup-dialog-title">Clean up old missions</h2>
+        <p id="cleanup-dialog-message">Archive old missions?</p>
+        <p id="cleanup-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="cleanup-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="cleanup-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
+        </div>
+      </section>
+    </div>
 
     <div id="reset-dialog-backdrop" class="dialog-backdrop" hidden>
       <section

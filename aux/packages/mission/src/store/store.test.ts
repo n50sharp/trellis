@@ -209,3 +209,37 @@ test("state moves made in the store (running -> blocked -> running) each get one
     assert.ok(added.every((e) => typeof e.payload.at === "string"));
   });
 });
+
+test("archive and unarchive record events, hide from default list, and survive rebuild", async () => {
+  await withApi(async (api, core, dir) => {
+    const { mission: a } = await api.create({ text: "old draft" });
+    const { mission: b } = await api.create({ text: "active mission" });
+    const arch = await api.archive({ mission_id: a.mission_id, by: "human:cheng", reason: "cleanup" });
+    assert.equal(arch.mission.archived, true);
+    assert.equal(arch.mission.archived_by, "human:cheng");
+    assert.ok(typeof arch.mission.archived_at === "string" && arch.mission.archived_at.length > 0);
+    assert.deepEqual(api.list().missions.map((m) => m.mission_id), [b.mission_id]);
+    assert.deepEqual(api.list({ includeArchived: true }).missions.map((m) => m.mission_id), [a.mission_id, b.mission_id]);
+
+    // Idempotent second archive appends nothing new.
+    const countBefore = core.events.length;
+    await api.archive({ mission_id: a.mission_id, by: "human:cheng" });
+    assert.equal(core.events.length, countBefore);
+
+    // Unarchive restores to default list.
+    const rest = await api.unarchive({ mission_id: a.mission_id, by: "human:cheng" });
+    assert.equal("archived" in rest.mission, false);
+    assert.deepEqual(api.list().missions.map((m) => m.mission_id), [a.mission_id, b.mission_id]);
+
+    // Archive again and verify rebuild(events) matches live store.
+    await api.archive({ mission_id: a.mission_id, by: "human:cheng" });
+    const liveDump = api.store.dump();
+    const rebuilt = new MissionStore(join(dir, "rebuilt.db"));
+    try {
+      new MissionProjection(rebuilt).rebuild(core.events);
+      assert.deepEqual(rebuilt.dump(), liveDump);
+    } finally {
+      rebuilt.close();
+    }
+  });
+});

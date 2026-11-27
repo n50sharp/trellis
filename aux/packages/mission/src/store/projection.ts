@@ -12,7 +12,14 @@ import type { AppRecord, MissionStore, ModeSop, MissionTask, TimeWindow } from "
 
 export { canTransition } from "./states.ts";
 
-export const MISSION_EVENT_KINDS = ["mission_created", "mission_planned", "mission_state_change", "mission_mode_set"] as const;
+export const MISSION_EVENT_KINDS = [
+  "mission_created",
+  "mission_planned",
+  "mission_state_change",
+  "mission_mode_set",
+  "mission_archived",
+  "mission_unarchived",
+] as const;
 export type MissionEventKind = (typeof MISSION_EVENT_KINDS)[number];
 
 export function isMissionEventKind(k: unknown): k is MissionEventKind {
@@ -170,6 +177,12 @@ export class MissionProjection {
         case "mission_mode_set":
           this.modeSet(mission_id, payload, at);
           break;
+        case "mission_archived":
+          this.archive(mission_id, payload, at);
+          break;
+        case "mission_unarchived":
+          this.unarchive(mission_id, payload, at);
+          break;
       }
       return { applied: true, mission_id };
     } catch (err) {
@@ -240,10 +253,25 @@ export class MissionProjection {
   private change(mission_id: string, p: P, at: string): void {
     const m = this.store.get(mission_id);
     if (!m) throw new Reject(`mission ${mission_id} not found`);
+    if (m.archived) throw new Reject(`mission ${mission_id} is archived`);
     const { from, to } = p;
     if (!isMissionState(from) || !isMissionState(to)) throw new Reject("from and to must be mission states");
     if (from !== m.state) throw new Reject(`cannot move from ${from}: mission is ${m.state}`);
     if (!canTransition(from, to)) throw new Reject(`cannot move a mission from ${from} to ${to}`);
     this.store.setState(mission_id, to, at);
+  }
+
+  private archive(mission_id: string, p: P, at: string): void {
+    const m = this.store.get(mission_id);
+    if (!m) throw new Reject(`mission ${mission_id} not found`);
+    if (m.archived) throw new Reject(`mission ${mission_id} is already archived`);
+    this.store.setArchived(mission_id, true, str(p, "by") ?? null, at);
+  }
+
+  private unarchive(mission_id: string, p: P, at: string): void {
+    const m = this.store.get(mission_id);
+    if (!m) throw new Reject(`mission ${mission_id} not found`);
+    if (!m.archived) throw new Reject(`mission ${mission_id} is not archived`);
+    this.store.setArchived(mission_id, false, str(p, "by") ?? null, at);
   }
 }

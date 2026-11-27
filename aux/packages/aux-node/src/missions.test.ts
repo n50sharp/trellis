@@ -27,11 +27,13 @@ class FakeCore implements MissionsCorePort {
   ledger: Ev[] = [];
   subs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
   readonly role: string;
-  constructor(role: string) {
+  readonly nodeId?: string;
+  constructor(role: string, nodeId?: string) {
     this.role = role;
+    if (nodeId) this.nodeId = nodeId;
   }
   async hello() {
-    return { role: this.role };
+    return { role: this.role, ...(this.nodeId ? { node_id: this.nodeId } : {}) };
   }
   async call<T>(method: string, params?: unknown): Promise<T> {
     this.calls.push({ method, params });
@@ -39,7 +41,7 @@ class FakeCore implements MissionsCorePort {
       this.sent.push(params as Record<string, unknown>);
       return { msg_id: `msg-${this.sent.length}` } as T;
     }
-    if (method === "fleet.status") return { nodes: [] } as T;
+    if (method === "fleet.status") return { ...(this.nodeId ? { node_id: this.nodeId } : {}), nodes: [] } as T;
     if (method === "ledger.append") {
       const events = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
       return (await this.ledgerAppend(events)) as T;
@@ -309,5 +311,114 @@ test("overlord with an app host builds the same mission runner as a minion (step
     assert.equal(plain.runner, undefined);
   } finally {
     await plain.close();
+  }
+});
+
+test("overlord: archiving a running mission cancels tasks, closes panes, transitions to failed, and records mission_archived; cleanup keeps running + keep", async () => {
+  const core = new FakeCore("overlord");
+  const closedLocal: string[] = [];
+  const h = (await startMissions({
+    core: null,
+    missionsCore: core,
+    stateDir: tmp(),
+    configDir: tmp(),
+    pollMs: 60_000,
+    localPanes: {
+      open: async () => ({ pane: { pane_id: "p-local" } }),
+      close: async (paneId) => { closedLocal.push(paneId); },
+    },
+  })) as MissionsHandle;
+  try {
+    const draft = (await h.web!.createMission({ text: "draft mission" }, "human:cheng")) as { mission: { mission_id: string } };
+    const keep = (await h.web!.createMission({ text: "keep mission" }, "human:cheng")) as { mission: { mission_id: string } };
+    const run = (await h.web!.createMission({ text: "running mission" }, "human:cheng")) as { mission: { mission_id: string } };
+    const runId = run.mission.mission_id;
+
+    // Move `run` to running with an active task and an open pane on minion n1.
+    await core.ledgerAppend([
+      { kind: "mission_state_change", payload: { mission_id: runId, from: "draft", to: "planned", by: "overlord" } },
+      { kind: "mission_state_change", payload: { mission_id: runId, from: "planned", to: "running", by: "overlord" } },
+      { kind: "task_assigned", payload: { task_id: "t-run", mission_id: runId, assignee: "minion:n1", title: "step 1", idempotency_key: "k1" } },
+      { kind: "task_claimed", payload: { task_id: "t-run", run_id: "r-1", claimed_by: "n1" } },
+      { kind: "pane_opened", payload: { mission_id: runId, task_id: "t-run", pane_id: "p-n1" } },
+    ]);
+    await h.poll();
+
+    // Archive the running mission -> cancels task, closes pane, transitions to failed, archives.
+    const arch = await h.web!.archiveMission!(runId, "human:cheng");
+    assert.equal(arch.mission.archived, true);
+    assert.equal(arch.mission.state, "failed");
+    assert.equal(arch.mission.archived_by, "human:cheng");
+
+    assert.ok(core.sent.some((s) => s.kind === "task.cancel" && s.to === "n1" && (s.payload as { task_id?: string }).task_id === "t-run"));
+    assert.ok(core.sent.some((s) => s.kind === "terminal.run" && s.to === "n1" && (s.payload as { close_app?: { pane_id?: string } }).close_app?.pane_id === "p-n1"));
+    assert.ok(core.ledger.some((e) => e.kind === "mission_archived" && e.payload.mission_id === runId && e.payload.by === "human:cheng"));
+
+    // Unarchive restores it to listMissions.
+    await h.web!.unarchiveMission!(runId, "human:cheng");
+    assert.ok((await h.web!.listMissions()).some((m) => m.mission_id === runId));
+    assert.ok(core.ledger.some((e) => e.kind === "mission_unarchived" && e.payload.mission_id === runId));
+
+    // Cleanup archives draft + failed `run` (keeping `keep`).
+    const cleaned = await h.web!.cleanupMissions!({ keep: [keep.mission.mission_id] }, "human:cheng");
+    assert.equal(cleaned.count, 2);
+    assert.deepEqual((await h.web!.listMissions()).map((m) => m.mission_id), [keep.mission.mission_id]);
+    assert.equal(closedLocal.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("overlord: archiving a running mission with a local task on the overlord cancels the local turn and closes local panes without fleet.send", async () => {
+  const core = new FakeCore("overlord", "overlord-1");
+  const closedLocal: string[] = [];
+  const cancelledTurns: Array<{ agent: string; session_id: string }> = [];
+  const host = { open: async () => ({ pane_id: "p-local" }), close: async () => {} };
+  const h = (await startMissions({
+    core: null,
+    missionsCore: core,
+    stateDir: tmp(),
+    configDir: tmp(),
+    pollMs: 60_000,
+    appHost: host as never,
+    localPanes: {
+      open: async () => ({ pane: { pane_id: "p-local" } }),
+      close: async (paneId) => { closedLocal.push(paneId); },
+    },
+  })) as MissionsHandle;
+  try {
+    h.runner!.agents({
+      listAgents: async () => [{ agent: "overlord" }],
+      runTurn: async () => ({ stop_reason: "done", text: "" }),
+      cancelTurn: async (agent, session_id) => { cancelledTurns.push({ agent, session_id }); },
+    });
+
+    const run = (await h.web!.createMission({ text: "local running mission" }, "human:cheng")) as { mission: { mission_id: string } };
+    const runId = run.mission.mission_id;
+
+    await core.ledgerAppend([
+      { kind: "mission_state_change", payload: { mission_id: runId, from: "draft", to: "planned", by: "overlord" } },
+      { kind: "mission_state_change", payload: { mission_id: runId, from: "planned", to: "running", by: "overlord" } },
+      { kind: "task_assigned", payload: { task_id: "t-local", mission_id: runId, assignee: "minion:overlord-1", title: "local step", idempotency_key: "k-local" } },
+      { kind: "task_claimed", payload: { task_id: "t-local", run_id: "r-local", claimed_by: "overlord-1" } },
+      { kind: "pane_opened", payload: { mission_id: runId, task_id: "t-local", pane_id: "p-local" } },
+    ]);
+    await h.poll();
+
+    const ac = new AbortController();
+    await h.hook!(
+      { task_id: "t-local", run_id: "r-local", mission_id: runId, body: JSON.stringify({ app: { source: "web", origin: "https://app.test" } }) } as never,
+      { agent: "overlord", session_id: "sess-local-1", signal: ac.signal } as never,
+    );
+
+    const arch = await h.web!.archiveMission!(runId, "human:cheng");
+    assert.equal(arch.mission.archived, true);
+    assert.equal(arch.mission.state, "failed");
+
+    assert.deepEqual(cancelledTurns, [{ agent: "overlord", session_id: "sess-local-1" }]);
+    assert.deepEqual(closedLocal, ["p-local"]);
+    assert.equal(core.sent.some((s) => s.to === "overlord-1"), false, "local node must not be messaged over fleet.send");
+  } finally {
+    await h.close();
   }
 });

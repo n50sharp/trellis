@@ -509,6 +509,21 @@ select {
   color: var(--accent);
 }
 
+.menu-item[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.show-archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .menu-item-danger {
   color: var(--block-text);
 }

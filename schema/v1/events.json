@@ -184,6 +184,8 @@
         "mission_created",
         "mission_planned",
         "mission_state_change",
+        "mission_archived",
+        "mission_unarchived",
         "mission_capability_gap",
         "mission_change",
         "mission_mode_set",
@@ -319,6 +321,8 @@
     "mission_created",
     "mission_planned",
     "mission_state_change",
+    "mission_archived",
+    "mission_unarchived",
     "mission_capability_gap",
     "mission_change",
     "mission_mode_set",
@@ -3993,6 +3997,63 @@
           ]
         },
         "error": {
+          "type": "string"
+        }
+      }
+    },
+    "mission_archived": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "Mission archived (reversible; history and findings kept).",
+      "required": [
+        "mission_id",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string",
+          "description": "m-<ulid>"
+        },
+        "by": {
+          "type": "string",
+          "description": "human:<login>, overlord, or agent:<id>."
+        },
+        "at": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "mission_unarchived": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "Mission restored from archive.",
+      "required": [
+        "mission_id",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string",
+          "description": "m-<ulid>"
+        },
+        "by": {
+          "type": "string",
+          "description": "human:<login>, overlord, or agent:<id>."
+        },
+        "at": {
           "type": "string"
         }
       }

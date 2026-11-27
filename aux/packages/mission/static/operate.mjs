@@ -278,6 +278,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     missionState: getById("mission-state"),
     sampleTag: getById("sample-tag"),
     missionPicker: getById("mission-picker"),
+    showArchivedToggle: getById("show-archived-toggle"),
+    restoreMissionBtn: getById("restore-mission-btn"),
     refreshBtn: getById("refresh-missions-btn"),
     stageSlot: getById("stage-bar") ?? getById("stage-slot"),
     modeSlot: getById("mode-slot"),
@@ -289,8 +291,20 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuWrap: getById("menu-wrap"),
     menuToggleBtn: getById("menu-toggle-btn"),
     operateMenu: getById("operate-menu"),
+    menuArchiveBtn: getById("menu-archive-mission-btn"),
+    menuCleanupBtn: getById("menu-cleanup-missions-btn"),
     menuResetBtn: getById("menu-reset-btn"),
     menuConnectBrowserBtn: getById("menu-connect-browser-btn"),
+    archiveDialogBackdrop: getById("archive-dialog-backdrop"),
+    archiveDialogMessage: getById("archive-dialog-message"),
+    archiveDialogError: getById("archive-dialog-error"),
+    archiveCancelBtn: getById("archive-cancel-btn"),
+    archiveConfirmBtn: getById("archive-confirm-btn"),
+    cleanupDialogBackdrop: getById("cleanup-dialog-backdrop"),
+    cleanupDialogMessage: getById("cleanup-dialog-message"),
+    cleanupDialogError: getById("cleanup-dialog-error"),
+    cleanupCancelBtn: getById("cleanup-cancel-btn"),
+    cleanupConfirmBtn: getById("cleanup-confirm-btn"),
     browserBackdrop: getById("browser-dialog-backdrop"),
     browserAddress: getById("browser-address"),
     browserTicket: getById("browser-ticket"),
@@ -336,6 +350,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
     lastError: "",
     drawerOpen: false,
     menuOpen: false,
+    showArchived: false,
+    archiveOpen: false,
+    archiving: false,
+    cleanupOpen: false,
+    cleaning: false,
+    restoring: false,
     resetOpen: false,
     resetting: false,
   };
@@ -468,6 +488,149 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     if (!state.resetOpen) {
       setResetDialogError("");
+    }
+  }
+
+  function visibleMissions() {
+    return state.showArchived ? state.missions : state.missions.filter((m) => !m.archived);
+  }
+
+  function newestMissionId(missions) {
+    if (!missions.length) return "";
+    let best = missions[missions.length - 1];
+    let bestTs = Date.parse(best.created_at ?? "");
+    for (const m of missions) {
+      const ts = Date.parse(m.created_at ?? "");
+      if (Number.isFinite(ts) && (!Number.isFinite(bestTs) || ts >= bestTs)) {
+        best = m;
+        bestTs = ts;
+      }
+    }
+    return best.mission_id || "";
+  }
+
+  function cleanupCandidates() {
+    return state.missions.filter((m) => !m.archived && m.state !== "running" && m.mission_id !== state.selectedId);
+  }
+
+  function setArchiveDialogError(text) {
+    if (!el.archiveDialogError) return;
+    el.archiveDialogError.textContent = text || "";
+    el.archiveDialogError.hidden = !text;
+  }
+
+  function setArchiveDialogOpen(open) {
+    state.archiveOpen = Boolean(open) && Boolean(state.selectedId);
+    if (el.archiveDialogBackdrop) {
+      el.archiveDialogBackdrop.hidden = !state.archiveOpen;
+    }
+    if (state.archiveOpen && el.archiveDialogMessage) {
+      const label = missionLabel(state.selectedMission);
+      el.archiveDialogMessage.textContent = state.selectedMission?.state === "running"
+        ? `Stop and archive "${label}"? Its running tasks will be cancelled and open panes closed. History and findings are kept.`
+        : `Archive "${label}"? History and findings are kept, and you can restore it later.`;
+    }
+    if (!state.archiveOpen) {
+      setArchiveDialogError("");
+    }
+  }
+
+  function setCleanupDialogError(text) {
+    if (!el.cleanupDialogError) return;
+    el.cleanupDialogError.textContent = text || "";
+    el.cleanupDialogError.hidden = !text;
+  }
+
+  function setCleanupDialogOpen(open) {
+    state.cleanupOpen = Boolean(open);
+    if (el.cleanupDialogBackdrop) {
+      el.cleanupDialogBackdrop.hidden = !state.cleanupOpen;
+    }
+    if (state.cleanupOpen && el.cleanupDialogMessage) {
+      const count = cleanupCandidates().length;
+      if (count === 0) {
+        el.cleanupDialogMessage.textContent = "No old missions to archive. Running missions and the currently selected mission are kept.";
+      } else {
+        el.cleanupDialogMessage.textContent = `Archive ${count} old ${count === 1 ? "mission" : "missions"}? Running missions and the currently selected mission are kept. You can restore archived missions later.`;
+      }
+      if (el.cleanupConfirmBtn) el.cleanupConfirmBtn.disabled = count === 0;
+    }
+    if (!state.cleanupOpen) {
+      setCleanupDialogError("");
+    }
+  }
+
+  async function submitArchive() {
+    if (!doFetch || !state.selectedId || state.archiving || state.sampleMode) return false;
+    state.archiving = true;
+    if (el.archiveConfirmBtn) el.archiveConfirmBtn.disabled = true;
+    if (el.archiveCancelBtn) el.archiveCancelBtn.disabled = true;
+    setArchiveDialogError("");
+    try {
+      await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      setArchiveDialogOpen(false);
+      await refresh(state.showArchived ? state.selectedId : "__newest__");
+      return true;
+    } catch (err) {
+      const msg = err?.rawMessage || (err instanceof Error ? err.message : String(err));
+      setArchiveDialogError(msg);
+      return false;
+    } finally {
+      state.archiving = false;
+      if (el.archiveConfirmBtn) el.archiveConfirmBtn.disabled = false;
+      if (el.archiveCancelBtn) el.archiveCancelBtn.disabled = false;
+    }
+  }
+
+  async function submitCleanup() {
+    if (!doFetch || state.cleaning || state.sampleMode) return false;
+    state.cleaning = true;
+    if (el.cleanupConfirmBtn) el.cleanupConfirmBtn.disabled = true;
+    if (el.cleanupCancelBtn) el.cleanupCancelBtn.disabled = true;
+    setCleanupDialogError("");
+    try {
+      const keep = state.selectedId ? [state.selectedId] : [];
+      await apiJson(doFetch, `${apiBase}/missions/cleanup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ keep }),
+      });
+      setCleanupDialogOpen(false);
+      await refresh(state.selectedId);
+      return true;
+    } catch (err) {
+      const msg = err?.rawMessage || (err instanceof Error ? err.message : String(err));
+      setCleanupDialogError(msg);
+      return false;
+    } finally {
+      state.cleaning = false;
+      if (el.cleanupConfirmBtn) el.cleanupConfirmBtn.disabled = false;
+      if (el.cleanupCancelBtn) el.cleanupCancelBtn.disabled = false;
+    }
+  }
+
+  async function restoreSelectedMission() {
+    if (!doFetch || !state.selectedId || !state.selectedMission?.archived || state.restoring || state.sampleMode) return false;
+    state.restoring = true;
+    if (el.restoreMissionBtn) el.restoreMissionBtn.disabled = true;
+    try {
+      await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/unarchive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      await refresh(state.selectedId);
+      return true;
+    } catch (err) {
+      setFeedback(err?.rawMessage || (err instanceof Error ? err.message : String(err)));
+      return false;
+    } finally {
+      state.restoring = false;
+      if (el.restoreMissionBtn) el.restoreMissionBtn.disabled = false;
     }
   }
 
@@ -693,18 +856,19 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function renderMissionPicker() {
     if (!el.missionPicker) return;
     el.missionPicker.textContent = "";
-    if (state.missions.length === 0) {
+    const list = visibleMissions();
+    if (list.length === 0) {
       const opt = doc.createElement("option");
       opt.value = "";
       opt.textContent = "No missions yet";
       el.missionPicker.appendChild(opt);
       return;
     }
-    for (const m of state.missions) {
+    for (const m of list) {
       const opt = doc.createElement("option");
       opt.value = m.mission_id;
       opt.title = m.mission_id;
-      opt.textContent = `${missionLabel(m)} [${m.state}]`;
+      opt.textContent = `${missionLabel(m)} [${m.state}]${m.archived ? " (archived)" : ""}`;
       if (m.mission_id === state.selectedId) opt.selected = true;
       el.missionPicker.appendChild(opt);
     }
@@ -842,8 +1006,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   async function selectMission(missionId) {
     state.selectedId = missionId || "";
-    if (state.selectedId) writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId);
+    writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId || null);
     state.selectedMission = state.missions.find((m) => m.mission_id === state.selectedId) ?? null;
+    if (el.restoreMissionBtn) {
+      el.restoreMissionBtn.hidden = !(state.showArchived && Boolean(state.selectedMission?.archived));
+    }
+    if (el.menuArchiveBtn) {
+      el.menuArchiveBtn.disabled = !state.selectedId || Boolean(state.selectedMission?.archived) || state.sampleMode;
+    }
+    if (el.menuCleanupBtn) {
+      el.menuCleanupBtn.disabled = state.sampleMode;
+    }
     loadOwnerPanes();
     // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
     if (!state.sampleMode && doFetch) {
@@ -912,7 +1085,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
 
     try {
-      const data = await apiJson(doFetch, `${apiBase}/missions`, {
+      const url = `${apiBase}/missions${state.showArchived ? "?include_archived=1" : ""}`;
+      const data = await apiJson(doFetch, url, {
         headers: { Accept: "application/json" },
       });
       state.sampleMode = false;
@@ -920,10 +1094,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
       if (el.sampleTag) el.sampleTag.hidden = true;
       if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
       state.missions = Array.isArray(data.missions) ? data.missions : [];
+      const visible = visibleMissions();
       const targetId =
-        (desiredId && state.missions.some((m) => m.mission_id === desiredId) ? desiredId : "") ||
-        state.missions[0]?.mission_id ||
-        "";
+        preferId === "__newest__"
+          ? newestMissionId(visible)
+          : (desiredId && visible.some((m) => m.mission_id === desiredId) ? desiredId : "") ||
+            visible[0]?.mission_id ||
+            "";
       await selectMission(targetId);
     } catch (err) {
       state.sampleMode = true;
@@ -1040,6 +1217,38 @@ export function mountOperate(rootOrDoc, opts = {}) {
     ev?.stopPropagation?.();
     setMenuOpen(!state.menuOpen);
   });
+  el.menuArchiveBtn?.addEventListener("click", () => {
+    if (!state.selectedId || state.selectedMission?.archived || state.sampleMode) return;
+    setMenuOpen(false);
+    setArchiveDialogOpen(true);
+  });
+  el.archiveCancelBtn?.addEventListener("click", () => {
+    if (!state.archiving) setArchiveDialogOpen(false);
+  });
+  el.archiveConfirmBtn?.addEventListener("click", () => {
+    void submitArchive();
+  });
+  el.archiveDialogBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.archiveDialogBackdrop && !state.archiving) {
+      setArchiveDialogOpen(false);
+    }
+  });
+  el.menuCleanupBtn?.addEventListener("click", () => {
+    if (state.sampleMode) return;
+    setMenuOpen(false);
+    setCleanupDialogOpen(true);
+  });
+  el.cleanupCancelBtn?.addEventListener("click", () => {
+    if (!state.cleaning) setCleanupDialogOpen(false);
+  });
+  el.cleanupConfirmBtn?.addEventListener("click", () => {
+    void submitCleanup();
+  });
+  el.cleanupDialogBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.cleanupDialogBackdrop && !state.cleaning) {
+      setCleanupDialogOpen(false);
+    }
+  });
   el.menuResetBtn?.addEventListener("click", () => {
     setMenuOpen(false);
     setResetDialogOpen(true);
@@ -1060,6 +1269,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const onKeyDown = (ev) => {
     if (ev?.key !== "Escape") return;
     if (browserUi.open) setBrowserDialogOpen(false);
+    else if (state.archiveOpen && !state.archiving) setArchiveDialogOpen(false);
+    else if (state.cleanupOpen && !state.cleaning) setCleanupDialogOpen(false);
     else if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
     else if (state.drawerOpen) setDrawerOpen(false);
@@ -1074,6 +1285,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   el.missionPicker?.addEventListener("change", () => {
     void selectMission(el.missionPicker.value);
+  });
+  el.showArchivedToggle?.addEventListener("change", () => {
+    state.showArchived = Boolean(el.showArchivedToggle.checked);
+    void refresh(state.selectedId);
+  });
+  el.restoreMissionBtn?.addEventListener("click", () => {
+    void restoreSelectedMission();
   });
   el.refreshBtn?.addEventListener("click", () => {
     void refresh(state.selectedId);
@@ -1097,6 +1315,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     selectMission,
     setDrawerOpen,
     setMenuOpen,
+    setArchiveDialogOpen,
+    submitArchive,
+    setCleanupDialogOpen,
+    submitCleanup,
+    restoreSelectedMission,
     setResetDialogOpen,
     submitReset,
     state: () => ({ ...state }),

@@ -58,6 +58,9 @@ export interface MissionRecord {
   planned_by?: string;
   created_at: string | number;
   report_ref?: string;
+  archived?: boolean;
+  archived_at?: string | null;
+  archived_by?: string | null;
 }
 
 export interface PlanStep {
@@ -96,8 +99,14 @@ export interface StartMissionResult {
   task_ids: string[];
 }
 
+export interface CleanupMissionsResult {
+  archived: number;
+  count: number;
+  mission_ids: string[];
+}
+
 export interface MissionWebService {
-  listMissions(): Promise<MissionRecord[]> | MissionRecord[];
+  listMissions(opts?: { includeArchived?: boolean }): Promise<MissionRecord[]> | MissionRecord[];
   createMission(
     input: CreateMissionInput,
     actor?: string,
@@ -116,6 +125,18 @@ export interface MissionWebService {
     missionId: string,
     actor?: string,
   ): Promise<StartMissionResult> | StartMissionResult;
+  archiveMission?(
+    missionId: string,
+    actor?: string,
+  ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
+  unarchiveMission?(
+    missionId: string,
+    actor?: string,
+  ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
+  cleanupMissions?(
+    input: { keep?: string[] },
+    actor?: string,
+  ): Promise<CleanupMissionsResult> | CleanupMissionsResult;
 }
 
 export class MissionWebError extends Error {

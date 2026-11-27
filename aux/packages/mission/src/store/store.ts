@@ -68,6 +68,9 @@ export interface Mission {
   planned_by: string | null;
   created_by: string | null;
   report_ref: string | null;
+  archived?: boolean;
+  archived_at?: string | null;
+  archived_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -123,10 +126,14 @@ CREATE TABLE IF NOT EXISTS missions (
   planned_by TEXT,
   created_by TEXT,
   report_ref TEXT,
+  archived INTEGER NOT NULL DEFAULT 0,
+  archived_at TEXT,
+  archived_by TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS missions_state ON missions(state);
+CREATE INDEX IF NOT EXISTS missions_archived ON missions(archived);
 CREATE TABLE IF NOT EXISTS mission_tasks (
   mission_id TEXT NOT NULL REFERENCES missions(mission_id),
   step_no INTEGER NOT NULL,
@@ -188,6 +195,9 @@ function toMission(r: Row): Mission {
     planned_by: strOrNull(r.planned_by),
     created_by: strOrNull(r.created_by),
     report_ref: strOrNull(r.report_ref),
+    ...(Number(r.archived) === 1 ? { archived: true } : {}),
+    ...(typeof r.archived_at === "string" && r.archived_at !== "" ? { archived_at: r.archived_at } : {}),
+    ...(typeof r.archived_by === "string" && r.archived_by !== "" ? { archived_by: r.archived_by } : {}),
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
   };
@@ -253,7 +263,18 @@ export class MissionStore {
     this.db.exec(DERIVED_SQL);
     // A fleet.db made before spec 012 has a missions table without the mode columns.
     const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
-    for (const [c, ddl] of [["name", "TEXT"], ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"], ["roles", "TEXT NOT NULL DEFAULT '[]'"], ["mode", "TEXT"], ["sops_json", "TEXT NOT NULL DEFAULT '[]'"], ["mode_by", "TEXT"], ["mode_at", "TEXT"]] as const) {
+    for (const [c, ddl] of [
+      ["name", "TEXT"],
+      ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"],
+      ["roles", "TEXT NOT NULL DEFAULT '[]'"],
+      ["mode", "TEXT"],
+      ["sops_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["mode_by", "TEXT"],
+      ["mode_at", "TEXT"],
+      ["archived", "INTEGER NOT NULL DEFAULT 0"],
+      ["archived_at", "TEXT"],
+      ["archived_by", "TEXT"],
+    ] as const) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE missions ADD COLUMN ${c} ${ddl}`);
     }
   }
@@ -310,10 +331,15 @@ export class MissionStore {
     return r ? toMission(r) : null;
   }
 
-  list(filter: { state?: MissionState } = {}): Mission[] {
+  list(filter: { state?: MissionState; includeArchived?: boolean } = {}): Mission[] {
+    const includeArchived = filter.includeArchived === true;
     const rows = filter.state
-      ? this.stmt("SELECT * FROM missions WHERE state = ? ORDER BY created_at, mission_id").all(filter.state)
-      : this.stmt("SELECT * FROM missions ORDER BY created_at, mission_id").all();
+      ? includeArchived
+        ? this.stmt("SELECT * FROM missions WHERE state = ? ORDER BY created_at, mission_id").all(filter.state)
+        : this.stmt("SELECT * FROM missions WHERE state = ? AND archived = 0 ORDER BY created_at, mission_id").all(filter.state)
+      : includeArchived
+        ? this.stmt("SELECT * FROM missions ORDER BY created_at, mission_id").all()
+        : this.stmt("SELECT * FROM missions WHERE archived = 0 ORDER BY created_at, mission_id").all();
     return (rows as Row[]).map(toMission);
   }
 
@@ -368,6 +394,12 @@ export class MissionStore {
 
   setState(missionId: string, state: MissionState, at: string): void {
     this.stmt("UPDATE missions SET state = ?, updated_at = ? WHERE mission_id = ?").run(state, at, missionId);
+  }
+
+  setArchived(missionId: string, archived: boolean, by: string | null, at: string): void {
+    this.stmt(
+      "UPDATE missions SET archived = ?, archived_at = ?, archived_by = ?, updated_at = ? WHERE mission_id = ?",
+    ).run(archived ? 1 : 0, archived ? at : null, archived ? by : null, at, missionId);
   }
 
   /** Replace the mission's planned steps with a new plan revision. */

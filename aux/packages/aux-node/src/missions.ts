@@ -12,6 +12,7 @@
 // answers /mission/api/<id>/kanban, /mission/api/kanban, /mission/api/stream, chat and confirm/override.
 // [mission] apps (aux.toml) lists the origins a mission task may open on this node by default; empty by default.
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
@@ -212,7 +213,7 @@ function localMissionRunner(
   config: MissionsConfig,
   onError: (err: unknown) => void,
   sender: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> },
-): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; stop: () => void } {
+): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; cancelTask: (taskId: string) => Promise<void>; stop: () => void } {
   const runner = createMissionRunner({
     host: ctx.appHost ?? noHost,
     agent: ctx.missionAgent ?? noAgent,
@@ -231,8 +232,18 @@ function localMissionRunner(
     onError,
   });
 
+  // Capture the inner AgentsPort's cancelTurn when startFleet wraps it, so archiving a running mission can cancel
+  // steps running on the overlord's own TaskRunner (fleet.ts selfSend does not subscribe to task.cancel on the bus).
+  let cancelLocalTurn: ((agent: string, session_id: string) => Promise<void>) | null = null;
+  const origAgents = runner.agents.bind(runner);
+  runner.agents = (inner) => {
+    cancelLocalTurn = (agent, session_id) => inner.cancelTurn(agent, session_id);
+    return origAgents(inner);
+  };
+
   // The finding tool reports for the mission task whose turn started last and is not cancelled.
   const running = new Map<string, FindingContext>();
+  const activeByTask = new Map<string, { agent: string; session_id: string }>();
   let current: FindingContext | null = null;
   const hook: TaskHook = async (task, tctx: TaskContext) => {
     const res = await runner.hook(task, tctx);
@@ -240,9 +251,11 @@ function localMissionRunner(
     if (mission_id && !(res && "block" in res && res.block)) {
       const fc: FindingContext = { mission_id, task_id: task.task_id, agent_id: tctx.agent, session_id: tctx.session_id };
       running.set(tctx.session_id, fc);
+      activeByTask.set(task.task_id, { agent: tctx.agent, session_id: tctx.session_id });
       current = fc;
       tctx.signal.addEventListener("abort", () => {
         running.delete(tctx.session_id);
+        activeByTask.delete(task.task_id);
         if (current === fc) current = [...running.values()].at(-1) ?? null;
       });
     }
@@ -252,7 +265,11 @@ function localMissionRunner(
   const handlers: Record<string, Handler> = {
     ...findingToolHandlers({ core: port, ...(ctx.pane ? { pane: ctx.pane } : {}), context: () => current }),
   };
-  return { runner, hook, handlers, stop: unhook };
+  const cancelTask = async (taskId: string): Promise<void> => {
+    const entry = activeByTask.get(taskId);
+    if (entry && cancelLocalTurn) await cancelLocalTurn(entry.agent, entry.session_id);
+  };
+  return { runner, hook, handlers, cancelTask, stop: unhook };
 }
 
 function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
@@ -383,13 +400,22 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
     tasks: tasks as never,
   };
+  let selfIdCache = "";
+  const getSelfId = async (): Promise<string> => {
+    if (selfIdCache) return selfIdCache;
+    const st = (await port.call<{ node_id?: unknown }>("fleet.status", {}).catch(() => ({}))) as { node_id?: unknown } | null;
+    const hello = (await port.hello().catch(() => undefined)) as { node_id?: string } | undefined;
+    selfIdCache = (typeof st?.node_id === "string" && st.node_id) || hello?.node_id || "";
+    return selfIdCache;
+  };
+
   const webErr = (err: unknown): never => {
     if (err instanceof MissionWebError) throw err;
     const code = (err as { code?: unknown })?.code;
     throw new MissionWebError(typeof code === "string" ? code : "E_BAD_REQUEST", err instanceof Error ? err.message : String(err));
   };
   const web: MissionWebService = {
-    listMissions: () => missions.list({}).missions as never,
+    listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions as never,
     async createMission(input, actor) {
       try {
         const created = await missions.create({ text: input.text, name: input.name, fields: input.fields as never, by: actor });
@@ -425,6 +451,88 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       try {
         const r = await missionStart(planDeps as never, { mission_id: missionId, by: actor });
         return { mission_id: missionId, state: r.state as never, task_ids: r.steps.map((s) => s.task_id) };
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    async archiveMission(missionId, actor) {
+      try {
+        const by = actor || "overlord";
+        const { mission } = missions.get({ mission_id: missionId });
+        if (mission.state === "running") {
+          const reason = `archived by ${by}`;
+          const selfId = await getSelfId();
+          const isSelf = (node: string | null | undefined): boolean => !node || node === "overlord" || (selfId !== "" && node === selfId);
+          const cancelledTasks = new Set<string>();
+          const cancelTask = async (taskId: string, node: string | null | undefined) => {
+            if (!node || cancelledTasks.has(taskId)) return;
+            cancelledTasks.add(taskId);
+            if (isSelf(node)) {
+              await local?.cancelTask(taskId).catch(onError);
+            } else {
+              await port.call("fleet.send", { kind: "task.cancel", to: node, payload: { task_id: taskId, reason } }).catch(onError);
+            }
+          };
+          const mTasks = taskStore.list({ mission_id: missionId });
+          for (const t of mTasks) {
+            if (t.state === "done" || t.state === "accepted" || t.state === "blocked") continue;
+            const activeRun = taskStore.runs(t.task_id).find((r) => r.state === "running" || r.state === "claimed");
+            const node = activeRun?.claimed_by ?? (t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : null);
+            await cancelTask(t.task_id, node);
+          }
+          const board = projection.board(missionId);
+          const closedPanes = new Set<string>();
+          for (const [col, cards] of Object.entries(board.columns)) {
+            for (const card of cards) {
+              if (col !== "done" && card.minion) {
+                await cancelTask(card.task_id, card.minion);
+              }
+              if (!card.pane_id || closedPanes.has(card.pane_id)) continue;
+              closedPanes.add(card.pane_id);
+              const minion = card.minion;
+              if (isSelf(minion)) {
+                await ctx.localPanes?.close(card.pane_id, "mission_archived").catch(onError);
+              } else {
+                const requestId = `arch_${randomUUID().slice(0, 12)}`;
+                await port.call("fleet.send", {
+                  kind: "terminal.run",
+                  to: minion!,
+                  payload: {
+                    request_id: requestId,
+                    command: "close_app",
+                    approved_by: by,
+                    close_app: { mission_id: missionId, pane_id: card.pane_id, by },
+                  },
+                }).catch(onError);
+              }
+            }
+          }
+          await missions.transition({ mission_id: missionId, to: "failed", reason, by });
+        }
+        return (await missions.archive({ mission_id: missionId, by, reason: "archived by user" })) as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    async unarchiveMission(missionId, actor) {
+      try {
+        return (await missions.unarchive({ mission_id: missionId, by: actor || "overlord" })) as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    async cleanupMissions(input, actor) {
+      try {
+        const by = actor || "overlord";
+        const keep = new Set(Array.isArray(input?.keep) ? input.keep : []);
+        const active = missions.list({}).missions;
+        const mission_ids: string[] = [];
+        for (const m of active) {
+          if (m.state === "running" || keep.has(m.mission_id)) continue;
+          await missions.archive({ mission_id: m.mission_id, by, reason: "cleanup" });
+          mission_ids.push(m.mission_id);
+        }
+        return { archived: mission_ids.length, count: mission_ids.length, mission_ids };
       } catch (err) {
         return webErr(err);
       }
