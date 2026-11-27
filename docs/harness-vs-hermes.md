@@ -89,3 +89,41 @@ My suggested order: A, then B1, then B2, then C. A and B1 together are the small
 - "Hermes soft-archives and has no tiered handover" comes from the Trellis PRD research notes; not re-checked.
 - ADR-005 says the needle-after-compaction and prefix-stability tests are CI gates; I did not run the Trellis tests.
 - No head-to-head quality test of summaries (Trellis capsule vs Hermes summary) was done; "design is as good or better" is a reading of the code, not a measured result.
+
+---
+
+# Addendum (27 Nov, later): what ryzen actually runs
+
+Checked on ryzen itself (`C:\ProgramData\Trellis\auxconf`), not just in the code. It changes no batch; it makes
+batch A and B1 smaller than they look, because much of the gap is settings.
+
+- **Model window.** Both models in ryzen's `models.toml` ("Deepseek v4.1 flash" and `deepseek/deepseek-v4-flash-0731`)
+  say `context_window = 128000`, `max_output = 8192`. OpenRouter lists DeepSeek V4.1 Flash at 1,048,576 tokens and
+  Hermes's built-in table at 1,000,000. So today the working budget is 57,600 tokens (45% of 128k), compaction is
+  forced at about 80,600. Whether the Nous endpoint serves the full 1M is still **[unverified]** (one test call).
+- **Per-turn token cap.** `overlord.toml` caps a turn at 2,000,000 input tokens (also 16 turns, 40 tool calls,
+  600 s). With a context near 1M that is only two or three model calls, so batch A must raise or scale this cap;
+  it is a cost choice for Cheng. `models.toml` records the DeepSeek price as 0, so Trellis's cost figures do not
+  show what a 1M call costs.
+- **No compaction inside a long turn.** `loop.ts` compacts only between turns (before a turn after 5 min idle, or
+  right after a turn when over 1.4 B), plus one forced compaction and retry when the provider refuses a request as
+  too long. Hermes checks before every model call (`agent/turn_preflight.py`). A 40-tool-call turn can outgrow the
+  budget before it ends; batch A should add a check before each model call.
+- **Budget set once.** The context compiler takes the window of the agent's first model at start; a turn that
+  falls back to a smaller model keeps the old budget. Small fix for batch A.
+- **Most tools are switched off.** `overlord.toml` and `worker.toml` give `toolsets = ["memory", "history", "pane"]`
+  (the runtime adds escalation, mission and change proposal). So files, terminal, web_fetch, todo, clarify, notes
+  and **skills** are off: the agent sees the skill list in its prompt but cannot open or write a skill. Turning on
+  skills, notes, todo and clarify is a settings change and belongs at the start of B1.
+- **Memory search is keyword-only in practice.** `aux-node/src/config.ts` accepts only `embedder = "hash"` (the
+  default) or `"off"`; the hash embedder is labelled "test-only: deterministic feature hashing, no model" in
+  `memory/src/embed.ts`. The real MiniLM model exists in the memory library but cannot be chosen. Allowing it (and
+  shipping its model file) would give meaning-based recall; a fit for B2.
+- **Skills on ryzen.** One skill only: `agents\overlord\skills\sop-demo-ack`.
+- **Agent Chat.** Confirmed in `aux-node/src/api.ts`: `chat.send` without a session id makes a new one
+  (`generateUuidV7()`), which is what every chat message gets. This is gap 1 above.
+- **Hermes on this machine** runs Opus 5.5 with a 1M window, compaction at 70% (`compression.threshold: 0.7`),
+  summaries by Sonnet 5 as a separate model. Hermes's defaults are 0.50 and 0.20 (`hermes_cli/config_defaults.py`).
+
+Not read: ryzen's `aux.toml` (could not be opened over ssh), so the embedder and lane settings there are taken as
+the code defaults. Minion and effibit01 settings were not read.

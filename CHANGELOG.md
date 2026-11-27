@@ -40,7 +40,7 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R22 | 27 Nov | Start version control: this beta release is v0.0.1 (then chosen: v0.10.0) | approved (first beta = v0.10.0) |
 | R23 | 27 Nov | Keep this change file | done (this file) |
 | R25 | 27 Nov | Make clicking in apps more reliable (seen in God's Eye View through the extension): accept refs with or without "@", re-read the page and find the same element again when a ref is stale, click by visible text, and fall back to clicking the spot seen on a screenshot for menus that are drawn rather than real page elements | approved for v0.10.0, building |
-| R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked; study written (docs/29-harness-vs-hermes.md), Cheng picks the items for a batch |
+| R24 | 27 Nov | Trellis is an agent harness like Hermes and pi, so its agents must be as capable as Hermes: model management with context up to 1 million tokens, tool use, long-term memory and skills. Use the Hermes code as the reference | asked |
 |  |  | R24 comparison written (not built): `docs/harness-vs-hermes.md`, batches A (chat remembers, real model size up to 1M), B (agents learn: starter/shared skills, lessons after each job), C (more tools). Cheng 27 Nov: keep all on the list, decide later | asked |
 
 Offered, not asked yet: Agent Chat remembering more than the last 6 messages; the chat agent sharing the
