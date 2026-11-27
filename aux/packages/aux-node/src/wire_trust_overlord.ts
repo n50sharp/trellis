@@ -18,7 +18,7 @@ import { loadSkills, parseSkillText, type Skill } from "../../skills/src/loader.
 import { parseSopSkill } from "../../skills/src/sop.ts";
 import type { TrustConfig } from "./config.ts";
 import type { FleetCorePort } from "./fleet.ts";
-import type { Disposer } from "./wire_trust_minion.ts";
+import { feedLocalMode, type Disposer } from "./wire_trust_minion.ts";
 
 export interface TrustOverlordDeps {
   port: FleetCorePort;
@@ -145,14 +145,23 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
       return { name: skill.name, description: skill.description, version: skill.version ?? "", entries, valid: !err, ...(err ? { reason: err } : {}) };
     });
 
+  const isSelf = async (node: string): Promise<boolean> => {
+    const st = (await port.call("fleet.status", {}).catch(() => null)) as { node_id?: unknown } | null;
+    return typeof st?.node_id === "string" && st.node_id === node;
+  };
+
   const modes = createModes({
     append,
     missions: missions as never,
     resolveSops,
-    push: (minion, payload) => port.call("fleet.send", { kind: "mission.mode", to: minion, payload }),
+    // The main machine is no minion in the fleet: its mode goes straight to its own pane gate (wireTrustMinion local feed).
+    push: async (minion, payload) => {
+      if (await isSelf(minion)) return feedLocalMode("mission.mode", payload);
+      return port.call("fleet.send", { kind: "mission.mode", to: minion, payload });
+    },
     defaults: deps.config,
     now,
-    canWork: async (minion) => onlineMinions(await port.call("fleet.status", {})).some((m) => m.node_id === minion),
+    canWork: async (minion) => (await isSelf(minion)) || onlineMinions(await port.call("fleet.status", {})).some((m) => m.node_id === minion),
   });
 
   // Steer = the chat task.steer path: a task.steer to the node of the task's assignee.

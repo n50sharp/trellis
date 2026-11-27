@@ -27,7 +27,13 @@ const isMode = (v: unknown): v is Mode => typeof v === "string" && MODES.has(v);
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const entries = (v: unknown): SopEntry[] => (Array.isArray(v) ? (v as SopEntry[]) : []);
 
-export function wireTrustMinion(deps: TrustMinionDeps): Disposer {
+/** Deliveries of the node's own mission modes (no fleet message reaches a node from itself): the overlord's main-machine path feeds them here. */
+const localFeeds = new Set<(kind: string, payload: unknown) => void>();
+export function feedLocalMode(kind: "task.assign" | "mission.mode", payload: unknown): void {
+  for (const f of localFeeds) f(kind, payload);
+}
+
+export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Disposer {
   const modes = new Map<string, MissionMode>();
 
   const set = (missionId: unknown, mode: unknown, sopAllow: unknown, seq: number): void => {
@@ -50,11 +56,11 @@ export function wireTrustMinion(deps: TrustMinionDeps): Disposer {
     return modeDecision({ mode: m.mode, act, sop });
   };
 
-  const unsub = deps.port.subscribe(["task.assign", "mission.mode"], (d) => {
+  const deliver = (kind: string, payload: unknown): void => {
     try {
-      const p = obj(d.envelope.payload);
+      const p = obj(payload);
       if (!p) return;
-      if (d.envelope.kind === "mission.mode") {
+      if (kind === "mission.mode") {
         set(p.mission_id, p.mode, p.sop_allow, typeof p.seq === "number" ? p.seq : 0);
         return;
       }
@@ -65,11 +71,14 @@ export function wireTrustMinion(deps: TrustMinionDeps): Disposer {
     } catch (err) {
       deps.onError(err);
     }
-  });
+  };
+  const unsub = deps.port.subscribe(["task.assign", "mission.mode"], (d) => deliver(d.envelope.kind, d.envelope.payload));
+  if (deps.local) localFeeds.add(deliver);
 
   deps.paneController?.setModeGate?.(gate);
   return () => {
     unsub();
+    localFeeds.delete(deliver);
     deps.paneController?.setModeGate?.(null);
   };
 }

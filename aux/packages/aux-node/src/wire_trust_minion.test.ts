@@ -10,7 +10,7 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 
 import type { ActInfo, ModeGate } from "../../pane/src/index.ts";
 import { startFleet, type FleetCorePort, type FleetDelivery } from "./fleet.ts";
-import { wireTrustMinion } from "./wire_trust_minion.ts";
+import { feedLocalMode, wireTrustMinion } from "./wire_trust_minion.ts";
 
 const act = (o: Partial<ActInfo> = {}): ActInfo => ({
   kind: "click",
@@ -118,4 +118,17 @@ test("supervisor: a hit names the SOP the entry came from (mode_rule sop:<name>)
   assert.deepEqual([hit.decision, hit.rule], ["allow", "sop:sop-a"]);
   const miss = gate()(act({ mission_id: "m1", label: "Refresh" }));
   assert.deepEqual([miss.decision, miss.rule], ["confirm", "operator_fallback"]);
+});
+
+test("local: true also takes the node's own deliveries (feedLocalMode): the main machine gets mission.mode without a fleet message", () => {
+  const { port } = fakePort();
+  let g: ModeGate | null = null;
+  const off = wireTrustMinion({ port, paneController: { setModeGate: (x: ModeGate | null) => void (g = x) }, onError: (e) => assert.fail(String(e)), local: true });
+  feedLocalMode("mission.mode", { mission_id: "m1", mode: "operator", sop_allow: [], seq: 1 });
+  assert.equal(g!(act({ mission_id: "m1" })).decision, "confirm");
+  feedLocalMode("mission.mode", { mission_id: "m1", mode: "advisor", sop_allow: [], seq: 2 });
+  assert.equal(g!(act({ mission_id: "m1" })).decision, "draft");
+  off();
+  assert.equal(g, null, "disposed: the gate is removed");
+  feedLocalMode("mission.mode", { mission_id: "m2", mode: "operator", sop_allow: [], seq: 1 }); // no listener left: must not throw
 });

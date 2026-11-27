@@ -26,7 +26,7 @@ import { loadChangesConfig, loadTailConfig, parseTomlSubset } from "./config.ts"
 import { resolveAgentHome } from "./passthrough.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
 import { wireChangesMinion } from "./wire_changes_minion.ts";
-import { wireTrustMinion } from "./wire_trust_minion.ts";
+import { feedLocalMode, wireTrustMinion } from "./wire_trust_minion.ts";
 import { wireTailMinion } from "./wire_tail_minion.ts";
 import { wireUiMinion } from "./wire_ui_minion.ts";
 import { LOG_TAIL_KIND, attachLogTail, createLogTailHandler, type LogSource, type LogTailReply } from "./logtail.ts";
@@ -197,9 +197,14 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     // proc: agent "worker" does not exist), so the main machine's steps run on the overlord agent (it has the pane toolset).
     return names.includes("overlord") ? "overlord" : names[0];
   };
+  // The main machine's pane controller gets the same trust-mode gate a minion has (spec 012): Operator mode asks before a
+  // click, Advisor drafts it. Its modes come from the task body of each step assigned to this node (selfSend) and from
+  // mission.mode (wire_trust_overlord push to this node).
+  const unwireSelfTrust = selfRunner && ctx.paneController?.setModeGate ? wireTrustMinion({ port, paneController: ctx.paneController, onError, local: true }) : null;
   const selfSend = async (msg: { kind: string; to: string; payload: Record<string, unknown> }): Promise<unknown> => {
     if (selfRunner && msg.to === (await selfId())) {
       if (msg.kind === "task.assign") {
+        feedLocalMode("task.assign", msg.payload);
         let p: Record<string, unknown> = msg.payload;
         if (p.agent === undefined) {
           const agent = await selfAgent();
@@ -289,6 +294,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     async close() {
       clearInterval(timer);
       unsub();
+      await unwireSelfTrust?.();
       await fleetmem.dispose();
       await ticking;
       taskStore.db.close();
