@@ -46,6 +46,7 @@ import {
   type MissionMountableCanvasHandle,
 } from "../../canvas/src/server/index.ts";
 import { createBrowserExt, type BrowserExtWiring } from "./browser_ext.ts";
+import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
 
 export interface PanesContext {
   core: CoreClient | null;
@@ -646,6 +647,9 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
   const publisher = new SerialPublisher(coreApi);
   const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.onError ? { onError: ctx.onError } : {}) });
+  // Attached tabs belong to a mission (card t_88ec307b): a mission's agent meets only its mission's tabs.
+  const withTabs = <T extends object>(base: T | null): T =>
+    scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id) });
   // The extension session upgrades on the overlord canvas server (a minion mounts it on its loopback page server).
   canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head));
   let paneEnabled = false;
@@ -678,7 +682,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
     const explicit = Boolean(ctx.paneSocketPath?.trim() || process.env.TRELLIS_PANE_SOCKET?.trim());
     try {
-      paneSocket = await startPaneSocket(browserExt.panes(controller!), sockPath);
+      paneSocket = await startPaneSocket(withTabs(controller!), sockPath);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (explicit || !(code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT")) {
@@ -693,7 +697,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     // No CDP on this node: the agent still reaches the owner's attached browser tabs through the pane tools.
     const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
     try {
-      paneSocket = await startPaneSocket(browserExt.panes<PaneRpcController>(null), sockPath);
+      paneSocket = await startPaneSocket(withTabs<PaneRpcController>(null), sockPath);
     } catch (err) {
       ctx.onError?.(err);
     }
@@ -701,7 +705,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
 
   return {
     role,
-    controller: controller ? browserExt.panes(controller) : null,
+    controller: controller ? withTabs(controller) : null,
     canvas,
     paneSocket,
     browserExt,

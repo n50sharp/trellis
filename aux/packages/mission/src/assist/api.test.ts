@@ -51,3 +51,36 @@ test("POST context reaches the assist prompt (handleAssist passes the canvas pan
     assert.match(prompts[0]!, /The app on screen in the main canvas is Agents app \(http:\/\/a\.test\/\) on n1, pane p-9/);
   } finally { s.close(); }
 });
+
+test("browser side panel: history and chat use the selected mission (card t_88ec307b); no mission keeps today's behaviour", async () => {
+  let sel: { id: string; name: string } | null = { id: "m1", name: "Inbox cleanup" };
+  const prompts: string[] = [];
+  const assist = createAssist({ runTurn: async (p) => (prompts.push(p), '{"say":"ok","patch":null}') });
+  const srv = http.createServer(async (req, res) => {
+    const ok = await handleAssist(req, res, { assist, owner: () => "human:ana", selectedMission: () => sel });
+    if (!ok) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    // the panel posts the mission id it shows
+    const a = (await (await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "browser", text: "hi", mission_id: "m1" }) })).json()) as { mission: { id: string } };
+    assert.equal(a.mission.id, "m1");
+    // history of the selected mission carries it and the earlier chat; another mission's history is empty
+    const g = (await (await fetch(`${base}/mission/api/assist?screen=browser`, { headers: H })).json()) as { messages: unknown[]; mission: { id: string; name: string } };
+    assert.deepEqual(g.mission, { id: "m1", name: "Inbox cleanup" });
+    assert.equal(g.messages.length, 2);
+    sel = { id: "m2", name: "Travel" };
+    const g2 = (await (await fetch(`${base}/mission/api/assist?screen=browser`, { headers: H })).json()) as { messages: unknown[]; mission: { id: string } };
+    assert.equal(g2.mission.id, "m2");
+    assert.equal(g2.messages.length, 0);
+    // a post without mission_id falls back to the selected one
+    const b = (await (await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "browser", text: "again" }) })).json()) as { mission: { id: string } };
+    assert.equal(b.mission.id, "m2");
+    // no mission selected: no mission, the shared browser history as before
+    sel = null;
+    const g3 = (await (await fetch(`${base}/mission/api/assist?screen=browser`, { headers: H })).json()) as { messages: unknown[]; mission: unknown };
+    assert.equal(g3.mission, null);
+    assert.equal(g3.messages.length, 0);
+  } finally { srv.close(); }
+});

@@ -845,6 +845,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (state.selectedId) writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId);
     state.selectedMission = state.missions.find((m) => m.mission_id === state.selectedId) ?? null;
     loadOwnerPanes();
+    // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
+    if (!state.sampleMode && doFetch) {
+      void apiJson(doFetch, `${apiBase}/selected`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ mission_id: state.selectedId }),
+      }).catch(() => null);
+    }
     setStatePill(el.missionState, state.selectedMission?.state || "");
     renderMissionPicker();
 

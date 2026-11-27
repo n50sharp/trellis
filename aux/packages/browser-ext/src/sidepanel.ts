@@ -3,7 +3,9 @@
 import { type AttachedTabInfo, parseConnectInput } from "./protocol.ts";
 import {
   type AssistChatMessage,
-  fetchAssistHistory,
+  fetchAssistView,
+  missionLabel,
+  type AssistMission,
   type PermissionsApiLike,
   requestNodeHostPermission,
   sendAssistMessage,
@@ -36,6 +38,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const connDot = $<HTMLSpanElement>("conn-dot");
 const connStatus = $<HTMLSpanElement>("conn-status");
+const missionLine = $<HTMLParagraphElement>("mission-line");
+let currentMission: AssistMission | null = null;
 const disconnectBtn = $<HTMLButtonElement>("disconnect-btn");
 const connectForm = $<HTMLFormElement>("connect-form");
 const nodeInput = $<HTMLInputElement>("node-input");
@@ -96,6 +100,7 @@ function renderState(): void {
   }
 
   renderTabs();
+  renderMission();
   if (connected && currentState.nodeOrigin && historyLoadedFor !== currentState.sessionToken) {
     historyLoadedFor = currentState.sessionToken;
     void loadChatHistory();
@@ -155,13 +160,36 @@ async function refreshActiveTab(): Promise<void> {
   renderTabs();
 }
 
+function renderMission(): void {
+  missionLine.textContent = currentState.status === "connected" ? missionLabel(currentMission) : "";
+}
+
+/** Reads the node's selected mission (the one attached tabs belong to); a switch on the Operation page shows here. */
+async function refreshMission(): Promise<void> {
+  if (!currentState.nodeOrigin || !currentState.sessionToken) return;
+  try {
+    const v = await fetchAssistView({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken });
+    const changed = (v.mission?.id ?? "") !== (currentMission?.id ?? "");
+    currentMission = v.mission;
+    if (changed) chatMessages = v.messages; // another mission has its own history
+    renderMission();
+    if (changed) renderChat();
+  } catch {
+    /* the next poll tries again */
+  }
+}
+setInterval(() => void refreshMission(), 5000);
+
 async function loadChatHistory(): Promise<void> {
   if (!currentState.nodeOrigin) return;
   try {
-    chatMessages = await fetchAssistHistory({
+    const v = await fetchAssistView({
       nodeOrigin: currentState.nodeOrigin,
       sessionToken: currentState.sessionToken,
     });
+    chatMessages = v.messages;
+    currentMission = v.mission;
+    renderMission();
     chatError.textContent = "";
     renderChat();
   } catch (err) {
@@ -244,11 +272,16 @@ chatForm.addEventListener("submit", async (e) => {
       nodeOrigin: currentState.nodeOrigin,
       sessionToken: currentState.sessionToken,
       text,
+      missionId: currentMission?.id ?? null,
       context: {
         attached_tabs: currentState.attachedTabs,
         active_tab: activeTab,
       },
     });
+    if (reply.mission !== undefined && (reply.mission?.id ?? "") !== (currentMission?.id ?? "")) {
+      currentMission = reply.mission?.id ? { ...reply.mission, name: reply.mission.name ?? currentMission?.name } : null;
+      renderMission();
+    }
     chatMessages.push({
       msg_id: reply.msg_id,
       role: "agent",

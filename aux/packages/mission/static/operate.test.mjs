@@ -223,7 +223,7 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
 test("mission picker reads ?mission= first, mounts Stop, drawer tabs, and loads live panes only when probe succeeds", async () => {
   const doc = makeOperateDom();
   const storage = makeMemoryStorage();
-  const { fetch } = makeFakeFetch({
+  const { fetch, calls } = makeFakeFetch({
     "GET /mission/api/missions": () => ({
       status: 200,
       body: {
@@ -282,6 +282,14 @@ test("mission picker reads ?mission= first, mounts Stop, drawer tabs, and loads 
   assert.equal(doc.getElementById("mission-state").textContent, "planned");
   assert.equal(doc.getElementById("owner-login").textContent, "owner@example.test");
   assert.equal(storage.getItem("trellis.operate.mission"), "m-2");
+  // the restored selection is posted to the node (R18: attached browser tabs join it)
+  const sel = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/selected");
+  assert.equal(sel.length, 1);
+  assert.deepEqual(sel[0].body, { mission_id: "m-2" });
+  await op.selectMission("m-1");
+  const sel2 = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/selected");
+  assert.deepEqual(sel2[sel2.length - 1].body, { mission_id: "m-1" });
+  await op.selectMission("m-2");
 
   // stage-bar.mjs is on main -> the stage bar is the only mode control; the old chip slot is hidden
   assert.equal(doc.getElementById("mode-slot").hidden, true);

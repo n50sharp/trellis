@@ -9,6 +9,8 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { PaneController } from "../../pane/src/controller/pane.ts";
 import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
+import { bindBrowserTabMission } from "./wire_services.ts";
+import type { MissionsHandle } from "./missions.ts";
 import { startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 
 function makeTempDir(prefix: string): string {
@@ -495,5 +497,161 @@ describe("browser extension on the node (card t_67ea0d28)", () => {
     await until(() => coreSrv.published.some((p) => p.header.kind === "live.overlay" && JSON.parse(p.body.toString()).item === "pane_closed"));
     const gone = await paneCall(paneSocketPath, "pane.snapshot", { agent_id: "overlord", pane_id: paneId });
     assert.equal(gone.error?.data?.code, "detached");
+  });
+});
+
+
+describe("attached tabs belong to the selected mission (card t_88ec307b)", () => {
+  const handles: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    while (handles.length > 0) await handles.pop()!();
+  });
+
+  it("the pane carries the selected mission; its agent lists and drives it, another mission's agent does not; a switch re-stamps; the chat assistant sees all", async () => {
+    const http = await import("node:http");
+    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    handles.push(() => coreSrv.close());
+    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    handles.push(() => client.close());
+    const sockDir = makeTempDir("trellis-ext-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const paneSocketPath = path.join(sockDir, "pane.sock");
+    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
+    handles.push(() => h.close());
+
+    // the node's wiring (wire_services): the Operation page picked m1; agents a1 / a2 run for m1 / m2
+    const web: { selection?: { get(): unknown; select(id: string | null): Promise<void> } } & { listMissions: () => Array<{ mission_id: string; name?: string }> } = {
+      listMissions: () => [{ mission_id: "m1", name: "Inbox cleanup" }, { mission_id: "m2", name: "Travel" }],
+    };
+    const agents: Record<string, string> = { a1: "m1", a2: "m2" };
+    const runner = { currentMission: () => undefined, missionOfAgent: (a: string) => agents[a] };
+    const unbind = bindBrowserTabMission(h.browserExt.service, { web, runner } as never);
+    handles.push(async () => unbind());
+    await web.selection!.select("m1");
+
+    const srv = http.createServer((req, res) => void h.browserExt.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
+    srv.on("upgrade", (req, sock, head) => void (h.browserExt.http.upgrade(req, sock, head) || sock.destroy()));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    handles.push(async () => { srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); });
+    const base = `127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+    const post = async (p: string, body: unknown) => (await fetch(`http://${base}${p}`, { method: "POST", body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+    const t = await post("/mission/api/browser/ticket", {});
+    const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+    const ws = new WebSocket(`ws://${base}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+    handles.push(async () => ws.close());
+    await new Promise<void>((r) => (ws.onopen = () => r()));
+    ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data)) as Record<string, any>;
+      if (m.type === "snapshot") ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "[e1] button Save", url: "https://mail.example.com/inbox", title: "Inbox" } }));
+    };
+    ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 42, title: "Inbox", url: "https://mail.example.com/inbox" } }));
+    const until = async (fn: () => boolean) => {
+      for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(fn(), "condition not met in time");
+    };
+    await until(() => h.browserExt.service.list().length === 1);
+    assert.equal(h.browserExt.service.list()[0]!.mission_id, "m1");
+    assert.equal(h.browserExt.service.list()[0]!.mission_name, "Inbox cleanup");
+
+    const list = async (agent: string) => ((await paneCall(paneSocketPath, "pane.list", { agent_id: agent })).result as { panes: Array<Record<string, unknown>> }).panes;
+    const paneId = String((await list("a1"))[0]!.pane_id);
+    assert.equal((await list("a1")).length, 1);
+    assert.equal((await list("a2")).length, 0);
+    assert.equal((await list("chat-assistant")).length, 1);
+    const snap = (await paneCall(paneSocketPath, "pane.snapshot", { agent_id: "a1", pane_id: paneId })).result as { text: string };
+    assert.match(snap.text, /button Save/);
+    const denied = await paneCall(paneSocketPath, "pane.snapshot", { agent_id: "a2", pane_id: paneId });
+    assert.equal(denied.error?.data?.code, "E_FORBIDDEN");
+
+    // the owner picks m2 on the Operation page: the tab moves, with an audit row
+    await web.selection!.select("m2");
+    assert.equal(h.browserExt.service.list()[0]!.mission_id, "m2");
+    assert.equal((await list("a1")).length, 0);
+    assert.equal((await list("a2")).length, 1);
+    const rows = coreSrv.requests.filter((r) => r.method === "ledger.append").flatMap((r) => (r.params as { events: Array<{ payload: Record<string, unknown> }> }).events);
+    assert.ok(rows.some((e) => e.payload.summary === "tab moved to mission Travel"));
+
+    // the owner chooses no mission: the real binding keeps it (does not fall back to the latest mission)
+    await web.selection!.select(null);
+    assert.equal(h.browserExt.service.list()[0]!.mission_id, undefined);
+    assert.equal((await list("a2")).length, 0);
+    assert.equal((await list("chat-assistant")).length, 1);
+  });
+
+  it("picking a mission through the real mission http chain (POST /mission/api/selected) moves the attached tab (card t_7fc1a196)", async () => {
+    const http = await import("node:http");
+    const { mountMissionHttp, startMissions } = await import("./missions.ts");
+    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    handles.push(() => coreSrv.close());
+    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    handles.push(() => client.close());
+    const sockDir = makeTempDir("trellis-ext-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const paneSocketPath = path.join(sockDir, "pane.sock");
+    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
+    handles.push(() => h.close());
+
+    // a real missions handle (the missions.http chain + web router) over a fake overlord core
+    const ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
+    const mcore = {
+      async hello() { return { role: "overlord" }; },
+      async call(method: string) { if (method === "fleet.status") return { nodes: [] }; throw new Error(`unexpected ${method}`); },
+      subscribe() { return () => {}; },
+      async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+        return events.map((e) => {
+          const seq = ledger.length + 1;
+          ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
+          return { event_id: `ev-${seq}`, seq, hash: "h" };
+        });
+      },
+      async ledgerRead(from: number, limit: number) { return ledger.filter((e) => e.seq >= from).slice(0, limit); },
+      async reply() {},
+    };
+    const missions = (await startMissions({ core: null, missionsCore: mcore as never, pollMs: 60_000, stateDir: sockDir, configDir: sockDir })) as MissionsHandle;
+    handles.push(() => missions.close());
+    let mounted: ((req: any, res: any) => Promise<boolean>) | null = null;
+    mountMissionHttp({ mountMission: (fn: any) => { mounted = fn; } } as never, missions, h.browserExt.http);
+    const agents: Record<string, string> = {};
+    const unbind = bindBrowserTabMission(h.browserExt.service, { web: missions.web, runner: { currentMission: () => undefined, missionOfAgent: (a: string) => agents[a] } } as never);
+    handles.push(async () => unbind());
+
+    const srv = http.createServer((req, res) => void mounted!(req, res).then((d) => d || (res.writeHead(404), res.end())));
+    srv.on("upgrade", (req, sock, head) => void (h.browserExt.http.upgrade(req, sock, head) || sock.destroy()));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    handles.push(async () => { srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); });
+    const base = `127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+    const post = async (p: string, body: unknown) => (await fetch(`http://${base}${p}`, { method: "POST", headers: { "trellis-login": "ana" }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+
+    const mA = (await post("/mission/api/missions", { text: "mission alpha" })).mission.mission_id as string;
+    const mB = (await post("/mission/api/missions", { text: "mission beta" })).mission.mission_id as string;
+    assert.ok(mA && mB && mA !== mB);
+    agents.agentA = mA;
+    agents.agentB = mB;
+
+    // the page selects A (restored selection), then a tab attaches
+    assert.equal(((await post("/mission/api/selected", { mission_id: mA })).mission as { id: string }).id, mA);
+    const t = await post("/mission/api/browser/ticket", {});
+    const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+    const ws = new WebSocket(`ws://${base}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+    handles.push(async () => ws.close());
+    await new Promise<void>((r) => (ws.onopen = () => r()));
+    ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, title: "Inbox", url: "https://mail.example.com/inbox" } }));
+    const until = async (fn: () => boolean) => {
+      for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(fn(), "condition not met in time");
+    };
+    await until(() => h.browserExt.service.list().length === 1);
+    assert.equal(h.browserExt.service.list()[0]!.mission_id, mA);
+    const list = async (agent: string) => ((await paneCall(paneSocketPath, "pane.list", { agent_id: agent })).result as { panes: unknown[] }).panes;
+    assert.equal((await list("agentA")).length, 1);
+    assert.equal((await list("agentB")).length, 0);
+
+    // the owner picks B on the Operation page: POST /mission/api/selected, through mountMissionHttp
+    assert.equal(((await post("/mission/api/selected", { mission_id: mB })).mission as { id: string }).id, mB);
+    assert.equal(h.browserExt.service.list()[0]!.mission_id, mB);
+    assert.equal((await list("agentB")).length, 1);
+    assert.equal((await list("agentA")).length, 0);
+    const rows = coreSrv.requests.filter((r) => r.method === "ledger.append").flatMap((r) => (r.params as { events: Array<{ payload: Record<string, unknown> }> }).events);
+    assert.ok(rows.some((e) => String(e.payload.summary).startsWith("tab moved to mission")), "audit row for the move");
   });
 });

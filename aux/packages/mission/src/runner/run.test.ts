@@ -1,4 +1,5 @@
 // T107 tests: the mission runner on the real A8 TaskRunner with a fake core sender, a fake A10 and a fake agent.
+import { scopePanesToMission } from "../browserext/scope.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";
@@ -319,4 +320,41 @@ test("agents() wrapper forwards steerTurn of the inner port for non-mission turn
   });
   await wrapped.steerTurn!("m1", "s1", "hello", "owner");
   assert.deepEqual(got, ["m1|s1|hello|owner"]);
+});
+
+test("attached browser tabs: the step agent lists and drives its mission's tab, another mission's is hidden, task end leaves it open (card t_88ec307b)", async () => {
+  const tabs = [
+    { pane_id: "x-1-aaaaaa", app: "mail", url: "https://mail/", source: "browser_ext", mission_id: "mis-1" },
+    { pane_id: "x-2-aaaaaa", app: "docs", url: "https://docs/", source: "browser_ext", mission_id: "mis-2" },
+  ];
+  const acted: string[] = [];
+  const base = {
+    list: (_agent: string) => tabs,
+    snapshot: async (id: string, _agent: string) => (acted.push(`snap ${id}`), { text: "inbox", url: "https://mail/" }),
+    act: async (id: string, _agent: string, _req: object) => (acted.push(`act ${id}`), { ok: true }),
+  };
+  let seen: string[] = [];
+  let current: { id: string; name: string } | undefined;
+  let missionOf: string | undefined;
+  const h = await setup(async (req, io) => {
+    missionOf = h.mr.missionOfAgent(req.agent);
+    current = h.mr.currentMission();
+    seen = scoped.list(req.agent).map((p) => p.pane_id);
+    await scoped.snapshot("x-1-aaaaaa", req.agent);
+    await scoped.act("x-1-aaaaaa", req.agent, { kind: "click" });
+    await assert.rejects(() => scoped.snapshot("x-2-aaaaaa", req.agent), { code: "E_FORBIDDEN" });
+    await io.step({ summary: "read the inbox tab" });
+    return { stop_reason: "end", text: "done" };
+  });
+  const scoped = scopePanesToMission(base, { missionOfAgent: (a) => h.mr.missionOfAgent(a), isExtId: (id) => id.startsWith("x-") });
+  await h.runner.assign(webTask("t9"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(missionOf, "mis-1");
+  assert.deepEqual(current, { id: "mis-1", name: "mis-1" });
+  assert.deepEqual(seen, ["x-1-aaaaaa"]);
+  assert.deepEqual(acted, ["snap x-1-aaaaaa", "act x-1-aaaaaa"]);
+  assert.deepEqual(h.closed, ["pane-1"]); // only the pane the runner opened; the attached tab stays
+  assert.equal(h.mr.missionOfAgent("m1"), undefined); // the run is over
+  assert.equal(h.mr.currentMission(), undefined);
 });

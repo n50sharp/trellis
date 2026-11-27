@@ -9,6 +9,8 @@ export interface AssistApiDeps {
   owner: (req: http.IncomingMessage) => string | null;
   /** Approve / Deny buttons of Agent Chat (POST /mission/api/assist/approval). */
   approvals?: ChatApprovals;
+  /** The mission selected on the Operation page (card t_88ec307b): the browser side panel chats in its context. */
+  selectedMission?: () => { id: string; name: string } | null | undefined;
 }
 
 /** The canvas panes the page says are open; only string fields, at most 20. */
@@ -64,22 +66,26 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     if (!by) throw new AssistError("E_UNAUTHENTICATED", "login required");
     if (req.method === "GET") {
       const screen = url.searchParams.get("screen") as AssistScreen;
-      const messages = await deps.assist.history(screen, url.searchParams.get("mission_id") || undefined);
+      const asked = url.searchParams.get("mission_id") || undefined;
+      // The side panel (screen browser) works in the selected mission's context and history.
+      const mission = screen === "browser" && !asked ? deps.selectedMission?.() ?? null : null;
+      const messages = await deps.assist.history(screen, asked ?? mission?.id);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       const withApprovals = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
-      send(res, 200, { messages: withApprovals });
+      send(res, 200, { messages: withApprovals, ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
       const b = await readBody(req);
+      const mission = b.screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const out = await deps.assist.ask({
         screen: b.screen as AssistScreen,
         text: b.text as string,
         form: b.form,
         ...(b.context !== undefined ? { context: b.context } : {}),
-        ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : {}),
+        ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
         ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),
         by,
       });
-      send(res, 200, out);
+      send(res, 200, b.screen === "browser" ? { ...out, mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : out);
     }
   } catch (e) {
     const code = (e as { code?: string }).code ?? "E_INTERNAL";

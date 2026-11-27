@@ -111,6 +111,66 @@ export interface ServicesHandle {
   close(): Promise<void>;
 }
 
+/**
+ * Attached browser tabs join the node's selected mission (card t_88ec307b): the one the owner picked on the Operation
+ * page (POST /mission/api/selected), else the mission the runner has running here (a minion), else the flow's current
+ * mission (the latest one, overlord). A change re-stamps the tabs (audit row "tab moved to mission <name>"), and the
+ * mission's agent is resolved through the runner so pane_list shows it only the tabs of its own mission.
+ */
+export function bindBrowserTabMission(
+  service: import("../../mission/src/browserext/index.ts").BrowserExtService,
+  missions: MissionsHandle | void,
+  onError?: (err: unknown) => void,
+): () => void {
+  type M = { id: string; name: string };
+  let explicit: M | null | undefined; // undefined: nobody picked yet; null: the owner chose no mission
+  let current: M | null = null;
+  let stopped = false;
+  const web = missions ? missions.web : undefined;
+  const runner = missions ? missions.runner : undefined;
+  const nameOf = (m: { mission_id: string; name?: string; text?: string }): string => m.name?.trim() || (m.text ?? "").trim().slice(0, 60) || m.mission_id;
+  const desired = async (): Promise<M | null> => {
+    if (explicit !== undefined) return explicit;
+    const running = runner?.currentMission();
+    if (running) return running;
+    const list = (await web?.listMissions?.()) ?? [];
+    const last = list[list.length - 1];
+    return last ? { id: last.mission_id, name: nameOf(last) } : null;
+  };
+  const sync = async (): Promise<void> => {
+    try {
+      const next = await desired();
+      if (stopped || (next?.id ?? "") === (current?.id ?? "") && (next?.name ?? "") === (current?.name ?? "")) return;
+      current = next;
+      await service.setMission(next);
+    } catch (err) {
+      onError?.(err);
+    }
+  };
+  service.bindMission({ selected: () => current, ...(runner ? { ofAgent: (a: string) => runner.missionOfAgent(a) } : {}) });
+  if (web) {
+    (web as { selection?: unknown }).selection = {
+      get: () => current,
+      select: async (id: string | null) => {
+        if (id === null) explicit = null;
+        else {
+          const list = (await web.listMissions?.()) ?? [];
+          const m = list.find((x) => x.mission_id === id);
+          explicit = m ? { id, name: nameOf(m) } : { id, name: id };
+        }
+        await sync();
+      },
+    };
+  }
+  void sync();
+  const timer = setInterval(() => void sync(), 3000);
+  timer.unref?.();
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
 export async function startServices(opts: ServicesOptions): Promise<ServicesHandle> {
   let turns: Promise<AuxTurns> | null = null;
   const getTurns = (): Promise<AuxTurns> => {
@@ -149,6 +209,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
+  const unbindTabs = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : () => {};
   mountMissionHttp(opts.canvas, missions, opts.browserExt?.http);
 
   return {
@@ -157,6 +218,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
     busHandlers: fleet && fleet.busHandlers ? fleet.busHandlers : {},
     async close() {
+      unbindTabs();
       await fleet?.close();
       await missions?.close();
       if (turns) await (await turns.catch(() => null))?.close();

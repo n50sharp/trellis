@@ -322,3 +322,12 @@
   font-weight: 600;
   letter-spacing: 0.01em;
 }
+
+.sp-mission {
+  margin: 4px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.sp-mission:empty {
+  display: none;
+}

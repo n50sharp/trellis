@@ -9,10 +9,16 @@ export interface AssistChatMessage {
   at: string;
 }
 
+export interface AssistMission {
+  id: string;
+  name?: string;
+}
+
 export interface AssistReply {
   msg_id: string;
   say: string;
   patch: Record<string, unknown> | null;
+  mission?: AssistMission | null;
 }
 
 export interface PermissionsApiLike {
@@ -40,6 +46,14 @@ export async function fetchAssistHistory(
   opts: { nodeOrigin: string; sessionToken?: string },
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<AssistChatMessage[]> {
+  return (await fetchAssistView(opts, fetchImpl)).messages;
+}
+
+/** The side panel's chat history plus the mission the node has selected (attached tabs belong to it). */
+export async function fetchAssistView(
+  opts: { nodeOrigin: string; sessionToken?: string },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null }> {
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
   const res = await fetchImpl(`${origin}/mission/api/assist?screen=browser`, {
     method: "GET",
@@ -47,12 +61,16 @@ export async function fetchAssistHistory(
   });
   const data = (await res.json().catch(() => ({}))) as {
     messages?: AssistChatMessage[];
+    mission?: AssistMission | null;
     error?: { code?: string; message?: string };
   };
   if (!res.ok) {
     throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Assist history failed (${res.status})`);
   }
-  return Array.isArray(data.messages) ? data.messages : [];
+  return {
+    messages: Array.isArray(data.messages) ? data.messages : [],
+    mission: data.mission && typeof data.mission.id === "string" && data.mission.id ? data.mission : null,
+  };
 }
 
 export async function sendAssistMessage(
@@ -60,6 +78,8 @@ export async function sendAssistMessage(
     nodeOrigin: string;
     sessionToken?: string;
     text: string;
+    /** The mission the panel shows ("Mission: <name>"); the answer uses that mission's context and history. */
+    missionId?: string | null;
     context: {
       attached_tabs: AttachedTabInfo[];
       active_tab: AttachedTabInfo | null;
@@ -74,6 +94,7 @@ export async function sendAssistMessage(
     body: JSON.stringify({
       screen: "browser",
       text: opts.text,
+      ...(opts.missionId ? { mission_id: opts.missionId } : {}),
       context: opts.context,
     }),
   });
@@ -84,4 +105,9 @@ export async function sendAssistMessage(
     throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Assist failed (${res.status})`);
   }
   return data;
+}
+
+/** "Mission: <name>" or "No mission selected" (the line under the connection status). */
+export function missionLabel(m: AssistMission | null | undefined): string {
+  return m?.id ? `Mission: ${m.name || m.id}` : "No mission selected";
 }

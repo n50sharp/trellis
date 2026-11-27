@@ -277,6 +277,21 @@ export class MissionRunner {
     return run ? { ...payload, mission_id: run.mission_id, task_id: run.task.task_id } : payload;
   }
 
+  /** The mission a running task of this agent belongs to (undefined when the agent runs for none): scopes attached browser tabs. */
+  missionOfAgent(agent: string): string | undefined {
+    for (const run of this.#byTask.values()) if (run.agent === agent) return run.mission_id;
+    return undefined;
+  }
+
+  /** The mission this node's latest running task belongs to (a minion has no Operation page: it is the mission the overlord has running here). */
+  currentMission(): { id: string; name: string } | undefined {
+    let found: Run | undefined;
+    for (const run of this.#byTask.values()) if (run.running) found = run;
+    if (!found) return undefined;
+    const n = parseBody(found.task.body)["mission_name"];
+    return { id: found.mission_id, name: typeof n === "string" && n ? n : found.mission_id };
+  }
+
   /** Wraps an event appender so pane_action events under a mission run carry its ids. */
   wrapAppend<R>(append: (kind: string, payload: Record<string, unknown>) => R) {
     return (kind: string, payload: Record<string, unknown>): R =>

@@ -27,6 +27,11 @@ export class BrowserExtError extends Error {
   }
 }
 
+export interface ExtMission {
+  id: string;
+  name: string;
+}
+
 export interface ExtTab {
   tab_id: string;
   title: string;
@@ -39,6 +44,9 @@ export interface ExtPaneView {
   url: string;
   title: string;
   source: "browser_ext";
+  /** The mission this tab belongs to (the one selected on the Operation page when it was attached, re-stamped on a switch); absent = no mission. */
+  mission_id?: string;
+  mission_name?: string;
   opened_by: string;
   opened_at: string;
   in_canvas: "main" | "second" | "none";
@@ -79,6 +87,10 @@ export interface ExtActionItem {
 
 export interface BrowserExtOptions {
   nodeId: string | (() => string);
+  /** The mission selected on this node now (Operation page picker); null/absent = none. Read when a tab attaches (late-bindable: bindMission). */
+  mission?: () => ExtMission | null;
+  /** The mission an agent's running task belongs to (the mission runner); undefined = none (late-bindable: bindMission). */
+  missionOfAgent?: (agentId: string) => string | undefined;
   ticketTtlMs?: number;
   requestTimeoutMs?: number;
   now?: () => number;
@@ -104,7 +116,7 @@ interface Session {
   ws?: WsConn;
   browser?: string;
   extVersion?: string;
-  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number }>;
+  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission }>;
   pending: Map<string, Pending>;
 }
 
@@ -226,6 +238,7 @@ export class BrowserExtService {
       url: t.url,
       title: t.title || appOf(t.url),
       source: "browser_ext",
+      ...(t.mission ? { mission_id: t.mission.id, mission_name: t.mission.name } : {}),
       opened_by: "owner",
       opened_at: t.openedAt,
       in_canvas: this.canvas.main === pid ? "main" : this.canvas.second === pid ? "second" : "none",
@@ -261,7 +274,8 @@ export class BrowserExtService {
           this.o.onPane?.({ type: "updated", pane: this.view(s, id) });
           return;
         }
-        s.tabs.set(id, { tab_id: id, title, url, openedAt: new Date(this.now()).toISOString(), step: 1, sensitive: new Set(), lastFrame: 0 });
+        const mission = this.o.mission?.() ?? null;
+        s.tabs.set(id, { tab_id: id, title, url, openedAt: new Date(this.now()).toISOString(), step: 1, sensitive: new Set(), lastFrame: 0, ...(mission ? { mission } : {}) });
         this.o.onPane?.({ type: "attached", pane: this.view(s, id) });
         return;
       }
@@ -332,6 +346,66 @@ export class BrowserExtService {
     const out: ExtPaneView[] = [];
     for (const s of this.sessions.values()) for (const id of s.tabs.keys()) out.push(this.view(s, id));
     return out;
+  }
+
+  /** Late binding: main.ts starts the panes before the services that know the selected mission and the mission runner exist. */
+  bindMission(b: { selected?: () => ExtMission | null; ofAgent?: (agentId: string) => string | undefined }): void {
+    if (b.selected) this.o.mission = b.selected;
+    if (b.ofAgent) this.o.missionOfAgent = b.ofAgent;
+  }
+
+  /** The mission of the agent's running task (undefined when it runs for none). */
+  missionOfAgent(agentId: string): string | undefined {
+    return this.o.missionOfAgent?.(agentId);
+  }
+
+  /** The mission selected now (what a new tab joins); null when none. */
+  currentMission(): ExtMission | null {
+    return this.o.mission?.() ?? null;
+  }
+
+  /**
+   * The owner selected another mission on the Operation page: every attached tab moves to it (or to none). One audit
+   * row per moved tab ("tab moved to mission <name>"). Returns how many tabs moved.
+   */
+  async setMission(next: ExtMission | null): Promise<number> {
+    let moved = 0;
+    for (const s of this.sessions.values()) {
+      for (const [id, t] of s.tabs) {
+        if ((t.mission?.id ?? "") === (next?.id ?? "")) {
+          if (t.mission && next && t.mission.name !== next.name) t.mission = next;
+          continue;
+        }
+        if (next) t.mission = next;
+        else delete t.mission;
+        moved++;
+        const pid = this.paneId(s, id);
+        this.o.onPane?.({ type: "updated", pane: this.view(s, id) });
+        try {
+          await this.o.audit?.("owner", {
+            pane_id: pid,
+            actor: "owner",
+            kind: "tab_moved",
+            summary: next ? `tab moved to mission ${next.name}` : "tab left its mission",
+            source: "browser_ext",
+            tab_id: id,
+            url: t.url,
+            title: t.title,
+            ...(next ? { mission_id: next.id } : {}),
+            result: "ok",
+          });
+        } catch (e) {
+          this.o.onError?.(e);
+        }
+      }
+    }
+    return moved;
+  }
+
+  /** Tabs an agent of `missionId` may use: those of its mission. An agent with no mission (undefined) sees every tab, as before. */
+  listFor(missionId: string | undefined): ExtPaneView[] {
+    const all = this.list();
+    return missionId === undefined ? all : all.filter((p) => p.mission_id === missionId);
   }
 
   has(paneId: string): boolean {

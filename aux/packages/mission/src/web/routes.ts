@@ -67,6 +67,12 @@ const FLOW_PAGES: Record<string, string> = {
 /** Trust service the mission service may carry (spec 012); the trust routes answer 503 without it. */
 type TrustService = { mode?: ModeApiDeps; recommendations?: Parameters<typeof handleRecommendation>[0]; audit?: AuditDeps };
 
+/** The node's selected mission (what an attached browser tab joins); bound late on the service by wire_services. */
+export interface MissionSelection {
+  get(): { id: string; name: string } | null;
+  select(missionId: string | null): Promise<void> | void;
+}
+
 export interface MountMissionRoutesOptions {
   service?: MissionWebService | null;
   getService?: () => MissionWebService | null | undefined;
@@ -446,6 +452,30 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           res.end();
           return true;
         }
+      }
+
+      // The mission picked on the Operation page (card t_88ec307b): attached browser tabs join it. The node binds `selection`
+      // late on the service (wire_services), like `welcome`; without it the routes answer 503.
+      if (pathname === "/mission/api/selected") {
+        const sel = ((options.getService ? options.getService() : currentService) as { selection?: MissionSelection } | undefined)?.selection;
+        if (!sel) {
+          sendError(res, 503, "E_UNAVAILABLE", "mission selection is not available on this node");
+          return true;
+        }
+        if (method === "GET") {
+          sendJson(res, 200, { mission: sel.get() });
+          return true;
+        }
+        if (method === "POST" || method === "PUT") {
+          const body = await readJsonBody(req);
+          const id = body.mission_id;
+          if (id !== null && id !== undefined && typeof id !== "string") throw new MissionWebError("E_BAD_REQUEST", "mission_id must be a string or empty");
+          await sel.select(typeof id === "string" && id.trim() ? id.trim() : null);
+          sendJson(res, 200, { mission: sel.get() });
+          return true;
+        }
+        sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+        return true;
       }
 
       if (pathname === "/mission/api/missions") {

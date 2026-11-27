@@ -20,7 +20,7 @@ interface Rig {
   close(): Promise<void>;
 }
 
-async function rig(extra: { requestTimeoutMs?: number } = {}): Promise<Rig> {
+async function rig(extra: { requestTimeoutMs?: number; mission?: () => { id: string; name: string } | null } = {}): Promise<Rig> {
   const clock = { t: 1_000_000 };
   const audits: Rig["audits"] = [];
   const frames: Rig["frames"] = [];
@@ -28,6 +28,7 @@ async function rig(extra: { requestTimeoutMs?: number } = {}): Promise<Rig> {
   const items: ExtActionItem[] = [];
   const svc = new BrowserExtService({
     nodeId: "ryzen",
+    ...(extra.mission ? { mission: extra.mission } : {}),
     now: () => clock.t,
     requestTimeoutMs: extra.requestTimeoutMs ?? 2000,
     audit: async (agent, payload) => {
@@ -309,6 +310,39 @@ test("batch stops at the first failed step; navigate takes http(s) only", async 
     assert.equal(out.steps!.length, 1);
     assert.equal(x.got.filter((m) => m.type === "act").length, 0);
     x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("an attached tab joins the selected mission; switching moves it with an audit row; no mission keeps it unowned", async () => {
+  let sel: { id: string; name: string } | null = { id: "m1", name: "Inbox cleanup" };
+  const r = await rig({ mission: () => sel });
+  try {
+    const ext = await fakeExt(r);
+    ext.attach(1);
+    await ext.until(() => r.svc.list().length === 1);
+    assert.equal(r.svc.list()[0]!.mission_id, "m1");
+    assert.equal(r.svc.list()[0]!.mission_name, "Inbox cleanup");
+    assert.equal(r.svc.listFor("m1").length, 1);
+    assert.equal(r.svc.listFor("m2").length, 0);
+    assert.equal(r.svc.listFor(undefined).length, 1);
+
+    assert.equal(await r.svc.setMission({ id: "m2", name: "Travel" }), 1);
+    assert.equal(r.svc.list()[0]!.mission_id, "m2");
+    assert.equal(r.svc.listFor("m1").length, 0);
+    const row = r.audits.find((a) => a.payload.kind === "tab_moved");
+    assert.equal(row?.payload.summary, "tab moved to mission Travel");
+    assert.equal(r.events.filter((e) => e.type === "updated").length, 1);
+    assert.equal(await r.svc.setMission({ id: "m2", name: "Travel" }), 0); // same mission: nothing moves
+
+    sel = null;
+    assert.equal(await r.svc.setMission(null), 1);
+    assert.equal(r.svc.list()[0]!.mission_id, undefined);
+    ext.attach(2, "Docs", "https://docs.example.com/");
+    await ext.until(() => r.svc.list().length === 2);
+    assert.equal(r.svc.list().find((p) => p.title === "Docs")!.mission_id, undefined);
+    ext.ws.close();
   } finally {
     await r.close();
   }
