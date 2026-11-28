@@ -67,13 +67,13 @@ describe("B2 post-turn review through the runtime", () => {
     cleanups.push(h.cleanup);
     h.fake.enqueueStep(threeCalls(3));
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["All done."] });
-    for (const s of reviewSteps(400)) h.fake.enqueueStep(s);
+    for (const s of reviewSteps(3000)) h.fake.enqueueStep(s); // wide margin: the host is often busy (load 10+)
 
     const t0 = Date.now();
     const res = await h.auxBus.call<{ stop_reason: string }>("turn.run", { session_id: "s1", turn_id: "t1", text: "ship the release" });
     const turnMs = Date.now() - t0;
     assert.equal(res.stop_reason, "end");
-    assert.ok(turnMs < 350, `turn result came back before the 400 ms review call finished (${turnMs} ms)`);
+    assert.ok(turnMs < 2500, `turn result came back before the 3 s review call finished (${turnMs} ms)`);
     assert.equal(h.busCalls.filter((c) => c.method === "memory.remember").length, 0, "review has not written yet");
 
     await h.runtime.reviewIdle();
