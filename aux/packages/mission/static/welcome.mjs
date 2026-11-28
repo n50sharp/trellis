@@ -132,6 +132,60 @@ export function modelOptionText(m) {
   return ctx ? `${base} (${ctx})` : base;
 }
 
+function parseModelSig(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  const slash = s.lastIndexOf("/");
+  const prefix = slash >= 0 ? s.slice(0, slash) : "";
+  const bare = (slash >= 0 ? s.slice(slash + 1) : s).replace(/-(?:\d{4}|\d{6}|\d{8})$/, "");
+  const words = [];
+  const versions = [];
+  for (const tok of bare.split(/[\s/_-]+/).filter(Boolean)) {
+    if (/^v?\d+(?:\.\d+)*$/.test(tok)) versions.push(tok.replace(/^v/, "").split("."));
+    else words.push(tok);
+  }
+  return { prefix, words, versions };
+}
+
+function compareSigs(a, b) {
+  if (a.words.length === 0 || a.words.join(" ") !== b.words.join(" ")) return 0;
+  if (a.versions.length !== b.versions.length) return 0;
+  let tier = 1;
+  for (let i = 0; i < a.versions.length; i++) {
+    const va = a.versions[i];
+    const vb = b.versions[i];
+    if (va[0] !== vb[0]) return 0;
+    if (va.length > 1 && vb.length > 1) {
+      if (va.join(".") !== vb.join(".")) return 0;
+    } else if (va.length !== vb.length) {
+      tier = 2;
+    }
+  }
+  return tier;
+}
+
+export function matchStaleModel(modelId, listed) {
+  const trimmed = String(modelId || "").trim();
+  if (!trimmed || !Array.isArray(listed) || listed.length === 0) return undefined;
+  if (listed.some((m) => m.id === trimmed)) return undefined;
+  const needle = parseModelSig(trimmed);
+  let bestTier = 99;
+  let best = [];
+  for (const cand of listed) {
+    const tId = compareSigs(needle, parseModelSig(cand.id));
+    const tLabel = cand.label ? compareSigs(needle, parseModelSig(cand.label)) : 0;
+    const tier = tId && tLabel ? Math.min(tId, tLabel) : (tId || tLabel);
+    if (!tier) continue;
+    if (tier < bestTier) { bestTier = tier; best = [cand]; }
+    else if (tier === bestTier) best.push(cand);
+  }
+  if (best.length === 1) return best[0];
+  if (best.length > 1 && needle.prefix) {
+    const samePrefix = best.filter((c) => parseModelSig(c.id).prefix === needle.prefix);
+    if (samePrefix.length === 1) return samePrefix[0];
+  }
+  return undefined;
+}
+
 function defaultNavigate(url) {
   if (typeof globalThis.location === "undefined") return;
   if (typeof globalThis.location.assign === "function") {
@@ -322,9 +376,25 @@ export function mountWelcome(root, opts = {}) {
       const keep = currentModelChoice();
       const models = data.models.filter((m) => m && typeof m.id === "string" && m.id);
       state.providers = state.providers.map((p) => (p.id === id ? { ...p, models } : p));
-      renderModels(keep);
+      const isLiveList = data.source === "live" || data.source === "cache";
+      let selected = keep;
+      let staleWarning = "";
+      let mappedNote = "";
+      if (isLiveList && keep && !models.some((m) => m.id === keep)) {
+        const hit = matchStaleModel(keep, models);
+        if (hit) {
+          selected = hit.id;
+          mappedNote = `Model "${keep}" was updated to "${hit.id}".`;
+        } else {
+          staleWarning = `The model ${keep} is not offered by ${provider.label || id} any more - pick another`;
+        }
+      }
+      renderModels(selected);
+      if (staleWarning) setFeedback(dom.errorLine, staleWarning, "err");
+      else if (mappedNote) setFeedback(dom.errorLine, "");
       const msg = typeof data.message === "string" ? data.message : "";
-      if (msg) setModelNote(msg);
+      if (mappedNote) setModelNote(mappedNote);
+      else if (msg) setModelNote(msg);
       else if (data.source === "builtin") setModelNote("Showing the built-in list.");
       else setModelNote(`${models.length} models from ${provider.label || id}${data.fetched_at ? `, updated ${data.fetched_at}` : ""}.`);
     })();

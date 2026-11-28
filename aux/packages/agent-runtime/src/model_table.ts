@@ -110,20 +110,94 @@ export function resolveMaxOutput(i: { id: string; explicit?: number; live?: numb
 }
 
 /**
- * An old preset in models.toml: a hand-typed window (128000, 200000) for a model the table knows to be bigger.
- * Returns the table's window to upgrade to, or undefined when the value is left alone.
+ * D7 (v0.10.4): a models.toml context_window smaller than the known value (live /v1/models or built-in table) is
+ * treated as an old setup value and raised, unless the entry has `pinned = true` (owner's explicit choice).
+ * Never lowers an owner's larger value.
  */
-export function upgradeLegacyWindow(id: string, current: number): number | undefined {
-  if (!LEGACY_PRESET_WINDOWS.includes(current)) return undefined;
-  const known = lookupModelLimits(id)?.window;
-  return known !== undefined && known > current ? known : undefined;
+export function upgradeLegacyWindow(id: string, current: number, opts?: { live?: number; pinned?: boolean }): number | undefined {
+  if (opts?.pinned) return undefined;
+  const known = pos(opts?.live) ?? lookupModelLimits(id)?.window;
+  return known !== undefined && current < known ? known : undefined;
 }
 
-/** Same for the output cap (Claude presets at 4096). */
-export function upgradeLegacyMaxOutput(id: string, current: number): number | undefined {
-  if (!LEGACY_PRESET_OUTPUTS.includes(current)) return undefined;
-  const known = lookupModelLimits(id)?.max_output;
-  return known !== undefined && known > current ? known : undefined;
+/** Same for max_output (raised when smaller than live or table, unless `pinned = true`). */
+export function upgradeLegacyMaxOutput(id: string, current: number, opts?: { live?: number; pinned?: boolean }): number | undefined {
+  if (opts?.pinned) return undefined;
+  const known = pos(opts?.live) ?? lookupModelLimits(id)?.max_output;
+  return known !== undefined && current < known ? known : undefined;
+}
+
+interface ModelSig {
+  prefix: string;
+  words: string[];
+  versions: string[][];
+}
+
+function parseModelSig(raw: string): ModelSig {
+  const s = raw.trim().toLowerCase();
+  const slash = s.lastIndexOf("/");
+  const prefix = slash >= 0 ? s.slice(0, slash) : "";
+  const bare = (slash >= 0 ? s.slice(slash + 1) : s).replace(/-(?:\d{4}|\d{6}|\d{8})$/, "");
+  const words: string[] = [];
+  const versions: string[][] = [];
+  for (const tok of bare.split(/[\s/_-]+/).filter(Boolean)) {
+    if (/^v?\d+(?:\.\d+)*$/.test(tok)) {
+      versions.push(tok.replace(/^v/, "").split("."));
+    } else {
+      words.push(tok);
+    }
+  }
+  return { prefix, words, versions };
+}
+
+function compareSigs(a: ModelSig, b: ModelSig): 0 | 1 | 2 {
+  if (a.words.length === 0 || a.words.join(" ") !== b.words.join(" ")) return 0;
+  if (a.versions.length !== b.versions.length) return 0;
+  let tier: 1 | 2 = 1;
+  for (let i = 0; i < a.versions.length; i++) {
+    const va = a.versions[i]!;
+    const vb = b.versions[i]!;
+    if (va[0] !== vb[0]) return 0;
+    if (va.length > 1 && vb.length > 1) {
+      if (va.join(".") !== vb.join(".")) return 0;
+    } else if (va.length !== vb.length) {
+      tier = 2;
+    }
+  }
+  return tier;
+}
+
+/**
+ * D7 (v0.10.4): match a stale model id against a provider's live list loosely (case, spacing, version punctuation,
+ * e.g. "Deepseek v4.1 flash" -> "deepseek/deepseek-v4-flash-0731"). Returns undefined when already listed, when nothing
+ * matches, or when the match would be ambiguous. Never crosses model families or major versions.
+ */
+export function matchStaleModel<T extends { id: string; label?: string }>(modelId: string, listed: readonly T[]): T | undefined {
+  const trimmed = modelId.trim();
+  if (!trimmed || listed.length === 0) return undefined;
+  if (listed.some((m) => m.id === trimmed)) return undefined;
+
+  const needle = parseModelSig(trimmed);
+  let bestTier = 99;
+  let best: T[] = [];
+  for (const cand of listed) {
+    const tId = compareSigs(needle, parseModelSig(cand.id));
+    const tLabel = cand.label ? compareSigs(needle, parseModelSig(cand.label)) : 0;
+    const tier = tId && tLabel ? Math.min(tId, tLabel) : (tId || tLabel);
+    if (!tier) continue;
+    if (tier < bestTier) {
+      bestTier = tier;
+      best = [cand];
+    } else if (tier === bestTier) {
+      best.push(cand);
+    }
+  }
+  if (best.length === 1) return best[0];
+  if (best.length > 1 && needle.prefix) {
+    const samePrefix = best.filter((c) => parseModelSig(c.id).prefix === needle.prefix);
+    if (samePrefix.length === 1) return samePrefix[0];
+  }
+  return undefined;
 }
 
 /** Per-turn input-token maximum: 0.70 x window x max model calls per turn. */

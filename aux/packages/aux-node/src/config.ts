@@ -520,9 +520,18 @@ function asStringArray(v: unknown): string[] {
  * A hand-typed old preset (128000 / 200000, Claude output 4096) for a model the table knows is bigger counts as an old
  * preset and is upgraded; `ensureOverlordAgentProfiles` writes that to disk with a note in the audit file.
  */
-export function modelLimits(id: string, window: number, maxOutput: number): { context_window: number; max_output: number } {
-  const w = window > 0 ? (upgradeLegacyWindow(id, window) ?? window) : resolveWindow({ id });
-  const o = maxOutput > 0 ? (upgradeLegacyMaxOutput(id, maxOutput) ?? maxOutput) : resolveMaxOutput({ id });
+export function modelLimits(
+  id: string,
+  window: number,
+  maxOutput: number,
+  opts?: { pinned?: boolean; live?: { context_window?: number; max_output?: number } },
+): { context_window: number; max_output: number } {
+  const w = window > 0
+    ? (upgradeLegacyWindow(id, window, { pinned: opts?.pinned, live: opts?.live?.context_window }) ?? window)
+    : resolveWindow({ id, live: opts?.live?.context_window });
+  const o = maxOutput > 0
+    ? (upgradeLegacyMaxOutput(id, maxOutput, { pinned: opts?.pinned, live: opts?.live?.max_output }) ?? maxOutput)
+    : resolveMaxOutput({ id, live: opts?.live?.max_output });
   return { context_window: w, max_output: o };
 }
 
@@ -557,7 +566,7 @@ export function loadModelsCatalog(configDir: string): ModelSpec[] {
       provider: asString(obj.provider),
       api: asString(obj.api),
       egress_profile: asString(obj.egress_profile),
-      ...modelLimits(id, asNumber(obj.context_window, 0), asNumber(obj.max_output, 0)),
+      ...modelLimits(id, asNumber(obj.context_window, 0), asNumber(obj.max_output, 0), { pinned: obj.pinned === true }),
       cost: {
         input: asNumber(obj.cost_input ?? nestedCost?.input, 0),
         output: asNumber(obj.cost_output ?? nestedCost?.output, 0),

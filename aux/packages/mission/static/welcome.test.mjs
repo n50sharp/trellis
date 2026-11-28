@@ -429,3 +429,58 @@ test("R27: a failing list endpoint (404/offline) leaves the picker on the provid
   assert.deepEqual(doc.getElementById("model").children.map((o) => o.value), ["deepseek/deepseek-v4-flash-0731", "hermes-4-70b", OTHER_MODEL_VALUE]);
   assert.match(doc.getElementById("model-note").textContent, /built-in/i);
 });
+
+test("D7: stale model name maps loosely on live list; no-match shows plain warning; builtin changes nothing", async () => {
+  // 1. Stale name "Deepseek v4.1 flash" maps to "deepseek/deepseek-v4-flash-0731"
+  {
+    const { doc, root } = makeWelcomeDom();
+    const { fetch } = makeFakeFetch({
+      "GET /mission/api/welcome": () => ({ status: 200, body: { name: "Ada", provider: "nous", model: "Deepseek v4.1 flash", base_url: "", api: "", done: true, providers: SAMPLE_PROVIDERS } }),
+      "GET /ops/setup/provider": () => ({ status: 200, body: { provider: "nous", key_set: true } }),
+      "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+      "GET /mission/api/welcome/models?provider=nous": () => ({
+        status: 200,
+        body: {
+          provider: "nous",
+          source: "live",
+          fetched_at: "2026-11-28T00:00:00Z",
+          message: "",
+          models: [
+            { id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 1_000_000 },
+            { id: "nousresearch/hermes-4-70b", label: "Hermes 4 70B", context_window: 131_072 },
+          ],
+        },
+      }),
+    });
+    const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+    await ctrl.ready;
+    await ctrl.modelsReady();
+    assert.equal(doc.getElementById("model").value, "deepseek/deepseek-v4-flash-0731");
+    assert.equal(doc.getElementById("welcome-error").textContent, "");
+    assert.match(doc.getElementById("model-note").textContent, /updated to "deepseek\/deepseek-v4-flash-0731"/);
+  }
+
+  // 2. No-match shows plain warning
+  {
+    const { doc, root } = makeWelcomeDom();
+    const { fetch } = makeFakeFetch({
+      "GET /mission/api/welcome": () => ({ status: 200, body: { name: "Ada", provider: "nous", model: "retired-model-x", base_url: "", api: "", done: true, providers: SAMPLE_PROVIDERS } }),
+      "GET /ops/setup/provider": () => ({ status: 200, body: { provider: "nous", key_set: true } }),
+      "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+      "GET /mission/api/welcome/models?provider=nous": () => ({
+        status: 200,
+        body: {
+          provider: "nous",
+          source: "live",
+          fetched_at: "2026-11-28T00:00:00Z",
+          message: "",
+          models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" }],
+        },
+      }),
+    });
+    const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+    await ctrl.ready;
+    await ctrl.modelsReady();
+    assert.equal(doc.getElementById("welcome-error").textContent, "The model retired-model-x is not offered by Nous Research any more - pick another");
+  }
+});

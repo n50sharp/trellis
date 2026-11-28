@@ -4,6 +4,7 @@ import {
   DEFAULT_WINDOW,
   effectiveTurnInputCap,
   lookupModelLimits,
+  matchStaleModel,
   resolveMaxOutput,
   resolveWindow,
   scaledTurnInputCap,
@@ -38,14 +39,36 @@ test("lookup order: explicit models.toml > live /v1/models > table > safe defaul
   assert.equal(resolveMaxOutput({ id: "claude-haiku-4-5", explicit: 2000 }), 2000);
 });
 
-test("old presets: 128000 / 200000 for a model the table knows is bigger are upgraded; others are left", () => {
+test("D7: any window or output smaller than known (table or live) is raised unless pinned", () => {
   assert.equal(upgradeLegacyWindow("deepseek/deepseek-v4-flash-0731", 128_000), 1_000_000);
+  assert.equal(upgradeLegacyWindow("deepseek/deepseek-v4-flash-0731", 131_072), 1_000_000, "non-preset 131072 is raised too");
+  assert.equal(upgradeLegacyWindow("deepseek/deepseek-v4-flash-0731", 131_072, { pinned: true }), undefined, "pinned kept");
   assert.equal(upgradeLegacyWindow("claude-sonnet-4-6", 200_000), 1_000_000);
   assert.equal(upgradeLegacyWindow("claude-haiku-4-5", 200_000), undefined, "table agrees: not bigger");
-  assert.equal(upgradeLegacyWindow("deepseek/deepseek-v4-flash-0731", 300_000), undefined, "not a preset value: the owner's");
   assert.equal(upgradeLegacyWindow("unknown", 128_000), undefined);
+  assert.equal(upgradeLegacyWindow("unknown", 128_000, { live: 262_144 }), 262_144, "live /v1/models context_length raises unknown model");
+  assert.equal(upgradeLegacyWindow("unknown", 128_000, { live: 262_144, pinned: true }), undefined, "pinned beats live too");
   assert.ok(upgradeLegacyMaxOutput("claude-sonnet-4-6", 4096)! > 4096);
-  assert.equal(upgradeLegacyMaxOutput("claude-sonnet-4-6", 5000), undefined);
+  assert.ok(upgradeLegacyMaxOutput("claude-sonnet-4-6", 8192)! > 8192);
+  assert.equal(upgradeLegacyMaxOutput("claude-sonnet-4-6", 8192, { pinned: true }), undefined);
+});
+
+test("D7: matchStaleModel maps loose name/punctuation/version variants without crossing families", () => {
+  const list = [
+    { id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" },
+    { id: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+    { id: "nousresearch/hermes-4-70b", label: "Hermes 4 70B" },
+    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+    { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+  ];
+  assert.equal(matchStaleModel("deepseek/deepseek-v4-flash-0731", list), undefined, "exact match is not stale");
+  assert.equal(matchStaleModel("Deepseek v4.1 flash", list)?.id, "deepseek/deepseek-v4-flash-0731");
+  assert.equal(matchStaleModel("claude-sonnet-4.6", list)?.id, "claude-sonnet-4-6");
+  assert.equal(matchStaleModel("hermes 4 70b", list)?.id, "nousresearch/hermes-4-70b");
+  assert.equal(matchStaleModel("claude-sonnet-4.5", list), undefined, "different minor version 4.5 != 4.6");
+  assert.equal(matchStaleModel("deepseek-v3-flash", list), undefined, "different major version v3 != v4");
+  assert.equal(matchStaleModel("hermes-4-8b", list), undefined, "different size 8b != 70b");
+  assert.equal(matchStaleModel("totally-unknown-model", list), undefined);
 });
 
 test("per-turn cap: 0.70 x window x calls; the old 2,000,000 preset is replaced, bigger owner values stay", () => {

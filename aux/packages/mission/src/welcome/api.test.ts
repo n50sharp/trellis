@@ -99,3 +99,43 @@ test("finish answers 409 until every step is done, then 200 and operate; reset n
     srv.close();
   }
 });
+
+test("D7: GET /mission/api/welcome/models reconciles stale agent model when live list loads", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-api-d7-"));
+  fs.mkdirSync(path.join(dir, "agents"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "agents", "overlord.toml"), `persona = "p"\nmodel = "Deepseek v4.1 flash"\n`);
+  const welcome = createWelcome({ configDir: dir, stateDir: dir, agents: ["overlord"] });
+  const flow = createFlow({
+    welcomeDone: async () => false,
+    setupComplete: async () => false,
+    missionId: async () => null,
+    team: async () => ({ size: 0, joined: 0 }),
+    machinesOnline: async () => 0,
+  });
+  const deps = {
+    welcome,
+    flow,
+    owner: () => "ada",
+    models: {
+      list: async () => ({
+        provider: "nous",
+        source: "live",
+        fetched_at: "2026-11-28T00:00:00Z",
+        message: "",
+        models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 1_000_000 }],
+      }),
+    },
+  };
+  const srv = http.createServer(async (req, res) => {
+    if (!(await handleWelcome(deps, req, res))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  try {
+    const res = await fetch(`${base}/mission/api/welcome/models?provider=nous`);
+    assert.equal(res.status, 200);
+    assert.match(fs.readFileSync(path.join(dir, "agents", "overlord.toml"), "utf8"), /deepseek\/deepseek-v4-flash-0731/);
+  } finally {
+    srv.close();
+  }
+});

@@ -101,3 +101,28 @@ test("A1b: provider presets take window and output from the model table (DeepSee
   const src = fs.readFileSync(new URL("./providers.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /context_window: \d/, "no typed window left in the presets");
 });
+
+test("D7: reconcileLiveModels maps stale agent/welcome model names when live list loads, and skips builtin", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-d7-"));
+  const cfg = path.join(dir, "cfg");
+  const state = path.join(dir, "state");
+  fs.mkdirSync(path.join(cfg, "agents"), { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(cfg, "models.toml"), `[model."Deepseek v4.1 flash"]\nprovider = "nous"\napi = "openai-completions"\negress_profile = "nous"\ncontext_window = 128000\nmax_output = 8192\n`);
+  fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), `persona = "p"\nmodel = "Deepseek v4.1 flash"\n`);
+  fs.writeFileSync(path.join(state, "welcome.json"), JSON.stringify({ name: "Ada", provider: "nous", model: "Deepseek v4.1 flash", by: "x", at: "2026-11-27T00:00:00Z" }));
+
+  const w = createWelcome({ configDir: cfg, stateDir: state, agents: ["overlord"] });
+  await w.reconcileLiveModels!("nous", {
+    source: "builtin",
+    models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" }],
+  });
+  assert.equal((await w.get()).model, "Deepseek v4.1 flash", "builtin list unavailable: nothing changes");
+
+  await w.reconcileLiveModels!("nous", {
+    source: "live",
+    models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 1_000_000 }],
+  });
+  assert.equal((await w.get()).model, "deepseek/deepseek-v4-flash-0731");
+  assert.match(fs.readFileSync(path.join(cfg, "agents", "overlord.toml"), "utf8"), /deepseek\/deepseek-v4-flash-0731/);
+});

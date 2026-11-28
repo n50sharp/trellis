@@ -48,7 +48,19 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
         json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
         return true;
       }
-      json(res, 200, await deps.models.list(url.searchParams.get("provider") ?? "", { refresh }));
+      const provider = url.searchParams.get("provider") ?? "";
+      const catalog = await deps.models.list(provider, { refresh });
+      if (deps.welcome.reconcileLiveModels && catalog && typeof catalog === "object") {
+        try {
+          await deps.welcome.reconcileLiveModels(
+            provider,
+            catalog as { source?: string; models?: Array<{ id: string; label?: string; context_window?: number; max_output?: number }> },
+          );
+        } catch {
+          /* reconciliation is best effort; serving the list stays primary */
+        }
+      }
+      json(res, 200, catalog);
       return true;
     }
     if (p === "/mission/api/flow" && m === "GET") {

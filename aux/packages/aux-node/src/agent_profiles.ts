@@ -5,7 +5,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
+import {
+  DEFAULT_MAX_CALLS_PER_TURN,
+  matchStaleModel,
+  resolveWindow,
+  scaledTurnInputCap,
+  upgradeLegacyMaxOutput,
+  upgradeLegacyWindow,
+} from "../../agent-runtime/src/model_table.ts";
+import type { CatalogModel } from "./models_catalog.ts";
 import { defaultToolsetsLine } from "./skills_home.ts";
 
 export const PANE_TOOLSET = "pane";
@@ -52,10 +60,15 @@ function writeAtomic(file: string, text: string): void {
   fs.renameSync(tmp, file);
 }
 
+export interface EnsureOptions {
+  stateDir?: string;
+  liveModels?: Record<string, readonly CatalogModel[]>;
+}
+
 export interface EnsureResult {
   /** profile names written or changed */
   changed: string[];
-  /** v0.10.2 A1b: one line per old preset upgraded (also appended to audit/config-upgrades.jsonl) */
+  /** v0.10.2 A1b / v0.10.4 D7: one line per old preset or stale model upgraded (also appended to audit/config-upgrades.jsonl) */
   notes: string[];
 }
 
@@ -71,47 +84,229 @@ export function dropLegacyContextPreset(text: string): string {
   return out;
 }
 
+export type LiveLimitsLookup = (id: string, provider: string) => { context_window?: number; max_output?: number } | undefined;
+
 /**
- * models.toml: a hand-typed window (128000 / 200000) or Claude output cap (4096) for a model the built-in table knows is
- * bigger is an old Welcome preset and is rewritten to the table's value. Returns the new text and one note per change.
+ * models.toml: a window or max_output smaller than the known value (live /v1/models or built-in table) is an old
+ * setup value and is rewritten to the known value, unless the section has `pinned = true`. Returns the new text and
+ * one note per change.
  */
-export function upgradeModelsText(text: string): { text: string; notes: string[] } {
+export function upgradeModelsText(text: string, opts?: { liveFor?: LiveLimitsLookup }): { text: string; notes: string[] } {
   const notes: string[] = [];
   const lines = text.split("\n");
-  let id = "";
+  const modelHeadRe = /^\s*\[model\.(?:"([^"]+)"|([^\]\s]+))\]\s*$/;
+
+  // First pass: collect section metadata (pinned, provider) so field order in TOML does not matter.
+  const sections: Array<{ id: string; start: number; end: number; pinned: boolean; provider: string }> = [];
+  let cur: { id: string; start: number; pinned: boolean; provider: string } | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const head = /^\s*\[model\.(?:"([^"]+)"|([^\]\s]+))\]\s*$/.exec(line);
-    if (head) { id = head[1] ?? head[2] ?? ""; continue; }
-    if (/^\s*\[/.test(line)) { id = ""; continue; }
-    if (!id) continue;
-    const m = /^(\s*(context_window|max_output)\s*=\s*)(\d+)(\s*(?:#.*)?)$/.exec(line);
-    if (!m) continue;
-    const cur = Number(m[3]);
-    const next = m[2] === "context_window" ? upgradeLegacyWindow(id, cur) : upgradeLegacyMaxOutput(id, cur);
-    if (next === undefined) continue;
-    lines[i] = `${m[1]}${next}${m[4]}`;
-    notes.push(`models.toml ${id}: ${m[2]} ${cur} was an old preset; the model table says ${next}`);
+    const head = modelHeadRe.exec(line);
+    if (head) {
+      if (cur) sections.push({ ...cur, end: i });
+      cur = { id: head[1] ?? head[2] ?? "", start: i + 1, pinned: false, provider: "" };
+      continue;
+    }
+    if (/^\s*\[/.test(line)) {
+      if (cur) { sections.push({ ...cur, end: i }); cur = null; }
+      continue;
+    }
+    if (!cur) continue;
+    if (/^\s*pinned\s*=\s*true(?:\s*(?:#.*)?)?$/.test(line)) cur.pinned = true;
+    const prov = /^\s*(?:egress_profile|provider)\s*=\s*"([^"]+)"/.exec(line);
+    if (prov && !cur.provider) cur.provider = prov[1]!;
+  }
+  if (cur) sections.push({ ...cur, end: lines.length });
+
+  for (const sec of sections) {
+    if (sec.pinned) continue;
+    const live = opts?.liveFor?.(sec.id, sec.provider);
+    for (let i = sec.start; i < sec.end; i++) {
+      const m = /^(\s*(context_window|max_output)\s*=\s*)(\d+)(\s*(?:#.*)?)$/.exec(lines[i]!);
+      if (!m) continue;
+      const curVal = Number(m[3]);
+      const next =
+        m[2] === "context_window"
+          ? upgradeLegacyWindow(sec.id, curVal, { live: live?.context_window })
+          : upgradeLegacyMaxOutput(sec.id, curVal, { live: live?.max_output });
+      if (next === undefined) continue;
+      lines[i] = `${m[1]}${next}${m[4]}`;
+      notes.push(`models.toml ${sec.id}: ${m[2]} ${curVal} was smaller than known ${next}; raised to ${next}`);
+    }
   }
   return { text: lines.join("\n"), notes };
 }
 
-function appendAudit(configDir: string, notes: string[]): void {
-  if (notes.length === 0) return;
+function appendAudit(configDir: string, entries: Array<{ kind: string; note: string }>): void {
+  if (entries.length === 0) return;
   const file = path.join(configDir, "audit", "config-upgrades.jsonl");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const ts = new Date().toISOString();
-  fs.appendFileSync(file, notes.map((note) => JSON.stringify({ ts, kind: "model_table_upgrade", note })).join("\n") + "\n");
+  fs.appendFileSync(file, entries.map((e) => JSON.stringify({ ts, kind: e.kind, note: e.note })).join("\n") + "\n");
+}
+
+function readCachedLiveModels(stateDir?: string): Record<string, readonly CatalogModel[]> {
+  if (!stateDir) return {};
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(stateDir, "models_catalog.json"), "utf8")) as Record<string, { models?: CatalogModel[] }>;
+    const out: Record<string, readonly CatalogModel[]> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && Array.isArray(v.models) && v.models.length > 0) out[k] = v.models;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function modelProviderInToml(modelsText: string, modelId: string): string {
+  const lines = modelsText.split("\n");
+  const header = `[model.${JSON.stringify(modelId)}]`;
+  const bare = `[model.${modelId}]`;
+  let inSec = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith("[")) { inSec = t === header || t === bare; continue; }
+    if (!inSec) continue;
+    const m = /^\s*(?:egress_profile|provider)\s*=\s*"([^"]+)"/.exec(line);
+    if (m) return m[1]!;
+  }
+  return "";
+}
+
+function modelWindowInToml(modelsText: string, modelId: string): number {
+  const lines = modelsText.split("\n");
+  const header = `[model.${JSON.stringify(modelId)}]`;
+  const bare = `[model.${modelId}]`;
+  let inSec = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith("[")) { inSec = t === header || t === bare; continue; }
+    if (!inSec) continue;
+    const m = /^\s*context_window\s*=\s*(\d+)/.exec(line);
+    if (m) return Number(m[1]);
+  }
+  return 0;
+}
+
+function cloneModelSection(modelsText: string, oldId: string, newId: string, live?: CatalogModel): string | null {
+  const newHeader = `[model.${JSON.stringify(newId)}]`;
+  const newBare = `[model.${newId}]`;
+  const lines = modelsText.split("\n");
+  if (lines.some((l) => l.trim() === newHeader || l.trim() === newBare)) return null;
+  const oldHeader = `[model.${JSON.stringify(oldId)}]`;
+  const oldBare = `[model.${oldId}]`;
+  const secLines: string[] = [];
+  let inOld = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith("[")) {
+      if (inOld) break;
+      inOld = t === oldHeader || t === oldBare;
+      if (inOld) secLines.push(newHeader);
+      continue;
+    }
+    if (inOld) secLines.push(line);
+  }
+  if (secLines.length === 0) return null;
+  const body = secLines.join("\n").replace(/\n+$/, "");
+  const { text: upgraded } = upgradeModelsText(body, live ? { liveFor: () => live } : undefined);
+  return `${modelsText.replace(/\n+$/, "")}\n\n${upgraded}\n`;
+}
+
+function upgradeAgentCapsInputTokens(text: string, window: number): { text: string; note?: string } {
+  const lines = text.split("\n");
+  let inCaps = false;
+  let pinned = false;
+  let turns = DEFAULT_MAX_CALLS_PER_TURN;
+  let inputIdx = -1;
+  let inputVal = 0;
+  let inputMatch: RegExpExecArray | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const t = line.trim();
+    if (t.startsWith("[")) { inCaps = t === "[caps]"; continue; }
+    if (/^\s*pinned\s*=\s*true(?:\s*(?:#.*)?)?$/.test(line)) { pinned = true; continue; }
+    if (!inCaps) continue;
+    const tm = /^\s*turns\s*=\s*(\d+)/.exec(line);
+    if (tm) turns = Math.max(1, Number(tm[1]));
+    const im = /^(\s*input_tokens\s*=\s*)(\d+)(\s*(?:#.*)?)$/.exec(line);
+    if (im) { inputIdx = i; inputVal = Number(im[2]); inputMatch = im; }
+  }
+  if (pinned || inputIdx === -1 || !inputMatch) return { text };
+  const scaled = scaledTurnInputCap(window, turns);
+  if (inputVal >= scaled) return { text };
+  lines[inputIdx] = `${inputMatch[1]}${scaled}${inputMatch[3]}`;
+  return {
+    text: lines.join("\n"),
+    note: `caps.input_tokens ${inputVal} was smaller than 70% scaled cap ${scaled}; raised to ${scaled}`,
+  };
+}
+
+function rewriteModelLine(text: string, nextModel: string): string {
+  const re = /^([ \t]*model[ \t]*=[ \t]*)"[^"]*"([ \t]*(?:#.*)?)$/m;
+  if (re.test(text)) return text.replace(re, `$1${JSON.stringify(nextModel)}$2`);
+  return text;
 }
 
 /**
- * Runs on every overlord start. overlord.toml and overlord-assist.toml (when they exist) gain the pane toolset;
- * overlord-assist.toml and worker.toml are created when missing (the planner's model is copied). Safe to repeat.
+ * Runs on every overlord start (and when a live model list loads).
+ * - Maps stale agent profile model names to a loosely matching live model id (never crossing families).
+ * - overlord.toml and overlord-assist.toml (when they exist) gain the pane toolset; overlord-assist.toml and
+ *   worker.toml are created when missing (the planner's model is copied).
+ * - Upgrades models.toml windows / max_output and agent caps.input_tokens that are smaller than known values
+ *   (unless `pinned = true`), backing up models.toml and appending audit/config-upgrades.jsonl.
  */
-export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
+export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptions = {}): EnsureResult {
   const dir = path.join(configDir, "agents");
   const changed: string[] = [];
-  const notes: string[] = [];
+  const auditEntries: Array<{ kind: string; note: string }> = [];
+  const liveModels = opts.liveModels ?? readCachedLiveModels(opts.stateDir);
+  const liveFor: LiveLimitsLookup = (id, provider) => {
+    const list = provider ? liveModels[provider] : Object.values(liveModels).find((l) => l.some((m) => m.id === id));
+    const found = list?.find((m) => m.id === id);
+    return found ? { context_window: found.context_window, max_output: found.max_output } : undefined;
+  };
+
+  const modelsFile = path.join(configDir, "models.toml");
+  let modelsText = readText(modelsFile);
+
+  // 1. Stale model name mapping across existing agent profiles when a live list is available.
+  const allLiveEntries = Object.entries(liveModels).filter(([, list]) => list.length > 0);
+  if (allLiveEntries.length > 0 && fs.existsSync(dir)) {
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".toml")).sort()) {
+      const name = file.slice(0, -5);
+      const full = path.join(dir, file);
+      const text = readText(full);
+      if (text === null) continue;
+      const curModel = /^\s*model\s*=\s*"([^"]*)"/m.exec(text)?.[1] ?? "";
+      if (!curModel) continue;
+      const prov = modelsText ? modelProviderInToml(modelsText, curModel) : "";
+      const candidates = prov && liveModels[prov] ? [[prov, liveModels[prov]!] as const] : allLiveEntries;
+      if (candidates.some(([, list]) => list.some((m) => m.id === curModel))) continue;
+      let mapped: { provider: string; model: CatalogModel } | undefined;
+      for (const [p, list] of candidates) {
+        const hit = matchStaleModel(curModel, list);
+        if (hit) { mapped = { provider: p, model: hit }; break; }
+      }
+      if (!mapped) continue;
+      writeAtomic(full, rewriteModelLine(text, mapped.model.id));
+      if (!changed.includes(name)) changed.push(name);
+      auditEntries.push({
+        kind: "model_name_mapped",
+        note: `agents/${name}.toml: stale model ${JSON.stringify(curModel)} mapped to ${JSON.stringify(mapped.model.id)}`,
+      });
+      if (modelsText !== null) {
+        const cloned = cloneModelSection(modelsText, curModel, mapped.model.id, mapped.model);
+        if (cloned !== null) {
+          modelsText = cloned;
+          writeAtomic(modelsFile, modelsText);
+          if (!changed.includes("models")) changed.push("models");
+        }
+      }
+    }
+  }
+
   const overlordText = readText(path.join(dir, "overlord.toml"));
   const model = overlordText ? (/^\s*model\s*=\s*"([^"]*)"/m.exec(overlordText)?.[1] ?? "") : "";
   const modelLine = model ? [`model = ${JSON.stringify(model)}`] : [];
@@ -121,12 +316,15 @@ export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
     let next = withToolset(text, PANE_TOOLSET);
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {
-      notes.push(`agents/${name}.toml: budget_ratio 0.45 / budget_cap 120000 were old presets; the profile now takes the 70%-of-window defaults`);
+      auditEntries.push({
+        kind: "model_table_upgrade",
+        note: `agents/${name}.toml: budget_ratio 0.45 / budget_cap 120000 were old presets; the profile now takes the 70%-of-window defaults`,
+      });
       next = noLegacy;
     }
     if (next !== text) {
       writeAtomic(path.join(dir, `${name}.toml`), next);
-      changed.push(name);
+      if (!changed.includes(name)) changed.push(name);
     }
   };
   migrate("overlord", overlordText);
@@ -136,7 +334,7 @@ export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
     const text = readText(file);
     if (text === null) {
       writeAtomic(file, lines.join("\n") + "\n");
-      changed.push(name);
+      if (!changed.includes(name)) changed.push(name);
     } else migrate(name, text);
   };
   create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...modelLine, defaultToolsetsLine()]);
@@ -145,17 +343,39 @@ export function ensureOverlordAgentProfiles(configDir: string): EnsureResult {
     create(WORKER_PROFILE, [`persona = ${JSON.stringify(WORKER_PERSONA)}`, `role = "worker"`, ...modelLine, defaultToolsetsLine()]);
   }
 
-  const modelsFile = path.join(configDir, "models.toml");
-  const modelsText = readText(modelsFile);
   if (modelsText !== null) {
-    const up = upgradeModelsText(modelsText);
+    const up = upgradeModelsText(modelsText, { liveFor });
     if (up.notes.length > 0) {
       writeAtomic(`${modelsFile}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`, modelsText);
       writeAtomic(modelsFile, up.text);
-      changed.push("models");
-      notes.push(...up.notes);
+      modelsText = up.text;
+      if (!changed.includes("models")) changed.push("models");
+      for (const note of up.notes) auditEntries.push({ kind: "model_table_upgrade", note });
     }
   }
-  try { appendAudit(configDir, notes); } catch { /* the audit note is best effort; the upgrade itself is done */ }
-  return { changed, notes };
+
+  // Upgrade caps.input_tokens in agent profiles when smaller than the 70% scaled cap for their model.
+  if (fs.existsSync(dir)) {
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".toml")).sort()) {
+      const name = file.slice(0, -5);
+      const full = path.join(dir, file);
+      const text = readText(full);
+      if (text === null) continue;
+      const agentModel = /^\s*model\s*=\s*"([^"]*)"/m.exec(text)?.[1] ?? "";
+      if (!agentModel) continue;
+      const prov = modelsText ? modelProviderInToml(modelsText, agentModel) : "";
+      const tomlWin = modelsText ? modelWindowInToml(modelsText, agentModel) : 0;
+      const liveWin = liveFor(agentModel, prov)?.context_window;
+      const win = tomlWin > 0 ? tomlWin : resolveWindow({ id: agentModel, live: liveWin });
+      const upCaps = upgradeAgentCapsInputTokens(text, win);
+      if (upCaps.note) {
+        writeAtomic(full, upCaps.text);
+        if (!changed.includes(name)) changed.push(name);
+        auditEntries.push({ kind: "model_table_upgrade", note: `agents/${name}.toml: ${upCaps.note}` });
+      }
+    }
+  }
+
+  try { appendAudit(configDir, auditEntries); } catch { /* the audit note is best effort; the upgrade itself is done */ }
+  return { changed, notes: auditEntries.map((e) => e.note) };
 }

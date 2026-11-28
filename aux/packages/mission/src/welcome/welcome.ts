@@ -4,6 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CoreError } from "@trellis/aux-sdk";
+import { matchStaleModel } from "../../../agent-runtime/src/model_table.ts";
+import { ensureOverlordAgentProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
 import { PROVIDER_PRESETS, type ProviderPreset } from "./providers.ts";
 
@@ -50,6 +52,11 @@ export interface Welcome {
   /** Forgets the welcome record and setup_complete so the next visit starts at Welcome. Models, missions, keys stay. */
   reset(): Promise<WelcomeState>;
   setupComplete(): Promise<boolean>;
+  /** D7: when a live/cached provider list loads, map stale agent profile models and upgrade smaller limits. */
+  reconcileLiveModels?(
+    provider: string,
+    catalog: { source?: string; models?: Array<{ id: string; label?: string; context_window?: number; max_output?: number }> },
+  ): Promise<void>;
 }
 
 interface Saved {
@@ -216,5 +223,27 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     return view(null);
   };
 
-  return { get: async () => view(readSaved()), save, put: save, complete, reset, setupComplete: async () => readSaved()?.setup_complete === true };
+  const reconcileLiveModels = async (
+    provider: string,
+    catalog: { source?: string; models?: Array<{ id: string; label?: string; context_window?: number; max_output?: number }> },
+  ): Promise<void> => {
+    if (catalog.source !== "live" && catalog.source !== "cache") return;
+    const models = Array.isArray(catalog.models) ? catalog.models : [];
+    if (models.length === 0) return;
+    if (deps.configDir) {
+      ensureOverlordAgentProfiles(deps.configDir, {
+        ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+        liveModels: { [provider]: models.map((m) => ({ id: m.id, label: m.label ?? m.id, context_window: m.context_window, max_output: m.max_output })) },
+      });
+    }
+    const saved = readSaved();
+    if (saved && saved.provider === provider && saved.model && !models.some((m) => m.id === saved.model)) {
+      const hit = matchStaleModel(saved.model, models);
+      if (hit && stateFile) {
+        atomicWrite(stateFile, JSON.stringify({ ...saved, model: hit.id }) + "\n");
+      }
+    }
+  };
+
+  return { get: async () => view(readSaved()), save, put: save, complete, reset, setupComplete: async () => readSaved()?.setup_complete === true, reconcileLiveModels };
 }

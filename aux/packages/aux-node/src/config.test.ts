@@ -162,12 +162,22 @@ wall_s = 120
       api: "anthropic-messages",
       egress_profile: "anthropic",
       context_window: 1_000_000, // A1b: 200000 is an old preset for a model the table knows is 1M
-      max_output: 8192,
+      max_output: 64_000, // D7: 8192 is smaller than the table's 64000 (not pinned)
       cost: { input: 3.0, output: 15.0, cache_read: 0.3, cache_write: 3.75 },
       capabilities: ["text", "tools"],
     });
     assert.equal(models[1].id, "openai/gpt-4.1");
     assert.equal(models[1].base_url, "https://api.openai.com/v1");
+
+    fs.writeFileSync(
+      path.join(dir, "models.toml"),
+      fs.readFileSync(path.join(dir, "models.toml"), "utf8") +
+        `\n[model."deepseek/deepseek-v4-flash-0731"]\nprovider = "nous"\ncontext_window = 131072\nmax_output = 8192\npinned = true\n`,
+    );
+    const pinnedModels = loadModelsCatalog(dir);
+    const pinnedDs = pinnedModels.find((m) => m.id === "deepseek/deepseek-v4-flash-0731")!;
+    assert.equal(pinnedDs.context_window, 131072, "pinned = true keeps owner's smaller window");
+    assert.equal(pinnedDs.max_output, 8192, "pinned = true keeps owner's smaller max_output");
 
     const profile = loadAgentProfile(dir, "coder");
     assert.deepEqual(profile, {
