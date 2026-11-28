@@ -1,0 +1,112 @@
+// vision_analyze (card t_5bd8cd61, R24 batch C part 1; Hermes reference tools/vision_tools.py): the agent looks at one
+// image and gets a text answer to a question about it. The image is a pane screenshot (pane id), a file in the agent's
+// workspace, or an https URL. The model call itself is a `VisionBackend` (vision_model.ts: the agent's own model when it
+// accepts images, else a configured vision model; always through the core egress). Toolset "vision".
+
+import fs from "node:fs";
+import { obj, str, opt } from "@earendil-works/pi-schema";
+import { fsPolicy, netPolicy, RISK } from "./policy.ts";
+import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
+import { resolveInWorkspace } from "./workspace.ts";
+
+export const VISION_TOOLSET = "vision";
+export const VISION_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+export interface VisionImage {
+  mediaType: string;
+  base64: string;
+}
+
+export interface VisionBackend {
+  analyze(req: { image: VisionImage; question: string; agentId: string; signal?: AbortSignal }): Promise<string>;
+  /** A screenshot of an open pane, or null when the pane is unknown to this agent. */
+  screenshot?(paneId: string, agentId: string, signal?: AbortSignal): Promise<VisionImage | null>;
+}
+
+/** Media type from the first bytes; null when it is not a PNG, JPEG, GIF or WebP. */
+export function sniffImage(b: Uint8Array): string | null {
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return "image/gif";
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  return null;
+}
+
+export type VisionSource = { kind: "url"; url: string } | { kind: "file"; path: string } | { kind: "pane"; id: string };
+
+/** https URL, else a path (has a separator, a dot or a leading ~), else a pane id. */
+export function classifySource(s: string): VisionSource {
+  const v = s.trim();
+  if (/^https?:\/\//i.test(v)) return { kind: "url", url: v };
+  if (/[\\/]/.test(v) || /\.[A-Za-z0-9]{2,5}$/.test(v) || v.startsWith("~")) return { kind: "file", path: v };
+  return { kind: "pane", id: v };
+}
+
+function toImage(bytes: Uint8Array, what: string): VisionImage {
+  if (bytes.length > VISION_MAX_IMAGE_BYTES) throw new ToolError("E_TOO_LARGE", `${what} is ${bytes.length} bytes; the limit is ${VISION_MAX_IMAGE_BYTES}. Use a smaller image.`);
+  const mediaType = sniffImage(bytes);
+  if (!mediaType) throw new ToolError("E_BAD_REQUEST", `${what} is not a PNG, JPEG, GIF or WebP image`);
+  return { mediaType, base64: Buffer.from(bytes).toString("base64") };
+}
+
+/** The vision tool bound to a backend resolver; hidden when the resolver gives none. */
+export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undefined): ToolSpec[] {
+  const spec: ToolSpec<{ image: string; question?: string }> = {
+    name: "vision_analyze",
+    toolset: VISION_TOOLSET,
+    description:
+      "Look at an image and answer a question about it. image: a pane id (a screenshot of that pane is taken), a file path in your workspace, or an https URL. question: what to find out (default: describe the image). Returns text only.",
+    schema: obj({
+      image: str({ minLength: 1, maxLength: 2048, description: "pane id, workspace file path, or https URL" }),
+      question: opt(str({ maxLength: 2000 })),
+    }),
+    available: (ctx) => (backend(ctx) ? true : "no image-capable model is configured"),
+    timeoutMs: 120_000,
+    maxResultBytes: 16_000,
+    parallelSafe: true,
+    replay: "safe",
+    policy: (args, ctx) => {
+      const src = classifySource(args.image);
+      if (src.kind === "url") return netPolicy(src.url);
+      if (src.kind === "file") return fsPolicy("fs.read", RISK.read)({ path: src.path }, ctx);
+      return null;
+    },
+    async run(args, ctx, signal) {
+      const b = backend(ctx);
+      if (!b) throw new ToolError("E_UNAVAILABLE", "no image-capable model is configured; the owner can add one with capabilities [\"image\"] in models.toml");
+      const src = classifySource(args.image);
+      let image: VisionImage;
+      if (src.kind === "url") {
+        if (!/^https:\/\//i.test(src.url)) throw new ToolError("E_BAD_REQUEST", "only https URLs are allowed");
+        if (typeof ctx.fetch !== "function") throw new ToolError("E_UNAVAILABLE", "web access is not configured for this agent");
+        const res = (await ctx.fetch(src.url, { method: "GET", headers: { accept: "image/*" }, signal })) as Awaited<ReturnType<NonNullable<ToolContext["fetch"]>>> & { arrayBuffer?: () => Promise<ArrayBuffer> };
+        if (res.status >= 400) throw new ToolError("E_UPSTREAM", `HTTP ${res.status} fetching the image`);
+        if (typeof res.arrayBuffer !== "function") throw new ToolError("E_UNAVAILABLE", "this fetch cannot return binary data");
+        image = toImage(new Uint8Array(await res.arrayBuffer()), "the URL");
+      } else if (src.kind === "file") {
+        const r = resolveInWorkspace(ctx.workspace, src.path, { home: ctx.home });
+        if (!r.ok) throw new ToolError("E_FORBIDDEN", r.error.replace(/^E_FORBIDDEN /, ""));
+        let bytes: Buffer;
+        try {
+          const st = fs.statSync(r.path);
+          if (!st.isFile()) throw new ToolError("E_BAD_REQUEST", `${src.path} is not a file`);
+          if (st.size > VISION_MAX_IMAGE_BYTES) throw new ToolError("E_TOO_LARGE", `${src.path} is ${st.size} bytes; the limit is ${VISION_MAX_IMAGE_BYTES}. Use a smaller image.`);
+          bytes = fs.readFileSync(r.path);
+        } catch (e) {
+          if (e instanceof ToolError) throw e;
+          throw new ToolError("E_NOT_FOUND", `cannot read ${src.path}`);
+        }
+        image = toImage(bytes, src.path);
+      } else {
+        if (!b.screenshot) throw new ToolError("E_UNAVAILABLE", "no pane controller on this node; give a file path or an https URL");
+        const shot = await b.screenshot(src.id, ctx.agentId, signal);
+        if (!shot) throw new ToolError("E_NOT_FOUND", `no pane ${src.id}; pane_list shows your panes, or give a file path or https URL`);
+        image = shot;
+      }
+      const question = args.question?.trim() || "Describe this image in detail, including any text in it.";
+      const answer = await b.analyze({ image, question, agentId: ctx.agentId, signal });
+      return { text: answer || "(the model gave no text)", details: { source: src.kind, mediaType: image.mediaType } };
+    },
+  };
+  return [spec];
+}

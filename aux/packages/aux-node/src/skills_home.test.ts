@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { SkillStore, loadSkills } from "@trellis/skills";
 import { DEFAULT_AGENT_TOOLSETS, matchOwner, installStarterSkills, isOldToolsets, starterSkillsSource, upgradeOldToolsets } from "./skills_home.ts";
-import { createDefaultRegistry } from "../../tools/src/index.ts";
+import { createDefaultRegistry, visionTools, MCP_TOOLSET } from "../../tools/src/index.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "trellis-b1-"));
 
@@ -15,6 +15,13 @@ test("default toolsets: every named toolset exists and covers skills, notes, tod
   const names = new Set(reg.list().map((t) => t.toolset));
   for (const t of ["skills", "notes", "memory", "history", "pane"]) assert.ok(DEFAULT_AGENT_TOOLSETS.includes(t), t);
   for (const t of ["planning", "interaction", "files", "web", "terminal"]) assert.ok(names.has(t) && DEFAULT_AGENT_TOOLSETS.includes(t), t);
+  // R24 C1: vision_analyze (built by the agent runtime, needs a model) and the MCP tools (appear when mcp.toml has servers)
+  // The tool specs must really carry those toolsets (the runtime registers them: agent-runtime/src/vision_mcp_wiring.test.ts
+  // proves a live agent is offered vision_analyze and mcp__ tools), so a rename of either toolset fails here.
+  const vision = visionTools(() => undefined);
+  assert.deepEqual(vision.map((t) => t.name), ["vision_analyze"]);
+  for (const t of [vision[0]!.toolset, MCP_TOOLSET]) assert.ok(DEFAULT_AGENT_TOOLSETS.includes(t), t);
+  assert.deepEqual([vision[0]!.toolset, MCP_TOOLSET], ["vision", "mcp"]);
   assert.equal(new Set(DEFAULT_AGENT_TOOLSETS).size, DEFAULT_AGENT_TOOLSETS.length);
 });
 

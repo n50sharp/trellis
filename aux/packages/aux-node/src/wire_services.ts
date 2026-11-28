@@ -24,6 +24,7 @@ import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, ty
 import type { AppHost } from "../../mission/src/runner/index.ts";
 import { prepareRulesHome } from "./rules_home.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
+import { prepareMcpHome } from "./mcp_home.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
@@ -215,6 +216,11 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
 
 export async function startServices(opts: ServicesOptions): Promise<ServicesHandle> {
   await prepareSkillsHome(opts);
+  try {
+    prepareMcpHome(opts.configDir, opts.onError ?? (() => {})); // R24 C1: one message per skipped MCP server, never a secret
+  } catch (err) {
+    (opts.onError ?? (() => {}))(err);
+  }
   if (opts.stateDir) {
     try {
       prepareRulesHome(opts.stateDir); // R31: <state>/rules.md with the default rules, first start only
