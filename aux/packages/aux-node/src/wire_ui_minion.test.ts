@@ -591,3 +591,69 @@ test("R30 + D6: minion Welcome stores/keeps provider key via provider.setup + se
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("R38: the minion page lists this machine's agent tool calls and Approve resolves the pane approval", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const { createChatApprovals } = await import("../../mission/src/assist/approvals.ts");
+  const decided: Array<[string, string]> = [];
+  const approvals = createChatApprovals({ decide: async (id, d) => void decided.push([id, d]) });
+  approvals.notice({ request_id: "ap-9", state: "pending", pane_id: "p", step: 1, kind: "click", label: "x", summary: "delete it", wait_ms: 60000, deadline: Date.now() + 60000 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-r38-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const core = new FakeCore([]);
+  const events = [
+    { seq: 1, kind: "tool_call", agent_id: "worker", session_id: "s1", turn_id: "t1", ts: "2026-11-28T10:00:00Z", payload: { tool_call_id: "c9", tool: "bash", args: { command: "rm x", password: "pw-123456" } } },
+    { seq: 2, kind: "approval_requested", agent_id: "worker", session_id: "s1", turn_id: "t1", payload: { request_id: "ap-9" } },
+  ];
+  core.call = (async (method: string, params: any) => (method === "ledger.read" ? { events: events.filter((e) => e.seq >= params.from_seq) } : { state: "connected", overlord: "ov-1" })) as never;
+  const w = await wireMinionPages({ port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => [] }), stateDir: path.join(dir, "state"), configDir, onError() {}, control: { ownerTurns: { begin: () => ({}) }, approvals } } as never);
+  assert.ok(w);
+  try {
+    const base = `http://127.0.0.1:${w.handle.port}/mission/api/terminal/calls`;
+    const l = (await (await fetch(base)).json()) as { calls: Array<{ state: string; tool: string }> };
+    assert.equal(l.calls.length, 1);
+    assert.deepEqual([l.calls[0]!.tool, l.calls[0]!.state], ["bash", "waiting"]);
+    assert.ok(!JSON.stringify(l).includes("pw-123456"));
+    const d = await fetch(`${base}/c9/decide`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "deny" }) });
+    assert.equal(d.status, 200);
+    assert.deepEqual(decided, [["ap-9", "deny"]]);
+  } finally {
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R38 rework: the real minion page serves the Terminal panel, and ?mission= selects a mission task's calls via context_usage", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const { createContextMeter } = await import("../../mission/src/web/context_meter.ts");
+  const meter = createContextMeter();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-r38b-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const core = new FakeCore([]);
+  const events = [
+    { seq: 1, kind: "tool_call", agent_id: "worker", session_id: "uuid-task", turn_id: "t1", ts: "2026-11-28T10:00:00Z", payload: { tool_call_id: "k1", tool: "bash", args: { command: "ls" } } },
+    { seq: 2, kind: "tool_call", agent_id: "worker", session_id: "uuid-else", turn_id: "t2", ts: "2026-11-28T10:00:01Z", payload: { tool_call_id: "k2", tool: "bash", args: { command: "pwd" } } },
+  ];
+  core.call = (async (method: string, params: any) => (method === "ledger.read" ? { events: events.filter((e) => e.seq >= params.from_seq) } : { state: "connected", overlord: "ov-1" })) as never;
+  const w = await wireMinionPages({ port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => [] }), stateDir: path.join(dir, "state"), configDir, onError() {}, contextMeter: meter } as never);
+  assert.ok(w);
+  try {
+    const root = `http://127.0.0.1:${w.handle.port}/mission`;
+    fs.mkdirSync(path.join(dir, "state"), { recursive: true });
+    assert.equal((await fetch(`${root}/static/operate.html`, { redirect: "manual" })).status, 302, "behind setup");
+    fs.writeFileSync(path.join(dir, "state", "welcome.json"), JSON.stringify({ name: "Sam", setup_complete: true }));
+    const html = await (await fetch(`${root}/static/operate.html`)).text();
+    assert.match(html, /id="terminal-slot"/);
+    assert.equal((await fetch(`${root}/static/terminal.mjs`)).status, 200);
+    meter.feed({ agent: "worker", session_id: "uuid-task", type: "context_usage", data: { used: 1, budget: 2, window: 3, model: "x", mission_id: "m-1" } });
+    const scoped = (await (await fetch(`${root}/api/terminal/calls?mission=m-1`)).json()) as { calls: Array<{ call_id: string }> };
+    assert.deepEqual(scoped.calls.map((c) => c.call_id), ["k1"]);
+  } finally {
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

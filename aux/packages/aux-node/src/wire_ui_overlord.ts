@@ -10,7 +10,7 @@ import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, v
 import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
-import { createTerminalService, handleTerminal, type TerminalState } from "../../mission/src/terminal/index.ts";
+import { createTerminalService, createToolFeed, handleTerminal, observeMissionSessions, type TerminalState } from "../../mission/src/terminal/index.ts";
 import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
@@ -239,7 +239,18 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     terminalOut = (d) => {
       try { terminal.onOut({ ...(d.envelope.payload as object) } as never); } catch (err) { onError(err); }
     };
-    return (req, res) => handleTerminal({ terminal, owner }, req, res);
+    // R38: the agents' tool calls of this machine, from the ledger the runtime already writes; Approve/Deny from the
+    // terminal is the very decide() Agent Chat uses (deps.approvals), so there is one approval, not two.
+    const feed = createToolFeed({
+      read: (p) => Promise.resolve(port.call("ledger.read", p)) as never,
+      ...(deps.approvals ? { decide: (id: string, d: "approve" | "deny") => deps.approvals!.decide(id, d) } : {}),
+      node: () => self || "overlord",
+      // mission task turns carry a generated session id: the node's context meter learns session -> mission (context_usage)
+      missionOf: observeMissionSessions((deps.contextMeter as never) ?? nodeContextMeter()),
+      emit: (ev) => deps.publish?.({ event: "terminal", request_id: ev.request_id, state: ev.state as TerminalState }),
+    });
+    disposers.push(feed.start());
+    return (req, res) => handleTerminal({ terminal, owner, feed }, req, res);
   });
 
   // Owner "Open app..." (card t_da4bf081): the request rides fleet kind terminal.run ({request_id, open_app|close_app}) because

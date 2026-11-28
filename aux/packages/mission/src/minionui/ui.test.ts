@@ -316,3 +316,31 @@ test("D5: the minion page server serves the meter module the minion page loads (
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test("R38 rework: the minion page itself carries the Terminal panel and loads terminal.mjs/css and the mount shim", async () => {
+  const stateDir = tmp();
+  const ui = createMinionUi({ stateDir, join: async () => ({ state: "joined" }), login: () => "sam" });
+  const server = http.createServer((req, res) => void ui.handle(req, res).then((ok) => ok || res.writeHead(404).end()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/static`;
+  try {
+    assert.equal((await fetch(`${base}/operate.html`)).status, 404, "behind setup: not served here, the page server redirects");
+    fs.writeFileSync(path.join(stateDir, "welcome.json"), JSON.stringify({ name: "Sam", setup_complete: true }));
+    for (const page of ["operate.html", "minion-operate.html"]) {
+      const html = await (await fetch(`${base}/${page}`)).text();
+      assert.match(html, /id="terminal-slot"/);
+      assert.match(html, /src="\.\/minion-terminal\.mjs"/);
+      assert.match(html, /id="operate-root"/, "the rest of the page is untouched");
+    }
+    const shim = await fetch(`${base}/minion-terminal.mjs`);
+    assert.match(await shim.text(), /mountTerminal\(slot, \{[^}]*callsOnly: true/);
+    const mjs = await fetch(`${base}/terminal.mjs`);
+    assert.equal(mjs.status, 200);
+    assert.match(await mjs.text(), /export function mountTerminal/);
+    const css = await fetch(`${base}/terminal.css`);
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get("content-type") ?? "", /css/);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});

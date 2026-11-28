@@ -498,3 +498,38 @@ test("D5: wireUiOverlord binds the node's context meter on the mission service (
     await ui();
   }
 });
+
+test("R38: the terminal lists the agents' tool calls from the ledger and Approve resolves the Agent Chat approval", async () => {
+  const { createChatApprovals } = await import("../../mission/src/assist/approvals.ts");
+  const events = [
+    { seq: 1, kind: "tool_call", agent_id: "worker", session_id: "mission-m1", turn_id: "t1", ts: "2026-11-28T10:00:00Z", payload: { tool_call_id: "c1", tool: "bash", args: { command: "ls", token: "sekret-value" } } },
+    { seq: 2, kind: "approval_requested", agent_id: "worker", session_id: "mission-m1", turn_id: "t1", payload: { request_id: "ap-1" } },
+  ];
+  class FeedCore extends Core {
+    override async call<T>(method: string, params?: any): Promise<T> {
+      if (method === "ledger.read") return { events: events.filter((e) => e.seq >= params.from_seq) } as T;
+      return super.call<T>(method, params);
+    }
+  }
+  const decided: Array<[string, string]> = [];
+  const approvals = createChatApprovals({ decide: async (id, d) => void decided.push([id, d]) });
+  approvals.notice({ request_id: "ap-1", state: "pending", pane_id: "p", step: 1, kind: "click", label: "x", summary: "run ls", wait_ms: 60000, deadline: Date.now() + 60000 });
+  const ui = wireUiOverlord({ port: new FeedCore(), append: async () => [], router: {}, ledger: {}, fleetStatus: async () => ({}), config: {}, onError() {}, approvals });
+  const srv = http.createServer((req, res) => { void ui.http(req, res).then((h) => { if (!h) { res.writeHead(404); res.end(); } }); });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as import("node:net").AddressInfo).port}/mission/api/terminal/calls`;
+  const H = { "content-type": "application/json", "trellis-login": "owner" };
+  try {
+    const l = (await (await fetch(base, { headers: H })).json()) as any;
+    assert.equal(l.calls.length, 1);
+    assert.equal(l.calls[0].state, "waiting");
+    assert.ok(!JSON.stringify(l).includes("sekret-value"));
+    const d = await fetch(`${base}/c1/decide`, { method: "POST", headers: H, body: JSON.stringify({ decision: "approve" }) });
+    assert.equal(d.status, 200);
+    assert.deepEqual(decided, [["ap-1", "approve"]]);
+    assert.equal(approvals.messages()[0]!.approval.state, "approved"); // the same approval Agent Chat lists
+  } finally {
+    srv.close();
+    await ui();
+  }
+});

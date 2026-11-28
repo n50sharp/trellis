@@ -1,6 +1,8 @@
 // Minion wiring of the spec 015 UI flow (design decision 7): terminal.run reaches the T201 terminal handler, which
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
+import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
+import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
 import { CoreError } from "@trellis/aux-sdk";
 import { createOpenAppMinion, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
@@ -410,6 +412,15 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       return w.port.call<{ ok: boolean; key_set: boolean }>("provider.setup", payload);
     },
   };
+  // R38: this machine's agent tool calls (ledger.read), Approve/Deny through the same ChatApprovals.decide as Agent Chat
+  void nodeId().then((id) => { localId = id; }).catch(() => {});
+  const toolFeed = createToolFeed({
+    read: (p) => Promise.resolve(w.port.call("ledger.read", p)) as never,
+    ...(w.control ? { decide: (id: string, d: "approve" | "deny") => w.control!.approvals.decide(id, d) } : {}),
+    node: () => localId,
+    missionOf: observeMissionSessions((w.contextMeter as never) ?? nodeContextMeter()),
+  });
+  const stopFeed = toolFeed.start();
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -422,6 +433,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       models,
       providerSetup,
       ...(w.control ? { approvals: w.control.approvals } : {}),
+      toolFeed,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
       onError: w.onError,
@@ -429,12 +441,14 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     return {
       handle,
       async close() {
+        stopFeed();
         tracker.close();
         canvas?.close();
         await handle.close();
       },
     };
   } catch (err) {
+    stopFeed();
     tracker.close();
     canvas?.close();
     w.onError(err); // a busy port must not stop the node

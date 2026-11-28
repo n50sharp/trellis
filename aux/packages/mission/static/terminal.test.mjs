@@ -319,3 +319,104 @@ test("falls back to sample fixture and shows Sample data tag when backend fails"
 
   handle.close();
 });
+
+// R38: the agents' tool calls, live in the Terminal panel.
+function callsRig(calls, extra = {}) {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  const decisions = [];
+  const { fetch, calls: sent } = makeFakeFetch({
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "node-1", role: "minion", online: true }] } }),
+    "GET /mission/api/terminal": () => ({ status: 200, body: { rows: extra.rows ?? [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/terminal/calls": () => ({ status: 200, body: { calls } }),
+    "GET /mission/api/terminal/calls?mission=m1": () => ({ status: 200, body: { calls } }),
+    "POST /mission/api/terminal/calls/c2/decide": (body) => { decisions.push(body); return { status: 200, body: { call_id: "c2", state: body.decision === "approve" ? "running" : "denied" } }; },
+  });
+  return { doc, slot, fetch, sent, decisions };
+}
+
+const CALLS = [
+  { call_id: "c1", node: "node-1", agent: "worker", tool: "bash", args_summary: "ls -la", state: "ok", excerpt: "total 0", result: "total 0\nfile-a\nfile-b", at: "2026-11-28T10:00:01.000Z", seq: 1 },
+  { call_id: "c2", node: "node-1", agent: "worker", tool: "bash", args_summary: "rm -rf build", state: "waiting", approval_id: "ap-1", excerpt: "", result: "", at: "2026-11-28T10:00:02.000Z", seq: 2 },
+  { call_id: "c3", node: "node-1", agent: "scout", tool: "read", args_summary: "/etc/x", state: "failed", excerpt: "ENOENT", result: "ENOENT: no such file", at: "2026-11-28T10:00:03.000Z", seq: 3 },
+];
+
+test("R38: every tool call is a line with time, agent, tool, args, status; the result expands", async () => {
+  const { slot, doc, fetch } = callsRig(CALLS);
+  const h = mountTerminal(slot, { doc, fetch, EventSource: null });
+  await flush();
+  const lines = slot.querySelectorAll(".term-call");
+  assert.equal(lines.length, 3);
+  const first = lines[0].textContent;
+  for (const part of ["10:00:01", "worker", "bash", "ls -la", "ok", "total 0"]) assert.ok(first.includes(part), `missing ${part}`);
+  assert.ok(lines[1].textContent.includes("waits for your OK"));
+  assert.ok(lines[2].textContent.includes("failed"));
+  assert.ok(!slot.textContent.includes("file-b"), "full result is collapsed");
+  lines[0].querySelector(".term-call-excerpt").click();
+  assert.ok(slot.textContent.includes("file-b"), "expanded to the full result");
+  h.close();
+});
+
+test("R38: Approve and Deny on a waiting call post the decision to the call route; others have no buttons", async () => {
+  const { slot, doc, fetch, sent, decisions } = callsRig(CALLS);
+  const h = mountTerminal(slot, { doc, fetch, EventSource: null });
+  await flush();
+  const lines = slot.querySelectorAll(".term-call");
+  assert.equal(lines[0].querySelectorAll(".term-btn").length, 0);
+  assert.equal(lines[1].querySelectorAll(".term-btn").length, 2);
+  lines[1].querySelector(".term-btn-run").click();
+  await flush();
+  assert.deepEqual(decisions, [{ decision: "approve" }]);
+  assert.equal(sent.filter((c) => c.url === "/mission/api/terminal/calls/c2/decide").length, 1);
+  assert.ok(slot.querySelectorAll(".term-call")[1].textContent.includes("running"));
+  assert.equal(slot.querySelectorAll(".term-call")[1].querySelectorAll(".term-btn").length, 0);
+  h.close();
+});
+
+test("R38: the filter toggles Commands only / All tool calls; the SSE terminal event reloads the calls; mission is sent", async () => {
+  const rows = [{ request_id: "t-1", node: "node-1", command: "hostname", state: "done", exit_code: 0, output: "h\n", at: "2026-11-28T10:00:00.000Z" }];
+  const { slot, doc, fetch, sent } = callsRig(CALLS, { rows });
+  const { FakeEventSource, instances } = makeFakeES();
+  const h = mountTerminal(slot, { doc, fetch, EventSource: FakeEventSource, getMission: () => "m1" });
+  await flush();
+  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls?mission=m1"));
+  assert.equal(slot.querySelectorAll(".term-call").length, 3);
+  assert.equal(slot.querySelectorAll(".term-cmd").length, 1);
+  const filter = slot.querySelector("#term-filter");
+  assert.equal(filter.value, "all");
+  filter.value = "commands";
+  filter.dispatch("change", {});
+  assert.equal(slot.querySelectorAll(".term-call").length, 0);
+  assert.equal(slot.querySelectorAll(".term-cmd").length, 1);
+  const before = sent.length;
+  instances[0].emit("terminal", { request_id: "c9", state: "running" });
+  await flush();
+  assert.equal(sent.filter((c) => c.url.startsWith("/mission/api/terminal/calls")).length, sent.slice(0, before).filter((c) => c.url.startsWith("/mission/api/terminal/calls")).length, "Commands only does not poll the calls");
+  filter.value = "all";
+  filter.dispatch("change", {});
+  await flush();
+  assert.equal(slot.querySelectorAll(".term-call").length, 3);
+  h.close();
+});
+
+test("R38 rework: the Operation page mounts with missionId only; the calls request is scoped to it", async () => {
+  const { slot, doc, fetch, sent } = callsRig(CALLS, { rows: [] });
+  const { FakeEventSource } = makeFakeES();
+  const h = mountTerminal(slot, { doc, fetch, EventSource: FakeEventSource, missionId: "m1" });
+  await flush();
+  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls?mission=m1"));
+  h.close?.();
+});
+
+test("R38 rework: callsOnly (minion page) shows the machine's tool calls, no command form, no sample data", async () => {
+  const { slot, doc, fetch, sent } = callsRig(CALLS);
+  const h = mountTerminal(slot, { doc, fetch, EventSource: null, callsOnly: true, stopRoute: null });
+  await flush();
+  assert.equal(slot.querySelectorAll(".term-call").length, 3);
+  assert.equal(slot.querySelector(".term-form").hidden, true);
+  assert.equal(slot.querySelector(".term-sample-tag").hidden, true);
+  assert.ok(!sent.some((c) => c.url === "/mission/api/machines" || c.url === "/mission/api/terminal"));
+  h.close?.();
+});

@@ -93,6 +93,26 @@ export function formatDecisionState(row, nowMs) {
   return { state, label: "done" };
 }
 
+/** R38: label of a tool-call state (the same words as a command's). */
+export function formatCallState(call) {
+  switch (call?.state) {
+    case "ok": return { state: "ok", label: "ok" };
+    case "failed": return { state: "failed", label: "failed" };
+    case "waiting": return { state: "waiting", label: "waits for your OK" };
+    case "denied": return { state: "denied", label: "denied" };
+    default: return { state: "running", label: "running" };
+  }
+}
+
+/** Merge commands and tool calls into one list in time order (commands only: just the commands). */
+export function mergeLines(rows, calls, filter) {
+  const lines = (Array.isArray(rows) ? rows : []).map((r) => ({ type: "cmd", at: Date.parse(r.at) || 0, row: r }));
+  if (filter !== "commands") {
+    for (const c of Array.isArray(calls) ? calls : []) lines.push({ type: "call", at: Date.parse(c.at) || 0, seq: c.seq ?? 0, call: c });
+  }
+  return lines.map((l, i) => ({ ...l, i })).sort((a, b) => a.at - b.at || a.i - b.i);
+}
+
 function readErrorMessage(body, status) {
   const code = body?.error?.code;
   const msg = body?.error?.message;
@@ -129,7 +149,17 @@ export function mountTerminal(container, opts = {}) {
   const sampleTag = el(doc, "span", "term-sample-tag", "Sample data");
   sampleTag.hidden = true;
 
-  controls.append(sampleTag, machineSelect);
+  const filterSelect = el(doc, "select", "term-filter");
+  filterSelect.id = "term-filter";
+  filterSelect.setAttribute("aria-label", "Show");
+  for (const [v, label] of [["all", "All tool calls"], ["commands", "Commands only"]]) {
+    const opt = el(doc, "option", "", label);
+    opt.value = v;
+    filterSelect.append(opt);
+  }
+  filterSelect.value = "all";
+
+  controls.append(sampleTag, filterSelect, machineSelect);
   bar.append(title, controls);
 
   const stoppedLine = el(doc, "div", "term-stopped-line", "Stopped");
@@ -153,6 +183,12 @@ export function mountTerminal(container, opts = {}) {
   form.append(promptEl, input);
 
   root.append(bar, stoppedLine, errorLine, logEl, form);
+  // The minion page shows this machine's agent tool calls only (typed commands run from the overlord's page).
+  if (opts.callsOnly) {
+    form.hidden = true;
+    machineSelect.hidden = true;
+    filterSelect.hidden = true;
+  }
   container.replaceChildren(root);
 
   let closed = false;
@@ -161,6 +197,10 @@ export function mountTerminal(container, opts = {}) {
   let selectedNode = "";
   let machines = [];
   let rows = [];
+  let calls = [];
+  let filter = "all";
+  const expanded = new Set();
+  const MAX_CALLS = 200;
   const inFlightDecisions = new Set();
 
   // Command history for Up/Down arrow keys
@@ -207,15 +247,78 @@ export function mountTerminal(container, opts = {}) {
     machineSelect.value = selectedNode;
   }
 
+  function hhmmss(iso) {
+    const d = new Date(Date.parse(iso) || 0);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+  }
+
+  /** One tool call: time, agent, tool, arguments, status, excerpt; click expands the full result. */
+  function renderCall(call) {
+    const { state, label } = formatCallState(call);
+    const entry = el(doc, "div", "term-entry term-call");
+    entry.dataset.callId = call.call_id;
+    entry.dataset.state = state;
+    const head = el(doc, "div", "term-call-row");
+    head.append(
+      el(doc, "span", "term-call-time", hhmmss(call.at)),
+      el(doc, "span", "term-call-agent", call.agent || "agent"),
+      el(doc, "span", "term-call-tool", call.tool || "tool"),
+      el(doc, "span", "term-call-args", call.args_summary || ""),
+      el(doc, "span", `term-state-${state}`, label),
+    );
+    if (state === "waiting" && call.approval_id) {
+      const actions = el(doc, "div", "term-actions");
+      const busy = inFlightDecisions.has(call.call_id);
+      const approve = el(doc, "button", "term-btn term-btn-run", "Approve");
+      approve.type = "button";
+      approve.disabled = busy;
+      approve.addEventListener("click", () => void decideCall(call.call_id, "approve"));
+      const deny = el(doc, "button", "term-btn term-btn-cancel", "Deny");
+      deny.type = "button";
+      deny.disabled = busy;
+      deny.addEventListener("click", () => void decideCall(call.call_id, "deny"));
+      actions.append(approve, deny);
+      head.append(actions);
+    }
+    entry.append(head);
+    const hasResult = typeof call.result === "string" && call.result.length > 0;
+    if (call.excerpt || hasResult) {
+      const open = expanded.has(call.call_id);
+      const ex = el(doc, "button", "term-call-excerpt", open ? "Hide result" : call.excerpt || "Show result");
+      ex.type = "button";
+      ex.setAttribute("aria-expanded", open ? "true" : "false");
+      ex.addEventListener("click", () => {
+        if (expanded.has(call.call_id)) expanded.delete(call.call_id);
+        else expanded.add(call.call_id);
+        renderLog();
+      });
+      entry.append(ex);
+      if (open) {
+        const pre = el(doc, "pre", "term-output");
+        pre.textContent = clipOutput(call.result || call.excerpt, call.truncated).text;
+        entry.append(pre);
+        if (call.truncated) entry.append(el(doc, "div", "term-cut-note", "output cut at 32 KiB"));
+      }
+    }
+    return entry;
+  }
+
   function renderLog() {
-    if (rows.length === 0) {
+    const lines = mergeLines(rows, calls, filter);
+    if (lines.length === 0) {
       logEl.replaceChildren(el(doc, "div", "term-empty", "No commands yet. Type a command below and press Enter."));
       return;
     }
 
     const nowMs = now();
     const fragmentNodes = [];
-    for (const row of rows) {
+    for (const line of lines) {
+      if (line.type === "call") {
+        fragmentNodes.push(renderCall(line.call));
+        continue;
+      }
+      const row = line.row;
       const entry = el(doc, "div", "term-entry");
       entry.dataset.requestId = row.request_id;
       const { state, label } = formatDecisionState(row, nowMs);
@@ -323,6 +426,49 @@ export function mountTerminal(container, opts = {}) {
     } finally {
       inFlightDecisions.delete(requestId);
       renderLog();
+    }
+  }
+
+  async function decideCall(callId, decision) {
+    if (closed || inFlightDecisions.has(callId)) return;
+    inFlightDecisions.add(callId);
+    renderLog();
+    setError("");
+    try {
+      if (!doFetch) throw new Error("fetch unavailable");
+      const res = await doFetch(`${apiBase}/terminal/calls/${encodeURIComponent(callId)}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(readErrorMessage(body, res.status));
+        return;
+      }
+      calls = calls.map((c) => (c.call_id === callId ? { ...c, state: body.state ?? (decision === "approve" ? "running" : "denied") } : c));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send decision");
+    } finally {
+      inFlightDecisions.delete(callId);
+      renderLog();
+    }
+  }
+
+  async function loadCalls() {
+    if (!doFetch || filter === "commands") return false;
+    try {
+      const mission = typeof opts.getMission === "function" ? String(opts.getMission() ?? "") : String(opts.missionId ?? "");
+      const url = `${apiBase}/terminal/calls${mission ? `?mission=${encodeURIComponent(mission)}` : ""}`;
+      const res = await doFetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) return false;
+      const body = await res.json().catch(() => null);
+      if (!body || !Array.isArray(body.calls)) return false;
+      calls = body.calls.slice(-MAX_CALLS);
+      renderLog();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -436,7 +582,12 @@ export function mountTerminal(container, opts = {}) {
 
   async function refresh() {
     if (closed) return;
-    const [okMachines, okRows] = await Promise.all([loadMachines(), loadRows(), loadStopState()]);
+    if (opts.callsOnly) {
+      await loadCalls();
+      renderLog();
+      return;
+    }
+    const [okMachines, okRows] = await Promise.all([loadMachines(), loadRows(), loadStopState(), loadCalls()]);
     if (closed) return;
     if (!okMachines && !okRows) {
       sampleMode = true;
@@ -457,6 +608,12 @@ export function mountTerminal(container, opts = {}) {
       }
     }
   }
+
+  filterSelect.addEventListener("change", () => {
+    filter = filterSelect.value === "commands" ? "commands" : "all";
+    if (filter === "all") void loadCalls();
+    renderLog();
+  });
 
   machineSelect.addEventListener("change", () => {
     selectedNode = machineSelect.value;
@@ -504,7 +661,10 @@ export function mountTerminal(container, opts = {}) {
       const streamUrl = opts.streamUrl ?? `${apiBase}/stream`;
       stream = new ES(streamUrl);
       stream.addEventListener?.("terminal", () => {
-        if (!closed) void loadRows();
+        if (!closed) {
+          void loadRows();
+          void loadCalls();
+        }
       });
     } catch {
       stream = null;
@@ -514,6 +674,7 @@ export function mountTerminal(container, opts = {}) {
   const expiryTimer = setTimer(() => {
     if (closed) return;
     applyStoppedUI();
+    void loadCalls(); // the live feed also polls: the stream only says "something changed"
     if (rows.some((r) => r.state === "awaiting_approval")) {
       renderLog();
     }

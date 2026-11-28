@@ -3,6 +3,7 @@
 // atomic tmp+rename), answers GET /mission/api/flow and POST /mission/api/flow/{finish,reset} in the contract's shape
 // with role "minion", and serves the join page, the assigned-task list and the Agent Chat of the minion page.
 // Steps on a minion: welcome -> join -> operate. Secrets never go in the record (the AI key stays in the vault).
+import type { ToolFeed } from "../terminal/toolfeed.ts";
 import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
@@ -89,6 +90,8 @@ export interface MinionUiDeps {
     info?(provider: string, model: string): { context_window?: number; max_output?: number } | undefined;
   };
   /** R30: store/rotate a provider key in the core vault & upsert its egress profile. */
+  /** R38: this machine's agent tool calls for the Terminal panel (GET /mission/api/terminal/calls, POST .../calls/<id>/decide). */
+  toolFeed?: ToolFeed;
   providerSetup?: {
     get(provider?: string): Promise<{ provider: string; base_url?: string; key_set: boolean }>;
     post(body: Record<string, unknown>): Promise<{ ok: boolean; key_set: boolean }>;
@@ -148,6 +151,24 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
     /* fall through */
   }
   throw err("E_BAD_REQUEST", "JSON body must be an object");
+}
+
+// R38: the minion page shows the Terminal panel (this machine's agent tool calls). minion_pages.ts, minion-operate.html and
+// minion-operate.mjs are not this card's files, so the UI module serves terminal.mjs/css, a mount shim, and the page
+// itself with the panel slot and the shim injected (same trick as the context meter module below).
+const STATIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static");
+const MINION_TERMINAL_SHIM = `import { mountTerminal } from "./terminal.mjs";
+const slot = document.getElementById("terminal-slot");
+if (slot) mountTerminal(slot, { apiBase: "/mission/api", callsOnly: true, stopRoute: null });
+`;
+const TERMINAL_PANEL = `<section id="terminal-panel" class="card panel terminal-panel" aria-label="Terminal"><div id="terminal-slot" class="terminal-slot"></div></section>`;
+
+/** minion-operate.html with the Terminal panel after the last panel of <main> and the shim before </body>. */
+export function minionOperateHtml(html: string): string {
+  if (html.includes('id="terminal-slot"')) return html;
+  const withPanel = html.includes("</main>") ? html.replace("</main>", `${TERMINAL_PANEL}\n    </main>`) : html;
+  const shim = `<script type="module" src="./minion-terminal.mjs"></script>`;
+  return withPanel.includes("</body>") ? withPanel.replace("</body>", `    ${shim}\n  </body>`) : withPanel + shim;
 }
 
 const CONTEXT_METER_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static/context-meter.mjs");
@@ -267,6 +288,22 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       }
       return true;
     }
+    if ((m === "GET" || m === "HEAD") && /^\/mission\/static\/(terminal\.mjs|terminal\.css|minion-terminal\.mjs|operate\.html|minion-operate\.html)$/.test(p)) {
+      const name = p.slice("/mission/static/".length);
+      // the Operation page stays behind setup: before setup_complete the page server redirects to the current step
+      if (name.endsWith(".html") && !(await flow()).setup_complete) return false;
+      try {
+        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8";
+        const body = name === "minion-terminal.mjs" ? MINION_TERMINAL_SHIM
+          : name.endsWith(".html") ? minionOperateHtml(fs.readFileSync(path.join(STATIC_DIR, "minion-operate.html"), "utf8"))
+          : fs.readFileSync(path.join(STATIC_DIR, name));
+        res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        res.end(m === "HEAD" ? undefined : body);
+      } catch {
+        json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+      }
+      return true;
+    }
     if (!p.startsWith("/mission/api/") && p !== "/ops/setup/provider") return false;
     try {
       const by = `human:${login()}`;
@@ -307,6 +344,17 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       }
       if (p === "/mission/api/minion/tasks" && m === "GET") {
         return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;
+      }
+      if (p === "/mission/api/terminal/calls" && m === "GET") {
+        if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");
+        await deps.toolFeed.refresh().catch(() => false);
+        const q = new URL(req.url ?? "/", "http://x").searchParams;
+        return json(res, 200, { calls: deps.toolFeed.list({ mission: q.get("mission") || undefined, node: q.get("node") || undefined, after: q.get("after") || undefined }) }), true;
+      }
+      const callDecide = /^\/mission\/api\/terminal\/calls\/([^/]+)\/decide$/.exec(p);
+      if (callDecide && m === "POST") {
+        if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");
+        return json(res, 200, await deps.toolFeed.decide(decodeURIComponent(callDecide[1]!), (await readBody(req)).decision as "approve" | "deny")), true;
       }
       if (p === "/mission/api/assist" && m === "GET") return json(res, 200, { messages: deps.chat?.history() ?? [] }), true;
       if (p === "/mission/api/assist/new" && m === "POST") {

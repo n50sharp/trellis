@@ -36,6 +36,7 @@
   gap: 8px;
 }
 
+.term-filter,
 .term-machine {
   min-width: 150px;
   background: var(--bg-2);
@@ -239,4 +240,61 @@
 .sample-tag[hidden],
 .term-sample-tag[hidden] {
   display: none !important;
+}
+
+/* R38: one line per agent tool call */
+.term-state-waiting {
+  color: var(--attn-text);
+}
+
+.term-state-ok {
+  color: var(--ok-text);
+}
+
+.term-call-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.term-call-time {
+  color: var(--muted);
+}
+
+.term-call-agent {
+  color: var(--accent);
+}
+
+.term-call-tool {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.term-call-args {
+  flex: 1 1 12ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.term-call-excerpt {
+  display: block;
+  max-width: 100%;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
 }
