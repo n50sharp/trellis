@@ -15,6 +15,8 @@ test("default toolsets: every named toolset exists and covers skills, notes, tod
   const names = new Set(reg.list().map((t) => t.toolset));
   for (const t of ["skills", "notes", "memory", "history", "pane"]) assert.ok(DEFAULT_AGENT_TOOLSETS.includes(t), t);
   for (const t of ["planning", "interaction", "files", "web", "terminal"]) assert.ok(names.has(t) && DEFAULT_AGENT_TOOLSETS.includes(t), t);
+  // R24 C1: vision_analyze (built by the agent runtime, needs a model) and the MCP tools (appear when mcp.toml has servers)
+  for (const t of ["vision", "mcp"]) assert.ok(DEFAULT_AGENT_TOOLSETS.includes(t), t);
   assert.equal(new Set(DEFAULT_AGENT_TOOLSETS).size, DEFAULT_AGENT_TOOLSETS.length);
 });
 

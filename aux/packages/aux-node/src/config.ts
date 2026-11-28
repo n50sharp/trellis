@@ -10,6 +10,7 @@ import path from "node:path";
 
 import { CoreError } from "@trellis/aux-sdk";
 import { findExistingModelDir } from "@trellis/memory";
+import { loadMcpServers } from "./mcp_home.ts";
 
 export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/aux";
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -933,6 +934,7 @@ export function loadBusProfile(configDir: string, agent: string): BusProfile | n
     }
   }
   const { handover: _handover, ...context } = ctx;
+  const mcp = loadMcpServers(configDir); // R24 C1: <config>/mcp.toml; problems are logged once at node start (prepareMcpHome)
   const learning = table(parsed.learning);
   for (const k of ["review", "curator"] as const) {
     if (learning[k] !== undefined && typeof learning[k] !== "boolean") throw configError(f, `learning.${k} must be true or false`);
@@ -948,6 +950,7 @@ export function loadBusProfile(configDir: string, agent: string): BusProfile | n
           },
         }
       : {}),
+    ...(mcp.servers.length ? { mcp_servers: mcp.servers } : {}),
     skills: asStringArray(parsed.skills),
     notes: {
       memory_chars: positive(f, "notes.memory_chars", notes.memory_chars, DEFAULT_NOTES.memory_chars, { int: true }),

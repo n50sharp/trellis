@@ -1,0 +1,113 @@
+// The model call behind vision_analyze (card t_5bd8cd61): the agent's own model when its catalog entry accepts images
+// (capabilities has "image" or "vision"), else the first catalog model that does (a vision model configured in
+// models.toml). The request goes through `fetchFor(model)`: the agent's core egress fetch for that model's egress
+// profile, which adds the credential; this file never sees a key.
+
+import { ToolError } from "./registry.ts";
+import type { VisionBackend, VisionImage } from "./vision.ts";
+
+export interface VisionModelEntry {
+  id: string;
+  provider: string;
+  api: string;
+  egress_profile?: string;
+  capabilities?: string[];
+  base_url?: string;
+  baseUrl?: string;
+  max_output?: number;
+}
+
+export type VisionFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
+) => Promise<{ status: number; text(): Promise<string> }>;
+
+export function acceptsImages(m: VisionModelEntry): boolean {
+  const c = m.capabilities ?? [];
+  return c.includes("image") || c.includes("vision");
+}
+
+/** The agent's model if it takes images, else the first image-capable catalog model; undefined when there is none. */
+export function pickVisionModel(catalog: readonly VisionModelEntry[], agentModel: VisionModelEntry | undefined): { model: VisionModelEntry; via: "agent" | "configured" } | undefined {
+  const supported = (m: VisionModelEntry) => m.api === "anthropic-messages" || m.api === "openai-completions";
+  if (agentModel && acceptsImages(agentModel) && supported(agentModel)) return { model: agentModel, via: "agent" };
+  const other = catalog.find((m) => acceptsImages(m) && supported(m));
+  return other ? { model: other, via: "configured" } : undefined;
+}
+
+export interface ModelVisionOptions {
+  catalog: () => readonly VisionModelEntry[];
+  /** The model the agent is running on now. */
+  agentModel: (agentId: string) => VisionModelEntry | undefined;
+  fetchFor: (model: VisionModelEntry) => VisionFetch;
+  screenshot?: VisionBackend["screenshot"];
+  maxTokens?: number;
+}
+
+const trimSlash = (s: string) => s.replace(/\/+$/, "");
+
+function clip(s: string, n: number): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n)}…` : t;
+}
+
+export function buildVisionRequest(model: VisionModelEntry, image: VisionImage, question: string, maxTokens: number): { url: string; headers: Record<string, string>; body: string } {
+  const base = model.baseUrl ?? model.base_url;
+  if (model.api === "anthropic-messages") {
+    const root = trimSlash(base ?? "https://api.anthropic.com").replace(/\/v1$/, "");
+    return {
+      url: `${root}/v1/messages`,
+      headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: model.id,
+        max_tokens: maxTokens,
+        messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.base64 } }, { type: "text", text: question }] }],
+      }),
+    };
+  }
+  return {
+    url: `${trimSlash(base ?? "https://api.openai.com/v1")}/chat/completions`,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model: model.id,
+      max_tokens: maxTokens,
+      messages: [{ role: "user", content: [{ type: "text", text: question }, { type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.base64}` } }] }],
+    }),
+  };
+}
+
+export function parseVisionReply(api: string, text: string): string {
+  let j: any;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new ToolError("E_UPSTREAM", `the vision model sent no JSON: ${clip(text, 160)}`);
+  }
+  if (api === "anthropic-messages") {
+    return (Array.isArray(j?.content) ? j.content : []).filter((c: any) => c?.type === "text" && typeof c.text === "string").map((c: any) => c.text).join("\n").trim();
+  }
+  const c = j?.choices?.[0]?.message?.content;
+  if (typeof c === "string") return c.trim();
+  if (Array.isArray(c)) return c.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("\n").trim();
+  return "";
+}
+
+export function createModelVisionBackend(o: ModelVisionOptions): VisionBackend {
+  return {
+    ...(o.screenshot ? { screenshot: o.screenshot } : {}),
+    async analyze({ image, question, agentId, signal }) {
+      const pick = pickVisionModel(o.catalog(), o.agentModel(agentId));
+      if (!pick) throw new ToolError("E_UNAVAILABLE", "no image-capable model: add one to models.toml with capabilities including \"image\"");
+      const req = buildVisionRequest(pick.model, image, question, o.maxTokens ?? 1024);
+      let res: Awaited<ReturnType<VisionFetch>>;
+      try {
+        res = await o.fetchFor(pick.model)(req.url, { method: "POST", headers: req.headers, body: req.body, signal });
+      } catch (e) {
+        throw new ToolError("E_UPSTREAM", `vision model ${pick.model.id} unreachable: ${clip(e instanceof Error ? e.message : String(e), 160)}`);
+      }
+      const body = await res.text();
+      if (res.status >= 400) throw new ToolError("E_UPSTREAM", `vision model ${pick.model.id} answered HTTP ${res.status}: ${clip(body, 200)}`);
+      return parseVisionReply(pick.model.api, body);
+    },
+  };
+}

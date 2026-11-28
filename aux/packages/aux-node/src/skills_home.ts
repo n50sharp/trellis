@@ -13,10 +13,11 @@ import { fileURLToPath } from "node:url";
 
 /**
  * Default toolsets. Names are the registry toolset names: "planning" is the todo tool, "interaction" is clarify,
- * "web" is web_fetch, "terminal" is shell and process (the owner still approves each command).
+ * "web" is web_fetch, "terminal" is shell and process (the owner still approves each command), "vision" is
+ * vision_analyze (R24 C1), "mcp" holds the tools of the servers in <config>/mcp.toml (none when the file is absent).
  */
 export const DEFAULT_AGENT_TOOLSETS: readonly string[] = Object.freeze([
-  "memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal",
+  "memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal", "vision", "mcp",
 ]);
 
 /** `toolsets = [...]` line text for a new profile. */

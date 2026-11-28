@@ -2,6 +2,7 @@
 // Spec: schema/v1/aux-api.json, docs/spec/05-design.md section 6.1, docs/spikes/X1-pi-socket.md.
 
 import type { Model } from "@earendil-works/pi-ai";
+import type { McpServerConfig } from "@trellis/tools";
 
 export type SupportedApi = "anthropic-messages" | "openai-completions";
 
@@ -34,6 +35,8 @@ export interface AgentProfile {
   lanes?: Partial<Record<"compaction" | "curation" | "search", { model?: string; fallback?: string[] }>>;
   /** B2 (v0.10.2): agents learn by themselves. review = one background review after a non-trivial turn; curator = daily skills tidy-up. */
   learning?: { review?: boolean; min_tool_calls?: number; curator?: boolean };
+  /** R24 C1: the servers of <config>/mcp.toml, secrets resolved by the node. The agent connects and offers their tools as mcp__<server>__<tool>. */
+  mcp_servers?: McpServerConfig[];
 }
 
 export interface CatalogModelCost {
