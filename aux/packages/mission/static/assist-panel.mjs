@@ -114,6 +114,10 @@ export function mountAssist(el, opts = {}) {
   talkRow.setAttribute("role", "radiogroup");
   talkRow.setAttribute("aria-label", "Talk to");
   talkRow.hidden = true;
+  // D21: one plain line under the picker while the mission has no task agents, so the helper being alone is explained
+  const TALK_EMPTY_HINT = "No task agents yet - they appear when the mission's tasks start";
+  const talkHint = node(doc, "p", "assist-talk-hint");
+  talkHint.hidden = true;
   let agentList = [];
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
   let offerResume = null; // { text, agent } after a not-running refusal
@@ -152,7 +156,7 @@ export function mountAssist(el, opts = {}) {
   mentionList.hidden = true;
   form.append(mentionList, input, sendBtn);
 
-  el.replaceChildren(header, talkRow, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form);
+  el.replaceChildren(header, talkRow, talkHint, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form);
   el.dataset.assistMounted = "1";
 
   function resizeInput() {
@@ -468,6 +472,8 @@ export function mountAssist(el, opts = {}) {
     if (!talkReady()) {
       talkRow.hidden = true;
       talkRow.replaceChildren();
+      talkHint.hidden = true;
+      talkHint.textContent = "";
       return;
     }
     const chips = [{ agent: null, label: "Chat helper" }, ...agentList.map((a) => ({ agent: a, label: agentLabel(a) }))].map(({ agent, label }) => {
@@ -486,6 +492,8 @@ export function mountAssist(el, opts = {}) {
     const lead = node(doc, "span", "assist-talk-lead", "Talk to");
     talkRow.replaceChildren(lead, ...chips);
     talkRow.hidden = false;
+    talkHint.textContent = agentList.length === 0 ? TALK_EMPTY_HINT : "";
+    talkHint.hidden = agentList.length !== 0;
   }
 
   function pickTalk(agent) {

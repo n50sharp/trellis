@@ -8,7 +8,7 @@ import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { Alerts, memoryNotifications } from "./alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "./api.ts";
 
-function fixture(opt: { main?: boolean; cap?: boolean } = {}) {
+function fixture(opt: { main?: boolean; cap?: boolean; done?: boolean } = {}) {
   const local: Record<string, unknown>[] = [];
   const appended: LedgerAppendEventInput[] = [];
   const sent: { kind: string; to: string; payload: Record<string, unknown> }[] = [];
@@ -21,6 +21,10 @@ function fixture(opt: { main?: boolean; cap?: boolean } = {}) {
     t2: { task_id: "t2", mission_id: "m1", assignee: "minion:m-b", state: "ready" },
   };
   if (opt.main) tasks.t3 = { task_id: "t3", mission_id: "m1", assignee: "minion:self1", state: "running" };
+  if (opt.done) {
+    tasks.t6 = { task_id: "t6", mission_id: "m1", assignee: "minion:self1", state: "review" };
+    tasks.t7 = { task_id: "t7", mission_id: "m1", assignee: "minion:m-a", state: "done" };
+  }
   if (opt.cap) {
     tasks.t4 = { task_id: "t4", mission_id: "m1", assignee: "capability:browser", state: "ready" };
     tasks.t5 = { task_id: "t5", mission_id: "m1", assignee: "capability:browser", minion: "minion:m-c", state: "running" };
@@ -181,4 +185,16 @@ test("R45: a capability task shows the minion that claimed it, or 'not started y
   assert.equal(f.sent.at(-1)!.to, "m-c");
   assert.equal(f.local.length, 0);
   await assert.rejects(f.chat.post("m1", { text: "go", to: "task:t4" }, "human:cheng"), /E_CONFLICT|no running task/);
+});
+
+test("D21: agents lists main-machine and minion tasks in review and done state too, marked not running, running first", () => {
+  const f = fixture({ main: true, done: true });
+  const a = f.chat.agents("m1");
+  assert.deepEqual(a.map((x) => [x.task_id, x.machine, x.state, x.running]), [
+    ["t1", "minion", "running", true],
+    ["t3", "main", "running", true],
+    ["t2", "minion", "ready", false],
+    ["t6", "main", "review", false],
+    ["t7", "minion", "done", false],
+  ]);
 });

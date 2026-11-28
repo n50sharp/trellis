@@ -1025,3 +1025,25 @@ test("R45 minion page: no mission passed, the picker lists this machine's own ta
   assert.deepEqual(posts[0].body, { task_id: "t1", text: "use the cheaper store" });
   assert.match(host.textContent, /sent to this machine/);
 });
+
+test("D21: a mission without task agents says so under the picker; with agents (incl. review/done, not running) the line is gone", async () => {
+  const empty = await mountAt({ "GET /mission/api/m-1/chat/agents": () => ({ status: 200, body: { agents: [] } }) });
+  assert.equal(empty.host.querySelectorAll(".assist-talk-chip").length, 1);
+  const hint = empty.host.querySelector(".assist-talk-hint");
+  assert.equal(hint.hidden, false);
+  assert.equal(hint.textContent, "No task agents yet - they appear when the mission's tasks start");
+  const full = await mountAt({
+    "GET /mission/api/m-1/chat/agents": () => ({
+      status: 200,
+      body: { agents: [
+        { to: "task:t6", name: "main machine", machine: "main", node: null, task_id: "t6", title: "review me", state: "review", running: false },
+        { to: "task:t7", name: "b1", machine: "minion", node: "b1", task_id: "t7", title: "finished", state: "done", running: false },
+      ] },
+    }),
+  });
+  const chips = full.host.querySelectorAll(".assist-talk-chip");
+  assert.equal(chips.length, 3);
+  assert.match(chips[1].textContent, /main machine.*review me.*review/);
+  assert.match(chips[2].textContent, /b1.*finished.*done/);
+  assert.equal(full.host.querySelector(".assist-talk-hint").hidden, true);
+});

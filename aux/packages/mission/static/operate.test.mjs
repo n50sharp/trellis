@@ -102,7 +102,6 @@ function makeOperateDom() {
   minimizedStrip.hidden = true;
   const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
   const panePickerMain = make("select", "pane-picker-main");
-  const openMainBtn = make("button", "open-main-btn");
   const cardSizeSlotMain = make("span", "card-size-slot-main", "card-size-actions");
   const frameMain = make("iframe", "canvas-frame-main");
   frameMain.hidden = true;
@@ -114,7 +113,6 @@ function makeOperateDom() {
   terminalPanel.append(terminalSlot);
   const canvasSecond = make("section", "canvas-second", "card panel canvas-panel");
   const panePickerSecond = make("select", "pane-picker-second");
-  const openSecondBtn = make("button", "open-second-btn");
   const cardSizeSlotSecond = make("span", "card-size-slot-second", "card-size-actions");
   const frameSecond = make("iframe", "canvas-frame-second");
   frameSecond.hidden = true;
@@ -122,8 +120,8 @@ function makeOperateDom() {
 
   const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
   const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
-  canvasMain.append(panePickerMain, openMainBtn, appSlotMain, cardSizeSlotMain, frameMain, emptyMain);
-  canvasSecond.append(panePickerSecond, openSecondBtn, appSlotSecond, cardSizeSlotSecond, frameSecond, emptySecond);
+  canvasMain.append(panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, emptyMain);
+  canvasSecond.append(panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, emptySecond);
   bottom.append(terminalPanel, canvasSecond);
   left.append(minimizedStrip, canvasMain, bottom);
 
@@ -812,7 +810,7 @@ test("Open app...: the new pane shows in that canvas at once, is in both pickers
   const mainSlot = doc.getElementById("open-app-slot-main");
   const secondSlot = doc.getElementById("open-app-slot-second");
   assert.ok(mainSlot.querySelector(".open-app-btn") && secondSlot.querySelector(".open-app-btn"), "a button in each canvas header");
-  assert.equal(mainSlot.querySelector(".open-app-close").hidden, true);
+  assert.equal(mainSlot.querySelector(".open-app-close").hidden, doc.getElementById("pane-picker-main").value === "", "Close app shows exactly when the canvas shows an app");
 
   // Canvas 2: open a new host (allow box ticked)
   secondSlot.querySelector(".open-app-btn").click();
@@ -836,7 +834,7 @@ test("Open app...: the new pane shows in that canvas at once, is in both pickers
     assert.ok(values.includes("n1\0p-new"), `${id} lists the new pane`);
   }
   assert.equal(secondSlot.querySelector(".open-app-close").hidden, false, "closable while shown");
-  assert.equal(mainSlot.querySelector(".open-app-close").hidden, true);
+  assert.equal(mainSlot.querySelector(".open-app-close").hidden, false, "Main canvas shows a board app: its own Close app is there too");
   assert.equal(storage.getItem("trellis.operate.pane.m-1.second"), "n1\0p-new");
 
   // a refresh keeps the owner pane (it is not on the board)
@@ -1617,4 +1615,79 @@ test("R43: mountOperate wires maximize/minimize per screen without touching canv
   assert.equal(doc.getElementById("canvas-second").hidden, false);
 
   op.close();
+});
+
+test("D19/D20: one Close app per canvas closes whatever it shows; no extra Open button; a detached tab empties the slot on every screen", async () => {
+  const tab = { pane_id: "tab1", node_id: "n1", app: "https://t.test", url: "https://t.test/", title: "t.test", source: "browser_ext" };
+  const server = { slots: { main: "n1\0tab1" }, owner_panes: [], agent_panes: [tab] };
+  const closed = [];
+  const posts = [];
+  const view = () => ({ rev: JSON.stringify([server.slots, server.owner_panes, server.agent_panes]), slots: server.slots, owner_panes: server.owner_panes, agent_panes: server.agent_panes });
+  function screen() {
+    const doc = makeOperateDom();
+    const inner = makeFakeFetch({
+      "GET /mission/api/missions": () => ({ status: 200, body: { login: "a", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+      "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+      "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+      "GET /canvas/?pane=n1%00tab1&embed=1": () => ({ status: 200, body: {} }),
+      "POST /mission/api/missions/m-1/close-app": (b) => (closed.push(b), { status: 200, body: { ok: true } }),
+      "GET /mission/api/machines": () => ({ status: 200, body: { machines: [] } }),
+      "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+      "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+      "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    }, []);
+    const timers = [];
+    const fetch = async (url, init = {}) => {
+      const u = new URL(url, "http://x");
+      if (u.pathname === "/mission/api/missions/m-1/canvas-state") {
+        if ((init.method || "GET").toUpperCase() === "POST") {
+          const b = JSON.parse(init.body);
+          posts.push(b);
+          if (b.op === "slot") server.slots = { ...server.slots, [b.slot]: b.key };
+        }
+        const v = view();
+        return { ok: true, status: 200, json: async () => (u.searchParams.get("rev") === v.rev ? { rev: v.rev, unchanged: true } : v) };
+      }
+      return inner.fetch(url, init);
+    };
+    const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" }, canvasSetInterval: (fn) => (timers.push(fn), timers.length), canvasClearInterval: () => {} });
+    return { doc, op, poll: async () => { for (const t of timers) await t(); await tick(); } };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const a = screen();
+  const b = screen();
+  await a.op.ready;
+  await b.op.ready;
+  for (const s of [a, b]) {
+    assert.equal(s.doc.getElementById("open-main-btn"), null, "no Open button that only confirms the pull-down");
+    assert.equal(s.doc.getElementById("open-app-slot-main").querySelectorAll(".open-app-close").length, 1, "one Close app per canvas");
+    assert.equal(s.doc.getElementById("open-app-slot-main").querySelector(".open-app-close").hidden, false, "Close app shows for an app that was not opened with Open app");
+    assert.equal(s.doc.getElementById("open-app-slot-second").querySelector(".open-app-close").hidden, true, "an empty canvas has no Close app");
+    assert.equal(s.doc.getElementById("canvas-frame-main").hidden, false);
+  }
+
+  // the owner detaches the tab: every screen's next poll empties the slot and hides Close app
+  server.agent_panes = [];
+  await a.poll();
+  await b.poll();
+  for (const s of [a, b]) {
+    assert.equal(s.doc.getElementById("pane-picker-main").value, "");
+    assert.equal(s.doc.getElementById("canvas-frame-main").hidden, true);
+    assert.equal(s.doc.getElementById("open-app-slot-main").querySelector(".open-app-close").hidden, true);
+  }
+
+  // a tab attached again, shown in Main canvas: Close app closes it on its machine and empties the slot for everyone
+  server.agent_panes = [tab];
+  server.slots = { main: "n1\0tab1" };
+  await a.poll();
+  await b.poll();
+  a.doc.getElementById("open-app-slot-main").querySelector(".open-app-close").click();
+  await tick();
+  await tick();
+  assert.deepEqual(closed, [{ node_id: "n1", pane_id: "tab1" }]);
+  assert.ok(posts.some((x) => x.op === "slot" && x.slot === "main" && x.key === ""));
+  await b.poll();
+  assert.equal(b.doc.getElementById("canvas-frame-main").hidden, true);
+  a.op.close();
+  b.op.close();
 });

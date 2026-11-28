@@ -36,3 +36,14 @@ test("minion canvas: nothing chosen reads empty, then the last set value", () =>
   c.setMain("");
   assert.deepEqual(c.get(), { main: "" });
 });
+
+test("D20: an attached browser tab shows in agent_panes and drops out (changing the rev) when it is detached", async () => {
+  let live = [{ pane_id: "tab1", node_id: "n1", source: "browser_ext" }];
+  const s = createCanvasState({ livePanes: () => live });
+  const before = await s.view("m1");
+  assert.deepEqual(before.agent_panes.map((p) => p.pane_id), ["tab1"]);
+  live = [];
+  const after = await s.view("m1");
+  assert.deepEqual(after.agent_panes, []);
+  assert.notEqual(after.rev, before.rev, "every screen's next poll sees the change");
+});

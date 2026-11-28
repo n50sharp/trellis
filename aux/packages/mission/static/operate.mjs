@@ -336,11 +336,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     stopSlot: getById("stop-slot"),
     feedback: getById("operate-feedback"),
     panePickerMain: getById("pane-picker-main"),
-    openMainBtn: getById("open-main-btn"),
     frameMain: getById("canvas-frame-main"),
     emptyMain: getById("canvas-empty-main"),
     panePickerSecond: getById("pane-picker-second"),
-    openSecondBtn: getById("open-second-btn"),
     openAppSlotMain: getById("open-app-slot-main"),
     openAppSlotSecond: getById("open-app-slot-second"),
     frameSecond: getById("canvas-frame-second"),
@@ -883,11 +881,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return out;
   }
 
-  const ownerKey = (key) => state.ownerPanes.some((p) => paneOptionKey(p) === key);
-
   async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
     if (picker) picker.value = key;
-    openAppHandles[slot]?.setClosable(Boolean(key) && ownerKey(key));
+    openAppHandles[slot]?.setClosable(Boolean(key));
     if (!frame || !emptyEl) return;
     // a poll that changed nothing for this slot must not reload its app
     if (keep && key && shownKey[slot] === key) return;
@@ -958,9 +954,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const defaultSecond = keys.length > 1 ? keys[1] : "";
 
     const mainKey =
-      savedMain === "__none__" ? "" : savedMain && keys.includes(savedMain) ? savedMain : defaultMain;
+      savedMain === "__none__" ? "" : savedMain ? (keys.includes(savedMain) ? savedMain : "") : defaultMain;
     const secondKey =
-      savedSecond === "__none__" ? "" : savedSecond && keys.includes(savedSecond) ? savedSecond : defaultSecond;
+      savedSecond === "__none__" ? "" : savedSecond ? (keys.includes(savedSecond) ? savedSecond : "") : defaultSecond;
 
     await Promise.all([
       applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep),
@@ -1298,18 +1294,24 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function onAppClose(slot) {
     const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
     const key = picker?.value || "";
-    const pane = state.ownerPanes.find((p) => paneOptionKey(p) === key);
+    const owned = state.ownerPanes.some((p) => paneOptionKey(p) === key);
+    // D19: Close app works on whatever the canvas shows (an owner app, an agent's app, an attached browser tab)
+    const [keyNode, keyPane] = key.split("\0");
+    const pane = findPaneByKey(key) ?? (keyNode && keyPane ? { node_id: keyNode, pane_id: keyPane } : null);
     if (!pane) return;
     if (doFetch && !state.sampleMode) {
       try {
-        await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id, pane_id: pane.pane_id });
+        await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
       } catch (err) {
         // the machine may be offline or the pane already gone: say so, still take it off this page
         setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
       }
     }
-    const shared = await postCanvas({ op: "remove_pane", key });
-    if (!shared) {
+    const shared = owned ? await postCanvas({ op: "remove_pane", key }) : await postCanvas({ op: "slot", slot, key: "" });
+    if (!owned) {
+      if (!shared) writeStorage(storage, paneStorageKey(state.selectedId, slot), "__none__");
+      else state.serverSlots = { ...state.serverSlots, [slot]: "" };
+    } else if (!shared) {
       state.ownerPanes = state.ownerPanes.filter((p) => paneOptionKey(p) !== key);
       saveOwnerPanes();
       for (const sl of ["main", "second"]) {
@@ -1333,7 +1335,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     });
   }
 
-  function wirePaneControl(slot, picker, openBtn, frame, emptyEl) {
+  function wirePaneControl(slot, picker, frame, emptyEl) {
     const commit = () => {
       const val = picker?.value || "";
       if (state.canvasServer) {
@@ -1345,12 +1347,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
       void applyCanvasChoice(slot, picker, frame, emptyEl, val);
     };
     picker?.addEventListener("change", commit);
-    openBtn?.addEventListener("click", commit);
     frame?.addEventListener?.("error", () => showEmptyCanvas(frame, emptyEl));
   }
 
-  wirePaneControl("main", el.panePickerMain, el.openMainBtn, el.frameMain, el.emptyMain);
-  wirePaneControl("second", el.panePickerSecond, el.openSecondBtn, el.frameSecond, el.emptySecond);
+  wirePaneControl("main", el.panePickerMain, el.frameMain, el.emptyMain);
+  wirePaneControl("second", el.panePickerSecond, el.frameSecond, el.emptySecond);
 
   el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
   el.drawerCloseBtn?.addEventListener("click", () => setDrawerOpen(false));
