@@ -95,6 +95,8 @@ planner's skills.
 | D21 | 28 Nov | "Agent chat, not able to select other agent beside agent helper." (checked: mission test10 has no tasks yet, so the picker had nobody else to list; a mission with tasks lists them, but the picker gives no hint why it is empty) | approved, building for v0.10.7 |
 | D22 | 28 Nov | "the minion trellis main canvas and agent chat are sized to a single line." (minion page regression after R46) | approved, building for v0.10.7 |
 | D23 | 28 Nov | "The mode of which state Trellis is apprentice, operator and supervisor is not highted" (R39 mode highlight lost again in v0.10.6) | approved, building for v0.10.7 |
+| D24 | 28 Nov | v0.10.6 live check (R44): an Agent Chat message shows on the other screen only when the agent's reply lands (~10 s), not within a few seconds of sending | approved (fix of an approved item), building |
+| D25 | 28 Nov | v0.10.6 live check (D16): no approval hold any more, but image reading still fails on ryzen: the image download through the core returns 404 for URLs that answer 200 directly, and ryzen's model list has no model that can read images | approved (fix of an approved item), building; picking an image model is Cheng's call |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
@@ -108,7 +110,7 @@ Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machine
 ones: 0.9.21-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01 with 0.9.21-ui copied there but not
 installed).
 
-### v0.10.6 (approved by Cheng 28 Nov: "go"; on main, releasing to ryzen, the Linux minion and effibit01)
+### v0.10.6 (approved by Cheng 28 Nov: "go"; released 28 Nov on ryzen, the Linux minion and effibit01, tag v0.10.6 = 240d9e7, local only)
 - Maximize / minimize for Main canvas, Terminal and Canvas 2; the others shrink to icons you can click; Agent Chat stays fixed; a live app does not reload (R43)
 - Same view on every screen: what each canvas slot shows and Agent Chat messages are shared live across browsers on the same mission (R44)
 - Agents can open an app straight into Main canvas or Canvas 2, and every app any agent opens is listed in the pickers (D17)
