@@ -203,12 +203,14 @@ body {
   color: var(--danger-text);
 }
 
-/* Shell: tasks left, fixed Agent Chat box right */
+/* Shell: tasks left, Main Canvas center, fixed Agent Chat box right */
 .operate-shell {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) clamp(300px, 26vw, 420px);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
   gap: 10px;
 }
 
@@ -330,6 +332,7 @@ body {
 
   .operate-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
   }
 
   .canvas-panel {
@@ -346,6 +349,10 @@ body {
 .canvas-panel {
   position: relative;
   z-index: 1;
+  height: 100%;
+  align-self: stretch;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .canvas-controls {

@@ -521,3 +521,16 @@ test("R34: minion-operate.html menu has Restart agents and Restart Trellis with 
   assert.deepEqual(f.calls.find((c) => c.method === "POST" && c.url === "/ops/restart")?.body, { target: "all" });
   page.close();
 });
+
+test("R46: minion-operate.css stretches Main Canvas card to full row height like Agent Chat while keeping 16:9 canvas-view scroll (R37)", () => {
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*align-items:\s*stretch/s);
+  assert.match(css, /\.canvas-panel\s*\{[^}]*height:\s*100%/s);
+  assert.match(css, /\.canvas-panel\s*\{[^}]*align-self:\s*stretch/s);
+  assert.match(css, /\.canvas-view\s*\{[^}]*flex:\s*1/s);
+  assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
+  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
+  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
+  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*height:\s*auto/s);
+});
