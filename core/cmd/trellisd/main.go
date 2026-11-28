@@ -49,7 +49,8 @@ Commands:
   node          node invite|approve|revoke|scope|list|add|pubkey|rotate-key (admin)
   setup         first-run setup on the overlord: mint the one-time owner claim link (admin)
   backup        backup init-key --out <file> | run [--target <dir>] | verify <dir> (spec 013)
-  restore       restore <backup dir> --key <file>: restore a backup with an epoch bump (spec 013)`
+  restore       restore <backup dir> --key <file>: restore a backup with an epoch bump (spec 013)
+  vault         vault migrate --to user|machine: re-wrap the vault key for a user-level or system install (R33)`
 
 	ctlUsageText = `usage: trellisd ctl <subcommand> [flags] [args]
 
@@ -106,6 +107,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return runBackup(ctx, args[1:], stdout, stderr) // backup.go (spec 013 T174)
 	case "restore":
 		return runRestore(ctx, args[1:], stdout, stderr) // restore.go (spec 013 T180)
+	case "vault":
+		return runVault(ctx, args[1:], stdout, stderr) // vault.go (R33 card 3)
 	case "role", "realm", "node":
 		return runFleetCmd(ctx, args[0], args[1:], stdout, stderr) // fleet.go (T067)
 	default:

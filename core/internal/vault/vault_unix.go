@@ -84,9 +84,61 @@ func writeAtomic(path string, data []byte) error {
 	return nil
 }
 
-func protectKey(key []byte) ([]byte, error) { return bytes.Clone(key), nil }
+func defaultKeyScope() KeyScope {
+	if os.Geteuid() == 0 {
+		return KeyScopeMachine
+	}
+	return KeyScopeUser
+}
 
-func unprotectKey(blob []byte) ([]byte, error) { return blob, nil }
+const unixKeyPrefix = "trellis-vault:"
+
+func platformProtectKey(key []byte, scope KeyScope) ([]byte, error) {
+	if scope != KeyScopeUser && scope != KeyScopeMachine {
+		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid key scope %q", scope))
+	}
+	tag := unixKeyPrefix + string(scope) + ":"
+	out := make([]byte, len(tag)+len(key))
+	copy(out, tag)
+	copy(out[len(tag):], key)
+	return out, nil
+}
+
+func platformUnprotectKey(blob []byte) ([]byte, KeyScope, error) {
+	if bytes.HasPrefix(blob, []byte(unixKeyPrefix)) {
+		rest := blob[len(unixKeyPrefix):]
+		for _, s := range []KeyScope{KeyScopeUser, KeyScopeMachine} {
+			tag := []byte(string(s) + ":")
+			if bytes.HasPrefix(rest, tag) {
+				return bytes.Clone(rest[len(tag):]), s, nil
+			}
+		}
+		return nil, "", errs.New(errs.EInternal, "vault: invalid unix key header")
+	}
+	// Legacy untagged 32-byte key file.
+	if len(blob) == keySize {
+		return bytes.Clone(blob), "", nil
+	}
+	return nil, "", errs.New(errs.EInternal, "vault: invalid unix key")
+}
+
+func writeAtomicForScope(path string, data []byte, _ KeyScope) error {
+	return writeAtomic(path, data)
+}
+
+func ensureScopePerms(dir string, _ KeyScope, files ...string) error {
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return errs.New(errs.EInternal, fmt.Sprintf("vault: chmod dir: %v", err))
+	}
+	for _, f := range files {
+		if _, err := os.Stat(f); err == nil {
+			if err := os.Chmod(f, 0o600); err != nil {
+				return errs.New(errs.EInternal, fmt.Sprintf("vault: chmod file: %v", err))
+			}
+		}
+	}
+	return nil
+}
 
 // checkKeyFile refuses a key file that group or others can reach.
 func checkKeyFile(path string) error {

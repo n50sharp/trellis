@@ -17,9 +17,17 @@ import (
 
 // SYSTEM and Administrators only (architecture K6); dirs inherit to children.
 const (
-	dirSDDL  = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
-	fileSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+	dirSDDL          = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+	fileSDDL         = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+	dpapiDescrPrefix = "trellis-vault:"
 )
+
+func defaultKeyScope() KeyScope {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return KeyScopeMachine
+	}
+	return KeyScopeUser
+}
 
 func ensureDir(dir string) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
@@ -53,6 +61,10 @@ func lockFile(path string) (func(), error) {
 
 // writeAtomic writes a temp file, sets the protected ACL, and moves it over path.
 func writeAtomic(path string, data []byte) error {
+	return writeAtomicForScope(path, data, defaultScopeFn())
+}
+
+func writeAtomicForScope(path string, data []byte, scope KeyScope) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".vault-*.tmp")
 	if err != nil {
 		return err
@@ -71,7 +83,7 @@ func writeAtomic(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = applyACL(tmp.Name(), false)
+		err = applyACLForScope(tmp.Name(), false, scope)
 	}
 	if err != nil {
 		return err
@@ -91,16 +103,26 @@ func writeAtomic(path string, data []byte) error {
 	return nil
 }
 
-// applyACL sets the protected SYSTEM+Administrators DACL (and SYSTEM owner when elevated).
-// A non-elevated test process also keeps its own SID so it can read back what it wrote.
+// applyACL sets the protected DACL for the current process scope.
 func applyACL(path string, isDir bool) error {
+	return applyACLForScope(path, isDir, defaultScopeFn())
+}
+
+// applyACLForScope sets a protected DACL: for KeyScopeUser it grants Full Access to the current
+// user only; for KeyScopeMachine it grants SYSTEM+Administrators (plus current user when
+// non-elevated, and SYSTEM owner when elevated).
+func applyACLForScope(path string, isDir bool, scope KeyScope) error {
 	sddl, inherit := fileSDDL, ""
 	if isDir {
 		sddl, inherit = dirSDDL, "OICI"
 	}
 	tok := windows.GetCurrentProcessToken()
 	priv := tok.IsElevated()
-	if !priv {
+	if scope == KeyScopeUser {
+		if tu, err := tok.GetTokenUser(); err == nil && tu.User.Sid != nil {
+			sddl = fmt.Sprintf("D:P(A;%s;FA;;;%s)", inherit, tu.User.Sid.String())
+		}
+	} else if !priv {
 		if tu, err := tok.GetTokenUser(); err == nil && tu.User.Sid != nil {
 			sddl += fmt.Sprintf("(A;%s;FA;;;%s)", inherit, tu.User.Sid.String())
 		}
@@ -120,7 +142,7 @@ func applyACL(path string, isDir bool) error {
 	access := uint32(windows.READ_CONTROL | windows.WRITE_DAC)
 	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
 	var owner *windows.SID
-	if priv {
+	if scope == KeyScopeMachine && priv {
 		access |= windows.WRITE_OWNER
 		info |= windows.OWNER_SECURITY_INFORMATION
 		if owner, err = windows.CreateWellKnownSid(windows.WinLocalSystemSid); err != nil {
@@ -172,39 +194,76 @@ func enableRestorePrivilege() error {
 	return windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil)
 }
 
-// protectKey wraps the data key with DPAPI machine scope (pattern of accounts.dpapiProtect).
-func protectKey(key []byte) ([]byte, error) {
+// platformProtectKey wraps the data key with DPAPI user or machine scope.
+func platformProtectKey(key []byte, scope KeyScope) ([]byte, error) {
 	in := windows.DataBlob{Size: uint32(len(key))}
 	if len(key) > 0 {
 		in.Data = &key[0]
 	}
+	descr, err := windows.UTF16PtrFromString(dpapiDescrPrefix + string(scope))
+	if err != nil {
+		return nil, err
+	}
 	var out windows.DataBlob
-	flags := uint32(windows.CRYPTPROTECT_LOCAL_MACHINE | windows.CRYPTPROTECT_UI_FORBIDDEN)
-	if err := windows.CryptProtectData(&in, nil, nil, 0, nil, flags, &out); err != nil {
+	flags := uint32(windows.CRYPTPROTECT_UI_FORBIDDEN)
+	if scope == KeyScopeMachine {
+		flags |= windows.CRYPTPROTECT_LOCAL_MACHINE
+	}
+	if err := windows.CryptProtectData(&in, descr, nil, 0, nil, flags, &out); err != nil {
 		return nil, fmt.Errorf("CryptProtectData: %w", err)
 	}
 	runtime.KeepAlive(key)
+	runtime.KeepAlive(descr)
 	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
 	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...), nil
 }
 
-func unprotectKey(blob []byte) ([]byte, error) {
+func platformUnprotectKey(blob []byte) ([]byte, KeyScope, error) {
 	if len(blob) == 0 {
-		return nil, errors.New("empty key blob")
+		return nil, "", errors.New("empty key blob")
 	}
 	in := windows.DataBlob{Size: uint32(len(blob)), Data: &blob[0]}
 	var out windows.DataBlob
-	if err := windows.CryptUnprotectData(&in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); err != nil {
-		return nil, fmt.Errorf("CryptUnprotectData: %w", err)
+	var descrPtr *uint16
+	if err := windows.CryptUnprotectData(&in, &descrPtr, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); err != nil {
+		return nil, "", fmt.Errorf("CryptUnprotectData: %w", err)
 	}
 	runtime.KeepAlive(blob)
+	if descrPtr != nil {
+		defer windows.LocalFree(windows.Handle(unsafe.Pointer(descrPtr)))
+	}
 	plain := unsafe.Slice(out.Data, out.Size)
 	defer func() {
 		clear(plain)
 		_, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
 	}()
-	return append([]byte(nil), plain...), nil
+	var scope KeyScope
+	if descrPtr == nil {
+		scope = KeyScopeMachine // legacy pre-R33 machine-scope DPAPI blob
+	} else {
+		switch windows.UTF16PtrToString(descrPtr) {
+		case dpapiDescrPrefix + string(KeyScopeUser):
+			scope = KeyScopeUser
+		case dpapiDescrPrefix + string(KeyScopeMachine), "":
+			scope = KeyScopeMachine
+		}
+	}
+	return append([]byte(nil), plain...), scope, nil
 }
 
-// checkKeyFile: the DACL set at write time is the guard on Windows; DPAPI binds the key to the machine.
+func ensureScopePerms(dir string, scope KeyScope, files ...string) error {
+	if err := applyACLForScope(dir, true, scope); err != nil {
+		return errs.New(errs.EInternal, fmt.Sprintf("vault: dir ACL: %v", err))
+	}
+	for _, f := range files {
+		if _, err := os.Stat(f); err == nil {
+			if err := applyACLForScope(f, false, scope); err != nil {
+				return errs.New(errs.EInternal, fmt.Sprintf("vault: file ACL: %v", err))
+			}
+		}
+	}
+	return nil
+}
+
+// checkKeyFile: the DACL set at write time is the guard on Windows; DPAPI binds the key to the user or machine.
 func checkKeyFile(string) error { return nil }

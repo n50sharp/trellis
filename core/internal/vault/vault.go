@@ -3,10 +3,12 @@
 // docs/spec/01-prd.md E19-S01, E19-S03).
 //
 // <StateDir>/vault.json holds AES-256-GCM ciphertexts (random 96-bit nonce per value, AAD
-// "<scope>/<name>"); <StateDir>/vault.key holds the 32-byte data key (root 0600 on Linux, DPAPI
-// machine scope with a SYSTEM+Administrators ACL on Windows). Writers take <StateDir>/vault.lock,
-// re-read, and replace vault.json atomically, so `ctl secret` and a running `trellisd serve` never
-// lose an update. Values never appear in errors, logs, List results or ledger events.
+// "<scope>/<name>"); <StateDir>/vault.key holds the 32-byte data key (0600 on Linux in a 0700
+// user- or root-owned dir; DPAPI user scope with user ACL for normal-user Windows runs, or DPAPI
+// machine scope with a SYSTEM+Administrators ACL for elevated/system installs; R33 card 3). Writers
+// take <StateDir>/vault.lock, re-read, and replace vault.json atomically, so `ctl secret` and a
+// running `trellisd serve` never lose an update. Values never appear in errors, logs, List results
+// or ledger events.
 package vault
 
 import (
@@ -45,6 +47,49 @@ const (
 	MaxValue = 64 << 10
 	keySize  = 32
 )
+
+// KeyScope identifies whether the vault data key is wrapped for the OS user or the machine.
+type KeyScope string
+
+const (
+	KeyScopeUser    KeyScope = "user"
+	KeyScopeMachine KeyScope = "machine"
+)
+
+// ParseKeyScope validates a key scope string ("user" or "machine").
+func ParseKeyScope(s string) (KeyScope, error) {
+	switch KeyScope(strings.TrimSpace(s)) {
+	case KeyScopeUser:
+		return KeyScopeUser, nil
+	case KeyScopeMachine:
+		return KeyScopeMachine, nil
+	default:
+		return "", errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid key scope %q (want user or machine)", s))
+	}
+}
+
+// MigrateResult describes the outcome of Migrate without ever exposing key material.
+type MigrateResult struct {
+	Changed    bool     `json:"changed"`
+	FromScope  KeyScope `json:"from_scope,omitempty"`
+	ToScope    KeyScope `json:"to_scope"`
+	BackupPath string   `json:"backup_path,omitempty"`
+}
+
+var (
+	protectKeyFn   = platformProtectKey
+	unprotectKeyFn = platformUnprotectKey
+	defaultScopeFn = defaultKeyScope
+)
+
+func protectKey(key []byte) ([]byte, error) {
+	return protectKeyFn(key, defaultScopeFn())
+}
+
+func unprotectKey(blob []byte) ([]byte, error) {
+	key, _, err := unprotectKeyFn(blob)
+	return key, err
+}
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 
@@ -139,10 +184,11 @@ func (v *Vault) loadKey() ([]byte, error) {
 		if _, err := rand.Read(key); err != nil {
 			return nil, errs.New(errs.EInternal, "vault: generate key")
 		}
-		blob, err := protectKey(key)
+		blob, err := protectKeyFn(key, defaultScopeFn())
 		if err == nil {
 			err = writeAtomic(p, blob)
 		}
+		clear(blob)
 		if err != nil {
 			clear(key)
 			return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: write key file: %v", err))
@@ -155,12 +201,90 @@ func (v *Vault) loadKey() ([]byte, error) {
 	if err := checkKeyFile(p); err != nil {
 		return nil, err
 	}
-	key, err := unprotectKey(raw)
+	key, _, err := unprotectKeyFn(raw)
 	if err != nil || len(key) != keySize {
 		clear(key)
 		return nil, errs.New(errs.EInternal, "vault: key file "+p+" is invalid")
 	}
 	return key, nil
+}
+
+// Migrate re-wraps an existing vault.key for target scope ("user" or "machine"), keeping a backup
+// of the previous wrapped key at <stateDir>/vault.key.bak and updating directory/file permissions.
+// Safe to re-run: if vault.key is already wrapped for target, it only ensures permissions and does
+// not rewrite vault.key or overwrite the backup. Never returns or logs key material.
+func Migrate(stateDir string, target KeyScope) (MigrateResult, error) {
+	if strings.TrimSpace(stateDir) == "" {
+		return MigrateResult{}, errs.New(errs.EBadRequest, "vault: state dir must not be empty")
+	}
+	scope, err := ParseKeyScope(string(target))
+	if err != nil {
+		return MigrateResult{}, err
+	}
+	dir := filepath.Clean(stateDir)
+	p := filepath.Join(dir, KeyFile)
+	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		return MigrateResult{}, errs.New(errs.ENotFound, "vault: no key file "+p)
+	}
+	unlock, err := lockFile(filepath.Join(dir, LockFile))
+	if err != nil {
+		return MigrateResult{}, err
+	}
+	defer unlock()
+
+	if err := checkKeyFile(p); err != nil {
+		return MigrateResult{}, err
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return MigrateResult{}, errs.New(errs.ENotFound, "vault: no key file "+p)
+		}
+		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: read key file: %v", err))
+	}
+	key, curScope, err := unprotectKeyFn(raw)
+	defer clear(key)
+	if err != nil || len(key) != keySize {
+		return MigrateResult{}, errs.New(errs.EInternal, "vault: key file "+p+" is invalid")
+	}
+
+	vaultJSON := filepath.Join(dir, FileName)
+	if curScope == scope {
+		if err := ensureScopePerms(dir, scope, p, vaultJSON); err != nil {
+			return MigrateResult{}, err
+		}
+		return MigrateResult{Changed: false, FromScope: curScope, ToScope: scope}, nil
+	}
+
+	newBlob, err := protectKeyFn(key, scope)
+	if err != nil {
+		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: wrap key for %s: %v", scope, err))
+	}
+	defer clear(newBlob)
+
+	if bytes.Equal(newBlob, raw) {
+		if err := ensureScopePerms(dir, scope, p, vaultJSON); err != nil {
+			return MigrateResult{}, err
+		}
+		return MigrateResult{Changed: false, FromScope: curScope, ToScope: scope}, nil
+	}
+
+	bakPath := filepath.Join(dir, KeyFile+".bak")
+	if err := writeAtomicForScope(bakPath, raw, scope); err != nil {
+		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: write key backup: %v", err))
+	}
+	if err := writeAtomicForScope(p, newBlob, scope); err != nil {
+		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: write key file: %v", err))
+	}
+	if err := ensureScopePerms(dir, scope, p, vaultJSON); err != nil {
+		return MigrateResult{}, err
+	}
+	return MigrateResult{
+		Changed:    true,
+		FromScope:  curScope,
+		ToScope:    scope,
+		BackupPath: bakPath,
+	}, nil
 }
 
 // load re-reads vault.json; callers hold v.mu and the lock file.
