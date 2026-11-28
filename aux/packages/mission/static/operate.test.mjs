@@ -1293,7 +1293,7 @@ test("R41: operate progress bar keeps working after mountDynamicSlots destroys a
       ok: true,
       status: 200,
       json: async () => {
-        if (url.includes("/missions")) {
+        if (/\/missions(\?|$)/.test(url)) {
           return {
             login: "owner@example.test",
             missions: [{ mission_id: "m-1", name: "Alpha", stage: "setting_up", status: "active" }],
@@ -1305,7 +1305,7 @@ test("R41: operate progress bar keeps working after mountDynamicSlots destroys a
         return { panes: [], board: null };
       },
     };
-    if (url.includes("/missions")) {
+    if (/\/missions(\?|$)/.test(url)) {
       missionCalls += 1;
       if (missionCalls === 2) {
         return new Promise((resolve) => {
@@ -1450,4 +1450,106 @@ test("R34: operate.html menu has Restart agents and Restart Trellis with confirm
   assert.equal(reconnected, true);
   assert.ok(calls.some((c) => c.method === "POST" && c.url === "/ops/restart"));
   op.close();
+});
+
+// R44: what each canvas slot shows is stored on the main machine; two screens on one mission show the same apps in the same slots.
+test("R44: two screens follow one shared canvas state: slots, owner apps and apps an agent opened", async () => {
+  const server = { slots: {}, owner_panes: [], agent_panes: [], n: 0 };
+  const key = (p) => `${p.node_id}\0${p.pane_id}`;
+  const view = () => ({ rev: JSON.stringify([server.slots, server.owner_panes, server.agent_panes]), slots: server.slots, owner_panes: server.owner_panes, agent_panes: server.agent_panes });
+  const base = (calls) => makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /canvas/?pane=n1%00p-own&embed=1": () => ({ status: 200, body: {} }),
+    "GET /canvas/?pane=n1%00p-agent&embed=1": () => ({ status: 200, body: {} }),
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "n1", host: "node-1", online: true, state: "active" }] } }),
+    "GET /mission/api/missions/m-1/open-app?node_id=n1": () => ({ status: 200, body: { apps: [] } }),
+    "POST /mission/api/missions/m-1/open-app": (b) => ({ status: 200, body: { pane_id: "p-own", node_id: b.node_id, url: b.url } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  }, calls);
+  function screen() {
+    const doc = makeOperateDom();
+    const inner = base();
+    const timers = [];
+    const fetch = async (url, init = {}) => {
+      const method = (init.method || "GET").toUpperCase();
+      const u = new URL(url, "http://x");
+      if (u.pathname === "/mission/api/missions/m-1/canvas-state") {
+        if (method === "POST") {
+          const b = JSON.parse(init.body);
+          if (b.op === "slot") server.slots = { ...server.slots, [b.slot]: b.key };
+          if (b.op === "add_pane") {
+            server.owner_panes = [...server.owner_panes.filter((p) => key(p) !== key(b.pane)), b.pane];
+            if (b.slot) server.slots = { ...server.slots, [b.slot]: key(b.pane) };
+          }
+          if (b.op === "remove_pane") {
+            server.owner_panes = server.owner_panes.filter((p) => key(p) !== b.key);
+            server.slots = Object.fromEntries(Object.entries(server.slots).map(([s, k]) => [s, k === b.key ? "" : k]));
+          }
+        }
+        const v = view();
+        const body = u.searchParams.get("rev") === v.rev ? { rev: v.rev, unchanged: true } : v;
+        return { ok: true, status: 200, json: async () => body };
+      }
+      return inner.fetch(url, init);
+    };
+    const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" }, canvasSetInterval: (fn) => (timers.push(fn), timers.length), canvasClearInterval: () => {} });
+    return { doc, op, poll: async () => { for (const t of timers) await t(); await tick(); } };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const a = screen();
+  const b = screen();
+  await a.op.ready;
+  await b.op.ready;
+  const values = (s, id) => s.doc.getElementById(id).querySelectorAll("option").map((o) => o.value);
+
+  // screen A: the owner opens an app into Canvas 2
+  const slot = a.doc.getElementById("open-app-slot-second");
+  slot.querySelector(".open-app-btn").click();
+  await tick();
+  const url = slot.querySelector(".open-app-url");
+  url.value = "http://wiki.lan:3000/";
+  url.dispatch("input");
+  const box = slot.querySelector(".open-app-allow-box");
+  box.checked = true;
+  box.dispatch("change");
+  slot.querySelector(".open-app-open").click();
+  await tick();
+  await tick();
+  assert.equal(server.slots.second, "n1\0p-own", "the slot is stored on the main machine, not in the browser");
+  assert.equal(a.doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-own"));
+  assert.notEqual(b.doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-own"), "B has not looked yet");
+
+  // screen B follows on its next poll: same slot, same app, in both pickers
+  await b.poll();
+  assert.equal(b.doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-own"), "B shows the same app in Canvas 2");
+  assert.equal(b.doc.getElementById("pane-picker-second").value, "n1\0p-own");
+  assert.ok(values(b, "pane-picker-main").includes("n1\0p-own"));
+
+  // an agent opens an app into Main canvas on the main machine: both screens pick it up, in the pickers and the slot
+  server.agent_panes = [{ pane_id: "p-agent", node_id: "n1", app: "https://helper.test", url: "https://helper.test/", title: "helper.test", source: "mission_task", agent_id: "helper" }];
+  server.slots = { ...server.slots, main: "n1\0p-agent" };
+  await a.poll();
+  await b.poll();
+  for (const s of [a, b]) {
+    assert.equal(s.doc.getElementById("pane-picker-main").value, "n1\0p-agent");
+    assert.equal(s.doc.getElementById("canvas-frame-main").src, embedCanvasHref("n1\0p-agent"));
+    assert.ok(values(s, "pane-picker-second").includes("n1\0p-agent"), "the agent's app is in the picker");
+  }
+  const second = a.doc.getElementById("canvas-frame-second").src;
+
+  // A picks "No pane" for Main canvas: B follows, and Canvas 2 was not reloaded by the polls
+  const pickerA = a.doc.getElementById("pane-picker-main");
+  pickerA.value = "";
+  pickerA.dispatch("change");
+  await tick();
+  assert.equal(server.slots.main, "");
+  await b.poll();
+  assert.equal(b.doc.getElementById("canvas-frame-main").hidden, true);
+  assert.equal(b.doc.getElementById("canvas-frame-second").src, second);
+  a.op.close();
+  b.op.close();
 });

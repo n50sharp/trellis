@@ -6,6 +6,8 @@
 
 import { paneTools, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
+type AgentCanvas = "main" | "canvas2";
+
 /** The core calls the pane host needs (CoreClient in production). */
 export interface PaneCore {
   call<R>(method: string, params: Record<string, unknown>, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<R>;
@@ -23,7 +25,7 @@ export function paneCoreFrom(client: unknown): PaneCore {
 }
 
 // Slightly above the tool timeouts in @trellis/tools pane.ts so the tool, not the transport, reports a timeout.
-const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: 185_000, lease: 15_000, list: 8_000 } as const;
+const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: 185_000, lease: 15_000, list: 8_000, canvas: 15_000 } as const;
 
 /** PaneToolHost that reaches the A10 controller on this node through the core. */
 export class CorePaneHost implements PaneToolHost {
@@ -33,8 +35,8 @@ export class CorePaneHost implements PaneToolHost {
     this.core = core;
   }
 
-  open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number } }): Promise<{ pane: PaneView; snapshot?: string }> {
-    return this.core.call("pane.open", { agent_id: p.agentId, ...(p.sessionId ? { session_id: p.sessionId } : {}), url: p.url, ...(p.viewport ? { viewport: p.viewport } : {}) }, { timeoutMs: TIMEOUT_MS.open });
+  open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }): Promise<{ pane: PaneView; snapshot?: string }> {
+    return this.core.call("pane.open", { agent_id: p.agentId, ...(p.canvas ? { canvas: p.canvas } : {}), ...(p.sessionId ? { session_id: p.sessionId } : {}), url: p.url, ...(p.viewport ? { viewport: p.viewport } : {}) }, { timeoutMs: TIMEOUT_MS.open });
   }
 
   snapshot(paneId: string, agentId: string, opts: { full?: boolean } = {}): Promise<{ text: string; url: string; note?: string }> {
@@ -51,6 +53,10 @@ export class CorePaneHost implements PaneToolHost {
 
   yieldLease(paneId: string, agentId: string, reason?: string): Promise<PaneLeaseView> {
     return this.core.call("pane.lease", { agent_id: agentId, pane_id: paneId, op: "yield", ...(reason ? { reason } : {}) }, { timeoutMs: TIMEOUT_MS.lease });
+  }
+
+  canvasShow(paneId: string, agentId: string, canvas: AgentCanvas): Promise<{ pane_id: string; canvas: AgentCanvas }> {
+    return this.core.call("pane.canvas_show", { agent_id: agentId, pane_id: paneId, canvas }, { timeoutMs: TIMEOUT_MS.canvas });
   }
 
   async list(agentId: string): Promise<PaneView[]> {
@@ -84,7 +90,7 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
   return undefined;
 }
 
-/** The pane tools to register: all five when the node has panes, none otherwise. */
+/** The pane tools to register: all six when the node has panes, none otherwise. */
 export function agentPaneTools(host: PaneToolHost | undefined): ToolSpec[] {
   return host ? paneTools(() => host) : [];
 }

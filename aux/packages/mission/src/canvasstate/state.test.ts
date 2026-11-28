@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { cleanRow, createCanvasState, createMinionCanvas, paneKey } from "./index.ts";
+
+test("slots and owner apps are kept per mission, survive a restart, and removing an app empties its slot", async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cs-")), "canvas-state.json");
+  const row = { pane_id: "p1", node_id: "n1", url: "http://a.test/" };
+  const s = createCanvasState({ file, livePanes: () => [{ pane_id: "p9", node_id: "n1", agent_id: "helper" }, row] });
+  await s.addOwnerPane("m1", row, "second");
+  await s.setSlot("m1", "main", paneKey({ node_id: "n1", pane_id: "p9" }));
+  const v = await s.view("m1");
+  assert.deepEqual(v.slots, { second: "n1\0p1", main: "n1\0p9" });
+  assert.deepEqual(v.agent_panes.map((p) => p.pane_id), ["p9"], "an owner app is not listed twice");
+  assert.deepEqual((await s.view("m2")).slots, {}, "another mission is untouched");
+  const again = await createCanvasState({ file }).view("m1");
+  assert.deepEqual(again.slots, v.slots, "stored on the machine, read back after a restart");
+  assert.notEqual((await createCanvasState({ file, livePanes: () => [] }).view("m1")).rev, v.rev, "rev follows the content");
+  await s.removeOwnerPane("m1", "n1\0p1");
+  assert.equal((await s.view("m1")).slots.second, "");
+});
+
+test("cleanRow keeps only known fields and needs pane_id and node_id", () => {
+  assert.equal(cleanRow({ pane_id: "p" }), null);
+  assert.deepEqual(cleanRow({ pane_id: "p", node_id: "n", title: "t", evil: "x" }), { pane_id: "p", node_id: "n", title: "t" });
+});
+
+test("minion canvas: nothing chosen reads empty, then the last set value", () => {
+  const c = createMinionCanvas();
+  assert.deepEqual(c.get(), {});
+  c.setMain("n\0p");
+  assert.deepEqual(c.get(), { main: "n\0p" });
+  c.setMain("");
+  assert.deepEqual(c.get(), { main: "" });
+});

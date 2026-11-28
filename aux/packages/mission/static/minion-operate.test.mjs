@@ -522,6 +522,51 @@ test("R34: minion-operate.html menu has Restart agents and Restart Trellis with 
   page.close();
 });
 
+// R44 item 4: the minion page's canvas shows the same pane on every screen; an agent's pane (canvas main) is picked up too.
+test("R44: two screens on the minion page follow one shared canvas pane; an agent's main-canvas pane shows on both", async () => {
+  const shared = { main: undefined };
+  const panes = { panes: PANES };
+  const mkFetch = () => async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (url === "/mission/api/minion/canvas") {
+      if (method === "POST") shared.main = JSON.parse(init.body).key;
+      return { ok: true, status: 200, json: async () => (shared.main === undefined ? {} : { main: shared.main }) };
+    }
+    return canvasFetch(panes)(url, init);
+  };
+  const a = makeDom();
+  const b = makeDom();
+  const pa = mountMinionOperate({ doc: a.doc, fetch: mkFetch(), pollMs: 0 });
+  const pb = mountMinionOperate({ doc: b.doc, fetch: mkFetch(), pollMs: 0 });
+  await pa.ready;
+  await pb.ready;
+  assert.equal(pb.state().selected, "n-1\0p3", "no shared choice yet: both show the newest");
+
+  a.picker.value = "n-1\0p2";
+  a.picker.dispatch("change");
+  await pb.refresh();
+  assert.equal(shared.main, "n-1\0p2", "kept on the machine");
+  assert.equal(pb.state().selected, "n-1\0p2");
+  assert.equal(b.frame.getAttribute("src"), "/canvas/?pane=n-1%00p2&embed=1", "B shows what A chose");
+
+  // an agent opens a pane straight into the canvas: the machine names it by pane id only
+  shared.main = "\0p1";
+  await pa.refresh();
+  await pb.refresh();
+  for (const [p, d] of [[pa, a], [pb, b]]) {
+    assert.equal(p.state().selected, "n-1\0p1");
+    assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00p1&embed=1");
+  }
+
+  // No pane on one screen empties the other
+  b.picker.value = "";
+  b.picker.dispatch("change");
+  await pa.refresh();
+  assert.equal(a.frame.hidden, true);
+  pa.close();
+  pb.close();
+});
+
 test("R46: minion-operate.css stretches Main Canvas card to full row height like Agent Chat while keeping 16:9 canvas-view scroll (R37)", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
   assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/s);

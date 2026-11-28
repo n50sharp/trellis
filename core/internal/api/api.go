@@ -144,6 +144,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"pane.act":                  {PermAgent, PermAux},
 	"pane.lease":                {PermAgent, PermAux},
 	"pane.list":                 {PermAgent, PermAux},
+	"pane.canvas_show":          {PermAgent, PermAux},
 	"proc.signal":               {PermAux, PermAdmin},
 	"proc.list":                 {PermAux, PermAdmin},
 	"bus.attach":                {PermAux},
@@ -1031,7 +1032,7 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 			return res, 0, nil
 		}
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "provider setup is not configured on this node")
-	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list":
+	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list", "pane.canvas_show":
 		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
 	default:
 		if out, code, e, ok := s.dispatchTail(method, params); ok {

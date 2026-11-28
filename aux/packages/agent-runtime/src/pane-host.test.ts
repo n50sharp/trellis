@@ -73,6 +73,7 @@ test("node with panes: the five pane tools are registered and call the core with
     if (method === "pane.act") return { result: { ok: false, step: 1, kind: "click", summary: "clicked e1", error: { code: "E_STALE_REF", message: "stale_ref: e1 is gone" } } };
     if (method === "pane.snapshot") return { result: { text: "[e2] link Next", url: "https://app.test/2", lease: PANE.lease } };
     if (method === "pane.lease") return { result: { state: "paused", holder: "owner" } };
+    if (method === "pane.canvas_show") return { result: { pane_id: "p1", canvas: "canvas2" } };
     return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
   });
   try {
@@ -81,7 +82,7 @@ test("node with panes: the five pane tools are registered and call the core with
     const reg = new Registry();
     for (const t of agentPaneTools(host)) reg.register(t);
     const c = ctx();
-    assert.deepEqual((await reg.availability(c)).available.map((t) => t.name).sort(), ["pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
+    assert.deepEqual((await reg.availability(c)).available.map((t) => t.name).sort(), ["canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
 
     const open = await reg.runTool("pane_open", { url: "https://app.test/" }, c);
     assert.match(text(open), /pane p1 open on https:\/\/app\.test/);
@@ -95,6 +96,11 @@ test("node with panes: the five pane tools are registered and call the core with
     assert.match(text(await reg.runTool("pane_lease", { pane_id: "p1", op: "yield", reason: "stuck" }, c)), /lease paused/);
     assert.deepEqual(core.calls.find((x) => x.method === "pane.lease")!.params, { agent_id: "coder", pane_id: "p1", op: "yield", reason: "stuck" });
     assert.match(text(await reg.runTool("pane_list", {}, c)), /p1 https:\/\/app\.test/);
+
+    await reg.runTool("pane_open", { url: "https://app.test/", canvas: "main" }, c);
+    assert.deepEqual(core.calls.filter((x) => x.method === "pane.open")[1]!.params, { agent_id: "coder", session_id: "s-1", url: "https://app.test/", canvas: "main" });
+    assert.match(text(await reg.runTool("canvas_show", { pane_id: "p1", canvas: "canvas2" }, c)), /Canvas 2/);
+    assert.deepEqual(core.calls.find((x) => x.method === "pane.canvas_show")!.params, { agent_id: "coder", pane_id: "p1", canvas: "canvas2" });
   } finally {
     await core.close();
   }

@@ -1,0 +1,120 @@
+// R44 + D17: what each Operation canvas slot (Main canvas, Canvas 2) shows for a mission lives on the main machine, not in
+// a browser. Every open screen reads this one state (GET .../canvas-state, polled every ~2 s with the last rev) and writes
+// to it (POST), so two browsers show the same apps in the same slots. The pane rows are the apps the owner opened with
+// Open app (owner_panes) plus the apps any agent opened (agent_panes, read live from the pane controller, so a chat helper's
+// or task agent's pane is in the pickers of every screen). Slot values: undefined = never chosen (the page picks a default),
+// "" = explicitly empty, else the pane key `<node_id>\0<pane_id>`.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+export type SlotName = "main" | "second";
+
+export interface CanvasPaneRow {
+  pane_id: string;
+  node_id: string;
+  node_name?: string;
+  title?: string;
+  origin?: string;
+  app?: string;
+  url?: string;
+  source?: string;
+  opened_by?: string;
+  agent_id?: string;
+  nav_error?: unknown;
+}
+
+export interface CanvasView {
+  rev: string;
+  slots: { main?: string; second?: string };
+  owner_panes: CanvasPaneRow[];
+  agent_panes: CanvasPaneRow[];
+}
+
+interface MissionRec {
+  slots: { main?: string; second?: string };
+  owner_panes: CanvasPaneRow[];
+}
+
+export const paneKey = (p: { node_id?: string; pane_id?: string }): string => `${p.node_id ?? ""}\0${p.pane_id ?? ""}`;
+
+const str = (v: unknown, max = 600): string | undefined => (typeof v === "string" && v ? v.slice(0, max) : undefined);
+
+/** Takes only the known fields, so a screen cannot stash arbitrary data in the shared state. */
+export function cleanRow(raw: unknown): CanvasPaneRow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const pane_id = str(r.pane_id, 128);
+  const node_id = str(r.node_id, 128);
+  if (!pane_id || !node_id) return null;
+  const out: CanvasPaneRow = { pane_id, node_id };
+  for (const k of ["node_name", "title", "origin", "app", "url", "source", "opened_by", "agent_id"] as const) {
+    const v = str(r[k], 2048);
+    if (v) out[k] = v;
+  }
+  if (r.nav_error && typeof r.nav_error === "object") out.nav_error = r.nav_error;
+  return out;
+}
+
+export interface CanvasStateDeps {
+  /** JSON file for the state (stateDir/canvas-state.json); memory only without it. */
+  file?: string;
+  /** The agents' live panes on the main machine (the pane controller's list), as rows. */
+  livePanes?: () => Promise<CanvasPaneRow[]> | CanvasPaneRow[];
+}
+
+export interface CanvasState {
+  view(missionId: string): Promise<CanvasView>;
+  setSlot(missionId: string, slot: SlotName, key: string): Promise<void>;
+  addOwnerPane(missionId: string, row: CanvasPaneRow, slot?: SlotName): Promise<void>;
+  removeOwnerPane(missionId: string, key: string): Promise<void>;
+}
+
+export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
+  let recs: Record<string, MissionRec> = {};
+  if (d.file) {
+    try {
+      const v = JSON.parse(fs.readFileSync(d.file, "utf8")) as unknown;
+      if (v && typeof v === "object" && !Array.isArray(v)) recs = v as Record<string, MissionRec>;
+    } catch { /* first run, or an unreadable file: start empty */ }
+  }
+  const rec = (id: string): MissionRec => (recs[id] ??= { slots: {}, owner_panes: [] });
+  const save = (): void => {
+    if (!d.file) return;
+    fs.mkdirSync(path.dirname(d.file), { recursive: true });
+    fs.writeFileSync(`${d.file}.tmp`, JSON.stringify(recs));
+    fs.renameSync(`${d.file}.tmp`, d.file);
+  };
+  return {
+    async view(missionId) {
+      const r = rec(missionId);
+      const owned = new Set(r.owner_panes.map(paneKey));
+      const live = (await Promise.resolve(d.livePanes?.() ?? [])) ?? [];
+      const agent_panes = live.filter((p) => !owned.has(paneKey(p)));
+      const liveKeys = new Set(live.map(paneKey));
+      const slots: CanvasView["slots"] = {};
+      for (const s of ["main", "second"] as const) if (r.slots[s] !== undefined) slots[s] = r.slots[s];
+      const body = { slots, owner_panes: r.owner_panes, agent_panes };
+      const rev = crypto.createHash("sha1").update(JSON.stringify(body)).digest("hex").slice(0, 12);
+      return { rev, ...body };
+    },
+    async setSlot(missionId, slot, key) {
+      rec(missionId).slots[slot] = key;
+      save();
+    },
+    async addOwnerPane(missionId, row, slot) {
+      const r = rec(missionId);
+      const at = r.owner_panes.findIndex((p) => paneKey(p) === paneKey(row));
+      if (at >= 0) r.owner_panes[at] = row;
+      else r.owner_panes.push(row);
+      if (slot) r.slots[slot] = paneKey(row);
+      save();
+    },
+    async removeOwnerPane(missionId, key) {
+      const r = rec(missionId);
+      r.owner_panes = r.owner_panes.filter((p) => paneKey(p) !== key);
+      for (const s of ["main", "second"] as const) if (r.slots[s] === key) r.slots[s] = "";
+      save();
+    },
+  };
+}

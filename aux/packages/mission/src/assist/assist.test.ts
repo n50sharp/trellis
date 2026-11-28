@@ -434,3 +434,11 @@ test("D12 #8: a session past the size limit rolls to a fresh runtime session tha
   assert.equal((await a.history("operate", "m1")).length, 4, "one chat log across the roll");
   assert.doesNotMatch(s.prompts[0]!, /Conversation so far/);
 });
+
+test("D17: the prompt names the real UI path for opening an app and never invents a menu item", () => {
+  const p = assistPrompt("operate", "open the dashboard in the main canvas", {});
+  assert.match(p, /Open app button in the header of Main canvas or of Canvas 2/);
+  assert.match(p, /pane_open takes canvas main \(Main canvas\) or canvas2 \(Canvas 2\)/);
+  assert.match(p, /canvas_show/);
+  assert.match(p, /Never invent other menu items/);
+});

@@ -39,6 +39,21 @@ type PaneOpenParams struct {
 	SessionID string        `json:"session_id,omitempty"`
 	URL       string        `json:"url"`
 	Viewport  *PaneViewport `json:"viewport,omitempty"`
+	// Canvas opens the pane straight into an Operation canvas slot: "main" or "canvas2" (D17). Empty: no slot.
+	Canvas string `json:"canvas,omitempty"`
+}
+
+// PaneCanvasShowParams are the pane.canvas_show parameters: show an already open pane of this agent in a slot.
+type PaneCanvasShowParams struct {
+	AgentID string `json:"agent_id,omitempty"`
+	PaneID  string `json:"pane_id"`
+	Canvas  string `json:"canvas"` // main | canvas2
+}
+
+// PaneCanvasShowResult is the pane.canvas_show result.
+type PaneCanvasShowResult struct {
+	PaneID string `json:"pane_id"`
+	Canvas string `json:"canvas"`
 }
 
 // PaneSnapshotParams are the pane.snapshot parameters.
@@ -139,12 +154,16 @@ type PaneListResult struct {
 }
 
 var paneCallTimeout = map[string]time.Duration{
-	"pane.open":     60 * time.Second,
-	"pane.snapshot": 30 * time.Second,
-	"pane.act":      180 * time.Second, // an approval may take up to 120 s
-	"pane.lease":    10 * time.Second,
-	"pane.list":     5 * time.Second,
+	"pane.open":        60 * time.Second,
+	"pane.snapshot":    30 * time.Second,
+	"pane.act":         180 * time.Second, // an approval may take up to 120 s
+	"pane.lease":       10 * time.Second,
+	"pane.list":        5 * time.Second,
+	"pane.canvas_show": 10 * time.Second,
 }
+
+// paneCanvasSlot reports whether c names an Operation canvas slot ("" is allowed for pane.open: no slot).
+func paneCanvasSlot(c string) bool { return c == "main" || c == "canvas2" }
 
 // paneSocketPath is s.PaneSocket, else $TRELLIS_PANE_SOCKET, else DefaultPaneSocket.
 func (s *Server) paneSocketPath() string {
@@ -180,6 +199,9 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		}
 		if p.AgentID, e = paneAgent(method, agentID, p.AgentID); e != nil {
 			return nil, rpcCodeServerError, e
+		}
+		if p.Canvas != "" && !paneCanvasSlot(p.Canvas) {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, `pane.open: canvas must be "main" or "canvas2"`)
 		}
 		fwd = p
 	case "pane.snapshot":
@@ -219,6 +241,21 @@ func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw
 		}
 		if p.Op != "yield" {
 			return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, "pane.lease: the agent may only yield a pane")
+		}
+		if p.AgentID, e = paneAgent(method, agentID, p.AgentID); e != nil {
+			return nil, rpcCodeServerError, e
+		}
+		fwd = p
+	case "pane.canvas_show":
+		var p PaneCanvasShowParams
+		if e := decodePaneParams(method, raw, &p); e != nil {
+			return nil, rpcCodeInvalidParams, e
+		}
+		if e := needPaneID(method, p.PaneID); e != nil {
+			return nil, rpcCodeInvalidParams, e
+		}
+		if !paneCanvasSlot(p.Canvas) {
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, `pane.canvas_show: canvas must be "main" or "canvas2"`)
 		}
 		if p.AgentID, e = paneAgent(method, agentID, p.AgentID); e != nil {
 			return nil, rpcCodeServerError, e

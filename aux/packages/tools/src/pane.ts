@@ -9,6 +9,8 @@ import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 
 export type PaneSource = "owner_open_app" | "mission_task" | "browser_ext";
 export type PaneCanvasSlot = "main" | "second" | "none";
+/** The slot names an agent uses (D17): the Operation page's Main canvas and Canvas 2. */
+export type AgentCanvas = "main" | "canvas2";
 
 export interface PaneLeaseView {
   state: "agent" | "human" | "paused";
@@ -45,10 +47,12 @@ export interface PaneActView extends PaneStepView {
 
 /** What the tools need from A10 (implemented by @trellis/pane PaneController). Errors carry `code`. */
 export interface PaneToolHost {
-  open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number } }): Promise<{ pane: PaneView; snapshot?: string }>;
+  open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }): Promise<{ pane: PaneView; snapshot?: string }>;
   snapshot(paneId: string, agentId: string, opts?: { full?: boolean }): Promise<{ text: string; url: string; note?: string }>;
   act(paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }): Promise<PaneActView>;
   yieldLease(paneId: string, agentId: string, reason?: string): Promise<PaneLeaseView>;
+  /** D17: show an already open pane of this agent in a canvas slot (recorded in the ledger as this tool call). */
+  canvasShow(paneId: string, agentId: string, canvas: AgentCanvas): Promise<{ pane_id: string; canvas: AgentCanvas }>;
   /** Sync for the in-process controller; a Promise when the host proxies over the core (agent-runtime). */
   list(agentId: string): PaneView[] | Promise<PaneView[]>;
 }
@@ -97,7 +101,7 @@ function leaseLine(l: PaneLeaseView): string {
   return `lease ${l.state}, holder ${l.holder}`;
 }
 
-/** The five pane tools bound to a host resolver (aux-node passes its PaneController, T096). */
+/** The six pane tools bound to a host resolver (aux-node passes its PaneController, T096). */
 export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined): ToolSpec[] {
   const available = (ctx: ToolContext) => (host(ctx) ? true : "no pane controller on this node");
   const need = (ctx: ToolContext): PaneToolHost => {
@@ -107,17 +111,17 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
   };
   const base = { toolset: "pane", available, policy: () => null, parallelSafe: false } as const;
 
-  const paneOpen: ToolSpec<{ url: string; viewport?: { w: number; h: number } }> = {
+  const paneOpen: ToolSpec<{ url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }> = {
     ...base,
     name: "pane_open",
-    description: "Open a web app in a new browser pane you control (one isolated profile per app). Returns the pane id and a first snapshot of the page.",
-    schema: obj({ url: str({ minLength: 1, maxLength: 2048 }), viewport: opt(obj({ w: int({ minimum: 320, maximum: 3840 }), h: int({ minimum: 240, maximum: 2160 }) })) }),
+    description: "Open a web app in a new browser pane you control (one isolated profile per app). Returns the pane id and a first snapshot of the page. canvas (main or canvas2) shows it straight in the owner's Main canvas or Canvas 2 on the Operation page; leave it out to keep the pane off the canvas.",
+    schema: obj({ url: str({ minLength: 1, maxLength: 2048 }), viewport: opt(obj({ w: int({ minimum: 320, maximum: 3840 }), h: int({ minimum: 240, maximum: 2160 }) })), canvas: opt(oneOf(["main", "canvas2"])) }),
     timeoutMs: 60_000,
     maxResultBytes: 64_000,
     replay: "unsafe",
     async run(a, ctx) {
-      const r = await need(ctx).open({ agentId: ctx.agentId, sessionId: ctx.sessionId, url: a.url, ...(a.viewport ? { viewport: a.viewport } : {}) }).catch(err);
-      return { text: `pane ${r.pane.pane_id} open on ${r.pane.app}, ${leaseLine(r.pane.lease)}${r.snapshot ? `\n\n${r.snapshot}` : ""}`, details: { pane: r.pane } };
+      const r = await need(ctx).open({ agentId: ctx.agentId, sessionId: ctx.sessionId, url: a.url, ...(a.viewport ? { viewport: a.viewport } : {}), ...(a.canvas ? { canvas: a.canvas } : {}) }).catch(err);
+      return { text: `pane ${r.pane.pane_id} open on ${r.pane.app}${a.canvas ? ` in ${a.canvas === "main" ? "Main canvas" : "Canvas 2"}` : ""}, ${leaseLine(r.pane.lease)}${r.snapshot ? `\n\n${r.snapshot}` : ""}`, details: { pane: r.pane } };
     },
   };
 
@@ -233,5 +237,19 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     },
   };
 
-  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList];
+  const canvasShow: ToolSpec<{ pane_id: string; canvas: AgentCanvas }> = {
+    ...base,
+    name: "canvas_show",
+    description: "Show one of your open panes in the owner's Main canvas (main) or Canvas 2 (canvas2) on the Operation page; whatever that slot showed before is replaced and stays in the app pickers. Every open screen follows.",
+    schema: obj({ pane_id: str({ minLength: 1, maxLength: 128 }), canvas: oneOf(["main", "canvas2"]) }),
+    timeoutMs: 15_000,
+    maxResultBytes: 4_000,
+    replay: "unsafe",
+    async run(a, ctx) {
+      const r = await need(ctx).canvasShow(a.pane_id, ctx.agentId, a.canvas).catch(err);
+      return { text: `pane ${r.pane_id} now shows in ${r.canvas === "main" ? "Main canvas" : "Canvas 2"}`, details: r };
+    },
+  };
+
+  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow];
 }

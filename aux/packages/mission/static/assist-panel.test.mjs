@@ -860,6 +860,39 @@ test("New chat hides and disables button when /assist/new returns 404 without cl
   assert.match(host.querySelector(".assist-error")?.textContent ?? "", /not supported/i);
 });
 
+// R44: Agent Chat history is the same on every screen: a message sent on one screen shows on the others without a reload.
+test("R44: two screens share the chat: a message sent on one appears on the other within a poll, once, in order", async () => {
+  const server = [];
+  const mk = () => {
+    const { doc, host } = makeHost();
+    const { fetch } = makeFakeFetch({
+      "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: server.map((m) => ({ ...m })) } }),
+      "POST /mission/api/assist": (b) => {
+        server.push({ msg_id: "am_1o", role: "owner", text: b.text, at: "2026-11-28T10:00:00.000Z" }, { msg_id: "am_1", role: "agent", text: `done: ${b.text}`, at: "2026-11-28T10:00:01.000Z" });
+        return { status: 200, body: { msg_id: "am_1", say: `done: ${b.text}`, patch: null } };
+      },
+    });
+    const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, pollMs: 10, idlePollMs: 10 });
+    return { host, panel, doc };
+  };
+  const a = mk();
+  const b = mk();
+  await a.panel.ready;
+  await b.panel.ready;
+  const lines = (s) => s.host.querySelectorAll(".assist-msg-text").map((n) => n.textContent);
+  const input = a.host.querySelector(".assist-input");
+  input.value = "open the wiki";
+  a.host.querySelector(".assist-form").dispatch("submit");
+  await settle(150);
+  const la = lines(a);
+  const lb = lines(b);
+  assert.equal(la.filter((t) => t === "open the wiki").length, 1, "sender: its own line once");
+  assert.equal(la.filter((t) => t.includes("done: open the wiki")).length, 1, "sender: the reply once");
+  assert.equal(lb.filter((t) => t === "open the wiki").length, 1, "other screen: the owner line once");
+  assert.equal(lb.filter((t) => t === "done: open the wiki").length, 1, "other screen: the reply once");
+  assert.ok(lb.findIndex((t) => t.includes("done:")) > lb.findIndex((t) => t === "open the wiki"), "in order");
+});
+
 // ---- R45: Talk to picker ----
 const AGENTS = {
   "GET /mission/api/m-1/chat/agents": () => ({

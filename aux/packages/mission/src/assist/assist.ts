@@ -138,7 +138,10 @@ const PANE_HELP =
   "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
   "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords. " +
   "(6) Never say an action is done unless a step in this turn ran and the fresh screen shows the result. If a step failed or none ran, say so plainly. " +
-  "(7) Answer with ONE JSON object and stop right after its closing brace: never repeat these instructions or add text after it.";
+  "(7) Answer with ONE JSON object and stop right after its closing brace: never repeat these instructions or add text after it. " +
+  "(8) To put an app on the owner's screen, say the real path: the Open app button in the header of Main canvas or of Canvas 2 (it is not in the Menu), type the address and press Open; " +
+  "the app then shows in that canvas and in both app pickers. Never invent other menu items or buttons. If you have the pane_open tool, pane_open takes canvas main (Main canvas) or canvas2 (Canvas 2) and opens the app straight there, and canvas_show shows an already open pane in a canvas; both are recorded in the ledger. " +
+  "Without those tools, give the owner those Open app steps instead of saying you cannot.";
 
 export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[]): string {
   const lines = [

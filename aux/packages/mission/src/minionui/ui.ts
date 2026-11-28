@@ -3,6 +3,7 @@
 // atomic tmp+rename), answers GET /mission/api/flow and POST /mission/api/flow/{finish,reset} in the contract's shape
 // with role "minion", and serves the join page, the assigned-task list and the Agent Chat of the minion page.
 // Steps on a minion: welcome -> join -> operate. Secrets never go in the record (the AI key stays in the vault).
+import { minionCanvas } from "../canvasstate/minion.ts";
 import type { ToolFeed } from "../terminal/toolfeed.ts";
 import fs from "node:fs";
 import type http from "node:http";
@@ -352,6 +353,14 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const u = await (deps.contextMeter ?? nodeContextMeter()).usage(key || "minion");
         if (!u) throw err("E_NOT_FOUND", "no agent session on this machine yet");
         return json(res, 200, { used: u.used, budget: u.budget, window: u.window, model: u.model }), true;
+      }
+      if (p === "/mission/api/minion/canvas") {
+        if (m === "POST") {
+          const b = await readBody(req);
+          if (typeof b.key !== "string" || b.key.length > 600) throw err("E_BAD_REQUEST", "key must be a string");
+          minionCanvas.setMain(b.key);
+        } else if (m !== "GET") throw err("E_BAD_REQUEST", "method not allowed");
+        return json(res, 200, minionCanvas.get()), true;
       }
       if (p === "/mission/api/minion/tasks" && m === "GET") {
         return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;

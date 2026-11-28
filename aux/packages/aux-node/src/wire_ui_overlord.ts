@@ -6,6 +6,8 @@ import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { createCanvasState, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
+import { onPaneCanvas } from "./pane_canvas.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
 import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
@@ -337,6 +339,45 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       }),
     });
     return (req, res) => handleOpenApp({ openApp, owner }, req, res);
+  });
+
+  // R44 + D17: what each canvas slot shows is stored here, on the main machine; every screen polls it. Agents' live panes
+  // (chat helper, task agents) join the pickers; an agent that opens or shows a pane in a slot writes the selected mission's slot.
+  mount("canvas-state", () => {
+    let selfNode = "";
+    const resolveSelf = async (): Promise<string> => {
+      if (selfNode) return selfNode;
+      const hello = (await Promise.resolve(port.call("core.hello", {})).catch(() => undefined)) as { node_id?: string } | undefined;
+      selfNode = typeof hello?.node_id === "string" ? hello.node_id : "";
+      return selfNode;
+    };
+    const state = createCanvasState({
+      ...(deps.stateDir ? { file: path.join(deps.stateDir, "canvas-state.json") } : {}),
+      livePanes: async (): Promise<CanvasPaneRow[]> => {
+        const ctl = localPanes() as unknown as { list?: () => Array<Record<string, unknown>> } | null | undefined;
+        if (!ctl?.list) return [];
+        const node = (await resolveSelf()) || "overlord";
+        return ctl.list().flatMap((p) => {
+          const pane_id = typeof p.pane_id === "string" ? p.pane_id : "";
+          if (!pane_id) return [];
+          const app = typeof p.app === "string" ? p.app : "";
+          return [{
+            pane_id, node_id: node, app, origin: app, url: typeof p.url === "string" ? p.url : app,
+            title: typeof p.title === "string" && p.title ? p.title : app,
+            source: typeof p.source === "string" ? p.source : "mission_task",
+            ...(typeof p.agent_id === "string" ? { agent_id: p.agent_id } : {}),
+            ...(typeof p.opened_by === "string" && p.opened_by ? { opened_by: p.opened_by } : {}),
+            ...(p.nav_error ? { nav_error: p.nav_error } : {}),
+          } as CanvasPaneRow];
+        });
+      },
+    });
+    disposers.push(onPaneCanvas((e) => {
+      const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
+      if (!sel?.id) return;
+      void resolveSelf().then((node) => state.setSlot(sel.id, e.slot, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
+    }));
+    return (req, res) => handleCanvasState({ state, owner }, req, res);
   });
 
   mount("restart", () => createRestartHttpHandler({ coreCall: (m, params) => port.call(m, params), role: "overlord" }));

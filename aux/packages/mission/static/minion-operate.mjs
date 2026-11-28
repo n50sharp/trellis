@@ -200,6 +200,43 @@ export function mountMinionOperate(opts = {}) {
     if (dom.canvasEmpty) dom.canvasEmpty.hidden = Boolean(href);
   }
 
+  // R44: which pane the canvas shows is kept on this machine, so every screen on this page shows the same one.
+  let lastSharedMain;
+  async function loadSharedCanvas() {
+    try {
+      const res = await doFetch("/mission/api/minion/canvas", { headers: { Accept: "application/json" } });
+      if (!res?.ok) return;
+      const data = await res.json();
+      if (typeof data?.main !== "string" || data.main === lastSharedMain) return;
+      lastSharedMain = data.main;
+      if (data.main === "") {
+        selected = "";
+        chosenNone = true;
+        return;
+      }
+      // the machine may name the pane without its node id: the pane id is what identifies it here
+      const id = data.main.split("\0")[1] ?? data.main;
+      const hit = panes.find((p) => p.pane_id === id);
+      if (hit) {
+        selected = paneKey(hit);
+        chosenNone = false;
+      } else {
+        lastSharedMain = undefined; // not in the list yet: look again on the next poll
+      }
+    } catch {
+      /* keep what is shown; the next poll tries again */
+    }
+  }
+  function shareMain(key) {
+    lastSharedMain = key;
+    if (!doFetch) return;
+    void doFetch("/mission/api/minion/canvas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ key }),
+    }).catch(() => {});
+  }
+
   async function loadPanes() {
     if (!doFetch || !dom.picker) return;
     try {
@@ -209,6 +246,7 @@ export function mountMinionOperate(opts = {}) {
       panes = Array.isArray(data?.panes) ? data.panes : [];
       if (data?.node_id) nodeId = data.node_id;
       for (const p of panes) if (!p.node_id) p.node_id = nodeId;
+      await loadSharedCanvas();
       paintCanvas();
     } catch {
       /* keep the box as it is; the next refresh tries again */
@@ -218,6 +256,7 @@ export function mountMinionOperate(opts = {}) {
   async function onOpened(pane) {
     chosenNone = false;
     selected = paneKey({ node_id: pane.node_id || nodeId, pane_id: pane.pane_id });
+    shareMain(selected);
     await loadPanes();
     if (dom.appName) dom.appName.value = "";
   }
@@ -235,12 +274,15 @@ export function mountMinionOperate(opts = {}) {
       feedback(dom.feedback, `Could not close the app: ${err?.message ?? err}`, "err");
     }
     selected = "";
+    chosenNone = true;
+    shareMain("");
     await loadPanes();
   }
 
   dom.picker?.addEventListener("change", () => {
     selected = dom.picker.value || "";
     chosenNone = !selected;
+    shareMain(selected);
     paintCanvas();
   });
 
@@ -455,7 +497,7 @@ export function mountMinionOperate(opts = {}) {
   let assistHandle = null;
   const mountAssistFn = opts.mountAssist;
   if (dom.assistSlot && mountAssistFn) {
-    assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined });
+    assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined, idlePollMs: opts.pollMs === 0 ? 0 : 2000 });
   }
 
   paintTasks();

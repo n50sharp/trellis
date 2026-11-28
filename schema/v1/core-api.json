@@ -758,6 +758,24 @@
         "summary": "string"
       }
     },
+    "pane.canvas_show": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "G"
+      ],
+      "params_type": "PaneCanvasShowParams",
+      "result_type": "PaneCanvasShowResult",
+      "params": {
+        "agent_id": "string",
+        "canvas": "string",
+        "pane_id": "string"
+      },
+      "result": {
+        "canvas": "string",
+        "pane_id": "string"
+      }
+    },
     "pane.cdp": {
       "implemented": false,
       "permissions": [
@@ -813,6 +831,7 @@
       "result_type": "PaneOpenResult",
       "params": {
         "agent_id": "string",
+        "canvas": "string",
         "session_id": "string",
         "url": "string",
         "viewport": "*PaneViewport"
@@ -1431,6 +1450,15 @@
       "steps": "encoding/json/jsontext.Value",
       "summary": "string"
     },
+    "PaneCanvasShowParams": {
+      "agent_id": "string",
+      "canvas": "string",
+      "pane_id": "string"
+    },
+    "PaneCanvasShowResult": {
+      "canvas": "string",
+      "pane_id": "string"
+    },
     "PaneLeaseParams": {
       "agent_id": "string",
       "op": "string",
@@ -1450,6 +1478,7 @@
     },
     "PaneOpenParams": {
       "agent_id": "string",
+      "canvas": "string",
       "session_id": "string",
       "url": "string",
       "viewport": "*PaneViewport"

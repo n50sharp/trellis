@@ -419,3 +419,17 @@ test("R33 card 5: minion Welcome GET includes isolation and PUT /mission/api/wel
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test("R44: the minion canvas pane is kept on the machine; every screen reads it", async () => {
+  const s = await start(tmp(), { cur: { state: "none" } as JoinInfo });
+  try {
+    const { minionCanvas } = await import("../canvasstate/minion.ts");
+    minionCanvas.setMain("");
+    assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "" });
+    assert.deepEqual((await s.call("POST", "/mission/api/minion/canvas", { key: "n1\0p2" })).body, { main: "n1\0p2" });
+    assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "n1\0p2" });
+    assert.equal((await s.call("POST", "/mission/api/minion/canvas", { key: 5 })).status, 400);
+  } finally {
+    await s.close();
+  }
+});

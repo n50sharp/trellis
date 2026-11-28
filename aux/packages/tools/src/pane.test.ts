@@ -31,6 +31,10 @@ function fakeHost() {
       state = "paused";
       return { state, holder: "none" };
     },
+    async canvasShow(id, agent, canvas) {
+      calls.push({ m: "canvasShow", args: [id, agent, canvas] });
+      return { pane_id: id, canvas };
+    },
     list(agent) {
       return agent === "agent-test" ? [{ pane_id: "p-1", app: "https://shop.example", url: "https://shop.example/", lease: { state, holder: state === "agent" ? "agent" : "none" } }] : [];
     },
@@ -52,10 +56,10 @@ test("pane tools are offered only with a pane controller", async () => {
   const off = setup(false);
   const av = await off.reg.availability(off.ctx);
   assert.equal(av.available.length, 0);
-  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
+  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
   off.done();
   const on = setup();
-  assert.equal((await on.reg.availability(on.ctx)).available.length, 5);
+  assert.equal((await on.reg.availability(on.ctx)).available.length, 6);
   on.done();
 });
 
@@ -214,5 +218,21 @@ test("R25: pane_act takes a click by text and by x/y, and the description tells 
   await t.call("pane_act", { pane_id: "p-1", kind: "click", ref: "@e12" });
   const sent = t.f.calls.filter((c) => c.m === "act").map((c) => c.args[2]);
   assert.deepEqual(sent, [{ kind: "click", text: "Layers" }, { kind: "click", x: 612, y: 345 }, { kind: "click", ref: "@e12" }]);
+  t.done();
+});
+
+// D17: pane_open takes canvas and lands in that slot; canvas_show moves an open pane into a slot.
+test("pane_open with canvas passes the slot to the host; canvas_show swaps a slot; a bad slot is refused", async () => {
+  const t = setup();
+  const r = await t.call("pane_open", { url: "https://shop.example", canvas: "canvas2" });
+  assert.match(text(r), /open on https:\/\/shop\.example in Canvas 2/);
+  assert.equal((t.f.calls[0]!.args[0] as { canvas?: string }).canvas, "canvas2");
+  await t.call("pane_open", { url: "https://shop.example" });
+  assert.equal("canvas" in (t.f.calls[1]!.args[0] as object), false, "no canvas key when none is asked");
+  const s = await t.call("canvas_show", { pane_id: "p-1", canvas: "main" });
+  assert.match(text(s), /pane p-1 now shows in Main canvas/);
+  assert.deepEqual(t.f.calls.at(-1), { m: "canvasShow", args: ["p-1", t.ctx.agentId, "main"] });
+  const bad = await t.call("canvas_show", { pane_id: "p-1", canvas: "third" });
+  assert.equal((bad as { isError?: boolean }).isError, true);
   t.done();
 });

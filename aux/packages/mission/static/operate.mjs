@@ -358,6 +358,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panes: [],
     /** panes the owner opened with "Open app..." for the selected mission (kept in sessionStorage; they need not be on the board) */
     ownerPanes: [],
+    // R44: the canvas state lives on the main machine; canvasServer is true once a screen has read it (else the browser fallback below)
+    agentPanes: [],
+    serverSlots: {},
+    canvasServer: false,
+    canvasRev: "",
     sampleMode: false,
     lastError: "",
     drawerOpen: false,
@@ -386,6 +391,69 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function saveOwnerPanes() {
     writeStorage(storage, ownerPanesKey(state.selectedId), JSON.stringify(state.ownerPanes));
   }
+  const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/canvas-state`;
+  const shownKey = { main: "", second: "" };
+  function applyCanvasView(v) {
+    state.canvasServer = true;
+    state.canvasRev = v.rev;
+    state.ownerPanes = v.owner_panes.filter((p) => p && p.pane_id && p.node_id);
+    state.agentPanes = v.agent_panes.filter((p) => p && p.pane_id && p.node_id);
+    state.serverSlots = v.slots && typeof v.slots === "object" ? v.slots : {};
+  }
+  const isCanvasView = (v) => Boolean(v) && typeof v.rev === "string" && Array.isArray(v.owner_panes) && Array.isArray(v.agent_panes);
+  /** Reads the shared canvas state; true when it changed (the pickers need a redraw). */
+  async function loadCanvasState(force = false) {
+    if (state.sampleMode || !doFetch || !state.selectedId) return false;
+    const missionAtStart = state.selectedId;
+    try {
+      const rev = !force && state.canvasServer && state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : "";
+      const v = await apiJson(doFetch, `${canvasStateUrl()}${rev}`, { headers: { Accept: "application/json" } });
+      if (missionAtStart !== state.selectedId || v?.unchanged || !isCanvasView(v)) return false;
+      applyCanvasView(v);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Writes one change to the shared state and takes its answer as the new view; false when the page runs without it. */
+  async function postCanvas(body) {
+    if (!state.canvasServer || state.sampleMode || !doFetch || !state.selectedId) return false;
+    try {
+      const v = await apiJson(doFetch, canvasStateUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!isCanvasView(v)) return false;
+      applyCanvasView(v);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  // every screen on this mission follows the shared canvas state: a short poll (R44)
+  let canvasPollTimer = null;
+  let canvasPolling = false;
+  function startCanvasPoll() {
+    stopCanvasPoll();
+    const every = opts.canvasSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
+    if (!every || state.sampleMode || !doFetch) return;
+    canvasPollTimer = every(async () => {
+      if (canvasPolling || !state.canvasServer) return;
+      canvasPolling = true;
+      try {
+        if (await loadCanvasState(false)) await renderPanePickers({ keep: true });
+      } finally {
+        canvasPolling = false;
+      }
+    }, opts.canvasPollMs ?? 2000);
+    canvasPollTimer?.unref?.();
+  }
+  function stopCanvasPoll() {
+    const stop = opts.canvasClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
+    if (canvasPollTimer !== null && stop) stop(canvasPollTimer);
+    canvasPollTimer = null;
+  }
   let kanbanHandle = null;
   let modeHandle = null;
   let stopHandle = null;
@@ -406,6 +474,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function findPaneByKey(key) {
     if (!key) return null;
     return state.ownerPanes.find((p) => paneOptionKey(p) === key)
+      ?? state.agentPanes.find((p) => paneOptionKey(p) === key)
       ?? state.panes.find((p) => paneOptionKey(p) === key)
       ?? null;
   }
@@ -796,7 +865,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       seen.add(key);
       const [node, paneId] = key.split("\0");
       if (!node || !paneId) continue;
-      const row = state.ownerPanes.find((p) => paneOptionKey(p) === key) ?? state.panes.find((p) => paneOptionKey(p) === key);
+      const row = findPaneByKey(key);
       const app = row?.app || row?.origin || "";
       out.push({ node, pane_id: paneId, ...(app ? { app: String(app) } : {}) });
     }
@@ -805,10 +874,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   const ownerKey = (key) => state.ownerPanes.some((p) => paneOptionKey(p) === key);
 
-  async function applyCanvasChoice(slot, picker, frame, emptyEl, key) {
+  async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
     if (picker) picker.value = key;
     openAppHandles[slot]?.setClosable(Boolean(key) && ownerKey(key));
     if (!frame || !emptyEl) return;
+    // a poll that changed nothing for this slot must not reload its app
+    if (keep && key && shownKey[slot] === key) return;
+    shownKey[slot] = "";
     const seq = ++probeSeq[slot];
     showEmptyCanvas(frame, emptyEl);
     if (!key) return;
@@ -824,12 +896,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
       frame.src = src;
       frame.hidden = false;
       emptyEl.hidden = true;
+      shownKey[slot] = key;
     } catch {
       if (seq === probeSeq[slot]) showEmptyCanvas(frame, emptyEl);
     }
   }
 
-  async function renderPanePickers() {
+  async function renderPanePickers({ keep = false } = {}) {
     const boardPanes = filterPanelPanes({
       board: state.board,
       panes: state.panes,
@@ -837,7 +910,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     });
     // the owner's own apps are not on the board: add them (once) so they show in both pickers
     const have = new Set(boardPanes.map(paneOptionKey));
-    const livePanes = [...boardPanes, ...state.ownerPanes.filter((p) => !have.has(paneOptionKey(p)))];
+    // the owner's apps and the apps any agent opened (chat helper, task agents) join the board's panes, once each
+    const livePanes = [...boardPanes];
+    for (const p of [...state.ownerPanes, ...state.agentPanes]) {
+      if (!have.has(paneOptionKey(p))) {
+        have.add(paneOptionKey(p));
+        livePanes.push(p);
+      }
+    }
 
     const populate = (picker) => {
       if (!picker) return;
@@ -858,8 +938,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     populate(el.panePickerSecond);
 
     const keys = livePanes.map(paneOptionKey);
-    const savedMain = readStorage(storage, paneStorageKey(state.selectedId, "main"));
-    const savedSecond = readStorage(storage, paneStorageKey(state.selectedId, "second"));
+    // R44: the slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
+    const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
+    const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
+    const savedSecond = state.canvasServer ? fromServer("second") : readStorage(storage, paneStorageKey(state.selectedId, "second"));
 
     const defaultMain = keys[0] ?? "";
     const defaultSecond = keys.length > 1 ? keys[1] : "";
@@ -870,8 +952,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       savedSecond === "__none__" ? "" : savedSecond && keys.includes(savedSecond) ? savedSecond : defaultSecond;
 
     await Promise.all([
-      applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey),
-      applyCanvasChoice("second", el.panePickerSecond, el.frameSecond, el.emptySecond, secondKey),
+      applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep),
+      applyCanvasChoice("second", el.panePickerSecond, el.frameSecond, el.emptySecond, secondKey, keep),
     ]);
   }
 
@@ -990,7 +1072,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           apiBase,
           getContext: getCanvasContext,
           getCanvas: canvasPanes,
-          idlePollMs: 3000,
+          idlePollMs: 2000,
           fetch: makeAssistFetch(slotFetch),
         });
       } else {
@@ -1039,6 +1121,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (el.menuCleanupBtn) {
       el.menuCleanupBtn.disabled = state.sampleMode;
     }
+    stopCanvasPoll();
+    state.canvasServer = false;
+    state.canvasRev = "";
+    state.serverSlots = {};
+    state.agentPanes = [];
+    shownKey.main = "";
+    shownKey.second = "";
     loadOwnerPanes();
     // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
     if (!state.sampleMode && doFetch) {
@@ -1068,7 +1157,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
       state.panes = [];
     }
 
+    await loadCanvasState(true);
     await renderPanePickers();
+    startCanvasPoll();
 
     if (el.kanban) {
       kanbanHandle?.close?.();
@@ -1160,10 +1251,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
         source: "owner_open_app",
         ...(pane.opened_by ? { opened_by: pane.opened_by } : {}),
       });
-      saveOwnerPanes();
+      if (!state.canvasServer) saveOwnerPanes();
     }
     const slot = pane.canvas === "second" ? "second" : "main";
-    writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
+    const row = state.ownerPanes.find((p) => paneOptionKey(p) === key);
+    if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
     await renderPanePickers();
   }
 
@@ -1174,9 +1266,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const at = state.ownerPanes.findIndex((p) => paneOptionKey(p) === key);
     if (at >= 0) state.ownerPanes[at] = row;
     else state.ownerPanes.push(row);
-    saveOwnerPanes();
+    if (!state.canvasServer) saveOwnerPanes();
     const slot = pane.canvas === "second" ? "second" : "main";
-    writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
+    if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
     await renderPanePickers();
   }
 
@@ -1204,11 +1296,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
         setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
       }
     }
-    state.ownerPanes = state.ownerPanes.filter((p) => paneOptionKey(p) !== key);
-    saveOwnerPanes();
-    for (const sl of ["main", "second"]) {
-      const sp = sl === "second" ? el.panePickerSecond : el.panePickerMain;
-      if ((sp?.value || "") === key) writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
+    const shared = await postCanvas({ op: "remove_pane", key });
+    if (!shared) {
+      state.ownerPanes = state.ownerPanes.filter((p) => paneOptionKey(p) !== key);
+      saveOwnerPanes();
+      for (const sl of ["main", "second"]) {
+        const sp = sl === "second" ? el.panePickerSecond : el.panePickerMain;
+        if ((sp?.value || "") === key) writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
+      }
     }
     await renderPanePickers();
   }
@@ -1229,7 +1324,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function wirePaneControl(slot, picker, openBtn, frame, emptyEl) {
     const commit = () => {
       const val = picker?.value || "";
-      writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
+      if (state.canvasServer) {
+        state.serverSlots = { ...state.serverSlots, [slot]: val };
+        void postCanvas({ op: "slot", slot, key: val });
+      } else {
+        writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
+      }
       void applyCanvasChoice(slot, picker, frame, emptyEl, val);
     };
     picker?.addEventListener("change", commit);
@@ -1415,6 +1515,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();
       openAppHandles.second?.close();
+      stopCanvasPoll();
     },
   };
 }

@@ -369,6 +369,19 @@ export function mountAssist(el, opts = {}) {
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
       for (const m of await orderRowMessages(fresh)) fresh.push(m);
       let changed = false;
+      // R44: lines another screen (or the agent) added show here without a reload; ours keep their place
+      const rest = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.msg_id && !m.approval) : [];
+      for (const m of rest) {
+        if (messages.some((x) => x.msg_id === m.msg_id)) continue;
+        const mine = m.role === "owner" ? messages.find((x) => String(x.msg_id).startsWith("local-") && x.text === m.text) : null;
+        if (mine) {
+          mine.msg_id = m.msg_id;
+          continue;
+        }
+        messages.push(m);
+        changed = true;
+      }
+      if (changed) messages.sort((x, y) => String(x.at ?? "").localeCompare(String(y.at ?? "")));
       for (const m of fresh) {
         const i = messages.findIndex((x) => x.msg_id === m.msg_id);
         if (i < 0) {
@@ -393,7 +406,7 @@ export function mountAssist(el, opts = {}) {
   function schedulePoll() {
     if (pollTimer || !pollMs || !doFetch) return;
     const pending = messages.some((m) => m?.approval?.state === "pending");
-    if (!waiting && !pending && !talkTo && !(idlePollMs && screen === "operate" && missionId)) return;
+    if (!waiting && !pending && !talkTo && !idlePollMs) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void pollApprovals();
@@ -832,13 +845,17 @@ export function mountAssist(el, opts = {}) {
       resizeInput();
       sampleTag.hidden = true;
       setStatus("ok");
-      messages.push({
-        msg_id: data?.msg_id ?? `agent-${Date.now()}`,
-        role: "agent",
-        text: data?.say ?? "",
-        patch: data?.patch ?? null,
-        at: new Date().toISOString(),
-      });
+      const replyId = data?.msg_id ?? `agent-${Date.now()}`;
+      // a poll may have brought this reply in already (another screen's poll or ours)
+      if (!messages.some((m) => m.msg_id === replyId)) {
+        messages.push({
+          msg_id: replyId,
+          role: "agent",
+          text: data?.say ?? "",
+          patch: data?.patch ?? null,
+          at: new Date().toISOString(),
+        });
+      }
       draw();
     } catch (err) {
       waiting = false;

@@ -239,3 +239,37 @@ func TestPaneProxyErrorsAndAvailability(t *testing.T) {
 		t.Fatalf("aux saw %d requests, want 1 (disabled node must not dial)", n)
 	}
 }
+
+// D17: pane.open forwards an optional canvas slot, pane.canvas_show shows an open pane in a slot; bad slots never reach aux.
+func TestPaneProxyCanvasSlot(t *testing.T) {
+	aux := startFakePaneAux(t, func(method string, params map[string]any) string {
+		if method == "pane.canvas_show" {
+			return `"result":{"pane_id":"p1","canvas":"canvas2"}`
+		}
+		return `"result":{"pane":{"pane_id":"p1","agent_id":"coder","app":"https://app.test","url":"https://app.test/","lease":{"state":"agent","holder":"coder"}}}`
+	})
+	s := newPaneProxyServer("agent:coder", aux.path)
+	if resp := paneRPC(t, s, `{"jsonrpc":"2.0","id":1,"method":"pane.open","params":{"url":"https://app.test/","canvas":"main"}}`); resp["result"] == nil {
+		t.Fatalf("pane.open with canvas = %v", resp)
+	}
+	if resp := paneRPC(t, s, `{"jsonrpc":"2.0","id":2,"method":"pane.canvas_show","params":{"pane_id":"p1","canvas":"canvas2"}}`); resp["result"] == nil {
+		t.Fatalf("pane.canvas_show = %v", resp)
+	}
+	reqs := aux.requests()
+	if len(reqs) != 2 || reqs[0]["params"].(map[string]any)["canvas"] != "main" || reqs[1]["method"] != "pane.canvas_show" || reqs[1]["params"].(map[string]any)["agent_id"] != "coder" {
+		t.Fatalf("aux forwarded %v", reqs)
+	}
+	for req, want := range map[string]string{
+		`{"jsonrpc":"2.0","id":3,"method":"pane.open","params":{"url":"https://a.test","canvas":"third"}}`:              errs.E_BAD_REQUEST,
+		`{"jsonrpc":"2.0","id":3,"method":"pane.canvas_show","params":{"pane_id":"p1","canvas":"nope"}}`:                errs.E_BAD_REQUEST,
+		`{"jsonrpc":"2.0","id":3,"method":"pane.canvas_show","params":{"canvas":"main"}}`:                               errs.E_BAD_REQUEST,
+		`{"jsonrpc":"2.0","id":3,"method":"pane.canvas_show","params":{"pane_id":"p1","canvas":"main","agent_id":"x"}}`: errs.E_FORBIDDEN,
+	} {
+		if got := rpcErrCode(paneRPC(t, s, req)); got != want {
+			t.Fatalf("%s -> %q, want %q", req, got, want)
+		}
+	}
+	if n := len(aux.requests()); n != 2 {
+		t.Fatalf("rejected calls reached aux: %d requests", n)
+	}
+}

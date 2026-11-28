@@ -2,6 +2,7 @@
 // docs/spec/05-design.md 10.1-10.7): starts A10 PaneController + live loop when [pane] is enabled,
 // and starts the @trellis/canvas HTTP server on the overlord. Defect t_5ed8bddd: serves the agent pane tools
 // (pane.open, pane.snapshot, pane.act, pane.lease, pane.list) on the node-local pane socket the core proxies to.
+import { emitPaneCanvas, slotOf } from "./pane_canvas.ts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -546,7 +547,25 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       const sessionId = paneStr(p, "session_id", method, false);
       const vp = p.viewport as { w?: unknown; h?: unknown } | undefined;
       const viewport = vp && typeof vp.w === "number" && typeof vp.h === "number" ? { w: vp.w, h: vp.h } : undefined;
-      return ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}) });
+      const canvasRaw = paneStr(p, "canvas", method, false);
+      const slot = canvasRaw ? slotOf(canvasRaw) : null;
+      if (canvasRaw && !slot) throw new PaneRpcError("E_BAD_REQUEST", 'pane.open: canvas must be "main" or "canvas2"');
+      const r = await ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}), ...(slot ? { stamp: { in_canvas: slot } } : {}) });
+      if (slot) emitPaneCanvas({ agent_id: agentId, pane_id: r.pane.pane_id, slot, opened: true, app: r.pane.app, url: r.pane.url, ...(r.pane.title ? { title: r.pane.title } : {}) });
+      return r;
+    }
+    case "pane.canvas_show": {
+      const paneId = paneStr(p, "pane_id", method)!;
+      const canvasRaw = paneStr(p, "canvas", method)!;
+      const slot = slotOf(canvasRaw);
+      if (!slot) throw new PaneRpcError("E_BAD_REQUEST", 'pane.canvas_show: canvas must be "main" or "canvas2"');
+      const mine = ctl.list(agentId).find((x) => x.pane_id === paneId);
+      if (!mine) throw new PaneRpcError("E_NOT_FOUND", `no open pane ${paneId}`);
+      const now = ctl.list();
+      const cur = (s: "main" | "second") => now.find((x) => x.in_canvas === s)?.pane_id ?? null;
+      ctl.setCanvas?.({ main: cur("main"), second: cur("second"), [slot]: paneId });
+      emitPaneCanvas({ agent_id: agentId, pane_id: paneId, slot, opened: false, app: mine.app, url: mine.url, ...(mine.title ? { title: mine.title } : {}) });
+      return { pane_id: paneId, canvas: canvasRaw };
     }
     case "pane.snapshot":
       return ctl.snapshot(paneStr(p, "pane_id", method)!, agentId, { full: p.full === true });
