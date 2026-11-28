@@ -1106,9 +1106,9 @@ test("operate.html has the Connect my browser menu item, the install steps and t
   assert.match(html, /Load unpacked/);
 });
 
-test("operate.css widens Agent Chat column to 408px and hugs .canvas-view iframe at 16:9 with own scroll bar (R37)", () => {
+test("operate.css sizes Agent Chat column responsively (clamp 320-440px, R40) and hugs .canvas-view iframe at 16:9 with own scroll bar (R37)", () => {
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*1fr\s+408px/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*1fr\s+clamp\(320px,\s*28vw,\s*440px\)/s);
   assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
