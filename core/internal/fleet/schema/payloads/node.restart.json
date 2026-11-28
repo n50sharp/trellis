@@ -1,0 +1,24 @@
+{
+  "title": "node.restart",
+  "description": "Restart aux or all Trellis services on a minion.",
+  "type": "object",
+  "required": [
+    "target"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "target": {
+      "type": "string",
+      "enum": [
+        "aux",
+        "all"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "by": {
+      "type": "string"
+    }
+  }
+}

@@ -69,6 +69,7 @@ func TestKindTable(t *testing.T) {
 		"node.pause":       {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.pause", "pause_kill", "payloads/node.pause.json"},
 		"node.resume":      {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.resume", "pause_kill", "payloads/node.resume.json"},
 		"node.kill":        {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.kill", "pause_kill", "payloads/node.kill.json"},
+		"node.restart":     {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.node.restart", "pause_kill", "payloads/node.restart.json"},
 		// a delivery TO the node needs no work scope (a view-only minion must still receive it)
 		"obj.chunk":    {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.chunk", "none", "payloads/obj.chunk.json"},
 		"obj.done":     {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.obj.done", "none", "payloads/obj.done.json"},

@@ -23,6 +23,7 @@ import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
+import { createRestartHttpHandler } from "./restart.ts";
 
 export interface UiMinionDeps {
   port: FleetCorePort;
@@ -436,6 +437,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       toolFeed,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
+      restart: createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" }),
       onError: w.onError,
     });
     return {

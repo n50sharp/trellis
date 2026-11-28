@@ -11,6 +11,7 @@ import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { renderModeControl } from "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
+import { createRestartController } from "./restart.mjs";
 import { renderApprovals } from "./tabs-approvals.mjs";
 import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
@@ -321,6 +322,16 @@ export function mountOperate(rootOrDoc, opts = {}) {
     resetDialogError: getById("reset-dialog-error"),
     resetCancelBtn: getById("reset-cancel-btn"),
     resetConfirmBtn: getById("reset-confirm-btn"),
+    menuRestartAuxBtn: getById("menu-restart-aux-btn"),
+    menuRestartAllBtn: getById("menu-restart-all-btn"),
+    restartDialogBackdrop: getById("restart-dialog-backdrop"),
+    restartDialogTitle: getById("restart-dialog-title"),
+    restartDialogMessage: getById("restart-dialog-message"),
+    restartDialogError: getById("restart-dialog-error"),
+    restartNodeWrap: getById("restart-node-wrap"),
+    restartNodeSelect: getById("restart-node-select"),
+    restartCancelBtn: getById("restart-cancel-btn"),
+    restartConfirmBtn: getById("restart-confirm-btn"),
     stopSlot: getById("stop-slot"),
     feedback: getById("operate-feedback"),
     panePickerMain: getById("pane-picker-main"),
@@ -1280,6 +1291,41 @@ export function mountOperate(rootOrDoc, opts = {}) {
   el.resetDialogBackdrop?.addEventListener("click", (ev) => {
     if (ev?.target === el.resetDialogBackdrop && !state.resetting) {
       setResetDialogOpen(false);
+    }
+  });
+
+  const restartCtl = createRestartController({
+    doc,
+    fetch: activeFetch(),
+    pageLoader,
+    auxBtn: el.menuRestartAuxBtn,
+    allBtn: el.menuRestartAllBtn,
+    backdrop: el.restartDialogBackdrop,
+    title: el.restartDialogTitle,
+    message: el.restartDialogMessage,
+    error: el.restartDialogError,
+    nodeWrap: el.restartNodeWrap,
+    nodeSelect: el.restartNodeSelect,
+    cancelBtn: el.restartCancelBtn,
+    confirmBtn: el.restartConfirmBtn,
+    healthUrl: `${API_BASE}/missions`,
+    initialDelayMs: opts.restartInitialDelayMs,
+    pollMs: opts.restartPollMs,
+    timeoutMs: opts.restartTimeoutMs,
+    onCloseMenu: () => setMenuOpen(false),
+    onReconnected: () => {
+      if (typeof opts.onRestartReconnected === "function") {
+        opts.onRestartReconnected();
+      } else if (typeof doc.defaultView?.location?.reload === "function") {
+        doc.defaultView.location.reload();
+      } else {
+        void refresh(state.selectedId);
+      }
+    },
+  });
+  el.restartDialogBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.restartDialogBackdrop && !restartCtl.isBusy()) {
+      restartCtl.close();
     }
   });
 

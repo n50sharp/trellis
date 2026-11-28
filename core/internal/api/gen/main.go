@@ -76,6 +76,7 @@ var implementedMethods = map[string]methodBinding{
 	"node.approve":      {params: api.NodeApproveParams{}, result: api.OKResult{}},
 	"node.revoke":       {params: api.NodeRevokeParams{}, result: api.OKResult{}},
 	"node.scope_set":    {params: api.NodeScopeSetParams{}, result: api.OKResult{}},
+	"node.restart":      {params: api.RestartParams{}, result: api.RestartResult{}},
 	"fleet.send_object": {params: api.FleetSendObjectParams{}, result: fleetobj.Manifest{}},
 	// Agent pane tools, proxied to the aux-node A10 controller (internal/api/pane_tools.go).
 	"pane.open":     {params: api.PaneOpenParams{}, result: api.PaneOpenResult{}},

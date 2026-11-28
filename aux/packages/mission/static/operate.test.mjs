@@ -1389,3 +1389,65 @@ test("R37: operate resizes canvas iframe height from trellis-canvas-height postM
   assert.equal(secondFrame.style.height, "391px");
   op.close();
 });
+
+test("R34: operate.html menu has Restart agents and Restart Trellis with confirm dialog and reconnect", async () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="menu-restart-aux-btn"/);
+  assert.match(html, /id="menu-restart-all-btn"/);
+  assert.match(html, /Restart agents/);
+  assert.match(html, /Restart Trellis/);
+  assert.match(html, /id="restart-dialog-backdrop"/);
+
+  const doc = makeOperateDom();
+  const add = (tag, id) => {
+    const el = doc.createElement(tag);
+    el.id = id;
+    doc.body.appendChild(el);
+    return el;
+  };
+  const auxBtn = add("button", "menu-restart-aux-btn");
+  add("button", "menu-restart-all-btn");
+  const backdrop = add("div", "restart-dialog-backdrop");
+  backdrop.hidden = true;
+  const title = add("h2", "restart-dialog-title");
+  add("p", "restart-dialog-message");
+  const errEl = add("p", "restart-dialog-error");
+  errEl.hidden = true;
+  add("div", "restart-node-wrap");
+  add("select", "restart-node-select");
+  add("button", "restart-cancel-btn");
+  const confirmBtn = add("button", "restart-confirm-btn");
+
+  let reconnected = false;
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "owner@example.test", missions: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "GET /ops/restart": () => ({ status: 200, body: { ok: true, nodes: [] } }),
+    "POST /ops/restart": () => ({ status: 200, body: { ok: true, target: "aux" } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+    restartInitialDelayMs: 0,
+    restartPollMs: 1,
+    onRestartReconnected: () => {
+      reconnected = true;
+    },
+  });
+  await op.ready;
+
+  auxBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(backdrop.hidden, false);
+  assert.match(title.textContent, /Restart agents/);
+
+  confirmBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(reconnected, true);
+  assert.ok(calls.some((c) => c.method === "POST" && c.url === "/ops/restart"));
+  op.close();
+});

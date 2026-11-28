@@ -130,6 +130,9 @@ func (s *Server) dispatchOps(ctx context.Context, principal, method string, para
 		}
 		return FlightRecorderResult{BlobRef: h.String()}, 0, nil
 
+	case "node.restart":
+		return s.handleNodeRestart(ctx, principal, params)
+
 	default:
 		if fn := s.registered(method); fn != nil {
 			res, e := fn(ctx, principal, params)

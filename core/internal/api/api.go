@@ -180,6 +180,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"stop.status":               {PermAux, PermAgent, PermAdmin},
 	"stop.set":                  {PermAdmin},
 	"stop.clear":                {PermAdmin},
+	"node.restart":              {PermAux, PermAdmin},
 	"telemetry.flight_recorder": {PermAux, PermAdmin},
 	"identity.verify_assertion": {PermAux},
 	"sign.verify":               {PermAux},
@@ -266,6 +267,13 @@ type Server struct {
 	// FleetStop runs stop.set / stop.clear with scope "fleet" (spec 010 T121/T122): set=false resumes;
 	// nil keeps the fleet scope E_UNAVAILABLE.
 	FleetStop func(ctx context.Context, principal string, set, killInflight bool) error
+
+	// Restart handles node.restart (R34). When nil, dispatchOps falls back to s.Handle("node.restart", ...).
+	Restart RestartFunc
+
+	// RemoteRestart forwards node.restart for a non-local node (overlord -> minion via fleetd);
+	// nil keeps remote node restarts E_UNAVAILABLE.
+	RemoteRestart func(ctx context.Context, node, target, principal, reason string) (RestartResult, error)
 
 	// PaneSocket is the aux-node pane controller socket for pane.open/snapshot/act/lease/list (pane_tools.go);
 	// "" means $TRELLIS_PANE_SOCKET, else DefaultPaneSocket. PaneDial, if set, replaces the socket dial.
@@ -1009,6 +1017,8 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 	case "fleet.status", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
 		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object":
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
+	case "node.restart":
+		return s.handleNodeRestart(ctx, principal, params) // restart.go (R34)
 	case "term.run", "fleet.invites":
 		return s.dispatchUI(ctx, method, params) // ui.go (spec 015)
 	case "provider.setup":

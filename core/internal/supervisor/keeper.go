@@ -518,6 +518,34 @@ func (k *Keeper) Stop(ctx context.Context, principalOrID string) error {
 	return nil
 }
 
+// RestartKind stops and restarts every supervised entry whose spec.Kind matches kind.
+// It returns E_NOT_FOUND when no entry of that kind is registered.
+func (k *Keeper) RestartKind(ctx context.Context, kind string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	k.mu.Lock()
+	var specs []Spec
+	for _, entry := range k.byPrincipal {
+		if entry.spec.Kind == kind {
+			specs = append(specs, entry.spec)
+		}
+	}
+	k.mu.Unlock()
+	if len(specs) == 0 {
+		return errs.New(errs.E_NOT_FOUND, fmt.Sprintf("supervisor: no supervised %s child", kind))
+	}
+	for _, spec := range specs {
+		if err := k.Stop(ctx, spec.Principal); err != nil {
+			return err
+		}
+		if _, err := k.Start(ctx, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // StopAll stops all supervised entries and waits for their supervisor loops to exit.
 func (k *Keeper) StopAll(ctx context.Context) error {
 	k.mu.Lock()

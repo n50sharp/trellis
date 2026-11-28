@@ -463,3 +463,61 @@ test("R37: minion-operate resizes canvas iframe height from trellis-canvas-heigh
   assert.equal(d.frame.style.height, "599px");
   page.close();
 });
+
+test("R34: minion-operate.html menu has Restart agents and Restart Trellis with confirm dialog and reconnect", async () => {
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="menu-restart-aux-btn"/);
+  assert.match(html, /id="menu-restart-all-btn"/);
+  assert.match(html, /Restart agents/);
+  assert.match(html, /Restart Trellis/);
+  assert.match(html, /id="restart-dialog-backdrop"/);
+
+  const d = makeDom();
+  const add = (tag, id) => {
+    const el = d.doc.createElement(tag);
+    el.id = id;
+    d.doc.body.appendChild(el);
+    return el;
+  };
+  add("button", "menu-restart-aux-btn");
+  const allBtn = add("button", "menu-restart-all-btn");
+  const backdrop = add("div", "restart-dialog-backdrop");
+  backdrop.hidden = true;
+  const title = add("h2", "restart-dialog-title");
+  add("p", "restart-dialog-message");
+  const errEl = add("p", "restart-dialog-error");
+  errEl.hidden = true;
+  add("button", "restart-cancel-btn");
+  const confirmBtn = add("button", "restart-confirm-btn");
+
+  let reconnected = false;
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", finish_unlocked: true } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: [] } }),
+    "POST /ops/restart": () => ({ status: 200, body: { ok: true, target: "all" } }),
+  });
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    mountOpenApp: () => ({ setClosable() {}, close() {} }),
+    restartInitialDelayMs: 0,
+    restartPollMs: 1,
+    onRestartReconnected: () => {
+      reconnected = true;
+    },
+  });
+  await page.ready;
+
+  allBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(backdrop.hidden, false);
+  assert.match(title.textContent, /Restart Trellis/);
+
+  confirmBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(reconnected, true);
+  assert.deepEqual(f.calls.find((c) => c.method === "POST" && c.url === "/ops/restart")?.body, { target: "all" });
+  page.close();
+});

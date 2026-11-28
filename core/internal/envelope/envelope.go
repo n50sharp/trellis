@@ -341,6 +341,7 @@ func DefaultPrivilegedKinds() map[string]bool {
 		"node.pause":         true,
 		"node.resume":        true,
 		"node.kill":          true,
+		"node.restart":       true,
 		"live.lease":         true,
 		"live.input":         true,
 		"policy.bundle":      true,

@@ -30,6 +30,21 @@
             <a role="menuitem" href="./welcome.html">Owner and AI</a>
             <a role="menuitem" href="./join.html">Join</a>
             <button id="menu-connect-browser-btn" type="button" role="menuitem">Connect my browser...</button>
+            <p class="menu-group">Restart</p>
+            <button id="menu-restart-aux-btn" type="button" role="menuitem">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+              <span>Restart agents</span>
+            </button>
+            <button id="menu-restart-all-btn" type="button" role="menuitem" class="menu-danger">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+              <span>Restart Trellis</span>
+            </button>
             <button id="reset-btn" type="button" role="menuitem" class="menu-danger">Reset setup</button>
           </nav>
         </div>
@@ -82,6 +97,18 @@
         <div class="dialog-actions">
           <button id="reset-cancel" type="button" class="btn btn-small">Cancel</button>
           <button id="reset-confirm" type="button" class="btn btn-small btn-danger">Reset setup</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="restart-dialog-backdrop" class="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="restart-dialog-title" hidden>
+      <div id="restart-dialog" class="dialog card">
+        <h2 id="restart-dialog-title">Restart Trellis?</h2>
+        <p id="restart-dialog-message">Running work will stop.</p>
+        <p id="restart-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="restart-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="restart-confirm-btn" type="button" class="btn btn-small btn-danger">Restart</button>
         </div>
       </div>
     </div>

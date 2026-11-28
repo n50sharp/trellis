@@ -40,6 +40,8 @@ const PAGES: Record<string, string> = {
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "assist-panel.css": "assist-panel.css",
   "version-label.mjs": "version-label.mjs",
+  "restart.mjs": "restart.mjs",
+  "loading.mjs": "loading.mjs",
 };
 
 /** Files that come from the minionui source dir instead of the shared static dir. */
@@ -124,6 +126,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   version?: VersionResolverOptions | (() => Promise<VersionInfo> | VersionInfo);
   /** Override path to trellis-browser-ext.zip for tests. */
   extZipPath?: string;
+  /** Restart route handler (GET/POST /ops/restart). */
+  restart?: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
   onError?: (err: unknown) => void;
 }
 
@@ -339,6 +343,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       return sendJson(res, 200, { node_id: nodeId, panes: extPanes });
     }
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
+    if (opts.restart && (await opts.restart(req, res))) return;
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
 

@@ -7,6 +7,7 @@
 // All text goes in through textContent.
 
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
+import { createRestartController } from "./restart.mjs";
 
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
@@ -85,7 +86,15 @@ export function mountMinionOperate(opts = {}) {
     menuBtn: byId("menu-btn"),
     menu: byId("menu"),
     menuConnectBrowserBtn: byId("menu-connect-browser-btn"),
+    menuRestartAuxBtn: byId("menu-restart-aux-btn"),
+    menuRestartAllBtn: byId("menu-restart-all-btn"),
     resetBtn: byId("reset-btn"),
+    restartBackdrop: byId("restart-dialog-backdrop"),
+    restartTitle: byId("restart-dialog-title"),
+    restartMessage: byId("restart-dialog-message"),
+    restartError: byId("restart-dialog-error"),
+    restartCancelBtn: byId("restart-cancel-btn"),
+    restartConfirmBtn: byId("restart-confirm-btn"),
     list: byId("tasks-list"),
     empty: byId("tasks-empty"),
     count: byId("tasks-count"),
@@ -408,6 +417,39 @@ export function mountMinionOperate(opts = {}) {
   dom.resetBtn?.addEventListener("click", () => setDialog(true));
   dom.cancel?.addEventListener("click", () => setDialog(false));
   dom.confirm?.addEventListener("click", () => void reset());
+
+  const restartCtl = createRestartController({
+    doc,
+    fetch: doFetch,
+    pageLoader,
+    auxBtn: dom.menuRestartAuxBtn,
+    allBtn: dom.menuRestartAllBtn,
+    backdrop: dom.restartBackdrop,
+    title: dom.restartTitle,
+    message: dom.restartMessage,
+    error: dom.restartError,
+    cancelBtn: dom.restartCancelBtn,
+    confirmBtn: dom.restartConfirmBtn,
+    healthUrl: "/mission/api/minion/tasks",
+    initialDelayMs: opts.restartInitialDelayMs,
+    pollMs: opts.restartPollMs,
+    timeoutMs: opts.restartTimeoutMs,
+    onCloseMenu: () => setMenu(false),
+    onReconnected: () => {
+      if (typeof opts.onRestartReconnected === "function") {
+        opts.onRestartReconnected();
+      } else if (typeof doc.defaultView?.location?.reload === "function") {
+        doc.defaultView.location.reload();
+      } else {
+        void Promise.all([loadTasks(), loadFlow(), loadPanes()]);
+      }
+    },
+  });
+  dom.restartBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === dom.restartBackdrop && !restartCtl.isBusy()) {
+      restartCtl.close();
+    }
+  });
 
   // Agent Chat: the shared panel, a fixed box with its input at the bottom.
   let assistHandle = null;

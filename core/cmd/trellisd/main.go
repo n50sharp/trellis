@@ -620,6 +620,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	releaseRoot := resolveReleaseRoot(fs, procOpts, stateDir)
+	serveRestart(srv, stateDir, w, nil) // R34: node.restart with probation guard and ledger audit
 	fleetRT, err := serveFleet(ctx, srv, launcher, w, *coreConfig, stateDir, releaseRoot, nodeID, role, *forceRealm)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
@@ -638,7 +639,21 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		srv.Invites = fleetRT // spec 015 fleet.invites
 		if strings.EqualFold(srv.Role, "overlord") {
 			srv.FleetStop = fleetRT.StopFleet // spec 010 T121: stop.set / stop.clear scope "fleet"
+			srv.RemoteRestart = func(ctx context.Context, node, target, principal, reason string) (api.RestartResult, error) {
+				res, err := fleetRT.RestartNode(ctx, node, target, principal, reason)
+				if err != nil {
+					return api.RestartResult{}, err
+				}
+				return api.RestartResult{OK: res.OK, Target: res.Target, Node: res.Node, Message: res.Message}, nil
+			}
 		}
+		fleetd.RegisterRestart(fleetRT, func(ctx context.Context, target, principal, reason string) (fleetd.RestartResponse, error) {
+			res, err := srv.Restart(ctx, principal, api.RestartParams{Target: target, Reason: reason})
+			if err != nil {
+				return fleetd.RestartResponse{}, err
+			}
+			return fleetd.RestartResponse{OK: res.OK, Target: res.Target, Node: res.Node, Message: res.Message}, nil
+		})
 	}
 	brokerSvc, err := serveBroker(ctx, srv, w, brokerSetup{StateDir: stateDir, NodeID: nodeID, Policy: eng,
 		DenyRoots: []string{procOpts.homesDir, procOpts.workspacesDir}, Degraded: degradedFn})

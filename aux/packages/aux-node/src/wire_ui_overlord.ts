@@ -18,6 +18,7 @@ import type { Disposer } from "./wire_trust_minion.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
+import { createRestartHttpHandler } from "./restart.ts";
 
 export interface UiOverlordDeps {
   port: FleetCorePort;
@@ -332,11 +333,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return (req, res) => handleOpenApp({ openApp, owner }, req, res);
   });
 
+  mount("restart", () => createRestartHttpHandler({ coreCall: (m, params) => port.call(m, params), role: "overlord" }));
+
   const dispose: Disposer = async () => { for (const d of disposers.splice(0)) d(); };
   return Object.assign(dispose, {
     async http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
       const p = new URL(req.url ?? "/", "http://x").pathname;
-      if (!p.startsWith("/mission/api/")) return false;
+      if (!p.startsWith("/mission/api/") && p !== "/ops/restart") return false;
       for (const h of handlers) if (await h(req, res)) return true;
       return false;
     },

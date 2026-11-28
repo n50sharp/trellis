@@ -679,6 +679,26 @@
         "nodes": "[]registry.Node"
       }
     },
+    "node.restart": {
+      "implemented": true,
+      "permissions": [
+        "X",
+        "A"
+      ],
+      "params_type": "RestartParams",
+      "result_type": "RestartResult",
+      "params": {
+        "node": "string",
+        "reason": "string",
+        "target": "string"
+      },
+      "result": {
+        "message": "string",
+        "node": "string",
+        "ok": "bool",
+        "target": "string"
+      }
+    },
     "node.revoke": {
       "implemented": true,
       "permissions": [
@@ -1487,6 +1507,17 @@
       "bundle_version": "string",
       "overrides": "int",
       "source": "string"
+    },
+    "RestartParams": {
+      "node": "string",
+      "reason": "string",
+      "target": "string"
+    },
+    "RestartResult": {
+      "message": "string",
+      "node": "string",
+      "ok": "bool",
+      "target": "string"
     },
     "audit.Health": {
       "detail": "string",

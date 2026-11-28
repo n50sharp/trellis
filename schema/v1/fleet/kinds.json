@@ -115,6 +115,14 @@
       "payload": "payloads/node.kill.json"
     },
     {
+      "kind": "node.restart",
+      "subject": "trellis.v1.m.<id>.cmd.node.restart",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "pause_kill",
+      "payload": "payloads/node.restart.json"
+    },
+    {
       "kind": "obj.chunk",
       "subject": "trellis.v1.m.<id>.cmd.obj.chunk",
       "direction": "O2M",
