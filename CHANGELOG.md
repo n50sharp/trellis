@@ -90,11 +90,11 @@ planner's skills.
 | D16 | 28 Nov | v0.10.5 live check on ryzen and the Linux minion: image reading (R24 vision_analyze) on an https image fails - the image fetch is held as "net.request needs approval" and there is no route to approve it (against the prototype rule "open by default"); ryzen's Agent Chat agent (overlord-assist) also has no vision tool | on main (v0.10.6) |
 | D17 | 28 Nov | Cheng in Agent Chat (ryzen, mission test10): "@test10 open the app https://ngom-virtualbox.taile6e66b.ts.net:51763/#/ in the main canvas" -> failed. "@test10" is not a minion, so it went to the chat helper; the helper opened the app, but agents cannot place an app on Main canvas / Canvas 2 (pane_open takes only url + viewport), and an app the chat helper opens is not on the board or in the browser's own list, so it cannot even be picked in the canvas pickers. Its reply also pointed to a "Menu > Canvas (Apps)" path that does not exist (the real path is Menu > Open app). Fix: an agent can open an app straight into Main canvas or Canvas 2 (or swap what a slot shows), and every app any agent opens is listed in the pickers on every screen (with R44) | on main (v0.10.6) |
 | D18 | 28 Nov | Cheng on effibit01 (v0.10.5, minion page): Menu > Connect my browser -> extension download says file not found. The minion page serves the zip from the aux bundle (packages/browser-ext/dist), but the release never put it in the aux bundle (only in the overlord's get/ folder), so no minion could serve it | on main (v0.10.6) |
-| D19 | 28 Nov | Cheng on v0.10.6 (Operation page): "Why the close apps is not there anymore, also why is there a need to have open button since selecting in the pull down will open the apps." | approved ("Fixe it now"), building for v0.10.7 |
-| D20 | 28 Nov | "When i detach the browser tab, the remote access from another machine trellis did not get update until I refresh the trellis." (extension tab attach/detach not mirrored live, R44) | approved, building for v0.10.7 |
-| D21 | 28 Nov | "Agent chat, not able to select other agent beside agent helper." (checked: mission test10 has no tasks yet, so the picker had nobody else to list; a mission with tasks lists them, but the picker gives no hint why it is empty) | approved, building for v0.10.7 |
-| D22 | 28 Nov | "the minion trellis main canvas and agent chat are sized to a single line." (minion page regression after R46) | approved, building for v0.10.7 |
-| D23 | 28 Nov | "The mode of which state Trellis is apprentice, operator and supervisor is not highted" (R39 mode highlight lost again in v0.10.6) | approved, building for v0.10.7 |
+| D19 | 28 Nov | Cheng on v0.10.6 (Operation page): "Why the close apps is not there anymore, also why is there a need to have open button since selecting in the pull down will open the apps." | on main (v0.10.7) |
+| D20 | 28 Nov | "When i detach the browser tab, the remote access from another machine trellis did not get update until I refresh the trellis." (extension tab attach/detach not mirrored live, R44) | on main (v0.10.7) |
+| D21 | 28 Nov | "Agent chat, not able to select other agent beside agent helper." (checked: mission test10 has no tasks yet, so the picker had nobody else to list; a mission with tasks lists them, but the picker gives no hint why it is empty) | on main (v0.10.7) |
+| D22 | 28 Nov | "the minion trellis main canvas and agent chat are sized to a single line." (minion page regression after R46) | on main (v0.10.7) |
+| D23 | 28 Nov | "The mode of which state Trellis is apprentice, operator and supervisor is not highted" (R39 mode highlight lost again in v0.10.6) | on main (v0.10.7) |
 | D24 | 28 Nov | v0.10.6 live check (R44): an Agent Chat message shows on the other screen only when the agent's reply lands (~10 s), not within a few seconds of sending | approved (fix of an approved item), building |
 | D25 | 28 Nov | v0.10.6 live check (D16): no approval hold any more, but image reading still fails on ryzen: the image download through the core returns 404 for URLs that answer 200 directly, and ryzen's model list has no model that can read images | approved (fix of an approved item), building; picking an image model is Cheng's call |
 
@@ -109,6 +109,13 @@ planner's skills.
 Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machines ran internal builds numbered 0.9.x-ui (the last
 ones: 0.9.21-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01 with 0.9.21-ui copied there but not
 installed).
+
+### v0.10.7 (hotfix, Cheng 28 Nov "Fixe it now"; on main, releasing)
+- One Close app per canvas card, closes whatever that canvas shows; picking in the pull-down shows the app at once (no extra Open button) (D19)
+- Attaching / detaching a browser tab updates every screen live (D20)
+- Talk to picker says plainly when the mission has no task agents yet (D21)
+- Minion page: Main canvas and Agent Chat fill the height again; Terminal keeps its scroll bar (D22)
+- The current mode button (Apprentice / Operator / Supervisor) is highlighted again (D23)
 
 ### v0.10.6 (approved by Cheng 28 Nov: "go"; released 28 Nov on ryzen, the Linux minion and effibit01, tag v0.10.6 = 240d9e7, local only)
 - Maximize / minimize for Main canvas, Terminal and Canvas 2; the others shrink to icons you can click; Agent Chat stays fixed; a live app does not reload (R43)
