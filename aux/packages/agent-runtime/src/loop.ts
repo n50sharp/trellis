@@ -47,7 +47,7 @@ import {
   type ViewItem,
 } from "@trellis/context";
 import { createAgentFiles, runCuratorIfDue, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
+import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
@@ -64,6 +64,7 @@ import {
   MAX_PROVIDER_RETRIES,
 } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
+import { startMcp, type McpRuntimeHandle } from "./mcp_runtime.ts";
 import { makeLaneChat, makeLaneSummarize } from "./lane.ts";
 import { REVIEW_TOOL_NAMES, ReviewScheduler, assistantText, runReview, type ReviewResult, type ReviewTool, type TurnDigest } from "./review.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
@@ -290,6 +291,8 @@ export class AgentRuntime {
   private readonly resolved: ResolvedProfile;
   private readonly catalog: CatalogModel[];
   private readonly registry: Registry;
+  /** R24 C1: the MCP servers of mcp.toml, connected after construction; closed in close(). */
+  private readonly mcp: McpRuntimeHandle;
   private readonly skills: SkillStore;
   private readonly notes: Notes;
   private readonly compiler: ContextCompiler;
@@ -372,6 +375,33 @@ export class AgentRuntime {
     ]) {
       this.registry.register(tool);
     }
+
+    // R24 C1: vision_analyze (agent's own model if it takes images, else a vision model from models.toml; every call
+    // through the core egress) and the MCP servers of mcp.toml (mcp__<server>__<tool>; a dead server is skipped).
+    const paneHost = opts.paneHost;
+    const visionBackend = createModelVisionBackend({
+      catalog: () => this.catalog,
+      agentModel: () => this.defaultModel,
+      fetchFor: (m) => makeCoreFetch(this.coreEndpoint, m.egress_profile || m.provider, "model") as never,
+      ...(paneHost
+        ? {
+            screenshot: async (paneId, agentId, signal) => {
+              const view = (await paneHost.act(paneId, agentId, { kind: "screenshot" }, { intent: "look at the pane", signal })) as { ok?: boolean; error?: { code?: string; message?: string }; screenshot?: { media_type?: string; base64?: string } };
+              if (view.ok === false) {
+                if (view.error?.code === "E_NOT_FOUND" || view.error?.code === "pane_not_found") return null;
+                throw new ToolError("E_UPSTREAM", view.error?.message ?? "pane screenshot failed");
+              }
+              const shot = view.screenshot;
+              if (!shot?.base64 || !shot.media_type) throw new ToolError("E_UNAVAILABLE", "this node's pane controller does not return screenshot bytes yet; give a file path or an https URL");
+              return { mediaType: shot.media_type, base64: shot.base64 };
+            },
+          }
+        : {}),
+    });
+    for (const tool of visionTools(() => visionBackend)) this.registry.register(tool);
+    this.mcp = startMcp(this.registry, this.profile.mcp_servers, {
+      onWarn: (msg) => console.error(`[trellis-agent] ${this.agentId}: ${msg}`),
+    });
 
     this.compiler = new ContextCompiler({
       budget: this.budgetOf(this.defaultModel),
@@ -556,6 +586,7 @@ export class AgentRuntime {
     this.checkpointers.clear();
     if (this.curatorTimer) clearInterval(this.curatorTimer);
     this.reviewAbort.abort();
+    await this.mcp.close();
   }
 
   private async handleBusRequest(method: string, params: Record<string, unknown>): Promise<unknown> {

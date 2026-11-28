@@ -1,0 +1,62 @@
+// R24 C1 rework: a real AgentRuntime offers vision_analyze and the mcp__<server>__<tool> tools to the model.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { CoreClient } from "@trellis/aux-sdk";
+import { connectBus } from "./bus.ts";
+import { AgentRuntime } from "./loop.ts";
+import { startFakeCoreAndUpstream } from "./test-harness.ts";
+import type { AgentProfile, CatalogModel } from "./types.ts";
+
+const CATALOG: CatalogModel[] = [
+  { id: "claude-test", provider: "anthropic", api: "anthropic-messages", egress_profile: "anthropic", context_window: 200_000, max_output: 4096, cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }, capabilities: ["tools", "image"] },
+];
+
+const SERVER = `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+rl.on("line", (l) => { const m = JSON.parse(l);
+  if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-03-26", capabilities: {} } });
+  else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "hello", description: "Say hello", inputSchema: { type: "object", properties: { who: { type: "string" } } } }] } });
+});`;
+
+test("a real agent is offered vision_analyze and the MCP server's tools", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "trellis-c1-ws-"));
+  const home = mkdtempSync(join(tmpdir(), "trellis-c1-home-"));
+  const script = join(workspace, "srv.cjs");
+  writeFileSync(script, SERVER);
+  const profile: AgentProfile = {
+    persona: "p",
+    role: "worker",
+    model: "claude-test",
+    toolsets: ["vision", "mcp"],
+    learning: { review: false },
+    caps: { turns: 20, tool_calls: 40, input_tokens: 5_000_000, wall_s: 60 },
+    mcp_servers: [{ name: "demo", command: process.execPath, args: [script] }, { name: "dead", command: join(workspace, "missing") }],
+  };
+  const fake = await startFakeCoreAndUpstream();
+  const core = new CoreClient({ endpoint: fake.coreEndpoint });
+  await core.hello();
+  const [auxBus, bus] = await Promise.all([fake.attachBus("test-agent", "launch-1"), connectBus(fake.coreEndpoint)]);
+  auxBus.onHello(() => ({ profile, catalog: CATALOG }));
+  await bus.request("bus.hello", { agent: "test-agent", launch_id: "launch-1", version: "0.0.0" });
+  const runtime = new AgentRuntime({ agentId: "test-agent", workspace, home, coreEndpoint: fake.coreEndpoint, core, bus, profile, catalog: CATALOG, retryBackoffsMs: [10] });
+  try {
+    await (runtime as unknown as { mcp: { ready: Promise<unknown> } }).mcp.ready;
+    fake.enqueueStep({ type: "anthropic_text", chunks: ["ok"] });
+    await auxBus.call("turn.run", { session_id: "s1", turn_id: "t1", text: "hi" });
+    const tools = ((fake.upstreamRequests[0]!.parsedBody!.tools as { name: string }[]) ?? []).map((t) => t.name);
+    assert.ok(tools.includes("vision_analyze"), tools.join());
+    assert.ok(tools.includes("mcp__demo__hello"), tools.join());
+  } finally {
+    await runtime.close();
+    bus.close();
+    auxBus.close();
+    await core.close();
+    await fake.close();
+    for (const d of [workspace, home]) rmSync(d, { recursive: true, force: true });
+  }
+});
