@@ -36,3 +36,5 @@ export function createDefaultRegistry(): Registry {
   for (const t of builtinTools()) r.register(t);
   return r;
 }
+export { createExecuteCodeTool, executeCode, codeExecTools, CODE_EXEC_TOOLSET, CODE_EXEC_DEFAULT_MS, CODE_EXEC_MAX_MS, CODE_EXEC_MAX_TOOL_CALLS, type CodeExecDeps, type CodeExecToolResult, type CodeLanguage, type ExecuteCodeArgs } from "./code_exec.ts";
+export { createDelegateTaskTool, delegateTask, delegateTools, DELEGATE_TOOLSET, DELEGATE_MAX_CHILDREN, DELEGATE_MAX_DEPTH, DELEGATE_TIMEOUT_MS, type DelegateChildResult, type DelegateDeps, type DelegateSubTask, type DelegateTaskArgs } from "./delegate.ts";
