@@ -96,6 +96,8 @@ export interface AgentManagerOptions {
   busAttachTimeoutMs?: number;
   helloTimeoutMs?: number;
   onBusEvent?: (event: BusEventPayload) => void;
+  /** R31: the rendered default rules (owner rules.md, Welcome name filled); handed to each agent in bus.hello. */
+  rules?: () => string;
   onAgentStopped?: (agent: string, launchId: string) => void;
   /**
    * Bus methods the node services add for their agents (BUS_EXTENSION_METHODS, e.g. change.propose from
@@ -300,6 +302,7 @@ export class AgentManager {
   private readonly agentEntrypoint: string;
   private readonly busAttachTimeoutMs: number;
   private readonly helloTimeoutMs: number;
+  private readonly rules?: () => string;
   private readonly onBusEvent?: (event: BusEventPayload) => void;
   private readonly onAgentStopped?: (agent: string, launchId: string) => void;
 
@@ -314,6 +317,7 @@ export class AgentManager {
     this.agentEntrypoint = opts.agentEntrypoint ?? DEFAULT_AGENT_ENTRYPOINT;
     this.busAttachTimeoutMs = opts.busAttachTimeoutMs ?? DEFAULT_BUS_ATTACH_TIMEOUT_MS;
     this.helloTimeoutMs = opts.helloTimeoutMs ?? DEFAULT_BUS_HELLO_TIMEOUT_MS;
+    this.rules = opts.rules;
     this.onBusEvent = opts.onBusEvent;
     this.onAgentStopped = opts.onAgentStopped;
   }
@@ -551,6 +555,13 @@ export class AgentManager {
           });
           queueMicrotask(() => finishErr(err));
           throw err;
+        }
+        if (this.rules) {
+          try {
+            profile = { ...profile, rules: this.rules() } as typeof profile;
+          } catch {
+            /* rules are best effort: the agent falls back to the default text */
+          }
         }
         const catalog = loadModelsCatalog(this.configDir);
 

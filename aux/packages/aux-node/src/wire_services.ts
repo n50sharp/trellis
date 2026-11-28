@@ -22,6 +22,7 @@ import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "
 import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
 import type { AppHost } from "../../mission/src/runner/index.ts";
+import { prepareRulesHome } from "./rules_home.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
@@ -213,6 +214,13 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
 
 export async function startServices(opts: ServicesOptions): Promise<ServicesHandle> {
   await prepareSkillsHome(opts);
+  if (opts.stateDir) {
+    try {
+      prepareRulesHome(opts.stateDir); // R31: <state>/rules.md with the default rules, first start only
+    } catch (err) {
+      (opts.onError ?? (() => {}))(err);
+    }
+  }
   let turns: Promise<AuxTurns> | null = null;
   const getTurns = (): Promise<AuxTurns> => {
     turns ??= opts.connectTurns().catch((err) => {

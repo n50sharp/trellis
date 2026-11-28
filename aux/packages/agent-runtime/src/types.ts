@@ -14,6 +14,8 @@ export interface AgentCaps {
 
 export interface AgentProfile {
   persona?: string;
+  /** R31: the default rules, name filled in, read by the aux node (the agent user cannot read <state>). "" = no rules. */
+  rules?: string;
   role?: string;
   model: string;
   fallback?: string[];

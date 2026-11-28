@@ -83,6 +83,7 @@ import {
   type TurnStopReason,
   type TurnUsageSummary,
 } from "./types.ts";
+import { loadRules } from "./default_rules.ts";
 import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
 
 export interface AgentRuntimeOptions {
@@ -101,6 +102,8 @@ export interface AgentRuntimeOptions {
   checkpointHook?: (sessionId: string) => BeforeWriteHook;
   /** A10 pane controller on this node (pane-host.ts, via the core); set only when the node has panes. */
   paneHost?: PaneToolHost;
+  /** R31: aux state dir holding rules.md and welcome.json (default: TRELLIS_AUX_STATE, else the per-OS default). */
+  stateDir?: string;
 }
 
 /** Tool result the model gets for clarify in an unattended (cron) run. */
@@ -210,9 +213,11 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-function buildSystemPrompt(profile: AgentProfile): string {
+function buildSystemPrompt(profile: AgentProfile, rules = ""): string {
   const parts: string[] = [];
   if (profile.persona) parts.push(profile.persona);
+  // R31: the owner's default rules sit right after the persona, inside the frozen prefix (read once per session).
+  if (rules) parts.push(rules);
   if (profile.role) parts.push(`Role: ${profile.role}`);
   return parts.length > 0 ? parts.join("\n\n") : "You are a helpful Trellis agent.";
 }
@@ -276,6 +281,7 @@ export class AgentRuntime {
   private readonly workspace: string;
   private readonly home: string;
   private readonly coreEndpoint: string;
+  private readonly stateDir?: string;
   private readonly core: CoreClient;
   private readonly bus: JsonRpcPeer;
   private readonly profile: AgentProfile;
@@ -301,6 +307,7 @@ export class AgentRuntime {
     this.workspace = opts.workspace;
     this.home = opts.home ?? os.homedir();
     this.coreEndpoint = opts.coreEndpoint;
+    this.stateDir = opts.stateDir;
     this.core = opts.core;
     this.bus = opts.bus;
     this.profile = opts.profile;
@@ -638,7 +645,7 @@ export class AgentRuntime {
     const notesSnap = await this.notes.snapshot(sessionId);
     const skillIdx = skillIndex(await this.skills.list());
     const prefixParts: PrefixParts = {
-      persona: buildSystemPrompt(this.profile),
+      persona: buildSystemPrompt(this.profile, (this.profile.rules ?? loadRules(this.stateDir))),
       notes: notesSnap.block,
       skillIndex: skillIdx,
       toolFrame: TOOL_USE_FRAME,

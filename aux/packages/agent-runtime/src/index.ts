@@ -18,6 +18,7 @@ export type { ClassifiedOutcome, ClassifyOptions } from "./errors.ts";
 export { egressPath, makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 
 export { AgentRuntime } from "./loop.ts";
+export { DEFAULT_AGENT_NAME, DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName, renderRules, resolveRulesStateDir } from "./default_rules.ts";
 export type { AgentRuntimeOptions } from "./loop.ts";
 
 export { busCall, busTools, formatHits } from "./bus-tools.ts";

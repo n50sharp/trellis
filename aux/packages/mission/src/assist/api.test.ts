@@ -24,7 +24,7 @@ test("POST then GET", async () => {
     const r = await fetch(`${s.base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", text: "hi" }) });
     const j = (await r.json()) as { say: string; patch: unknown };
     assert.equal(r.status, 200);
-    assert.deepEqual([j.say, j.patch], ["hey", { size: 2 }]);
+    assert.deepEqual([j.say, j.patch], ["Trellis: hey", { size: 2 }]);
     const g = (await (await fetch(`${s.base}/mission/api/assist?screen=team`, { headers: H })).json()) as { messages: unknown[] };
     assert.equal(g.messages.length, 2);
     assert.equal((await fetch(`${s.base}/mission/api/assist?screen=team`)).status, 401);

@@ -64,7 +64,7 @@ test("ui routes answer through startMissions (overlord)", async () => {
 
     const as = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "team", text: "hi" }) });
     assert.equal(as.status, 200, await as.clone().text());
-    assert.equal(((await as.json()) as any).say, "hello");
+    assert.equal(((await as.json()) as any).say, "Alice: hello");
 
     // the Operation page sends the canvas panes with the chat turn; the assist prompt names the app on screen
     const ctx = { main_canvas: { node_id: "ryzen", pane_id: "p-77", url: "http://mc.test/", title: "Mission Control" }, second_canvas: null };
@@ -391,7 +391,7 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
     const a = await ask("click it");
     assert.equal(acts.length, 1);
     assert.deepEqual(acts[0], ["pL", "overlord", { kind: "click", ref: "e5" }, undefined]);
-    assert.match(a.say, /^Clicked it\.[\s\S]*Done: click on ov\.example\.test\. step 1 click: clicked e5/);
+    assert.match(a.say, /^Trellis: Clicked it\.[\s\S]*Done: click on ov\.example\.test\. step 1 click: clicked e5/);
     assert.equal(core.calls.some((c) => c.method === "fleet.send"), false);
 
     const pending = ask("read the minion page");
@@ -404,7 +404,7 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
     const answer = { request_id: sent.params.payload.request_id, exit_code: 0, output: "", truncated: false, decision: "permit", pane_op_result: { text: "[e1] Missions link" } };
     for (const s of core.subs) if (s.kinds.includes("terminal.out")) s.cb({ from: "m1.example.test", envelope: { kind: "terminal.out", payload: answer } } as never);
     const b = await pending;
-    assert.match(b.say, /^The minion page lists Missions\.[\s\S]*Done: snapshot on m1\.example\.test\./); // a snapshot is told as done; its page text went to the agent
+    assert.match(b.say, /^Trellis: The minion page lists Missions\.[\s\S]*Done: snapshot on m1\.example\.test\./); // a snapshot is told as done; its page text went to the agent
   } finally {
     server.close();
     await ui.close?.();

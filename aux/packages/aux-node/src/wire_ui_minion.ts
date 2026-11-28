@@ -17,6 +17,7 @@ import type { LeaseRequest } from "../../pane/src/index.ts";
 import type { AuxTurns } from "./wire_turns.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
+import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 
 export interface UiMinionDeps {
@@ -154,6 +155,8 @@ export function createMinionChat(deps: {
   ownerTurns?: Pick<OwnerTurns, "begin">;
   /** Approvals the agent waits on, shown in the chat with Approve / Deny. */
   approvals?: Pick<ChatApprovals, "messages">;
+  /** R31 rule 4: the agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
+  agentName?: () => string;
 }): MinionChat {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 60;
@@ -187,6 +190,7 @@ export function createMinionChat(deps: {
         turn?.end();
       }
       let say = out.text?.trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
+      if (deps.agentName) say = applyNamePrefix(say, deps.agentName());
       const did = turn ? reportLines(turn.reports) : [];
       if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;
       push("agent", say);
@@ -364,7 +368,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       configDir: w.configDir,
       join: joinFromFleetStatus(w.port),
       tasks: tracker.tasks,
-      chat: createMinionChat({ turns: w.turns, agent, ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
+      chat: createMinionChat({ turns: w.turns, agent, agentName: () => readAgentName(w.stateDir), ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
       ...(w.control ? { approvals: w.control.approvals } : {}),
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),

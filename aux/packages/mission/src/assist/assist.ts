@@ -1,6 +1,7 @@
 // Assist: the overlord agent answers the owner on the setup pages and proposes a form patch the page applies on
 // click (spec 015 design decision 4 and scenario 2; tasks.md 'HTTP shapes' and 'Assist patches' = T197).
 // The service never writes a mission, a team or a setting: it validates the patch and returns it.
+import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -43,6 +44,8 @@ export interface AssistDeps {
    * The operate and browser screens list them, so "click X in my tab" acts on one through paneAct.
    */
   browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
+  /** R31 rule 4: the agent's own name (Welcome page). Default: the name in <stateDir>/welcome.json, else "Trellis". "" = no prefix (tests of other behaviour). */
+  agentName?: () => string;
   /** Fallback when the runtime session is unavailable: paste up to 6 recent turns into the prompt. */
   sessionFallback?: boolean;
 }
@@ -423,6 +426,9 @@ export function createAssist(deps: AssistDeps): Assist {
       const lines = done.map((d) => `${d.ok ? "Done" : "Could not do it"}: ${d.op.kind} on ${d.op.node}.${d.op.kind === "snapshot" && d.ok ? "" : ` ${shortResult(d.result)}`}`);
       parsed = { ...parsed, say: `${parsed.say}\n\n${lines.join("\n")}`.trim() };
     }
+    // R31 rule 4 in code: the text shown to the owner starts with "<Name>: " (once; JSON payloads are left alone).
+    const agentName = deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME;
+    if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName) };
     return serial(async () => {
       const data = await load();
       const list = data[sid] ?? [];

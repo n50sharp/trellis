@@ -2,7 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createAssist, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
+import { createAssist as createAssistReal, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
+// the older tests are about other things: no name prefix there (R31 has its own test at the end)
+const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssistReal({ agentName: () => "", ...d });
 
 function scripted(replies: string[]) {
   const prompts: string[] = [];
@@ -302,4 +304,18 @@ test("operate screen sees the attached tabs too; no tab says how to attach one",
   const b = createAssist({ runTurn: s.runTurn, browserTabs: () => [] });
   await b.ask({ screen: "browser", text: "hi" });
   assert.match(s.prompts[1]!, /No browser tab is attached/);
+});
+
+test("R31: reply starts with the Welcome name once; default Trellis; JSON left alone", async () => {
+  const dir = fs.mkdtempSync("/tmp/assist-r31-");
+  fs.writeFileSync(`${dir}/welcome.json`, JSON.stringify({ name: "Ada" }));
+  const s = scripted([JSON.stringify({ say: "done", patch: null }), JSON.stringify({ say: "Ada: again", patch: null }), JSON.stringify({ say: '{"x":1}', patch: null })]);
+  const a = createAssistReal({ runTurn: s.runTurn, stateDir: dir, now });
+  assert.equal((await a.ask({ screen: "team", text: "1" })).say, "Ada: done");
+  assert.equal((await a.ask({ screen: "team", text: "2" })).say, "Ada: again");
+  assert.equal((await a.ask({ screen: "team", text: "3" })).say, '{"x":1}');
+  const h = await a.history("team");
+  assert.equal(h.filter((m) => m.role === "agent")[0]!.text, "Ada: done");
+  const b = createAssistReal({ runTurn: scripted([JSON.stringify({ say: "hi", patch: null })]).runTurn });
+  assert.equal((await b.ask({ screen: "team", text: "x" })).say, "Trellis: hi");
 });

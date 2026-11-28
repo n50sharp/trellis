@@ -28,6 +28,7 @@ import { PassthroughService, type AgentDirs } from "./passthrough.ts";
 import type { SchedulerClock } from "../../scheduler/src/index.ts";
 import { coreAppendFn, coreReadFn, MemoryService, resolveAuxStateDir } from "./memory.ts";
 import type { MemLog } from "./memory.ts";
+import { loadRules } from "../../agent-runtime/src/default_rules.ts";
 import { writeLogLine } from "./node.ts";
 import { nodeContextMeter, type ContextMeter } from "../../mission/src/web/context_meter.ts";
 import { getSessionHistory, listSessions } from "./sessions.ts";
@@ -206,6 +207,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     busAttachTimeoutMs: opts.busAttachTimeoutMs,
     helloTimeoutMs: opts.helloTimeoutMs,
     onBusEvent: dispatchBusEvent,
+    rules: () => loadRules(stateDir),
     ...(opts.busExtensions ? { busExtensions: opts.busExtensions } : {}),
     onAgentStopped: (agent) => {
       for (const [turnId, turn] of activeTurns) {
