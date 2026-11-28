@@ -669,3 +669,98 @@ select {
 .browser-timer { margin-left: 0.5rem; color: var(--muted); font-size: 0.85rem; }
 .browser-status { margin: 0.25rem 0; }
 .browser-tabs { margin: 0 0 0.5rem 1.1rem; padding: 0; max-height: 8rem; overflow: auto; }
+
+/* R43: Maximize / minimize for Main Canvas, Terminal, and Canvas 2 (Agent Chat stays fixed) */
+.card-size-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.card-size-btn,
+.card-size-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 4px 7px;
+  line-height: 1;
+}
+
+.card-size-btn {
+  min-width: 26px;
+  min-height: 26px;
+}
+
+.card-size-chip {
+  padding: 5px 10px;
+}
+
+.card-size-btn:hover,
+.card-size-chip:hover {
+  border-color: var(--accent);
+}
+
+.card-size-btn:focus-visible,
+.card-size-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.card-size-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.minimized-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+.minimized-strip[hidden] {
+  display: none !important;
+}
+
+.operate-left.has-strip {
+  grid-template-rows: auto 3fr 2fr;
+}
+
+.operate-left.has-maximized,
+.operate-left.has-minimized {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.operate-left.has-maximized.all-minimized,
+.operate-left.has-minimized.all-minimized {
+  grid-template-rows: auto;
+}
+
+.operate-bottom.single-visible {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.panel.is-minimized,
+.operate-bottom.is-hidden {
+  display: none !important;
+}
+
+.panel.is-maximized {
+  height: 100%;
+  min-height: 0;
+}

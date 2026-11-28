@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { EMPTY_PANE_TEXT, embedCanvasHref, mountOperate } from "./operate.mjs";
 import "./loading.test.mjs";
+import "./card-size.test.mjs";
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -97,24 +98,34 @@ function makeOperateDom() {
 
   const main = make("main", "operate-root", "operate-shell");
   const left = make("div", "", "operate-left");
+  const minimizedStrip = make("div", "operate-minimized-strip", "minimized-strip");
+  minimizedStrip.hidden = true;
+  const canvasMain = make("section", "canvas-main", "card panel canvas-panel");
   const panePickerMain = make("select", "pane-picker-main");
   const openMainBtn = make("button", "open-main-btn");
+  const cardSizeSlotMain = make("span", "card-size-slot-main", "card-size-actions");
   const frameMain = make("iframe", "canvas-frame-main");
   frameMain.hidden = true;
   const emptyMain = make("div", "canvas-empty-main");
 
   const bottom = make("div", "", "operate-bottom");
+  const terminalPanel = make("section", "terminal-panel", "card panel terminal-panel");
   const terminalSlot = make("div", "terminal-slot");
+  terminalPanel.append(terminalSlot);
+  const canvasSecond = make("section", "canvas-second", "card panel canvas-panel");
   const panePickerSecond = make("select", "pane-picker-second");
   const openSecondBtn = make("button", "open-second-btn");
+  const cardSizeSlotSecond = make("span", "card-size-slot-second", "card-size-actions");
   const frameSecond = make("iframe", "canvas-frame-second");
   frameSecond.hidden = true;
   const emptySecond = make("div", "canvas-empty-second");
 
   const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
   const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
-  bottom.append(terminalSlot, panePickerSecond, openSecondBtn, appSlotSecond, frameSecond, emptySecond);
-  left.append(panePickerMain, openMainBtn, appSlotMain, frameMain, emptyMain, bottom);
+  canvasMain.append(panePickerMain, openMainBtn, appSlotMain, cardSizeSlotMain, frameMain, emptyMain);
+  canvasSecond.append(panePickerSecond, openSecondBtn, appSlotSecond, cardSizeSlotSecond, frameSecond, emptySecond);
+  bottom.append(terminalPanel, canvasSecond);
+  left.append(minimizedStrip, canvasMain, bottom);
 
   const assistPanel = make("aside", "assist-panel", "assist-panel");
   const assistSlot = make("div", "assist-slot");
@@ -1552,4 +1563,58 @@ test("R44: two screens follow one shared canvas state: slots, owner apps and app
   assert.equal(b.doc.getElementById("canvas-frame-second").src, second);
   a.op.close();
   b.op.close();
+});
+
+test("R43: mountOperate wires maximize/minimize per screen without touching canvas-state or Agent Chat", async () => {
+  const doc = makeOperateDom();
+  const canvasStatePosts = [];
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (String(url).includes("/canvas-state")) {
+      if (method === "POST") canvasStatePosts.push(init.body);
+      return { ok: true, status: 200, json: async () => ({ rev: "1", slots: {}, agent_panes: [] }) };
+    }
+    if (String(url).endsWith("/missions")) {
+      return { ok: true, status: 200, json: async () => ({ missions: [{ id: "m1", name: "Test", state: "running", created_at: "2026-11-28T00:00:00Z" }] }) };
+    }
+    if (String(url).includes("/board")) {
+      return { ok: true, status: 200, json: async () => ({ mission: { id: "m1", name: "Test", state: "running" }, tasks: [], panes: [{ pane_id: "p1", node_id: "n1", app: "http://app.test" }] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  let receivedHeaderActions = null;
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    mountTerminal: (_slot, ctx) => {
+      receivedHeaderActions = ctx.headerActions;
+      return { close() {} };
+    },
+    mountAssist: () => ({ close() {} }),
+  });
+
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.ok(receivedHeaderActions, "mountTerminal receives headerActions");
+  assert.equal(doc.getElementById("assist-panel").querySelectorAll(".card-size-btn").length, 0);
+
+  const frameBefore = doc.getElementById("canvas-frame-main");
+  const maxMain = doc.getElementById("canvas-main").querySelector(".card-size-maximize");
+  maxMain.click();
+
+  assert.equal(op.cardSize().maximized, "main");
+  assert.equal(doc.getElementById("canvas-frame-main"), frameBefore);
+  assert.equal(doc.getElementById("terminal-panel").hidden, true);
+  assert.equal(doc.getElementById("canvas-second").hidden, true);
+  assert.equal(canvasStatePosts.length, 0, "layout choice is per screen, not posted to canvas-state");
+
+  // Restore via strip chip
+  doc.getElementById("operate-minimized-strip").querySelector(".card-size-chip").click();
+  assert.equal(op.cardSize().maximized, null);
+  assert.equal(doc.getElementById("terminal-panel").hidden, false);
+  assert.equal(doc.getElementById("canvas-second").hidden, false);
+
+  op.close();
 });

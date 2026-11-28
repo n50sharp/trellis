@@ -160,6 +160,9 @@ export function mountTerminal(container, opts = {}) {
   filterSelect.value = "all";
 
   controls.append(sampleTag, filterSelect, machineSelect);
+  if (opts.headerActions) {
+    controls.append(opts.headerActions);
+  }
   bar.append(title, controls);
 
   const stoppedLine = el(doc, "div", "term-stopped-line", "Stopped");

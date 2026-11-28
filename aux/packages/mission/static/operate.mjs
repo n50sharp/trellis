@@ -3,6 +3,7 @@
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
 import { makeSharedEventSource } from "./shared-es.mjs";
+import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
@@ -460,6 +461,16 @@ export function mountOperate(rootOrDoc, opts = {}) {
   let stageHandle = null;
   let assistHandle = null;
   let terminalHandle = null;
+  const cardSizeHandle = mountCardSize(doc, {
+    leftEl: doc.querySelector?.(".operate-left") ?? null,
+    bottomEl: doc.querySelector?.(".operate-bottom") ?? null,
+    stripEl: getById("operate-minimized-strip"),
+    cards: {
+      main: { panel: getById("canvas-main"), slot: getById("card-size-slot-main") },
+      terminal: { panel: getById("terminal-panel") },
+      second: { panel: getById("canvas-second"), slot: getById("card-size-slot-second") },
+    },
+  });
   let drawerTabs = null;
   const pageLoader = createPageLoader(doc);
 
@@ -1055,6 +1066,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           apiBase,
           fetch: slotFetch,
           EventSource: slotES,
+          headerActions: cardSizeHandle?.terminalActions,
         });
       } else {
         renderPlaceholder(doc, el.terminalSlot, "Terminal ready in T209");
@@ -1500,6 +1512,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     setResetDialogOpen,
     submitReset,
     state: () => ({ ...state }),
+    cardSize: () => cardSizeHandle?.getState?.() ?? null,
     drawerTabs: () => drawerTabs,
     close() {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
@@ -1511,6 +1524,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       stageHandle?.close?.();
       assistHandle?.close?.();
       terminalHandle?.close?.();
+      cardSizeHandle?.destroy?.();
       pageLoader.destroy();
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();

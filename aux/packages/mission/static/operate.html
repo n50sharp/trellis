@@ -105,6 +105,7 @@
 
     <main id="operate-root" class="operate-shell">
       <div class="operate-left">
+        <div id="operate-minimized-strip" class="minimized-strip" role="toolbar" aria-label="Minimized panels" hidden></div>
         <section id="canvas-main" class="card panel canvas-panel" aria-label="Main Canvas">
           <div class="panel-header canvas-bar">
             <h2>Main Canvas</h2>
@@ -114,6 +115,7 @@
               </select>
               <button id="open-main-btn" type="button" class="btn btn-small">Open</button>
               <span id="open-app-slot-main" class="open-app-slot"></span>
+              <span id="card-size-slot-main" class="card-size-actions"></span>
             </div>
           </div>
           <div id="canvas-view-main" class="canvas-view">
@@ -136,6 +138,7 @@
                 </select>
                 <button id="open-second-btn" type="button" class="btn btn-small">Open</button>
                 <span id="open-app-slot-second" class="open-app-slot"></span>
+                <span id="card-size-slot-second" class="card-size-actions"></span>
               </div>
             </div>
             <div id="canvas-view-second" class="canvas-view">
