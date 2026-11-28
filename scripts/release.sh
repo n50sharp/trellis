@@ -202,26 +202,15 @@ if [[ "${NO_AUX}" == "0" ]]; then
     done
     # B1 (v0.10.2): the starter skills, copied into <state>/skills on first start (aux-node/src/skills_home.ts)
     if [[ -d "${ROOT}/skills/starter" ]]; then cp -R "${ROOT}/skills/starter" "${bdir}/starter-skills"; fi
-    # B2 (v0.10.2): the MiniLM embedder model (all-MiniLM-L6-v2 int8, ~23 MB) for meaning-based memory search.
-    # Bundled at <bundle>/models/Xenova/all-MiniLM-L6-v2 (memory/src/model-files.ts finds it there) when a verified
-    # copy is in the release cache or the spike cache and its size is within MODEL_MAX_BYTES (default 100 MB);
-    # over that size it is skipped with a note and the node falls back to the hash embedder.
-    model_src=""
-    for cand in "${CACHE_DIR}/models/Xenova/all-MiniLM-L6-v2" "${ROOT}/docs/spikes/m1-embed/models/Xenova/all-MiniLM-L6-v2"; do
-      if [[ -s "${cand}/onnx/model_quantized.onnx" && -s "${cand}/tokenizer.json" ]]; then model_src="${cand}"; break; fi
-    done
-    if [[ -n "${model_src}" ]]; then
-      model_bytes="$(du -sb "${model_src}" | cut -f1)"
-      if (( model_bytes > ${MODEL_MAX_BYTES:-104857600} )); then
-        echo "release: NOTE embedder model is ${model_bytes} bytes, over the bundle limit; not bundled (hash fallback)" >&2
-      else
-        mkdir -p "${bdir}/models/Xenova"
-        cp -R "${model_src}" "${bdir}/models/Xenova/all-MiniLM-L6-v2"
-        echo "release: bundled embedder model (${model_bytes} bytes)"
-      fi
-    else
-      echo "release: NOTE no embedder model in ${CACHE_DIR}/models or docs/spikes/m1-embed; aux falls back to the hash embedder" >&2
-    fi
+    # D10 (v0.10.4): the MiniLM embedder model (all-MiniLM-L6-v2 int8, ~23 MB) is ALWAYS bundled, at
+    # <bundle>/models/Xenova/all-MiniLM-L6-v2 (memory/src/model-files.ts finds it there). A missing or unverified
+    # cache copy is fetched with scripts/fetch-model.sh (pinned URLs, size and SHA-256 from model-files.ts); if it
+    # cannot be fetched and verified the build FAILS: no silent ship without it. The spike copy is no longer used.
+    model_src="${CACHE_DIR}/models/Xenova/all-MiniLM-L6-v2"
+    bash "${ROOT}/scripts/fetch-model.sh" "${model_src}" || die "the embedder model could not be fetched and verified; refusing to build the aux bundle without it"
+    mkdir -p "${bdir}/models/Xenova"
+    cp -R "${model_src}" "${bdir}/models/Xenova/all-MiniLM-L6-v2"
+    echo "release: bundled embedder model ($(du -sb "${model_src}" | cut -f1) bytes, verified)"
     if [[ -d "${ROOT}/aux/node_modules" ]]; then
       if command -v pnpm >/dev/null; then
         # production dependencies only: a workspace skeleton in the bundle dir, installed with --prod from the lockfile
@@ -243,6 +232,25 @@ if [[ "${NO_AUX}" == "0" ]]; then
       else
         cp -RL "${ROOT}/aux/node_modules" "${bdir}/node_modules"
       fi
+    fi
+    # D10 (v0.10.4): the sqlite-vec loadable library for THIS target. pnpm only installs the build host's platform
+    # package, so a windows bundle built on Linux had no vec0.dll (vectors:false on ryzen). The pinned upstream release
+    # tarballs are vendored in aux/vendor/sqlite-vec; each is checked against the sha256 below and unpacked as
+    # node_modules/sqlite-vec-<platform>, and the other platforms' packages are dropped.
+    case "${os}/${arch}" in
+      linux/amd64) vec_plat=linux-x64; vec_sha=d75c33662b3ce690d122a5f4285a3acf2f6ba288c46331a7b1fad593b6da2908 ;;
+      linux/arm64) vec_plat=linux-arm64; vec_sha=96a03e2ac0906b035085ec4e2307dd8076fb02673b8f5bb6659a5f4feeacd892 ;;
+      windows/amd64) vec_plat=windows-x64; vec_sha=d1ecef6e86cb0a7db8718800a667802e54069cf8db71ce23f6f8867fc42511e3 ;;
+    esac
+    if [[ -d "${bdir}/node_modules" ]]; then
+      vec_tgz="${ROOT}/aux/vendor/sqlite-vec/sqlite-vec-${vec_plat}-0.1.9.tgz"
+      [[ -f "${vec_tgz}" ]] || die "sqlite-vec library ${vec_tgz} is missing"
+      [[ "$(sha256sum "${vec_tgz}" | cut -d' ' -f1)" == "${vec_sha}" ]] || die "${vec_tgz} does not match the pinned sha256 ${vec_sha}"
+      for d in "${bdir}"/node_modules/sqlite-vec-*; do [[ -e "${d}" ]] && rm -rf "${d}"; done
+      mkdir -p "${bdir}/node_modules/sqlite-vec-${vec_plat}"
+      tar -xzf "${vec_tgz}" -C "${bdir}/node_modules/sqlite-vec-${vec_plat}" --strip-components=1
+      ls "${bdir}/node_modules/sqlite-vec-${vec_plat}"/vec0.* >/dev/null 2>&1 || die "no vec0 library in ${vec_tgz}"
+      echo "release: bundled sqlite-vec for ${os}/${arch} (sha256 ${vec_sha})"
     fi
     cp "${CACHE_DIR}/${cache_file}" "${bdir}/${exe}"
     chmod 0755 "${bdir}/${exe}"

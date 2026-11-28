@@ -303,3 +303,16 @@ export async function fetchModelFiles(opts: FetchModelOptions = {}): Promise<Ver
 
   return verifyModelFiles(modelDir, spec);
 }
+
+/**
+ * D10 (v0.10.4): one line per pinned file, `relPath<TAB>size<TAB>sha256<TAB>url`, read by scripts/fetch-model.sh so the
+ * release build fetches and verifies the exact files this module pins (one place for URLs and checksums).
+ */
+export function modelManifest(spec: ModelSpec = MINILM_SPEC, baseUrl = "https://huggingface.co"): string[] {
+  const base = baseUrl.replace(/\/+$/, "");
+  return spec.files.map((f) => `${f.relPath}\t${f.size}\t${f.sha256}\t${base}/${spec.repo}/resolve/main/${f.relPath}`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === "manifest") {
+  process.stdout.write(modelManifest(MINILM_SPEC, process.argv[3]).join("\n") + "\n");
+}

@@ -187,3 +187,80 @@ test("B2: a skill the curator archived in an agent mirror is not copied back fro
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// D8 (v0.10.4): every missing default toolset is added to every overlord/assist/worker/missioner profile.
+test("D8: the minion missioner and the ryzen overlord-assist profiles get every missing default toolset", async () => {
+  const cfg = tmp();
+  try {
+    const dir = path.join(cfg, "agents");
+    fs.mkdirSync(dir);
+    // the minion's missioner: memory, history, pane, skills, files, web (no notes, todo, clarify, terminal)
+    fs.writeFileSync(path.join(dir, "missioner.toml"), `model = "m"\ntoolsets = ["memory", "history", "pane", "skills", "files", "web", "mission"]\n`);
+    // ryzen's overlord-assist.toml: only pane
+    fs.writeFileSync(path.join(dir, "overlord-assist.toml"), `toolsets = ["pane"]\n`);
+    // an extra, unknown entry is kept; a locked profile is untouched
+    fs.writeFileSync(path.join(dir, "worker.toml"), `toolsets = ["custom-x", "memory"]\n`);
+    fs.writeFileSync(path.join(dir, "locked.toml"), `toolsets_locked = true\ntoolsets = ["pane"]\n`);
+    const audited: string[] = [];
+    const out = await upgradeOldToolsets(cfg, (c) => { audited.push(...c.map((x) => x.agent)); });
+    assert.deepEqual(out.map((c) => c.agent).sort(), ["missioner", "overlord-assist", "worker"]);
+    assert.deepEqual(audited.sort(), ["missioner", "overlord-assist", "worker"]);
+    const read = (n: string) => fs.readFileSync(path.join(dir, `${n}.toml`), "utf8");
+    const list = (n: string): string[] => JSON.parse(/toolsets = (\[[^\]]*\])/.exec(read(n))![1]!);
+    for (const t of DEFAULT_AGENT_TOOLSETS) for (const n of ["missioner", "overlord-assist", "worker"]) assert.ok(list(n).includes(t), `${n} has ${t}`);
+    assert.deepEqual(list("missioner").slice(0, 7), ["memory", "history", "pane", "skills", "files", "web", "mission"], "existing order kept");
+    assert.ok(list("missioner").includes("terminal"));
+    assert.ok(list("worker").includes("custom-x"), "extra entries kept");
+    assert.equal(read("locked"), `toolsets_locked = true\ntoolsets = ["pane"]\n`);
+    assert.deepEqual(await upgradeOldToolsets(cfg, () => assert.fail("no second audit")), []);
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+// D9 (v0.10.4): new and edited skills spread to the shared folder and every other mirror.
+test("D9: a skill saved in mirror A reaches shared and mirror B; edits propagate by mtime; archive moves it everywhere", async () => {
+  const { syncSharedSkills } = await import("./skills_home.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-d9-"));
+  try {
+    const shared = path.join(root, "state", "skills");
+    const homes = path.join(root, "agents");
+    const mirrorA = path.join(homes, "missioner", "shared-skills");
+    const mirrorB = path.join(homes, "worker", "shared-skills");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.mkdirSync(path.join(homes, "worker"), { recursive: true });
+    const write = (d: string, n: string, body: string, when?: number) => {
+      fs.mkdirSync(path.join(d, n), { recursive: true });
+      const f = path.join(d, n, "SKILL.md");
+      fs.writeFileSync(f, `---\nname: ${n}\ndescription: d ${n}\n---\n${body}\n`);
+      if (when) fs.utimesSync(f, when, when);
+    };
+    const now = Date.now() / 1000;
+    write(mirrorA, "say-hello", "v1", now - 100);
+    syncSharedSkills(shared, homes);
+    assert.ok(fs.existsSync(path.join(shared, "say-hello", "SKILL.md")), "copied up to shared");
+    assert.ok(fs.existsSync(path.join(mirrorB, "say-hello", "SKILL.md")), "out to mirror B");
+    // edit in B, newer: A and shared get it
+    write(mirrorB, "say-hello", "v2", now - 50);
+    syncSharedSkills(shared, homes);
+    for (const d of [shared, mirrorA, mirrorB]) assert.match(fs.readFileSync(path.join(d, "say-hello", "SKILL.md"), "utf8"), /v2/, d);
+    // an older copy never overwrites a newer one
+    write(shared, "say-hello", "stale", now - 500);
+    syncSharedSkills(shared, homes);
+    assert.match(fs.readFileSync(path.join(mirrorA, "say-hello", "SKILL.md"), "utf8"), /v2/);
+    assert.match(fs.readFileSync(path.join(shared, "say-hello", "SKILL.md"), "utf8"), /v2/);
+    // archive in A (as skill_manage archive does) -> gone from shared and B, kept under .archive
+    const arch = path.join(mirrorA, ".archive", "say-hello-20261128T120000000Z");
+    fs.mkdirSync(path.dirname(arch), { recursive: true });
+    fs.renameSync(path.join(mirrorA, "say-hello"), arch);
+    syncSharedSkills(shared, homes);
+    for (const d of [shared, mirrorB]) {
+      assert.ok(!fs.existsSync(path.join(d, "say-hello")), `${d} no longer active`);
+      assert.ok(fs.readdirSync(path.join(d, ".archive")).some((x) => x.startsWith("say-hello-")), `${d} archived`);
+    }
+    syncSharedSkills(shared, homes);
+    assert.ok(!fs.existsSync(path.join(mirrorA, "say-hello")), "stays archived");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -17,7 +17,7 @@
 
 import type { CoreClient } from "@trellis/aux-sdk";
 import { SHARED_SKILLS_ENV } from "@trellis/skills";
-import { installStarterSkills, syncSharedSkills, sharedSkillsDir, upgradeOldToolsets } from "./skills_home.ts";
+import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
 import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
@@ -185,7 +185,9 @@ export async function prepareSkillsHome(opts: Pick<ServicesOptions, "core" | "co
       const dir = sharedSkillsDir(opts.stateDir);
       process.env[SHARED_SKILLS_ENV] = dir;
       installStarterSkills(dir);
-      syncSharedSkills(dir, opts.agentHomesDir ?? (process.env.TRELLIS_AGENT_HOMES?.trim() || "/var/lib/trellis/agents"));
+      const homes = opts.agentHomesDir ?? (process.env.TRELLIS_AGENT_HOMES?.trim() || "/var/lib/trellis/agents");
+      syncSharedSkills(dir, homes);
+      startSkillsSync(dir, homes, onError); // D9: agent-saved skills spread within ~30 s
     } catch (err) {
       onError(err);
     }

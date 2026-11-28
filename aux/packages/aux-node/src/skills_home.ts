@@ -1,7 +1,8 @@
 // B1 (v0.10.2, card t_824855c4; docs/harness-vs-hermes.md gap 3 part 1 + Addendum): agents can use skills.
 //  - DEFAULT_AGENT_TOOLSETS: the toolsets overlord, assist and worker agents get by default. agent_profiles.ts
 //    (card A2) must read it when it writes new profiles; the orchestrator wires that at merge.
-//  - upgradeOldToolsets: an agent profile whose toolsets is exactly the old list is upgraded on start, audited.
+//  - upgradeOldToolsets: every overlord/assist/worker/missioner profile gets each missing default toolset on start
+//    (union, audited; `toolsets_locked = true` opts out).
 //  - sharedSkillsDir / installStarterSkills: one skills folder per node (<state>/skills), starter skills copied
 //    into it once and never overwritten.
 // Prototype rule (Cheng): no new allow-lists or approval gates; terminal still asks per command as before.
@@ -34,6 +35,8 @@ export function isOldToolsets(list: readonly string[]): boolean {
   return list.every((t) => OLD_BASE.includes(t) || OLD_EXTRA.has(t));
 }
 
+const UPGRADE_ROLE_RE = /overlord|assist|worker|missioner/;
+const TOOLSETS_LOCKED_RE = /^[ \t]*toolsets_locked[ \t]*=[ \t]*true\b/m;
 const TOOLSETS_RE = /^([ \t]*toolsets[ \t]*=[ \t]*)\[([^\]]*)\]/m;
 
 export interface UpgradedProfile {
@@ -70,10 +73,14 @@ export async function upgradeOldToolsets(
     const m = TOOLSETS_RE.exec(text);
     if (!m) continue;
     const from = m[2]!.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
-    if (!isOldToolsets(from)) continue;
-    const to = [...DEFAULT_AGENT_TOOLSETS, ...from.filter((t) => OLD_EXTRA.has(t))];
+    const agent = n.replace(/\.toml$/, "");
+    if (!UPGRADE_ROLE_RE.test(agent)) continue; // only overlord / assist / worker / missioner profiles
+    if (TOOLSETS_LOCKED_RE.test(text)) continue; // opt out: toolsets_locked = true
+    // D8 (v0.10.4): union, existing entries and their order kept, every missing default appended
+    const to = [...from, ...DEFAULT_AGENT_TOOLSETS.filter((t) => !from.includes(t))];
+    if (to.length === from.length) continue;
     const next = text.replace(TOOLSETS_RE, (_all, pre: string) => `${pre}[${to.map((t) => JSON.stringify(t)).join(", ")}]`);
-    plan.push({ file, text: next, change: { agent: n.replace(/\.toml$/, ""), from, to } });
+    plan.push({ file, text: next, change: { agent, from, to } });
   }
   if (plan.length === 0) return [];
   if (audit) await audit(plan.map((p) => p.change));
@@ -165,6 +172,9 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
   } catch {
     return copied;
   }
+  fs.mkdirSync(sharedDir, { recursive: true });
+  // D9 (v0.10.4): every location (shared folder first, then each agent mirror) is both a source and a destination
+  const locs: { dir: string; home?: string }[] = [{ dir: sharedDir }, ...homes.map((h) => ({ dir: path.join(h, "shared-skills"), home: h }))];
   const skillNames = (dir: string): string[] => {
     try {
       return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(dir, e.name, "SKILL.md"))).map((e) => e.name);
@@ -172,24 +182,102 @@ export function syncSharedSkills(sharedDir: string, agentHomesDir: string): stri
       return [];
     }
   };
-  const copyMissing = (from: string, to: string, ownerHome?: string): void => {
-    for (const name of skillNames(from)) {
-      const dest = path.join(to, name);
-      if (fs.existsSync(dest)) continue;
-      // B2: a skill the curator archived (merged duplicate) in this folder stays archived; do not copy it back
-      if (isArchivedIn(to, name)) continue;
-      fs.mkdirSync(to, { recursive: true });
-      fs.cpSync(path.join(from, name), dest, { recursive: true, errorOnExist: true, force: false });
+  /** Newest mtime (seconds, as ms number) of any file under `p`. */
+  const newest = (p: string): number => {
+    let m = 0;
+    const walk = (q: string): void => {
+      let st: fs.Stats;
+      try {
+        st = fs.statSync(q);
+      } catch {
+        return;
+      }
+      if (st.isDirectory()) {
+        for (const e of fs.readdirSync(q)) walk(path.join(q, e));
+      } else m = Math.max(m, st.mtimeMs);
+    };
+    walk(p);
+    return m;
+  };
+  /** Newest archived copy of `name` in `dir`: the archive entry's mtime, or 0 when none. */
+  const archivedAt = (dir: string, name: string): number => {
+    let m = 0;
+    try {
+      for (const d of fs.readdirSync(path.join(dir, ".archive"))) if (d.startsWith(`${name}-`) && /^\d{8}[T-]\d/.test(d.slice(name.length + 1))) m = Math.max(m, newest(path.join(dir, ".archive", d)), fs.statSync(path.join(dir, ".archive", d)).mtimeMs);
+    } catch {
+      // no archive here
+    }
+    return m;
+  };
+  // 1. archive anywhere -> archive everywhere the skill is still active and not newer than the archive (never delete)
+  const archivedNames = new Set<string>();
+  for (const l of locs) {
+    try {
+      for (const d of fs.readdirSync(path.join(l.dir, ".archive"))) {
+        const m = /^(.+)-\d{8}[T-]\d{4,9}/.exec(d);
+        if (m) archivedNames.add(m[1]!);
+      }
+    } catch {
+      // no archive here
+    }
+  }
+  for (const name of archivedNames) {
+    const at = Math.max(...locs.map((l) => archivedAt(l.dir, name)));
+    for (const l of locs) {
+      const dir = path.join(l.dir, name);
+      if (!fs.existsSync(path.join(dir, "SKILL.md"))) continue;
+      if (newest(dir) > at) continue; // re-created after the archive: stays
+      const ts = new Date().toISOString().replace(/[-:.]/g, "");
+      const dest = path.join(l.dir, ".archive", `${name}-${ts}`);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(dir, fs.existsSync(dest) ? `${dest}-${process.pid}` : dest);
+    }
+  }
+  // 2. copy the newest version of each skill to every location that lacks it or holds an older one
+  const names = new Set<string>();
+  for (const l of locs) for (const n of skillNames(l.dir)) names.add(n);
+  for (const name of [...names].sort()) {
+    let best: { dir: string; m: number } | null = null;
+    for (const l of locs) {
+      const d = path.join(l.dir, name);
+      if (!fs.existsSync(path.join(d, "SKILL.md"))) continue;
+      const m = newest(d);
+      if (!best || m > best.m) best = { dir: d, m };
+    }
+    if (!best) continue;
+    for (const l of locs) {
+      const dest = path.join(l.dir, name);
+      if (dest === best.dir) continue;
+      const exists = fs.existsSync(path.join(dest, "SKILL.md"));
+      // B2: a skill archived in this folder stays archived (unless the source is newer than the archive)
+      const at = archivedAt(l.dir, name);
+      if (!exists && at > 0 && best.m <= at) continue;
+      if (exists && newest(dest) >= best.m) continue;
+      fs.mkdirSync(l.dir, { recursive: true });
+      fs.cpSync(best.dir, dest, { recursive: true, force: true, preserveTimestamps: true });
       copied.push(name);
     }
-    // The aux runs as root on a Linux install while each agent runs as its own uid: the mirror inside an agent home
-    // must belong to that agent or skill_manage (which writes to the shared folder) fails with EACCES.
-    if (ownerHome && fs.existsSync(to)) matchOwner(to, ownerHome);
-  };
-  fs.mkdirSync(sharedDir, { recursive: true });
-  for (const h of homes) copyMissing(path.join(h, "shared-skills"), sharedDir);
-  for (const h of homes) copyMissing(sharedDir, path.join(h, "shared-skills"), h);
+  }
+  // The aux runs as root on a Linux install while each agent runs as its own uid: the mirror inside an agent home
+  // must belong to that agent or skill_manage (which writes to the shared folder) fails with EACCES.
+  for (const l of locs) if (l.home && fs.existsSync(l.dir)) matchOwner(l.dir, l.home);
   return copied;
+}
+
+/**
+ * D9: runs syncSharedSkills every `everyMs` (default 30 s) so a skill one agent saves reaches the shared folder and
+ * every other agent's mirror promptly. The timer is unref'd. Returns a stop function. Errors go to `onError`.
+ */
+export function startSkillsSync(sharedDir: string, agentHomesDir: string, onError: (e: unknown) => void = () => {}, everyMs = 30_000): () => void {
+  const t = setInterval(() => {
+    try {
+      syncSharedSkills(sharedDir, agentHomesDir);
+    } catch (err) {
+      onError(err);
+    }
+  }, everyMs);
+  t.unref();
+  return () => clearInterval(t);
 }
 
 export interface OwnerDeps {
