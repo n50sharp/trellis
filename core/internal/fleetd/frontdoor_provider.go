@@ -83,7 +83,8 @@ func SetupProvider(b *ProviderBackend, by string, in ProviderSetupInput) (Provid
 	}
 	// The agent runtime always sends /v1/chat/completions for an openai-completions model and egress appends that path to
 	// the profile base, so a preset base that already ends in /v1 (Nous, OpenAI, OpenRouter) would hit /v1/v1/... (404).
-	if strings.TrimSpace(in.API) == "openai-completions" && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1") {
+	// D15: a blank api means the preset's api (openai-completions for Nous/OpenAI/OpenRouter), so strip the same way.
+	if cmp.Or(strings.TrimSpace(in.API), "openai-completions") == "openai-completions" && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1") {
 		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1")
 		u.RawPath = ""
 	}

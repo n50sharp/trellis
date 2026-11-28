@@ -72,11 +72,16 @@ export type ExtToNodeMsg =
   | { type: "act_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
   | { type: "frame"; tab_id: number; jpeg_b64: string; w: number; h: number };
 
+export function isLoopbackHost(hostish: string): boolean {
+  return /^(\w+:\/\/)?(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/.*)?$/i.test(hostish.trim());
+}
+
 export function normalizeNodeOrigin(raw: string): string {
   let trimmed = raw.trim();
   if (!trimmed) throw new ExtError("E_BAD_REQUEST", "Node address is required");
-  if (!trimmed.includes("://") && /^(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/i.test(trimmed)) {
-    trimmed = `http://${trimmed}`;
+  if (!trimmed.includes("://")) {
+    // Loopback is local-only so it stays http; every other (Tailscale) address is https (R35/R36).
+    trimmed = `${isLoopbackHost(trimmed) ? "http" : "https"}://${trimmed}`;
   }
   let parsed: URL;
   try {

@@ -97,6 +97,7 @@ type Config struct {
 
 // Runtime is one core's fleet runtime.
 type Runtime struct {
+	ftls  frontTLS // R35/R36 https state of the overlord front door
 	cfg   Config
 	node  tailnet.Node
 	linkp atomic.Pointer[fleet.Link]

@@ -981,7 +981,9 @@
       "result": {
         "addr": "string",
         "epoch": "int64",
+        "front_url": "string",
         "host": "string",
+        "https_note": "string",
         "node_key": "string",
         "realm_id": "string",
         "realm_pub": "string",
@@ -1001,7 +1003,9 @@
       "result": {
         "addr": "string",
         "epoch": "int64",
+        "front_url": "string",
         "host": "string",
+        "https_note": "string",
         "node_key": "string",
         "realm_id": "string",
         "realm_pub": "string",
@@ -1612,7 +1616,9 @@
     "fleetd.RealmStatus": {
       "addr": "string",
       "epoch": "int64",
+      "front_url": "string",
       "host": "string",
+      "https_note": "string",
       "node_key": "string",
       "realm_id": "string",
       "realm_pub": "string",

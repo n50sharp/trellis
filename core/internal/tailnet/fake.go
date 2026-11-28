@@ -2,6 +2,7 @@ package tailnet
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/netip"
@@ -144,6 +145,8 @@ type FakeNode struct {
 	whoIsErr  error
 	dialErr   error
 	listeners map[int]*fakeListener
+	certDNS   string
+	cert      *tls.Certificate
 }
 
 func (n *FakeNode) checkReadyLocked() error {

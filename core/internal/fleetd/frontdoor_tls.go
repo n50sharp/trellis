@@ -1,0 +1,156 @@
+// R35/R36 (CHANGELOG, docs/spec/03-architecture.md front door): the overlord front door speaks https with the node's
+// real <name>.<tailnet>.ts.net certificate on the same port as before (:4443) and on :443 when that is free.
+// One listener sniffs the first byte: a TLS handshake is served as https, anything else as plain http, and a browser
+// page request (Accept: text/html) over plain http is redirected to https. API calls over plain http still work, so an
+// extension paired with an old http address keeps working until it upgrades.
+package fleetd
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"trellis.dev/core/internal/tailnet"
+)
+
+// frontTLS is the https state of the front door, read by RealmStatus and the invite line.
+type frontTLS struct {
+	mu   sync.Mutex
+	url  string // https://<dns>[:4443], empty when https is off
+	note string // one plain line for the owner when https is off
+}
+
+// FrontURL is the https base address of this node's front door, or "" while https is off.
+func (r *Runtime) FrontURL() string {
+	r.ftls.mu.Lock()
+	defer r.ftls.mu.Unlock()
+	return r.ftls.url
+}
+
+// HTTPSNote is the owner-facing line explaining why https is off ("" when it is on or unsupported).
+func (r *Runtime) HTTPSNote() string {
+	r.ftls.mu.Lock()
+	defer r.ftls.mu.Unlock()
+	return r.ftls.note
+}
+
+// serveFrontDoor serves h on the :4443 listener front (https + http redirect when the node has a certificate).
+func (r *Runtime) serveFrontDoor(ctx context.Context, front net.Listener, h http.Handler) {
+	var dns string
+	var get func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	if cs, ok := r.node.(tailnet.CertSource); ok {
+		var err error
+		if dns, get, err = cs.CertSource(ctx); err != nil {
+			dns = ""
+			note := "https: " + err.Error()
+			if errors.Is(err, tailnet.ErrHTTPSDisabled) {
+				note = tailnet.HTTPSNote
+			}
+			r.ftls.mu.Lock()
+			r.ftls.note = note
+			r.ftls.mu.Unlock()
+			r.cfg.Logf("fleetd: %s (front door stays http)", note)
+		}
+	}
+	if dns == "" {
+		hs := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = hs.Serve(front) }()
+		r.onClose(func() { _ = hs.Close() })
+		return
+	}
+	cfg := &tls.Config{GetCertificate: get, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}
+	base := "https://" + dns
+	if ln443, err := r.node.Listen("tcp", ":443"); err == nil {
+		hs := &http.Server{Handler: redirectPages(base, h), ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = hs.Serve(newSniffListener(ln443, cfg)) }()
+		r.onClose(func() { _ = hs.Close() })
+	} else {
+		base += ":" + PortFrontDoor
+		r.cfg.Logf("fleetd: :443 not available (%v); https links use %s", err, base)
+	}
+	hs := &http.Server{Handler: redirectPages(base, h), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = hs.Serve(newSniffListener(front, cfg)) }()
+	r.onClose(func() { _ = hs.Close() })
+	r.ftls.mu.Lock()
+	r.ftls.url, r.ftls.note = base, ""
+	r.ftls.mu.Unlock()
+}
+
+// redirectPages sends a browser page request that arrived over plain http to the https base.
+func redirectPages(base string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.TLS == nil && (q.Method == http.MethodGet || q.Method == http.MethodHead) && strings.Contains(q.Header.Get("Accept"), "text/html") {
+			http.Redirect(w, q, base+q.URL.RequestURI(), http.StatusPermanentRedirect)
+			return
+		}
+		next.ServeHTTP(w, q)
+	})
+}
+
+// sniffListener hands out tls.Conn for a TLS ClientHello (first byte 0x16) and the plain conn otherwise.
+type sniffListener struct {
+	net.Listener
+	cfg  *tls.Config
+	ch   chan net.Conn
+	done chan struct{}
+	once sync.Once
+	err  error
+}
+
+func newSniffListener(ln net.Listener, cfg *tls.Config) *sniffListener {
+	s := &sniffListener{Listener: ln, cfg: cfg, ch: make(chan net.Conn), done: make(chan struct{})}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				s.err = err
+				close(s.done)
+				return
+			}
+			go s.sniff(c)
+		}
+	}()
+	return s
+}
+
+func (s *sniffListener) sniff(c net.Conn) {
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	br := bufio.NewReader(c)
+	b, err := br.Peek(1)
+	_ = c.SetReadDeadline(time.Time{})
+	if err != nil {
+		_ = c.Close()
+		return
+	}
+	var out net.Conn = &bufConn{Conn: c, br: br}
+	if b[0] == 0x16 {
+		out = tls.Server(out, s.cfg)
+	}
+	select {
+	case s.ch <- out:
+	case <-s.done:
+		_ = c.Close()
+	}
+}
+
+func (s *sniffListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-s.ch:
+		return c, nil
+	case <-s.done:
+		return nil, s.err
+	}
+}
+
+type bufConn struct {
+	net.Conn
+	br *bufio.Reader
+}
+
+func (b *bufConn) Read(p []byte) (int, error) { return b.br.Read(p) }

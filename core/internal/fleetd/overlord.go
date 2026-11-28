@@ -28,14 +28,16 @@ import (
 // RealmStatus is realm.status: served on the overlord's front door (GET /v1/realm, the probe of
 // design decision 8) and on the local core API.
 type RealmStatus struct {
-	Role     string `json:"role"`
-	RealmID  string `json:"realm_id,omitempty"`
-	RealmPub string `json:"realm_pub,omitempty"`
-	Epoch    int64  `json:"epoch"`
-	State    string `json:"state"`
-	NodeKey  string `json:"node_key,omitempty"`
-	Host     string `json:"host,omitempty"`
-	Addr     string `json:"addr,omitempty"`
+	Role      string `json:"role"`
+	RealmID   string `json:"realm_id,omitempty"`
+	RealmPub  string `json:"realm_pub,omitempty"`
+	Epoch     int64  `json:"epoch"`
+	State     string `json:"state"`
+	NodeKey   string `json:"node_key,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Addr      string `json:"addr,omitempty"`
+	FrontURL  string `json:"front_url,omitempty"`  // https://<name>.<tailnet>.ts.net front door base; empty while https is off
+	HTTPSNote string `json:"https_note,omitempty"` // one plain line for the owner when https is off
 }
 
 type overlordSide struct {
@@ -72,9 +74,7 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fleetd: front door listen: %w", err)
 	}
-	hs := &http.Server{Handler: r.frontDoor(), ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = hs.Serve(front) }()
-	r.onClose(func() { _ = hs.Close() })
+	r.serveFrontDoor(ctx, front, r.frontDoor()) // https + http redirect when the tailnet has certificates (R35/R36)
 
 	r.probe(ctx) // probe before start (K12)
 	if _, err := r.ov.Start(ctx, r.cfg.ForceRealm); err != nil {
@@ -301,7 +301,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // RealmStatus returns this node's realm view.
 func (r *Runtime) RealmStatus() RealmStatus {
-	st := RealmStatus{Role: string(r.cfg.Role)}
+	st := RealmStatus{Role: string(r.cfg.Role), FrontURL: r.FrontURL(), HTTPSNote: r.HTTPSNote()}
 	if r.node != nil {
 		self := r.node.Self()
 		st.NodeKey, st.Host, st.Addr = self.NodeKey, self.Host, addrOf(self)

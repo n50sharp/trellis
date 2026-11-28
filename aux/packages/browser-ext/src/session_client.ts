@@ -7,6 +7,7 @@ import {
   buildSessionWsUrl,
   ExtError,
   type ExtToNodeMsg,
+  isLoopbackHost,
   normalizeNodeOrigin,
   type NodeToExtMsg,
   type PairResult,
@@ -25,11 +26,26 @@ export async function pairWithNode(
     throw new ExtError("E_BAD_REQUEST", "Pairing ticket is required");
   }
 
-  const res = await fetchImpl(`${origin}/mission/api/browser/pair`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ticket }),
-  });
+  const post = (o: string) =>
+    fetchImpl(`${o}/mission/api/browser/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket }),
+    });
+  // An old http address for a non-loopback node upgrades to https when https answers (R35/R36); otherwise stay on http.
+  let res: Response;
+  let usedOrigin = origin;
+  if (origin.startsWith("http:") && !isLoopbackHost(origin)) {
+    const secure = origin.replace(/^http:/i, "https:");
+    try {
+      res = await post(secure);
+      usedOrigin = secure;
+    } catch {
+      res = await post(origin);
+    }
+  } else {
+    res = await post(origin);
+  }
 
   let data: Record<string, unknown> = {};
   try {
@@ -49,9 +65,9 @@ export async function pairWithNode(
 
   return {
     session_token: data.session_token,
-    node_id: typeof data.node_id === "string" ? data.node_id : origin,
+    node_id: typeof data.node_id === "string" ? data.node_id : usedOrigin,
     expires_at: typeof data.expires_at === "string" ? data.expires_at : "",
-    node_origin: origin,
+    node_origin: usedOrigin,
   };
 }
 

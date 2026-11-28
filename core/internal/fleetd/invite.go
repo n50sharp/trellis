@@ -24,7 +24,7 @@ type InviteInput struct {
 	Ctx         context.Context
 	OS          string             // "linux" (default) or "windows"
 	GetDir      string             // directory with SHA256SUMS and install.sh/install.ps1
-	GetURL      string             // optional; defaults to http://<Realm.Host>:4443/get
+	GetURL      string             // optional; defaults to <Realm.FrontURL>/get (https), else http://<Realm.Host>:4443/get
 	Realm       RealmStatus        // overlord Host, NodeKey, RealmID, RealmPub, Epoch
 	AuthKeyFile string             // path to pending.authkey (0600 on Unix)
 	TTL         time.Duration      // positive invite TTL
@@ -110,7 +110,7 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	u := cmp.Or(strings.TrimRight(strings.TrimSpace(in.GetURL), "/"), fmt.Sprintf("http://%s:%s/get", in.Realm.Host, PortFrontDoor))
+	u := cmp.Or(strings.TrimRight(strings.TrimSpace(in.GetURL), "/"), getBase(in.Realm))
 	ctx := cmp.Or(in.Ctx, context.Background())
 	expires := time.Now().UTC().Add(in.TTL)
 	tok, err := in.Registry.MintInviteLabeled(ctx, in.TTL, label)
@@ -147,4 +147,13 @@ func fileSHA256Hex(p string) (string, error) {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// getBase is the /get base URL printed in install lines: https on the MagicDNS name when the front door has a
+// certificate (R35/R36), else the plain http address.
+func getBase(rs RealmStatus) string {
+	if rs.FrontURL != "" {
+		return strings.TrimRight(rs.FrontURL, "/") + "/get"
+	}
+	return fmt.Sprintf("http://%s:%s/get", rs.Host, PortFrontDoor)
 }
