@@ -789,7 +789,7 @@ export class AgentRuntime {
     // change_propose is offered on every turn (spec 011: the agent that hits a gap builds the change); the bus method
     // answers E_UNAVAILABLE on a node that does not serve it.
     if (!toolsets.includes(CHANGES_TOOLSET)) toolsets = [...toolsets, CHANGES_TOOLSET];
-    const hasWebToolset = toolsets.includes("web");
+    const hasToolFetch = toolsets.includes("web") || toolsets.includes("vision");
     const toolCtx: ToolContext = {
       agentId: this.agentId,
       sessionId,
@@ -801,7 +801,7 @@ export class AgentRuntime {
       },
       workspace: this.workspace,
       home: this.home,
-      ...(hasWebToolset ? { fetch: makeCoreFetch(this.coreEndpoint, "web", "tool") as ToolContext["fetch"] } : {}),
+      ...(hasToolFetch ? { fetch: makeCoreFetch(this.coreEndpoint, "web", "tool") as ToolContext["fetch"] } : {}),
       // T078: every tool with a policy asks the core's policy.decide before it runs.
       core: {
         policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>>,

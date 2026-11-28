@@ -19,8 +19,8 @@ import { defaultToolsetsLine } from "./skills_home.ts";
 export const PANE_TOOLSET = "pane";
 export const ASSIST_PROFILE = "overlord-assist";
 export const WORKER_PROFILE = "worker";
-/** D12: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
-export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes"]);
+/** D12/D16: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
+export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision"]);
 const ASSIST_FORBIDDEN = ["files", "terminal"];
 
 export const ASSIST_PERSONA =
@@ -338,7 +338,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   const migrate = (name: string, text: string | null): void => {
     if (text === null) return;
     let next = withToolset(text, PANE_TOOLSET);
-    if (name === ASSIST_PROFILE) next = restrictAssistToolsets(next);
+    if (name === ASSIST_PROFILE) next = restrictAssistToolsets(withToolset(next, "vision"));
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {
       auditEntries.push({

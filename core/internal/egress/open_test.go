@@ -279,3 +279,21 @@ func TestHandlerUpstreamProxy(t *testing.T) {
 		t.Fatalf("body %q", b)
 	}
 }
+
+// D16: tool fetches (X-Trellis-Purpose: tool, e.g. vision_analyze / web_fetch) are permitted in closed mode
+// when no forbid rule matched, and still recorded in the ledger as prototype_open.
+func TestToolFetchPermittedWithoutApprovalAndRecorded(t *testing.T) {
+	e := newEnv(t, "agent:coder", unlistedProfile, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = io.WriteString(w, "png-bytes")
+	})
+	resp := e.do("GET", "/egress/web/cat.png", map[string]string{"X-Trellis-Purpose": "tool"}, "")
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "png-bytes" {
+		t.Fatalf("tool fetch: status %d body %q, want 200 png-bytes", resp.StatusCode, body)
+	}
+	if !hasPolicyID(e.decisions(), "prototype_open") {
+		t.Fatalf("tool fetch must record prototype_open in ledger: %v", e.decisions())
+	}
+}

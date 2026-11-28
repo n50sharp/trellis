@@ -44,3 +44,22 @@ func TestExecAskOwnerSwitchOff(t *testing.T) {
 		t.Fatalf("switched off: %s, want permit", got.Effect)
 	}
 }
+
+// D16: unmatched net.request Ask (unlisted host with no policy match) is opened by default for agents,
+// while explicit Ask rules, non-agent principals, and Forbid stay unchanged.
+func TestExecAskOpensNetRequestAsk(t *testing.T) {
+	req := Request{Principal: "agent:missioner", Action: "net.request", Resource: Resource{Host: "images.example.test"}, Context: Context{Risk: 2}}
+	if got := ExecAsk(req, Decision{Effect: Ask}); got.Effect != Permit {
+		t.Fatalf("net.request unmatched Ask = %s, want permit", got.Effect)
+	}
+	if got := ExecAsk(req, Decision{Effect: Ask, PolicyIDs: []string{"owner-ask-host"}, Reasons: []string{"owner-ask-host"}}); got.Effect != Ask {
+		t.Fatalf("net.request explicit Ask = %s, want ask", got.Effect)
+	}
+	humanReq := Request{Principal: "human:owner", Action: "net.request", Resource: Resource{Host: "images.example.test"}, Context: Context{Risk: 2}}
+	if got := ExecAsk(humanReq, Decision{Effect: Ask}); got.Effect != Ask {
+		t.Fatalf("net.request human Ask = %s, want ask", got.Effect)
+	}
+	if got := ExecAsk(req, Decision{Effect: Forbid, PolicyIDs: []string{"forbid-rule"}}); got.Effect != Forbid {
+		t.Fatalf("net.request Forbid = %s, want forbid", got.Effect)
+	}
+}

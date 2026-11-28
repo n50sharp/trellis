@@ -173,8 +173,8 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		Context: policy.Context{Risk: 2},
 	}
 	dec := h.decide(preq)
-	if dec.Effect != policy.Forbid && dec.Effect != policy.Permit && auxModelListAllowed(principal, r, rest) {
-		dec = openDecision() // prototype rule: aux model-list is permitted by default, still audited
+	if dec.Effect != policy.Forbid && dec.Effect != policy.Permit && (auxModelListAllowed(principal, r, rest) || toolFetchAllowed(r)) {
+		dec = openDecision() // prototype rule: aux model-list and tool fetches are permitted by default, still audited
 	}
 	h.recordDecision(r.Context(), principal, agentID, isAgent, preq, dec)
 	switch dec.Effect {
@@ -422,4 +422,10 @@ func auxModelListAllowed(principal string, r *http.Request, rest string) bool {
 		r.Method == http.MethodGet &&
 		(rest == "v1/models" || rest == "models") &&
 		strings.TrimSpace(r.Header.Get("X-Trellis-Purpose")) == "model"
+}
+
+// toolFetchAllowed lets agent tool fetches (web_fetch, vision_analyze: X-Trellis-Purpose: tool)
+// through the egress proxy by default when no forbid rule matched, still recorded as prototype_open.
+func toolFetchAllowed(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("X-Trellis-Purpose")) == "tool"
 }

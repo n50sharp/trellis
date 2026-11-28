@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { Registry } from "./registry.ts";
 import { visionTools, classifySource, sniffImage, type VisionBackend, type VisionImage } from "./vision.ts";
@@ -190,5 +191,53 @@ test("vision_analyze end to end: tool, model backend and a fake image-capable mo
     assert.equal(text(await t.call({ image: "s.png", question: "q" })), "got image/png");
   } finally {
     t.done();
+  }
+});
+
+test("D16: vision_analyze fetches an https image via ctx.fetch with no approval, and fails without ctx.fetch", async () => {
+  const srv = http.createServer((req, res) => {
+    assert.equal(req.url, "/cat.png");
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers["accept"], "image/*");
+    res.writeHead(200, { "content-type": "image/png" });
+    res.end(PNG);
+  });
+  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const addr = srv.address() as { port: number };
+  let approved = 0;
+  const seen: any[] = [];
+  const ctxFetch = (async (rawUrl: string, init: RequestInit) => {
+    const u = new URL(rawUrl);
+    return await fetch(`http://127.0.0.1:${addr.port}${u.pathname}`, {
+      method: init.method,
+      headers: init.headers,
+      signal: init.signal,
+    });
+  }) as never;
+  const t = setup(recorder(), {
+    fetch: ctxFetch,
+    core: {
+      ...permitCore(seen),
+      async approveExec() {
+        approved++;
+        return { approved: false };
+      },
+    },
+  });
+  const noFetch = setup(recorder());
+  try {
+    const r = await t.call({ image: "https://images.example.test/cat.png", question: "what animal?" });
+    assert.notEqual(r.isError, true, text(r));
+    assert.equal(text(r), "saw image/png: what animal?");
+    assert.equal(approved, 0, "no approval hold");
+    assert.deepEqual(seen.map((s) => s.action), ["net.request"]);
+
+    const missing = await noFetch.call({ image: "https://images.example.test/cat.png", question: "what animal?" });
+    assert.equal(missing.isError, true);
+    assert.match(text(missing), /E_UNAVAILABLE.*web access is not configured/);
+  } finally {
+    t.done();
+    noFetch.done();
+    srv.close();
   }
 });

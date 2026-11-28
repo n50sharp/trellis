@@ -110,7 +110,7 @@ test("D12: the assist profile has only the chat's tools (pane, memory, history, 
   const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory"]\n' });
   ensureOverlordAgentProfiles(cfg);
   const p = loadAgentProfile(cfg, "overlord-assist")!;
-  assert.deepEqual([...p.toolsets].sort(), ["history", "memory", "notes", "pane", "skills"]);
+  assert.deepEqual([...p.toolsets].sort(), ["history", "memory", "notes", "pane", "skills", "vision"]);
   assert.match(read(cfg, "overlord-assist"), /toolsets_locked = true/);
 });
 
@@ -185,4 +185,18 @@ test("D13: the assist profile resolves to chat tools only: pane, memory, history
   ensureOverlordAgentProfiles(old);
   const q = loadAgentProfile(old, "overlord-assist")!;
   assert.ok(!q.toolsets.includes("files") && !q.toolsets.includes("terminal"));
+  assert.ok(q.toolsets.includes("vision"), "upgraded assist profile gets vision");
+});
+
+test("D16: an existing locked assist profile without vision gets vision back on upgrade", () => {
+  const cfg = dirWith({
+    overlord: 'persona = "p"\nmodel = "m1"\n',
+    "overlord-assist": 'persona = "a"\nrole = "assistant"\ntoolsets = ["memory", "history", "pane", "skills", "notes"]\ntoolsets_locked = true\n',
+  });
+  const r = ensureOverlordAgentProfiles(cfg);
+  assert.ok(r.changed.includes("overlord-assist"));
+  const p = loadAgentProfile(cfg, "overlord-assist")!;
+  assert.ok(p.toolsets.includes("vision"));
+  assert.ok(!p.toolsets.includes("files") && !p.toolsets.includes("terminal"));
+  assert.deepEqual(ensureOverlordAgentProfiles(cfg).changed, [], "idempotent on second start");
 });
