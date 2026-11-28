@@ -272,12 +272,18 @@ func (m *Manager) listOS(ctx context.Context) ([]Agent, error) {
 					continue
 				}
 				name := strings.TrimPrefix(osUser, OSUserPrefix)
-				if err := ValidateName(name); err != nil {
-					continue
-				}
 				var home string
 				if it.HomeDir != nil {
 					home = windows.UTF16PtrToString(it.HomeDir)
+				}
+				// A long agent name has a shortened user name (windowsUserName): the home directory carries the name.
+				if home != "" {
+					if b := filepath.Base(filepath.Clean(home)); ValidateName(b) == nil && windowsUserName(b) == osUser {
+						name = b
+					}
+				}
+				if err := ValidateName(name); err != nil {
+					continue
 				}
 				wantHome := m.HomePath(name)
 				if home == "" || !strings.EqualFold(filepath.Clean(home), filepath.Clean(wantHome)) {
@@ -1239,3 +1245,5 @@ func writeDirToTarOS(tw *tar.Writer, rootDir, prefix string) error {
 		return closeErr
 	})
 }
+
+func osUserName(name string) string { return windowsUserName(name) }

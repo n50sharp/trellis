@@ -27,6 +27,7 @@ export function createAgentControl(deps: { now?: () => Date } = {}): AgentContro
         throw Object.assign(new Error("no action on this node waits on that approval any more"), { code: "E_CONFLICT" });
       }
     },
+    watch: (id) => localDecisions.watch(id),
     ...(deps.now ? { now: deps.now } : {}),
   });
   return { ownerTurns: new OwnerTurns(), approvals, localDecisions, onApprovalNotice: (_agentId, n) => approvals.notice(n) };
@@ -41,4 +42,44 @@ export function reportLines(reports: ReadonlyArray<{ ok: boolean; summary: strin
   const last = [...reports].reverse().find((r) => r.url);
   if (last) out.push(`The page now shows: ${last.title ? `"${last.title}" at ` : ""}${last.url}`);
   return out;
+}
+
+/**
+ * Agent bus methods for the terminal OK (D14). The agent loop runs in its own process; it announces each terminal
+ * approval to this node's chat (exec_approval.notice) and, on a minion page, waits here for the owner's decision
+ * (exec_approval.watch resolves {decision} or {decision:null} after wait_ms; exec_approval.unwatch ends it).
+ */
+export function execApprovalBusHandlers(approvals: ChatApprovals): Record<string, (agent: string, params: unknown) => Promise<unknown>> {
+  const stops = new Map<string, () => void>();
+  return {
+    "exec_approval.notice": async (_agent, params) => {
+      const n = (params ?? {}) as Record<string, unknown>;
+      if (typeof n.request_id !== "string" || !n.request_id) return { ok: false };
+      approvals.notice(n as never);
+      return { ok: true };
+    },
+    "exec_approval.watch": async (_agent, params) => {
+      const p = (params ?? {}) as { request_id?: unknown; wait_ms?: unknown };
+      const id = typeof p.request_id === "string" ? p.request_id : "";
+      const w = id ? approvals.watch?.(id) : undefined;
+      if (!w) return { decision: null };
+      const waitMs = typeof p.wait_ms === "number" ? Math.min(Math.max(p.wait_ms, 1), 130_000) : 130_000;
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => finish(null), waitMs);
+        const finish = (d: "approve" | "deny" | null): void => {
+          clearTimeout(timer);
+          stops.delete(id);
+          w.stop();
+          resolve({ decision: d });
+        };
+        stops.set(id, () => finish(null));
+        void w.done.then(finish);
+      });
+    },
+    "exec_approval.unwatch": async (_agent, params) => {
+      const id = (params as { request_id?: unknown } | undefined)?.request_id;
+      if (typeof id === "string") stops.get(id)?.();
+      return { ok: true };
+    },
+  };
 }

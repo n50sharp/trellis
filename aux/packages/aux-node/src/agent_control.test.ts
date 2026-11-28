@@ -179,3 +179,24 @@ test("minion page New chat: reset starts a fresh agent session and clears the sh
   assert.equal(sessions[2], fresh);
   assert.notEqual(sessions[2], sessions[0]);
 });
+
+// D14: the terminal OK. The agent process announces over the bus; the owner's Approve on the node ends the wait.
+import { execApprovalBusHandlers } from "./agent_control.ts";
+
+test("exec_approval bus: notice shows in the chat, Approve on this node ends the watch, Deny too", async () => {
+  const control = createAgentControl();
+  const h = execApprovalBusHandlers(control.approvals);
+  await h["exec_approval.notice"]!("missioner", { request_id: "t-1", state: "pending", pane_id: "terminal", step: 1, kind: "terminal", label: "touch x", summary: "Run in the terminal: touch x", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  assert.equal(control.approvals.messages().length, 1);
+  const waiting = h["exec_approval.watch"]!("missioner", { request_id: "t-1", wait_ms: 5_000 });
+  await control.approvals.decide("t-1", "approve");
+  assert.deepEqual(await waiting, { decision: "approve" });
+  await h["exec_approval.notice"]!("missioner", { request_id: "t-2", state: "pending", pane_id: "terminal", step: 2, kind: "terminal", label: "rm x", summary: "Run in the terminal: rm x", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  const w2 = h["exec_approval.watch"]!("missioner", { request_id: "t-2", wait_ms: 5_000 });
+  await control.approvals.decide("t-2", "deny");
+  assert.deepEqual(await w2, { decision: "deny" });
+  // unwatch and timeout answer null, the core escalation still decides
+  const w3 = h["exec_approval.watch"]!("missioner", { request_id: "t-3", wait_ms: 5_000 });
+  await h["exec_approval.unwatch"]!("missioner", { request_id: "t-3" });
+  assert.deepEqual(await w3, { decision: null });
+});

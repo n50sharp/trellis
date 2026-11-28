@@ -69,7 +69,7 @@ function describe(p: ToolPolicy): string {
 }
 
 /** Asks the core; returns null when the call may run, otherwise the error text for the model. */
-export async function decideToolCall(tool: string, p: ToolPolicy, ctx: ToolContext): Promise<string | null> {
+export async function decideToolCall(tool: string, p: ToolPolicy, ctx: ToolContext, signal?: AbortSignal): Promise<string | null> {
   const decide = ctx.core?.policyDecide;
   if (typeof decide !== "function") return `E_UNAVAILABLE policy check unavailable (no core client); ${tool} was not run. Tell the owner the core is not reachable.`;
   let a: PolicyAnswer;
@@ -92,8 +92,21 @@ export async function decideToolCall(tool: string, p: ToolPolicy, ctx: ToolConte
       return a.hardline === true
         ? `E_HARDLINE ${what} is on the hard line${ids} and can never run. Do not retry it; stop and ask the owner.`
         : `E_POLICY_FORBID ${what} is forbidden by policy${ids}. Do not retry it; choose another approach or ask the owner.`;
-    case "ask":
+    case "ask": {
+      // D14: a terminal command waits for the owner's OK (Approve / Deny in the chat); nothing else asks here.
+      const approve = ctx.core?.approveExec;
+      if (p.action === "exec.run" && typeof approve === "function") {
+        let r: { approved: boolean; message?: string };
+        try {
+          r = await approve.call(ctx.core, { command: p.resource.attrs?.argv ?? "", workspace: ctx.workspace, tool, signal });
+        } catch (err) {
+          return `E_UNAVAILABLE could not ask the owner (${err instanceof Error ? err.message : String(err)}); ${tool} was not run.`;
+        }
+        if (r?.approved === true) return null;
+        return `E_POLICY_FORBID ${what} was not approved by the owner: ${r?.message ?? "denied"}`;
+      }
       return `E_POLICY_ASK ${what} needs approval${ids}. Use the escalate tool to ask the owner for it.`;
+    }
     default:
       return `E_UNAVAILABLE policy check gave no decision; ${tool} was not run.`;
   }

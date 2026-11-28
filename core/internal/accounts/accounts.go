@@ -9,6 +9,8 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,8 +139,25 @@ func ValidateName(name string) error {
 }
 
 // OSUserName returns the OS username for an agent slug.
+// On Windows a name too long for the 20-character local user limit gets a short, stable user name (windowsUserName).
 func OSUserName(name string) string {
-	return OSUserPrefix + name
+	return osUserName(name)
+}
+
+// winUserMax is the Windows local user name limit (SAM account name).
+const winUserMax = 20
+
+// windowsUserName is prefix+name when that fits the Windows limit; otherwise the prefix, the first letters of the
+// name, "-" and 5 hex digits of the name's sha1 (20 characters). D13: "overlord-assist" is 25 with the prefix, so core
+// could never create that account on Windows and Agent Chat silently ran on the main agent.
+func windowsUserName(name string) string {
+	u := OSUserPrefix + name
+	if len(u) <= winUserMax {
+		return u
+	}
+	sum := sha1.Sum([]byte(name))
+	keep := winUserMax - len(OSUserPrefix) - 6
+	return OSUserPrefix + name[:keep] + "-" + hex.EncodeToString(sum[:])[:5]
 }
 
 // HomePath returns the configured home directory path for name.

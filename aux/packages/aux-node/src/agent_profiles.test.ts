@@ -173,3 +173,16 @@ test("D7: stale model name maps to listed id and is audited; nothing changes whe
   const audit = fs.readFileSync(path.join(cfg, "audit", "config-upgrades.jsonl"), "utf8");
   assert.match(audit, /model_name_mapped/);
 });
+
+test("D13: the assist profile resolves to chat tools only: pane, memory, history, skills, notes; never files or terminal", () => {
+  const cfg = dirWith({ overlord: 'persona = "p"\nmodel = "m1"\ntoolsets = ["files", "terminal", "pane"]\n' });
+  ensureOverlordAgentProfiles(cfg);
+  const p = loadAgentProfile(cfg, "overlord-assist")!;
+  for (const t of ["pane", "memory", "history", "skills", "notes"]) assert.ok(p.toolsets.includes(t), `has ${t}`);
+  for (const t of ["files", "terminal", "web"]) assert.ok(!p.toolsets.includes(t), `no ${t}`);
+  // an install that already has files + terminal on it loses them and stays locked
+  const old = dirWith({ overlord: 'persona = "p"\nmodel = "m1"\n', "overlord-assist": 'persona = "a"\nrole = "assistant"\ntoolsets = ["files", "terminal", "pane", "memory"]\n' });
+  ensureOverlordAgentProfiles(old);
+  const q = loadAgentProfile(old, "overlord-assist")!;
+  assert.ok(!q.toolsets.includes("files") && !q.toolsets.includes("terminal"));
+});

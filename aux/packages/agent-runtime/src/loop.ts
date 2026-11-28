@@ -48,6 +48,7 @@ import {
 } from "@trellis/context";
 import { createAgentFiles, runCuratorIfDue, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
 import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
+import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { agentPaneTools, paneCoreFrom } from "./pane-host.ts";
@@ -283,6 +284,7 @@ export class AgentRuntime {
   private readonly coreEndpoint: string;
   private readonly stateDir?: string;
   private readonly core: CoreClient;
+  private readonly broker: BrokerCore;
   private readonly bus: JsonRpcPeer;
   private readonly profile: AgentProfile;
   private readonly resolved: ResolvedProfile;
@@ -309,6 +311,7 @@ export class AgentRuntime {
     this.coreEndpoint = opts.coreEndpoint;
     this.stateDir = opts.stateDir;
     this.core = opts.core;
+    this.broker = opts.broker ?? brokerCoreFrom(this.core);
     this.bus = opts.bus;
     this.profile = opts.profile;
     this.resolved = resolveProfile(opts.profile);
@@ -359,7 +362,7 @@ export class AgentRuntime {
       }),
       ...files.tools,
       ...escalationTools({
-        core: opts.broker ?? brokerCoreFrom(this.core),
+        core: this.broker,
         provenance: (sessionId) => this.provenanceFor(sessionId),
         unattended: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.unattended === true,
       }),
@@ -450,6 +453,36 @@ export class AgentRuntime {
    * Denial breaker (T078 step 2): counts the result; on the tripping one appends guard_notice {denial_breaker},
    * adds the fixed stop-and-ask text for the model and marks the result terminating so the turn ends.
    */
+  /**
+   * D14: asks the owner to OK one terminal command. The chat lives in the node process, so the request, the state
+   * changes and a decision made on the node itself (a minion page) travel over the agent bus (exec_approval.*);
+   * an older node without them still works: the core escalation is decided through the canvas route.
+   */
+  private askOwnerToRun(sessionId: string, r: { command: string; workspace: string; signal?: AbortSignal }): Promise<{ approved: boolean; message?: string }> {
+    const bus = this.bus;
+    return askOwnerToRun(
+      {
+        call: (m, p, t) => this.broker.call(m, p, t),
+        notice: (n) => {
+          busCall(bus, "exec_approval.notice", { ...n, agent: this.agentId }, 5_000).catch(() => {});
+        },
+        watch: (id) => {
+          const done = busCall<{ decision?: "approve" | "deny" | null }>(bus, "exec_approval.watch", { request_id: id, wait_ms: OWNER_ASK_WAIT_MS }, OWNER_ASK_WAIT_MS + 10_000)
+            .then((x) => x?.decision ?? null)
+            .catch(() => null)
+            .then((d) => (d === "approve" || d === "deny" ? d : new Promise<never>(() => {})));
+          return {
+            done,
+            stop: () => {
+              busCall(bus, "exec_approval.unwatch", { request_id: id }, 5_000).catch(() => {});
+            },
+          };
+        },
+      },
+      { command: r.command, agentId: this.agentId, sessionId, workspace: r.workspace, ...(r.signal ? { signal: r.signal } : {}) },
+    );
+  }
+
   private applyDenialBreaker<R extends { content: Array<{ type: string; text?: string } | Record<string, unknown>>; terminate?: boolean }>(
     session: SessionEntry,
     toolName: string,
@@ -682,6 +715,8 @@ export class AgentRuntime {
       // T078: every tool with a policy asks the core's policy.decide before it runs.
       core: {
         policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>>,
+        // D14: a terminal command the core answers `ask` waits for the owner's Approve / Deny in the chat.
+        approveExec: (r) => this.askOwnerToRun(sessionId, r),
         // core blob.put (agent permission G): finding evidence and cut tool results.
         blobPut: (data, o) =>
           paneCoreFrom(this.core).call("blob.put", {

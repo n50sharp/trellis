@@ -135,3 +135,21 @@ test("D4: other turn errors are not hidden by the fallback", async () => {
   };
   await assert.rejects(overlordRunTurn(turns, "overlord")({ mission_id: "assist:x", prompt: "hi", attempt: 1 }), /budget exceeded/);
 });
+
+test("D13: the last-resort fallback to the main agent warns once, and the next assist turn does not warn again", async () => {
+  const warnings: string[] = [];
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() {
+      return ["overlord", "overlord-assist"];
+    },
+    async turn(agent) {
+      if (agent === "overlord-assist") throw Object.assign(new Error('proc: agent "overlord-assist" does not exist'), { code: "E_NOT_FOUND" });
+      return { text: "ok", stop_reason: "end" } as never;
+    },
+  };
+  const run = overlordRunTurn(turns, undefined, (m) => warnings.push(m));
+  await run({ mission_id: "assist:s1", prompt: "hi" } as never);
+  await run({ mission_id: "assist:s1", prompt: "again" } as never);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /overlord-assist.*no core account/);
+});

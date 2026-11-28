@@ -34,6 +34,8 @@ export type AgentFetch = (
 export interface ToolCore {
   blobPut?(data: string | Uint8Array, opts?: { mediaType?: string }): Promise<unknown>;
   policyDecide?(req: PolicyRequest): Promise<PolicyAnswer>;
+  /** D14: asks the owner to OK one terminal command (core says ask); resolves approved only on Approve. */
+  approveExec?(req: { command: string; workspace: string; tool: string; signal?: AbortSignal }): Promise<{ approved: boolean; message?: string }>;
   /** Appends ledger events as this agent (core `ledger.append`); mission_finding uses it. */
   ledgerAppend?(events: Array<{ kind: string; payload: unknown; session_id?: string; turn_id?: string }>): Promise<Array<{ event_id?: string }>>;
 }
@@ -246,7 +248,7 @@ export class Registry {
     }
     if (pol) {
       if (signal?.aborted) return errorResult(name, "E_STOPPED aborted before start");
-      const refused = await decideToolCall(name, pol, ctx);
+      const refused = await decideToolCall(name, pol, ctx, signal);
       if (refused) return errorResult(name, refused);
     }
 

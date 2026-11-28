@@ -23,6 +23,7 @@ import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHa
 import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
 import type { AppHost } from "../../mission/src/runner/index.ts";
 import { prepareRulesHome } from "./rules_home.ts";
+import { execApprovalBusHandlers } from "./agent_control.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
@@ -235,7 +236,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     listAgents: async () => (await getTurns()).listAgents(),
     steer: async (a, s, t, by) => (await getTurns()).steer(a, s, t, by),
   };
-  const runTurn = overlordRunTurn(lazy, opts.plannerAgent);
+  const runTurn = overlordRunTurn(lazy, opts.plannerAgent, (msg) => opts.onError?.(new Error(msg)));
   const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };
 
   const missions = await startMissions({
@@ -265,7 +266,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     fleet,
     missions,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
-    busHandlers: fleet && fleet.busHandlers ? fleet.busHandlers : {},
+    busHandlers: { ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}) },
     async close() {
       unbindTabs();
       await fleet?.close();

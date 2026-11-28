@@ -341,3 +341,20 @@ func TestSDDLBuilders(t *testing.T) {
 		t.Errorf("credFileSDDL = %q, want %q", got, want)
 	}
 }
+
+// D13: the Windows local user name limit is 20; "overlord-assist" (the Agent Chat account) did not fit with the prefix.
+func TestWindowsUserNameFitsTheLimit(t *testing.T) {
+	for _, name := range []string{"overlord", "missioner", "worker", "overlord-assist", "a-very-long-agent-name-23"} {
+		u := windowsUserName(name)
+		if len(u) > winUserMax {
+			t.Errorf("%s -> %q is %d chars, limit %d", name, u, len(u), winUserMax)
+		}
+	}
+	if got := windowsUserName("missioner"); got != "trellis-a-missioner" {
+		t.Errorf("a short name stays as is: %q", got)
+	}
+	a, b := windowsUserName("overlord-assist"), windowsUserName("overlord-assistant")
+	if a == b || windowsUserName("overlord-assist") != a {
+		t.Errorf("shortened names must be stable and distinct: %q %q", a, b)
+	}
+}

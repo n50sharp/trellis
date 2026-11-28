@@ -162,7 +162,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
 }
 
 /** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". */
-export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string): RunTurnFn {
+export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string, warn?: (msg: string) => void): RunTurnFn {
   const missing = new Set<string>();
   return async (req) => {
     const names = await turns.listAgents();
@@ -184,6 +184,12 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
       // agent instead (as v0.10.1 did), keeping the session, and stop asking for the missing one.
       if (!wanted || !fallback || fallback === wanted || !isMissingAgent(err)) throw err;
       missing.add(wanted);
+      // D13: the last resort keeps Agent Chat working, but it runs with the main agent's files and terminal tools: say so once.
+      try {
+        warn?.(`agent ${wanted} has no core account, so Agent Chat runs on ${fallback} with its files and terminal tools; restart the core to create it (D13)`);
+      } catch {
+        // a warning never fails the turn
+      }
       const out = await turns.turn(fallback, req.prompt, opts);
       return { text: out.text ?? "", stop_reason: out.stop_reason };
     }

@@ -64,11 +64,14 @@ export interface ChatApprovals {
   messages(): ChatApprovalMessage[];
   /** Approve or deny a pending approval: asks the core, answers the new state. */
   decide(requestId: string, decision: "approve" | "deny"): Promise<{ request_id: string; state: ChatApprovalState }>;
+  /** A waiting action on this node asks to hear the owner's decision made here (terminal OK, D14); absent when the node has none. */
+  watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
 }
 
 export interface ChatApprovalsDeps {
   /** Records the owner's decision where the waiting action can see it (a minion page: the pane controller, LocalDecisions). */
   decide: (requestId: string, decision: "approve" | "deny") => Promise<unknown>;
+  watch?: (requestId: string) => { done: Promise<"approve" | "deny">; stop(): void };
   now?: () => Date;
   max?: number;
 }
@@ -103,6 +106,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   const message = (id: string, e: { at: string; a: ChatApproval }): ChatApprovalMessage => ({ msg_id: `ap-${id}`, role: "agent", text: approvalText(e.a), at: e.at, approval: { ...e.a } });
 
   return {
+    ...(deps.watch ? { watch: deps.watch } : {}),
     notice(n) {
       if (!n || typeof n.request_id !== "string" || !n.request_id) return;
       const cur = items.get(n.request_id);

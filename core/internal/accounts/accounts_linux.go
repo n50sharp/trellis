@@ -555,3 +555,6 @@ func readlinkAt(dirFD int, name string) (string, error) {
 	}
 	return "", fmt.Errorf("accounts: symlink target too long for %q", name)
 }
+
+// osUserName on Linux is the prefix and the name (the 32-character user name limit is not shortened).
+func osUserName(name string) string { return OSUserPrefix + name }

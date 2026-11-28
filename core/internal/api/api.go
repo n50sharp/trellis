@@ -1528,6 +1528,7 @@ func (s *Server) handlePolicyDecide(callerPrincipal string, rawParams json.RawMe
 	} else {
 		dec = (&policy.Engine{}).Decide(req)
 	}
+	dec = policy.ExecAsk(req, dec) // D14: an agent terminal command always waits for the owner
 
 	policyIDs := dec.PolicyIDs
 	if policyIDs == nil {
