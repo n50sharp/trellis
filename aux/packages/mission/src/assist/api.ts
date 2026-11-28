@@ -89,7 +89,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const messages = await deps.assist.history(screen, asked ?? mission?.id, sid);
       // Approvals the agent waits on are chat messages too (Approve / Deny); oldest first among the history.
       const withApprovals = deps.approvals ? [...messages, ...deps.approvals.messages()].sort((x, y) => String(x.at).localeCompare(String(y.at))) : messages;
-      send(res, 200, { messages: withApprovals, ...(screen === "browser" ? { mission: mission ?? null } : {}) });
+      const working = deps.assist.working ? await deps.assist.working(screen, asked ?? mission?.id, sid) : false;
+      send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
       const b = await readBody(req);
       const mission = b.screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;

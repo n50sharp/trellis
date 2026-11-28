@@ -89,6 +89,8 @@ export interface AssistAnswer {
 export interface Assist {
   ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
+  /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
+  working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
 }
@@ -349,6 +351,7 @@ export function createAssist(deps: AssistDeps): Assist {
   let mem: Record<string, AssistMessage[]> = {};
   let activeSessions: Record<string, string> = {};
   const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
+  const inflight = new Map<string, number>();
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn, fn);
@@ -418,8 +421,27 @@ export function createAssist(deps: AssistDeps): Assist {
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
     if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = await currentSessionId(screen, input.mission_id, input.session_id);
+    // D24: the owner's line goes into the shared history now, before the agent turn runs, so other screens' polls show it
+    // within seconds; `working` tells them the agent is answering. The agent's reply is added when it lands.
+    const msg_id = `am_${randomUUID().slice(0, 8)}`;
+    await serial(async () => {
+      const data = await load();
+      const list = data[sid] ?? [];
+      list.push({ msg_id: `${msg_id}o`, role: "owner", text, at: now().toISOString() });
+      data[sid] = list.slice(-KEEP);
+      await save(data);
+    });
+    inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
+    try {
+      return await answer();
+    } finally {
+      const n = (inflight.get(sid) ?? 1) - 1;
+      if (n <= 0) inflight.delete(sid);
+      else inflight.set(sid, n);
+    }
+    async function answer(): Promise<AssistAnswer> {
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
-    const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-")) : undefined;
+    const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && m.msg_id !== `${msg_id}o`) : undefined;
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
@@ -458,7 +480,7 @@ export function createAssist(deps: AssistDeps): Assist {
       u.size = 0;
       rolled = true;
     }
-    const carried = rolled || u.run > 0 ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-")) : undefined;
+    const carried = rolled || u.run > 0 ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && m.msg_id !== `${msg_id}o`) : undefined;
     const memory = deps.sessionFallback ? earlier : rolled ? carried : undefined;
     const plainPrompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, undefined, tabs);
     const prompt = pageText ? assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, pageText, tabs) : plainPrompt;
@@ -475,7 +497,6 @@ export function createAssist(deps: AssistDeps): Assist {
       const second = parseReply(screen, again);
       parsed = second ?? { say: raw, patch: null };
     }
-    const msg_id = `am_${randomUUID().slice(0, 8)}`;
     let acted: AssistAnswer["acted"];
     const done: Array<{ op: PaneOp; ok: boolean; result: string }> = [];
     let checked = "";
@@ -545,12 +566,12 @@ export function createAssist(deps: AssistDeps): Assist {
       const data = await load();
       const list = data[sid] ?? [];
       const at = now().toISOString();
-      list.push({ msg_id: `${msg_id}o`, role: "owner", text, at });
       list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
       data[sid] = list.slice(-KEEP);
       await save(data);
       return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
     });
+    }
   }
 
   async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
@@ -558,5 +579,9 @@ export function createAssist(deps: AssistDeps): Assist {
     return (await load())[sid] ?? [];
   }
 
-  return { ask, history, newChat, currentSessionId };
+  async function working(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<boolean> {
+    return inflight.has(await currentSessionId(screen, missionId, explicitSessionId));
+  }
+
+  return { ask, history, working, newChat, currentSessionId };
 }

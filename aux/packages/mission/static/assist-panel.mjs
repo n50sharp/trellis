@@ -81,6 +81,8 @@ export function mountAssist(el, opts = {}) {
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
   let pollTimer = null;
+  // D24: another screen's agent turn is running (the server says so with the history)
+  let remoteWorking = false;
   const deciding = new Set();
 
   function isApplied(msg) {
@@ -290,12 +292,12 @@ export function mountAssist(el, opts = {}) {
 
   function draw(forceScroll = false) {
     const wasAtBottom = !userScrolledUp && isNearBottom();
-    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}`;
+    const sig = `${messages.length}:${messages[messages.length - 1]?.msg_id ?? ""}:${waiting ? 1 : 0}:${remoteWorking ? 1 : 0}`;
     const hasNew = sig !== lastMsgSignature;
     lastMsgSignature = sig;
 
     const nodes = messages.map(renderMessage);
-    if (waiting) {
+    if (waiting || remoteWorking) {
       nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
     }
     log.replaceChildren(...nodes);
@@ -373,6 +375,11 @@ export function mountAssist(el, opts = {}) {
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
       for (const m of await orderRowMessages(fresh)) fresh.push(m);
       let changed = false;
+      const rw = data?.working === true && !waiting;
+      if (rw !== remoteWorking) {
+        remoteWorking = rw;
+        changed = true;
+      }
       // R44: lines another screen (or the agent) added show here without a reload; ours keep their place
       const rest = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.msg_id && !m.approval) : [];
       for (const m of rest) {
@@ -410,11 +417,11 @@ export function mountAssist(el, opts = {}) {
   function schedulePoll() {
     if (pollTimer || !pollMs || !doFetch) return;
     const pending = messages.some((m) => m?.approval?.state === "pending");
-    if (!waiting && !pending && !talkTo && !idlePollMs) return;
+    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void pollApprovals();
-    }, waiting || pending || talkTo ? pollMs : idlePollMs);
+    }, waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs);
     pollTimer.unref?.();
   }
 

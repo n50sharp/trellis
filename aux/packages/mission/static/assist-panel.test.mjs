@@ -1047,3 +1047,56 @@ test("D21: a mission without task agents says so under the picker; with agents (
   assert.match(chips[2].textContent, /b1.*finished.*done/);
   assert.equal(full.host.querySelector(".assist-talk-hint").hidden, true);
 });
+
+// D24: real wiring: createAssist + handleAssist on a real HTTP server, two panels, a reply held back.
+test("D24: a message sent on one screen shows on the other screen before the agent replies, with a working line, and is not doubled", async () => {
+  const http = await import("node:http");
+  const { createAssist } = await import("../src/assist/assist.ts");
+  const { handleAssist } = await import("../src/assist/api.ts");
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const assist = createAssist({
+    runTurn: async () => {
+      await gate;
+      return JSON.stringify({ say: "All good.", patch: null });
+    },
+    agentName: () => "",
+  });
+  const server = http.createServer((req, res) => {
+    void handleAssist(req, res, { assist, owner: () => "owner" }).then((h) => {
+      if (!h) {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const realFetch = (url, init) => fetch(origin + url, init);
+  try {
+    const a = makeHost();
+    const b = makeHost();
+    const pa = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: realFetch, doc: a.doc, pollMs: 50, idlePollMs: 50 });
+    const pb = mountAssist(b.host, { screen: "operate", missionId: "m-1", fetch: realFetch, doc: b.doc, pollMs: 50, idlePollMs: 50 });
+    await Promise.all([pa.ready, pb.ready]);
+    a.host.querySelector(".assist-input").value = "status please";
+    a.host.querySelector(".assist-form").dispatch("submit");
+    const t0 = Date.now();
+    while (!/status please/.test(b.host.textContent) && Date.now() - t0 < 2000) await settle(50);
+    assert.match(b.host.textContent, /status please/, "the owner line shows on the other screen within 2 s, reply still held");
+    assert.ok(Date.now() - t0 < 2000);
+    assert.ok(b.host.querySelector(".assist-thinking"), "the other screen shows a working line");
+    release();
+    const t1 = Date.now();
+    while ((!/All good\./.test(a.host.textContent) || !/All good\./.test(b.host.textContent)) && Date.now() - t1 < 3000) await settle(50);
+    await settle(150);
+    assert.match(b.host.textContent, /All good\./);
+    assert.match(a.host.textContent, /All good\./);
+    assert.equal(b.host.querySelector(".assist-thinking"), null, "working line gone once the reply landed");
+    for (const h of [a, b]) assert.equal((h.host.textContent.match(/status please/g) ?? []).length, 1, "no duplicate owner line");
+  } finally {
+    release();
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+  }
+});
