@@ -1,4 +1,4 @@
-// R31 (v0.10.4): Cheng's four default rules, in every Trellis agent's system prompt (right after the persona,
+// R31 (v0.10.4) + R47 (v0.10.6): Cheng's four default rules, in every Trellis agent's system prompt (right after the persona,
 // inside the frozen prefix). The owner's copy lives in <aux state>/rules.md; {{name}} is the agent's own name from
 // the Welcome page (<state>/welcome.json, field "name"). Rule 4 is also enforced in code for chat replies (applyNamePrefix).
 import fs from "node:fs";
@@ -12,7 +12,7 @@ export const DEFAULT_RULES_TEXT = `Rules for every reply:
 1. Least attention, most value: do the work, check it, and report only the result.
 2. Evidence before answers: only say what was actually checked in this turn. If something isn't verified, say so. Never call a job done without checking the result. Never say an action is done unless a step in this turn ran and the fresh screen shows the result.
 3. Plain replies: outcome first, in everyday words. End with a clear yes/no question or "Nothing needed from you." Technical detail only when the owner asks for it.
-4. Start every reply with your name: "${NAME_TOKEN}: ".
+4. Start every reply with your name: "${NAME_TOKEN}: " (once only; never address the owner by name at the start).
 `;
 
 /** Same state dir the aux node uses (transport.aux_state): override, env TRELLIS_AUX_STATE, per-OS default. */
@@ -72,11 +72,42 @@ export function looksLikeJson(text: string): boolean {
   return /^(```(json)?\s*)?[\[{]/i.test(text.trimStart());
 }
 
-/** Rule 4 in code: "<Name>: " in front of text shown to the owner, once. Empty text and JSON payloads stay as they are. */
-export function applyNamePrefix(text: string, name: string): string {
+const DEFAULT_OWNER_NAMES = ["ngom", "cheng"];
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeOwnerNames(extra?: string | readonly string[]): string[] {
+  const out = new Set<string>(DEFAULT_OWNER_NAMES);
+  const rawList = typeof extra === "string" ? [extra] : extra ?? [];
+  for (const item of rawList) {
+    const cleaned = item.trim().replace(/^human:/i, "").trim();
+    if (!cleaned) continue;
+    out.add(cleaned);
+    const at = cleaned.indexOf("@");
+    if (at > 0) out.add(cleaned.slice(0, at));
+  }
+  return [...out].filter((x) => x.length > 0).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Rule 4 in code: "<Name>: " in front of text shown to the owner, once.
+ * Strips any repeated leading "<Name>:" and any leading owner address ("ngom:", "Cheng,", or ownerNames)
+ * while leaving empty text, JSON payloads, and the rest of the reply untouched.
+ */
+export function applyNamePrefix(text: string, name: string, ownerNames?: string | readonly string[]): string {
   const n = name.trim() || DEFAULT_AGENT_NAME;
-  const t = text.trimStart();
+  let t = text.trimStart();
   if (t === "" || looksLikeJson(t)) return text;
-  if (t.toLowerCase().startsWith(`${n.toLowerCase()}:`)) return text;
-  return `${n}: ${t}`;
+  const agentRe = new RegExp(`^${escapeRegExp(n)}:\\s*`, "i");
+  const owners = normalizeOwnerNames(ownerNames);
+  const ownerRe = owners.length > 0 ? new RegExp(`^(?:${owners.map(escapeRegExp).join("|")})[:,]\\s*`, "i") : null;
+  for (;;) {
+    const afterAgent = t.replace(agentRe, "");
+    const afterOwner = ownerRe ? afterAgent.replace(ownerRe, "") : afterAgent;
+    if (afterOwner === t) break;
+    t = afterOwner;
+  }
+  return t ? `${n}: ${t}` : `${n}:`;
 }

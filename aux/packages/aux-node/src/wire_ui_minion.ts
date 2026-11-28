@@ -164,6 +164,8 @@ export function createMinionChat(deps: {
   approvals?: Pick<ChatApprovals, "messages">;
   /** R31 rule 4: the agent's own name (Welcome page); replies shown to the owner start with "<Name>: ". Omitted = no prefix. */
   agentName?: () => string;
+  /** R47: owner login / display names to strip from the start of a reply. */
+  ownerNames?: () => readonly string[];
 }): MinionChat {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 60;
@@ -197,7 +199,7 @@ export function createMinionChat(deps: {
         turn?.end();
       }
       let say = out.text?.trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
-      if (deps.agentName) say = applyNamePrefix(say, deps.agentName());
+      if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
       const did = turn ? reportLines(turn.reports) : [];
       if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;
       // D12: the reply is checked against the pane steps this turn really ran (only when the turn is observed).

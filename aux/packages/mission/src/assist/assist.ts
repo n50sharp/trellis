@@ -535,9 +535,9 @@ export function createAssist(deps: AssistDeps): Assist {
     }
     if (checked) parsed = { ...parsed, say: `${parsed.say}\n${checked}` };
     if (note) parsed = { ...parsed, say: `${parsed.say}\n\n${note}` };
-    // R31 rule 4 in code: the text shown to the owner starts with "<Name>: " (once; JSON payloads are left alone).
+    // R31 + R47 rule 4 in code: the text shown to the owner starts with "<Name>: " once, with no leading owner address.
     const agentName = deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME;
-    if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName) };
+    if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName, input.by) };
     return serial(async () => {
       const data = await load();
       const list = data[sid] ?? [];

@@ -53,3 +53,15 @@ test("name prefix once, never on JSON", () => {
   assert.equal(applyNamePrefix("", "Ada"), "");
   assert.equal(applyNamePrefix("Hi", " "), "Trellis: Hi");
 });
+
+test("R47: strips leading owner address and repeated agent prefix; rule 4 forbids addressing owner", () => {
+  assert.match(DEFAULT_RULES_TEXT, /never address the owner by name at the start/i);
+  assert.equal(applyNamePrefix("ngom: hi", "Overlord"), "Overlord: hi");
+  assert.equal(applyNamePrefix("Cheng, done", "Overlord"), "Overlord: done");
+  assert.equal(applyNamePrefix("Overlord: ngom: I can't do that", "Overlord"), "Overlord: I can't do that");
+  assert.equal(applyNamePrefix("Overlord: Overlord: x", "Overlord"), "Overlord: x");
+  assert.equal(applyNamePrefix("overlord: cheng, ok", "Overlord"), "Overlord: ok");
+  assert.equal(applyNamePrefix("alice: check this", "Overlord", "human:alice@example.ts.net"), "Overlord: check this");
+  assert.equal(applyNamePrefix("Cheng is away", "Overlord"), "Overlord: Cheng is away");
+  assert.equal(applyNamePrefix("Normal reply.", "Overlord"), "Overlord: Normal reply.");
+});

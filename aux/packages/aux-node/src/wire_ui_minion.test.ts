@@ -164,6 +164,21 @@ test("the minion chat sends one turn to the default agent and keeps the history;
   await assert.rejects(none.ask("hi"), (e: { code?: string }) => e.code === "E_UNAVAILABLE");
 });
 
+test("R47: minion chat prefixes agentName once and strips leading owner address", async () => {
+  const { createMinionChat } = await import("./wire_ui_minion.ts");
+  const replies = ["ngom: hi", "Cheng, done", "Overlord: Overlord: x", "Normal reply."];
+  let idx = 0;
+  const chat = createMinionChat({
+    turns: async () => ({ turn: async () => ({ stop_reason: "end", text: replies[idx++]! }) }),
+    agent: async () => "worker",
+    agentName: () => "Overlord",
+  });
+  assert.equal(await chat.ask("1"), "Overlord: hi");
+  assert.equal(await chat.ask("2"), "Overlord: done");
+  assert.equal(await chat.ask("3"), "Overlord: x");
+  assert.equal(await chat.ask("4"), "Overlord: Normal reply.");
+});
+
 test("D12: the minion chat appends the plain note when the owner asked for an action and no pane step ran; a step that ran gets none; a failed step is not done", async () => {
   const { createMinionChat } = await import("./wire_ui_minion.ts");
   type Rep = { ok: boolean; summary: string; url?: string; title?: string; error?: { code: string; message: string } };

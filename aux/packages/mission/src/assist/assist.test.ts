@@ -321,6 +321,24 @@ test("R31: reply starts with the Welcome name once; default Trellis; JSON left a
   assert.equal((await b.ask({ screen: "team", text: "x" })).say, "Trellis: hi");
 });
 
+test("R47: assist strips leading owner address and repeated agent prefix", async () => {
+  const dir = fs.mkdtempSync("/tmp/assist-r47-");
+  fs.writeFileSync(`${dir}/welcome.json`, JSON.stringify({ name: "Overlord" }));
+  const s = scripted([
+    JSON.stringify({ say: "ngom: hi", patch: null }),
+    JSON.stringify({ say: "Cheng, done", patch: null }),
+    JSON.stringify({ say: "Overlord: Overlord: x", patch: null }),
+    JSON.stringify({ say: "alice: ready", patch: null }),
+    JSON.stringify({ say: "Normal reply.", patch: null }),
+  ]);
+  const a = createAssistReal({ runTurn: s.runTurn, stateDir: dir, now });
+  assert.equal((await a.ask({ screen: "team", text: "1" })).say, "Overlord: hi");
+  assert.equal((await a.ask({ screen: "team", text: "2" })).say, "Overlord: done");
+  assert.equal((await a.ask({ screen: "team", text: "3" })).say, "Overlord: x");
+  assert.equal((await a.ask({ screen: "team", text: "4", by: "alice" })).say, "Overlord: ready");
+  assert.equal((await a.ask({ screen: "team", text: "5" })).say, "Overlord: Normal reply.");
+});
+
 // ---- D12 (v0.10.4, card t_90fcca31) ----
 const PANE = { node: "overlord", pane_id: "x-1-aaaaaa" };
 const act = (kind: string, extra: Record<string, unknown> = {}) => ({ ...PANE, kind, ...extra });
