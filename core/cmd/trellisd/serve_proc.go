@@ -18,6 +18,7 @@ import (
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/bus"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/priv"
 	"trellis.dev/core/internal/proc"
 	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/sandbox"
@@ -32,6 +33,7 @@ type procFlags struct {
 	sandboxConfig string
 	homesDir      string
 	workspacesDir string
+	isolation     string
 }
 
 func addProcFlags(fs *flag.FlagSet) *procFlags {
@@ -42,6 +44,7 @@ func addProcFlags(fs *flag.FlagSet) *procFlags {
 	fs.StringVar(&pf.sandboxConfig, "sandbox-config", sandbox.DefaultConfigPath, "path to sandbox.toml (Linux)")
 	fs.StringVar(&pf.homesDir, "homes-dir", def.HomesDir, "parent directory for agent homes")
 	fs.StringVar(&pf.workspacesDir, "workspaces-dir", def.WorkspacesDir, "parent directory for agent workspaces")
+	fs.StringVar(&pf.isolation, "isolation", "auto", "agent isolation: auto (per-agent accounts when the admin helper is installed), on, off (agents run as your user)")
 	return pf
 }
 
@@ -75,16 +78,20 @@ func resolveReleaseRoot(fs *flag.FlagSet, pf *procFlags, stateDir string) string
 func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Server, launcher *supervisor.Launcher,
 	w *ledger.Writer, stopStore *stop.Store, stateDir string, stderr io.Writer) (*proc.Service, error) {
 	releaseRoot := resolveReleaseRoot(fs, pf, stateDir)
-	mgr, err := accounts.NewManager(accounts.Config{
-		HomesDir:      pf.homesDir,
-		WorkspacesDir: pf.workspacesDir,
-		StateDir:      stateDir,
-		Ledger:        w,
-		Principal:     "core",
-	})
+	helper := privHelperForServe(ctx, stderr)
+	sameUser, why, err := wireAgentMode(launcher, pf, helper)
+	if err != nil {
+		return nil, err
+	}
+	cfg := accounts.Config{HomesDir: pf.homesDir, WorkspacesDir: pf.workspacesDir, StateDir: stateDir, Ledger: w, Principal: "core", SameUser: sameUser}
+	if helper != nil && !sameUser {
+		cfg.Helper = helper
+	}
+	mgr, err := accounts.NewManager(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
+	_ = mgr.RecordMode(ctx, why)
 	ensureAssistAccount(ctx, mgr, stderr) // D12: Agent Chat's own agent account
 
 	mech := sandbox.Mechanism{Name: sandbox.ModeNone, Reason: "not Linux: ACLs, Job Object and WFP fence instead"}
@@ -114,13 +121,35 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 		AuxRoot:  func() string { return activeAuxSlot(releaseRoot) },
 		Gate:     stopStore.Guard,
 		Sandbox:  mech,
+		SameUser: sameUser,
 		SelfExe:  self,
 		Stdout:   stderr,
 		Stderr:   stderr,
 		Ctx:      ctx,
 		Logf:     srv.Logf,
 	}
+	if helper != nil && !sameUser {
+		svc.ACL = helper
+		svc.CoreDir = filepath.Join(stateDir, "core") // under --root, so the helper may ACL the socket
+	}
 	svc.Register(srv)
 	bus.NewBroker(svc.Running).Register(srv)
 	return svc, nil
+}
+
+// wireAgentMode (R33) picks same-user or helper-isolated agents and configures the launcher to match: with the admin
+// helper and isolation on, agents start through priv.Client.LaunchAs as their own accounts; otherwise as this user.
+func wireAgentMode(launcher *supervisor.Launcher, pf *procFlags, helper *priv.Client) (sameUser bool, why string, err error) {
+	mode, why, err := resolveAgentMode(pf.isolation, helper != nil)
+	if err != nil {
+		return false, "", err
+	}
+	if mode == accounts.ModeSameUser {
+		launcher.Configure(supervisor.WithSameUser())
+		return true, why, nil
+	}
+	if helper != nil {
+		launcher.Configure(supervisor.WithRemote(helper, strings.TrimSpace(pf.node)))
+	}
+	return false, why, nil
 }

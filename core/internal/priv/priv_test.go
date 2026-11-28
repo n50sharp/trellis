@@ -40,7 +40,7 @@ func TestValidateACLPaths(t *testing.T) {
 	ok := func(p string) error {
 		return Request{Op: OpACLApply, Path: p, Account: "trellis-a-x", Rights: RightRead}.Validate(root)
 	}
-	for _, p := range []string{root, root + "/agents/x", root + "/ws/x/deep"} {
+	for _, p := range []string{root, root + "/agents/x", root + "/ws/x/deep", root + "/core/agent-x.sock"} { // core/ = serve_proc CoreDir in isolation
 		if err := ok(p); err != nil {
 			t.Errorf("%s: %v", p, err)
 		}
@@ -132,10 +132,10 @@ func TestACLOutsideRootNeverReachesOps(t *testing.T) {
 	}
 }
 
-func TestLaunchAsReservedNotImplemented(t *testing.T) {
+func TestLaunchAsWithoutProcsNotImplemented(t *testing.T) {
 	srv, f, _ := newSrv(t)
 	c := pipeServer(srv, "1000")
-	err := c.LaunchAs(context.Background())
+	_, err := c.LaunchAs(context.Background(), "trellis-a-x", nil, nil, "")
 	var re *RefusedError
 	if !errors.As(err, &re) || re.Code != CodeNotYet || f.count() != 0 {
 		t.Fatalf("err = %v calls=%v", err, f.calls)

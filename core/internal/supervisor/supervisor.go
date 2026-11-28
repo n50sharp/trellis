@@ -141,6 +141,7 @@ type ProcessLauncher interface {
 type launchRecord struct {
 	launch       Launch
 	handle       *platformHandle
+	remote       bool // started by the admin helper: handle is nil
 	exited       bool
 	exitEvent    *ExitEvent
 	signalReason string
@@ -172,6 +173,14 @@ func WithSameUser() LauncherOption {
 	return func(l *Launcher) { l.sameUser = true }
 }
 
+// Configure applies options to a Launcher built earlier (serve picks same-user / helper mode after it exists).
+// Call it before the first Launch.
+func (l *Launcher) Configure(opts ...LauncherOption) {
+	for _, o := range opts {
+		o(l)
+	}
+}
+
 // WithClock overrides the clock used for timestamps.
 func WithClock(c Clock) LauncherOption {
 	return func(l *Launcher) {
@@ -187,6 +196,8 @@ type Launcher struct {
 	ledger     *ledger.Writer
 	cgroupRoot string
 	sameUser   bool
+	remote     Remote // admin helper launch (WithRemote)
+	nodeExe    string
 	clock      Clock
 	idSeq      atomic.Uint64
 
@@ -275,7 +286,18 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 		// The agent names its launch in bus.hello; aux checks it against bus.attach.
 		spec.Env = append(append([]string(nil), spec.Env...), "TRELLIS_LAUNCH_ID="+id)
 	}
-	handle, pid, appliedCaps, err := platformLaunch(ctx, spec, l.cgroupRoot)
+	var (
+		handle      *platformHandle
+		pid         int
+		appliedCaps AppliedCaps
+		err         error
+	)
+	remote := l.remote != nil && !spec.SameUser && spec.Kind == KindAgent
+	if remote {
+		pid, appliedCaps, err = l.remoteLaunch(ctx, spec)
+	} else {
+		handle, pid, appliedCaps, err = platformLaunch(ctx, spec, l.cgroupRoot)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -294,6 +316,7 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 			State:     StateRunning,
 		},
 		handle: handle,
+		remote: remote,
 	}
 
 	l.mu.Lock()
@@ -322,7 +345,14 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 }
 
 func (l *Launcher) waitAndReap(rec *launchRecord) {
-	exitCode, sigName, waitErr := platformWait(rec.handle)
+	var exitCode int
+	var sigName string
+	var waitErr error
+	if rec.remote {
+		exitCode, sigName, waitErr = l.remoteWait(rec.launch.PID)
+	} else {
+		exitCode, sigName, waitErr = platformWait(rec.handle)
+	}
 	now := l.clock.Now().UTC()
 
 	l.mu.Lock()
@@ -389,7 +419,7 @@ func (l *Launcher) Lookup(pid int) (*Launch, bool) {
 	if !ok || rec.exited {
 		return nil, false
 	}
-	if !platformVerifyIdentity(rec.handle) {
+	if !rec.remote && !platformVerifyIdentity(rec.handle) { // a helper's child: the helper's pid list is the identity
 		return nil, false
 	}
 	cp := cloneLaunch(rec.launch)
@@ -427,6 +457,11 @@ func (l *Launcher) Signal(id string, sig Signal) error {
 	}
 	if sig == SignalStop || sig == SignalKill {
 		rec.signalReason = "signal:" + string(sig)
+	}
+	if rec.remote { // a call to the helper: not under the lock
+		pid := rec.launch.PID
+		l.mu.Unlock()
+		return l.remoteSignal(pid, sig)
 	}
 	err := platformSignal(rec.handle, sig)
 	l.mu.Unlock()

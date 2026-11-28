@@ -37,8 +37,8 @@ func (w winSvc) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.
 }
 
 func runServe(ctx context.Context, c common, stderr io.Writer) int {
-	if c.ownerSID == "" || c.root == "" || c.homesDir == "" {
-		fmt.Fprintln(stderr, "trellis-priv serve: --owner-sid, --root and --homes-dir are required")
+	if c.ownerSID == "" || c.root == "" || c.homesDir == "" || c.auxRoot == "" {
+		fmt.Fprintln(stderr, "trellis-priv serve: --owner-sid, --root, --homes-dir and --aux-root are required")
 		return 2
 	}
 	name := c.pipe
@@ -50,10 +50,10 @@ func runServe(ctx context.Context, c common, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "trellis-priv serve: %v\n", err)
 		return 1
 	}
-	srv := &priv.Server{
-		Root: c.root, OwnerID: c.ownerSID, PeerOf: priv.PipePeer, Audit: auditLog(stderr),
-		Ops: priv.SystemOps{Root: c.root, HomesDir: c.homesDir, OwnerSID: c.ownerSID},
-	}
+	procs, policy := newLaunchOps(c)
+	ops := priv.SystemOps{Root: c.root, HomesDir: c.homesDir, OwnerSID: c.ownerSID}
+	procs.password = func(a string) (string, error) { return ops.ResetPassword(context.Background(), a) }
+	srv := &priv.Server{Root: c.root, OwnerID: c.ownerSID, PeerOf: priv.PipePeer, Audit: auditLog(stderr), Procs: procs, Policy: policy, Ops: ops}
 	serve := func(ctx context.Context) error { return srv.ServePipe(ctx, l) }
 	if isSvc, _ := svc.IsWindowsService(); isSvc {
 		if err := svc.Run("TrellisPriv", winSvc{run: serve}); err != nil {

@@ -110,7 +110,10 @@ type Service struct {
 	Sandbox sandbox.Mechanism
 	// SameUser (R33 card 2): agents run as the user running core. No account, no Credential/CreateProcessAsUser,
 	// no chown of the agent socket; Linux launches unwrapped (and logs once) when no sandbox mechanism works.
-	SameUser      bool
+	SameUser bool
+	ACL      interface {
+		ApplyACL(ctx context.Context, path, account, rights string) error
+	} // admin helper: socket access when chown is refused
 	noSandboxOnce sync.Once
 	SelfExe       string
 	ExtraReadOnly []string

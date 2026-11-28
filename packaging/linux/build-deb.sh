@@ -35,7 +35,7 @@ VERSION="$(tr -d '[:space:]' < "${DIST}/VERSION")"
 DEB_VERSION="${VERSION#v}"
 [[ "${DEB_VERSION}" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]] || die "version '${VERSION}' is not a Debian version"
 BIN="${DIST}/linux-${ARCH}"
-for b in trellisd trellis-boot; do
+for b in trellisd trellis-boot trellis-priv; do
   [[ -f "${BIN}/${b}" ]] || die "${BIN}/${b} missing"
 done
 [[ -d "${DIST}/policy" ]] || die "${DIST}/policy missing"
@@ -48,9 +48,8 @@ umask 022
 chmod 0755 "${STAGE}"
 
 install -d "${STAGE}/DEBIAN" "${STAGE}/opt/trellis/bin" "${STAGE}/etc/trellis" "${STAGE}/lib/systemd/system"
-# trellis-priv (R33 card 4a, the optional admin helper) is shipped when built; install.sh --isolation needs it.
+# trellis-priv (R33, the optional admin helper) ships in the .deb; install.sh --isolation copies it to a root-owned path.
 for b in trellisd trellis-boot trellis-priv; do
-  [[ -f "${BIN}/${b}" ]] || continue
   install -m 0755 "${BIN}/${b}" "${STAGE}/opt/trellis/bin/${b}"
   if [[ -f "${BIN}/${b}.sig.json" ]]; then
     install -m 0644 "${BIN}/${b}.sig.json" "${STAGE}/opt/trellis/bin/${b}.sig.json"

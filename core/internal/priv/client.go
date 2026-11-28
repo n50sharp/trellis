@@ -94,8 +94,21 @@ func (c *Client) ApplyACL(ctx context.Context, path, account, rights string) err
 	return err
 }
 
-// LaunchAs is reserved for card 4b: starting an agent process as its account. The helper refuses it today.
-func (c *Client) LaunchAs(ctx context.Context) error {
-	_, err := c.Call(ctx, Request{Op: OpLaunchAs})
+// LaunchAs asks the helper to start the Trellis agent runtime as account (a trellis-a-* OS user) and returns the pid of
+// the started process tree root. The helper applies the agent sandbox itself.
+func (c *Client) LaunchAs(ctx context.Context, account string, argv, env []string, cwd string) (int, error) {
+	resp, err := c.Call(ctx, Request{Op: OpLaunchAs, Account: account, Argv: argv, Env: env, Cwd: cwd})
+	return resp.PID, err
+}
+
+// StopProcess stops a process the helper started (SIGTERM / SIGKILL, or terminating the Job Object on Windows).
+func (c *Client) StopProcess(ctx context.Context, pid int, kill bool) error {
+	_, err := c.Call(ctx, Request{Op: OpProcessStop, PID: pid, Kill: kill})
 	return err
+}
+
+// ProcessState reports whether a helper-started process still runs and, once it exited, its exit code.
+func (c *Client) ProcessState(ctx context.Context, pid int) (running bool, exitCode int, err error) {
+	resp, err := c.Call(ctx, Request{Op: OpProcessStat, PID: pid})
+	return resp.State == "running", resp.ExitCode, err
 }

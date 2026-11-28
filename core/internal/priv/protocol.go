@@ -18,13 +18,15 @@ import (
 // Version is the protocol version the helper and the core must agree on.
 const Version = 1
 
-// Ops. OpLaunchAs is reserved for card 4b and refused in this version.
+// Ops. launch.as, process.stop and process.stat need a Server.Procs; without one launch.as answers not_implemented.
 const (
 	OpHello         = "hello"
 	OpAccountCreate = "account.create"
 	OpAccountDelete = "account.delete"
 	OpACLApply      = "acl.apply"
 	OpLaunchAs      = "launch.as"
+	OpProcessStop   = "process.stop"
+	OpProcessStat   = "process.stat"
 )
 
 // Rights an acl.apply may grant.
@@ -46,22 +48,30 @@ var AccountNamePattern = regexp.MustCompile(`^trellis-a-[a-z0-9-]{1,32}$`)
 
 // Request is what the core sends. Unknown JSON fields are refused.
 type Request struct {
-	Op      string `json:"op"`
-	Name    string `json:"name,omitempty"`    // account.create / account.delete: the OS user name
-	Path    string `json:"path,omitempty"`    // acl.apply
-	Account string `json:"account,omitempty"` // acl.apply
-	Rights  string `json:"rights,omitempty"`  // acl.apply: read|write
+	Op      string   `json:"op"`
+	Name    string   `json:"name,omitempty"`    // account.create / account.delete: the OS user name
+	Path    string   `json:"path,omitempty"`    // acl.apply
+	Account string   `json:"account,omitempty"` // acl.apply
+	Rights  string   `json:"rights,omitempty"`  // acl.apply: read|write
+	Argv    []string `json:"argv,omitempty"`    // launch.as: node, the agent entry, its arguments
+	Env     []string `json:"env,omitempty"`     // launch.as: KEY=VALUE, allow-listed
+	Cwd     string   `json:"cwd,omitempty"`     // launch.as: the agent workspace, under the state dir
+	PID     int      `json:"pid,omitempty"`     // process.stop / process.stat: a pid launch.as returned
+	Kill    bool     `json:"kill,omitempty"`    // process.stop: SIGKILL / terminate instead of the polite stop
 }
 
 // Response is what the helper answers.
 type Response struct {
-	OK      bool   `json:"ok"`
-	Version int    `json:"version"`
-	Code    string `json:"code,omitempty"`
-	Error   string `json:"error,omitempty"`
-	UID     int    `json:"uid,omitempty"` // account.create (Linux)
-	GID     int    `json:"gid,omitempty"`
-	SID     string `json:"sid,omitempty"` // account.create (Windows)
+	OK       bool   `json:"ok"`
+	Version  int    `json:"version"`
+	Code     string `json:"code,omitempty"`
+	Error    string `json:"error,omitempty"`
+	UID      int    `json:"uid,omitempty"` // account.create (Linux)
+	GID      int    `json:"gid,omitempty"`
+	SID      string `json:"sid,omitempty"`       // account.create (Windows)
+	PID      int    `json:"pid,omitempty"`       // launch.as: the pid of the started process tree root
+	State    string `json:"state,omitempty"`     // process.stat: running|exited
+	ExitCode int    `json:"exit_code,omitempty"` // process.stat when exited
 }
 
 // ParseRequest decodes one request strictly (no unknown fields, no trailing data).
@@ -104,6 +114,16 @@ func (r Request) Validate(root string) error {
 		}
 		if err := PathUnder(root, r.Path); err != nil {
 			return err
+		}
+		return nil
+	case OpLaunchAs: // argv, env and cwd are checked against the helper's LaunchPolicy by the Server
+		if !AccountNamePattern.MatchString(r.Account) {
+			return fmt.Errorf("account %q is not trellis-a-[a-z0-9-]{1,32}", r.Account)
+		}
+		return nil
+	case OpProcessStop, OpProcessStat:
+		if r.PID <= 1 {
+			return fmt.Errorf("%s needs a pid", r.Op)
 		}
 		return nil
 	}

@@ -171,9 +171,9 @@ func TestRemoveUsesHelper(t *testing.T) {
 	}
 }
 
-func TestCredentialWithHelperIsUnavailable(t *testing.T) {
+func TestCredentialWithHelperIsEmpty(t *testing.T) {
 	m, _, _ := helperMgr(t, &fakeHelper{}, false)
-	if _, err := m.Credential("coder"); err == nil {
-		t.Fatal("no stored credential with the helper (launch-as is card 4b)")
+	if pw, err := m.Credential("coder"); err != nil || pw != "" {
+		t.Fatalf("with the helper Credential must be empty and not an error (launch.as logs on itself): %q %v", pw, err)
 	}
 }

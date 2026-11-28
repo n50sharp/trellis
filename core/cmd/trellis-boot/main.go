@@ -60,7 +60,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fs.StringVar(&ownerSpec, "owner-keys", "", "owner release keys JSON or path")
 	logPath := ""
 	fs.StringVar(&logPath, "log", "", "append boot and core output to this file")
-	modeStr := ""
+	modeStr, isolation := "", false
+	fs.BoolVar(&isolation, "isolation", false, "install (user mode): also install the admin helper trellis-priv for per-agent OS accounts (needs admin once)")
 	fs.StringVar(&modeStr, "mode", "", "install mode: user (default, no admin) or system (isolation, needs admin)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -87,7 +88,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	cfg.Stderr = stderr
 	exe, err := os.Executable()
 	if mode == install.ModeUser && (cmd == "install" || cmd == "uninstall") {
-		return runUserInstall(cmd, stdout, stderr)
+		return runUserInstall(cmd, isolation, stdout, stderr)
 	}
 	switch cmd {
 	case "uninstall":
@@ -124,11 +125,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	return 0
 }
-func loadOwnerKeys(spec string) (map[string]ed25519.PublicKey, error) {
-	return loadOwnerKeysMode(spec, false)
-}
 
-// loadOwnerKeysMode is loadOwnerKeys; in user mode a named key file that is not there yet (the installer copies it after
+// loadOwnerKeysMode loads the pinned owner keys; in user mode a named key file that is not there yet (the installer copies it after
 // staging aux) means "no pinned keys yet", not a failed start.
 func loadOwnerKeysMode(spec string, userMode bool) (map[string]ed25519.PublicKey, error) {
 	if userMode && spec != "" && !strings.HasPrefix(strings.TrimSpace(spec), "{") {
@@ -156,13 +154,16 @@ func loadOwnerKeysMode(spec string, userMode bool) (map[string]ed25519.PublicKey
 
 // runUserInstall is `install|uninstall --mode user`: the per-user logon task (Windows) or `systemd --user` unit (Linux),
 // no admin. The binaries must already sit in the user layout's bin dir (the installer scripts put them there).
-func runUserInstall(cmd string, stdout, stderr io.Writer) int {
+func runUserInstall(cmd string, isolation bool, stdout, stderr io.Writer) int {
 	env := installEnv()
 	l, err := install.LayoutFor(install.ModeUser, env)
 	if err == nil && cmd == "uninstall" {
 		err = install.Remove(env, l, installRunner)
 	} else if err == nil {
 		err = install.Apply(env, l, install.ApplyOptions{Runner: installRunner})
+		if err == nil && isolation {
+			err = install.ApplyIsolationForCurrentUser(l, install.ApplyOptions{Runner: installRunner})
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "trellis-boot: %v\n", err)

@@ -29,7 +29,7 @@ func serveSocket(t *testing.T, ownerUID int) (string, *bytes.Buffer, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"serve", "--owner-uid", itoa(ownerUID), "--root", root, "--homes-dir", filepath.Join(root, "agents"), "--socket", sock}, &bytes.Buffer{}, &syncBuf{b: &errb})
+		done <- run(ctx, []string{"serve", "--owner-uid", itoa(ownerUID), "--root", root, "--homes-dir", filepath.Join(root, "agents"), "--aux-root", filepath.Join(root, "aux"), "--node", "/opt/trellis/bin/node", "--socket", sock}, &bytes.Buffer{}, &syncBuf{b: &errb})
 	}()
 	for i := 0; i < 200; i++ {
 		if _, err := os.Stat(sock); err == nil {
@@ -64,9 +64,13 @@ func TestServeAnswersOwnerOnly(t *testing.T) {
 	if err := c.ApplyACL(context.Background(), "/etc", "trellis-a-x", "write"); err == nil {
 		t.Fatal("/etc accepted")
 	}
+	// launch.as is policy-pinned: anything but the node runtime on an agent entry under the aux root is refused
 	var re *priv.RefusedError
-	if err := c.LaunchAs(context.Background()); !errors.As(err, &re) || re.Code != priv.CodeNotYet {
-		t.Fatalf("launch-as: %v", err)
+	if _, err := c.LaunchAs(context.Background(), "trellis-a-x", []string{"/bin/sh", "-c", "id"}, nil, "/tmp"); !errors.As(err, &re) || re.Code != priv.CodeRefused {
+		t.Fatalf("launch-as of /bin/sh: %v", err)
+	}
+	if err := c.StopProcess(context.Background(), os.Getpid(), true); !errors.As(err, &re) || re.Code != priv.CodeRefused {
+		t.Fatalf("process.stop of a pid the helper did not start: %v", err)
 	}
 
 	sock2, _, stop2 := serveSocket(t, uid+1)

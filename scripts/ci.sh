@@ -37,7 +37,7 @@ for target in "${targets[@]}"; do
   mkdir -p "${out_dir}"
   (
     cd "${ROOT}/core"
-    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -tags "${GO_TAGS}" -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -tags "${GO_TAGS}" -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot ./cmd/trellis-priv
   )
 done
 
@@ -62,6 +62,14 @@ if [[ "${boot_out}" != "${want_boot}" ]]; then
   exit 1
 fi
 echo "${boot_out}"
+
+# R33 card 4b: the optional admin helper is built and shipped on every target.
+for bin in "${ROOT}/bin/linux-amd64/trellis-priv" "${ROOT}/bin/linux-arm64/trellis-priv" "${ROOT}/bin/windows-amd64/trellis-priv.exe"; do
+  [[ -f "${bin}" ]] || { echo "trellis-priv missing: ${bin}" >&2; exit 1; }
+done
+priv_out="$("${ROOT}/bin/linux-amd64/trellis-priv" version)"
+case "${priv_out}" in "trellis-priv ${VERSION} (${COMMIT}) linux/amd64 protocol "*) ;; *) echo "unexpected trellis-priv version output: '${priv_out}'" >&2; exit 1 ;; esac
+echo "${priv_out}"
 
 CORE_SIZE_USE_EXISTING_BIN=1 bash "${ROOT}/scripts/core_size.sh"
 python3 "${ROOT}/scripts/api_compat.py"

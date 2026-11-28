@@ -53,18 +53,21 @@ func TestSystemdIsolationUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := SystemdSocketUnit(s)
-	for _, w := range []string{"ListenStream=/run/trellis-priv/1000.sock", "SocketUser=1000", "SocketMode=0600", "Accept=yes"} {
+	for _, w := range []string{"ListenStream=/run/trellis-priv/1000.sock", "SocketUser=1000", "SocketMode=0600", "Accept=no", "Service=trellis-priv-1000.service"} {
 		if !strings.Contains(sock, w) {
 			t.Errorf("socket unit lacks %q:\n%s", w, sock)
 		}
 	}
 	svc := SystemdServiceUnit(s)
-	for _, w := range []string{"User=root", "StandardInput=socket", "ExecStart=" + LinuxPrivExe + " serve --stdio --owner-uid 1000", "--root /home/u/.local/share/trellis", "--homes-dir /home/u/.local/share/trellis/agents"} {
+	for _, w := range []string{"User=root", "ExecStart=" + LinuxPrivExe + " serve --systemd --owner-uid 1000", "--root /home/u/.local/share/trellis", "--homes-dir /home/u/.local/share/trellis/agents", "--aux-root /home/u/.local/share/trellis/aux", "--trellisd /home/u/.local/share/trellis/bin/trellisd"} {
 		if !strings.Contains(svc, w) {
 			t.Errorf("service unit lacks %q:\n%s", w, svc)
 		}
 	}
-	if strings.Contains(svc, "/home/u/.local/share/trellis/bin") {
+	if strings.Contains(svc, "StandardInput=socket") || strings.Contains(svc, "RuntimeMaxSec") {
+		t.Error("the helper must be long-running: its agent children outlive a request")
+	}
+	if strings.Contains(svc, "ExecStart=/home/u") {
 		t.Error("root unit must run the root-owned copy, never a user-writable binary")
 	}
 }
@@ -76,7 +79,7 @@ func TestWindowsIsolationService(t *testing.T) {
 		t.Fatal(err)
 	}
 	bp := WindowsPrivBinPath(s)
-	for _, w := range []string{`"` + WindowsPrivExe + `"`, `"--owner-sid" "S-1-5-21-1-2-3-1001"`, `"--root"`} {
+	for _, w := range []string{`"` + WindowsPrivExe + `"`, `"--owner-sid" "S-1-5-21-1-2-3-1001"`, `"--root"`, `"--aux-root" "C:\Users\u\AppData\Local\Trellis\aux"`} {
 		if !strings.Contains(bp, w) {
 			t.Errorf("binPath lacks %q: %s", w, bp)
 		}
@@ -106,7 +109,7 @@ func TestApplyIsolationLinuxWritesUnitsAndRootCopy(t *testing.T) {
 	if err := ApplyIsolation(s, src, ApplyOptions{Runner: r, UnitDirOverride: units, ExeDirOverride: exes}); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{filepath.Join(units, "trellis-priv-1000.socket"), filepath.Join(units, "trellis-priv-1000@.service"), filepath.Join(exes, "trellis-priv")} {
+	for _, f := range []string{filepath.Join(units, "trellis-priv-1000.socket"), filepath.Join(units, "trellis-priv-1000.service"), filepath.Join(exes, "trellis-priv")} {
 		if _, err := os.Stat(f); err != nil {
 			t.Errorf("missing %s: %v", f, err)
 		}
@@ -135,5 +138,33 @@ func TestApplyIsolationDryRunWritesNothing(t *testing.T) {
 	}
 	if len(IsolationFiles(s)) != 3 {
 		t.Fatal("IsolationFiles")
+	}
+}
+
+func TestApplyIsolationForCurrentUserInstallsTheHelper(t *testing.T) {
+	if os.Getuid() == 0 && os.Getenv("SUDO_UID") == "" {
+		t.Skip("needs a normal user")
+	}
+	l := userLayout(t, "linux")
+	dir := t.TempDir()
+	l.BinDir = filepath.Join(dir, "bin")
+	os.MkdirAll(l.BinDir, 0o755)
+	os.WriteFile(filepath.Join(l.BinDir, "trellis-priv"), []byte("binary"), 0o700)
+	units, exes := filepath.Join(dir, "units"), filepath.Join(dir, "libexec")
+	os.MkdirAll(units, 0o755)
+	r := &fakeRunner{}
+	if err := ApplyIsolationForCurrentUser(l, ApplyOptions{Runner: r, UnitDirOverride: units, ExeDirOverride: exes}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(exes, "trellis-priv")); err != nil {
+		t.Fatalf("root-owned copy missing: %v", err)
+	}
+	if !strings.Contains(strings.Join(r.calls, "|"), "systemctl enable --now trellis-priv-") {
+		t.Fatalf("calls = %v", r.calls)
+	}
+	// without the helper binary the step fails instead of half-installing
+	os.Remove(filepath.Join(l.BinDir, "trellis-priv"))
+	if err := ApplyIsolationForCurrentUser(l, ApplyOptions{Runner: r, UnitDirOverride: units, ExeDirOverride: exes}); err == nil {
+		t.Fatal("missing trellis-priv accepted")
 	}
 }

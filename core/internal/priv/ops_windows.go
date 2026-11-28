@@ -13,8 +13,8 @@ import (
 )
 
 // SystemOps is the Windows implementation: net.exe and icacls.exe with fixed argument lists, never a shell.
-// account.create makes a local non-admin user with a random password that is not kept here: how an agent logs on is
-// launch-as, card 4b.
+// account.create makes a local non-admin user with a random password that is kept nowhere: launch.as sets a fresh one
+// (ResetPassword) for each logon and holds it in memory only.
 type SystemOps struct {
 	Root     string
 	HomesDir string
@@ -33,11 +33,10 @@ func (o SystemOps) CreateAccount(ctx context.Context, name string) (Response, er
 	if len(name) > 20 {
 		return Response{}, fmt.Errorf("account name %q is longer than the 20 characters Windows allows; the core must use accounts.OSUserName", name)
 	}
-	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
+	pw, err := newPassword()
+	if err != nil {
 		return Response{}, err
 	}
-	pw := "Tr1!" + base64.RawURLEncoding.EncodeToString(b)
 	if _, err := winRun(ctx, "net.exe", "user", name, pw, "/add", "/active:yes", "/passwordchg:no", "/expires:never", "/comment:Trellis agent account"); err != nil {
 		return Response{}, fmt.Errorf("%s", strings.ReplaceAll(err.Error(), pw, "***"))
 	}
@@ -78,4 +77,22 @@ func (o SystemOps) ApplyACL(ctx context.Context, path, account, rights string) e
 	}
 	_, err = winRun(ctx, "icacls.exe", args...)
 	return err
+}
+
+func newPassword() (string, error) {
+	b := make([]byte, 24)
+	_, err := rand.Read(b)
+	return "Tr1!" + base64.RawURLEncoding.EncodeToString(b), err
+}
+
+// ResetPassword gives the agent account a fresh random password and returns it for one LogonUser call. Nothing is stored.
+func (o SystemOps) ResetPassword(ctx context.Context, name string) (string, error) {
+	pw, err := newPassword()
+	if err != nil {
+		return "", err
+	}
+	if _, err := winRun(ctx, "net.exe", "user", name, pw); err != nil {
+		return "", fmt.Errorf("%s", strings.ReplaceAll(err.Error(), pw, "***"))
+	}
+	return pw, nil
 }

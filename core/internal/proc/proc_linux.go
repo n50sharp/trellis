@@ -13,9 +13,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/priv"
 	"trellis.dev/core/internal/sandbox"
 	"trellis.dev/core/internal/supervisor"
 )
@@ -51,15 +53,22 @@ func (s *Service) listenOS(ag accounts.Agent, path string) (api.Listener, func(a
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := os.Chmod(path, 0o600); err != nil { // before any ACL: chmod would reset the ACL mask
+		_ = ln.Close()
+		return nil, nil, err
+	}
 	if s.SameUser {
 		// Already ours: no chown. The pid check in agentPrincipal tells agents apart.
 	} else if err := os.Chown(path, ag.UID, ag.GID); err != nil {
-		_ = ln.Close()
-		return nil, nil, fmt.Errorf("chown %s to %s: %w", path, ag.OSUser, err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, nil, err
+		// A normal-user core (isolation mode) cannot chown: the admin helper grants the agent account the socket.
+		if s.ACL == nil || !errors.Is(err, syscall.EPERM) {
+			_ = ln.Close()
+			return nil, nil, fmt.Errorf("chown %s to %s: %w", path, ag.OSUser, err)
+		}
+		if err := s.ACL.ApplyACL(s.Ctx, path, ag.OSUser, priv.RightWrite); err != nil {
+			_ = ln.Close()
+			return nil, nil, fmt.Errorf("acl %s for %s: %w", path, ag.OSUser, err)
+		}
 	}
 	uid := ag.UID
 	return ln, func(p api.Peer) error {

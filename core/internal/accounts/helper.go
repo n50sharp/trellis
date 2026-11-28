@@ -4,7 +4,7 @@ package accounts
 // `trellis-priv` is installed, a user-level core makes agent OS accounts and folder ACLs through it. The helper only
 // creates/deletes `trellis-a-*` accounts and applies ACLs under the owner's Trellis state dir, so the core makes the
 // home and workspace folders itself (as the owner) and then asks for the agent account to be granted access.
-// Launch-as (starting a process as the account) is card 4b: see priv.Client.LaunchAs.
+// Starting a process as the account (launch.as) is supervisor.WithRemote + priv.Client.LaunchAs.
 
 import (
 	"context"

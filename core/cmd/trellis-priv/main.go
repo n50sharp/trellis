@@ -1,10 +1,10 @@
 // Command trellis-priv is the optional admin helper of Trellis isolation (R33 card 4a,
 // docs/spec/notes/r33-user-level-services.md Option B). It runs as root (a socket-activated systemd unit) or LocalSystem
-// (a Windows service) and answers only the owner's user-level core with three requests: account.create, account.delete,
-// acl.apply (internal/priv). It never runs a command it is handed. Launch-as is card 4b.
+// (a Windows service) and answers only the owner's user-level core: account.create/delete, acl.apply, launch.as (the
+// Trellis agent runtime as an agent account, nothing else), process.stop/stat for its own children (internal/priv).
 //
 //	trellis-priv version
-//	trellis-priv serve   --owner-uid N|--owner-sid S --root DIR --homes-dir DIR [--stdio | --socket PATH | --pipe NAME]
+//	trellis-priv serve   --owner-uid N|--owner-sid S --root DIR --homes-dir DIR --aux-root DIR [--node EXE --trellisd EXE] [--systemd | --stdio | --socket PATH | --pipe NAME]
 //	trellis-priv install --owner-uid N [--owner-gid N] | --owner-sid S  --root DIR --homes-dir DIR [--src EXE] [--dry-run]
 //	trellis-priv uninstall  (same owner flags)
 package main
@@ -24,8 +24,12 @@ import (
 
 	"trellis.dev/core/internal/install"
 	"trellis.dev/core/internal/priv"
+	"trellis.dev/core/internal/proc"
+	"trellis.dev/core/internal/sandbox"
 	"trellis.dev/core/internal/version"
 )
+
+const defaultNode = proc.DefaultNodeExe
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -36,9 +40,11 @@ func main() {
 type common struct {
 	ownerUID, ownerGID       int
 	ownerSID, root, homesDir string
-	stdio                    bool
+	stdio, systemd           bool
 	socket, pipe, src        string
 	dryRun                   bool
+	node, auxRoot, trellisd  string // launch.as: the node runtime, the aux release root, trellisd (sandbox trampoline)
+	sandboxConfig            string
 }
 
 func (c *common) flags(name string, stderr io.Writer) *flag.FlagSet {
@@ -49,11 +55,16 @@ func (c *common) flags(name string, stderr io.Writer) *flag.FlagSet {
 	fs.StringVar(&c.ownerSID, "owner-sid", "", "Windows: the only SID served")
 	fs.StringVar(&c.root, "root", "", "the owner's Trellis state dir; acl.apply is limited to it")
 	fs.StringVar(&c.homesDir, "homes-dir", "", "agent homes dir (account home paths)")
+	fs.BoolVar(&c.systemd, "systemd", false, "Linux: serve the listening socket systemd passes as fd 3 (long-running, Accept=no)")
 	fs.BoolVar(&c.stdio, "stdio", false, "serve one connection on stdin/stdout (systemd Accept=yes)")
 	fs.StringVar(&c.socket, "socket", "", "Linux: serve this unix socket path (tests, manual runs)")
 	fs.StringVar(&c.pipe, "pipe", "", "Windows: pipe name (default derived from the SID)")
 	fs.StringVar(&c.src, "src", "", "install: the trellis-priv binary to copy to the root-owned path (default: this one)")
 	fs.BoolVar(&c.dryRun, "dry-run", false, "install: report, write nothing")
+	fs.StringVar(&c.node, "node", defaultNode, "launch.as: the only argv[0] (the node runtime)")
+	fs.StringVar(&c.auxRoot, "aux-root", "", "launch.as: the agent entry script must be under this aux release root")
+	fs.StringVar(&c.trellisd, "trellisd", "", "launch.as (Linux): trellisd, the sandbox-exec trampoline")
+	fs.StringVar(&c.sandboxConfig, "sandbox-config", sandbox.DefaultConfigPath, "launch.as (Linux): sandbox.toml")
 	return fs
 }
 
@@ -90,7 +101,10 @@ func (c common) spec() (install.IsolationSpec, error) {
 			gid, _ = strconv.Atoi(u.Gid)
 		}
 	}
-	s := install.IsolationSpec{GOOS: runtime.GOOS, OwnerUID: c.ownerUID, OwnerGID: gid, OwnerSID: c.ownerSID, Root: c.root, HomesDir: c.homesDir}
+	s := install.IsolationSpec{GOOS: runtime.GOOS, OwnerUID: c.ownerUID, OwnerGID: gid, OwnerSID: c.ownerSID, Root: c.root, HomesDir: c.homesDir, AuxRoot: c.auxRoot, Trellisd: c.trellisd}
+	if c.node != defaultNode {
+		s.NodeExe = c.node
+	}
 	if runtime.GOOS != "windows" && gid == 0 {
 		return s, fmt.Errorf("cannot find the primary group of uid %d; pass --owner-gid", c.ownerUID)
 	}

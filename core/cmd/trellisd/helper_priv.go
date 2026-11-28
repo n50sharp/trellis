@@ -1,12 +1,8 @@
 package main
 
-// R33 card 4a (docs/spec/notes/r33-user-level-services.md Option B): detect the optional admin helper `trellis-priv`
-// from the user-level core. The helper is present when its socket/pipe answers the version handshake; then accounts
-// uses it (accounts.Config.Helper) and the mode resolves to isolated. Without it card 2's same-user mode stays, and
-// that is logged once. serve_proc.go (not part of this card) calls privHelperForServe at start and passes the result to
-// resolveAgentMode(isolation, helper != nil) and accounts.Config.Helper.
-//
-// Not to be confused with helper.go: `trellisd helper` is the broker's typed-op child, a different thing.
+// R33: detect the optional admin helper `trellis-priv` from the user-level core. Present when its socket/pipe answers
+// the version handshake; then accounts and the supervisor use it (serve_proc.go wireAgentMode). Without it agents run as
+// your user (same-user mode), logged once. Not helper.go: `trellisd helper` is the broker's typed-op child.
 
 import (
 	"context"

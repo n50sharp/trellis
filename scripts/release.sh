@@ -84,6 +84,7 @@ printf '%s\n' "${VERSION}" > "${OUT}/VERSION"
 
 IFS=',' read -r -a targets <<< "${TARGETS}"
 binaries=()
+helper_exes=() # trellis-priv: Authenticode-signed and in SHA256SUMS, but no core .sig.json (not a self-updating binary)
 for target in "${targets[@]}"; do
   [[ "${target}" =~ ^[a-z0-9]+/[a-z0-9]+$ ]] || die "bad target '${target}' (want os/arch)"
   os="${target%/*}"
@@ -95,11 +96,11 @@ for target in "${targets[@]}"; do
   echo "release: building ${os}/${arch} ${VERSION} (${COMMIT})"
   (
     cd "${ROOT}/core"
-    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -tags "${GO_TAGS}" -trimpath -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot
+    CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -tags "${GO_TAGS}" -trimpath -ldflags "${LDFLAGS}" -o "${out_dir}/" ./cmd/trellisd ./cmd/trellis-boot ./cmd/trellis-priv
   )
-  for b in trellisd trellis-boot; do
+  for b in trellisd trellis-boot trellis-priv; do
     [[ -f "${out_dir}/${b}${ext}" ]] || die "missing ${out_dir}/${b}${ext} after build"
-    binaries+=("${os}-${arch}/${b}${ext}|${b}-${os}-${arch}")
+    if [[ "${b}" == trellis-priv ]]; then helper_exes+=("${os}-${arch}/${b}${ext}"); else binaries+=("${os}-${arch}/${b}${ext}|${b}-${os}-${arch}"); fi
   done
   # T073: a release trellisd must carry ts_omit_peerapiserver.
   bash "${ROOT}/scripts/check-go-tags.sh" "${out_dir}/trellisd${ext}"
@@ -146,7 +147,7 @@ if [[ ",${TARGETS}," == *",windows/"* ]]; then
     command -v osslsigncode >/dev/null || die "osslsigncode is required to Authenticode-sign (TRELLIS_AUTHENTICODE_PFX is set)"
     [[ -r "${TRELLIS_AUTHENTICODE_PFX}" ]] || die "TRELLIS_AUTHENTICODE_PFX does not name a readable file"
     [[ -r "${TRELLIS_AUTHENTICODE_PASS_FILE:-}" ]] || die "TRELLIS_AUTHENTICODE_PASS_FILE does not name a readable file"
-    for entry in "${binaries[@]}"; do
+    for entry in "${binaries[@]}" "${helper_exes[@]}"; do
       f="${OUT}/${entry%%|*}"
       [[ "${f}" == *.exe ]] || continue
       ts=()

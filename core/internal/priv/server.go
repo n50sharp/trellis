@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 )
 
 // Ops is what the helper can do. The real implementations are per OS (ops_linux.go, ops_windows.go); tests pass a fake.
-// There is deliberately no method that runs a command: card 4b adds LaunchAs as its own op.
+// There is deliberately no method that runs a command: launching is the separate, policy-pinned ProcOps.
 type Ops interface {
 	CreateAccount(ctx context.Context, name string) (Response, error)
 	DeleteAccount(ctx context.Context, name string) error
@@ -27,10 +29,15 @@ type Server struct {
 	Root      string // owner's Trellis state dir: acl.apply is limited to it
 	OwnerID   string // the only peer allowed: decimal uid on Linux, SID string on Windows
 	Ops       Ops
+	Procs     ProcOps      // launch.as / process.stop / process.stat; nil answers launch.as not_implemented
+	Policy    LaunchPolicy // what launch.as may start
 	Audit     AuditFunc
 	Timeout   time.Duration // per request, default 30s
 	PeerOf    func(c io.ReadWriteCloser) (string, error)
 	maxReqLen int64
+
+	ownMu sync.Mutex
+	own   map[int]bool // pids launch.as returned: the only ones process.stop / process.stat accept
 }
 
 const defaultMaxRequest = 4096
@@ -80,11 +87,14 @@ func (s *Server) Handle(ctx context.Context, c io.ReadWriteCloser) {
 }
 
 func (s *Server) dispatch(ctx context.Context, req Request) Response {
-	if req.Op == OpLaunchAs {
-		return Response{Version: Version, Code: CodeNotYet, Error: "launch-as is not in this helper version (R33 card 4b)"}
+	if (req.Op == OpLaunchAs || req.Op == OpProcessStop || req.Op == OpProcessStat) && s.Procs == nil {
+		return Response{Version: Version, Code: CodeNotYet, Error: "this helper was started without launch support"}
 	}
 	if err := req.Validate(s.Root); err != nil {
 		return Response{Version: Version, Code: CodeRefused, Error: err.Error()}
+	}
+	if req.Op == OpLaunchAs || req.Op == OpProcessStop || req.Op == OpProcessStat {
+		return s.dispatchProc(ctx, req)
 	}
 	resp := Response{OK: true, Version: Version}
 	var err error
@@ -142,4 +152,53 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		}
 		go s.Handle(ctx, c)
 	}
+}
+
+func (s *Server) dispatchProc(ctx context.Context, req Request) Response {
+	fail := func(code string, err error) Response {
+		return Response{Version: Version, Code: code, Error: err.Error()}
+	}
+	ok := Response{OK: true, Version: Version}
+	if req.Op == OpLaunchAs {
+		spec, err := s.Policy.Check(req)
+		if err != nil {
+			return fail(CodeRefused, err)
+		}
+		pid, err := s.Procs.Launch(ctx, spec)
+		if err != nil {
+			return fail(CodeFailed, err)
+		}
+		s.ownMu.Lock()
+		if s.own == nil {
+			s.own = map[int]bool{}
+		}
+		s.own[pid] = true
+		s.ownMu.Unlock()
+		ok.PID = pid
+		return ok
+	}
+	s.ownMu.Lock()
+	mine := s.own[req.PID]
+	s.ownMu.Unlock()
+	if !mine {
+		return fail(CodeRefused, fmt.Errorf("pid %d is not a process this helper started", req.PID))
+	}
+	if req.Op == OpProcessStop {
+		if err := s.Procs.Stop(ctx, req.PID, req.Kill); err != nil {
+			return fail(CodeFailed, err)
+		}
+		return ok
+	}
+	running, code, err := s.Procs.Stat(ctx, req.PID)
+	if err != nil {
+		return fail(CodeFailed, err)
+	}
+	ok.PID, ok.State = req.PID, "running"
+	if !running {
+		s.ownMu.Lock()
+		delete(s.own, req.PID) // gone: a later reuse of the number is not ours
+		s.ownMu.Unlock()
+		ok.State, ok.ExitCode = "exited", code
+	}
+	return ok
 }

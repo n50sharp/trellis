@@ -195,7 +195,7 @@ func (m *Manager) Credential(name string) (string, error) {
 		return "", errs.New(errs.EUnavailable, "accounts: same-user mode has no agent credential")
 	}
 	if m.cfg.Helper != nil {
-		return "", errs.New(errs.EUnavailable, "accounts: with the admin helper the agent logon is launch-as (R33 card 4b), not a stored credential")
+		return "", nil // the helper logs the account on itself (launch.as); no stored password
 	}
 	return m.credentialOS(name)
 }

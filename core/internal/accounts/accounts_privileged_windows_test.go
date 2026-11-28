@@ -935,3 +935,66 @@ func randomHex(t *testing.T, nBytes int) string {
 	}
 	return hex.EncodeToString(b)
 }
+
+func enumerateAccountRights(sid *windows.SID) ([]string, error) {
+	policy, err := openLSAPolicy()
+	if err != nil {
+		return nil, err
+	}
+	defer procLsaClose.Call(uintptr(policy))
+
+	var rightsPtr *windows.NTUnicodeString
+	var count uint32
+	st, _, _ := procLsaEnumerateRights.Call(
+		uintptr(policy),
+		uintptr(unsafe.Pointer(sid)),
+		uintptr(unsafe.Pointer(&rightsPtr)),
+		uintptr(unsafe.Pointer(&count)),
+	)
+	if uint32(st) == statusObjNotFound {
+		return nil, nil
+	}
+	if st != 0 {
+		return nil, lsaStatusErr("LsaEnumerateAccountRights", st)
+	}
+	if rightsPtr != nil {
+		defer procLsaFreeMemory.Call(uintptr(unsafe.Pointer(rightsPtr)))
+	}
+	if count == 0 || rightsPtr == nil {
+		return nil, nil
+	}
+	items := unsafe.Slice(rightsPtr, count)
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if it.Buffer == nil || it.Length == 0 {
+			continue
+		}
+		out = append(out, windows.UTF16ToString(unsafe.Slice(it.Buffer, it.Length/2)))
+	}
+	return out, nil
+}
+
+func setProtectedAdminSecurity(path, sddl string) error {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return fmt.Errorf("accounts: SecurityDescriptorFromString(%s): %w", path, err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		return fmt.Errorf("accounts: extract DACL for %s: %v", path, err)
+	}
+	err = windows.SetNamedSecurityInfo(
+		path,
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil,
+		nil,
+		dacl,
+		nil,
+	)
+	runtime.KeepAlive(sd)
+	if err != nil {
+		return fmt.Errorf("accounts: SetNamedSecurityInfo(%s): %w", path, err)
+	}
+	return nil
+}
