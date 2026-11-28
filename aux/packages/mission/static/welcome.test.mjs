@@ -104,6 +104,9 @@ test("welcome.mjs and welcome.html use textContent only, link ember.css first, a
   assert.notEqual(welcomeCssIdx, -1, "must link ./welcome.css");
   assert.ok(emberIdx < welcomeCssIdx, "theme/ember.css must come before welcome.css");
   assert.match(html, /<div\s+id="flow-slot"\s*><\/div>/);
+  assert.match(html, /<label\s+for="name">Name your assistant<\/label>/);
+  assert.match(html, /id="name"[\s\S]*?placeholder="e\.g\. Overlord"/);
+  assert.match(html, /class="field-hint">Every reply starts with this name\.</);
   assert.match(html, /id="ai-key"[^>]*type="password"[^>]*autocomplete="off"/);
 });
 
@@ -173,7 +176,7 @@ test("empty name is blocked without network calls", async () => {
   const ok = await ctrl.submit();
   assert.equal(ok, false);
   assert.equal(calls.length, countBefore);
-  assert.match(doc.getElementById("welcome-error").textContent, /address you/i);
+  assert.match(doc.getElementById("welcome-error").textContent, /name your assistant/i);
 });
 
 test("Continue posts provider first (with key), clears key input, then puts welcome, then navigates", async () => {

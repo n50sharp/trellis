@@ -477,7 +477,7 @@ export function mountWelcome(root, opts = {}) {
     if (!doFetch || state.submitting) return false;
     const name = String(dom.nameInput?.value || "").trim();
     if (!name) {
-      setFeedback(dom.errorLine, "Please enter how I should address you.", "err");
+      setFeedback(dom.errorLine, "Please name your assistant.", "err");
       return false;
     }
 

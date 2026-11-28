@@ -22,14 +22,15 @@
 
         <form id="welcome-form" class="welcome-form" novalidate>
           <div class="field">
-            <label for="name">How should I address you?</label>
+            <label for="name">Name your assistant</label>
             <input
               id="name"
               type="text"
-              placeholder="Give me a name"
+              placeholder="e.g. Overlord"
               autocomplete="nickname"
               required
             />
+            <p id="name-hint" class="field-hint">Every reply starts with this name.</p>
           </div>
 
           <div class="field">
