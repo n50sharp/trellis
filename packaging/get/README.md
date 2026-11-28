@@ -25,6 +25,11 @@ The installer writes the `[fleet]` table of the core config, `<state>/fleetd/aut
 `<state>/fleetd/pin.json` (0600 root, or the vault DACL on Windows), runs `trellisd realm pin`, starts the core and
 waits up to 60 s for the link. It never prints the auth key or the invite.
 
+> **R33 (v0.10.5): the installers install for your normal user by default** (`--mode user` / `-Mode user`: no admin, no
+> service; Linux `systemd --user`, Windows per-user logon task). `--mode system` is the Administrator install described
+> below, kept for Isolation. Run as root or from an elevated prompt with no mode, you still get the system install.
+> See `docs/install-user-level.md`.
+
 ## Linux (root, Debian or Ubuntu, amd64 or arm64)
 
 ```sh

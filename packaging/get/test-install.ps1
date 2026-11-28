@@ -74,7 +74,9 @@ Check ($pcfg -eq "[fleet]`nenabled = true`n`n[pane]`nenabled = true`nchromium_pa
 $exe = (Get-Process -Id $PID).Path
 $pd = Join-Path $tmp 'programdata'; $pf = Join-Path $tmp 'programfiles'
 foreach ($d in $pd, $pf) { [void][System.IO.Directory]::CreateDirectory($d) }
-$oldPD = $env:ProgramData; $oldPF = $env:ProgramFiles
+$oldPD = $env:ProgramData; $oldPF = $env:ProgramFiles; $oldLA = $env:LOCALAPPDATA
+$la = Join-Path $tmp 'localappdata'; [void][System.IO.Directory]::CreateDirectory($la)
+$env:LOCALAPPDATA = $la
 $oldBS = $env:TRELLIS_BROWSER_SHA256; $oldBBS = $env:TRELLIS_BROWSER_BIN_SHA256
 $env:ProgramData = $pd; $env:ProgramFiles = $pf
 try {
@@ -87,7 +89,14 @@ try {
     Check ($LASTEXITCODE -eq 2) "unknown v exits 2 ($LASTEXITCODE)"
     & $exe -NoProfile -File $install -Uninstall -Purge -WhatIf 2>&1 | Out-Null
     Check ($LASTEXITCODE -eq 0) "-Uninstall -Purge -WhatIf exits 0 ($LASTEXITCODE)"
-    Check (@(Get-ChildItem -Recurse -Force $pd, $pf).Count -eq 0) 'nothing written under ProgramData or Program Files'
+    Check (@(Get-ChildItem -Recurse -Force $pd, $pf, $la).Count -eq 0) 'nothing written under ProgramData, Program Files or LOCALAPPDATA'
+    # R33: user mode is the default; -Mode system is the Administrator install and is refused without admin outside -WhatIf.
+    $outU = & $exe -NoProfile -File $install -From $bundle (New-JoinArg @{ sums_sha256 = $sumsSha }) -Mode user -WhatIf 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $outU -match 'user mode' -and $outU -match 'logon task') "-Mode user -WhatIf exits 0 and names the logon task ($LASTEXITCODE)"
+    $outS = & $exe -NoProfile -File $install -From $bundle (New-JoinArg @{ sums_sha256 = $sumsSha }) -Mode system -WhatIf 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $outS -match 'system mode') "-Mode system -WhatIf exits 0 ($LASTEXITCODE)"
+    & $exe -NoProfile -File $install -Mode root -Check 2>&1 | Out-Null
+    Check ($LASTEXITCODE -ne 0) '-Mode root refused'
 
     # 4. Browser zip cases (-From fake bundle, -WhatIf).
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -113,7 +122,7 @@ try {
     $env:TRELLIS_BROWSER_SHA256 = $bZipSha; $env:TRELLIS_BROWSER_BIN_SHA256 = $bBinSha
     $outB = & $exe -NoProfile -File $install -From $bundleB (New-JoinArg @{ sums_sha256 = $bSumsSha }) -WhatIf 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 0 -and $outB -match 'browser ok' -and $outB -match 'What if') "-WhatIf with valid browser zip exits 0 ($LASTEXITCODE)"
-    Check (@(Get-ChildItem -Recurse -Force $pd, $pf).Count -eq 0) 'browser -WhatIf writes nothing under ProgramData or Program Files'
+    Check (@(Get-ChildItem -Recurse -Force $pd, $pf, $la).Count -eq 0) 'browser -WhatIf writes nothing under ProgramData, Program Files or LOCALAPPDATA'
 
     $env:TRELLIS_BROWSER_SHA256 = $bZipSha; $env:TRELLIS_BROWSER_BIN_SHA256 = ('3' * 64)
     & $exe -NoProfile -File $install -From $bundleB (New-JoinArg @{ sums_sha256 = $bSumsSha }) -WhatIf 2>&1 | Out-Null
@@ -125,9 +134,22 @@ try {
     Check ($psText -match 'Remove-OldBootTask' -and $psText -match 'Stop-BootService') 'install.ps1 migrates the old boot task and stops the service for an upgrade'
     Check ($psText -match "boot.exe' ?uninstall|\`$bootExe uninstall") 'install.ps1 -Uninstall deletes the service'
 
-    # 5. -Check on clean and dirty temp ProgramData/ProgramFiles.
+    # 4c. R33: user mode needs no admin and uses a per-user logon task, never the service or SYSTEM.
+    Check ($psText -match "Mode -eq 'user'" -and $psText -match "'--mode', 'user'" -and $psText -match 'TrellisBoot-User') 'install.ps1 has the user mode with a per-user logon task'
+    Check ($psText -match 'Assert-NoRunningSystemInstall') 'install.ps1 refuses a second copy beside a running system install'
+    Check ($Bin -match 'Trellis[\\/]bin$' -and $Bin -like '*AppData*Local*') "dot-sourced default bin dir is the per-user one ($Bin)"
+    Check ($Bin -notlike "$pf*" -and $State -notlike "$pd*") 'default paths are not under Program Files or ProgramData'
+
+    # 5. -Check on clean and dirty temp ProgramData/ProgramFiles (system mode) and LOCALAPPDATA (user mode).
     $env:TRELLIS_BROWSER_SHA256 = ''; $env:TRELLIS_BROWSER_BIN_SHA256 = ''
-    $chk0 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String
+    $chkU0 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $chkU0 -match 'nothing left') "-Check (user mode) on clean tree exits 0 ($LASTEXITCODE)"
+    $uBin = [System.IO.Path]::Combine($la, 'Trellis', 'bin', 'trellisd.exe')
+    [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $uBin)); [System.IO.File]::WriteAllText($uBin, 'stub')
+    $chkU1 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 1 -and $chkU1 -match 'leftover binary:') "-Check (user mode) sees a leftover under LOCALAPPDATA ($LASTEXITCODE)"
+    Remove-Item -LiteralPath (Join-Path $la 'Trellis') -Recurse -Force
+    $chk0 = & $exe -NoProfile -File $install -Mode system -Check 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 0 -and $chk0 -match 'nothing left') "-Check on clean tree exits 0 ($LASTEXITCODE)"
 
     foreach ($rel in 'Trellis\core\ledger.db', 'Trellis\config\core.toml', 'Trellis\agents\coder\profile', 'Trellis\ws\coder\work.txt') {
@@ -140,12 +162,12 @@ try {
         [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p))
         [System.IO.File]::WriteAllText($p, 'stub')
     }
-    $chk1 = & $exe -NoProfile -File $install -Check 2>&1 | Out-String
+    $chk1 = & $exe -NoProfile -File $install -Mode system -Check 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 1) "-Check with leftovers exits 1 ($LASTEXITCODE)"
     $chkLines = @($chk1 -split "`r?`n" | Where-Object { $_ -match '^leftover ' })
     Check ($chkLines.Count -ge 5 -and $chk1 -match 'leftover binary:' -and $chk1 -match 'leftover browser:' -and $chk1 -match 'leftover home:' -and $chk1 -match 'leftover state:') "-Check prints one line per leftover ($($chkLines.Count) lines)"
 } finally {
-    $env:ProgramData = $oldPD; $env:ProgramFiles = $oldPF
+    $env:ProgramData = $oldPD; $env:ProgramFiles = $oldPF; $env:LOCALAPPDATA = $oldLA
     $env:TRELLIS_BROWSER_SHA256 = $oldBS; $env:TRELLIS_BROWSER_BIN_SHA256 = $oldBBS
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

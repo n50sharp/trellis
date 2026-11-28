@@ -111,7 +111,7 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:       "run missing owner keys file exits 1",
-			args:       []string{"run", "--bin-dir", t.TempDir(), "--owner-keys", filepath.Join(t.TempDir(), "missing.json")},
+			args:       []string{"run", "--mode", "system", "--bin-dir", t.TempDir(), "--owner-keys", filepath.Join(t.TempDir(), "missing.json")},
 			wantCode:   1,
 			wantStderr: "read owner keys",
 		},

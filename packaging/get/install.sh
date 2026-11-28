@@ -3,11 +3,16 @@
 # design decisions 4 (where the line comes from), 5 (join argument), 15 (packaging); scenario 1; story E24-S01;
 # docs/spec/03-architecture.md 6.1 (Minion join).
 #
-# Usage (as root):
-#   sh install.sh <join-arg>                 install, configure, pin the realm, start, wait for the join
+# Usage:
+#   sh install.sh <join-arg>                 install for YOUR user (no sudo), configure, pin the realm, start, wait for the join
+#   sudo sh install.sh --mode system <join-arg>   today's root install (systemd system unit, per-agent OS users: isolation)
 #   sh install.sh --from <dir> <join-arg>    same, from an offline bundle dir (SHA256SUMS + .deb); same checks
 #   sh install.sh --uninstall [--purge]      remove the service, binaries, agent users/homes; --purge removes state
 #   sh install.sh --check                    exit 0 when no service, binary, user or state is left, else 1
+#   --mode user|system                       user (default, R33): `systemd --user` unit, files under ~/.local/share/trellis and
+#                                            ~/.config/trellis, no root. system: the root install above. Not both at once: a user
+#                                            install refuses (exit 3) while the system unit is running.
+#                                            To start a user install at boot, not at login, run once: sudo loginctl enable-linger $USER
 #
 # <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os linux`, JSON keys:
 #   v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
@@ -19,7 +24,7 @@
 #   0  joined (link up), uninstall done, or --check found nothing left
 #   1  --check (or --uninstall --purge) found leftovers
 #   2  usage: bad, missing or unknown-version join argument
-#   3  environment: not root, unsupported OS or architecture, a needed tool is missing
+#   3  environment: root in user mode or not root in system mode, a system install is running (user mode), unsupported OS or architecture, a needed tool is missing
 #   4  download failed (SHA256SUMS or the .deb)
 #   5  checksum mismatch (SHA256SUMS against sums_sha256, or the .deb against SHA256SUMS)
 #   6  install failed (package, config, key files or `trellisd realm pin`)
@@ -130,7 +135,46 @@ deb_arch() {
 	esac
 }
 
-systemctl_() { [ "$NO_SERVICE" = 1 ] || systemctl "$@"; }
+systemctl_() {
+	[ "$NO_SERVICE" = 1 ] && return 0
+	if [ "$IMODE" = user ]; then systemctl --user "$@"; else systemctl "$@"; fi
+}
+
+# R33: user mode keeps everything under the user's XDG dirs; no root, no agent OS users.
+set_user_paths() {
+	data="${XDG_DATA_HOME:-${HOME:?need HOME}/.local/share}/trellis"
+	cfg="${XDG_CONFIG_HOME:-$HOME/.config}/trellis"
+	BIN="$data/bin"
+	ETC="$cfg"
+	STATE="$data/core"
+	HOMES="$data/agents"
+	WORKSPACES="$data/ws"
+	ARCHIVE="$data/archive"
+	UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT"
+}
+
+# A second copy beside a running system install would fight it for the node, ports and socket.
+refuse_beside_system_install() {
+	[ "$NO_SERVICE" = 1 ] && return 0
+	command -v systemctl >/dev/null 2>&1 || return 0
+	if systemctl is-active --quiet "$UNIT" 2>/dev/null; then
+		die 3 "a system-level Trellis ($UNIT) is already running on this machine; not installing a second copy beside it. Stop and remove it first, or keep it (--mode system). Moving it to your user is a separate migration step."
+	fi
+}
+
+# user mode: the package is only a carrier; unpack it without root and copy binaries and policy.
+unpack_user() {
+	[ -n "${TRELLIS_DEBX:-}" ] || command -v dpkg-deb >/dev/null 2>&1 || die 3 "need dpkg-deb to unpack the package without root"
+	x="$WORK/unpacked"
+	mkdir -p "$x"
+	${TRELLIS_DEBX:-dpkg-deb -x} "$1" "$x" || die 6 "cannot unpack the package"
+	mkdir -p "$BIN" "$ETC/policy"
+	for b in trellisd trellis-boot; do
+		[ -f "$x/opt/trellis/bin/$b" ] || die 6 "package has no $b"
+		cp -f "$x/opt/trellis/bin/$b" "$BIN/$b.new" && chmod 0755 "$BIN/$b.new" && mv -f "$BIN/$b.new" "$BIN/$b"
+	done
+	[ ! -d "$x/etc/trellis/policy" ] || cp -R "$x/etc/trellis/policy/." "$ETC/policy/"
+}
 
 # write_config: the [fleet] table of /etc/trellis/core.toml; other tables of an existing file are kept.
 write_config() {
@@ -186,6 +230,7 @@ stage_aux() {
 install_main() {
 	[ -n "$JOIN_ARG" ] || die 2 "usage: sh install.sh [--from <dir>] <join-arg> | --uninstall [--purge]"
 	parse_join_arg "$JOIN_ARG"
+	[ "$IMODE" != user ] || refuse_beside_system_install
 	ARCH=$(deb_arch)
 	command -v base64 >/dev/null 2>&1 || die 3 "need base64"
 	WORK=$(mktemp -d "${TMPDIR:-/tmp}/trellis-install.XXXXXX")
@@ -210,10 +255,14 @@ install_main() {
 	# 3. Install the package (postinst enables the unit; it starts only once core.toml exists).
 	#    dpkg honours the caller's umask, and this script runs under 077 so secrets elsewhere stay private;
 	#    the package's own paths must still be world-readable and executable: the agent user runs trellisd.
-	( umask 022; ${TRELLIS_DPKG:-dpkg -i} "$deb" ) || die 6 "package install failed"
-	chmod 0755 "$ROOT/opt/trellis" "$BIN" 2>/dev/null || true
-	for b in trellisd trellis-boot; do [ -f "$BIN/$b" ] && chmod 0755 "$BIN/$b"; done
-	if [ -d "$ETC/policy" ]; then chmod -R a+rX "$ETC/policy"; fi
+	if [ "$IMODE" = user ]; then
+		unpack_user "$deb"
+	else
+		( umask 022; ${TRELLIS_DPKG:-dpkg -i} "$deb" ) || die 6 "package install failed"
+		chmod 0755 "$ROOT/opt/trellis" "$BIN" 2>/dev/null || true
+		for b in trellisd trellis-boot; do [ -f "$BIN/$b" ] && chmod 0755 "$BIN/$b"; done
+		if [ -d "$ETC/policy" ]; then chmod -R a+rX "$ETC/policy"; fi
+	fi
 	[ -x "$BIN/trellisd" ] || die 6 "package did not install $BIN/trellisd"
 
 	# 4. Config, auth key, invite, pin (0600, root), then `trellisd realm pin`.
@@ -231,12 +280,22 @@ install_main() {
 		die 6 "trellisd realm pin failed (pinned to another realm? run --uninstall --purge first)"
 
 	# 5. Start the unit and wait for the join.
-	systemctl_ daemon-reload || true
-	systemctl_ enable "$UNIT" || die 6 "cannot enable $UNIT"
-	# T178: stage aux while the core is stopped: ctl stage takes the ledger lock, and a second writer beside a running serve breaks its head.
-	systemctl_ stop "$UNIT" >/dev/null 2>&1 || true
-	stage_aux
-	systemctl_ restart "$UNIT" || die 6 "cannot start $UNIT"
+	if [ "$IMODE" = user ]; then
+		# T178 order kept: stop, stage aux while the core is stopped, then (re)install and start the user unit.
+		systemctl_ stop "$UNIT" >/dev/null 2>&1 || true
+		stage_aux
+		if [ "$NO_SERVICE" != 1 ]; then
+			"$BIN/trellis-boot" install --mode user || die 6 "cannot install the user unit $UNIT"
+			systemctl_ restart "$UNIT" || die 6 "cannot start $UNIT"
+		fi
+	else
+		systemctl_ daemon-reload || true
+		systemctl_ enable "$UNIT" || die 6 "cannot enable $UNIT"
+		# T178: stage aux while the core is stopped: ctl stage takes the ledger lock, and a second writer beside a running serve breaks its head.
+		systemctl_ stop "$UNIT" >/dev/null 2>&1 || true
+		stage_aux
+		systemctl_ restart "$UNIT" || die 6 "cannot start $UNIT"
+	fi
 	say "installed; waiting up to ${WAIT_S}s for the link to $OV_HOST"
 	i=0
 	while :; do
@@ -255,7 +314,7 @@ install_main() {
 			;;
 		esac
 		i=$((i + 1))
-		[ "$i" -lt "$WAIT_S" ] || die 7 "the link is not up after ${WAIT_S}s (last state ${state:-unknown}); see journalctl -u $UNIT"
+		[ "$i" -lt "$WAIT_S" ] || die 7 "the link is not up after ${WAIT_S}s (last state ${state:-unknown}); see journalctl$([ "$IMODE" = user ] && echo " --user") -u $UNIT"
 		sleep 1
 	done
 }
@@ -422,6 +481,43 @@ check_leftovers() {
 	return 1
 }
 
+# R33 user mode: leftovers are only this user's own files and unit (never /opt, /etc or agent OS users).
+check_leftovers_user() {
+	left=0
+	for f in "$UNIT_FILE" "$BIN/trellisd" "$BIN/trellis-boot" "$HOMES" "$WORKSPACES" "$ETC" "$STATE" "$ARCHIVE"; do
+		if [ -e "$f" ]; then
+			echo "leftover: $f"
+			left=$((left + 1))
+		fi
+	done
+	if [ "$NO_SERVICE" != 1 ] && command -v systemctl >/dev/null 2>&1 && systemctl --user is-enabled --quiet "$UNIT" 2>/dev/null; then
+		echo "leftover service: $UNIT (user)"
+		left=$((left + 1))
+	fi
+	if [ "$left" -eq 0 ]; then
+		say "check ok: nothing left"
+		return 0
+	fi
+	return 1
+}
+
+uninstall_user() {
+	systemctl_ disable --now "$UNIT" >/dev/null 2>&1 || true
+	rm -f "$UNIT_FILE"
+	systemctl_ daemon-reload >/dev/null 2>&1 || true
+	rm -rf "$BIN"
+	rm -f "$ETC/core.toml" "$ETC"/core.toml.bak-* "$ETC/.core.toml.new"
+	if [ "$PURGE" = 1 ]; then
+		rm -rf "$STATE" "$HOMES" "$WORKSPACES" "$ARCHIVE" "$ETC" "$(dirname "$BIN")/logs" "$(dirname "$BIN")/run"
+		rmdir "$(dirname "$BIN")" 2>/dev/null || true
+		say "removed the user unit, binaries, config and state"
+		check_leftovers_user
+	else
+		say "removed the user unit and binaries; state kept in $STATE (--purge removes it)"
+		return 0
+	fi
+}
+
 uninstall_main() {
 	systemctl_ disable --now "$UNIT" >/dev/null 2>&1 || true
 	remove_agent_users
@@ -451,13 +547,20 @@ uninstall_main() {
 	return 0
 }
 
-MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0
+MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0 IMODE=user IMODE_SET=0
+# The test-only TRELLIS_ROOT prefix predates user mode and means a rooted fake system tree: keep it on system mode unless --mode says otherwise.
+[ -z "$ROOT" ] || IMODE=system
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--uninstall) MODE=uninstall ;;
 	--check) MODE=check ;;
 	--purge) PURGE=1 ;;
 	--no-service) NO_SERVICE=1 ;;
+	--mode)
+		[ $# -ge 2 ] || die 2 "--mode needs user or system"
+		case "$2" in user | system) IMODE=$2 IMODE_SET=1 ;; *) die 2 "--mode must be user (default, no root) or system (isolation, needs root), not $2" ;; esac
+		shift
+		;;
 	--from)
 		[ $# -ge 2 ] || die 2 "--from needs a directory"
 		FROM=$2
@@ -465,7 +568,7 @@ while [ $# -gt 0 ]; do
 		[ -d "$FROM" ] || die 2 "--from $FROM is not a directory"
 		;;
 	-h | --help)
-		sed -n '2,35p' "$0"
+		sed -n '2,45p' "$0"
 		exit 0
 		;;
 	-*) die 2 "unknown option $1" ;;
@@ -479,9 +582,20 @@ done
 [ "$PURGE" = 0 ] || [ "$MODE" = uninstall ] || die 2 "--purge goes with --uninstall"
 [ "$MODE" != check ] || [ -z "$JOIN_ARG" ] || die 2 "--check takes no join argument"
 [ "$(uname -s)" = Linux ] || die 3 "install.sh is for Linux; use install.ps1 on Windows"
-[ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die 3 "run as root (sudo sh install.sh ...)"
+# Run as root with no --mode (the install line printed by `trellisd node invite` is `sudo sh install.sh <join-arg>`): keep today's system install.
+[ "$IMODE_SET" = 1 ] || [ "$(id -u)" != 0 ] || IMODE=system
+if [ "$IMODE" = user ]; then
+	[ "$(id -u)" != 0 ] || [ -n "${TRELLIS_ALLOW_ROOT_USER_MODE:-}" ] || die 3 "this is the user-level install; run it as your normal user, not root (for the root install use: sudo sh install.sh --mode system ...)"
+	set_user_paths
+else
+	[ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die 3 "run as root (sudo sh install.sh --mode system ...)"
+fi
 
-if [ "$MODE" = uninstall ]; then
+if [ "$MODE" = uninstall ] && [ "$IMODE" = user ]; then
+	uninstall_user
+elif [ "$MODE" = check ] && [ "$IMODE" = user ]; then
+	check_leftovers_user
+elif [ "$MODE" = uninstall ]; then
 	uninstall_main
 elif [ "$MODE" = check ]; then
 	check_leftovers

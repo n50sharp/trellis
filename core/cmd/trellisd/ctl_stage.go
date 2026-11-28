@@ -17,6 +17,7 @@ import (
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/envelope"
+	"trellis.dev/core/internal/install"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/release"
 )
@@ -117,6 +118,17 @@ func stageOwnerKeys(spec string) (map[string]ed25519.PublicKey, error) {
 		spec = "/etc/trellis/owner-keys.json"
 		if runtime.GOOS == "windows" {
 			spec = filepath.Join(os.Getenv("ProgramData"), "Trellis", "config", "owner-keys.json")
+		}
+		// R33 user mode: no system install, so the installer wrote the keys under the user's config dir.
+		if _, err := os.Stat(spec); err != nil {
+			e := install.Env{GOOS: runtime.GOOS, LocalAppData: os.Getenv("LOCALAPPDATA"), XDGDataHome: os.Getenv("XDG_DATA_HOME"),
+				XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"), XDGRuntimeDir: os.Getenv("XDG_RUNTIME_DIR")}
+			e.Home, _ = os.UserHomeDir()
+			if l, lerr := install.LayoutFor(install.ModeUser, e); lerr == nil {
+				if _, serr := os.Stat(l.OwnerKeysPath); serr == nil {
+					spec = l.OwnerKeysPath
+				}
+			}
 		}
 	}
 	b := []byte(spec)
