@@ -3,9 +3,25 @@
 // Plain ES module, no build step. All DOM text updates use textContent only.
 
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
+import { waitForReconnect } from "./restart.mjs";
 
 export const OTHER_MODEL_VALUE = "__other__";
 export const STORED_KEY_HINT = "A key is stored. Leave empty to keep it.";
+
+export const ISOLATION_COPY = {
+  on: "Isolation: on - each agent runs in its own locked account",
+  off: "Isolation: off - agents run as you",
+  unavailable: "Isolation: not available - the admin helper is not installed (install it once with admin to turn this on)",
+};
+
+export const ISOLATION_LOSS_LIST = [
+  "Your files, browser logins and cookies, and SSH keys",
+  "Other agents' work and Trellis's key store and ledger",
+  "Anything you are signed in to on this PC",
+  "Trellis itself (policy and upgrade files)",
+];
+
+export const ISOLATION_PLATFORM_NOTE = "Linux keeps a lighter sandbox; Windows has none yet.";
 
 // Built-in sample fixture used only when GET /mission/api/welcome is not yet available.
 export const SAMPLE_WELCOME = {
@@ -219,6 +235,18 @@ export function mountWelcome(root, opts = {}) {
     modelNote: byId("model-note"),
     keyInput: byId("ai-key"),
     keyHint: byId("key-hint"),
+    isolationStatus: byId("isolation-status"),
+    isolationOnBtn: byId("isolation-on"),
+    isolationOffBtn: byId("isolation-off"),
+    isolationConfirm: byId("isolation-confirm"),
+    isolationConfirmTitle: byId("isolation-confirm-title"),
+    isolationLossList: byId("isolation-loss-list"),
+    isolationPlatformNote: byId("isolation-platform-note"),
+    isolationConfirmOffBtn: byId("isolation-confirm-off"),
+    isolationCancelOffBtn: byId("isolation-cancel-off"),
+    isolationRestart: byId("isolation-restart"),
+    isolationRestartNote: byId("isolation-restart-note"),
+    isolationRestartBtn: byId("isolation-restart-btn"),
     continueBtn: byId("continue-btn"),
     errorLine: byId("welcome-error"),
   };
@@ -232,6 +260,8 @@ export function mountWelcome(root, opts = {}) {
     setupComplete: false,
     submitting: false,
     modelsLoading: false,
+    isolation: { state: "unavailable", configured: "auto" },
+    isolationRestartNeeded: false,
   };
   let modelsPending = Promise.resolve();
 
@@ -326,6 +356,117 @@ export function mountWelcome(root, opts = {}) {
     if (!dom.keyHint) return;
     dom.keyHint.hidden = !state.keySet;
     dom.keyHint.textContent = state.keySet ? STORED_KEY_HINT : "";
+  }
+
+  function renderIsolation() {
+    const iso = state.isolation || { state: "unavailable", configured: "auto" };
+    const st = iso.state === "on" || iso.state === "off" ? iso.state : "unavailable";
+    if (dom.isolationStatus) {
+      dom.isolationStatus.textContent = ISOLATION_COPY[st];
+    }
+    if (dom.isolationOnBtn) {
+      dom.isolationOnBtn.disabled = st === "unavailable";
+      dom.isolationOnBtn.setAttribute("aria-pressed", st === "on" ? "true" : "false");
+    }
+    if (dom.isolationOffBtn) {
+      dom.isolationOffBtn.setAttribute("aria-pressed", st !== "on" ? "true" : "false");
+    }
+    if (dom.isolationLossList && doc && (!dom.isolationLossList.children || dom.isolationLossList.children.length === 0)) {
+      const items = ISOLATION_LOSS_LIST.map((text) => {
+        const li = doc.createElement("li");
+        li.textContent = text;
+        return li;
+      });
+      dom.isolationLossList.replaceChildren(...items);
+    }
+    if (dom.isolationConfirmTitle) {
+      dom.isolationConfirmTitle.textContent = "Turn off isolation? Agents will run as you and can reach:";
+    }
+    if (dom.isolationPlatformNote) {
+      dom.isolationPlatformNote.textContent = ISOLATION_PLATFORM_NOTE;
+    }
+    if (dom.isolationRestart) {
+      dom.isolationRestart.hidden = !state.isolationRestartNeeded;
+    }
+    if (dom.isolationRestartNote && state.isolationRestartNeeded) {
+      dom.isolationRestartNote.textContent = "Saved. Restart Trellis for this change to take effect.";
+    }
+  }
+
+  function showIsolationConfirm(show) {
+    if (dom.isolationConfirm) dom.isolationConfirm.hidden = !show;
+  }
+
+  async function saveIsolation(mode) {
+    if (!doFetch || state.submitting) return false;
+    const btn = mode === "off" ? dom.isolationConfirmOffBtn : dom.isolationOnBtn;
+    state.submitting = true;
+    setButtonLoading(btn, true);
+    pageLoader.start();
+    try {
+      const res = await doFetch("/mission/api/welcome/isolation", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        setFeedback(dom.errorLine, errorMessage(data, `Isolation save failed (${res.status})`), "err");
+        return false;
+      }
+      state.isolation = {
+        state: data?.state || state.isolation.state,
+        configured: data?.configured || mode,
+      };
+      state.isolationRestartNeeded = Boolean(data?.restart_required ?? true);
+      showIsolationConfirm(false);
+      renderIsolation();
+      setFeedback(dom.errorLine, "Isolation setting saved.", "ok");
+      return true;
+    } catch (err) {
+      setFeedback(dom.errorLine, `Isolation save failed: ${err?.message ?? err}`, "err");
+      return false;
+    } finally {
+      state.submitting = false;
+      pageLoader.stop();
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function restartTrellis() {
+    if (!doFetch || state.submitting) return false;
+    state.submitting = true;
+    setButtonLoading(dom.isolationRestartBtn, true);
+    pageLoader.start();
+    if (dom.isolationRestartNote) dom.isolationRestartNote.textContent = "Restarting Trellis…";
+    try {
+      const res = await doFetch("/ops/restart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ target: "all" }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        setFeedback(dom.errorLine, errorMessage(data, `Restart failed (${res.status})`), "err");
+        return false;
+      }
+      const back = await waitForReconnect({ fetch: doFetch, ...(opts.restartWait ?? {}) });
+      if (back) {
+        state.isolationRestartNeeded = false;
+        await load();
+        setFeedback(dom.errorLine, "Trellis restarted.", "ok");
+      } else if (dom.isolationRestartNote) {
+        dom.isolationRestartNote.textContent = "Restart requested. Reload this page in a moment.";
+      }
+      return true;
+    } catch (err) {
+      setFeedback(dom.errorLine, `Restart failed: ${err?.message ?? err}`, "err");
+      return false;
+    } finally {
+      state.submitting = false;
+      pageLoader.stop();
+      setButtonLoading(dom.isolationRestartBtn, false);
+    }
   }
 
   function onProviderChange(nextId) {
@@ -423,9 +564,19 @@ export function mountWelcome(root, opts = {}) {
       dom.keyInput.value = "";
     }
 
+    if (welcomeData?.isolation && typeof welcomeData.isolation === "object") {
+      state.isolation = {
+        state: welcomeData.isolation.state || "unavailable",
+        configured: welcomeData.isolation.configured || "auto",
+      };
+    } else {
+      state.isolation = { state: "unavailable", configured: "auto" };
+    }
+
     renderProviders();
     renderModels(welcomeData?.model || "");
     renderKeyHint();
+    renderIsolation();
   }
 
   async function load() {
@@ -595,6 +746,32 @@ export function mountWelcome(root, opts = {}) {
       loadModels(true);
     });
   }
+  if (dom.isolationOnBtn) {
+    dom.isolationOnBtn.addEventListener("click", () => {
+      showIsolationConfirm(false);
+      void saveIsolation("on");
+    });
+  }
+  if (dom.isolationOffBtn) {
+    dom.isolationOffBtn.addEventListener("click", () => {
+      showIsolationConfirm(true);
+    });
+  }
+  if (dom.isolationConfirmOffBtn) {
+    dom.isolationConfirmOffBtn.addEventListener("click", () => {
+      void saveIsolation("off");
+    });
+  }
+  if (dom.isolationCancelOffBtn) {
+    dom.isolationCancelOffBtn.addEventListener("click", () => {
+      showIsolationConfirm(false);
+    });
+  }
+  if (dom.isolationRestartBtn) {
+    dom.isolationRestartBtn.addEventListener("click", () => {
+      void restartTrellis();
+    });
+  }
   if (dom.form) {
     dom.form.addEventListener("submit", (ev) => {
       ev?.preventDefault?.();
@@ -607,6 +784,8 @@ export function mountWelcome(root, opts = {}) {
   return {
     ready,
     submit,
+    saveIsolation,
+    restartTrellis,
     onProviderChange,
     onModelChange,
     modelsReady: () => modelsPending,

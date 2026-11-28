@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 
 import { createMinionUi, type JoinInfo } from "./index.ts";
 import { createContextMeter } from "../web/context_meter.ts";
+import { createIsolationController } from "../welcome/index.ts";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -317,6 +318,43 @@ test("D5: the minion page server serves the meter module the minion page loads (
   }
 });
 
+test("R33 card 5: minion Welcome GET includes isolation and PUT /mission/api/welcome/isolation saves file + ledger", async () => {
+  const stateDir = tmp();
+  const isoFile = path.join(stateDir, "trellis", "isolation");
+  const ledgerEvents: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const isolation = createIsolationController({
+    filePath: isoFile,
+    coreCall: async (method, params) => {
+      if (method === "core.hello") return { isolation: "off" } as never;
+      if (method === "ledger.append") {
+        const evs = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
+        ledgerEvents.push(...evs);
+        return [{ event_id: "ev-m1" }] as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  const ui = createMinionUi({ stateDir, join: async () => ({ state: "joined" }), login: () => "sam", isolation });
+  const server = http.createServer((req, res) => void ui.handle(req, res).then((ok) => ok || res.writeHead(404).end()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const g = await (await fetch(`${base}/mission/api/welcome`)).json() as { isolation: { state: string; configured: string } };
+    assert.deepEqual(g.isolation, { state: "off", configured: "auto" });
+    const put = await fetch(`${base}/mission/api/welcome/isolation`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "on" }),
+    });
+    assert.equal(put.status, 200);
+    assert.equal(fs.readFileSync(isoFile, "utf8").trim(), "on");
+    assert.equal(ledgerEvents[0]?.kind, "isolation.mode");
+    assert.equal(ledgerEvents[0]?.payload.mode, "on");
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
 test("R38 rework: the minion page itself carries the Terminal panel and loads terminal.mjs/css and the mount shim", async () => {
   const stateDir = tmp();
   const ui = createMinionUi({ stateDir, join: async () => ({ state: "joined" }), login: () => "sam" });
@@ -340,6 +378,43 @@ test("R38 rework: the minion page itself carries the Terminal panel and loads te
     const css = await fetch(`${base}/terminal.css`);
     assert.equal(css.status, 200);
     assert.match(css.headers.get("content-type") ?? "", /css/);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("R33 card 5: minion Welcome GET includes isolation and PUT /mission/api/welcome/isolation saves file + ledger", async () => {
+  const stateDir = tmp();
+  const isoFile = path.join(stateDir, "trellis", "isolation");
+  const ledgerEvents: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const isolation = createIsolationController({
+    filePath: isoFile,
+    coreCall: async (method, params) => {
+      if (method === "core.hello") return { isolation: "off" } as never;
+      if (method === "ledger.append") {
+        const evs = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
+        ledgerEvents.push(...evs);
+        return [{ event_id: "ev-m1" }] as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  const ui = createMinionUi({ stateDir, join: async () => ({ state: "joined" }), login: () => "sam", isolation });
+  const server = http.createServer((req, res) => void ui.handle(req, res).then((ok) => ok || res.writeHead(404).end()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const g = await (await fetch(`${base}/mission/api/welcome`)).json() as { isolation: { state: string; configured: string } };
+    assert.deepEqual(g.isolation, { state: "off", configured: "auto" });
+    const put = await fetch(`${base}/mission/api/welcome/isolation`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "on" }),
+    });
+    assert.equal(put.status, 200);
+    assert.equal(fs.readFileSync(isoFile, "utf8").trim(), "on");
+    assert.equal(ledgerEvents[0]?.kind, "isolation.mode");
+    assert.equal(ledgerEvents[0]?.payload.mode, "on");
   } finally {
     await new Promise<void>((r) => server.close(() => r()));
   }

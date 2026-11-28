@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"flag"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -79,5 +81,73 @@ func TestIsolationOffOrNoHelperNeverCallsTheHelper(t *testing.T) {
 		if _, _, err := wireAgentMode(supervisor.NewLauncher(), &procFlags{isolation: "on"}, nil); err == nil {
 			t.Fatal("isolation=on without helper or privilege must be an error")
 		}
+	}
+}
+
+func TestIsolationDefaultReadsConfigFileAndFlagWins(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("AppData", cfgDir)
+
+	// No file -> "auto"
+	fs0 := flag.NewFlagSet("serve", flag.ContinueOnError)
+	pf0 := addProcFlags(fs0)
+	if err := fs0.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if pf0.isolation != "auto" {
+		t.Fatalf("missing file: isolation = %q, want auto", pf0.isolation)
+	}
+
+	// File has "off" -> picked when flag is absent
+	isoFile := filepath.Join(cfgDir, "trellis", "isolation")
+	if err := os.MkdirAll(filepath.Dir(isoFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(isoFile, []byte("off\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs1 := flag.NewFlagSet("serve", flag.ContinueOnError)
+	pf1 := addProcFlags(fs1)
+	if err := fs1.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if pf1.isolation != "off" {
+		t.Fatalf("file=off, no flag: isolation = %q, want off", pf1.isolation)
+	}
+
+	// Flag wins when given
+	fs2 := flag.NewFlagSet("serve", flag.ContinueOnError)
+	pf2 := addProcFlags(fs2)
+	if err := fs2.Parse([]string{"--isolation", "on"}); err != nil {
+		t.Fatal(err)
+	}
+	if pf2.isolation != "on" {
+		t.Fatalf("file=off, flag=on: isolation = %q, want on", pf2.isolation)
+	}
+
+	// Invalid file content falls back to "auto"
+	if err := os.WriteFile(isoFile, []byte("bogus\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs3 := flag.NewFlagSet("serve", flag.ContinueOnError)
+	pf3 := addProcFlags(fs3)
+	if err := fs3.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if pf3.isolation != "auto" {
+		t.Fatalf("file=bogus: isolation = %q, want auto", pf3.isolation)
+	}
+}
+
+func TestResolvedIsolationState(t *testing.T) {
+	if got := resolvedIsolationState(false, false); got != "on" {
+		t.Fatalf("isolated = %q, want on", got)
+	}
+	if got := resolvedIsolationState(true, true); got != "off" {
+		t.Fatalf("sameUser+helper = %q, want off", got)
+	}
+	if got := resolvedIsolationState(true, false); got != "unavailable" {
+		t.Fatalf("sameUser+noHelper = %q, want unavailable", got)
 	}
 }

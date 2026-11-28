@@ -177,6 +177,37 @@ func sendRPC(t *testing.T, conn io.ReadWriter, r *bufio.Reader, req map[string]a
 	return resp
 }
 
+func TestHelloReportsIsolation(t *testing.T) {
+	dir := t.TempDir()
+	w, err := ledger.Open(filepath.Join(dir, "ledger.db"), "n-iso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	srv := &api.Server{Ledger: w, Policy: testPolicyEngine(t), Principal: func(api.Peer) (string, error) { return "aux", nil }, NodeID: "n-iso", Role: "minion", Isolation: "off"}
+	sock := testAPIEndpoint(t)
+	ln, err := api.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); _ = ln.Close() }()
+	go func() { _ = srv.Serve(ctx, ln) }()
+	conn := dialAPIEndpoint(t, sock)
+	defer conn.Close()
+	resp := sendRPC(t, conn, bufio.NewReader(conn), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "core.hello"})
+	if resp.Error != nil {
+		t.Fatalf("core.hello: %+v", resp.Error)
+	}
+	var hello api.HelloResult
+	if err := json.Unmarshal(resp.Result, &hello); err != nil {
+		t.Fatal(err)
+	}
+	if hello.Isolation != "off" {
+		t.Fatalf("hello.Isolation = %q, want off", hello.Isolation)
+	}
+}
+
 func TestHelloRoundTripAndPeerCreds(t *testing.T) {
 	var capturedPeer atomic.Value
 	sockPath, _, _, cleanup := startTestServer(t, func(p api.Peer) (string, error) {
@@ -230,6 +261,9 @@ func TestHelloRoundTripAndPeerCreds(t *testing.T) {
 	}
 	if hello.CoreVersion == "" {
 		t.Errorf("hello.CoreVersion should not be empty")
+	}
+	if hello.Isolation != "" {
+		t.Errorf("hello.Isolation = %q, want empty when unset", hello.Isolation)
 	}
 
 	gotPeer, ok := capturedPeer.Load().(api.Peer)

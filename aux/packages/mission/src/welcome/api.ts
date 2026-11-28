@@ -3,6 +3,7 @@
 // (spec 015, tasks.md 'HTTP shapes'; finish and reset: card T216).
 import type http from "node:http";
 import type { Welcome } from "./welcome.ts";
+import type { IsolationController } from "./isolation.ts";
 import { finishBlocker, type FlowState } from "./flow.ts";
 
 export interface WelcomeApiDeps {
@@ -11,6 +12,8 @@ export interface WelcomeApiDeps {
   owner: (req: http.IncomingMessage) => string | null;
   /** R27: the live model list of a provider (aux-node models_catalog.ts); absent -> the route answers 404. */
   models?: { list(provider: string, opts?: { refresh?: boolean }): Promise<unknown> };
+  /** R33 card 5: node isolation status & switch persistence. */
+  isolation?: IsolationController;
 }
 
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409 };
@@ -34,7 +37,7 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
   const url = new URL(req.url ?? "/", "http://x");
   const p = url.pathname;
   const m = req.method ?? "GET";
-  if (p !== "/mission/api/welcome" && p !== "/mission/api/welcome/models" && p !== "/mission/api/flow" && p !== "/mission/api/flow/finish" && p !== "/mission/api/flow/reset") return false;
+  if (p !== "/mission/api/welcome" && p !== "/mission/api/welcome/isolation" && p !== "/mission/api/welcome/models" && p !== "/mission/api/flow" && p !== "/mission/api/flow/finish" && p !== "/mission/api/flow/reset") return false;
   try {
     const login = deps.owner(req);
     if (p === "/mission/api/welcome/models" && m === "GET") {
@@ -101,7 +104,28 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
       return true;
     }
     if (p === "/mission/api/welcome" && m === "GET") {
-      json(res, 200, await deps.welcome.get());
+      const w = await deps.welcome.get();
+      const isolation = deps.isolation ? await deps.isolation.get().catch(() => undefined) : undefined;
+      json(res, 200, isolation ? { ...w, isolation } : w);
+      return true;
+    }
+    if (p === "/mission/api/welcome/isolation" && m === "PUT") {
+      if (!login) {
+        json(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "no owner login" } });
+        return true;
+      }
+      if (!deps.isolation) {
+        json(res, 404, { error: { code: "E_NOT_FOUND", message: "isolation setting is not available on this node" } });
+        return true;
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = await readJson(req);
+      } catch {
+        json(res, 400, { error: { code: "E_BAD_REQUEST", message: "bad json" } });
+        return true;
+      }
+      json(res, 200, await deps.isolation.set(String(body.mode ?? ""), `human:${login}`));
       return true;
     }
     if (p === "/mission/api/welcome" && m === "PUT") {

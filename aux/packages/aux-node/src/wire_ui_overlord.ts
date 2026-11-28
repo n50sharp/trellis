@@ -11,7 +11,7 @@ import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
 import { createTerminalService, createToolFeed, handleTerminal, observeMissionSessions, type TerminalState } from "../../mission/src/terminal/index.ts";
-import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
+import { createFlow, createIsolationController, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
@@ -55,6 +55,8 @@ export interface UiOverlordDeps {
   contextMeter?: ContextMeterPort;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
+  /** R33 card 5: override isolation config file path (tests). */
+  isolationFile?: string;
 }
 
 export interface UiOverlordHandle extends Disposer {
@@ -143,7 +145,11 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         }
       },
     });
-    const api = { welcome, flow, owner, models };
+    const isolation = createIsolationController({
+      coreCall: (m, p) => port.call(m, p),
+      ...(deps.isolationFile ? { filePath: deps.isolationFile } : {}),
+    });
+    const api = { welcome, flow, owner, models, isolation };
     // The page gate in mission/src/web/routes.ts reads service.welcome (GET /mission/, setup.html, operate.html).
     if (deps.router && typeof deps.router === "object") (deps.router as { welcome?: unknown }).welcome = api;
     return (req, res) => handleWelcome(api, req, res);

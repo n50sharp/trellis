@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CoreError } from "@trellis/aux-sdk";
-import { createWelcome, type Welcome } from "../welcome/welcome.ts";
+import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
 
 export type JoinStateName = "none" | "pending" | "joined";
@@ -96,6 +96,8 @@ export interface MinionUiDeps {
     get(provider?: string): Promise<{ provider: string; base_url?: string; key_set: boolean }>;
     post(body: Record<string, unknown>): Promise<{ ok: boolean; key_set: boolean }>;
   };
+  /** R33 card 5: node isolation status & switch persistence. */
+  isolation?: IsolationController;
 }
 
 export interface MinionUi {
@@ -310,8 +312,17 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (p === "/mission/api/flow" && m === "GET") return json(res, 200, await flow()), true;
       if (p === "/mission/api/flow/finish" && m === "POST") return json(res, 200, await finish()), true;
       if (p === "/mission/api/flow/reset" && m === "POST") return json(res, 200, await reset((await readBody(req)).confirm)), true;
-      if (p === "/mission/api/welcome" && m === "GET") return json(res, 200, await welcome.get()), true;
+      if (p === "/mission/api/welcome" && m === "GET") {
+        const w = await welcome.get();
+        const isolation = deps.isolation ? await deps.isolation.get().catch(() => undefined) : undefined;
+        return json(res, 200, isolation ? { ...w, isolation } : w), true;
+      }
       if (p === "/mission/api/welcome" && m === "PUT") return json(res, 200, await saveWelcome(await readBody(req), by)), true;
+      if (p === "/mission/api/welcome/isolation" && m === "PUT") {
+        if (!deps.isolation) throw err("E_NOT_FOUND", "isolation setting is not available on this node");
+        const b = await readBody(req);
+        return json(res, 200, await deps.isolation.set(String(b.mode ?? ""), by)), true;
+      }
       if (p === "/mission/api/welcome/models" && m === "GET") {
         if (!deps.models) throw err("E_NOT_FOUND", "no model list on this node");
         const u = new URL(req.url ?? "/", "http://x");

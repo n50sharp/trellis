@@ -7,6 +7,7 @@ import path from "node:path";
 import { createWelcome } from "./welcome.ts";
 import { createFlow } from "./flow.ts";
 import { handleWelcome } from "./api.ts";
+import { createIsolationController } from "./isolation.ts";
 
 test("GET/PUT welcome and GET flow over http", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-api-"));
@@ -135,6 +136,79 @@ test("D7: GET /mission/api/welcome/models reconciles stale agent model when live
     const res = await fetch(`${base}/mission/api/welcome/models?provider=nous`);
     assert.equal(res.status, 200);
     assert.match(fs.readFileSync(path.join(dir, "agents", "overlord.toml"), "utf8"), /deepseek\/deepseek-v4-flash-0731/);
+  } finally {
+    srv.close();
+  }
+});
+
+test("R33 card 5: GET /mission/api/welcome reports isolation state and PUT /mission/api/welcome/isolation writes file + ledger", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-iso-"));
+  const isoFile = path.join(dir, "trellis", "isolation");
+  const ledgerEvents: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  let coreIsolation = "on";
+  const isolation = createIsolationController({
+    filePath: isoFile,
+    coreCall: async (method, params) => {
+      if (method === "core.hello") return { isolation: coreIsolation } as never;
+      if (method === "ledger.append") {
+        const evs = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
+        ledgerEvents.push(...evs);
+        return [{ event_id: "ev-1" }] as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  const welcome = createWelcome({ configDir: dir, stateDir: dir });
+  const flow = createFlow({
+    welcomeDone: async () => false,
+    setupComplete: async () => false,
+    missionId: async () => null,
+    team: async () => ({ size: 0, joined: 0 }),
+    machinesOnline: async () => 0,
+  });
+  const deps = {
+    welcome,
+    flow,
+    isolation,
+    owner: (r: http.IncomingMessage) => (typeof r.headers["trellis-login"] === "string" ? r.headers["trellis-login"] : null),
+  };
+  const srv = http.createServer(async (req, res) => {
+    if (!(await handleWelcome(deps, req, res))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  try {
+    const g1 = await (await fetch(`${base}/mission/api/welcome`)).json() as { isolation: { state: string; configured: string } };
+    assert.deepEqual(g1.isolation, { state: "on", configured: "auto" });
+
+    const unauth = await fetch(`${base}/mission/api/welcome/isolation`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "off" }),
+    });
+    assert.equal(unauth.status, 401);
+
+    const put = await fetch(`${base}/mission/api/welcome/isolation`, {
+      method: "PUT",
+      headers: { "trellis-login": "ada", "content-type": "application/json" },
+      body: JSON.stringify({ mode: "off" }),
+    });
+    assert.equal(put.status, 200);
+    const body = await put.json() as { state: string; configured: string; restart_required: boolean };
+    assert.deepEqual(body, { state: "on", configured: "off", restart_required: true });
+    assert.equal(fs.readFileSync(isoFile, "utf8").trim(), "off");
+    assert.equal(ledgerEvents.length, 1);
+    assert.equal(ledgerEvents[0]?.kind, "isolation.mode");
+    assert.equal(ledgerEvents[0]?.payload.mode, "off");
+    assert.equal(ledgerEvents[0]?.payload.by, "human:ada");
+
+    coreIsolation = "unavailable";
+    const conflict = await fetch(`${base}/mission/api/welcome/isolation`, {
+      method: "PUT",
+      headers: { "trellis-login": "ada", "content-type": "application/json" },
+      body: JSON.stringify({ mode: "on" }),
+    });
+    assert.equal(conflict.status, 409);
   } finally {
     srv.close();
   }

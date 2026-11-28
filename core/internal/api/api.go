@@ -287,6 +287,7 @@ type Server struct {
 	BundleHash   string
 	PolicySource string
 	Overrides    int
+	Isolation    string
 
 	// Logf receives non-fatal transport events (a rejected client, an accept
 	// error Serve recovered from). Nil means log.Printf.
@@ -1065,6 +1066,7 @@ type HelloResult struct {
 	// AuxVersion is the version of the active aux slot ("" when no aux was staged); the overlord's rollout reads
 	// its own aux version from here, as minions report theirs in the heartbeat.
 	AuxVersion string `json:"aux_version,omitempty"`
+	Isolation  string `json:"isolation,omitempty"`
 }
 
 func (s *Server) handleHello(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
@@ -1098,6 +1100,7 @@ func (s *Server) handleHello(principal string, rawParams json.RawMessage) (any, 
 		Role:        role,
 		Principal:   principal,
 		AuxVersion:  s.activeAuxVersion(),
+		Isolation:   s.Isolation,
 	}, 0, nil
 }
 

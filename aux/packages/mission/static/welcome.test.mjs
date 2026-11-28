@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { OTHER_MODEL_VALUE, STORED_KEY_HINT, mountWelcome } from "./welcome.mjs";
+import { ISOLATION_COPY, ISOLATION_LOSS_LIST, OTHER_MODEL_VALUE, STORED_KEY_HINT, mountWelcome } from "./welcome.mjs";
 
 const SAMPLE_PROVIDERS = [
   {
@@ -65,7 +65,26 @@ function makeWelcomeDom() {
   const continueBtn = make("button", "continue-btn", "btn pri");
   const errorLine = make("p", "welcome-error", "feedback-line");
 
-  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyInput, keyHint, continueBtn, errorLine);
+  const isolationSection = make("div", "isolation-section", "field isolation-box");
+  const isolationStatus = make("p", "isolation-status", "field-hint");
+  const isolationOn = make("button", "isolation-on", "btn");
+  const isolationOff = make("button", "isolation-off", "btn");
+  const isolationConfirm = make("div", "isolation-confirm", "isolation-confirm");
+  isolationConfirm.hidden = true;
+  const isolationConfirmTitle = make("p", "isolation-confirm-title", "isolation-confirm-title");
+  const isolationLossList = make("ul", "isolation-loss-list", "isolation-loss-list");
+  const isolationPlatformNote = make("p", "isolation-platform-note", "field-hint");
+  const isolationConfirmOff = make("button", "isolation-confirm-off", "btn");
+  const isolationCancelOff = make("button", "isolation-cancel-off", "btn");
+  const isolationRestart = make("div", "isolation-restart", "isolation-restart");
+  isolationRestart.hidden = true;
+  const isolationRestartNote = make("p", "isolation-restart-note", "field-hint");
+  const isolationRestartBtn = make("button", "isolation-restart-btn", "btn");
+  isolationConfirm.append(isolationConfirmTitle, isolationLossList, isolationPlatformNote, isolationConfirmOff, isolationCancelOff);
+  isolationRestart.append(isolationRestartNote, isolationRestartBtn);
+  isolationSection.append(isolationStatus, isolationOn, isolationOff, isolationConfirm, isolationRestart);
+
+  form.append(nameInput, providerSelect, baseUrlLine, modelSelect, modelOther, modelRefresh, modelNote, keyInput, keyHint, isolationSection, continueBtn, errorLine);
   root.append(sampleTag, form);
   doc.body.append(root);
   return { doc, root };
@@ -535,4 +554,67 @@ test("R41: Welcome Continue shows loading spinner and progress bar during slow s
   assert.equal(continueBtn.disabled, false);
   assert.equal(continueBtn.classList.contains("is-loading"), false);
   assert.equal(doc.body.querySelector(".trellis-progress-bar").hidden, true);
+});
+
+test("R33 card 5: Welcome shows each isolation state, Off confirms with loss list, save offers Restart Trellis now", async () => {
+  for (const [isoState, wantText, wantOnDisabled] of [
+    ["on", ISOLATION_COPY.on, false],
+    ["off", ISOLATION_COPY.off, false],
+    ["unavailable", ISOLATION_COPY.unavailable, true],
+  ]) {
+    const { doc, root } = makeWelcomeDom();
+    const { fetch } = makeFakeFetch({
+      "GET /mission/api/welcome": () => ({
+        status: 200,
+        body: { name: "Ada", provider: "nous", model: "hermes-4-70b", done: true, providers: SAMPLE_PROVIDERS, isolation: { state: isoState, configured: "auto" } },
+      }),
+      "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: true } }),
+      "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false } }),
+      "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { models: SAMPLE_PROVIDERS[1].models, source: "cache" } }),
+    });
+    const w = mountWelcome(root, { doc, fetch, navigate: () => {} });
+    await w.ready;
+    assert.equal(root.querySelector("#isolation-status").textContent, wantText);
+    assert.equal(root.querySelector("#isolation-on").disabled, wantOnDisabled);
+  }
+
+  // Turning Off shows loss list confirm -> Confirm off saves -> offers Restart Trellis now (POST /ops/restart target all)
+  const { doc, root } = makeWelcomeDom();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: { name: "Ada", provider: "nous", model: "hermes-4-70b", done: true, providers: SAMPLE_PROVIDERS, isolation: { state: "on", configured: "on" } },
+    }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: true } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: true } }),
+    "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { models: SAMPLE_PROVIDERS[1].models, source: "cache" } }),
+    "PUT /mission/api/welcome/isolation": (body) => ({
+      status: 200,
+      body: { state: "on", configured: body.mode, restart_required: true },
+    }),
+    "POST /ops/restart": () => ({ status: 200, body: { ok: true, target: "all" } }),
+    "GET /ops/restart": () => ({ status: 200, body: { ok: true, nodes: [] } }),
+  });
+
+  const w = mountWelcome(root, {
+    doc,
+    fetch,
+    navigate: () => {},
+    restartWait: { initialDelayMs: 0, intervalMs: 1, timeoutMs: 200 },
+  });
+  await w.ready;
+
+  assert.equal(root.querySelector("#isolation-confirm").hidden, true);
+  root.querySelector("#isolation-off").click();
+  assert.equal(root.querySelector("#isolation-confirm").hidden, false);
+  const lossTexts = root.querySelector("#isolation-loss-list").children.map((li) => li.textContent);
+  assert.deepEqual(lossTexts, ISOLATION_LOSS_LIST);
+
+  await w.saveIsolation("off");
+  assert.equal(root.querySelector("#isolation-confirm").hidden, true);
+  assert.equal(root.querySelector("#isolation-restart").hidden, false);
+  assert.deepEqual(calls.find((c) => c.method === "PUT" && c.url === "/mission/api/welcome/isolation")?.body, { mode: "off" });
+
+  await w.restartTrellis();
+  assert.deepEqual(calls.find((c) => c.method === "POST" && c.url === "/ops/restart")?.body, { target: "all" });
 });

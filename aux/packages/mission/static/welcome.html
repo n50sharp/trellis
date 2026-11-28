@@ -64,6 +64,28 @@
             <p id="key-hint" class="field-hint" hidden>A key is stored. Leave empty to keep it.</p>
           </div>
 
+          <div id="isolation-section" class="field isolation-box">
+            <label>Isolation</label>
+            <p id="isolation-status" class="field-hint" aria-live="polite"></p>
+            <div class="isolation-switch" role="group" aria-label="Isolation">
+              <button type="button" id="isolation-on" class="btn" aria-pressed="false">On</button>
+              <button type="button" id="isolation-off" class="btn" aria-pressed="false">Off</button>
+            </div>
+            <div id="isolation-confirm" class="isolation-confirm" hidden>
+              <p id="isolation-confirm-title" class="isolation-confirm-title"></p>
+              <ul id="isolation-loss-list" class="isolation-loss-list"></ul>
+              <p id="isolation-platform-note" class="field-hint"></p>
+              <div class="isolation-confirm-actions">
+                <button type="button" id="isolation-confirm-off" class="btn">Confirm off</button>
+                <button type="button" id="isolation-cancel-off" class="btn">Cancel</button>
+              </div>
+            </div>
+            <div id="isolation-restart" class="isolation-restart" hidden>
+              <p id="isolation-restart-note" class="field-hint"></p>
+              <button type="button" id="isolation-restart-btn" class="btn">Restart Trellis now</button>
+            </div>
+          </div>
+
           <button id="continue-btn" type="submit" class="btn pri">Continue</button>
           <p id="welcome-error" class="feedback-line" aria-live="polite"></p>
         </form>

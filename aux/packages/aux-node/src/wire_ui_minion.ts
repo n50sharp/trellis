@@ -22,6 +22,7 @@ import type { Disposer } from "./wire_trust_minion.ts";
 import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
+import { createIsolationController } from "../../mission/src/welcome/index.ts";
 import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
 import { createRestartHttpHandler } from "./restart.ts";
 
@@ -433,6 +434,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
       models,
       providerSetup,
+      isolation: createIsolationController({ coreCall: (m, p) => w.port.call(m, p) }),
       ...(w.control ? { approvals: w.control.approvals } : {}),
       toolFeed,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),

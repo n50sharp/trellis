@@ -242,6 +242,7 @@
         "api_versions": "[]string",
         "aux_version": "string",
         "core_version": "string",
+        "isolation": "string",
         "node_id": "string",
         "principal": "string",
         "role": "string"
@@ -1337,6 +1338,7 @@
       "api_versions": "[]string",
       "aux_version": "string",
       "core_version": "string",
+      "isolation": "string",
       "node_id": "string",
       "principal": "string",
       "role": "string"

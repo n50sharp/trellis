@@ -44,33 +44,40 @@ func addProcFlags(fs *flag.FlagSet) *procFlags {
 	fs.StringVar(&pf.sandboxConfig, "sandbox-config", sandbox.DefaultConfigPath, "path to sandbox.toml (Linux)")
 	fs.StringVar(&pf.homesDir, "homes-dir", def.HomesDir, "parent directory for agent homes")
 	fs.StringVar(&pf.workspacesDir, "workspaces-dir", def.WorkspacesDir, "parent directory for agent workspaces")
-	fs.StringVar(&pf.isolation, "isolation", "auto", "agent isolation: auto (per-agent accounts when the admin helper is installed), on, off (agents run as your user)")
+	fs.StringVar(&pf.isolation, "isolation", defaultIsolation(), "agent isolation: auto (per-agent accounts when the admin helper is installed), on, off (agents run as your user)")
 	return pf
+}
+
+func defaultIsolation() string {
+	if d, err := os.UserConfigDir(); err == nil {
+		if b, err := os.ReadFile(filepath.Join(d, "trellis", "isolation")); err == nil {
+			if v := strings.TrimSpace(string(b)); v == "on" || v == "off" || v == "auto" {
+				return v
+			}
+		}
+	}
+	return "auto"
 }
 
 // activeAuxSlot returns <root>/aux/<current> or "" when no slot is active.
 func activeAuxSlot(root string) string {
-	st, err := release.ReadStatus(root)
-	if err != nil || (st.Current != "a" && st.Current != "b") {
-		return ""
+	if st, err := release.ReadStatus(root); err == nil && (st.Current == "a" || st.Current == "b") {
+		return filepath.Join(filepath.Clean(root), "aux", st.Current)
 	}
-	return filepath.Join(filepath.Clean(root), "aux", st.Current)
+	return ""
 }
 
 // resolveReleaseRoot resolves the aux release root from --release-root and --state-dir flags,
 // matching the flag precedence used by both setupProc and serveFleet.
 func resolveReleaseRoot(fs *flag.FlagSet, pf *procFlags, stateDir string) string {
-	releaseRoot := ""
+	r := ""
 	if pf != nil {
-		releaseRoot = pf.releaseRoot
+		r = pf.releaseRoot
 	}
-	if fs != nil && !flagVisited(fs, "release-root") && flagVisited(fs, "state-dir") {
-		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
+	if (fs != nil && !flagVisited(fs, "release-root") && flagVisited(fs, "state-dir")) || strings.TrimSpace(r) == "" {
+		r = filepath.Dir(filepath.Clean(stateDir))
 	}
-	if strings.TrimSpace(releaseRoot) == "" {
-		releaseRoot = filepath.Dir(filepath.Clean(stateDir))
-	}
-	return releaseRoot
+	return r
 }
 
 // setupProc registers proc.launch, proc.signal, proc.list, bus.attach and bus.connect on
@@ -83,6 +90,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 	if err != nil {
 		return nil, err
 	}
+	srv.Isolation = resolvedIsolationState(sameUser, helper != nil)
 	cfg := accounts.Config{HomesDir: pf.homesDir, WorkspacesDir: pf.workspacesDir, StateDir: stateDir, Ledger: w, Principal: "core", SameUser: sameUser}
 	if helper != nil && !sameUser {
 		cfg.Helper = helper
@@ -96,9 +104,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 
 	mech := sandbox.Mechanism{Name: sandbox.ModeNone, Reason: "not Linux: ACLs, Job Object and WFP fence instead"}
 	if runtime.GOOS == "linux" {
-		cfg, err := sandbox.LoadConfig(pf.sandboxConfig)
-		if err != nil {
-			// Fail closed: launches get E_UNAVAILABLE, the rest of the API keeps serving.
+		if cfg, err := sandbox.LoadConfig(pf.sandboxConfig); err != nil {
 			mech = sandbox.Mechanism{Name: sandbox.ModeNone, Reason: err.Error()}
 		} else {
 			mech = sandbox.ProbeMode(cfg.Linux.Mode)
@@ -111,23 +117,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 	if err != nil {
 		return nil, fmt.Errorf("resolve trellisd path: %w", err)
 	}
-
-	svc := &proc.Service{
-		Launcher: launcher,
-		Accounts: mgr,
-		Ledger:   w,
-		Serve:    srv.ServeWith,
-		NodeExe:  strings.TrimSpace(pf.node),
-		AuxRoot:  func() string { return activeAuxSlot(releaseRoot) },
-		Gate:     stopStore.Guard,
-		Sandbox:  mech,
-		SameUser: sameUser,
-		SelfExe:  self,
-		Stdout:   stderr,
-		Stderr:   stderr,
-		Ctx:      ctx,
-		Logf:     srv.Logf,
-	}
+	svc := &proc.Service{Launcher: launcher, Accounts: mgr, Ledger: w, Serve: srv.ServeWith, NodeExe: strings.TrimSpace(pf.node), AuxRoot: func() string { return activeAuxSlot(releaseRoot) }, Gate: stopStore.Guard, Sandbox: mech, SameUser: sameUser, SelfExe: self, Stdout: stderr, Stderr: stderr, Ctx: ctx, Logf: srv.Logf}
 	if helper != nil && !sameUser {
 		svc.ACL = helper
 		svc.CoreDir = filepath.Join(stateDir, "core") // under --root, so the helper may ACL the socket
@@ -152,4 +142,14 @@ func wireAgentMode(launcher *supervisor.Launcher, pf *procFlags, helper *priv.Cl
 		launcher.Configure(supervisor.WithRemote(helper, strings.TrimSpace(pf.node)))
 	}
 	return false, why, nil
+}
+
+func resolvedIsolationState(sameUser, helper bool) string {
+	if !sameUser {
+		return "on"
+	}
+	if helper {
+		return "off"
+	}
+	return "unavailable"
 }
