@@ -171,9 +171,20 @@ test("model backend: a text-only agent model falls back to the configured vision
 
 test("model backend: no image-capable model and upstream errors give short errors", async () => {
   const none = createModelVisionBackend({ catalog: () => [text_only], agentModel: () => text_only, fetchFor: () => async () => ({ status: 200, text: async () => "" }) });
-  await assert.rejects(() => none.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no image-capable model/);
+  await assert.rejects(() => none.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no model that can read images is set up/);
   const bad = createModelVisionBackend({ catalog: () => [claude], agentModel: () => claude, fetchFor: () => async () => ({ status: 429, text: async () => "slow down" }) });
   await assert.rejects(() => bad.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /HTTP 429: slow down/);
+
+  // D25: vision_analyze tool answers one plain line when no image-capable model is configured.
+  const t = setup(none);
+  try {
+    fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
+    const res = await t.call({ image: "s.png", question: "q" });
+    assert.notEqual(res.isError, true);
+    assert.equal(text(res), "no model that can read images is set up - add one on the Welcome page / models list");
+  } finally {
+    t.done();
+  }
 });
 
 test("vision_analyze end to end: tool, model backend and a fake image-capable model", async () => {

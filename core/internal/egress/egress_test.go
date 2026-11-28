@@ -653,3 +653,80 @@ agents = ["missioner"]
 		t.Fatalf("stranger model list: status %d, want 403 E_FORBIDDEN", rOther.StatusCode)
 	}
 }
+
+// D25: tool fetches (makeCoreFetch, profile "web", X-Trellis-Purpose: tool) work even when
+// [profile.web] is not in egress.toml, using X-Trellis-Target, forwarding Host/UA, and following
+// safe GET/HEAD redirects while still enforcing host policy on both initial and redirect targets.
+func TestD25ToolFetchImageAndRedirect(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\nfake-png-bytes")
+	var seen []string
+	e := newEnv(t, "agent:overlord-assist", "", func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.Host+" "+r.URL.RequestURI()+" ua="+r.Header.Get("User-Agent"))
+		switch r.URL.Path {
+		case "/images/cat.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(png)
+		case "/redirect":
+			http.Redirect(w, r, "https://upload.wikimedia.org/final.png", http.StatusFound)
+		case "/final.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(png)
+		case "/redir-metadata":
+			http.Redirect(w, r, "http://169.254.169.254/latest", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	// 1. Direct GET for an image path with X-Trellis-Target -> 200 with image bytes.
+	resp := e.do("GET", "/egress/web/images/cat.png?w=200", map[string]string{
+		"User-Agent":        "",
+		"X-Trellis-Purpose": "tool",
+		"X-Trellis-Target":  "https://upload.wikimedia.org/images/cat.png?w=200",
+	}, "")
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != string(png) {
+		t.Fatalf("image fetch: status %d body %q, want 200 %q", resp.StatusCode, body, png)
+	}
+
+	// 2. Redirect to another public host -> followed, 200 with image bytes.
+	resp2 := e.do("GET", "/egress/web/redirect", map[string]string{
+		"User-Agent":        "",
+		"X-Trellis-Purpose": "tool",
+		"X-Trellis-Target":  "https://www.gstatic.com/redirect",
+	}, "")
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != 200 || string(body2) != string(png) {
+		t.Fatalf("redirect fetch: status %d body %q, want 200 %q", resp2.StatusCode, body2, png)
+	}
+
+	// Verify Host and non-Go User-Agent reached upstream.
+	if len(seen) != 3 {
+		t.Fatalf("upstream requests = %v, want 3", seen)
+	}
+	if !strings.HasPrefix(seen[0], "GET upload.wikimedia.org /images/cat.png?w=200 ua=Trellis/") {
+		t.Fatalf("unexpected first upstream request: %q", seen[0])
+	}
+	if !strings.HasPrefix(seen[1], "GET www.gstatic.com /redirect ua=Trellis/") ||
+		!strings.HasPrefix(seen[2], "GET upload.wikimedia.org /final.png ua=Trellis/") {
+		t.Fatalf("unexpected redirect upstream requests: %v", seen[1:])
+	}
+
+	// 3. Policy still forbids metadata/loopback targets and redirects to them.
+	forb := e.do("GET", "/egress/web/latest", map[string]string{
+		"X-Trellis-Purpose": "tool",
+		"X-Trellis-Target":  "http://169.254.169.254/latest",
+	}, "")
+	if forb.StatusCode != 403 || errorCode(t, forb) != errs.EPolicyForbid {
+		t.Fatalf("metadata target: status %d, want 403 E_POLICY_FORBID", forb.StatusCode)
+	}
+	redirForb := e.do("GET", "/egress/web/redir-metadata", map[string]string{
+		"X-Trellis-Purpose": "tool",
+		"X-Trellis-Target":  "https://www.gstatic.com/redir-metadata",
+	}, "")
+	if redirForb.StatusCode != 403 || errorCode(t, redirForb) != errs.EPolicyForbid {
+		t.Fatalf("redirect to metadata: status %d, want 403 E_POLICY_FORBID", redirForb.StatusCode)
+	}
+}

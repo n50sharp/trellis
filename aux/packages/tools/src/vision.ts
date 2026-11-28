@@ -11,6 +11,7 @@ import { resolveInWorkspace } from "./workspace.ts";
 
 export const VISION_TOOLSET = "vision";
 export const VISION_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+export const NO_VISION_MODEL_MESSAGE = "no model that can read images is set up - add one on the Welcome page / models list";
 
 export interface VisionImage {
   mediaType: string;
@@ -19,6 +20,8 @@ export interface VisionImage {
 
 export interface VisionBackend {
   analyze(req: { image: VisionImage; question: string; agentId: string; signal?: AbortSignal }): Promise<string>;
+  /** Whether an image-capable model is configured for this agent. */
+  hasModel?(agentId: string): boolean;
   /** A screenshot of an open pane, or null when the pane is unknown to this agent. */
   screenshot?(paneId: string, agentId: string, signal?: AbortSignal): Promise<VisionImage | null>;
 }
@@ -73,7 +76,7 @@ export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undef
     },
     async run(args, ctx, signal) {
       const b = backend(ctx);
-      if (!b) throw new ToolError("E_UNAVAILABLE", "no image-capable model is configured; the owner can add one with capabilities [\"image\"] in models.toml");
+      if (!b || (b.hasModel && !b.hasModel(ctx.agentId))) return { text: NO_VISION_MODEL_MESSAGE };
       const src = classifySource(args.image);
       let image: VisionImage;
       if (src.kind === "url") {

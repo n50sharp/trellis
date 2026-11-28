@@ -112,6 +112,7 @@ export function makeCoreFetch(socketPath: string, profile: string, purpose = "mo
     });
     headers["host"] = "trellis";
     headers["x-trellis-purpose"] = purpose;
+    if (profile === "web" || purpose === "tool") headers["x-trellis-target"] = url;
     if (body instanceof Uint8Array) headers["content-length"] = String(body.byteLength);
 
     if (signal?.aborted) throw abortReason(signal);

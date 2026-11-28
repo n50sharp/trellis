@@ -4,7 +4,7 @@
 // profile, which adds the credential; this file never sees a key.
 
 import { ToolError } from "./registry.ts";
-import type { VisionBackend, VisionImage } from "./vision.ts";
+import { NO_VISION_MODEL_MESSAGE, type VisionBackend, type VisionImage } from "./vision.ts";
 
 export interface VisionModelEntry {
   id: string;
@@ -95,9 +95,10 @@ export function parseVisionReply(api: string, text: string): string {
 export function createModelVisionBackend(o: ModelVisionOptions): VisionBackend {
   return {
     ...(o.screenshot ? { screenshot: o.screenshot } : {}),
+    hasModel: (agentId) => Boolean(pickVisionModel(o.catalog(), o.agentModel(agentId))),
     async analyze({ image, question, agentId, signal }) {
       const pick = pickVisionModel(o.catalog(), o.agentModel(agentId));
-      if (!pick) throw new ToolError("E_UNAVAILABLE", "no image-capable model: add one to models.toml with capabilities including \"image\"");
+      if (!pick) throw new ToolError("E_UNAVAILABLE", NO_VISION_MODEL_MESSAGE);
       const req = buildVisionRequest(pick.model, image, question, o.maxTokens ?? 1024);
       let res: Awaited<ReturnType<VisionFetch>>;
       try {

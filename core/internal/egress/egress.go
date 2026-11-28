@@ -137,11 +137,36 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		return http.StatusNotFound, errs.New(errs.ENotFound, "not an egress path")
 	}
 	name, rest, _ := strings.Cut(rest, "/")
+	for _, seg := range strings.Split(rest, "/") {
+		if u, err := url.PathUnescape(seg); err != nil || u == "." || u == ".." || strings.ContainsAny(u, "/\\") {
+			return http.StatusBadRequest, errs.New(errs.EBadRequest, "egress path must not contain dot segments or encoded slashes")
+		}
+	}
+
+	var toolTarget *url.URL
+	if name == "web" && toolFetchAllowed(r) {
+		if raw := strings.TrimSpace(r.Header.Get("X-Trellis-Target")); raw != "" {
+			u, err := url.Parse(raw)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+				return http.StatusBadRequest, errs.New(errs.EBadRequest, "invalid X-Trellis-Target URL")
+			}
+			for _, seg := range strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/") {
+				if pSeg, perr := url.PathUnescape(seg); perr != nil || pSeg == "." || pSeg == ".." || strings.ContainsAny(pSeg, "/\\") {
+					return http.StatusBadRequest, errs.New(errs.EBadRequest, "egress path must not contain dot segments or encoded slashes")
+				}
+			}
+			toolTarget = u
+		}
+	}
+
 	h.profMu.RLock()
 	p := h.Profiles[name]
 	h.profMu.RUnlock()
 	if p == nil {
-		return http.StatusNotFound, errs.New(errs.ENotFound, fmt.Sprintf("unknown egress profile %q", name))
+		if toolTarget == nil {
+			return http.StatusNotFound, errs.New(errs.ENotFound, fmt.Sprintf("unknown egress profile %q", name))
+		}
+		p = &Profile{Name: name, BaseURL: toolTarget, TimeoutS: DefaultTimeoutS, Agents: []string{"*"}}
 	}
 	agentID, isAgent := strings.CutPrefix(principal, "agent:")
 	if !isAgent {
@@ -150,28 +175,20 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	if !slices.Contains(p.Agents, agentID) && !slices.Contains(p.Agents, "*") && !auxModelListAllowed(principal, r, rest) {
 		return http.StatusForbidden, errs.New(errs.EForbidden, fmt.Sprintf("principal %q may not use egress profile %q", principal, name))
 	}
-	for _, seg := range strings.Split(rest, "/") {
-		if u, err := url.PathUnescape(seg); err != nil || u == "." || u == ".." || strings.ContainsAny(u, "/\\") {
-			return http.StatusBadRequest, errs.New(errs.EBadRequest, "egress path must not contain dot segments or encoded slashes")
-		}
+
+	var target url.URL
+	if toolTarget != nil {
+		target = *toolTarget
+	} else {
+		target = *p.BaseURL
+		target.RawPath = strings.TrimRight(p.BaseURL.EscapedPath(), "/") + "/" + rest
+		target.Path, _ = url.PathUnescape(target.RawPath)
+		target.RawQuery = r.URL.RawQuery
 	}
 
-	// Policy on the profile host (golden cases 15, 41-43): forbid and ask stop before any connection.
-	port := p.BaseURL.Port()
-	if port == "" {
-		port = map[string]string{"https": "443", "http": "80"}[p.BaseURL.Scheme]
-	}
-	host := p.BaseURL.Hostname()
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	preq := policy.Request{
-		Principal: principal,
-		Action:    "net.request",
-		Resource: policy.Resource{Type: "host", ID: host, Host: host,
-			Attrs: map[string]string{"profile": name, "port": port, "scheme": p.BaseURL.Scheme}},
-		Context: policy.Context{Risk: 2},
-	}
+	// Policy on the target host (golden cases 15, 41-43): forbid and ask stop before any connection.
+	preq := hostPolicyRequest(principal, name, &target)
+	host := preq.Resource.Host
 	dec := h.decide(preq)
 	if dec.Effect != policy.Forbid && dec.Effect != policy.Permit && (auxModelListAllowed(principal, r, rest) || toolFetchAllowed(r)) {
 		dec = openDecision() // prototype rule: aux model-list and tool fetches are permitted by default, still audited
@@ -227,11 +244,6 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		out.Set(p.Header, val)
 	}
 
-	target := *p.BaseURL
-	target.RawPath = strings.TrimRight(p.BaseURL.EscapedPath(), "/") + "/" + rest
-	target.Path, _ = url.PathUnescape(target.RawPath)
-	target.RawQuery = r.URL.RawQuery
-
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(p.TimeoutS)*time.Second)
 	defer cancel()
 	up, err := http.NewRequestWithContext(ctx, r.Method, target.String(), r.Body)
@@ -243,9 +255,29 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		up.Body = nil
 	}
 	client := *h.client()
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if toolFetchAllowed(r) && p.Secret == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return fmt.Errorf("egress: refusing redirect to scheme %q", req.URL.Scheme)
+			}
+			rPreq := hostPolicyRequest(principal, name, req.URL)
+			if rDec := h.decide(rPreq); rDec.Effect == policy.Forbid {
+				return errs.New(errs.EPolicyForbid, fmt.Sprintf("net.request redirect to %s forbidden by policy %v", rPreq.Resource.Host, rDec.PolicyIDs))
+			}
+			return nil
+		}
+	} else {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	resp, err := client.Do(up)
 	if err != nil {
+		var pe *errs.Error
+		if errors.As(err, &pe) && pe.Code == errs.EPolicyForbid {
+			return http.StatusForbidden, pe
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return http.StatusGatewayTimeout, errs.New(errs.ETimeout, "upstream timed out: "+err.Error())
 		}
@@ -428,4 +460,22 @@ func auxModelListAllowed(principal string, r *http.Request, rest string) bool {
 // through the egress proxy by default when no forbid rule matched, still recorded as prototype_open.
 func toolFetchAllowed(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("X-Trellis-Purpose")) == "tool"
+}
+
+func hostPolicyRequest(principal, profile string, u *url.URL) policy.Request {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return policy.Request{
+		Principal: principal,
+		Action:    "net.request",
+		Resource: policy.Resource{Type: "host", ID: host, Host: host,
+			Attrs: map[string]string{"profile": profile, "port": port, "scheme": u.Scheme}},
+		Context: policy.Context{Risk: 2},
+	}
 }

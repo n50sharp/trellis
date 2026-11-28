@@ -105,6 +105,7 @@ test("D16: AgentRuntime with vision and no web binds ctx.fetch for https vision_
     const imgEgress = fake.egressRequests.find((r) => r.url === "/egress/web/cat.png");
     assert.ok(imgEgress, `expected /egress/web/cat.png in ${JSON.stringify(fake.egressRequests.map((r) => r.url))}`);
     assert.equal(imgEgress.purpose, "tool");
+    assert.equal(imgEgress.headers["x-trellis-target"], "https://images.example.test/cat.png");
 
     const visionReq = fake.upstreamRequests[1]?.parsedBody as { messages?: Array<{ content?: Array<{ type?: string; source?: { media_type?: string; data?: string } }> }> } | undefined;
     const imgBlock = visionReq?.messages?.[0]?.content?.find((b) => b.type === "image");
@@ -117,6 +118,51 @@ test("D16: AgentRuntime with vision and no web binds ctx.fetch for https vision_
     assert.ok(tr, "expected tool_result in follow-up turn");
     assert.notEqual(tr.is_error, true, `unexpected tool_result error: ${tr.content}`);
     assert.match(String(tr.content), /a small cat/);
+  } finally {
+    await runtime.close();
+    bus.close();
+    auxBus.close();
+    await core.close();
+    await fake.close();
+    for (const d of [workspace, home]) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("D25: AgentRuntime vision_analyze without an image-capable model answers one plain line", async () => {
+  const textCatalog: CatalogModel[] = [
+    { id: "text-only", provider: "anthropic", api: "anthropic-messages", egress_profile: "anthropic", context_window: 200_000, max_output: 4096, cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }, capabilities: ["tools"] },
+  ];
+  const workspace = mkdtempSync(join(tmpdir(), "trellis-d25-ws-"));
+  const home = mkdtempSync(join(tmpdir(), "trellis-d25-home-"));
+  const profile: AgentProfile = {
+    persona: "p",
+    role: "worker",
+    model: "text-only",
+    toolsets: ["vision"],
+    learning: { review: false },
+    caps: { turns: 20, tool_calls: 40, input_tokens: 5_000_000, wall_s: 60 },
+  };
+  const fake = await startFakeCoreAndUpstream();
+  const core = new CoreClient({ endpoint: fake.coreEndpoint });
+  await core.hello();
+  const [auxBus, bus] = await Promise.all([fake.attachBus("overlord-assist", "launch-d25"), connectBus(fake.coreEndpoint)]);
+  auxBus.onHello(() => ({ profile, catalog: textCatalog }));
+  await bus.request("bus.hello", { agent: "overlord-assist", launch_id: "launch-d25", version: "0.0.0" });
+  const runtime = new AgentRuntime({ agentId: "overlord-assist", workspace, home, coreEndpoint: fake.coreEndpoint, core, bus, profile, catalog: textCatalog, retryBackoffsMs: [10] });
+  try {
+    fake.enqueueStep({
+      type: "anthropic_tool_calls",
+      calls: [{ id: "tc-d25", name: "vision_analyze", input: { image: "https://images.example.test/cat.png", question: "what animal?" } }],
+    });
+    fake.enqueueStep({ type: "anthropic_text", chunks: ["No image model is configured."] });
+
+    await auxBus.call("turn.run", { session_id: "s-d25", turn_id: "t-d25", text: "describe the image" });
+
+    const toolResultTurn = fake.upstreamRequests[1]?.parsedBody as { messages?: Array<{ content?: Array<{ type?: string; is_error?: boolean; content?: string }> }> } | undefined;
+    const tr = toolResultTurn?.messages?.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === "tool_result");
+    assert.ok(tr, "expected tool_result in follow-up turn");
+    assert.notEqual(tr.is_error, true);
+    assert.equal(String(tr.content), "no model that can read images is set up - add one on the Welcome page / models list");
   } finally {
     await runtime.close();
     bus.close();
