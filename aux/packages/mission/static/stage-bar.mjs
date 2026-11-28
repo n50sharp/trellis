@@ -129,15 +129,17 @@ export function mountStageBar(el, opts = {}) {
     if (destroyed) return;
     const active = stageOf(missionState, currentMode);
     const activeIdx = STAGES.indexOf(active);
+    const activeMode = normalizeMode(currentMode);
 
     for (let i = 0; i < STAGES.length; i += 1) {
       const id = STAGES[i];
       const btn = buttons.get(id);
       const isCurrent = id === active;
       const isDone = activeIdx > i;
+      const isPressed = id === "setting_up" ? isCurrent : id === activeMode;
       btn.classList.toggle("is-active", isCurrent);
       btn.classList.toggle("is-done", isDone);
-      btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+      btn.setAttribute("aria-pressed", isPressed ? "true" : "false");
       if (isCurrent) btn.setAttribute("aria-current", "step");
       else btn.removeAttribute?.("aria-current");
       setButtonLoading(btn, busy && loadingStage === id);

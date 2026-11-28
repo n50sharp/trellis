@@ -579,3 +579,21 @@ test("R46: minion-operate.css stretches Main Canvas card to full row height like
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*height:\s*auto/s);
 });
+
+test("D22: minion-operate.css keeps html/body/shell definite height chain and spans Main Canvas + Agent Chat full height even when Terminal is injected", () => {
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  // Definite height chain: html/body 100% -> body 100vh flex column -> .operate-shell flex:1 min-height:0
+  assert.match(css, /html,\s*body\s*\{[^}]*height:\s*100%/s);
+  assert.match(css, /body\s*\{[^}]*height:\s*100vh[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*flex:\s*1[^}]*min-height:\s*0/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-auto-rows:\s*minmax\(0,\s*1fr\)/s);
+
+  // When R38 injects #terminal-panel as 4th child of .operate-shell, Tasks + Terminal share col 1 (2 bounded 1fr rows)
+  // while Main Canvas (col 2) and Agent Chat (col 3) span grid-row: 1 / -1 so Terminal never squashes row 1.
+  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/s);
+  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.terminal-panel\s*\{[^}]*grid-column:\s*1[^}]*grid-row:\s*2[^}]*min-height:\s*0/s);
+  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.terminal-panel\s*>\s*\.terminal-slot[^{]*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*1[^}]*min-height:\s*0/s);
+  assert.match(css, /\.terminal-slot\s*>\s*\.term-root\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
+  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.canvas-panel\s*\{[^}]*grid-column:\s*2[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.assist-panel\s*\{[^}]*grid-column:\s*3[^}]*grid-row:\s*1\s*\/\s*-1/s);
+});

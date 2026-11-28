@@ -203,15 +203,58 @@ body {
   color: var(--danger-text);
 }
 
-/* Shell: tasks left, Main Canvas center, fixed Agent Chat box right */
+/* Shell: tasks left, Main Canvas center, fixed Agent Chat box right.
+   When R38 injects #terminal-panel as 4th child, Tasks + Terminal share col 1 (2 bounded 1fr rows)
+   while Main Canvas and Agent Chat span full height (grid-row: 1 / -1) so Terminal never squashes row 1. */
 .operate-shell {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) clamp(300px, 26vw, 420px);
   grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
   align-items: stretch;
   gap: 10px;
+}
+
+.operate-shell:has(> .terminal-panel) {
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.operate-shell:has(> .terminal-panel) > .tasks-panel {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.operate-shell:has(> .terminal-panel) > .terminal-panel {
+  grid-column: 1;
+  grid-row: 2;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.operate-shell:has(> .terminal-panel) > .terminal-panel > .terminal-slot,
+.terminal-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.terminal-slot > .term-root {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.operate-shell:has(> .terminal-panel) > .canvas-panel {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
+
+.operate-shell:has(> .terminal-panel) > .assist-panel {
+  grid-column: 3;
+  grid-row: 1 / -1;
 }
 
 .panel {
@@ -330,9 +373,24 @@ body {
     overflow: auto;
   }
 
-  .operate-shell {
+  .operate-shell,
+  .operate-shell:has(> .terminal-panel) {
     grid-template-columns: 1fr;
     grid-template-rows: auto;
+    grid-auto-rows: auto;
+  }
+
+  .operate-shell:has(> .terminal-panel) > .tasks-panel,
+  .operate-shell:has(> .terminal-panel) > .terminal-panel,
+  .operate-shell:has(> .terminal-panel) > .canvas-panel,
+  .operate-shell:has(> .terminal-panel) > .assist-panel {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .terminal-panel {
+    min-height: 40vh;
+    max-height: 60vh;
   }
 
   .canvas-panel {

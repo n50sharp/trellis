@@ -291,3 +291,52 @@ test("R39 + R41: stage-bar highlights active mode after reload and shows loading
 
   mounted.close();
 });
+
+test("D23: active mode button (Apprentice / Operator / Supervisor) is highlighted after page load and mode change even during draft/planned", async () => {
+  const css = readFileSync(new URL("./stage-bar.css", import.meta.url), "utf8");
+  assert.match(css, /\.stage-bar-btn\.is-active,\s*\.stage-bar-btn\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--accent\)/s);
+  assert.match(css, /\.stage-bar-btn\.is-active,\s*\.stage-bar-btn\[aria-pressed="true"\]\s*\{[^}]*opacity:\s*1/s);
+
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+
+  let mode = "advisor";
+  const fakeFetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "GET" && url === "/mission/api/missions") {
+      return jsonResponse(200, { missions: [{ mission_id: "M1", state: "draft" }] });
+    }
+    if (method === "GET" && url === "/mission/api/M1/mode") {
+      return jsonResponse(200, { mission_id: "M1", mode, sops: [] });
+    }
+    if (method === "POST" && url === "/mission/api/M1/mode") {
+      mode = JSON.parse(init.body).mode;
+      return jsonResponse(200, { ok: true, to: mode });
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+
+  const mounted = mountStageBar(slot, { missionId: "M1", fetch: fakeFetch, doc });
+  await flushMicrotasks();
+
+  const settingUpBtn = slot.querySelector('[data-stage="setting_up"]');
+  const apprenticeBtn = slot.querySelector('[data-stage="advisor"]');
+  const operatorBtn = slot.querySelector('[data-stage="operator"]');
+  const supervisorBtn = slot.querySelector('[data-stage="supervisor"]');
+
+  assert.equal(settingUpBtn.classList.contains("is-active"), true);
+  assert.equal(apprenticeBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(operatorBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(supervisorBtn.getAttribute("aria-pressed"), "false");
+
+  // Mode change while still in draft moves aria-pressed="true" to the new mode
+  supervisorBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
+  await flushMicrotasks();
+
+  assert.equal(apprenticeBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(supervisorBtn.getAttribute("aria-pressed"), "true");
+
+  mounted.close();
+});
