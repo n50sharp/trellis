@@ -1,6 +1,6 @@
 {
-  "trellisd": 50000,
-  "trellisd_ceiling": 50000,
+  "trellisd": 60000,
+  "trellisd_ceiling": 60000,
   "trellis_boot": 600,
-  "_reason": "Owner 2026-11-25 (Cheng: 'I approved the limit now to 50,000'): raised from 45,000 to 50,000 during sprint 14 (core at 43,896 after T174, with T179 policy publish and T180 restore still to come). Previous: owner 2026-11-23 raised 40,000 -> 45,000."
+  "_reason": "Owner 2026-11-28 (Cheng: 'Up the size now to 60000 limit.'): raised from 50,000 to 60,000 during v0.10.5 (trellisd at 49,992 after R33 card 4b). Previous: owner 2026-11-25 45,000 -> 50,000; 2026-11-23 40,000 -> 45,000."
 }
