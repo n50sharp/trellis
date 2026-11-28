@@ -201,6 +201,12 @@ if [[ "${NO_AUX}" == "0" ]]; then
         if [[ -e "${pkg}${part}" ]]; then cp -RL "${pkg}${part}" "${bdir}/packages/${name}/${part}"; fi
       done
     done
+    # D18 (v0.10.6): minion pages serve the extension from packages/browser-ext/dist (aux-node/src/minion_pages.ts);
+    # the loop above copies only src/static/package.json/node_modules, so ship the built zip in the bundle too.
+    if [[ -f "${EXT_PKG}/dist/trellis-browser-ext.zip" ]]; then
+      mkdir -p "${bdir}/packages/browser-ext/dist"
+      cp "${EXT_PKG}/dist/trellis-browser-ext.zip" "${bdir}/packages/browser-ext/dist/trellis-browser-ext.zip"
+    fi
     # B1 (v0.10.2): the starter skills, copied into <state>/skills on first start (aux-node/src/skills_home.ts)
     if [[ -d "${ROOT}/skills/starter" ]]; then cp -R "${ROOT}/skills/starter" "${bdir}/starter-skills"; fi
     # D10 (v0.10.4): the MiniLM embedder model (all-MiniLM-L6-v2 int8, ~23 MB) is ALWAYS bundled, at
