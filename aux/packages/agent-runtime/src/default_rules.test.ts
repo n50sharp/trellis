@@ -12,6 +12,7 @@ test("default text has exactly the four rules", () => {
   assert.equal(nums.length, 4);
   assert.match(DEFAULT_RULES_TEXT, /Least attention, most value/);
   assert.match(DEFAULT_RULES_TEXT, /Evidence before answers/);
+  assert.match(DEFAULT_RULES_TEXT, /Never say an action is done unless a step in this turn ran and the fresh screen shows the result\./);
   assert.match(DEFAULT_RULES_TEXT, /Plain replies/);
   assert.match(DEFAULT_RULES_TEXT, /Nothing needed from you\./);
 });

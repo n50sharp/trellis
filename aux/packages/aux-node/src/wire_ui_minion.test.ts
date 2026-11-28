@@ -164,6 +164,25 @@ test("the minion chat sends one turn to the default agent and keeps the history;
   await assert.rejects(none.ask("hi"), (e: { code?: string }) => e.code === "E_UNAVAILABLE");
 });
 
+test("D12: the minion chat appends the plain note when the owner asked for an action and no pane step ran; a step that ran gets none; a failed step is not done", async () => {
+  const { createMinionChat } = await import("./wire_ui_minion.ts");
+  type Rep = { ok: boolean; summary: string; url?: string; title?: string; error?: { code: string; message: string } };
+  const mk = (text: string, reports: Rep[]) =>
+    createMinionChat({
+      turns: async () => ({ turn: async () => ({ stop_reason: "end", text }) }),
+      agent: async () => "worker",
+      ownerTurns: { begin: () => ({ reports, end() {} }) } as never,
+    });
+  assert.match(await mk("Done and confirmed.", []).ask("go to SE asia, turn off the camera"), /\n\nNote: no action was run on the screen in this turn\.$/);
+  const good = await mk("Turned off.", [{ ok: true, summary: "clicked Live Vessels", url: "https://gev.example.com/", title: "GEV" }]).ask("turn off the camera");
+  assert.doesNotMatch(good, /Note:/);
+  assert.match(good, /The page now shows: "GEV" at https:\/\/gev\.example\.com\//);
+  const bad = await mk("Done, it is off.", [{ ok: false, summary: "click e1", error: { code: "stale_ref", message: "gone" } }]).ask("turn it off");
+  assert.match(bad, /did not work/);
+  assert.match(bad, /Note: the last step failed, so this is not done\./);
+  assert.doesNotMatch(await mk("Three agents.", []).ask("how many agents are there?"), /Note:/);
+});
+
 test("wireMinionPages serves on 127.0.0.1 from aux.toml [minion_pages]; off when disabled", async () => {
   const { wireMinionPages } = await import("./wire_ui_minion.ts");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-"));

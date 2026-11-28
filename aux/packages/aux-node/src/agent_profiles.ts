@@ -19,11 +19,14 @@ import { defaultToolsetsLine } from "./skills_home.ts";
 export const PANE_TOOLSET = "pane";
 export const ASSIST_PROFILE = "overlord-assist";
 export const WORKER_PROFILE = "worker";
+/** D12: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
+export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes"]);
+const ASSIST_FORBIDDEN = ["files", "terminal"];
 
 export const ASSIST_PERSONA =
   "You are the Trellis assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
-  "what to fill in, what a button does, what to do next. You can read and drive the apps open on this machine with the pane tools " +
-  "(pane_list, pane_snapshot, pane_act, pane_open): read a page with pane_snapshot, then click or type by ref. Say what you did.";
+  "what to fill in, what a button does, what to do next. You read and drive the apps open on this machine with the pane_act field " +
+  "of the JSON answer the prompt asks for. You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
 
 export const WORKER_PERSONA =
   "You are a Trellis worker on the main machine. Do the task you are given in the app named in it, with the pane tools: " +
@@ -58,6 +61,27 @@ function writeAtomic(file: string, text: string): void {
   const tmp = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
+}
+
+/**
+ * D12: the assist profile keeps only the chat's tools. files and terminal are removed whenever found (the older setup
+ * and upgradeOldToolsets gave it all defaults), and `toolsets_locked = true` keeps upgradeOldToolsets from adding them back.
+ */
+export function restrictAssistToolsets(text: string): string {
+  let next = text;
+  const re = /^([ \t]*toolsets[ \t]*=[ \t]*)\[([^\]]*)\]/m;
+  const m = re.exec(next);
+  if (m) {
+    const items = m[2]!.split(",").map((x) => x.trim()).filter(Boolean);
+    const kept = items.filter((x) => !ASSIST_FORBIDDEN.includes(x.replace(/^["']|["']$/g, "")));
+    if (kept.length !== items.length) next = next.replace(re, `${m[1]}[${kept.join(", ")}]`);
+  }
+  if (!/^[ \t]*toolsets_locked[ \t]*=/m.test(next)) {
+    const header = /^\[/m.exec(next);
+    const line = "toolsets_locked = true\n";
+    next = header ? `${next.slice(0, header.index)}${line}${next.slice(header.index)}` : `${next}${next === "" || next.endsWith("\n") ? "" : "\n"}${line}`;
+  }
+  return next;
 }
 
 export interface EnsureOptions {
@@ -314,6 +338,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   const migrate = (name: string, text: string | null): void => {
     if (text === null) return;
     let next = withToolset(text, PANE_TOOLSET);
+    if (name === ASSIST_PROFILE) next = restrictAssistToolsets(next);
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {
       auditEntries.push({
@@ -337,7 +362,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
       if (!changed.includes(name)) changed.push(name);
     } else migrate(name, text);
   };
-  create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...modelLine, defaultToolsetsLine()]);
+  create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_PERSONA)}`, `role = "assistant"`, ...modelLine, `toolsets = [${ASSIST_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`, "toolsets_locked = true"]);
   // a worker without a model would only fail its first turn: write it once the planner has one
   if (model || readText(path.join(dir, `${WORKER_PROFILE}.toml`)) !== null) {
     create(WORKER_PROFILE, [`persona = ${JSON.stringify(WORKER_PERSONA)}`, `role = "worker"`, ...modelLine, defaultToolsetsLine()]);

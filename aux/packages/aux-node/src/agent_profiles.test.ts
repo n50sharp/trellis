@@ -101,12 +101,27 @@ test("A1b: a models.toml entry without a window takes the table value, never zer
 test("B1: new assist and worker profiles are written with the v0.10.2 default toolsets (skills, notes, todo, clarify, files, web, terminal ...)", () => {
   const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory", "history"]\n' });
   ensureOverlordAgentProfiles(cfg);
-  for (const n of ["overlord-assist", "worker"]) {
-    const p = loadAgentProfile(cfg, n);
-    if (!p) continue;
-    for (const t of DEFAULT_AGENT_TOOLSETS) assert.ok(p.toolsets.includes(t), `${n} has ${t}`);
-  }
+  const w = loadAgentProfile(cfg, "worker");
+  if (w) for (const t of DEFAULT_AGENT_TOOLSETS) assert.ok(w.toolsets.includes(t), `worker has ${t}`);
   assert.ok(loadAgentProfile(cfg, "overlord-assist"), "assist profile written");
+});
+
+test("D12: the assist profile has only the chat's tools (pane, memory, history, skills, notes), never files or terminal", () => {
+  const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory"]\n' });
+  ensureOverlordAgentProfiles(cfg);
+  const p = loadAgentProfile(cfg, "overlord-assist")!;
+  assert.deepEqual([...p.toolsets].sort(), ["history", "memory", "notes", "pane", "skills"]);
+  assert.match(read(cfg, "overlord-assist"), /toolsets_locked = true/);
+});
+
+test("D12: an assist profile an older start filled with every default loses files and terminal", () => {
+  const cfg = dirWith({ "overlord-assist": `persona = "a"\nrole = "assistant"\ntoolsets = [${DEFAULT_AGENT_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]\n` });
+  const r = ensureOverlordAgentProfiles(cfg);
+  assert.ok(r.changed.includes("overlord-assist"));
+  const p = loadAgentProfile(cfg, "overlord-assist")!;
+  assert.ok(!p.toolsets.includes("files") && !p.toolsets.includes("terminal"));
+  assert.ok(p.toolsets.includes("pane"));
+  assert.deepEqual(ensureOverlordAgentProfiles(cfg).changed, [], "second start changes nothing");
 });
 
 test("D7: 131072 is raised to 1M, pinned = true is kept, and caps.input_tokens scales up too", () => {

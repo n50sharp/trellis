@@ -21,7 +21,7 @@ test("an assist click on an overlord pane reaches the local pane controller (not
   const replies = [reply, JSON.stringify({ say: "Clicked.", patch: null })]; // the loop hands the result back; the agent then answers plainly
   const a = createAssist({ runTurn: async () => replies.shift() ?? "", paneAct });
   const r = await a.ask({ screen: "operate", text: "click Missions", mission_id: "m1" });
-  assert.deepEqual(f.calls, [["act", "p1", "overlord", { kind: "click", ref: "e1" }, { intent: "open missions" }]]);
+  assert.deepEqual(f.calls, [["act", "p1", "overlord", { kind: "click", ref: "e1" }, { intent: "open missions" }], ["snapshot", "p1", "overlord"]]); // D12: one fresh read after the step
   assert.deepEqual(remote, []);
   assert.match(r.say, /Done: click on n_ryzen\. step 3 click: clicked e1/);
 });

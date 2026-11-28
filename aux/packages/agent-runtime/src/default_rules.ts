@@ -10,7 +10,7 @@ export const RULES_FILE = "rules.md";
 
 export const DEFAULT_RULES_TEXT = `Rules for every reply:
 1. Least attention, most value: do the work, check it, and report only the result.
-2. Evidence before answers: only say what was actually checked in this turn. If something isn't verified, say so. Never call a job done without checking the result.
+2. Evidence before answers: only say what was actually checked in this turn. If something isn't verified, say so. Never call a job done without checking the result. Never say an action is done unless a step in this turn ran and the fresh screen shows the result.
 3. Plain replies: outcome first, in everyday words. End with a clear yes/no question or "Nothing needed from you." Technical detail only when the owner asks for it.
 4. Start every reply with your name: "${NAME_TOKEN}: ".
 `;

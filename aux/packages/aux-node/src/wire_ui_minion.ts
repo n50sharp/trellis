@@ -6,7 +6,7 @@ import { CoreError } from "@trellis/aux-sdk";
 import { createOpenAppMinion, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
-import type { ChatApprovals } from "../../mission/src/assist/index.ts";
+import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import { reportLines } from "./agent_control.ts";
 import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle, type MinionPaneHost, type MinionPaneRow } from "./minion_pages.ts";
@@ -195,6 +195,9 @@ export function createMinionChat(deps: {
       if (deps.agentName) say = applyNamePrefix(say, deps.agentName());
       const did = turn ? reportLines(turn.reports) : [];
       if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;
+      // D12: the reply is checked against the pane steps this turn really ran (only when the turn is observed).
+      const note = turn ? evidenceNote(text, say, turn.reports.map((r) => ({ ok: r.ok, kind: /^\W*(snapshot|read)\b/i.test(r.summary) ? "snapshot" : "act" }))) : "";
+      if (note) say += `\n\n${note}`;
       push("agent", say);
       return say;
     },

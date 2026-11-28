@@ -85,6 +85,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 	if err != nil {
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
+	ensureAssistAccount(ctx, mgr, stderr) // D12: Agent Chat's own agent account
 
 	mech := sandbox.Mechanism{Name: sandbox.ModeNone, Reason: "not Linux: ACLs, Job Object and WFP fence instead"}
 	if runtime.GOOS == "linux" {

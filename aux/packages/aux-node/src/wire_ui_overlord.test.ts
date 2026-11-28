@@ -377,6 +377,7 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
   const replies = [
     { say: "Clicking here.", patch: null, pane_act: { node: "ov.example.test", pane_id: "pL", kind: "click", ref: "e5" } },
     { say: "Clicked it.", patch: null }, // the loop hands the click's result back; the agent ends with a plain answer
+    { say: "Clicked it.", patch: null }, // D12: the answer after the one fresh read of the pane
     { say: "Reading there.", patch: null, pane_act: { node: "m1.example.test", pane_id: "pM", kind: "snapshot" } },
     { say: "The minion page lists Missions.", patch: null },
   ];
