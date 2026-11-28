@@ -79,19 +79,24 @@ func (s *Service) listenOS(ag accounts.Agent, path string) (api.Listener, func(a
 }
 
 func (s *Service) buildSpec(plan *launchPlan, caps supervisor.Caps) (supervisor.Spec, error) {
-	password, err := s.Accounts.Credential(plan.agent.Name)
-	if err != nil {
-		var e *errs.Error
-		if errors.As(err, &e) {
-			return supervisor.Spec{}, err
+	password := ""
+	if !s.SameUser {
+		var err error
+		password, err = s.Accounts.Credential(plan.agent.Name)
+		if err != nil {
+			var e *errs.Error
+			if errors.As(err, &e) {
+				return supervisor.Spec{}, err
+			}
+			return supervisor.Spec{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("proc: agent credential: %v", err))
 		}
-		return supervisor.Spec{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("proc: agent credential: %v", err))
 	}
 	return supervisor.Spec{
 		Principal: "agent:" + plan.agent.Name,
 		Kind:      supervisor.KindAgent,
 		OSUser:    plan.agent.OSUser,
 		Password:  password,
+		SameUser:  s.SameUser,
 		Exe:       plan.nodeExe,
 		Args:      plan.argv[1:],
 		Env:       envList(plan.env),

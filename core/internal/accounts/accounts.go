@@ -61,7 +61,9 @@ type Config struct {
 	StateDir      string
 	Ledger        *ledger.Writer
 	Principal     string
-	Now           func() time.Time
+	// SameUser: create no OS account; agents run as the user running core (R33 card 2).
+	SameUser bool
+	Now      func() time.Time
 }
 
 // DefaultConfig returns the standard host paths for the current OS (architecture 3.3, 3.4).
@@ -186,6 +188,9 @@ func (m *Manager) Credential(name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}
+	if m.cfg.SameUser {
+		return "", errs.New(errs.EUnavailable, "accounts: same-user mode has no agent credential")
+	}
 	return m.credentialOS(name)
 }
 
@@ -249,13 +254,24 @@ func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 	if err := ctx.Err(); err != nil {
 		return Agent{}, err
 	}
-	ag, err := m.createOS(ctx, name)
+	var ag Agent
+	var err error
+	if m.cfg.SameUser {
+		ag, err = m.createSameUser(name)
+	} else {
+		ag, err = m.createOS(ctx, name)
+	}
 	if err != nil {
 		return Agent{}, err
 	}
 	if err := m.recordCreated(ctx, ag); err != nil {
 		// Roll back OS user, home, workspace, and cred file so a retry does not hit E_CONFLICT.
-		_, _, _, rbErr := m.removeOS(context.WithoutCancel(ctx), name, false)
+		var rbErr error
+		if m.cfg.SameUser {
+			_, _, _, rbErr = m.removeSameUser(name, false)
+		} else {
+			_, _, _, rbErr = m.removeOS(context.WithoutCancel(ctx), name, false)
+		}
 		if rbErr != nil {
 			return Agent{}, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
 		}
@@ -268,6 +284,9 @@ func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 func (m *Manager) List(ctx context.Context) ([]Agent, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if m.cfg.SameUser {
+		return m.listSameUser()
 	}
 	return m.listOS(ctx)
 }
@@ -282,7 +301,15 @@ func (m *Manager) Remove(ctx context.Context, name string, archive bool) (string
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	ag, archivePath, removed, err := m.removeOS(ctx, name, archive)
+	var ag Agent
+	var archivePath string
+	var removed bool
+	var err error
+	if m.cfg.SameUser {
+		ag, archivePath, removed, err = m.removeSameUser(name, archive)
+	} else {
+		ag, archivePath, removed, err = m.removeOS(ctx, name, archive)
+	}
 	if !removed {
 		return "", err
 	}

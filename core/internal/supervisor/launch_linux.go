@@ -30,20 +30,25 @@ type platformHandle struct {
 }
 
 func platformLaunch(_ context.Context, spec Spec, cgroupRoot string) (*platformHandle, int, AppliedCaps, error) {
-	u, err := user.Lookup(spec.OSUser)
-	if err != nil {
-		return nil, 0, AppliedCaps{}, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("supervisor: lookup os_user %q: %v", spec.OSUser, err))
+	var uid, gid uint32
+	if spec.SameUser {
+		uid, gid = uint32(os.Getuid()), uint32(os.Getgid())
+	} else {
+		u, err := user.Lookup(spec.OSUser)
+		if err != nil {
+			return nil, 0, AppliedCaps{}, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("supervisor: lookup os_user %q: %v", spec.OSUser, err))
+		}
+		uid64, err := strconv.ParseUint(u.Uid, 10, 32)
+		if err != nil {
+			return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: invalid uid %q: %v", u.Uid, err))
+		}
+		gid64, err := strconv.ParseUint(u.Gid, 10, 32)
+		if err != nil {
+			return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: invalid gid %q: %v", u.Gid, err))
+		}
+		uid, gid = uint32(uid64), uint32(gid64)
 	}
-	uid64, err := strconv.ParseUint(u.Uid, 10, 32)
-	if err != nil {
-		return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: invalid uid %q: %v", u.Uid, err))
-	}
-	gid64, err := strconv.ParseUint(u.Gid, 10, 32)
-	if err != nil {
-		return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: invalid gid %q: %v", u.Gid, err))
-	}
-	uid := uint32(uid64)
-	gid := uint32(gid64)
+	var err error
 
 	// Fixed environment: never inherit os.Environ().
 	fixedEnv := make([]string, len(spec.Env))
@@ -105,13 +110,11 @@ func buildLinuxCmd(spec Spec, fixedEnv []string, uid, gid uint32, noSetGroups bo
 	cmd.Stderr = spec.Stderr
 	cmd.ExtraFiles = spec.ExtraFiles
 	sys := &syscall.SysProcAttr{
-		Credential: &syscall.Credential{
-			Uid:         uid,
-			Gid:         gid,
-			NoSetGroups: noSetGroups,
-		},
 		Setpgid:   true,
 		Pdeathsig: syscall.SIGKILL,
+	}
+	if !spec.SameUser {
+		sys.Credential = &syscall.Credential{Uid: uid, Gid: gid, NoSetGroups: noSetGroups}
 	}
 	if cgroupFD >= 0 {
 		sys.UseCgroupFD = true

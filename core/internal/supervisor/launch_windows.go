@@ -101,6 +101,9 @@ func platformLaunch(_ context.Context, spec Spec, _ string) (*platformHandle, in
 	}
 
 	useCurrent, err := isCurrentWindowsUser(spec.OSUser)
+	if spec.SameUser {
+		useCurrent, err = true, nil
+	}
 	if err != nil {
 		return nil, 0, AppliedCaps{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: resolve current user: %v", err))
 	}

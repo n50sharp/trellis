@@ -107,7 +107,11 @@ type Service struct {
 	// Linux sandbox (K3): the mechanism probed from sandbox.toml and the trellisd binary
 	// used for `sandbox-exec` (empty: the running executable). ExtraReadOnly paths are
 	// added to the view. Unused on Windows (ACLs, Job Object and WFP fence instead).
-	Sandbox       sandbox.Mechanism
+	Sandbox sandbox.Mechanism
+	// SameUser (R33 card 2): agents run as the user running core. No account, no Credential/CreateProcessAsUser,
+	// no chown of the agent socket; Linux launches unwrapped (and logs once) when no sandbox mechanism works.
+	SameUser      bool
+	noSandboxOnce sync.Once
 	SelfExe       string
 	ExtraReadOnly []string
 
@@ -395,7 +399,7 @@ func (s *Service) findAgent(ctx context.Context, name string) (accounts.Agent, *
 			if ag.Workspace == "" {
 				ag.Workspace = s.Accounts.WorkspacePath(name)
 			}
-			if ag.OSUser == "" {
+			if ag.OSUser == "" && !s.SameUser {
 				ag.OSUser = accounts.OSUserName(name)
 			}
 			return ag, nil

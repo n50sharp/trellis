@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"sort"
 	"strings"
 	"sync"
@@ -90,6 +91,7 @@ type Spec struct {
 	Principal  string
 	Kind       string
 	OSUser     string
+	SameUser   bool   // run as the user running core: no Credential (Linux), no CreateProcessAsUser (Windows); OSUser is informational
 	Password   string `json:"-"` // Windows logon password; never logged or stored in records/events.
 	Exe        string
 	Args       []string
@@ -164,6 +166,12 @@ func WithCgroupRoot(root string) LauncherOption {
 	}
 }
 
+// WithSameUser makes every launch run as the user running core (R33 card 2): no setuid/Credential on Linux, no
+// CreateProcessAsUser on Windows. Caps, process group, Job Object and the sandbox wrapper are unchanged.
+func WithSameUser() LauncherOption {
+	return func(l *Launcher) { l.sameUser = true }
+}
+
 // WithClock overrides the clock used for timestamps.
 func WithClock(c Clock) LauncherOption {
 	return func(l *Launcher) {
@@ -178,6 +186,7 @@ type Launcher struct {
 	Gate       func() error
 	ledger     *ledger.Writer
 	cgroupRoot string
+	sameUser   bool
 	clock      Clock
 	idSeq      atomic.Uint64
 
@@ -242,6 +251,12 @@ func (l *Launcher) Launch(ctx context.Context, spec Spec) (*Launch, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, errs.New(errs.E_TIMEOUT, err.Error())
+	}
+	if l.sameUser {
+		spec.SameUser = true
+	}
+	if spec.SameUser && strings.TrimSpace(spec.OSUser) == "" {
+		spec.OSUser = currentOSUserName()
 	}
 	if err := validateSpec(spec); err != nil {
 		return nil, err
@@ -579,4 +594,11 @@ func recordLedgerEvent(ctx context.Context, w *ledger.Writer, kind string, meta 
 		return errs.New(errs.E_INTERNAL, fmt.Sprintf("supervisor: ledger append %s: %v", kind, err))
 	}
 	return nil
+}
+
+func currentOSUserName() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return "unknown"
 }

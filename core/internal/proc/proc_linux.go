@@ -51,7 +51,9 @@ func (s *Service) listenOS(ag accounts.Agent, path string) (api.Listener, func(a
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := os.Chown(path, ag.UID, ag.GID); err != nil {
+	if s.SameUser {
+		// Already ours: no chown. The pid check in agentPrincipal tells agents apart.
+	} else if err := os.Chown(path, ag.UID, ag.GID); err != nil {
 		_ = ln.Close()
 		return nil, nil, fmt.Errorf("chown %s to %s: %w", path, ag.OSUser, err)
 	}
@@ -95,14 +97,25 @@ func (s *Service) buildSpec(plan *launchPlan, caps supervisor.Caps) (supervisor.
 		ReadOnly:    ro,
 		AgentSocket: plan.endpoint,
 	}
-	exe, args, err := sandbox.WrapExec(s.Sandbox, view, s.SelfExe, plan.nodeExe, plan.argv[1:])
-	if err != nil {
-		return supervisor.Spec{}, err
+	exe, args := plan.nodeExe, plan.argv[1:]
+	if s.SameUser && s.Sandbox.Name == sandbox.ModeNone {
+		s.noSandboxOnce.Do(func() {
+			if s.Logf != nil {
+				s.Logf("proc: same-user mode and no agent sandbox (%s): agents run unwrapped, the ledger, policy and Stop are the only walls", s.Sandbox.Reason)
+			}
+		})
+	} else {
+		var err error
+		exe, args, err = sandbox.WrapExec(s.Sandbox, view, s.SelfExe, plan.nodeExe, plan.argv[1:])
+		if err != nil {
+			return supervisor.Spec{}, err
+		}
 	}
 	return supervisor.Spec{
 		Principal: "agent:" + plan.agent.Name,
 		Kind:      supervisor.KindAgent,
 		OSUser:    plan.agent.OSUser,
+		SameUser:  s.SameUser,
 		Exe:       exe,
 		Args:      args,
 		Env:       envList(plan.env),
