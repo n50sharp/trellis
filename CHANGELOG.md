@@ -95,8 +95,8 @@ planner's skills.
 | D21 | 28 Nov | "Agent chat, not able to select other agent beside agent helper." (checked: mission test10 has no tasks yet, so the picker had nobody else to list; a mission with tasks lists them, but the picker gives no hint why it is empty) | released v0.10.7 (ryzen + Linux minion) |
 | D22 | 28 Nov | "the minion trellis main canvas and agent chat are sized to a single line." (minion page regression after R46) | released v0.10.7 (ryzen + Linux minion) |
 | D23 | 28 Nov | "The mode of which state Trellis is apprentice, operator and supervisor is not highted" (R39 mode highlight lost again in v0.10.6) | released v0.10.7 (ryzen + Linux minion) |
-| D24 | 28 Nov | v0.10.6 live check (R44): an Agent Chat message shows on the other screen only when the agent's reply lands (~10 s), not within a few seconds of sending | approved (fix of an approved item), building |
-| D25 | 28 Nov | v0.10.6 live check (D16): no approval hold any more, but image reading still fails on ryzen: the image download through the core returns 404 for URLs that answer 200 directly, and ryzen's model list has no model that can read images | approved (fix of an approved item), building; picking an image model is Cheng's call |
+| D24 | 28 Nov | v0.10.6 live check (R44): an Agent Chat message shows on the other screen only when the agent's reply lands (~10 s), not within a few seconds of sending | on main (next release, v0.10.8; waits for Cheng) |
+| D25 | 28 Nov | v0.10.6 live check (D16): no approval hold any more, but image reading still fails on ryzen: the image download through the core returns 404 for URLs that answer 200 directly, and ryzen's model list has no model that can read images | on main (next release, v0.10.8; waits for Cheng) |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
