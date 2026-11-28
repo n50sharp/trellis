@@ -63,8 +63,9 @@ var implementedMethods = map[string]methodBinding{
 	"budget.set":        {params: budget.SetParams{}, result: budget.Status{}},
 	// Fleet (T067, internal/api/fleet.go; T084 node.*, fleet.send_object).
 	"fleet.status":      {params: nil, result: fleetd.Status{}},
-	"term.run":          {params: term.Params{}, result: term.Result{}}, // spec 015
-	"fleet.invites":     {params: nil, result: fleetd.InvitesResult{}},  // spec 015
+	"term.run":          {params: term.Params{}, result: term.Result{}},                              // spec 015
+	"fleet.invites":     {params: nil, result: fleetd.InvitesResult{}},                               // spec 015
+	"provider.setup":    {params: fleetd.ProviderSetupInput{}, result: fleetd.ProviderSetupResult{}}, // R30
 	"fleet.send":        {params: fleetd.SendParams{}, result: fleetd.SendResult{}},
 	"fleet.request":     {params: fleetd.SendParams{}, result: fleetd.RequestResult{}},
 	"fleet.subscribe":   {params: api.FleetSubscribeParams{}, result: api.FleetSubscribeResult{}},

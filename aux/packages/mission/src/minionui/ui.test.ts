@@ -208,8 +208,63 @@ test("tasks, chat and provider routes", async () => {
     const k = await s.call("POST", "/ops/setup/provider", { provider: "nous", key: "sk-secret" });
     assert.equal(k.status, 503);
     assert.doesNotMatch(JSON.stringify(k.body), /sk-secret/);
+    assert.equal((await s.call("GET", "/mission/api/welcome/models?provider=nous")).status, 404);
     assert.equal((await s.call("GET", "/mission/api/nope")).status, 404);
     assert.equal((await s.call("POST", "/mission/api/assist/new", { screen: "operate" })).status, 404, "no reset on this chat");
+  } finally {
+    await s.close();
+  }
+});
+
+test("R30 + D6: minionui stores/keeps provider key via providerSetup and serves /mission/api/welcome/models", async () => {
+  const state = tmp();
+  let storedKey = "";
+  const seenPosts: Array<Record<string, unknown>> = [];
+  const seenModels: Array<{ provider: string; refresh?: boolean }> = [];
+  const s = await start(state, { cur: { state: "joined" } }, {
+    providerSetup: {
+      get: async (provider) => ({ provider: provider || "nous", key_set: Boolean(storedKey) }),
+      post: async (body) => {
+        seenPosts.push(body);
+        if (typeof body.key === "string" && body.key.trim()) storedKey = body.key.trim();
+        return { ok: true, key_set: Boolean(storedKey) };
+      },
+    },
+    models: {
+      list: async (provider, opts) => {
+        seenModels.push({ provider, ...(opts?.refresh ? { refresh: true } : {}) });
+        return { provider, source: opts?.refresh ? "live" : "cache", fetched_at: "2026-11-28T00:00:00Z", message: "", models: [{ id: "m-live", label: "m-live" }] };
+      },
+    },
+  });
+  try {
+    const g0 = await s.call("GET", "/ops/setup/provider");
+    assert.equal(g0.status, 200);
+    assert.equal(g0.body.key_set, false);
+
+    const p1 = await s.call("POST", "/ops/setup/provider", { provider: "nous", base_url: "https://x/v1", key: "sk-minion-secret" });
+    assert.equal(p1.status, 200);
+    assert.deepEqual(p1.body, { ok: true, key_set: true });
+    assert.doesNotMatch(JSON.stringify(p1.body), /sk-minion-secret/);
+    assert.equal(storedKey, "sk-minion-secret");
+
+    const g1 = await s.call("GET", "/ops/setup/provider");
+    assert.equal(g1.body.key_set, true);
+    assert.doesNotMatch(JSON.stringify(g1.body), /sk-minion-secret/);
+
+    const p2 = await s.call("POST", "/ops/setup/provider", { provider: "nous", base_url: "https://x/v1" });
+    assert.equal(p2.status, 200);
+    assert.deepEqual(p2.body, { ok: true, key_set: true });
+    assert.equal(storedKey, "sk-minion-secret");
+    assert.equal("key" in seenPosts[1]!, false);
+
+    const m1 = await s.call("GET", "/mission/api/welcome/models?provider=nous");
+    assert.equal(m1.status, 200);
+    assert.equal(m1.body.source, "cache");
+    const m2 = await s.call("GET", "/mission/api/welcome/models?provider=nous&refresh=1");
+    assert.equal(m2.status, 200);
+    assert.equal(m2.body.source, "live");
+    assert.deepEqual(seenModels, [{ provider: "nous" }, { provider: "nous", refresh: true }]);
   } finally {
     await s.close();
   }

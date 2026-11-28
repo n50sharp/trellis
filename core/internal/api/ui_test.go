@@ -3,10 +3,13 @@ package api_test
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/term"
 )
 
@@ -59,5 +62,45 @@ func TestLedgerAppendRedactsTerminalPayload(t *testing.T) {
 	got := string(r.Result)
 	if strings.Contains(got, secret) || !strings.Contains(got, "[redacted]") {
 		t.Fatalf("ledger holds the secret or lost the event: %s", got)
+	}
+}
+
+// R30: provider.setup is PermAux only; when no handler is registered it returns E_UNAVAILABLE.
+func TestProviderSetupMethodRegisteredAndPermAux(t *testing.T) {
+	perms, ok := api.MethodPermissions["provider.setup"]
+	if !ok || len(perms) != 1 || perms[0] != api.PermAux {
+		t.Fatalf("provider.setup permissions = %v, want [aux]", perms)
+	}
+	params := map[string]any{"provider": "nous", "base_url": "https://llm.example.test/v1", "key": "sk-test"}
+	for _, tc := range []struct {
+		principal     string
+		wantForbidden bool
+	}{{"plugin", true}, {"agent:coder", true}, {"aux", false}} {
+		srv := &api.Server{}
+		if !tc.wantForbidden {
+			srv.Handle("provider.setup", func(_ context.Context, principal string, _ json.RawMessage) (any, *errs.Error) {
+				return map[string]any{"ok": true, "key_set": true}, nil
+			})
+		}
+		conn := dialAPIEndpoint(t, startHTTPServer(t, tc.principal, srv))
+		r := sendRPC(t, conn, bufio.NewReader(conn), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "provider.setup", "params": params})
+		conn.Close()
+		if tc.wantForbidden {
+			if r.Error == nil || r.Error.Data.Code != "E_FORBIDDEN" {
+				t.Fatalf("provider.setup as %s = %+v, want E_FORBIDDEN", tc.principal, r.Error)
+			}
+			continue
+		}
+		if r.Error != nil {
+			t.Fatalf("provider.setup as aux failed: %+v", r.Error)
+		}
+	}
+	// Unconfigured server returns E_UNAVAILABLE, never "unknown method".
+	srv := &api.Server{}
+	conn := dialAPIEndpoint(t, startHTTPServer(t, "aux", srv))
+	defer conn.Close()
+	r := sendRPC(t, conn, bufio.NewReader(conn), map[string]any{"jsonrpc": "2.0", "id": 2, "method": "provider.setup", "params": params})
+	if r.Error == nil || r.Error.Data.Code != "E_UNAVAILABLE" {
+		t.Fatalf("unconfigured provider.setup = %+v, want E_UNAVAILABLE", r.Error)
 	}
 }

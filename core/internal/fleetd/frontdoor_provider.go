@@ -53,33 +53,33 @@ func legacyKeySet(v *vault.Vault, provider string) bool {
 	return false
 }
 
-func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
-	login, ok := r.missionOwner(w, q)
-	if !ok {
-		return
-	}
-	b := providerBackend.Load()
+// ProviderSetupInput is the payload for POST /ops/setup/provider and the core.v1 provider.setup method.
+type ProviderSetupInput struct {
+	Provider  string `json:"provider"`
+	BaseURL   string `json:"base_url"`
+	API       string `json:"api"`
+	Model     string `json:"model"`
+	Key       string `json:"key"`
+	KeyHeader string `json:"key_header"`
+	KeyScheme string `json:"key_scheme"`
+}
+
+// ProviderSetupResult is the response from POST /ops/setup/provider and the core.v1 provider.setup method.
+type ProviderSetupResult struct {
+	OK     bool `json:"ok"`
+	KeySet bool `json:"key_set"`
+}
+
+// SetupProvider stores or rotates a provider key in b.Vault (or keeps the existing/legacy key when empty)
+// and upserts the provider profile into egress.toml + the running egress handler.
+func SetupProvider(b *ProviderBackend, by string, in ProviderSetupInput) (ProviderSetupResult, error) {
 	if b == nil || b.Vault == nil || b.Upsert == nil {
-		canvasErr(w, errs.New(errs.EUnavailable, "provider setup: vault or egress not running"))
-		return
-	}
-	var in struct {
-		Provider  string `json:"provider"`
-		BaseURL   string `json:"base_url"`
-		API       string `json:"api"`
-		Model     string `json:"model"`
-		Key       string `json:"key"`
-		KeyHeader string `json:"key_header"`
-		KeyScheme string `json:"key_scheme"`
-	}
-	if !decodeCanvas(w, q, 4<<10, &in) {
-		return
+		return ProviderSetupResult{}, errs.New(errs.EUnavailable, "provider setup: vault or egress not running")
 	}
 	name := strings.TrimSpace(in.Provider)
 	u, err := url.Parse(strings.TrimSpace(in.BaseURL))
 	if !providerName.MatchString(name) || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		canvasErr(w, errs.New(errs.EBadRequest, "setup: provider name and an http(s)://host[/path] base_url are required"))
-		return
+		return ProviderSetupResult{}, errs.New(errs.EBadRequest, "setup: provider name and an http(s)://host[/path] base_url are required")
 	}
 	// The agent runtime always sends /v1/chat/completions for an openai-completions model and egress appends that path to
 	// the profile base, so a preset base that already ends in /v1 (Nous, OpenAI, OpenRouter) would hit /v1/v1/... (404).
@@ -101,18 +101,34 @@ func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
 	}
 	switch {
 	case key != "" && providerKeySet(b.Vault, name):
-		err = b.Vault.Rotate(vault.ScopeNode, secret, []byte(key), login)
+		err = b.Vault.Rotate(vault.ScopeNode, secret, []byte(key), by)
 	case key != "":
-		err = b.Vault.Put(vault.ScopeNode, secret, []byte(key), login)
+		err = b.Vault.Put(vault.ScopeNode, secret, []byte(key), by)
 	}
 	if err == nil {
 		err = b.Upsert(name, u, secret, header, scheme)
 	}
 	if err != nil {
+		return ProviderSetupResult{}, err
+	}
+	return ProviderSetupResult{OK: true, KeySet: legacy || providerKeySet(b.Vault, name)}, nil
+}
+
+func (r *Runtime) handleSetupProvider(w http.ResponseWriter, q *http.Request) {
+	login, ok := r.missionOwner(w, q)
+	if !ok {
+		return
+	}
+	var in ProviderSetupInput
+	if !decodeCanvas(w, q, 4<<10, &in) {
+		return
+	}
+	res, err := SetupProvider(providerBackend.Load(), login, in)
+	if err != nil {
 		canvasErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_set": legacy || providerKeySet(b.Vault, name)})
+	writeJSON(w, http.StatusOK, res)
 }
 
 // handleSetupProviderGet answers {provider, base_url, key_set} for ?provider=<name>, else the first model profile.

@@ -19,6 +19,8 @@ import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/c
 import type { Disposer } from "./wire_trust_minion.ts";
 import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
+import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
+import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
 
 export interface UiMinionDeps {
   port: FleetCorePort;
@@ -216,6 +218,8 @@ export interface MinionPagesWiring {
   /** The local core socket: live frames of the canvas stream come through it. Tests inject `canvasCore` instead. */
   coreEndpoint?: string;
   canvasCore?: CoreBridge;
+  /** D6: override model catalog transport in tests (default: egressModelsGet(coreEndpoint)). */
+  modelsGet?: ModelsGet;
   onError: (err: unknown) => void;
 }
 
@@ -361,6 +365,48 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   let localId = "local";
   const canvasCore = w.canvasCore ?? (w.panes?.canvasBridge ? (localId = await nodeId(), w.panes.canvasBridge(() => localId)) : w.coreEndpoint ? new SocketCoreBridge(w.coreEndpoint) : null);
   const canvas = paneHost && canvasCore ? createCanvasRoutes({ core: canvasCore, configDir: w.configDir }) : null;
+  const endpoint = w.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
+  const modelsGet: ModelsGet | null = w.modelsGet ?? (endpoint ? egressModelsGet(endpoint) : null);
+  const models = createModelsCatalog({
+    get: modelsGet ?? (async () => { throw new Error("no core socket"); }),
+    ...(w.stateDir ? { stateDir: w.stateDir } : {}),
+  });
+  const providerSetup = {
+    async get(provider?: string) {
+      const secrets = await w.port.call<Array<{ name?: string; revoked?: string | null }>>("secret.list", { scope: "node" }).catch(() => []);
+      const active = new Set(secrets.filter((s) => typeof s?.name === "string" && !s.revoked).map((s) => s.name!));
+      let name = (provider ?? "").trim();
+      if (!name) {
+        for (const s of active) {
+          if (s.startsWith("provider.") && s.length > "provider.".length) {
+            name = s.slice("provider.".length);
+            break;
+          }
+        }
+        if (!name) {
+          const hit = PROVIDER_PRESETS.find((p) => active.has(p.id));
+          if (hit) name = hit.id;
+        }
+      }
+      const key_set = Boolean(name) && (active.has(`provider.${name}`) || active.has(name));
+      const preset = name ? PROVIDER_PRESETS.find((p) => p.id === name) : undefined;
+      return { provider: name, ...(preset ? { base_url: preset.base_url } : {}), key_set };
+    },
+    async post(body: Record<string, unknown>) {
+      const payload: Record<string, unknown> = {
+        provider: String(body.provider ?? ""),
+        base_url: String(body.base_url ?? ""),
+        api: String(body.api ?? ""),
+        model: String(body.model ?? ""),
+        key_header: String(body.key_header ?? ""),
+        key_scheme: String(body.key_scheme ?? ""),
+      };
+      if (typeof body.key === "string" && body.key.trim() !== "") {
+        payload.key = body.key.trim();
+      }
+      return w.port.call<{ ok: boolean; key_set: boolean }>("provider.setup", payload);
+    },
+  };
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -370,6 +416,8 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       tasks: tracker.tasks,
       chat: createMinionChat({ turns: w.turns, agent, agentName: () => readAgentName(w.stateDir), ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
+      models,
+      providerSetup,
       ...(w.control ? { approvals: w.control.approvals } : {}),
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),

@@ -4,6 +4,9 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -48,7 +51,9 @@ func serveEgress(srv *api.Server, path, coreConfig string, rec *telemetry.Record
 	}
 	h.Refresh()
 	if v != nil {
-		fleetd.SetProviderBackend(providerBackend(v, h, path)) // T193 POST /ops/setup/provider
+		b := providerBackend(v, h, path)
+		fleetd.SetProviderBackend(b)                          // T193 POST /ops/setup/provider
+		srv.Handle("provider.setup", providerSetupHandler(b)) // R30 minion Welcome via aux->core
 	}
 	srv.HTTP = h
 	srv.Redact = egress.Redact
@@ -97,4 +102,25 @@ func providerBackend(v *vault.Vault, h *egress.Handler, path string) *fleetd.Pro
 			}
 			return name, "", nil
 		}}
+}
+
+// providerSetupHandler handles core.v1 provider.setup (PermAux) using the same vault+egress rules as POST /ops/setup/provider.
+func providerSetupHandler(b *fleetd.ProviderBackend) api.MethodFunc {
+	return func(_ context.Context, principal string, params json.RawMessage) (any, *errs.Error) {
+		var in fleetd.ProviderSetupInput
+		if len(params) > 0 && string(params) != "null" {
+			if err := json.Unmarshal(params, &in); err != nil {
+				return nil, errs.New(errs.EBadRequest, "provider.setup: invalid params: "+err.Error())
+			}
+		}
+		res, err := fleetd.SetupProvider(b, principal, in)
+		if err != nil {
+			var e *errs.Error
+			if errors.As(err, &e) {
+				return nil, e
+			}
+			return nil, errs.New(errs.EInternal, err.Error())
+		}
+		return res, nil
+	}
 }

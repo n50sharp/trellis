@@ -2,6 +2,7 @@
 // the node's core term.run gets the message's approved_by and terminal.out goes back via fleet.send.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -464,6 +465,110 @@ test("D5: the minion page answers GET /mission/api/context from the node's meter
     assert.equal((await fetch(`${base}/mission/static/context-meter.mjs`)).status, 200);
   } finally {
     await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R30 + D6: minion Welcome stores/keeps provider key via provider.setup + secret.list and serves live models via core egress", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-r30-"));
+  const configDir = path.join(dir, "config");
+  const stateDir = path.join(dir, "state");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+
+  const vaultSecrets = new Map<string, string>();
+  const rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const core = new FakeCore([]);
+  core.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    rpcCalls.push({ method, params });
+    if (method === "fleet.status") return { state: "connected", overlord: "ov-1" };
+    if (method === "secret.list") {
+      return [...vaultSecrets.keys()].map((name) => ({ name, scope: "node", revoked: null }));
+    }
+    if (method === "provider.setup") {
+      const provider = String(params.provider ?? "");
+      const key = typeof params.key === "string" ? params.key.trim() : "";
+      if (key) vaultSecrets.set(`provider.${provider}`, key);
+      const key_set = vaultSecrets.has(`provider.${provider}`) || vaultSecrets.has(provider);
+      return { ok: true, key_set };
+    }
+    throw new Error(`unexpected method ${method}`);
+  }) as never;
+
+  let egressHits = 0;
+  const sockDir = fs.mkdtempSync(path.join("/tmp", "wmp-eg-"));
+  const sockPath = path.join(sockDir, "core.sock");
+  const egressSrv = http.createServer((req, res) => {
+    egressHits += 1;
+    assert.equal(req.url, "/egress/nous/v1/models");
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id: `model-${egressHits}`, name: `Model ${egressHits}`, context_length: 200000 }] }));
+  });
+  await new Promise<void>((r) => egressSrv.listen(sockPath, r));
+
+  const w = await wireMinionPages({
+    port: core,
+    runner: null,
+    turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => [] }),
+    stateDir,
+    configDir,
+    coreEndpoint: sockPath,
+    onError() {},
+  } as never);
+  assert.ok(w);
+  try {
+    const base = `http://127.0.0.1:${w.handle.port}`;
+    // 1. Before any key: GET /ops/setup/provider -> key_set: false
+    const g0 = await fetch(`${base}/ops/setup/provider`);
+    assert.equal(g0.status, 200);
+    assert.equal(((await g0.json()) as { key_set: boolean }).key_set, false);
+
+    // 2. POST new key -> stored via provider.setup, key_set: true, key never in response
+    const p1 = await fetch(`${base}/ops/setup/provider`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "nous", base_url: "https://inference-api.nousresearch.com/v1", api: "openai-completions", model: "m1", key: "sk-minion-live" }),
+    });
+    const p1Text = await p1.text();
+    assert.equal(p1.status, 200);
+    assert.deepEqual(JSON.parse(p1Text), { ok: true, key_set: true });
+    assert.doesNotMatch(p1Text, /sk-minion-live/);
+    assert.equal(vaultSecrets.get("provider.nous"), "sk-minion-live");
+
+    // 3. GET /ops/setup/provider -> key_set: true (Welcome shows "A key is stored. Leave empty to keep it.")
+    const g1Text = await (await fetch(`${base}/ops/setup/provider`)).text();
+    assert.equal(JSON.parse(g1Text).key_set, true);
+    assert.doesNotMatch(g1Text, /sk-minion-live/);
+
+    // 4. POST empty key -> keeps old key, omits key in provider.setup call
+    const p2 = await fetch(`${base}/ops/setup/provider`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "nous", base_url: "https://inference-api.nousresearch.com/v1", api: "openai-completions", model: "m2" }),
+    });
+    assert.equal(p2.status, 200);
+    assert.deepEqual(await p2.json(), { ok: true, key_set: true });
+    assert.equal(vaultSecrets.get("provider.nous"), "sk-minion-live");
+    const setupCalls = rpcCalls.filter((c) => c.method === "provider.setup");
+    assert.equal(setupCalls.length, 2);
+    assert.equal("key" in setupCalls[1]!.params, false);
+
+    // 5. D6: GET /mission/api/welcome/models + refresh=1 through core egress socket
+    const m1Text = await (await fetch(`${base}/mission/api/welcome/models?provider=nous`)).text();
+    const m1 = JSON.parse(m1Text) as { source: string; models: Array<{ id: string }> };
+    assert.equal(m1.source, "live");
+    assert.equal(m1.models[0]?.id, "model-1");
+    assert.doesNotMatch(m1Text, /sk-minion-live/);
+
+    const m2 = (await (await fetch(`${base}/mission/api/welcome/models?provider=nous&refresh=1`)).json()) as { source: string; models: Array<{ id: string }> };
+    assert.equal(m2.source, "live");
+    assert.equal(m2.models[0]?.id, "model-2");
+    assert.equal(egressHits, 2);
+  } finally {
+    await w.close();
+    await new Promise<void>((r) => egressSrv.close(() => r()));
+    fs.rmSync(sockDir, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

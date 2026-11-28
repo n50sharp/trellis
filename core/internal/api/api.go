@@ -159,6 +159,7 @@ var MethodPermissions = map[string][]PrincipalType{
 	"release.apply":             {PermAux},
 	"term.run":                  {PermAux}, // spec 015: one owner-approved terminal command (ui.go, term package)
 	"fleet.invites":             {PermAux}, // spec 015: invites with their node state (ui.go)
+	"provider.setup":            {PermAux}, // R30: store/rotate provider key in vault & upsert egress profile (serve_egress.go)
 	"backup.run":                {PermAux, PermAdmin},
 	"backup.status":             {PermAux, PermAdmin},
 	"realm.status":              {PermAux, PermAdmin},
@@ -1010,6 +1011,15 @@ func (s *Server) dispatch(ctx context.Context, principal, method string, params 
 		return s.dispatchFleet(ctx, principal, method, params) // fleet.go (T067)
 	case "term.run", "fleet.invites":
 		return s.dispatchUI(ctx, method, params) // ui.go (spec 015)
+	case "provider.setup":
+		if fn := s.registered(method); fn != nil {
+			res, e := fn(ctx, principal, params)
+			if e != nil {
+				return nil, rpcCodeApplication(e), e
+			}
+			return res, 0, nil
+		}
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "provider setup is not configured on this node")
 	case "pane.open", "pane.snapshot", "pane.act", "pane.lease", "pane.list":
 		return s.dispatchPane(ctx, principal, method, params) // pane_tools.go (agent pane tools via aux)
 	default:

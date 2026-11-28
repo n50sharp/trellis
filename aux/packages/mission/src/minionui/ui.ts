@@ -83,6 +83,16 @@ export interface MinionUiDeps {
   agents?: string[];
   /** D5: the node's context meter behind GET /mission/api/context; default: the node's own (nodeContextMeter). */
   contextMeter?: ContextMeterPort;
+  /** D6: the live model list of a provider (models_catalog.ts); absent -> /mission/api/welcome/models answers 404. */
+  models?: {
+    list(provider: string, opts?: { refresh?: boolean }): Promise<unknown>;
+    info?(provider: string, model: string): { context_window?: number; max_output?: number } | undefined;
+  };
+  /** R30: store/rotate a provider key in the core vault & upsert its egress profile. */
+  providerSetup?: {
+    get(provider?: string): Promise<{ provider: string; base_url?: string; key_set: boolean }>;
+    post(body: Record<string, unknown>): Promise<{ ok: boolean; key_set: boolean }>;
+  };
 }
 
 export interface MinionUi {
@@ -153,7 +163,13 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   });
   const welcomeFile = path.join(deps.stateDir, "welcome.json");
   const joinFile = path.join(deps.stateDir, "minion-join.json");
-  const welcome = deps.welcome ?? createWelcome({ stateDir: deps.stateDir, configDir: deps.configDir, now, ...(deps.agents ? { agents: deps.agents } : {}) });
+  const welcome = deps.welcome ?? createWelcome({
+    stateDir: deps.stateDir,
+    configDir: deps.configDir,
+    now,
+    ...(deps.models?.info ? { modelInfo: (provider, model) => deps.models!.info!(provider, model) } : {}),
+    ...(deps.agents ? { agents: deps.agents } : {}),
+  });
 
   const readRecord = (): Partial<SetupRecord> | null => readJsonFile(welcomeFile) as Partial<SetupRecord> | null;
   const welcomeDone = (r: Partial<SetupRecord> | null): boolean => typeof r?.name === "string" && r.name.trim() !== "";
@@ -259,6 +275,24 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (p === "/mission/api/flow/reset" && m === "POST") return json(res, 200, await reset((await readBody(req)).confirm)), true;
       if (p === "/mission/api/welcome" && m === "GET") return json(res, 200, await welcome.get()), true;
       if (p === "/mission/api/welcome" && m === "PUT") return json(res, 200, await saveWelcome(await readBody(req), by)), true;
+      if (p === "/mission/api/welcome/models" && m === "GET") {
+        if (!deps.models) throw err("E_NOT_FOUND", "no model list on this node");
+        const u = new URL(req.url ?? "/", "http://x");
+        const refresh = u.searchParams.get("refresh") === "1";
+        const provider = u.searchParams.get("provider") ?? "";
+        const catalog = await deps.models.list(provider, { refresh });
+        if (welcome.reconcileLiveModels && catalog && typeof catalog === "object") {
+          try {
+            await welcome.reconcileLiveModels(
+              provider,
+              catalog as { source?: string; models?: Array<{ id: string; label?: string; context_window?: number; max_output?: number }> },
+            );
+          } catch {
+            /* reconciliation is best effort; serving the list stays primary */
+          }
+        }
+        return json(res, 200, catalog), true;
+      }
       if (p === "/mission/api/join" && m === "GET") return json(res, 200, await joinView()), true;
       if (p === "/mission/api/join" && m === "POST") {
         saveJoinLine(await readBody(req));
@@ -286,11 +320,19 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const say = await deps.chat.ask(text);
         return json(res, 200, { msg_id: `m-${Date.now()}`, say, patch: null }), true;
       }
-      if (p === "/ops/setup/provider" && m === "GET") return json(res, 200, { provider: "", key_set: false }), true;
+      if (p === "/ops/setup/provider" && m === "GET") {
+        const reqProvider = new URL(req.url ?? "/", "http://x").searchParams.get("provider")?.trim() ?? "";
+        const provider = reqProvider || (await welcome.get().catch(() => ({ provider: "" }))).provider || "";
+        if (deps.providerSetup) return json(res, 200, await deps.providerSetup.get(provider)), true;
+        return json(res, 200, { provider, key_set: false }), true;
+      }
       if (p === "/ops/setup/provider" && m === "POST") {
         const b = await readBody(req);
-        // The vault lives in the core; a minion has no aux call that stores a key, so refuse rather than drop it.
-        if (typeof b.key === "string" && b.key.trim() !== "") throw err("E_UNAVAILABLE", "The AI key cannot be stored from the minion page yet. Leave it empty.");
+        if (deps.providerSetup) {
+          const out = await deps.providerSetup.post(b);
+          return json(res, 200, { ok: Boolean(out.ok), key_set: Boolean(out.key_set) }), true;
+        }
+        if (typeof b.key === "string" && b.key.trim() !== "") throw err("E_UNAVAILABLE", "The AI key cannot be stored without a core connection.");
         return json(res, 200, { ok: true, key_set: false }), true;
       }
       json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });

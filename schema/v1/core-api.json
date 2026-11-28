@@ -949,6 +949,27 @@
       "params": {},
       "result": {}
     },
+    "provider.setup": {
+      "implemented": true,
+      "permissions": [
+        "X"
+      ],
+      "params_type": "fleetd.ProviderSetupInput",
+      "result_type": "fleetd.ProviderSetupResult",
+      "params": {
+        "api": "string",
+        "base_url": "string",
+        "key": "string",
+        "key_header": "string",
+        "key_scheme": "string",
+        "model": "string",
+        "provider": "string"
+      },
+      "result": {
+        "key_set": "bool",
+        "ok": "bool"
+      }
+    },
     "realm.promote": {
       "implemented": true,
       "permissions": [
@@ -1574,6 +1595,19 @@
     },
     "fleetd.InvitesResult": {
       "invites": "[]fleetd.InviteRow"
+    },
+    "fleetd.ProviderSetupInput": {
+      "api": "string",
+      "base_url": "string",
+      "key": "string",
+      "key_header": "string",
+      "key_scheme": "string",
+      "model": "string",
+      "provider": "string"
+    },
+    "fleetd.ProviderSetupResult": {
+      "key_set": "bool",
+      "ok": "bool"
     },
     "fleetd.RealmStatus": {
       "addr": "string",
