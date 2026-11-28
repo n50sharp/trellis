@@ -153,3 +153,33 @@ func TestInstallShUserUninstallRemovesUserFilesOnly(t *testing.T) {
 		t.Error("purge left the data dir")
 	}
 }
+
+// R33 card 4a: --isolation belongs to a user install only; a system install already has per-agent accounts.
+func TestInstallShIsolationOnlyWithUserMode(t *testing.T) {
+	home := t.TempDir()
+	out, code := runSh(t, home, "", "--mode", "system", "--isolation", "--check")
+	if code != 2 || !strings.Contains(out, "--isolation adds the admin helper to a user install") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	out, code = runSh(t, home, "", "--mode", "user", "--isolation", "--check")
+	if code != 0 {
+		t.Fatalf("user --isolation --check: exit %d: %s", code, out)
+	}
+}
+
+// Without --isolation the script never mentions running the helper installer in a path it takes; the flag is the only switch.
+func TestInstallShHelperStepIsGatedByIsolation(t *testing.T) {
+	b, err := os.ReadFile(installSh(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, `"$BIN/trellis-priv" install`)
+	if i < 0 {
+		t.Fatal("no helper install step")
+	}
+	gate := strings.LastIndex(s[:i], `if [ "$ISOLATION" = 1 ]`)
+	if gate < 0 || strings.Contains(s[gate:i], "\nfi\n") {
+		t.Fatal("helper install is not inside an ISOLATION=1 branch")
+	}
+}

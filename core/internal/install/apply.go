@@ -34,6 +34,17 @@ func CheckNoRunningSystemInstall(e Env, r Runner) error {
 type ApplyOptions struct {
 	Runner Runner
 	DryRun bool // check and report; write and start nothing
+
+	// Test seams for ApplyIsolation: where the helper exe and the systemd units are written (empty = the real paths).
+	ExeDirOverride  string
+	UnitDirOverride string
+}
+
+func (o ApplyOptions) destOverride(dst string) string {
+	if o.ExeDirOverride == "" {
+		return dst
+	}
+	return filepath.Join(o.ExeDirOverride, filepath.Base(dst))
 }
 
 // Apply installs a user-mode layout: writes the unit (Linux) or task XML (Windows) and registers and starts it.

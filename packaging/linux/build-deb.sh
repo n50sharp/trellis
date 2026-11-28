@@ -48,7 +48,9 @@ umask 022
 chmod 0755 "${STAGE}"
 
 install -d "${STAGE}/DEBIAN" "${STAGE}/opt/trellis/bin" "${STAGE}/etc/trellis" "${STAGE}/lib/systemd/system"
-for b in trellisd trellis-boot; do
+# trellis-priv (R33 card 4a, the optional admin helper) is shipped when built; install.sh --isolation needs it.
+for b in trellisd trellis-boot trellis-priv; do
+  [[ -f "${BIN}/${b}" ]] || continue
   install -m 0755 "${BIN}/${b}" "${STAGE}/opt/trellis/bin/${b}"
   if [[ -f "${BIN}/${b}.sig.json" ]]; then
     install -m 0644 "${BIN}/${b}.sig.json" "${STAGE}/opt/trellis/bin/${b}.sig.json"

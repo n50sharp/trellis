@@ -59,6 +59,7 @@ type Layout struct {
 	BinDir, StateDir, ConfigDir, PolicyDir, ConfigFile   string
 	OwnerKeysPath, Ledger, LogPath, AuxEndpoint, UnitDir string
 	HomesDir, WorkspacesDir                              string // user mode only: agents are the same OS user, their homes are subfolders
+	DataRoot                                             string // user mode only: the Trellis state dir the admin helper may touch (holds core/, agents/, ws/)
 	ServiceName, TaskName                                string // Windows service (system) / task (user)
 }
 
@@ -98,7 +99,7 @@ func LayoutFor(mode Mode, e Env) (Layout, error) {
 		l.BinDir, l.StateDir, l.ConfigDir = join(g, root, "bin"), join(g, root, "core"), join(g, root, "config")
 		l.PolicyDir, l.LogPath = join(g, root, "config", "policy"), join(g, root, "logs", "boot.log")
 		l.AuxEndpoint, l.TaskName = windowsPipe, UserTaskName
-		l.HomesDir, l.WorkspacesDir = join(g, root, "agents"), join(g, root, "ws")
+		l.HomesDir, l.WorkspacesDir, l.DataRoot = join(g, root, "agents"), join(g, root, "ws"), root
 	case mode == ModeUser:
 		if e.Home == "" {
 			return l, errors.New("cannot find your home directory to install under")
@@ -107,7 +108,7 @@ func LayoutFor(mode Mode, e Env) (Layout, error) {
 		cfgBase := orDefault(e.XDGConfigHome, join(g, e.Home, ".config"))
 		l.BinDir, l.StateDir, l.ConfigDir = join(g, data, "bin"), join(g, data, "core"), join(g, cfgBase, "trellis")
 		l.PolicyDir, l.LogPath, l.UnitDir = join(g, l.ConfigDir, "policy"), join(g, data, "logs", "boot.log"), join(g, cfgBase, "systemd", "user")
-		l.HomesDir, l.WorkspacesDir = join(g, data, "agents"), join(g, data, "ws")
+		l.HomesDir, l.WorkspacesDir, l.DataRoot = join(g, data, "agents"), join(g, data, "ws"), data
 		if e.XDGRuntimeDir != "" {
 			l.AuxEndpoint = join(g, e.XDGRuntimeDir, "trellis", "aux.sock")
 		} else {

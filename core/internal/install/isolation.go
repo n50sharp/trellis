@@ -1,0 +1,241 @@
+package install
+
+// Isolation = the optional admin helper `trellis-priv` (R33 card 4a, docs/spec/notes/r33-user-level-services.md
+// Option B). `trellis-boot install --isolation` / `install.sh --isolation` / `install.ps1 -Isolation` run ONE admin step:
+// a root-owned copy of the helper and a socket-activated systemd unit (Linux) or a LocalSystem service (Windows).
+// Nothing here is rendered or run unless isolation was asked for.
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Helper install locations: root-owned directories, because root runs the file and a user-writable copy would be a
+// privilege escalation.
+const (
+	LinuxPrivExe   = "/usr/local/libexec/trellis/trellis-priv"
+	WindowsPrivExe = `C:\Program Files\Trellis\priv\trellis-priv.exe`
+	WindowsPrivSvc = "TrellisPriv"
+	systemdDir     = "/etc/systemd/system"
+)
+
+// IsolationSpec is who the helper serves and what it may touch.
+type IsolationSpec struct {
+	GOOS     string
+	OwnerUID int    // Linux
+	OwnerGID int    // Linux
+	OwnerSID string // Windows
+	Root     string // the owner's Trellis state dir (Layout.DataRoot)
+	HomesDir string // Layout.HomesDir
+}
+
+// SpecFor builds the spec for a user-mode layout and an owner.
+func SpecFor(l Layout, uid, gid int, sid string) (IsolationSpec, error) {
+	if l.Mode != ModeUser || l.DataRoot == "" {
+		return IsolationSpec{}, errors.New("isolation is added to a user-level install; this layout has no state dir for the helper")
+	}
+	sp := IsolationSpec{GOOS: l.GOOS, OwnerUID: uid, OwnerGID: gid, OwnerSID: sid, Root: l.DataRoot, HomesDir: l.HomesDir}
+	return sp, sp.validate()
+}
+
+func (s IsolationSpec) validate() error {
+	if s.GOOS == "windows" {
+		if !strings.HasPrefix(s.OwnerSID, "S-1-") || strings.ContainsAny(s.OwnerSID, " \t\"") {
+			return fmt.Errorf("owner SID %q is not a SID", s.OwnerSID)
+		}
+	} else if s.OwnerUID <= 0 {
+		return fmt.Errorf("owner uid %d: the helper serves a normal user, not root", s.OwnerUID)
+	}
+	if s.Root == "" || s.HomesDir == "" {
+		return errors.New("the helper needs the state dir and the homes dir")
+	}
+	return nil
+}
+
+// PrivServeArgs are the arguments of `trellis-priv serve` for this owner.
+func (s IsolationSpec) PrivServeArgs() []string {
+	if s.GOOS == "windows" {
+		return []string{"serve", "--owner-sid", s.OwnerSID, "--root", s.Root, "--homes-dir", s.HomesDir}
+	}
+	return []string{"serve", "--stdio", "--owner-uid", fmt.Sprint(s.OwnerUID), "--root", s.Root, "--homes-dir", s.HomesDir}
+}
+
+// SocketName and ServiceName are the unit names for one owner: a socket-activated unit per uid.
+func (s IsolationSpec) SocketName() string { return fmt.Sprintf("trellis-priv-%d.socket", s.OwnerUID) }
+func (s IsolationSpec) ServiceName() string {
+	return fmt.Sprintf("trellis-priv-%d@.service", s.OwnerUID)
+}
+
+// SystemdSocketUnit renders the root socket unit: /run/trellis-priv/<uid>.sock owned by the owner, mode 0600.
+// Accept=yes starts one helper per connection, which serves exactly one request and exits.
+func SystemdSocketUnit(s IsolationSpec) string {
+	return fmt.Sprintf(`[Unit]
+Description=Trellis admin helper socket for uid %[1]d (isolation)
+
+[Socket]
+ListenStream=/run/trellis-priv/%[1]d.sock
+SocketUser=%[1]d
+SocketGroup=%[2]d
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target
+`, s.OwnerUID, s.OwnerGID)
+}
+
+// SystemdServiceUnit renders the per-connection service the socket starts. The helper only accepts the owner uid and
+// the three account/ACL ops; it never runs a command it was handed.
+func SystemdServiceUnit(s IsolationSpec) string {
+	var args []string
+	for _, a := range s.PrivServeArgs() {
+		args = append(args, sdq(a))
+	}
+	return fmt.Sprintf(`[Unit]
+Description=Trellis admin helper for uid %d (one request per connection)
+
+[Service]
+User=root
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ExecStart=%s %s
+TimeoutStartSec=60s
+RuntimeMaxSec=120s
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+`, s.OwnerUID, sdq(LinuxPrivExe), strings.Join(args, " "))
+}
+
+// WindowsPrivBinPath is the `sc.exe create binPath=` value: the root-owned exe and its arguments.
+func WindowsPrivBinPath(s IsolationSpec) string {
+	q := func(a string) string { return `"` + strings.ReplaceAll(a, `"`, `\"`) + `"` }
+	parts := []string{q(WindowsPrivExe)}
+	for _, a := range s.PrivServeArgs() {
+		parts = append(parts, q(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+// IsolationFiles lists the files and registrations ApplyIsolation makes, for a --dry-run / --check report.
+func IsolationFiles(s IsolationSpec) []string {
+	if s.GOOS == "windows" {
+		return []string{WindowsPrivExe, "service " + WindowsPrivSvc + " (LocalSystem)"}
+	}
+	return []string{LinuxPrivExe, filepath.Join(systemdDir, s.SocketName()), filepath.Join(systemdDir, s.ServiceName())}
+}
+
+// ApplyIsolation does the one admin step. srcExe is the downloaded, checksum-verified trellis-priv; it is copied to a
+// root-owned path first. It must run as root (Linux) or elevated (Windows); the caller has checked that.
+func ApplyIsolation(s IsolationSpec, srcExe string, o ApplyOptions) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if o.Runner == nil {
+		o.Runner = ExecRunner{}
+	}
+	if o.DryRun {
+		return nil
+	}
+	dst := LinuxPrivExe
+	if s.GOOS == "windows" {
+		dst = WindowsPrivExe
+	}
+	if err := copyExe(srcExe, o.destOverride(dst)); err != nil {
+		return err
+	}
+	if s.GOOS == "windows" {
+		return applyIsolationWindows(s, o.Runner)
+	}
+	dir := o.UnitDirOverride
+	if dir == "" {
+		dir = systemdDir
+	}
+	for name, body := range map[string]string{s.SocketName(): SystemdSocketUnit(s), s.ServiceName(): SystemdServiceUnit(s)} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	for _, c := range [][]string{{"daemon-reload"}, {"enable", "--now", s.SocketName()}} {
+		if out, err := o.Runner.Run("systemctl", c...); err != nil {
+			return fmt.Errorf("systemctl %s: %w: %s", c[0], err, strings.TrimSpace(out))
+		}
+	}
+	return nil
+}
+
+func applyIsolationWindows(s IsolationSpec, r Runner) error {
+	_, _ = r.Run("sc.exe", "stop", WindowsPrivSvc)
+	_, _ = r.Run("sc.exe", "delete", WindowsPrivSvc)
+	if out, err := r.Run("sc.exe", "create", WindowsPrivSvc, "binPath=", WindowsPrivBinPath(s), "obj=", "LocalSystem", "start=", "auto", "DisplayName=", "Trellis admin helper"); err != nil {
+		return fmt.Errorf("sc create %s: %w: %s", WindowsPrivSvc, err, strings.TrimSpace(out))
+	}
+	if out, err := r.Run("sc.exe", "start", WindowsPrivSvc); err != nil {
+		return fmt.Errorf("sc start %s: %w: %s", WindowsPrivSvc, err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// RemoveIsolation stops and removes the helper and its units; the owner's Trellis state is not touched.
+func RemoveIsolation(s IsolationSpec, o ApplyOptions) error {
+	if o.Runner == nil {
+		o.Runner = ExecRunner{}
+	}
+	if s.GOOS == "windows" {
+		_, _ = o.Runner.Run("sc.exe", "stop", WindowsPrivSvc)
+		_, _ = o.Runner.Run("sc.exe", "delete", WindowsPrivSvc)
+		return removeIfThere(o.destOverride(WindowsPrivExe))
+	}
+	dir := o.UnitDirOverride
+	if dir == "" {
+		dir = systemdDir
+	}
+	_, _ = o.Runner.Run("systemctl", "disable", "--now", s.SocketName())
+	for _, n := range []string{s.SocketName(), s.ServiceName()} {
+		if err := removeIfThere(filepath.Join(dir, n)); err != nil {
+			return err
+		}
+	}
+	_, _ = o.Runner.Run("systemctl", "daemon-reload")
+	return removeIfThere(o.destOverride(LinuxPrivExe))
+}
+
+func removeIfThere(p string) error {
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func copyExe(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp := dst + ".new"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}

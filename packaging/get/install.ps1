@@ -51,7 +51,8 @@ param(
     [switch]$Check,
     [switch]$Overlord,
     [string]$AuthKeyFile = '',
-    [ValidateSet('user', 'system')][string]$Mode = 'user'
+    [ValidateSet('user', 'system')][string]$Mode = 'user',
+    [switch]$Isolation   # R33 card 4a: also install the optional admin helper trellis-priv (one UAC prompt) so agents get their own OS accounts
 )
 
 $ErrorActionPreference = 'Stop'
@@ -261,6 +262,7 @@ function Install-Trellis {
         if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { Fail 3 'install.ps1 is for Windows; use install.sh on Linux' }
         if ($arch -ne 'AMD64') { Fail 3 "unsupported architecture $arch (amd64 only)" }
         if ($Mode -eq 'system' -and -not (Test-Admin)) { Fail 3 'run as Administrator (or leave out -Mode system to install for your user, no admin needed)' }
+        if ($Isolation -and $Mode -ne 'user') { Fail 2 '-Isolation adds the admin helper to a user install; leave out -Mode system (a system install already has isolation)' }
         if ($Mode -eq 'user') { Assert-NoRunningSystemInstall }
     }
     $work = Join-TrellisPath ([System.IO.Path]::GetTempPath()) ('trellis-install-' + [guid]::NewGuid().ToString('N'))
@@ -270,7 +272,7 @@ function Install-Trellis {
         Get-TrellisFile $j 'SHA256SUMS' (Join-TrellisPath $work 'SHA256SUMS')
         $wantSums = if ($Overlord) { Get-TrellisSha256 (Join-TrellisPath $work 'SHA256SUMS') } else { $j.sums_sha256 }
         $sums = Read-TrellisSums (Join-TrellisPath $work 'SHA256SUMS') $wantSums
-        $names = @('windows-amd64/trellisd.exe', 'windows-amd64/trellis-boot.exe') +
+        $names = @('windows-amd64/trellisd.exe', 'windows-amd64/trellis-boot.exe') + $(if ($Isolation) { @('windows-amd64/trellis-priv.exe') } else { @() }) +
             @($sums.Keys | Where-Object { $_ -like 'policy/*' -and $_ -notlike '*.sig.json' } | Sort-Object)
         foreach ($n in $names) {
             $dest = Join-TrellisPath $work ($n -replace '/', [System.IO.Path]::DirectorySeparatorChar)
@@ -414,6 +416,17 @@ function Install-Trellis {
             $userInstallArgs = @('install', '--mode', 'user')
             & $boot @userInstallArgs | Out-Host
             if ($LASTEXITCODE -ne 0) { Fail 6 'cannot register the per-user logon task (trellis-boot install --mode user failed)' }
+            if ($Isolation) {
+                # R33 card 4a: the ONE admin step. trellis-priv copies itself to Program Files and registers a LocalSystem service
+                # whose pipe only your SID may open. It serves account.create/delete and acl.apply under your Trellis folder, nothing else.
+                $privExe = Join-TrellisPath $Bin 'trellis-priv.exe'
+                $ownerSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                $privArgs = @('install', '--owner-sid', $ownerSid, '--root', $DataDir, '--homes-dir', (Join-TrellisPath $DataDir 'agents'))
+                $privLine = ($privArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
+                $privProc = Start-Process -FilePath $privExe -ArgumentList $privLine -Verb RunAs -Wait -PassThru
+                if ($privProc.ExitCode -ne 0) { Fail 6 'cannot install the admin helper (trellis-priv install failed or the Windows admin prompt was declined); Trellis itself is installed and runs as your user' }
+                Write-Host 'trellis install: isolation on: admin helper installed (service TrellisPriv)'
+            }
         } else {
         # Start-Service blocks and throws when the service stays StartPending: report the state and the boot.log tail.
         try { Start-Service -Name $ServiceName }

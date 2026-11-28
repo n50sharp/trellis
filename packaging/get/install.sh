@@ -9,6 +9,7 @@
 #   sh install.sh --from <dir> <join-arg>    same, from an offline bundle dir (SHA256SUMS + .deb); same checks
 #   sh install.sh --uninstall [--purge]      remove the service, binaries, agent users/homes; --purge removes state
 #   sh install.sh --check                    exit 0 when no service, binary, user or state is left, else 1
+#   --isolation                              add the optional admin helper to a user install (one sudo step): agents get their own OS accounts
 #   --mode user|system                       user (default, R33): `systemd --user` unit, files under ~/.local/share/trellis and
 #                                            ~/.config/trellis, no root. system: the root install above. Not both at once: a user
 #                                            install refuses (exit 3) while the system unit is running.
@@ -173,6 +174,10 @@ unpack_user() {
 		[ -f "$x/opt/trellis/bin/$b" ] || die 6 "package has no $b"
 		cp -f "$x/opt/trellis/bin/$b" "$BIN/$b.new" && chmod 0755 "$BIN/$b.new" && mv -f "$BIN/$b.new" "$BIN/$b"
 	done
+	if [ "$ISOLATION" = 1 ]; then
+		[ -f "$x/opt/trellis/bin/trellis-priv" ] || die 6 "package has no trellis-priv (needed for --isolation)"
+		cp -f "$x/opt/trellis/bin/trellis-priv" "$BIN/trellis-priv.new" && chmod 0755 "$BIN/trellis-priv.new" && mv -f "$BIN/trellis-priv.new" "$BIN/trellis-priv"
+	fi
 	[ ! -d "$x/etc/trellis/policy" ] || cp -R "$x/etc/trellis/policy/." "$ETC/policy/"
 }
 
@@ -287,6 +292,15 @@ install_main() {
 		if [ "$NO_SERVICE" != 1 ]; then
 			"$BIN/trellis-boot" install --mode user || die 6 "cannot install the user unit $UNIT"
 			systemctl_ restart "$UNIT" || die 6 "cannot start $UNIT"
+		fi
+		if [ "$ISOLATION" = 1 ]; then
+			# R33 card 4a: the ONE admin step. trellis-priv copies itself to a root-owned path and enables a socket-activated
+			# unit whose socket only your uid may open. It serves account.create/delete and acl.apply under your Trellis folder.
+			DATA_ROOT=$(dirname "$STATE")
+			if [ "$(id -u)" = 0 ]; then SUDO=; else SUDO=sudo; fi
+			$SUDO "$BIN/trellis-priv" install --owner-uid "$(id -u)" --root "$DATA_ROOT" --homes-dir "$DATA_ROOT/agents" --src "$BIN/trellis-priv" ||
+				die 6 "cannot install the admin helper (trellis-priv install failed); Trellis itself is installed and runs as your user"
+			echo "trellis install: isolation on: admin helper installed (trellis-priv-$(id -u).socket)"
 		fi
 	else
 		systemctl_ daemon-reload || true
@@ -547,7 +561,7 @@ uninstall_main() {
 	return 0
 }
 
-MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0 IMODE=user IMODE_SET=0
+MODE=install FROM= JOIN_ARG= PURGE=0 NO_SERVICE=0 IMODE=user IMODE_SET=0 ISOLATION=0
 # The test-only TRELLIS_ROOT prefix predates user mode and means a rooted fake system tree: keep it on system mode unless --mode says otherwise.
 [ -z "$ROOT" ] || IMODE=system
 while [ $# -gt 0 ]; do
@@ -556,6 +570,7 @@ while [ $# -gt 0 ]; do
 	--check) MODE=check ;;
 	--purge) PURGE=1 ;;
 	--no-service) NO_SERVICE=1 ;;
+	--isolation) ISOLATION=1 ;;
 	--mode)
 		[ $# -ge 2 ] || die 2 "--mode needs user or system"
 		case "$2" in user | system) IMODE=$2 IMODE_SET=1 ;; *) die 2 "--mode must be user (default, no root) or system (isolation, needs root), not $2" ;; esac
@@ -580,6 +595,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ "$PURGE" = 0 ] || [ "$MODE" = uninstall ] || die 2 "--purge goes with --uninstall"
+[ "$ISOLATION" = 0 ] || [ "$IMODE" = user ] || die 2 "--isolation adds the admin helper to a user install; --mode system already has isolation"
 [ "$MODE" != check ] || [ -z "$JOIN_ARG" ] || die 2 "--check takes no join argument"
 [ "$(uname -s)" = Linux ] || die 3 "install.sh is for Linux; use install.ps1 on Windows"
 # Run as root with no --mode (the install line printed by `trellisd node invite` is `sudo sh install.sh <join-arg>`): keep today's system install.

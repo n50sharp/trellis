@@ -1,7 +1,7 @@
 # Install Trellis as your normal user (R33, v0.10.5)
 
 Decided 28 Nov 2026: **normal user by default, optional Isolation switch** (plan: `docs/spec/notes/r33-user-level-services.md`).
-This page is card 1: install and start. Per-agent accounts, the vault key and the Isolation switch are later cards.
+This page is card 1 (install and start) plus card 4a (the optional admin helper). Launch-as, the vault key and the Welcome-page Isolation switch are later cards.
 
 ## Two modes
 
@@ -63,3 +63,35 @@ own install, and on Windows the default aux pipe name is shared, so only one use
 
 `trellis-boot` keeps last-known-good, probation (3 failed starts) and rollback in the user `bin` folder, no admin: Linux
 renames in place, Windows renames the running `trellisd.exe` aside and writes the new one, then restarts.
+
+## Isolation: the optional admin helper `trellis-priv` (R33 card 4a)
+
+Off by default. One extra admin step gives every agent its own OS account again.
+
+```
+sh install.sh --isolation <join-arg>        # Linux: one sudo prompt at the end
+.\install.ps1 -Isolation <join-arg>         # Windows: one UAC prompt at the end
+```
+
+What the admin step installs (nothing else, and only with the flag):
+
+| | Linux | Windows |
+|---|---|---|
+| binary | `/usr/local/libexec/trellis/trellis-priv` (root-owned copy, never your user-writable one) | `C:\Program Files\Trellis\priv\trellis-priv.exe` |
+| unit | `trellis-priv-<uid>.socket` + `trellis-priv-<uid>@.service` (systemd, socket-activated, one process per request) | service `TrellisPriv` (LocalSystem) |
+| endpoint | `/run/trellis-priv/<uid>.sock`, owned by you, mode 0600 | `\\.\pipe\trellis-priv-<your SID>`, ACL: your SID and SYSTEM |
+
+The helper answers three requests, one per connection, as JSON, and nothing else (anything else is refused):
+
+- `account.create {name}` / `account.delete {name}`: only names matching `trellis-a-[a-z0-9-]{1,32}`.
+- `acl.apply {path, account, rights: read|write}`: only for paths inside your Trellis folder (`~/.local/share/trellis`, `%LOCALAPPDATA%\Trellis`), after symlinks are resolved.
+- It checks the caller again (kernel peer uid on Linux, token SID on Windows) and logs every request and answer. Your core also writes each request and answer to the ledger (`priv.request`, `priv.answer`).
+- `launch.as` (start an agent process as its account) is **not in this version** (card 4b): the helper answers `not_implemented`.
+
+The core finds the helper at start (socket/pipe present and the version handshake answers). With it, `accounts` creates the
+agent account, makes the home and workspace as you, and asks the helper to grant that account access. Without it the core
+logs once "no admin helper" and keeps same-user mode.
+
+Known limits of this card: on Linux the agent account must be able to walk down to its home, so the folders above your Trellis
+folder (for example `~/.local/share`) must allow it; the helper cannot change anything outside the Trellis folder. Starting
+the agent as its account is card 4b. Remove the helper with `trellis-priv uninstall` (same owner flags, as admin).

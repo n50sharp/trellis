@@ -63,7 +63,10 @@ type Config struct {
 	Principal     string
 	// SameUser: create no OS account; agents run as the user running core (R33 card 2).
 	SameUser bool
-	Now      func() time.Time
+	// Helper: the optional admin helper `trellis-priv` (R33 card 4a). When set and SameUser is false, accounts and
+	// ACLs go through it instead of useradd/net user in this process. Nil means core must be privileged itself.
+	Helper PrivHelper
+	Now    func() time.Time
 }
 
 // DefaultConfig returns the standard host paths for the current OS (architecture 3.3, 3.4).
@@ -191,6 +194,9 @@ func (m *Manager) Credential(name string) (string, error) {
 	if m.cfg.SameUser {
 		return "", errs.New(errs.EUnavailable, "accounts: same-user mode has no agent credential")
 	}
+	if m.cfg.Helper != nil {
+		return "", errs.New(errs.EUnavailable, "accounts: with the admin helper the agent logon is launch-as (R33 card 4b), not a stored credential")
+	}
 	return m.credentialOS(name)
 }
 
@@ -256,9 +262,12 @@ func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 	}
 	var ag Agent
 	var err error
-	if m.cfg.SameUser {
+	switch {
+	case m.cfg.SameUser:
 		ag, err = m.createSameUser(name)
-	} else {
+	case m.cfg.Helper != nil:
+		ag, err = m.createViaHelper(ctx, name)
+	default:
 		ag, err = m.createOS(ctx, name)
 	}
 	if err != nil {
@@ -267,9 +276,12 @@ func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 	if err := m.recordCreated(ctx, ag); err != nil {
 		// Roll back OS user, home, workspace, and cred file so a retry does not hit E_CONFLICT.
 		var rbErr error
-		if m.cfg.SameUser {
+		switch {
+		case m.cfg.SameUser:
 			_, _, _, rbErr = m.removeSameUser(name, false)
-		} else {
+		case m.cfg.Helper != nil:
+			_, _, _, rbErr = m.removeViaHelper(context.WithoutCancel(ctx), name, false)
+		default:
 			_, _, _, rbErr = m.removeOS(context.WithoutCancel(ctx), name, false)
 		}
 		if rbErr != nil {
@@ -288,6 +300,9 @@ func (m *Manager) List(ctx context.Context) ([]Agent, error) {
 	if m.cfg.SameUser {
 		return m.listSameUser()
 	}
+	if m.cfg.Helper != nil {
+		return m.listViaHelper(ctx)
+	}
 	return m.listOS(ctx)
 }
 
@@ -305,9 +320,12 @@ func (m *Manager) Remove(ctx context.Context, name string, archive bool) (string
 	var archivePath string
 	var removed bool
 	var err error
-	if m.cfg.SameUser {
+	switch {
+	case m.cfg.SameUser:
 		ag, archivePath, removed, err = m.removeSameUser(name, archive)
-	} else {
+	case m.cfg.Helper != nil:
+		ag, archivePath, removed, err = m.removeViaHelper(ctx, name, archive)
+	default:
 		ag, archivePath, removed, err = m.removeOS(ctx, name, archive)
 	}
 	if !removed {
