@@ -3,6 +3,7 @@
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
 import { makeSharedEventSource } from "./shared-es.mjs";
+import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
@@ -381,6 +382,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   let assistHandle = null;
   let terminalHandle = null;
   let drawerTabs = null;
+  const pageLoader = createPageLoader(doc);
 
   function activeFetch() {
     return state.sampleMode ? makeSampleFetch(state.board) : doFetch;
@@ -563,8 +565,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function submitArchive() {
     if (!doFetch || !state.selectedId || state.archiving || state.sampleMode) return false;
     state.archiving = true;
-    if (el.archiveConfirmBtn) el.archiveConfirmBtn.disabled = true;
+    setButtonLoading(el.archiveConfirmBtn, true);
     if (el.archiveCancelBtn) el.archiveCancelBtn.disabled = true;
+    pageLoader.start();
     setArchiveDialogError("");
     try {
       await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/archive`, {
@@ -581,7 +584,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return false;
     } finally {
       state.archiving = false;
-      if (el.archiveConfirmBtn) el.archiveConfirmBtn.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(el.archiveConfirmBtn, false);
       if (el.archiveCancelBtn) el.archiveCancelBtn.disabled = false;
     }
   }
@@ -589,8 +593,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function submitCleanup() {
     if (!doFetch || state.cleaning || state.sampleMode) return false;
     state.cleaning = true;
-    if (el.cleanupConfirmBtn) el.cleanupConfirmBtn.disabled = true;
+    setButtonLoading(el.cleanupConfirmBtn, true);
     if (el.cleanupCancelBtn) el.cleanupCancelBtn.disabled = true;
+    pageLoader.start();
     setCleanupDialogError("");
     try {
       const keep = state.selectedId ? [state.selectedId] : [];
@@ -608,7 +613,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return false;
     } finally {
       state.cleaning = false;
-      if (el.cleanupConfirmBtn) el.cleanupConfirmBtn.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(el.cleanupConfirmBtn, false);
       if (el.cleanupCancelBtn) el.cleanupCancelBtn.disabled = false;
     }
   }
@@ -616,7 +622,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function restoreSelectedMission() {
     if (!doFetch || !state.selectedId || !state.selectedMission?.archived || state.restoring || state.sampleMode) return false;
     state.restoring = true;
-    if (el.restoreMissionBtn) el.restoreMissionBtn.disabled = true;
+    setButtonLoading(el.restoreMissionBtn, true);
+    pageLoader.start();
     try {
       await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/unarchive`, {
         method: "POST",
@@ -630,15 +637,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return false;
     } finally {
       state.restoring = false;
-      if (el.restoreMissionBtn) el.restoreMissionBtn.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(el.restoreMissionBtn, false);
     }
   }
 
   async function submitReset() {
     if (!doFetch || state.resetting) return false;
     state.resetting = true;
-    if (el.resetConfirmBtn) el.resetConfirmBtn.disabled = true;
+    setButtonLoading(el.resetConfirmBtn, true);
     if (el.resetCancelBtn) el.resetCancelBtn.disabled = true;
+    pageLoader.start();
     setResetDialogError("");
     try {
       await apiJson(doFetch, `${apiBase}/flow/reset`, {
@@ -655,7 +664,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       return false;
     } finally {
       state.resetting = false;
-      if (el.resetConfirmBtn) el.resetConfirmBtn.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(el.resetConfirmBtn, false);
       if (el.resetCancelBtn) el.resetCancelBtn.disabled = false;
     }
   }
@@ -760,6 +770,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     frame.hidden = true;
     frame.removeAttribute?.("src");
     if ("src" in frame) frame.src = "";
+    if (frame.style) frame.style.height = "";
     emptyEl.textContent = EMPTY_PANE_TEXT;
     emptyEl.hidden = false;
   }
@@ -1066,53 +1077,60 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   async function refresh(preferId = "") {
-    const queryId = new URLSearchParams(loc?.search || "").get("mission") || "";
-    const rememberedId = readStorage(storage, MISSION_STORAGE_KEY) || "";
-    const desiredId = preferId || queryId || rememberedId;
-
-    if (!doFetch) {
-      state.sampleMode = true;
-      setFeedback("");
-      state.missions = SAMPLE_FIXTURE.missions;
-      if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
-      if (el.sampleTag) el.sampleTag.hidden = false;
-      const targetId =
-        desiredId && state.missions.some((m) => m.mission_id === desiredId)
-          ? desiredId
-          : state.missions[0]?.mission_id || "";
-      await selectMission(targetId);
-      return;
-    }
-
+    setButtonLoading(el.refreshBtn, true);
+    pageLoader.start();
     try {
-      const url = `${apiBase}/missions${state.showArchived ? "?include_archived=1" : ""}`;
-      const data = await apiJson(doFetch, url, {
-        headers: { Accept: "application/json" },
-      });
-      state.sampleMode = false;
-      setFeedback("");
-      if (el.sampleTag) el.sampleTag.hidden = true;
-      if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
-      state.missions = Array.isArray(data.missions) ? data.missions : [];
-      const visible = visibleMissions();
-      const targetId =
-        preferId === "__newest__"
-          ? newestMissionId(visible)
-          : (desiredId && visible.some((m) => m.mission_id === desiredId) ? desiredId : "") ||
-            visible[0]?.mission_id ||
-            "";
-      await selectMission(targetId);
-    } catch (err) {
-      state.sampleMode = true;
-      setFeedback(err instanceof Error ? err.message : String(err));
-      if (el.sampleTag) el.sampleTag.hidden = false;
-      if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
-      state.missions = SAMPLE_FIXTURE.missions;
-      const targetId =
-        desiredId && state.missions.some((m) => m.mission_id === desiredId)
-          ? desiredId
-          : state.missions[0]?.mission_id || "";
-      await selectMission(targetId);
+      const queryId = new URLSearchParams(loc?.search || "").get("mission") || "";
+      const rememberedId = readStorage(storage, MISSION_STORAGE_KEY) || "";
+      const desiredId = preferId || queryId || rememberedId;
+
+      if (!doFetch) {
+        state.sampleMode = true;
+        setFeedback("");
+        state.missions = SAMPLE_FIXTURE.missions;
+        if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
+        if (el.sampleTag) el.sampleTag.hidden = false;
+        const targetId =
+          desiredId && state.missions.some((m) => m.mission_id === desiredId)
+            ? desiredId
+            : state.missions[0]?.mission_id || "";
+        await selectMission(targetId);
+        return;
+      }
+
+      try {
+        const url = `${apiBase}/missions${state.showArchived ? "?include_archived=1" : ""}`;
+        const data = await apiJson(doFetch, url, {
+          headers: { Accept: "application/json" },
+        });
+        state.sampleMode = false;
+        setFeedback("");
+        if (el.sampleTag) el.sampleTag.hidden = true;
+        if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
+        state.missions = Array.isArray(data.missions) ? data.missions : [];
+        const visible = visibleMissions();
+        const targetId =
+          preferId === "__newest__"
+            ? newestMissionId(visible)
+            : (desiredId && visible.some((m) => m.mission_id === desiredId) ? desiredId : "") ||
+              visible[0]?.mission_id ||
+              "";
+        await selectMission(targetId);
+      } catch (err) {
+        state.sampleMode = true;
+        setFeedback(err instanceof Error ? err.message : String(err));
+        if (el.sampleTag) el.sampleTag.hidden = false;
+        if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
+        state.missions = SAMPLE_FIXTURE.missions;
+        const targetId =
+          desiredId && state.missions.some((m) => m.mission_id === desiredId)
+            ? desiredId
+            : state.missions[0]?.mission_id || "";
+        await selectMission(targetId);
+      }
+    } finally {
+      pageLoader.stop();
+      setButtonLoading(el.refreshBtn, false);
     }
   }
 
@@ -1300,6 +1318,19 @@ export function mountOperate(rootOrDoc, opts = {}) {
   // The embedded canvas asks for "Try again" with a postMessage (it cannot reach this page's state); the sender's frame picks the slot.
   const win = opts.window ?? (typeof window !== "undefined" ? window : null);
   const onMessage = (ev) => {
+    if (ev?.origin && win?.location?.origin && ev.origin !== win.location.origin) return;
+    if (ev?.data?.type === "trellis-canvas-height") {
+      const h = Number(ev.data.height);
+      if (!Number.isFinite(h) || h <= 0) return;
+      const target =
+        el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow
+          ? el.frameSecond
+          : el.frameMain && (!ev.source || ev.source === el.frameMain.contentWindow)
+            ? el.frameMain
+            : null;
+      if (target?.style) target.style.height = `${Math.ceil(h)}px`;
+      return;
+    }
     if (ev?.data?.type !== "trellis-canvas-retry") return;
     const slot = el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow ? "second" : "main";
     void retryFailedApp(slot);
@@ -1334,6 +1365,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       stageHandle?.close?.();
       assistHandle?.close?.();
       terminalHandle?.close?.();
+      pageLoader.destroy();
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();
       openAppHandles.second?.close();

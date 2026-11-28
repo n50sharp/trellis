@@ -302,7 +302,7 @@
   min-height: 36px;
   padding: 7px 14px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--grad-btn);
   color: var(--text);
   font: inherit;

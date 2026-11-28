@@ -94,7 +94,7 @@ select {
 
 .btn {
   border: 1px solid var(--border-2);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 6px 12px;
   font: inherit;
   font-weight: 500;

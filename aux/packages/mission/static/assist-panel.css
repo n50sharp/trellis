@@ -154,7 +154,7 @@
   align-self: center;
   margin: 6px 12px;
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--accent);
   background: var(--elev);
   color: var(--accent);
@@ -179,7 +179,7 @@
 
 .assist-suggestion-chip {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--border-2);
   background: var(--elev);
   color: var(--text-2);
@@ -242,7 +242,7 @@
   min-height: 36px;
   padding: 8px 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--grad-btn);
   color: var(--text);
   font: inherit;

@@ -100,7 +100,7 @@ input[type="text"]:disabled {
 
 .btn {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 5px 10px;
   font: inherit;
   font-weight: 500;
@@ -585,6 +585,13 @@ input[type="text"]:disabled {
   }
 }
 
+html:has(body.embed),
+body.embed {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+
 body.embed .topbar,
 body.embed #pane-picker,
 body.embed .side-panel {
@@ -592,13 +599,23 @@ body.embed .side-panel {
 }
 
 body.embed .workspace {
+  flex: 0 0 auto;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: auto;
 }
 
 body.embed .canvas-pane {
   padding: 6px;
   gap: 6px;
+  overflow: visible;
+}
+
+body.embed .canvas-stage {
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  flex: 0 0 auto;
+  aspect-ratio: 16 / 9;
 }
 
 body.embed .lease-controls {
@@ -651,7 +668,7 @@ body.embed .handback-row {
 .nav-error-retry {
   padding: 6px 16px;
   border: 1px solid var(--border-2);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--grad-btn);
   color: var(--text);
   font: inherit;

@@ -188,6 +188,7 @@ function updateLeaseUi() {
   if (!humanActive) {
     inputBatcher.clear();
   }
+  postEmbedHeight();
 }
 
 function appendChatMessage(kind, meta, text, dedupeKey = null) {
@@ -1059,10 +1060,26 @@ el.btnChatSend.addEventListener("click", (ev) => {
   ev.preventDefault();
 });
 
+function postEmbedHeight() {
+  if (!embedOpts.embed || typeof window === "undefined" || !window.parent || window.parent === window) return;
+  const h = Math.ceil(el.canvasPane?.getBoundingClientRect?.().height || document.body?.scrollHeight || 0);
+  if (h > 0) {
+    window.parent.postMessage({ type: "trellis-canvas-height", height: h }, window.location.origin);
+  }
+}
+
 if (embedOpts.embed) {
   document.body?.classList?.add("embed");
   if (el.leaseControls && el.canvasPane && el.canvasStage && typeof el.canvasPane.insertBefore === "function") {
     el.canvasPane.insertBefore(el.leaseControls, el.canvasStage);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener?.("resize", postEmbedHeight);
+    if (typeof ResizeObserver === "function" && el.canvasPane) {
+      const ro = new ResizeObserver(postEmbedHeight);
+      ro.observe(el.canvasPane);
+    }
+    window.requestAnimationFrame?.(postEmbedHeight);
   }
 }
 

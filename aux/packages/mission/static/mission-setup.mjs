@@ -1,6 +1,8 @@
 // Trellis Mission Setup page (specs/015-ui-flow/spec.md scenario 2 & design decision 6).
 // Plain ES module, no build step. Every DOM text write uses textContent.
 
+import { createPageLoader, setButtonLoading } from "./loading.mjs";
+
 const API_BASE = "/mission/api";
 export const MISSION_ID_STORAGE_KEY = "trellis_mission_id";
 
@@ -154,6 +156,7 @@ export function mountMissionSetup({
     draftConstraints: [],
     draftInterests: [],
   };
+  const pageLoader = createPageLoader(doc);
 
   function syncActionButtons() {
     if (isNewMode) {
@@ -439,7 +442,8 @@ export function mountMissionSetup({
 
     const payload = buildCreatePayload();
     try {
-      if (el.btnNext) el.btnNext.disabled = true;
+      setButtonLoading(el.btnNext, true);
+      pageLoader.start();
       const created = await apiJson(`${API_BASE}/missions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -461,7 +465,8 @@ export function mountMissionSetup({
     } catch (err) {
       setFeedback(el.setupFeedback, err instanceof Error ? err.message : String(err), "error");
     } finally {
-      if (el.btnNext) el.btnNext.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(el.btnNext, false);
     }
   }
 

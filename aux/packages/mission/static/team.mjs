@@ -12,6 +12,7 @@ import {
   postInstallLine,
   readJsonSafe,
 } from "./setup.mjs";
+import { createPageLoader, setButtonLoading } from "./loading.mjs";
 
 export const TEAM_POLL_INTERVAL_MS = 3000;
 const MAX_TEAM_SIZE = 50;
@@ -102,6 +103,7 @@ export function mountTeam(root, opts = {}) {
   const pollMs = opts.pollMs ?? TEAM_POLL_INTERVAL_MS;
   const navigate =
     opts.navigate ?? ((href) => { if (typeof window !== "undefined") window.location.assign(href); });
+  const pageLoader = createPageLoader(doc);
 
   const byId = (id) => root?.querySelector?.(`#${id}`) ?? doc?.getElementById?.(id) ?? null;
   const dom = {
@@ -316,7 +318,8 @@ export function mountTeam(root, opts = {}) {
       setFeedback(dom.authkeyFeedback, "Enter a Tailscale auth key first.", "err");
       return;
     }
-    if (dom.authkeySave) dom.authkeySave.disabled = true;
+    setButtonLoading(dom.authkeySave, true);
+    pageLoader.start();
     setFeedback(dom.authkeyFeedback, "Saving auth key…");
     try {
       const { ok, status, data, alreadyConfigured } = await postAuthKey(doFetch, authkey);
@@ -337,7 +340,8 @@ export function mountTeam(root, opts = {}) {
     } catch (err) {
       setFeedback(dom.authkeyFeedback, `Save failed: ${err?.message ?? err}`, "err");
     } finally {
-      if (dom.authkeySave) dom.authkeySave.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(dom.authkeySave, false);
     }
   }
 
@@ -571,7 +575,8 @@ export function mountTeam(root, opts = {}) {
       navigate(FLOW_ROUTES.operate);
       return false;
     }
-    if (dom.nextBtn) dom.nextBtn.disabled = true;
+    setButtonLoading(dom.nextBtn, true);
+    pageLoader.start();
     try {
       const res = await doFetch("/mission/api/flow/finish", {
         method: "POST",
@@ -588,8 +593,10 @@ export function mountTeam(root, opts = {}) {
       state.statusText = data?.error?.message || data?.message || `Could not finish setup (${res.status})`;
     } catch (err) {
       state.statusText = `Could not finish setup: ${err?.message ?? err}`;
+    } finally {
+      pageLoader.stop();
+      setButtonLoading(dom.nextBtn, false);
     }
-    if (dom.nextBtn) dom.nextBtn.disabled = false;
     render();
     return false;
   }
@@ -642,7 +649,7 @@ export function mountTeam(root, opts = {}) {
   }
 
   render();
-  const ready = Promise.all([loadSetup(), loadTeam(), initAssist()]);
+  const ready = pageLoader.track(() => Promise.all([loadSetup(), loadTeam(), initAssist()]));
   timerId = setInt(() => loadTeam({ fromPoll: true }), pollMs);
 
   return {

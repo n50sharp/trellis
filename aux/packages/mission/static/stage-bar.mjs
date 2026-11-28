@@ -8,6 +8,7 @@
 
 import { MODE_DESCRIPTIONS, MODE_LABELS, confirmModeChange, normalizeMode } from "./mode.mjs";
 import { parseStreamEvent } from "./chat.mjs";
+import { createPageLoader, setButtonLoading } from "./loading.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -82,11 +83,13 @@ export function mountStageBar(el, opts = {}) {
   let selectedSops = [];
   let isSample = false;
   let busy = false;
+  let loadingStage = "";
   let confirming = false;
   let errorText = "";
   let errorCode = "";
   let destroyed = false;
   let es = null;
+  const pageLoader = createPageLoader(doc);
 
   const root = node(doc, "div", "stage-bar-wrap");
   const bar = node(doc, "div", "stage-bar");
@@ -137,8 +140,11 @@ export function mountStageBar(el, opts = {}) {
       btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
       if (isCurrent) btn.setAttribute("aria-current", "step");
       else btn.removeAttribute?.("aria-current");
+      setButtonLoading(btn, busy && loadingStage === id);
       btn.disabled = id === "setting_up" || busy;
     }
+    if (busy) bar.setAttribute("aria-busy", "true");
+    else bar.removeAttribute?.("aria-busy");
 
     sampleTag.hidden = !isSample;
     errEl.textContent = errorText;
@@ -181,6 +187,8 @@ export function mountStageBar(el, opts = {}) {
     }
 
     busy = true;
+    loadingStage = mode;
+    pageLoader.start();
     errorText = "";
     errorCode = "";
     render();
@@ -208,6 +216,8 @@ export function mountStageBar(el, opts = {}) {
       errorText = err?.message ? String(err.message) : String(err);
     } finally {
       busy = false;
+      loadingStage = "";
+      pageLoader.stop();
       render();
     }
   }
@@ -305,9 +315,13 @@ export function mountStageBar(el, opts = {}) {
     },
     destroy() {
       destroyed = true;
+      pageLoader.destroy();
       es?.close?.();
       es = null;
       el.replaceChildren();
+    },
+    close() {
+      this.destroy();
     },
   };
 }

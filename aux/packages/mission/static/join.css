@@ -203,7 +203,7 @@ body {
   text-decoration: none;
   background: var(--card-2);
   border: 1px solid var(--border-2);
-  border-radius: 10px;
+  border-radius: 8px;
   cursor: pointer;
 }
 

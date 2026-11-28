@@ -487,3 +487,52 @@ test("D7: stale model name maps loosely on live list; no-match shows plain warni
     assert.equal(doc.getElementById("welcome-error").textContent, "The model retired-model-x is not offered by Nous Research any more - pick another");
   }
 });
+
+test("R41: Welcome Continue shows loading spinner and progress bar during slow save", async () => {
+  const { root, doc } = makeWelcomeDom();
+  const continueBtn = doc.getElementById("continue-btn");
+  const jsonRes = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  let releaseSave = null;
+  const slowFetch = async (url, init = {}) => {
+    if (url === "/mission/api/welcome" && (!init.method || init.method === "GET")) {
+      return jsonRes(200, { name: "Overlord", provider: "nous", model: "deepseek/deepseek-v4-flash-0731", providers: SAMPLE_PROVIDERS });
+    }
+    if (url === "/ops/setup/provider" && (!init.method || init.method === "GET")) {
+      return jsonRes(200, { key_set: true });
+    }
+    if (url === "/mission/api/flow") {
+      return jsonRes(200, { step: "mission", setup_complete: false });
+    }
+    if (url.startsWith("/mission/api/welcome/models")) {
+      return jsonRes(200, { models: SAMPLE_PROVIDERS[0].models, source: "cache" });
+    }
+    if (url === "/ops/setup/provider" && init.method === "POST") {
+      return new Promise((resolve) => {
+        releaseSave = () => resolve(jsonRes(200, { ok: true }));
+      });
+    }
+    if (url === "/mission/api/welcome" && init.method === "PUT") {
+      return jsonRes(200, { ok: true });
+    }
+    return jsonRes(404, {});
+  };
+
+  const w = mountWelcome(root, { doc, fetch: slowFetch, navigate: () => {} });
+  await w.ready;
+
+  const submitPromise = w.submit();
+  await new Promise((r) => setTimeout(r, 0));
+
+  assert.equal(continueBtn.disabled, true);
+  assert.equal(continueBtn.classList.contains("is-loading"), true);
+  assert.equal(continueBtn.getAttribute("aria-busy"), "true");
+  assert.ok(continueBtn.querySelector(".trellis-spinner"));
+  assert.equal(doc.body.querySelector(".trellis-progress-bar").hidden, false);
+
+  releaseSave?.();
+  const ok = await submitPromise;
+  assert.equal(ok, true);
+  assert.equal(continueBtn.disabled, false);
+  assert.equal(continueBtn.classList.contains("is-loading"), false);
+  assert.equal(doc.body.querySelector(".trellis-progress-bar").hidden, true);
+});

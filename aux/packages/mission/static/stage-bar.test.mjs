@@ -240,3 +240,54 @@ test("mountStageBar confirms before POST, cancels cleanly, and skips dialog on s
 
   mounted.destroy();
 });
+
+test("R39 + R41: stage-bar highlights active mode after reload and shows loading indicator during slow POST", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+
+  let releasePost = null;
+  const slowFetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "GET" && url === "/mission/api/missions") {
+      return jsonResponse(200, { missions: [{ mission_id: "M1", state: "running" }] });
+    }
+    if (method === "GET" && url === "/mission/api/M1/mode") {
+      return jsonResponse(200, { mission_id: "M1", mode: "advisor", sops: [] });
+    }
+    if (method === "POST" && url === "/mission/api/M1/mode") {
+      return new Promise((resolve) => {
+        releasePost = () => resolve(jsonResponse(200, { ok: true, to: "supervisor" }));
+      });
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+
+  const mounted = mountStageBar(slot, { missionId: "M1", fetch: slowFetch, doc });
+  await flushMicrotasks();
+
+  const apprenticeBtn = slot.querySelector('[data-stage="advisor"]');
+  const supervisorBtn = slot.querySelector('[data-stage="supervisor"]');
+  assert.equal(apprenticeBtn.classList.contains("is-active"), true);
+  assert.equal(apprenticeBtn.getAttribute("aria-pressed"), "true");
+
+  supervisorBtn.click();
+  doc.body.querySelector(".mode-confirm-submit")?.click();
+  await flushMicrotasks();
+
+  assert.equal(supervisorBtn.disabled, true);
+  assert.equal(supervisorBtn.classList.contains("is-loading"), true);
+  assert.equal(supervisorBtn.getAttribute("aria-busy"), "true");
+  assert.equal(doc.body.querySelector(".trellis-progress-bar").hidden, false);
+
+  releasePost?.();
+  await flushMicrotasks();
+
+  assert.equal(supervisorBtn.disabled, false);
+  assert.equal(supervisorBtn.classList.contains("is-loading"), false);
+  assert.equal(supervisorBtn.classList.contains("is-active"), true);
+  assert.equal(supervisorBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(doc.body.querySelector(".trellis-progress-bar").hidden, true);
+
+  mounted.close();
+});

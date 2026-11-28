@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { EMPTY_PANE_TEXT, embedCanvasHref, mountOperate } from "./operate.mjs";
+import "./loading.test.mjs";
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -1105,19 +1106,19 @@ test("operate.html has the Connect my browser menu item, the install steps and t
   assert.match(html, /Load unpacked/);
 });
 
-test("operate.css widens Agent Chat column to 408px and keeps .canvas-view iframe at 16:9", () => {
+test("operate.css widens Agent Chat column to 408px and hugs .canvas-view iframe at 16:9 with own scroll bar (R37)", () => {
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
   assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*1fr\s+408px/s);
-  assert.match(css, /\.canvas-view\s*\{[^}]*container-type:\s*size/s);
-  assert.match(
-    css,
-    /\.canvas-view\s+iframe\s*\{[^}]*width:\s*min\(100cqw,\s*100cqh\s*\*\s*16\s*\/\s*9\)/s,
-  );
-  assert.match(
-    css,
-    /\.canvas-view\s+iframe\s*\{[^}]*height:\s*min\(100cqh,\s*100cqw\s*\*\s*9\s*\/\s*16\)/s,
-  );
-  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*margin:\s*auto/s);
+  assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
+  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
+  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
+  assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*height:\s*auto/s);
+
+  const canvasCss = readFileSync(new URL("../../canvas/static/app.css", import.meta.url), "utf8");
+  assert.match(canvasCss, /body\.embed\s*\{[^}]*overflow:\s*visible/s);
+  assert.match(canvasCss, /body\.embed\s+\.canvas-pane\s*\{[^}]*overflow:\s*visible/s);
+  assert.match(canvasCss, /body\.embed\s+\.canvas-stage\s*\{[^}]*width:\s*100%/s);
+  assert.match(canvasCss, /body\.embed\s+\.canvas-stage\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
 });
 
 test("Archive this mission, Show archived + Restore, and Clean up old missions... work through Menu and picker", async () => {
@@ -1212,5 +1213,179 @@ test("Archive this mission, Show archived + Restore, and Clean up old missions..
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(doc.getElementById("restore-mission-btn").hidden, true);
   assert.equal(store[0].archived, undefined);
+  op.close();
+});
+
+test("R39: all Trellis, minion, canvas, and extension buttons share one rounded-rectangle radius (8px)", () => {
+  const checks = [
+    ["./operate.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./stage-bar.css", /\.stage-bar-btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./mode.css", /\.mode-seg-btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./stop.css", /\.stop-btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./minion-operate.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./welcome.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./mission-setup.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./team.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./join.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./setup.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["./mission.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["../../canvas/static/app.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["../../browser-ext/static/sidepanel.css", /\.sp-btn\s*\{[^}]*border-radius:\s*8px/s],
+  ];
+  for (const [rel, rx] of checks) {
+    const css = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.match(css, rx, `${rel} should use border-radius: 8px on buttons`);
+  }
+  const stageCss = readFileSync(new URL("./stage-bar.css", import.meta.url), "utf8");
+  assert.doesNotMatch(stageCss, /\.stage-bar-btn\s*\{[^}]*border-radius:\s*99px/s);
+});
+
+test("R41: operate shows loading indicator on refresh button and page progress bar during slow refresh", async () => {
+  const doc = makeOperateDom();
+  let releaseFetch = null;
+  let heldMissions = false;
+  const slowFetch = async (url) => {
+    const res = {
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.includes("/missions")
+          ? { login: "owner@example.test", missions: [] }
+          : { panes: [], board: null },
+    };
+    if (url.includes("/missions") && !heldMissions) {
+      heldMissions = true;
+      return new Promise((resolve) => {
+        releaseFetch = () => resolve(res);
+      });
+    }
+    return res;
+  };
+
+  const op = mountOperate(doc, {
+    fetch: slowFetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+  });
+
+  const refreshBtn = doc.getElementById("refresh-missions-btn");
+  const progressBar = doc.body.querySelector(".trellis-progress-bar");
+  assert.equal(refreshBtn.disabled, true);
+  assert.equal(refreshBtn.classList.contains("is-loading"), true);
+  assert.equal(progressBar.hidden, false);
+
+  releaseFetch?.();
+  await op.ready;
+  assert.equal(refreshBtn.disabled, false);
+  assert.equal(refreshBtn.classList.contains("is-loading"), false);
+  assert.equal(progressBar.hidden, true);
+  op.close();
+});
+
+test("R41: operate progress bar keeps working after mountDynamicSlots destroys and remounts stage bar", async () => {
+  const { mountStageBar } = await import("./stage-bar.mjs");
+  const doc = makeOperateDom();
+  let releaseSecond = null;
+  let missionCalls = 0;
+  const fetchFn = async (url) => {
+    const res = {
+      ok: true,
+      status: 200,
+      json: async () => {
+        if (url.includes("/missions")) {
+          return {
+            login: "owner@example.test",
+            missions: [{ mission_id: "m-1", name: "Alpha", stage: "setting_up", status: "active" }],
+          };
+        }
+        if (url.includes("/stage")) {
+          return { mission_id: "m-1", stage: "setting_up", can_override: true };
+        }
+        return { panes: [], board: null };
+      },
+    };
+    if (url.includes("/missions")) {
+      missionCalls += 1;
+      if (missionCalls === 2) {
+        return new Promise((resolve) => {
+          releaseSecond = () => resolve(res);
+        });
+      }
+    }
+    return res;
+  };
+
+  const op = mountOperate(doc, {
+    fetch: fetchFn,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+    mountStageBar,
+  });
+
+  await op.ready;
+  const firstBar = doc.body.querySelector(".trellis-progress-bar");
+  assert.ok(firstBar);
+  assert.equal(firstBar.hidden, true);
+
+  // Trigger a second refresh: stage-bar was destroyed & remounted during the first load,
+  // and is destroyed & remounted again on this refresh; the shared progress bar must stay mounted and active.
+  const refreshBtn = doc.getElementById("refresh-missions-btn");
+  const refreshPromise = op.refresh();
+  assert.equal(refreshBtn.disabled, true);
+  assert.equal(doc.body.querySelector(".trellis-progress-bar"), firstBar);
+  assert.equal(firstBar.hidden, false);
+
+  releaseSecond?.();
+  await refreshPromise;
+  assert.equal(refreshBtn.disabled, false);
+  assert.equal(firstBar.hidden, true);
+  op.close();
+});
+
+test("R37: operate resizes canvas iframe height from trellis-canvas-height postMessage to avoid double scrollbars", async () => {
+  const doc = makeOperateDom();
+  const listeners = new Map();
+  const fakeWin = {
+    location: { origin: "http://localhost:8080" },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "owner@example.test", missions: [] } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+    window: fakeWin,
+  });
+  await op.ready;
+
+  const mainFrame = doc.getElementById("canvas-frame-main");
+  const secondFrame = doc.getElementById("canvas-frame-second");
+  const mainWin = {};
+  const secondWin = {};
+  mainFrame.style = mainFrame.style ?? {};
+  secondFrame.style = secondFrame.style ?? {};
+  mainFrame.contentWindow = mainWin;
+  secondFrame.contentWindow = secondWin;
+
+  for (const fn of listeners.get("message") ?? []) {
+    fn({ origin: "http://localhost:8080", source: mainWin, data: { type: "trellis-canvas-height", height: 632.2 } });
+    fn({ origin: "http://localhost:8080", source: secondWin, data: { type: "trellis-canvas-height", height: 391 } });
+  }
+  assert.equal(mainFrame.style.height, "633px");
+  assert.equal(secondFrame.style.height, "391px");
   op.close();
 });

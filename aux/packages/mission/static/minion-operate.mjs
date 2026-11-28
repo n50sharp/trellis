@@ -6,6 +6,8 @@
 // embedded for the selected pane, with Take over / Hand back inside it. All of it talks to this page's own loopback server.
 // All text goes in through textContent.
 
+import { createPageLoader, setButtonLoading } from "./loading.mjs";
+
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
 
@@ -116,6 +118,7 @@ export function mountMinionOperate(opts = {}) {
   let openApp = null;
   let tasks = [];
   let resetting = false;
+  const pageLoader = createPageLoader(doc);
 
   const feedback = (el, msg, kind = "") => {
     if (!el) return;
@@ -179,7 +182,10 @@ export function mountMinionOperate(opts = {}) {
     const href = embedHref(selected);
     if (dom.frame) {
       if (href && dom.frame.getAttribute("src") !== href) dom.frame.setAttribute("src", href);
-      if (!href) dom.frame.removeAttribute?.("src");
+      if (!href) {
+        dom.frame.removeAttribute?.("src");
+        if (dom.frame.style) dom.frame.style.height = "";
+      }
       dom.frame.hidden = !href;
     }
     if (dom.canvasEmpty) dom.canvasEmpty.hidden = Boolean(href);
@@ -272,7 +278,8 @@ export function mountMinionOperate(opts = {}) {
   async function reset() {
     if (resetting) return false;
     resetting = true;
-    if (dom.confirm) dom.confirm.disabled = true;
+    setButtonLoading(dom.confirm, true);
+    pageLoader.start();
     try {
       const res = await doFetch("/mission/api/flow/reset", {
         method: "POST",
@@ -291,7 +298,8 @@ export function mountMinionOperate(opts = {}) {
       return false;
     } finally {
       resetting = false;
-      if (dom.confirm) dom.confirm.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(dom.confirm, false);
     }
   }
 
@@ -409,7 +417,7 @@ export function mountMinionOperate(opts = {}) {
   }
 
   paintTasks();
-  const ready = Promise.all([loadTasks(), loadFlow(), loadPanes()]).then(() => {});
+  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes()])).then(() => {});
   const pollMs = opts.pollMs ?? 3000;
   let timer = null;
   if (pollMs > 0 && typeof setInterval === "function") {
@@ -421,12 +429,24 @@ export function mountMinionOperate(opts = {}) {
     timer.unref?.();
   }
 
+  const win = opts.window ?? (typeof window !== "undefined" ? window : null);
+  const onMessage = (ev) => {
+    if (ev?.origin && win?.location?.origin && ev.origin !== win.location.origin) return;
+    if (ev?.data?.type !== "trellis-canvas-height") return;
+    const h = Number(ev.data.height);
+    if (Number.isFinite(h) && h > 0 && dom.frame?.style && (!ev.source || ev.source === dom.frame.contentWindow)) {
+      dom.frame.style.height = `${Math.ceil(h)}px`;
+    }
+  };
+  win?.addEventListener?.("message", onMessage);
+
   return {
     ready,
     refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes()]).then(() => {}),
     reset,
     state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
     close() {
+      win?.removeEventListener?.("message", onMessage);
       if (timer) clearInterval(timer);
       if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);

@@ -124,7 +124,7 @@
 
 .term-btn {
   padding: 3px 10px;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--border-2);
   background: var(--elev);
   color: var(--text);

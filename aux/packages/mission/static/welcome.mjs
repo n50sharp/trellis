@@ -2,6 +2,8 @@
 // Implements specs/015-ui-flow/spec.md scenario 1 and specs/015-ui-flow/tasks.md "HTTP shapes" (welcome, flow, POST /ops/setup/provider).
 // Plain ES module, no build step. All DOM text updates use textContent only.
 
+import { createPageLoader, setButtonLoading } from "./loading.mjs";
+
 export const OTHER_MODEL_VALUE = "__other__";
 export const STORED_KEY_HINT = "A key is stored. Leave empty to keep it.";
 
@@ -202,6 +204,7 @@ export function mountWelcome(root, opts = {}) {
   const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const navigate = opts.navigate ?? defaultNavigate;
+  const pageLoader = createPageLoader(doc);
 
   const byId = (id) => root.querySelector(`#${id}`) ?? doc?.getElementById?.(id) ?? null;
   const dom = {
@@ -359,7 +362,7 @@ export function mountWelcome(root, opts = {}) {
       const provider = currentProvider();
       if (!doFetch || !provider) return;
       const id = provider.id;
-      if (dom.modelRefresh) dom.modelRefresh.disabled = true;
+      setButtonLoading(dom.modelRefresh, true);
       let data = null;
       try {
         const res = await doFetch(`/mission/api/welcome/models?provider=${encodeURIComponent(id)}${refresh ? "&refresh=1" : ""}`, { headers: { Accept: "application/json" } });
@@ -367,7 +370,7 @@ export function mountWelcome(root, opts = {}) {
       } catch {
         data = null;
       }
-      if (dom.modelRefresh) dom.modelRefresh.disabled = false;
+      setButtonLoading(dom.modelRefresh, false);
       if (state.selectedProviderId !== id) return; // the owner moved on to another provider meanwhile
       if (!data || !Array.isArray(data.models) || data.models.length === 0) {
         setModelNote("Could not load the live model list. Showing the built-in list.");
@@ -430,6 +433,7 @@ export function mountWelcome(root, opts = {}) {
       applyWelcomeData(SAMPLE_WELCOME, true);
       return;
     }
+    pageLoader.start();
     try {
       const [welcomeRes, providerRes, flowRes] = await Promise.all([
         doFetch("/mission/api/welcome", { headers: { Accept: "application/json" } }).catch(() => null),
@@ -462,6 +466,8 @@ export function mountWelcome(root, opts = {}) {
       loadModels(false);
     } catch {
       applyWelcomeData(SAMPLE_WELCOME, true);
+    } finally {
+      pageLoader.stop();
     }
   }
 
@@ -507,7 +513,8 @@ export function mountWelcome(root, opts = {}) {
     }
 
     state.submitting = true;
-    if (dom.continueBtn) dom.continueBtn.disabled = true;
+    setButtonLoading(dom.continueBtn, true);
+    pageLoader.start();
     setFeedback(dom.errorLine, "Saving setup…");
 
     try {
@@ -567,7 +574,8 @@ export function mountWelcome(root, opts = {}) {
       return false;
     } finally {
       state.submitting = false;
-      if (dom.continueBtn) dom.continueBtn.disabled = false;
+      pageLoader.stop();
+      setButtonLoading(dom.continueBtn, false);
     }
   }
 

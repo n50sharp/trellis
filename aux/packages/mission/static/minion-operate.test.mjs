@@ -426,3 +426,40 @@ test("minion pages are titled Trellis minion beta (owner 27 Nov)", () => {
     assert.match(html, /<h1>Trellis minion beta<span>\.<\/span><\/h1>/, name);
   }
 });
+
+test("R37: minion-operate resizes canvas iframe height from trellis-canvas-height postMessage", async () => {
+  const d = makeDom();
+  const listeners = new Map();
+  const fakeWin = {
+    location: { origin: "http://localhost:8080" },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", finish_unlocked: true } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: [] } }),
+  });
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    window: fakeWin,
+    mountOpenApp: () => ({ setClosable() {}, close() {} }),
+  });
+  await page.ready;
+
+  const frameWin = {};
+  d.frame.style = d.frame.style ?? {};
+  d.frame.contentWindow = frameWin;
+  for (const fn of listeners.get("message") ?? []) {
+    fn({ origin: "http://localhost:8080", source: frameWin, data: { type: "trellis-canvas-height", height: 598.4 } });
+  }
+  assert.equal(d.frame.style.height, "599px");
+  page.close();
+});

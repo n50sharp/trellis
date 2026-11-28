@@ -139,13 +139,20 @@ async function runAppWithSearch(caseTag, search) {
   const fetchedUrls = [];
   const controllers = [];
 
+  const posted = [];
   globalThis.document = document;
   globalThis.window = {
-    location: { pathname: "/canvas/", search },
+    location: { origin: "http://localhost:8080", pathname: "/canvas/", search },
     devicePixelRatio: 1,
     setInterval: () => 1,
     requestAnimationFrame: () => 1,
+    parent: {
+      postMessage(msg, targetOrigin) {
+        posted.push({ msg, targetOrigin });
+      },
+    },
   };
+  elements.get("canvas-pane").getBoundingClientRect = () => ({ height: 615.2 });
   globalThis.fetch = async (url) => {
     fetchedUrls.push(String(url));
     if (String(url).endsWith("/api/panes")) {
@@ -180,7 +187,7 @@ async function runAppWithSearch(caseTag, search) {
   try {
     await import(new URL(`../app.mjs?embedTest=${caseTag}`, import.meta.url).href);
     await new Promise((r) => setTimeout(r, 25));
-    return { document, elements, fetchedUrls };
+    return { document, elements, fetchedUrls, posted };
   } finally {
     for (const c of controllers) {
       try {
@@ -198,11 +205,12 @@ async function runAppWithSearch(caseTag, search) {
 }
 
 test("app.mjs sets body.embed and selects ?pane=<node>%00<pane> on startup", async () => {
-  const { document, elements, fetchedUrls } = await runAppWithSearch("node-pane-embed", "?pane=m-2%00p-02&embed=1");
+  const { document, elements, fetchedUrls, posted } = await runAppWithSearch("node-pane-embed", "?pane=m-2%00p-02&embed=1");
   assert.equal(document.body.classList.contains("embed"), true);
   assert.equal(elements.get("pane-picker").value, "m-2\0p-02");
   assert.ok(fetchedUrls.some((u) => u.includes("/canvas/m-2/p-02/stream")));
   assert.ok(elements.get("canvas-pane").children.includes(elements.get("lease-controls")));
+  assert.ok(posted.some((p) => p.msg?.type === "trellis-canvas-height" && p.msg.height === 616));
 });
 
 test("app.mjs selects bare ?pane=<pane> without setting embed class", async () => {
