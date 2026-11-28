@@ -49,7 +49,10 @@ import {
 import { createAgentFiles, runCuratorIfDue, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
 import { createDefaultRegistry, isClarifyResult, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
+import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
+import { createDelegateTaskTool } from "../../tools/src/delegate.ts";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
+import { runDelegatedChildren } from "./delegate.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { agentPaneTools, paneCoreFrom } from "./pane-host.ts";
 import { CHANGES_TOOLSET, changeProposeTool } from "./change-tool.ts";
@@ -167,6 +170,7 @@ interface ActiveTurnState {
   userText: string;
   digestTools: Array<{ name: string; ok: boolean; args: string }>;
   steers: string[];
+  childAborts: Set<() => void>;
 }
 
 interface SessionEntry {
@@ -299,6 +303,7 @@ export class AgentRuntime {
   private readonly provenanceTables = new Map<string, ProvenanceTable>();
   private readonly checkpointers = new Map<string, BeforeWriteHook>();
   private readonly checkpointHook?: (sessionId: string) => BeforeWriteHook;
+  private readonly childSessions = new Set<string>();
   /** Budget stop from the core (E_CAP_REACHED); `afterSeq` is the ledger seq of its guard_notice. */
   private budgetStopped?: BudgetStop & { afterSeq: number; at: Date };
   /** Budget warnings already noticed, one per period. */
@@ -369,6 +374,54 @@ export class AgentRuntime {
       ...agentPaneTools(opts.paneHost),
       ...missionTools(() => opts.paneHost),
       changeProposeTool({ bus: this.bus, skillsDir: () => this.skills.dir }),
+      createExecuteCodeTool({
+        callTool: async (name, args, ctx, signal) => {
+          const res = await this.registry.runTool(name, args, { ...ctx, toolCallId: `${ctx.toolCallId}:exec` }, signal);
+          const txt = res.content.map((b) => ("text" in b ? b.text : "")).join("\n");
+          return { text: txt, isError: res.isError === true };
+        },
+      }),
+      createDelegateTaskTool({
+        depthOf: (ctx) => (this.childSessions.has(ctx.sessionId) ? 1 : 0),
+        runChildren: (tasks, runOpts) => {
+          const sess = this.sessions.get(runOpts.ctx.sessionId);
+          const active = sess?.activeTurn;
+          if (!active) {
+            throw new Error("delegate_task requires an active parent turn");
+          }
+          return runDelegatedChildren(
+            {
+              coreEndpoint: this.coreEndpoint,
+              registry: this.registry,
+              parentToolsets: this.resolved.toolsets,
+              model: active.effectiveModel,
+              caps: this.profile.caps,
+              inputCap: this.turnInputCapOf(active.effectiveModel),
+              parentTurn: {
+                turnId: active.turnId,
+                sessionId: active.sessionId,
+                startedAt: active.startedAt,
+                abortController: active.abortController,
+                turnUsage: active.turnUsage,
+                childAborts: active.childAborts,
+                getToolCallsStarted: () => active.toolCallsStarted,
+                incToolCallsStarted: () => {
+                  active.toolCallsStarted++;
+                },
+                setCapHit: (c) => {
+                  if (!active.capHit) active.capHit = c;
+                  if (c.reason === "wall_cap") active.wallCapHit = true;
+                },
+              },
+              childSessions: this.childSessions,
+              appendLedger: (kind, payload, sid, tid) => this.appendLedger(kind, payload, sid, tid),
+              emitBusEvent: (sid, tid, type, data, ledgerId) => this.emitBusEvent(sid, tid, type, data, ledgerId),
+            },
+            tasks,
+            runOpts,
+          );
+        },
+      }),
     ]) {
       this.registry.register(tool);
     }
@@ -1369,6 +1422,7 @@ export class AgentRuntime {
       userText: params.text,
       digestTools: [],
       steers: [],
+      childAborts: new Set(),
       unattended,
       denials: new DenialBreaker(this.resolved.context.denial_breaker),
     };
@@ -1390,6 +1444,7 @@ export class AgentRuntime {
         turn.wallCapHit = true;
         turn.capHit = { reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` };
         turn.abortController.abort();
+        for (const abortChild of turn.childAborts) abortChild();
         session.agent.abort();
       }, caps.wall_s * 1000);
       wallTimer.unref();
@@ -2112,6 +2167,7 @@ export class AgentRuntime {
     if (!session?.activeTurn) return { ok: false };
     session.activeTurn.cancelled = true;
     session.activeTurn.abortController.abort();
+    for (const abortChild of session.activeTurn.childAborts) abortChild();
     session.agent.abort();
     return { ok: true };
   }
