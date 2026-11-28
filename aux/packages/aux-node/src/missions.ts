@@ -27,6 +27,7 @@ import { KanbanProjection } from "../../mission/src/kanban/project.ts";
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
+import { setLocalSteer } from "../../mission/src/chat/minion_agents.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../../mission/src/judge/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
@@ -278,6 +279,7 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
   const unsteer = port.subscribe(["task.steer"], (d) => {
     runner.steer(d.envelope.payload as never).catch(onError);
   });
+  setLocalSteer((p) => runner.steer(p as never)); // the minion page's Talk to picker steers its own tasks through this
   return {
     role,
     handlers,
@@ -286,6 +288,7 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
     poll: async () => {},
     degradedTick: async () => {},
     async close() {
+      setLocalSteer(null);
       local.stop();
       unsteer();
     },
@@ -294,12 +297,16 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
 
 // ---- overlord ---------------------------------------------------------------------------------------------------
 
-function chatTask(t: { task_id: string; mission_id: string | null; assignee: string; state: string; title: string; app: Record<string, unknown> | null }): ChatTask {
+function chatTask(
+  t: { task_id: string; mission_id: string | null; assignee: string; state: string; title: string; app: Record<string, unknown> | null },
+  claimedBy?: string | null,
+): ChatTask {
   return {
     task_id: t.task_id,
     mission_id: t.mission_id,
     assignee: t.assignee,
-    ...(t.assignee.startsWith("minion:") ? { minion: t.assignee } : {}),
+    // the machine that really runs it: the node that claimed it (a capability:<c> task), else the planned minion
+    ...(claimedBy ? { minion: `minion:${claimedBy}` } : t.assignee.startsWith("minion:") ? { minion: t.assignee } : {}),
     state: t.state,
     instruction: t.title,
     app: t.app,
@@ -347,12 +354,13 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       }
     },
   });
+  const claimedBy = (task_id: string): string | null => taskStore.runs(task_id).find((r) => r.state === "running" || r.state === "claimed")?.claimed_by ?? null;
   const chatTasks = {
     get: (task_id: string) => {
       const t = taskStore.get(task_id);
-      return t ? chatTask(t) : null;
+      return t ? chatTask(t, claimedBy(task_id)) : null;
     },
-    list: (mission_id: string) => taskStore.list({ mission_id }).map(chatTask),
+    list: (mission_id: string) => taskStore.list({ mission_id }).map((t) => chatTask(t, claimedBy(t.task_id))),
     create: (p: Parameters<FleetTasks["create"]>[0]) => tasks.create(p) as Promise<{ task: { task_id: string } }>,
   };
   const fleetSend = { send: (msg: { kind: string; to: string; payload: unknown }) => port.call("fleet.send", msg) };
@@ -389,6 +397,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
           : port.call("approvals.decide", { id, decision: p.decision, reason: p.note ?? "" }),
     },
     alerts,
+    // main-machine steps are assigned minion:<own node id>; the core cannot send to itself, so the local runner takes the steer
+    selfNode: () => {
+      if (!selfIdCache) void getSelfId();
+      return selfIdCache || undefined;
+    },
+    localSteer: async (p) => {
+      if (!local) throw new Error("this machine has no mission runner for its own tasks");
+      await local.runner.steer(p as never);
+    },
   });
   const judge = new GoalJudge({ missions: missions as never, append });
   // Operations pages (spec 010 T121): machines and approvals, routed before the mission handlers.
@@ -408,6 +425,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     selfIdCache = (typeof st?.node_id === "string" && st.node_id) || hello?.node_id || "";
     return selfIdCache;
   };
+  void getSelfId(); // primes the id MissionChat.selfNode reads
 
   const webErr = (err: unknown): never => {
     if (err instanceof MissionWebError) throw err;

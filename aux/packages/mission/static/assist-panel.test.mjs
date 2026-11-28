@@ -70,8 +70,9 @@ test("history render loads GET /mission/api/assist and sets status dot green", a
   });
   await panel.ready;
 
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].method, "GET");
+  const assistCalls = calls.filter((c) => !c.url.endsWith("/chat/agents"));
+  assert.equal(assistCalls.length, 1);
+  assert.equal(assistCalls[0].method, "GET");
   const msgs = host.querySelectorAll(".assist-msg");
   assert.equal(msgs.length, 2);
   assert.ok(msgs[0].classList.contains("assist-msg-owner"));
@@ -857,4 +858,137 @@ test("New chat hides and disables button when /assist/new returns 404 without cl
   assert.equal(newChatBtn.disabled, true, "New chat button disabled on 404");
   assert.equal(host.querySelectorAll(".assist-msg").length, 1, "existing messages are not cleared");
   assert.match(host.querySelector(".assist-error")?.textContent ?? "", /not supported/i);
+});
+
+// ---- R45: Talk to picker ----
+const AGENTS = {
+  "GET /mission/api/m-1/chat/agents": () => ({
+    status: 200,
+    body: {
+      agents: [
+        { to: "task:t1", name: "a1", machine: "minion", node: "a1", task_id: "t1", title: "check prices", state: "running", running: true },
+        { to: "task:t3", name: "main machine", machine: "main", node: null, task_id: "t3", title: "read the docs", state: "running", running: true },
+        { to: "task:t2", name: "b1", machine: "minion", node: "b1", task_id: "t2", title: "export", state: "ready", running: false },
+      ],
+    },
+  }),
+};
+
+test("the Talk to picker lists the chat helper first and every task agent (main machine and minion) with its task and state", async () => {
+  const { host } = await mountAt(AGENTS);
+  const chips = host.querySelectorAll(".assist-talk-chip");
+  assert.equal(chips.length, 4);
+  assert.match(chips[0].textContent, /Chat helper/);
+  assert.equal(chips[0].getAttribute("aria-checked"), "true");
+  assert.match(chips[1].textContent, /a1.*check prices.*running/);
+  assert.match(chips[2].textContent, /main machine.*read the docs.*running/);
+  assert.match(chips[3].textContent, /b1.*export.*ready/);
+});
+
+test("no mission, no picker; an agents route that fails leaves the chat helper alone", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }) });
+  await mountAssist(host, { screen: "operate", fetch, doc }).ready;
+  assert.equal(host.querySelector(".assist-talk").hidden, true);
+  const m = await mountAt();
+  assert.equal(m.host.querySelectorAll(".assist-talk-chip").length, 1);
+});
+
+test("picking a task agent sends the message to it as an instruction, not to /assist; its replies show under its name", async () => {
+  const { host, calls, input } = await mountAt({
+    ...AGENTS,
+    "POST /mission/api/m-1/chat": () => ({ status: 201, body: {} }),
+    "GET /mission/api/m-1/chat": () => ({
+      status: 200,
+      body: [
+        { msg_id: "r1", from: "minion:a1", type: "report", refs: { task_id: "t1" }, text: "found 3 prices" },
+        { msg_id: "r2", from: "minion:b1", type: "report", refs: { task_id: "t2" }, text: "other task" },
+        { msg_id: "r3", from: "human:cheng", type: "text", refs: { task_id: "t1" }, text: "my own" },
+      ],
+    }),
+  });
+  host.querySelectorAll(".assist-talk-chip")[2].dispatch("click"); // main machine
+  input.value = "read page 2";
+  input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  await tick();
+  await tick();
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "/mission/api/m-1/chat");
+  assert.deepEqual(posts[0].body, { text: "read page 2", to: "task:t3" });
+  assert.match(host.textContent, /sent to main machine/);
+
+  host.querySelectorAll(".assist-talk-chip")[1].dispatch("click"); // a1: replies of t1 only
+  await tick();
+  await tick();
+  const froms = host.querySelectorAll(".assist-msg-from");
+  assert.ok(froms.some((f) => f.textContent === "a1"));
+  assert.match(host.textContent, /found 3 prices/);
+  assert.doesNotMatch(host.textContent, /other task|my own/);
+});
+
+test("a task that is not running answers plainly and offers to start it again", async () => {
+  const { host, calls, input } = await mountAt({
+    ...AGENTS,
+    "POST /mission/api/m-1/chat": (body) =>
+      body.resume
+        ? { status: 201, body: {} }
+        : { status: 409, body: { error: { code: "E_CONFLICT", message: 'b1 has no running task in mission m-1 (its task "export" is ready). Start it again to send this.' } } },
+  });
+  host.querySelectorAll(".assist-talk-chip")[3].dispatch("click");
+  input.value = "do it now";
+  input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  await tick();
+  await tick();
+  assert.match(host.textContent, /has no running task/);
+  const btn = host.querySelector(".assist-resume-btn");
+  assert.ok(btn);
+  btn.dispatch("click");
+  await tick();
+  await tick();
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.deepEqual(posts[1].body, { text: "do it now", to: "task:t2", resume: true });
+  assert.match(host.textContent, /started again and sent to b1/);
+  assert.equal(host.querySelector(".assist-resume").hidden, true);
+});
+
+test("@name still works while a task agent is picked", async () => {
+  const { calls, host, input } = await mountAt({ ...AGENTS, "POST /mission/api/m-1/chat": () => ({ status: 201, body: {} }) });
+  host.querySelectorAll(".assist-talk-chip")[3].dispatch("click");
+  input.value = "@a1 hello";
+  input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  await tick();
+  await tick();
+  assert.deepEqual(calls.filter((c) => c.method === "POST")[0].body, { text: "hello", to: "minion:a1" });
+});
+
+test("R45 minion page: no mission passed, the picker lists this machine's own tasks and a message steers the running one", async () => {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/minion/agents": () => ({
+      status: 200,
+      body: { agents: [
+        { to: "task:t1", name: "this machine", machine: "minion", node: null, task_id: "t1", title: "check prices", state: "running", running: true },
+        { to: "task:t2", name: "this machine", machine: "minion", node: null, task_id: "t2", title: "export", state: "queued", running: false },
+      ] },
+    }),
+    "POST /mission/api/minion/steer": () => ({ status: 200, body: { ok: true } }),
+  });
+  await mountAssist(host, { screen: "operate", fetch, doc }).ready;
+  const chips = host.querySelectorAll(".assist-talk-chip");
+  assert.equal(chips.length, 3);
+  assert.equal(host.querySelector(".assist-talk").hidden, false);
+  assert.match(chips[1].textContent, /check prices.*running/);
+  chips[1].dispatch("click");
+  const input = host.querySelector("textarea");
+  input.value = "use the cheaper store";
+  input.dispatch("keydown", { key: "Enter", shiftKey: false });
+  await tick();
+  await tick();
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "/mission/api/minion/steer");
+  assert.deepEqual(posts[0].body, { task_id: "t1", text: "use the cheaper store" });
+  assert.match(host.textContent, /sent to this machine/);
 });

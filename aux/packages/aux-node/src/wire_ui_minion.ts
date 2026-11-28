@@ -7,6 +7,7 @@ import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/
 import { CoreError } from "@trellis/aux-sdk";
 import { createOpenAppMinion, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
+import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
@@ -205,6 +206,14 @@ export function createMinionChat(deps: {
       push("agent", say);
       return say;
     },
+  };
+}
+
+type HttpHandler = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => Promise<boolean>;
+function composeHttp(...hs: HttpHandler[]): HttpHandler {
+  return async (req, res) => {
+    for (const h of hs) if (await h(req, res)) return true;
+    return false;
   };
 }
 
@@ -439,7 +448,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       toolFeed,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
-      restart: createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" }),
+      restart: composeHttp(createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
       onError: w.onError,
     });
     return {

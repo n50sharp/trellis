@@ -109,6 +109,17 @@ export function mountAssist(el, opts = {}) {
   newChatBtn.setAttribute("aria-label", "New chat");
   header.append(titleWrap, sampleTag, newChatBtn);
 
+  // R45: "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
+  const talkRow = node(doc, "div", "assist-talk");
+  talkRow.setAttribute("role", "radiogroup");
+  talkRow.setAttribute("aria-label", "Talk to");
+  talkRow.hidden = true;
+  let agentList = [];
+  let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
+  let offerResume = null; // { text, agent } after a not-running refusal
+  const resumeRow = node(doc, "div", "assist-resume");
+  resumeRow.hidden = true;
+
   const log = node(doc, "div", "assist-log");
   log.setAttribute("aria-live", "polite");
 
@@ -141,7 +152,7 @@ export function mountAssist(el, opts = {}) {
   mentionList.hidden = true;
   form.append(mentionList, input, sendBtn);
 
-  el.replaceChildren(header, log, newMsgChip, suggestionsRow, errorLine, form);
+  el.replaceChildren(header, talkRow, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form);
   el.dataset.assistMounted = "1";
 
   function resizeInput() {
@@ -221,6 +232,7 @@ export function mountAssist(el, opts = {}) {
     const item = node(doc, "div", `assist-msg assist-msg-${role}`);
     if (msg.unavailable) item.classList.add("assist-msg-unavailable");
 
+    if (role === "agent" && msg.agentName) item.append(node(doc, "span", "assist-msg-from", msg.agentName));
     const textEl = node(doc, "p", "assist-msg-text", msg.text ?? "");
     if (msg.unavailable) {
       textEl.append(" ");
@@ -369,21 +381,23 @@ export function mountAssist(el, opts = {}) {
           changed = true;
         }
       }
+      if (await pollAgent()) changed = true;
       if (changed) draw();
     } catch {
       // the next poll tries again
     }
+    void loadAgents(true);
     schedulePoll();
   }
 
   function schedulePoll() {
     if (pollTimer || !pollMs || !doFetch) return;
     const pending = messages.some((m) => m?.approval?.state === "pending");
-    if (!waiting && !pending && !(idlePollMs && screen === "operate" && missionId)) return;
+    if (!waiting && !pending && !talkTo && !(idlePollMs && screen === "operate" && missionId)) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void pollApprovals();
-    }, waiting || pending ? pollMs : idlePollMs);
+    }, waiting || pending || talkTo ? pollMs : idlePollMs);
     pollTimer.unref?.();
   }
 
@@ -425,6 +439,161 @@ export function mountAssist(el, opts = {}) {
     } catch {
       return [];
     }
+  }
+
+  // ---- R45: Talk to ----
+  function agentLabel(a) {
+    return `${a.name}: ${a.title} (${a.running ? "running" : a.state})`;
+  }
+
+  // The minion page mounts this panel with no mission: the agents are this machine's own tasks (GET minion/agents) and an
+  // instruction goes to POST minion/steer. On the overlord a missing mission just hides the picker (that route answers 404).
+  let minionAgents = false;
+  const talkReady = () => !!missionId || minionAgents;
+
+  function drawTalk() {
+    if (!talkReady()) {
+      talkRow.hidden = true;
+      talkRow.replaceChildren();
+      return;
+    }
+    const chips = [{ agent: null, label: "Chat helper" }, ...agentList.map((a) => ({ agent: a, label: agentLabel(a) }))].map(({ agent, label }) => {
+      const on = (talkTo?.to ?? null) === (agent?.to ?? null);
+      const b = node(doc, "button", on ? "btn assist-talk-chip assist-talk-on" : "btn assist-talk-chip", label);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      if (agent) b.dataset.to = agent.to;
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        pickTalk(agent);
+      });
+      return b;
+    });
+    const lead = node(doc, "span", "assist-talk-lead", "Talk to");
+    talkRow.replaceChildren(lead, ...chips);
+    talkRow.hidden = false;
+  }
+
+  function pickTalk(agent) {
+    talkTo = agent;
+    offerResume = null;
+    resumeRow.hidden = true;
+    errorLine.textContent = "";
+    input.placeholder = agent ? `Tell ${agent.name} what to do…` : "Ask how to fill this in…";
+    drawTalk();
+    if (agent) void pollApprovals();
+  }
+
+  async function loadAgents(quiet) {
+    if (!doFetch || (!missionId && screen !== "operate")) return drawTalk();
+    const forMission = missionId;
+    try {
+      const res = await doFetch(missionId ? `${base}/${encodeURIComponent(missionId)}/chat/agents` : `${base}/minion/agents`, { headers: { Accept: "application/json" } });
+      if (forMission !== missionId) return drawTalk();
+      if (!res.ok) {
+        if (!missionId) minionAgents = false;
+        return drawTalk();
+      }
+      if (!missionId) minionAgents = true;
+      const data = await res.json();
+      agentList = (Array.isArray(data?.agents) ? data.agents : []).filter((a) => typeof a?.to === "string" && a.to !== "");
+      if (talkTo) {
+        const fresh = agentList.find((a) => a.to === talkTo.to);
+        if (fresh) talkTo = fresh;
+      }
+    } catch {
+      // keep the list we have
+    }
+    drawTalk();
+  }
+
+  /** The chosen agent's replies and progress lines from the mission chat, shown under its name. Returns whether any is new. */
+  async function pollAgent() {
+    if (!talkTo || !doFetch) return false;
+    if (!missionId) {
+      // minion page: no thread of replies here, keep the agent's state fresh
+      await loadAgents(true);
+      return false;
+    }
+    try {
+      const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, { headers: { Accept: "application/json" } });
+      if (!res.ok) return false;
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : [];
+      let changed = false;
+      for (const m of list) {
+        if (!m?.msg_id || m.refs?.task_id !== talkTo.task_id || String(m.from ?? "").startsWith("human:") || !m.text) continue;
+        const id = `agent:${m.msg_id}`;
+        if (messages.some((x) => x.msg_id === id)) continue;
+        messages.push({ msg_id: id, role: "agent", agentName: talkTo.name, text: m.text, at: m.at ?? "" });
+        changed = true;
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
+  async function sendToTask(text, resume) {
+    const agent = talkTo;
+    errorLine.textContent = "";
+    resumeRow.hidden = true;
+    offerResume = null;
+    if (!resume) messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
+    draw();
+    try {
+      const res = await (missionId
+        ? doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, to: agent.to, ...(resume ? { resume: true } : {}) }),
+          })
+        : doFetch(`${base}/minion/steer`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ task_id: agent.task_id, text }),
+          }));
+      sending = false;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        const msg = errBody?.error?.message ?? errBody?.message ?? `HTTP ${res.status}`;
+        if (res.status === 409) {
+          // plain message in the chat, with the offer to start it again
+          messages.push({ msg_id: `nr-${Date.now()}`, role: "agent", agentName: agent.name, text: msg, at: new Date().toISOString() });
+          if (!missionId) {
+            offerResume = null; // starting a task again is done from the Operation page
+            setStatus("error");
+            return;
+          }
+          offerResume = { text, agent };
+          const btn = node(doc, "button", "btn assist-resume-btn", `Start ${agent.name} again`);
+          btn.type = "button";
+          btn.addEventListener("click", (ev) => {
+            ev.preventDefault?.();
+            const o = offerResume;
+            if (o) void sendToTask(o.text, true);
+          });
+          resumeRow.replaceChildren(btn);
+          resumeRow.hidden = false;
+        } else {
+          errorLine.textContent = msg;
+        }
+        setStatus("error");
+      } else {
+        input.value = "";
+        resizeInput();
+        setStatus("ok");
+        messages.push({ msg_id: `sent-${Date.now()}`, role: "agent", agentName: agent.name, text: resume ? `started again and sent to ${agent.name}` : `sent to ${agent.name}`, at: new Date().toISOString() });
+        void loadAgents(true);
+        schedulePoll();
+      }
+    } catch (err) {
+      sending = false;
+      setStatus("error");
+      errorLine.textContent = err?.message ?? String(err);
+    }
+    draw();
   }
 
   async function refresh() {
@@ -605,6 +774,7 @@ export function mountAssist(el, opts = {}) {
       const target = await agentTarget(text);
       if (target) return sendToAgent(text, target);
     }
+    if (talkTo && (missionId || minionAgents)) return sendToTask(text, false);
 
     waiting = true;
     errorLine.textContent = "";
@@ -757,18 +927,22 @@ export function mountAssist(el, opts = {}) {
     void newChat();
   });
 
-  const ready = refresh();
+  const ready = Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
 
   return {
     ready,
     refresh,
     newChat,
+    getTalkTo: () => talkTo?.to ?? null,
     getSessionId: currentSessionId,
     setMission(nextId) {
       missionId = nextId || "";
+      minionAgents = false;
+      agentList = [];
+      talkTo = null;
       customSessionId = null;
       hasLoadedOnce = false;
-      return refresh();
+      return Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
     },
     setScreen(nextScreen) {
       screen = nextScreen || "mission";

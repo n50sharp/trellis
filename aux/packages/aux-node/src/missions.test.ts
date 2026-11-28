@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import type { FleetDelivery } from "./fleet.ts";
 import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t115-"));
@@ -418,6 +419,38 @@ test("overlord: archiving a running mission with a local task on the overlord ca
     assert.deepEqual(cancelledTurns, [{ agent: "overlord", session_id: "sess-local-1" }]);
     assert.deepEqual(closedLocal, ["p-local"]);
     assert.equal(core.sent.some((s) => s.to === "overlord-1"), false, "local node must not be messaged over fleet.send");
+  } finally {
+    await h.close();
+  }
+});
+
+test("R45: Agent Chat lists a task assigned minion:<own node id> as the main machine and steers it locally, never over fleet.send", async () => {
+  const core = new FakeCore("overlord", "overlord-1");
+  const host = { open: async () => ({ pane_id: "p-local" }), close: async () => {} };
+  const stateDir = tmp();
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000, appHost: host as never })) as MissionsHandle;
+  try {
+    h.runner!.agents({ listAgents: async () => [{ agent: "overlord" }], runTurn: async () => ({ stop_reason: "done", text: "" }), cancelTurn: async () => {} });
+    const run = (await h.web!.createMission({ text: "main machine step" }, "human:cheng")) as { mission: { mission_id: string } };
+    const id = run.mission.mission_id;
+    await core.ledgerAppend([
+      { kind: "mission_state_change", payload: { mission_id: id, from: "draft", to: "planned", by: "overlord" } },
+      { kind: "mission_state_change", payload: { mission_id: id, from: "planned", to: "running", by: "overlord" } },
+    ]);
+    const q = new FleetTasks({ store: new TaskStore(path.join(stateDir, "fleet.db")), append: (evs) => core.ledgerAppend(evs) });
+    const main = (await q.create({ idempotency_key: "k-main", title: "read the docs", assignee: "minion:overlord-1", mission_id: id })).task.task_id;
+    await q.create({ idempotency_key: "k-cap", title: "later", assignee: "capability:browser", mission_id: id });
+    await q.record("task_claimed", { task_id: main, run_id: "r-main", claimed_by: "overlord-1" });
+    await q.record("task_progress", { task_id: main, run_id: "r-main", text: "reading" });
+    await h.poll();
+    await settle();
+    const by = Object.fromEntries(h.chat!.agents(id).map((a) => [a.task_id, [a.name, a.machine, a.running]]));
+    assert.deepEqual(Object.values(by)[0], ["main machine", "main", true]);
+    assert.deepEqual(Object.values(by)[1], ["not started yet", "minion", false]);
+    const before = core.sent.length;
+    const msg = await h.chat!.post(id, { text: "also page 2", to: `task:${main}` }, "human:cheng");
+    assert.equal(msg.text, "also page 2");
+    assert.equal(core.sent.length, before, "no fleet.send to the node's own id");
   } finally {
     await h.close();
   }

@@ -354,3 +354,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* R45: Talk to picker */
+.assist-talk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.assist-talk-lead {
+  color: var(--muted, inherit);
+  font-size: 0.8rem;
+}
+.assist-talk-chip {
+  font-size: 0.8rem;
+  text-align: left;
+}
+.assist-talk-on {
+  border-color: var(--accent, currentColor);
+  font-weight: 600;
+}
+.assist-msg-from {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted, inherit);
+}
+.assist-resume {
+  margin: 0 0 6px;
+}

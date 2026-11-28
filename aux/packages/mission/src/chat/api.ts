@@ -59,6 +59,24 @@ export interface MissionChatOptions {
   publish?: (ev: { event: "chat"; mission_id: string; msg_id?: string }) => void;
   now?: () => Date;
   newMsgId?: () => string;
+  /** This machine's node id (R45): a task assigned/claimed as minion:<this id> runs on the main machine. */
+  selfNode?: () => string | undefined;
+  /** R45: steer a task running on the main machine (its own runner; the core cannot send to itself). */
+  localSteer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
+}
+
+/** One agent the owner can talk to (R45): a task of the mission, on the main machine or a minion. */
+export interface ChatAgent {
+  /** The `to` of POST chat: task:<task_id>. */
+  to: string;
+  /** Plain name: the minion's id, or "main machine". */
+  name: string;
+  machine: "main" | "minion";
+  node: string | null;
+  task_id: string;
+  title: string;
+  state: string;
+  running: boolean;
 }
 
 export const CHAT_ACTIONS: readonly ChatActionName[] = ["approve", "deny", "redirect", "ask", "dismiss"];
@@ -117,21 +135,98 @@ export class MissionChat {
     return projectChat(this.events, this.context(), { mission_id, ...q });
   }
 
-  /** POST /mission/api/<id>/chat {text, to?}: appends mission_msg; to a minion's running task also sends task.steer. */
-  post(mission_id: string, body: { text: string; to?: string }, by: string): Promise<ChatMessage> {
+  /** The task runs on this (main) machine: its claimed/assigned minion id is this node's own id. Real plans assign it as minion:<own node id>. */
+  private isMain(t: ChatTask): boolean {
+    const node = minionNode(taskMinion(t));
+    if (!node) return false;
+    const self = this.o.selfNode?.();
+    return node === "overlord" || (!!self && node === self);
+  }
+
+  private agentOf(t: ChatTask): ChatAgent {
+    const main = this.isMain(t);
+    const node = main ? null : minionNode(taskMinion(t));
+    return {
+      to: `task:${t.task_id}`,
+      // capability:<c> with no minion that claimed it yet: no machine is running it, so none is named
+      name: main ? "main machine" : (node ?? "not started yet"),
+      machine: main ? "main" : "minion",
+      node,
+      task_id: t.task_id,
+      title: t.instruction ?? t.task_id,
+      state: t.state,
+      running: t.state === "running",
+    };
+  }
+
+  /** GET /mission/api/<id>/chat/agents: the task agents of the mission, running ones first (real tasks only). */
+  agents(mission_id: string): ChatAgent[] {
+    const all = this.o.tasks.list(mission_id).map((t) => this.agentOf(t));
+    return [...all.filter((a) => a.running), ...all.filter((a) => !a.running)];
+  }
+
+  /** The task a `to` names: task:<id>, minion:<id> (its running task, else its latest) or main. */
+  private target(mission_id: string, to: string): { task?: ChatTask; name: string; assignee?: string } {
+    const list = this.o.tasks.list(mission_id);
+    if (to.startsWith("task:")) {
+      const task = list.find((t) => t.task_id === to.slice(5));
+      if (!task) throw fail("E_NOT_FOUND", `${to} is not a task of mission ${mission_id}`);
+      return { task, name: this.agentOf(task).name };
+    }
+    if (to === "main") {
+      const mains = list.filter((t) => this.isMain(t));
+      const task = mains.find((t) => t.state === "running") ?? mains.at(-1);
+      const self = this.o.selfNode?.();
+      return { ...(task ? { task } : {}), name: "main machine", ...(self ? { assignee: `minion:${self}` } : {}) };
+    }
+    if (!minionNode(to)) throw fail("E_BAD_REQUEST", "to must be minion:<id>, task:<id> or main");
+    const mine = list.filter((t) => taskMinion(t) === to);
+    const task = mine.find((t) => t.state === "running") ?? mine.at(-1);
+    return { ...(task ? { task } : {}), name: to, assignee: to };
+  }
+
+  private async steerTask(task: ChatTask, text: string, by: string): Promise<void> {
+    const payload = { task_id: task.task_id, text, by };
+    if (this.isMain(task)) {
+      // the core cannot send to itself: the main machine's own runner takes the steer
+      if (!this.o.localSteer) throw fail("E_UNAVAILABLE", "the main machine cannot take instructions for its task right now");
+      await this.o.localSteer(payload);
+      return;
+    }
+    const node = minionNode(taskMinion(task));
+    if (!node) throw fail("E_CONFLICT", `no machine has started "${task.instruction ?? task.task_id}" yet`);
+    await this.o.fleet.send({ kind: "task.steer", to: node, payload });
+  }
+
+  /**
+   * POST /mission/api/<id>/chat {text, to?, resume?}: appends mission_msg; to a running task (task:<id>, minion:<id> or main)
+   * also steers it. A task that is not running says so (E_CONFLICT); with resume the text starts it again as a new task.
+   */
+  post(mission_id: string, body: { text: string; to?: string; resume?: boolean }, by: string): Promise<ChatMessage> {
     return this.serial(async () => {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) throw fail("E_BAD_REQUEST", "text must be a non-empty string");
       const to = typeof body.to === "string" && body.to !== "" ? body.to : undefined;
       let steer: ChatTask | undefined;
+      let restart: { assignee: string; app?: Record<string, unknown> | null } | undefined;
       if (to) {
-        const node = minionNode(to);
-        if (!node) throw fail("E_BAD_REQUEST", "to must be minion:<id>");
-        steer = this.o.tasks.list(mission_id).find((t) => t.state === "running" && taskMinion(t) === to);
-        if (!steer) throw fail("E_CONFLICT", `${to} has no running task in mission ${mission_id}`);
+        const t = this.target(mission_id, to);
+        if (t.task?.state === "running") steer = t.task;
+        else if (body.resume === true) {
+          const assignee = t.task?.assignee ?? t.assignee;
+          if (!assignee) throw fail("E_CONFLICT", `${t.name} has no task in mission ${mission_id} to start again`);
+          restart = { assignee, app: t.task?.app ?? null };
+        } else {
+          const what = t.task ? ` (its task "${t.task.instruction ?? t.task.task_id}" is ${t.task.state})` : "";
+          throw fail("E_CONFLICT", `${t.name} has no running task in mission ${mission_id}${what}. Start it again to send this.`);
+        }
       }
       const msg_id = await this.say(mission_id, by, text, to);
-      if (steer) await this.o.fleet.send({ kind: "task.steer", to: minionNode(to)!, payload: { task_id: steer.task_id, text, by } });
+      if (steer) await this.steerTask(steer, text, by);
+      if (restart) {
+        const created = await this.newTask(mission_id, `resume/${msg_id}`, restart.assignee, text, restart.app);
+        await this.say(mission_id, by, `start again ${created}: ${text}`);
+      }
       return this.list(mission_id).find((m) => m.msg_id === msg_id)!;
     });
   }
@@ -242,11 +337,17 @@ async function body(req: http.IncomingMessage): Promise<Record<string, unknown>>
   return v as Record<string, unknown>;
 }
 
+const AGENTS_RE = /^\/mission\/api\/([^/]+)\/chat\/agents$/;
 const CHAT_RE = /^\/mission\/api\/([^/]+)\/chat(?:\/([^/]+)\/([^/]+))?$/;
 
 /** Serve the chat routes; false when the path is not a chat route. Actor human:<login> from Trellis-Login. */
 export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
+  const am = req.method === "GET" ? AGENTS_RE.exec(url.pathname) : null;
+  if (am) {
+    json(res, 200, { agents: chat.agents(decodeURIComponent(am[1]!)) });
+    return true;
+  }
   const m = CHAT_RE.exec(url.pathname);
   if (!m) return false;
   try {
@@ -266,7 +367,7 @@ export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessag
     if (!by) throw fail("E_UNAUTHENTICATED", "no owner login");
     const b = await body(req);
     if (!m[2]) {
-      json(res, 201, await chat.post(mission_id, { text: b.text as string, ...(typeof b.to === "string" ? { to: b.to } : {}) }, by));
+      json(res, 201, await chat.post(mission_id, { text: b.text as string, ...(typeof b.to === "string" ? { to: b.to } : {}), ...(b.resume === true ? { resume: true } : {}) }, by));
       return true;
     }
     const note = typeof b.note === "string" ? { note: b.note } : {};

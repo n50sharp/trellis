@@ -8,7 +8,8 @@ import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { Alerts, memoryNotifications } from "./alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "./api.ts";
 
-function fixture() {
+function fixture(opt: { main?: boolean; cap?: boolean } = {}) {
+  const local: Record<string, unknown>[] = [];
   const appended: LedgerAppendEventInput[] = [];
   const sent: { kind: string; to: string; payload: Record<string, unknown> }[] = [];
   const decided: unknown[] = [];
@@ -19,6 +20,11 @@ function fixture() {
     t1: { task_id: "t1", mission_id: "m1", assignee: "minion:m-a", state: "running", app },
     t2: { task_id: "t2", mission_id: "m1", assignee: "minion:m-b", state: "ready" },
   };
+  if (opt.main) tasks.t3 = { task_id: "t3", mission_id: "m1", assignee: "minion:self1", state: "running" };
+  if (opt.cap) {
+    tasks.t4 = { task_id: "t4", mission_id: "m1", assignee: "capability:browser", state: "ready" };
+    tasks.t5 = { task_id: "t5", mission_id: "m1", assignee: "capability:browser", minion: "minion:m-c", state: "running" };
+  }
   let seq = 0;
   let n = 0;
   const chat = new MissionChat({
@@ -38,9 +44,11 @@ function fixture() {
     approvals: { decide: async (id, p) => void decided.push([id, p]) },
     alerts: new Alerts({ notifications: memoryNotifications(), interests: () => ["delay"] }),
     publish: (e) => published.push(e.mission_id),
+    selfNode: () => "self1",
+    localSteer: async (p) => void local.push(p),
     newMsgId: () => `c${++n}`,
   });
-  return { chat, appended, sent, decided, created, published };
+  return { chat, appended, sent, decided, created, published, local };
 }
 
 async function seed(chat: MissionChat): Promise<void> {
@@ -115,4 +123,62 @@ test("http: GET chat and POST an action with the core-set login header", async (
   } finally {
     srv.close();
   }
+});
+
+test("R45: agents lists the mission's task agents (main machine and minions) and nothing invented", () => {
+  const f = fixture({ main: true });
+  const a = f.chat.agents("m1");
+  assert.deepEqual(a.map((x) => [x.to, x.name, x.machine, x.state, x.running]), [
+    ["task:t1", "m-a", "minion", "running", true],
+    ["task:t3", "main machine", "main", "running", true],
+    ["task:t2", "m-b", "minion", "ready", false],
+  ]);
+  assert.deepEqual(f.chat.agents("none"), []);
+});
+
+test("R45: a message to a main-machine task reaches the local runner; to a minion task the fleet", async () => {
+  const f = fixture({ main: true });
+  await f.chat.post("m1", { text: "look at gate 2", to: "task:t3" }, "human:cheng");
+  assert.deepEqual(f.local, [{ task_id: "t3", text: "look at gate 2", by: "human:cheng" }]);
+  assert.equal(f.sent.length, 0);
+  await f.chat.post("m1", { text: "and gate 3", to: "main" }, "human:cheng");
+  assert.equal(f.local.length, 2);
+  await f.chat.post("m1", { text: "go", to: "task:t1" }, "human:cheng");
+  assert.deepEqual(f.sent, [{ kind: "task.steer", to: "m-a", payload: { task_id: "t1", text: "go", by: "human:cheng" } }]);
+});
+
+test("R45: a task that is not running says so plainly; resume starts it again as a new task", async () => {
+  const f = fixture({ main: true });
+  await assert.rejects(f.chat.post("m1", { text: "hi", to: "task:t2" }, "human:cheng"), (e: Error) => /m-b has no running task.*is ready.*Start it again/.test(e.message));
+  assert.equal(f.appended.length, 0);
+  await f.chat.post("m1", { text: "hi", to: "task:t2", resume: true }, "human:cheng");
+  assert.equal(f.created.length, 1);
+  assert.equal(f.created[0]!.assignee, "minion:m-b");
+  assert.equal(f.sent.length, 0);
+});
+
+test("R45: GET chat/agents over HTTP", async () => {
+  const f = fixture({ main: true });
+  const server = http.createServer((req, res) => void handleChatHttp(f.chat, req, res).then((ok) => ok || res.end()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const r = await fetch(`http://127.0.0.1:${port}/mission/api/m1/chat/agents`);
+    const j = (await r.json()) as { agents: { to: string }[] };
+    assert.deepEqual(j.agents.map((x) => x.to), ["task:t1", "task:t3", "task:t2"]);
+  } finally {
+    server.close();
+  }
+});
+
+test("R45: a capability task shows the minion that claimed it, or 'not started yet' - never the main machine", async () => {
+  const f = fixture({ main: true, cap: true });
+  const by = Object.fromEntries(f.chat.agents("m1").map((a) => [a.task_id, [a.name, a.machine]]));
+  assert.deepEqual(by.t3, ["main machine", "main"]);
+  assert.deepEqual(by.t4, ["not started yet", "minion"]);
+  assert.deepEqual(by.t5, ["m-c", "minion"]);
+  await f.chat.post("m1", { text: "go", to: "task:t5" }, "human:cheng");
+  assert.equal(f.sent.at(-1)!.to, "m-c");
+  assert.equal(f.local.length, 0);
+  await assert.rejects(f.chat.post("m1", { text: "go", to: "task:t4" }, "human:cheng"), /E_CONFLICT|no running task/);
 });
