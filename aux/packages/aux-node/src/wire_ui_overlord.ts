@@ -8,6 +8,7 @@ import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
 import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
+import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
 import { createTerminalService, handleTerminal, type TerminalState } from "../../mission/src/terminal/index.ts";
 import { createFlow, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
@@ -49,6 +50,8 @@ export interface UiOverlordDeps {
   /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
    * minion's notices arrive over the fleet while its pane action waits. The page decides through the core canvas route. */
   approvals?: ChatApprovals;
+  /** D5: the node's context meter bound to GET /mission/api/context (default: the node's one, fed by api.ts). */
+  contextMeter?: ContextMeterPort;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
 }
@@ -77,6 +80,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
   };
   const web = deps.router as { listMissions?: () => Promise<Array<{ mission_id: string }>> | Array<{ mission_id: string }> } | undefined;
+  // D5: bind the node's meter late on the mission service, like selection and welcome (routes.ts reads service.contextMeter)
+  if (deps.router && typeof deps.router === "object") (deps.router as { contextMeter?: ContextMeterPort }).contextMeter = deps.contextMeter ?? nodeContextMeter();
   const handlers: Handler[] = [];
   const disposers: Array<() => void> = [];
   const mount = (name: string, build: () => Handler): void => {

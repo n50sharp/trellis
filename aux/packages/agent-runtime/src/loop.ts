@@ -413,6 +413,19 @@ export class AgentRuntime {
     }
   }
 
+  /** D5: the default model's numbers with used 0, for a meter read before any session or call exists. */
+  defaultContextUsage(): { used: number; budget: number; window: number; model: string } {
+    return { used: 0, budget: this.budgetOf(this.defaultModel), window: this.windowOf(this.defaultModel), model: this.defaultModel.id };
+  }
+
+  /** D5: publishes context_usage {used, budget, window, model, mission_id?} for the turn's session (agent and session_id ride the bus event). */
+  private emitContextUsage(session: SessionEntry, turn: ActiveTurnState): void {
+    const cu = this.contextUsage(turn.sessionId);
+    if (!cu) return;
+    const missionId = session.toolCtxState.mission?.mission_id;
+    this.emitBusEvent(turn.sessionId, turn.turnId, "context_usage", { ...cu, ...(missionId ? { mission_id: missionId } : {}) });
+  }
+
   /** Context meter: tokens in the live view, B, the window and the model of the session (the next model call's). */
   contextUsage(sessionId: string): { used: number; budget: number; window: number; model: string } | undefined {
     const s = this.sessions.get(sessionId);
@@ -519,6 +532,10 @@ export class AgentRuntime {
         return { skills: await this.skills.rows() };
       case "context.handover":
         return this.handleHandover(params);
+      case "context.usage": {
+        const sid = typeof params.session_id === "string" ? params.session_id : "";
+        return (sid ? this.contextUsage(sid) : undefined) ?? this.defaultContextUsage();
+      }
       default:
         throw new CoreError({ code: "E_NOT_FOUND", message: `unknown bus method ${method}` });
     }
@@ -860,8 +877,7 @@ export class AgentRuntime {
         this.emitBusEvent(turn.sessionId, turn.turnId, "turn_start", {
           model: turn.effectiveModel.id,
         });
-        const cu = this.contextUsage(turn.sessionId);
-        if (cu) this.emitBusEvent(turn.sessionId, turn.turnId, "context_usage", { ...cu });
+        this.emitContextUsage(session, turn);
         break;
       }
       case "message_update": {
@@ -963,6 +979,7 @@ export class AgentRuntime {
           { content: msg.content },
           assistantReceipt.event_id,
         );
+        this.emitContextUsage(session, turn); // D5: after every model call the meter sees the grown live view
         break;
       }
       case "tool_execution_start": {

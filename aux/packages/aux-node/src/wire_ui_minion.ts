@@ -15,6 +15,7 @@ import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { InputForwarder, type InputBatch, type HumanPaneAction } from "../../pane/src/live/index.ts";
 import type { LeaseRequest } from "../../pane/src/index.ts";
 import type { AuxTurns } from "./wire_turns.ts";
+import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 
@@ -198,6 +199,8 @@ export interface MinionPagesWiring {
   port: Pick<FleetCorePort, "call" | "subscribe">;
   runner?: { state(taskId: string): MinionTask["state"] | undefined } | null;
   turns: () => Promise<Pick<AuxTurns, "turn" | "listAgents">>;
+  /** D5: the node's context meter (default: the node's one). */
+  contextMeter?: ContextMeterPort;
   stateDir?: string;
   configDir?: string;
   /** Agent control from Agent Chat (agent_control.ts); without it the chat is a plain turn. */
@@ -362,6 +365,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       join: joinFromFleetStatus(w.port),
       tasks: tracker.tasks,
       chat: createMinionChat({ turns: w.turns, agent, ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
+      contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
       ...(w.control ? { approvals: w.control.approvals } : {}),
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),

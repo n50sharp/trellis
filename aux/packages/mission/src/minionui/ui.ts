@@ -7,8 +7,10 @@ import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { CoreError } from "@trellis/aux-sdk";
 import { createWelcome, type Welcome } from "../welcome/welcome.ts";
+import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
 
 export type JoinStateName = "none" | "pending" | "joined";
 export interface JoinInfo {
@@ -79,6 +81,8 @@ export interface MinionUiDeps {
   now?: () => Date;
   welcome?: Welcome;
   agents?: string[];
+  /** D5: the node's context meter behind GET /mission/api/context; default: the node's own (nodeContextMeter). */
+  contextMeter?: ContextMeterPort;
 }
 
 export interface MinionUi {
@@ -135,6 +139,8 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
   }
   throw err("E_BAD_REQUEST", "JSON body must be an object");
 }
+
+const CONTEXT_METER_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static/context-meter.mjs");
 
 export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const now = deps.now ?? (() => new Date());
@@ -234,6 +240,17 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     const m = req.method ?? "GET";
+    // D5: the meter line's module, served here because the page whitelist of minion_pages.ts is not this card's file
+    if ((p === "/mission/static/context-meter.mjs" || p === "/mission/context-meter.mjs") && (m === "GET" || m === "HEAD")) {
+      try {
+        const body = fs.readFileSync(CONTEXT_METER_MJS);
+        res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        res.end(m === "HEAD" ? undefined : body);
+      } catch {
+        json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+      }
+      return true;
+    }
     if (!p.startsWith("/mission/api/") && p !== "/ops/setup/provider") return false;
     try {
       const by = `human:${login()}`;
@@ -246,6 +263,13 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (p === "/mission/api/join" && m === "POST") {
         saveJoinLine(await readBody(req));
         return json(res, 200, await joinView()), true;
+      }
+      if (p === "/mission/api/context") {
+        if (m !== "GET") throw err("E_BAD_REQUEST", "method not allowed");
+        const key = new URL(req.url ?? "/", "http://x").searchParams.get("mission")?.trim() ?? "";
+        const u = await (deps.contextMeter ?? nodeContextMeter()).usage(key || "minion");
+        if (!u) throw err("E_NOT_FOUND", "no agent session on this machine yet");
+        return json(res, 200, { used: u.used, budget: u.budget, window: u.window, model: u.model }), true;
       }
       if (p === "/mission/api/minion/tasks" && m === "GET") {
         return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;

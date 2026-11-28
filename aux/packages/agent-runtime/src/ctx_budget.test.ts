@@ -229,4 +229,29 @@ describe("A1b: context budget at 70% of the model's real window", () => {
     assert.equal(d.budget, Math.floor(0.7 * (1_000_000 - 64_000)));
     assert.equal(typeof d.used, "number");
   });
+
+  test("D5: a report after the model call carries the grown used, and the mission id when the turn works on a mission", async () => {
+    const h = await harness({ model: "big" });
+    cleanups.push(h.cleanup);
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["ok, a reasonably long answer so the live view grows"] });
+    await h.auxBus.call("turn.run", { session_id: "s-m", turn_id: "t1", text: "go", mission: { mission_id: "m-9", task_id: "task-1" } });
+    const evs = h.auxBus.notifications.filter((n) => n.method === "event" && n.params.type === "context_usage").map((n) => n.params);
+    assert.ok(evs.length >= 2, "one report before and one after the model call");
+    const first = evs[0]!.data as { used: number; mission_id?: string };
+    const last = evs[evs.length - 1]!.data as { used: number; mission_id?: string; model: string };
+    assert.equal(last.mission_id, "m-9");
+    assert.equal(evs[evs.length - 1]!.agent, "test-agent");
+    assert.equal(evs[evs.length - 1]!.session_id, "s-m");
+    assert.ok(last.used > first.used, `used grows after the call (${first.used} -> ${last.used})`);
+  });
+
+  test("D5: bus context.usage answers the default model with used 0 before any call, so the meter never has to guess", async () => {
+    const h = await harness({ model: "big" });
+    cleanups.push(h.cleanup);
+    const u = await h.auxBus.call<{ used: number; budget: number; window: number; model: string }>("context.usage", {});
+    assert.equal(u.used, 0);
+    assert.equal(u.model, "big");
+    assert.equal(u.window, 1_000_000);
+    assert.equal(u.budget, Math.floor(0.7 * (1_000_000 - 64_000)));
+  });
 });

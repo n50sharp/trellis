@@ -56,6 +56,7 @@ import { handleRecommendation } from "../trust/recommend.ts";
 import { handleAudit, type AuditDeps } from "../trust/audit.ts";
 import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "./version.ts";
+import { nodeContextMeter, type ContextMeterPort } from "./context_meter.ts";
 
 const FLOW_PAGES: Record<string, string> = {
   welcome: "/mission/static/welcome.html",
@@ -74,30 +75,12 @@ export interface MissionSelection {
   select(missionId: string | null): Promise<void> | void;
 }
 
-/** Card t_f786764d: what the context meter shows for a mission's agent session: tokens in the live view, B, the real window, the model. */
-export interface ContextUsage {
-  used: number;
-  budget: number;
-  window: number;
-  model: string;
-}
-
-/** Port behind GET /mission/api/context. The node binds it late on the service (`service.contextMeter`), like `selection`. */
-export interface ContextMeterPort {
-  usage(missionId: string): Promise<ContextUsage | null> | ContextUsage | null;
-}
-
-/** In-memory meter port: the node calls record() as the runtime's context_usage events arrive; the route reads usage(). */
-export function createContextMeter(): ContextMeterPort & { record(missionId: string, usage: ContextUsage): void } {
-  const latest = new Map<string, ContextUsage>();
-  return {
-    record: (missionId, usage) => void latest.set(missionId, { ...usage }),
-    usage: (missionId) => latest.get(missionId) ?? null,
-  };
-}
+// Card t_b9f80752 (D5): the meter lives in context_meter.ts; the node has ONE (nodeContextMeter), fed by api.ts.
+export { createContextMeter, nodeContextMeter } from "./context_meter.ts";
+export type { ContextMeterPort, ContextUsage } from "./context_meter.ts";
 
 export interface MountMissionRoutesOptions {
-  /** Context meter port; GET /mission/api/context answers 503 without it. */
+  /** Context meter port; default: the service's, else the node's own meter (never 503 on a running node). */
   contextMeter?: ContextMeterPort;
   service?: MissionWebService | null;
   getService?: () => MissionWebService | null | undefined;
@@ -511,18 +494,12 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
           return true;
         }
-        const port =
+        const port: ContextMeterPort =
           options.contextMeter ??
-          ((options.getService ? options.getService() : currentService) as { contextMeter?: ContextMeterPort } | undefined)?.contextMeter;
-        if (!port) {
-          sendError(res, 503, "E_UNAVAILABLE", "context meter is not available on this node");
-          return true;
-        }
+          ((options.getService ? options.getService() : currentService) as { contextMeter?: ContextMeterPort } | undefined)?.contextMeter ??
+          nodeContextMeter();
+        // D5: the mission in view is optional; the meter is one per node and falls back to the node's latest report
         const mission = parsedUrl.searchParams.get("mission")?.trim() ?? "";
-        if (!mission) {
-          sendError(res, 400, "E_BAD_REQUEST", "mission is required");
-          return true;
-        }
         const usage = await port.usage(mission);
         if (!usage) {
           sendError(res, 404, "E_NOT_FOUND", "no agent session for this mission yet");

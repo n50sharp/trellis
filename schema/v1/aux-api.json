@@ -1297,6 +1297,13 @@
         "covers": "[first_event_id, last_event_id]",
         "tokens_before": "int",
         "tokens_after": "int"
+      },
+      "context_usage": {
+        "used": "int tokens in the live view (before each model call and after it)",
+        "budget": "int B, the compaction point (70% of the real window)",
+        "window": "int the model's real context window",
+        "model": "string",
+        "mission_id": "string, only when the turn works on a mission task; the node's ONE context meter keys it with session_id and agent (GET /mission/api/context)"
       }
     },
     "rule": "Pi agent event names (pi-agent-core) are kept; anything that is also a ledger event is appended to the ledger before it is sent, and carries ledger_event_id."

@@ -29,6 +29,7 @@ import type { SchedulerClock } from "../../scheduler/src/index.ts";
 import { coreAppendFn, coreReadFn, MemoryService, resolveAuxStateDir } from "./memory.ts";
 import type { MemLog } from "./memory.ts";
 import { writeLogLine } from "./node.ts";
+import { nodeContextMeter, type ContextMeter } from "../../mission/src/web/context_meter.ts";
 import { getSessionHistory, listSessions } from "./sessions.ts";
 
 export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/aux/aux.sock";
@@ -129,12 +130,16 @@ export interface AuxApiServerOptions {
   extraHandlers?: { handlers: Record<string, (params: unknown) => Promise<unknown>> };
   /** Agent bus methods from the node services (agents.ts BUS_EXTENSION_METHODS), filled after they start. */
   busExtensions?: { handlers: Record<string, (agent: string, params: unknown) => Promise<unknown>> };
+  /** D5: the node's ONE context meter (default: nodeContextMeter()); fed from the runtimes' context_usage events. */
+  contextMeter?: ContextMeter;
 }
 
 export interface AuxApiServerHandle {
   readonly socketPath: string;
   readonly configDir: string;
   readonly stateDir: string;
+  /** D5: the context meter this server feeds (the overlord routes and the minion page read the same one). */
+  readonly contextMeter: ContextMeter;
   close(): Promise<void>;
 }
 
@@ -162,7 +167,9 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     log: memLog,
   });
 
+  const contextMeter = opts.contextMeter ?? nodeContextMeter();
   const dispatchBusEvent = (ev: BusEventPayload): void => {
+    contextMeter.feed(ev); // D5: every runtime report after a model call lands in the node's meter
     cron?.handleBusEvent(ev);
     const targets = new Set<ClientSession>();
     const activeTurn = ev.turn_id ? activeTurns.get(ev.turn_id) : undefined;
@@ -217,6 +224,21 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
         }
       }
     },
+  });
+
+  // D5: before the first model call the meter asks a runtime for its default model's budget and window (used 0).
+  contextMeter.setDefault(async () => {
+    const running = agents.listRunningEntries();
+    let entry = running.find((r) => r.agent === "overlord") ?? running[0];
+    if (!entry && loadAgentProfile(configDir, "overlord")) {
+      await agents.startAgent("overlord");
+      entry = agents.listRunningEntries().find((r) => r.agent === "overlord");
+    }
+    if (!entry) return null;
+    const u = await entry.peer.call<{ used?: number; budget?: number; window?: number; model?: string }>("context.usage", {});
+    return typeof u?.budget === "number" && typeof u.window === "number" && typeof u.model === "string"
+      ? { used: typeof u.used === "number" ? u.used : 0, budget: u.budget, window: u.window, model: u.model }
+      : null;
   });
 
   cron = new CronService({
@@ -586,5 +608,5 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     }
   };
 
-  return { socketPath, configDir, stateDir, close };
+  return { socketPath, configDir, stateDir, contextMeter, close };
 }

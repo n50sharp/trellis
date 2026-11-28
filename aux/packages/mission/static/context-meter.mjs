@@ -9,11 +9,11 @@ export function formatTokens(n) {
   return String(Math.round(n));
 }
 
-/** "Context 42k / 1M (4%)". Empty when the numbers are not there: nothing is guessed. */
+/** "Context used 42k of 655k (window 1M)": used tokens, the working budget (compaction point), the model's window. Empty when the numbers are not there. */
 export function meterText(m) {
   if (!m || typeof m.used !== "number" || typeof m.window !== "number" || m.window <= 0) return "";
-  const pct = Math.min(999, Math.round((m.used / m.window) * 100));
-  return `Context ${formatTokens(m.used)} / ${formatTokens(m.window)} (${pct}%)`;
+  const of = typeof m.budget === "number" && m.budget > 0 ? m.budget : m.window;
+  return `Context used ${formatTokens(m.used)} of ${formatTokens(of)} (window ${formatTokens(m.window)})`;
 }
 
 /** Hover text: the working budget (compaction point) and the model. */
@@ -28,19 +28,19 @@ export function missionFromSearch(search) {
 
 /**
  * Mount on an element. opts: {mission, fetch, intervalMs, setInterval, clearInterval}. Returns {refresh, stop}.
- * An unavailable route (503 / no mission / network) hides the line; it never shows an error.
+ * An unavailable route (error / network) hides the line; it never shows an error.
  */
 export function mountContextMeter(el, opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const getMission = typeof opts.mission === "function" ? opts.mission : () => opts.mission ?? "";
   async function refresh() {
     const mission = getMission();
-    if (!doFetch || !mission) {
+    if (!doFetch) {
       el.hidden = true;
       return null;
     }
     try {
-      const res = await doFetch(`/mission/api/context?mission=${encodeURIComponent(mission)}`, { headers: { Accept: "application/json" } });
+      const res = await doFetch(mission ? `/mission/api/context?mission=${encodeURIComponent(mission)}` : "/mission/api/context", { headers: { Accept: "application/json" } });
       if (!res.ok) throw new Error(`status ${res.status}`);
       const body = await res.json();
       const text = meterText(body);

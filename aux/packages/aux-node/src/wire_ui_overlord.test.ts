@@ -483,3 +483,17 @@ test("R27: startMissions carries ctx.core.endpoint to the model list (real unix 
     await (h as any).close?.();
   }
 });
+
+test("D5: wireUiOverlord binds the node's context meter on the mission service (routes.ts reads service.contextMeter)", async () => {
+  const { createContextMeter } = await import("../../mission/src/web/context_meter.ts");
+  const meter = createContextMeter();
+  meter.report({ agent: "overlord", session_id: "s1", used: 9, budget: 70, window: 100, model: "m" });
+  const router: { listMissions: () => unknown; contextMeter?: { usage(k: string): unknown } } = { listMissions: () => [] };
+  const ui = wireUiOverlord({ port: new Core(), append: async () => [], router, ledger: {}, fleetStatus: async () => ({}), config: {}, onError() {}, contextMeter: meter });
+  try {
+    assert.equal(router.contextMeter, meter);
+    assert.deepEqual(await router.contextMeter!.usage("anything"), { used: 9, budget: 70, window: 100, model: "m" });
+  } finally {
+    await ui();
+  }
+});

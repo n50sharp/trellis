@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import { createMinionUi, type JoinInfo } from "./index.ts";
+import { createContextMeter } from "../web/context_meter.ts";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -227,5 +228,36 @@ test("minion page New chat route returns the new session id", async () => {
     assert.equal(resets, 1);
   } finally {
     await s.close();
+  }
+});
+
+test("D5: the minion page answers GET /mission/api/context from the node's meter (never 404 route / 503), also before the first call", async () => {
+  const meter = createContextMeter();
+  meter.setDefault(async () => ({ used: 0, budget: 655_200, window: 1_000_000, model: "big" }));
+  const t = await start(tmp(), { cur: { state: "joined" } }, { contextMeter: meter });
+  try {
+    const before = await t.call("GET", "/mission/api/context");
+    assert.equal(before.status, 200);
+    assert.deepEqual(before.body, { used: 0, budget: 655_200, window: 1_000_000, model: "big" });
+    meter.feed({ agent: "worker", session_id: "s1", type: "context_usage", data: { used: 42_000, budget: 655_200, window: 1_000_000, model: "big" } });
+    const after = await t.call("GET", "/mission/api/context?mission=m-1");
+    assert.deepEqual(after.body, { used: 42_000, budget: 655_200, window: 1_000_000, model: "big" });
+    assert.equal((await t.call("POST", "/mission/api/context", {})).status, 400);
+  } finally {
+    await t.close();
+  }
+});
+
+test("D5: the minion page server serves the meter module the minion page loads (the page whitelist is not this card's file)", async () => {
+  const ui = createMinionUi({ stateDir: tmp(), join: async () => ({ state: "joined" }), login: () => "sam" });
+  const server = http.createServer((req, res) => void ui.handle(req, res).then((ok) => ok || res.writeHead(404).end()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/mission/static/context-meter.mjs`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("content-type") ?? "", /javascript/);
+    assert.match(await r.text(), /mountContextMeter/);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
   }
 });

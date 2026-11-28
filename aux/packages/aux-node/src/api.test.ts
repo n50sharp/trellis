@@ -239,10 +239,13 @@ async function startFakeCoreWithAgent(opts?: {
         model,
       });
       emit("message_end", { content: [{ type: "text", text: replyText }] }, asstEvId);
+      if (p.text.includes("ctx-report")) emit("context_usage", { used: 4321, budget: 655_200, window: 1_000_000, model, mission_id: "m-d5" });
       const usage = { input: 10, output: 5, cache_read: 0, cache_write: 0, cost: 0.001 };
       emit("turn_end", { stop_reason: "end", usage });
       return { stop_reason: "end", usage };
     });
+
+    agentPeer.handle("context.usage", () => ({ used: 0, budget: 655_200, window: 1_000_000, model: "claude-sonnet-4-6" }));
 
     agentPeer.handle("turn.cancel", (rawParams) => {
       const p = rawParams as { session_id: string };
@@ -1000,3 +1003,31 @@ test(
     }
   },
 );
+
+test("D5: the node's ONE context meter is fed from the runtime's context_usage reports and answers before the first call from context.usage", async () => {
+  const fakeCore = await startFakeCoreWithAgent();
+  const { configDir, cleanup: cleanupCfg } = setupTestConfigDir();
+  const sockTmp = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-aux-sock-"));
+  const auxSocket = makeTempEndpoint(sockTmp, "aux");
+  const coreClient = new CoreClient({ endpoint: fakeCore.auxCoreEndpoint });
+  const { createContextMeter } = await import("../../mission/src/web/context_meter.ts");
+  const meter = createContextMeter();
+  const srv = await startAuxApiServer({ socketPath: auxSocket, configDir, stateDir: path.join(sockTmp, "state"), core: coreClient, contextMeter: meter });
+  try {
+    assert.equal(srv.contextMeter, meter, "the handle exposes the meter it feeds");
+    const { peer: cli } = await connectAuxClient(auxSocket);
+    await cli.call("agent.start", { agent: "coder" });
+    // before the first call: budget and window with used 0, asked of the running runtime (never nothing, never 503)
+    assert.deepEqual(await meter.usage("m-d5"), { used: 0, budget: 655_200, window: 1_000_000, model: "claude-sonnet-4-6" });
+    const chat = await cli.call<{ session_id: string; turn_id: string }>("chat.send", { agent: "coder", text: "ctx-report please" });
+    for (let i = 0; i < 100 && (await meter.usage("m-d5"))!.used === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(await meter.usage("m-d5"), { used: 4321, budget: 655_200, window: 1_000_000, model: "claude-sonnet-4-6" });
+    assert.equal((await meter.usage(chat.session_id))!.used, 4321, "also by session");
+    assert.equal((await meter.usage("coder"))!.used, 4321, "also by agent");
+  } finally {
+    await srv.close();
+    await fakeCore.close();
+    cleanupCfg();
+    fs.rmSync(sockTmp, { recursive: true, force: true });
+  }
+});

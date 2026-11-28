@@ -440,3 +440,30 @@ test("B1: the minion pages server streams live.frame of a local pane to an embed
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("D5: the minion page answers GET /mission/api/context from the node's meter and loads the meter line", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const { createContextMeter } = await import("../../mission/src/web/context_meter.ts");
+  const meter = createContextMeter();
+  meter.setDefault(async () => ({ used: 0, budget: 655_200, window: 1_000_000, model: "big" }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const core = new FakeCore([]);
+  core.call = (async () => ({ state: "connected", overlord: "ov-1" })) as never;
+  const w = await wireMinionPages({ port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => [] }), stateDir: path.join(dir, "state"), configDir, onError() {}, contextMeter: meter } as never);
+  assert.ok(w);
+  try {
+    const base = `http://127.0.0.1:${w.handle.port}`;
+    const first = await fetch(`${base}/mission/api/context`);
+    assert.equal(first.status, 200, "never 404 / 503 on a running minion");
+    assert.deepEqual(await first.json(), { used: 0, budget: 655_200, window: 1_000_000, model: "big" });
+    meter.feed({ agent: "worker", session_id: "s1", type: "context_usage", data: { used: 300, budget: 655_200, window: 1_000_000, model: "big" } });
+    assert.equal(((await (await fetch(`${base}/mission/api/context`)).json()) as { used: number }).used, 300);
+    assert.equal((await fetch(`${base}/mission/static/context-meter.mjs`)).status, 200);
+  } finally {
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
