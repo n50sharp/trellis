@@ -112,6 +112,12 @@ type PaneActError struct {
 	Message string `json:"message"`
 }
 
+// PaneScreenshot is the screenshot bytes returned by pane.act (kind: "screenshot"), capped at 5 MiB.
+type PaneScreenshot struct {
+	MediaType string `json:"media_type"`
+	Base64    string `json:"base64"`
+}
+
 // PaneActResult is the pane.act result (one step, or a batch summary with steps).
 type PaneActResult struct {
 	OK            bool            `json:"ok"`
@@ -124,6 +130,7 @@ type PaneActResult struct {
 	Error         *PaneActError   `json:"error,omitempty"`
 	Steps         json.RawMessage `json:"steps,omitempty"`
 	Snapshot      json.RawMessage `json:"snapshot,omitempty"`
+	Screenshot    *PaneScreenshot `json:"screenshot,omitempty"`
 }
 
 // PaneListResult is the pane.list result.

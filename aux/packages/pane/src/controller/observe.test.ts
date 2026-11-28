@@ -32,7 +32,30 @@ describe("trust modes at the pane controller", () => {
 
   test("screenshot appends pane_observed with a frame hash", async () => {
     const { core, ctl, id } = await setup(null);
-    await ctl.act(id, AGENT, { kind: "screenshot" } as never);
+    const r = await ctl.act(id, AGENT, { kind: "screenshot" } as never);
+    assert.equal(r.ok, true);
+    assert.equal(r.screenshot?.media_type, "image/jpeg");
+    assert.ok(r.screenshot?.base64 && r.screenshot.base64.length > 0);
+    const ev = core.sink.events.filter((e) => e.kind === "pane_observed" && e.payload.kind === "screenshot");
+    assert.equal(ev.length, 1);
+    assert.match(String(ev[0]!.payload.frame_hash), /^sha256:/);
+    // Never write screenshot bytes or base64 to the ledger.
+    assert.equal(JSON.stringify(core.sink.events).includes(r.screenshot!.base64), false);
+    await ctl.closeAll("stop");
+  });
+
+  test("screenshot larger than 5 MB omits screenshot bytes from StepOutcome while ledger still holds sha256", async () => {
+    const { core, ctl, id } = await setup(null);
+    const pane = ctl.get(id)!;
+    const huge = Buffer.alloc(5 * 1024 * 1024 + 1, 0x41).toString("base64");
+    const origSend = pane.actor.driver.cdp.send.bind(pane.actor.driver.cdp);
+    pane.actor.driver.cdp.send = (async (method: string, params?: unknown, opts?: unknown) => {
+      if (method === "Page.captureScreenshot") return { data: huge };
+      return origSend(method as never, params as never, opts as never);
+    }) as typeof pane.actor.driver.cdp.send;
+    const r = await ctl.act(id, AGENT, { kind: "screenshot" } as never);
+    assert.equal(r.ok, true);
+    assert.equal(r.screenshot, undefined);
     const ev = core.sink.events.filter((e) => e.kind === "pane_observed" && e.payload.kind === "screenshot");
     assert.equal(ev.length, 1);
     assert.match(String(ev[0]!.payload.frame_hash), /^sha256:/);

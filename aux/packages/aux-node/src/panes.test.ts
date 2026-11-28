@@ -231,6 +231,30 @@ describe("pane tools socket", () => {
     }
   });
 
+  it("pane.act screenshot over the real socket carries screenshot { media_type, base64 } and ledger holds only sha256", async () => {
+    const dir = makeTempDir("trellis-panesock-");
+    const socketPath = path.join(dir, "pane.sock");
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const srv = await startPaneSocket(ctl, socketPath);
+    try {
+      const opened = await ctl.open({ agentId: "coder", url: "https://shop.example/orders" });
+      const res = (await paneCall(socketPath, "pane.act", {
+        agent_id: "coder",
+        pane_id: opened.pane.pane_id,
+        request: { kind: "screenshot" },
+      })).result as { ok: boolean; screenshot?: { media_type: string; base64: string } };
+      assert.equal(res.ok, true);
+      assert.equal(res.screenshot?.media_type, "image/jpeg");
+      assert.ok(res.screenshot?.base64 && res.screenshot.base64.length > 0);
+      assert.equal(JSON.stringify(core.sink.events).includes(res.screenshot!.base64), false);
+    } finally {
+      await ctl.closeAll("stop");
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("answers controller and parameter errors with the shared error codes", async () => {
     const dir = makeTempDir("trellis-panesock-");
     const socketPath = path.join(dir, "pane.sock");

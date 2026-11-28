@@ -439,7 +439,13 @@ export class AgentRuntime {
       ...(paneHost
         ? {
             screenshot: async (paneId, agentId, signal) => {
-              const view = (await paneHost.act(paneId, agentId, { kind: "screenshot" }, { intent: "look at the pane", signal })) as { ok?: boolean; error?: { code?: string; message?: string }; screenshot?: { media_type?: string; base64?: string } };
+              let view: { ok?: boolean; error?: { code?: string; message?: string }; screenshot?: { media_type?: string; base64?: string } };
+              try {
+                view = (await paneHost.act(paneId, agentId, { kind: "screenshot" }, { intent: "look at the pane", signal })) as typeof view;
+              } catch (e) {
+                if ((e as { code?: string })?.code === "E_NOT_FOUND") return null;
+                throw e;
+              }
               if (view.ok === false) {
                 if (view.error?.code === "E_NOT_FOUND" || view.error?.code === "pane_not_found") return null;
                 throw new ToolError("E_UPSTREAM", view.error?.message ?? "pane screenshot failed");

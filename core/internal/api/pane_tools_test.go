@@ -104,11 +104,14 @@ func newPaneProxyServer(principal, sock string) *Server {
 }
 
 func TestPaneProxyAgentStampsCallerAndReturnsResultUnchanged(t *testing.T) {
-	aux := startFakePaneAux(t, func(method string, _ map[string]any) string {
+	aux := startFakePaneAux(t, func(method string, params map[string]any) string {
 		switch method {
 		case "pane.open":
 			return `"result":{"pane":{"pane_id":"p1","agent_id":"coder","app":"https://app.test","url":"https://app.test/","lease":{"state":"agent","holder":"coder"}},"snapshot":"[e1] button Go","extra":"kept"}`
 		case "pane.act":
+			if req, _ := params["request"].(map[string]any); req != nil && req["kind"] == "screenshot" {
+				return `"result":{"ok":true,"step":1,"kind":"screenshot","summary":"Captured screenshot","screenshot":{"media_type":"image/jpeg","base64":"ZmFrZS1qcGVn"}}`
+			}
 			return `"result":{"ok":true,"step":1,"kind":"click","summary":"clicked e1","steps":[{"ok":true}]}`
 		case "pane.list":
 			return `"result":{"panes":[{"pane_id":"p1","agent_id":"coder","app":"https://app.test","url":"https://app.test/x","title":"App X","source":"owner_open_app","opened_by":"human:ana","opened_at":"2026-11-27T01:00:00Z","in_canvas":"main","lease":{"state":"agent","holder":"coder"}}]}`
@@ -129,6 +132,12 @@ func TestPaneProxyAgentStampsCallerAndReturnsResultUnchanged(t *testing.T) {
 	if res, _ := resp["result"].(map[string]any); res == nil || res["ok"] != true {
 		t.Fatalf("pane.act = %v", resp)
 	}
+	resp = paneRPC(t, s, `{"jsonrpc":"2.0","id":20,"method":"pane.act","params":{"pane_id":"p1","request":{"kind":"screenshot"}}}`)
+	if res, _ := resp["result"].(map[string]any); res == nil || res["ok"] != true {
+		t.Fatalf("pane.act screenshot = %v", resp)
+	} else if shot, _ := res["screenshot"].(map[string]any); shot == nil || shot["media_type"] != "image/jpeg" || shot["base64"] != "ZmFrZS1qcGVn" {
+		t.Fatalf("pane.act screenshot field = %v", res["screenshot"])
+	}
 	resp = paneRPC(t, s, `{"jsonrpc":"2.0","id":3,"method":"pane.list"}`)
 	lres, _ := resp["result"].(map[string]any)
 	panes, _ := lres["panes"].([]any)
@@ -143,8 +152,8 @@ func TestPaneProxyAgentStampsCallerAndReturnsResultUnchanged(t *testing.T) {
 	}
 
 	reqs := aux.requests()
-	if len(reqs) != 3 {
-		t.Fatalf("aux saw %d requests, want 3", len(reqs))
+	if len(reqs) != 4 {
+		t.Fatalf("aux saw %d requests, want 4", len(reqs))
 	}
 	for _, r := range reqs {
 		if p := r["params"].(map[string]any); p["agent_id"] != "coder" {

@@ -730,6 +730,7 @@
         "kind": "string",
         "ok": "bool",
         "result": "string",
+        "screenshot": "*PaneScreenshot",
         "snapshot": "encoding/json/jsontext.Value",
         "step": "int",
         "steps": "encoding/json/jsontext.Value",
@@ -1402,6 +1403,7 @@
       "kind": "string",
       "ok": "bool",
       "result": "string",
+      "screenshot": "*PaneScreenshot",
       "snapshot": "encoding/json/jsontext.Value",
       "step": "int",
       "steps": "encoding/json/jsontext.Value",
@@ -1433,6 +1435,10 @@
     "PaneOpenResult": {
       "pane": "PaneView",
       "snapshot": "string"
+    },
+    "PaneScreenshot": {
+      "base64": "string",
+      "media_type": "string"
     },
     "PaneSnapshotParams": {
       "agent_id": "string",

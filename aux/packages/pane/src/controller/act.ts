@@ -50,6 +50,8 @@ type PaneDriverWait = NonNullable<ConstructorParameters<typeof PaneDriver>[0]["c
 export type StepResult = "ok" | "failed" | "waiting" | "denied" | "drafted";
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 
+export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
+
 export interface StepOutcome {
   ok: boolean;
   step: number;
@@ -60,6 +62,7 @@ export interface StepOutcome {
   summary: string;
   before_hash?: string;
   after_hash?: string;
+  screenshot?: { media_type: string; base64: string };
   error?: { code: string; message: string };
 }
 
@@ -482,9 +485,14 @@ export class PaneActor {
     }
     await ctx.appended;
     if (!res.ok && res.error.code === "mode_drafted") return this.drafted(ctx, a);
+    let screenshot: StepOutcome["screenshot"];
     if (a.kind === "screenshot" as string && res.ok) {
-      const bytes = (res as { screenshot?: { data: Uint8Array } }).screenshot?.data;
+      const shot = (res as { screenshot?: { data: Uint8Array; base64?: string; mimeType?: string } }).screenshot;
+      const bytes = shot?.data;
       await this.observed("screenshot", bytes ? `sha256:${createHash("sha256").update(bytes).digest("hex")}` : undefined);
+      if (shot?.base64 && shot?.mimeType && (!bytes || bytes.byteLength <= MAX_SCREENSHOT_BYTES) && Buffer.byteLength(shot.base64, "base64") <= MAX_SCREENSHOT_BYTES) {
+        screenshot = { media_type: shot.mimeType, base64: shot.base64 };
+      }
     }
     let code = res.ok ? undefined : (res.error.code as string);
     if (code && signal.aborted && ctx.approvalError === "controller_paused") code = "controller_paused";
@@ -495,6 +503,7 @@ export class PaneActor {
       kind: ctx.kind,
       summary: res.ok ? `${a.kind === "screenshot" as string && res.summary ? res.summary : ctx.summary}${healedNote}` : clip(res.summary || ctx.summary, 160),
       before_hash: ctx.before_hash,
+      ...(screenshot ? { screenshot } : {}),
       ...(code ? { error: { code, message: code === res.error?.code ? res.error.message : `${code}: ${res.ok ? "" : res.error.message}` } } : {}),
     };
     if (!ctx.eventId) return out; // failed before any page change (BLOCKED, bad ref, ...): nothing ran
