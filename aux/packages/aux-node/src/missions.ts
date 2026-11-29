@@ -456,6 +456,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+    /** Task states and the latest findings, for the Mission agent's brief (R55). */
+    missionStatus(missionId: string) {
+      return { task_states: consumer.taskStates(missionId), findings: consumer.findings(missionId).slice(-8) };
+    },
     async editPlan(input, actor) {
       try {
         const steps = input.steps.map(({ step_no: _n, app_id: _a, task_id: _t, ...rest }) => rest);

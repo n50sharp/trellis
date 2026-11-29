@@ -17,6 +17,7 @@ import { createFlow, createIsolationController, createWelcome, handleWelcome } f
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
+import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
@@ -186,10 +187,59 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     });
   disposers.push(() => { for (const w of paneOpPending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); paneOpPending.clear(); });
 
+  // R49/R55: Agent Chat talks to a machine's own agent over the same terminal.run / terminal.out path (agent_turn).
+  const agentTurn = createAgentTurnRemote({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })) });
+  disposers.push(() => agentTurn.dispose());
+  const talkMachines = async (): Promise<Array<{ node: string; name?: string; online: boolean }>> => {
+    const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
+    const down = new Set((st.health ?? []).filter((h) => h.state === "unhealthy").map((h) => h.node_id));
+    const out: Array<{ node: string; name?: string; online: boolean }> = [];
+    if (deps.runTurn) {
+      await isSelf("");
+      const self = [...selfIds].find((id) => id !== "overlord");
+      if (self) out.push({ node: self, name: "main machine", online: true });
+    }
+    for (const n of st.nodes ?? []) {
+      if (!n.node_id || selfIds.has(n.node_id) || n.state === "revoked") continue;
+      out.push({ node: n.node_id, ...(n.name ? { name: n.name } : {}), online: n.state === "active" && !down.has(n.node_id) });
+    }
+    return out;
+  };
+  const missionBrief = async (mission_id: string): Promise<string> => {
+    const svc = deps.router as { getPlan?: (id: string) => Promise<{ mission: Record<string, any>; plan: { steps: Array<Record<string, any>> } | null } | null> | null } | undefined;
+    const got = svc?.getPlan ? await Promise.resolve(svc.getPlan(mission_id)).catch(() => null) : null;
+    if (!got) return "";
+    const m = got.mission;
+    const list = (a: unknown): string => (Array.isArray(a) && a.length ? a.map((x) => `  - ${typeof x === "string" ? x : JSON.stringify(x)}`).join("\n") : "  (none)");
+    const lines = [`Mission: ${m.name ?? m.mission_id} (${m.state ?? "unknown"})`, `Objective: ${m.objective ?? m.text ?? ""}`,
+      "Sub objectives:", list(m.sub_objectives), "Success criteria:", list(m.success_criteria), "Apps:", list(m.apps), "Plan steps (machine = assignee):"];
+    for (const s of got.plan?.steps ?? []) lines.push(`  ${s.step_no}. [${s.assignee}] ${s.instruction}${s.task_id ? ` (task ${s.task_id})` : ""}`);
+    if (!got.plan?.steps?.length) lines.push("  (no plan yet)");
+    const stat = (svc as { missionStatus?: (id: string) => { task_states?: Array<Record<string, any>>; findings?: Array<Record<string, any>> } } | undefined)?.missionStatus;
+    const st = stat ? await Promise.resolve().then(() => stat.call(svc, mission_id)).catch(() => null) : null;
+    lines.push("Task states:");
+    for (const t of st?.task_states ?? []) lines.push(`  ${t.task_id}: ${t.state}${t.block_reason ? ` (${t.block_reason})` : ""}`);
+    if (!st?.task_states?.length) lines.push("  (no tasks running yet)");
+    lines.push("Recent findings:");
+    for (const f of st?.findings ?? []) lines.push(`  - ${f.task_id}: ${String(f.text).slice(0, 300)}`);
+    if (!st?.findings?.length) lines.push("  (none yet)");
+    return lines.join("\n").slice(0, 12000);
+  };
   mount("assist", () => {
     const runTurn = deps.runTurn;
+    const machineTurn = createAgentTurnRouter({
+      isSelf,
+      local: async (req) => {
+        if (!runTurn) throw new Error("the main machine has no agent ready");
+        return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: req.prompt, attempt: 1, profile: "overlord" } as never)).text;
+      },
+      remote: (node, req) => agentTurn.remote(node, req),
+    });
     const assist = createAssist({
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
+      machines: talkMachines,
+      machineTurn,
+      missionBrief,
       paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
@@ -218,6 +268,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       }
       return;
     }
+    if (agentTurn.onOut(d.envelope.payload, d.from)) return;
     if (po?.pane_op_result !== undefined) {
       const w = typeof po.request_id === "string" ? paneOpPending.get(po.request_id) : undefined;
       if (w && (!d.from || d.from === w.node)) { paneOpPending.delete(po.request_id as string); w.resolve(po.pane_op_result); }

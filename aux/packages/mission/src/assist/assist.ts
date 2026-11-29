@@ -23,6 +23,25 @@ export interface AssistMessage {
 /** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
 export type AssistRunTurn = (prompt: string, opts: { session_id: string; profile: string }) => Promise<string>;
 
+/** R49/R55: one agent the owner can talk to in Agent Chat besides the helper: a machine's own agent, or the mission agent. */
+export interface TalkTarget {
+  /** What POST assist `to` carries: "machine:<node>" or "mission". */
+  to: string;
+  /** Plain name shown in the picker, e.g. "effibit01 agent" / "Mission agent". */
+  name: string;
+  kind: "machine" | "mission";
+  node?: string;
+  online?: boolean;
+  recommended?: boolean;
+}
+
+export interface TalkMachine {
+  node: string;
+  /** Plain machine name (default: the node id). */
+  name?: string;
+  online: boolean;
+}
+
 export interface AssistStore {
   read(): Promise<Record<string, AssistMessage[]>>;
   write(data: Record<string, AssistMessage[]>): Promise<void>;
@@ -49,6 +68,12 @@ export interface AssistDeps {
   browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
   /** R31 rule 4: the agent's own name (Welcome page). Default: the name in <stateDir>/welcome.json, else "Trellis". "" = no prefix (tests of other behaviour). */
   agentName?: () => string;
+  /** R49: the machines the owner can talk to (main machine included), with whether each is online now. */
+  machines?: () => Promise<TalkMachine[]> | TalkMachine[];
+  /** R49: one real agent turn on a machine (the fleet agent_turn route). `session_id` keeps that chat's context there. Throws when it does not answer. */
+  machineTurn?: (node: string, text: string, session_id: string) => Promise<string>;
+  /** R55: the mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
+  missionBrief?: (mission_id: string) => Promise<string> | string;
   /** R54: aux config dir (agents/*.toml) for reading the real configured model. */
   configDir?: string;
   /** R54: override for the configured model id (default: read from configDir/agents/*.toml or stateDir/welcome.json). */
@@ -103,10 +128,12 @@ export interface NewChatResult {
 }
 
 export interface Assist {
-  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
+  ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
   /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
+  /** R49/R55: who the owner can talk to besides the helper (online machines' agents, the mission agent). */
+  talkTargets?(missionId?: string): Promise<TalkTarget[]>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
@@ -386,6 +413,31 @@ export function sessionId(screen: AssistScreen, missionId?: string, explicitSess
   return `assist-${screen}${missionId ? `-${missionId}` : ""}`;
 }
 
+/** R55: the mission agent's prompt: the mission's own context, then the owner's words. It reads the mission through this brief
+ * (D27: no terminal or code tools on the overlord for that) and may hand work to a machine's agent with `tell_machine`. */
+export function missionAgentPrompt(brief: string, ownerText: string): string {
+  return [
+    "You are the mission agent: the overlord's agent for this one mission. The owner talks to you about it: they give details, ask for status or change direction.",
+    "Answer from the mission context below. Do not use terminal or code tools to read the mission.",
+    'To hand work to a machine\'s own agent, reply with JSON {"say": "<short note to the owner>", "tell_machine": {"machine": "<machine name>", "text": "<what to tell that agent>"}}. Otherwise reply with JSON {"say": "<your answer>"}.',
+    "Keep it short and plain. Start your reply with your name only; never open by addressing the owner.",
+    "",
+    "Mission context:",
+    brief || "(no mission context available)",
+    "",
+    `Owner: ${ownerText}`,
+  ].join("\n");
+}
+
+export function parseMissionAgentReply(raw: string): { say: string; tell?: { machine: string; text: string } } {
+  const j = extractJson(raw) as { say?: unknown; tell_machine?: { machine?: unknown; text?: unknown } } | null;
+  if (!j || typeof j !== "object") return { say: raw.trim() };
+  const say = typeof j.say === "string" ? j.say.trim() : "";
+  const t = j.tell_machine;
+  if (t && typeof t.machine === "string" && t.machine && typeof t.text === "string" && t.text.trim()) return { say, tell: { machine: t.machine, text: t.text } };
+  return { say: say || raw.trim() };
+}
+
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
@@ -466,11 +518,13 @@ export function createAssist(deps: AssistDeps): Assist {
     });
   const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> => (await newChatInfo(screen, missionId)).session_id;
 
-  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
+  async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[]; to?: string }): Promise<AssistAnswer> {
     const { screen, text } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (typeof text !== "string" || text.trim() === "") throw new AssistError("E_BAD_REQUEST", "text is required");
-    if (!deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
+    const toMachine = input.to?.startsWith("machine:") ? input.to.slice("machine:".length) : "";
+    if (input.to && !toMachine && input.to !== "mission") throw new AssistError("E_BAD_REQUEST", "to must be machine:<node> or mission");
+    if (!toMachine && !deps.runTurn) throw new AssistError("E_UNAVAILABLE", NO_MODEL);
     const sid = await currentSessionId(screen, input.mission_id, input.session_id);
     // D24: the owner's line goes into the shared history now, before the agent turn runs, so other screens' polls show it
     // within seconds; `working` tells them the agent is answering. The agent's reply is added when it lands.
@@ -484,11 +538,64 @@ export function createAssist(deps: AssistDeps): Assist {
     });
     inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
     try {
-      return await answer();
+      return input.to ? await answerTo() : await answer();
     } finally {
       const n = (inflight.get(sid) ?? 1) - 1;
       if (n <= 0) inflight.delete(sid);
       else inflight.set(sid, n);
+    }
+    // R49 + R55: the owner talks to a machine's own agent, or to the mission agent, instead of the helper. Same shared
+    // history (D24); the reply starts with the replying agent's name only (R47).
+    async function answerTo(): Promise<AssistAnswer> {
+      let say: string;
+      let name = "Trellis";
+      let plain = false; // a plain status line (offline, unknown) carries no agent name
+      if (toMachine) {
+        const m = (await Promise.resolve(deps.machines?.() ?? []).catch(() => [])).find((x) => x.node === toMachine || x.name === toMachine);
+        const label = m?.name || toMachine;
+        name = label;
+        if (!m) { say = `${toMachine} is not a machine of this fleet`; plain = true; }
+        else if (!m.online) { say = `${label} is offline`; plain = true; }
+        else if (!deps.machineTurn) say = `${label} cannot take messages from here right now`;
+        else {
+          try {
+            say = (await deps.machineTurn(m.node, text, `chat:${sid}:${m.node}`)).trim() || `${label} had nothing to say`;
+          } catch (err) {
+            if (/offline|not connected|unreachable/i.test((err as Error)?.message ?? "")) { say = `${label} is offline`; plain = true; } else say = `${label} did not answer: ${(err as Error)?.message ?? err}`;
+          }
+        }
+      } else {
+        if (!input.mission_id) throw new AssistError("E_BAD_REQUEST", "the mission agent needs a mission");
+        name = deps.agentName ? deps.agentName() || DEFAULT_AGENT_NAME : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME;
+        // the owner's Operate snapshot (objective, plan steps and their machines, chat) is the default context when no richer brief is wired
+        const brief = deps.missionBrief ? String(await deps.missionBrief(input.mission_id)) : deps.context ? JSON.stringify(await deps.context(input.mission_id)).slice(0, 12000) : "";
+        const opts = { session_id: `mission-agent:${input.mission_id}`, profile: "overlord-assist" };
+        let prompt = missionAgentPrompt(brief, text);
+        say = "";
+        for (let step = 0; step < 4; step++) {
+          const raw = await deps.runTurn!(prompt, opts);
+          const parsed = parseMissionAgentReply(raw);
+          say = parsed.say || say;
+          if (!parsed.tell) break;
+          let result: string;
+          const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
+          const m = machines.find((x) => x.node === parsed.tell!.machine || x.name === parsed.tell!.machine);
+          if (!m) result = `no machine called ${parsed.tell.machine}`;
+          else if (!m.online) result = `${m.name || m.node} is offline`;
+          else if (!deps.machineTurn) result = "machines cannot be reached right now";
+          else result = await deps.machineTurn(m.node, parsed.tell.text, `mission:${input.mission_id}:${m.node}`).catch((e) => `no answer: ${(e as Error)?.message ?? e}`);
+          prompt = `${missionAgentPrompt(brief, text)}\n\nYou told ${parsed.tell.machine}: ${parsed.tell.text}\nIt answered: ${shortResult(result)}\nNow tell the owner what happened. Reply as JSON {"say": "..."}.`;
+        }
+      }
+      if (!plain) say = applyNamePrefix(say, name, input.by);
+      return serial(async () => {
+        const data = await load();
+        const list = data[sid] ?? [];
+        list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
+        data[sid] = list.slice(-KEEP);
+        await save(data);
+        return { msg_id, say, patch: null };
+      });
     }
     async function answer(): Promise<AssistAnswer> {
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
@@ -625,6 +732,14 @@ export function createAssist(deps: AssistDeps): Assist {
     }
   }
 
+  async function talkTargets(missionId?: string): Promise<TalkTarget[]> {
+    const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
+    const out: TalkTarget[] = [];
+    if (missionId) out.push({ to: "mission", name: "Mission agent", kind: "mission", recommended: true });
+    for (const m of machines) if (m.online) out.push({ to: `machine:${m.node}`, name: `${m.name || m.node} agent`, kind: "machine", node: m.node, online: true });
+    return out;
+  }
+
   async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
     const sid = await currentSessionId(screen, missionId, explicitSessionId);
     return (await load())[sid] ?? [];
@@ -634,5 +749,5 @@ export function createAssist(deps: AssistDeps): Assist {
     return inflight.has(await currentSessionId(screen, missionId, explicitSessionId));
   }
 
-  return { ask, history, working, newChat, newChatInfo, currentSessionId };
+  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets };
 }

@@ -21,6 +21,7 @@ import type { AuxTurns } from "./wire_turns.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
+import { createAgentTurnMinion } from "./minion_chat.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
@@ -37,6 +38,8 @@ export interface UiMinionDeps {
   panes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
   /** This node's chat approvals: a pane action the overlord's Agent Chat asked for forwards its notices there. */
   approvals?: Pick<ChatApprovals, "subscribe">;
+  /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
+  chatTurn?: (req: { agent: string; prompt: string; session_id: string }) => Promise<string>;
 }
 
 export function wireUiMinion(deps: UiMinionDeps): Disposer {
@@ -66,7 +69,21 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     onError: deps.onError,
     ...(deps.approvals ? { notices: (fn) => deps.approvals!.subscribe(fn) } : {}),
   });
+  const agentTurn = createAgentTurnMinion({
+    runTurn: async (req) => {
+      if (!deps.chatTurn) throw new Error("this machine has no agent runner");
+      const agent = req.agent ?? (await deps.agent());
+      if (!agent) throw new Error("no agent on this machine");
+      return deps.chatTurn({ agent, prompt: req.prompt, session_id: req.session_id });
+    },
+    send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
+    onError: deps.onError,
+  });
   const unsub = deps.port.subscribe(["terminal.run"], (d) => {
+    if (agentTurn.handles(d.envelope.payload)) {
+      agentTurn.handle(d.envelope.payload).catch(deps.onError);
+      return;
+    }
     if (paneOp.handles(d.envelope.payload)) {
       paneOp.handle(d.envelope.payload).catch(deps.onError);
       return;

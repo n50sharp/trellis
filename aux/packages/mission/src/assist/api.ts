@@ -79,6 +79,17 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     }
     return true;
   }
+  if (url.pathname === "/mission/api/assist/talk" && req.method === "GET") {
+    try {
+      if (!deps.owner(req)) throw new AssistError("E_UNAUTHENTICATED", "login required");
+      const mission = url.searchParams.get("mission_id") || undefined;
+      send(res, 200, { targets: deps.assist.talkTargets ? await deps.assist.talkTargets(mission) : [] });
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? "E_INTERNAL";
+      send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
+    }
+    return true;
+  }
   if (url.pathname !== "/mission/api/assist") return false;
   if (req.method !== "GET" && req.method !== "POST") return false;
   try {
@@ -106,6 +117,7 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
         ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
         ...(Array.isArray(b.canvas) ? { canvas: canvasOf(b.canvas) } : {}),
+        ...(typeof b.to === "string" && b.to ? { to: b.to } : {}),
         by,
       });
       send(res, 200, b.screen === "browser" ? { ...out, mission: mission ?? (typeof b.mission_id === "string" ? { id: b.mission_id } : null) } : out);

@@ -533,3 +533,72 @@ test("R38: the terminal lists the agents' tool calls from the ledger and Approve
     await ui();
   }
 });
+
+// card t_d3f3a87c (R49 + R55) rework: the REAL overlord UI wiring and the REAL minion UI wiring, joined by a fake fleet port only.
+test("Agent Chat: Talk-to lists the online machine's agent, a message runs a turn on the minion and its reply comes back; offline is a plain line; the mission agent carries the mission context and can tell a machine", async () => {
+  const { wireUiMinion } = await import("./wire_ui_minion.ts");
+  const core = new Core();
+  let nodes: any[] = [{ node_id: "m1.example.test", state: "active" }, { node_id: "old.example.test", state: "active" }];
+  let health: any[] = [{ node_id: "old.example.test", state: "unhealthy" }];
+  core.call = async function <T>(method: string, params?: any): Promise<T> {
+    this.calls.push({ method, params });
+    if (method === "fleet.status") return { nodes, health } as T;
+    if (method === "core.hello") return { node_id: "ov.example.test" } as T;
+    if (method === "fleet.send" && params.kind === "terminal.run") { for (const s of minionSubs) s.cb({ from: "ov.example.test", envelope: { kind: "terminal.run", payload: params.payload } } as never); }
+    return {} as T;
+  } as never;
+  const minionSubs: Array<{ cb: (d: FleetDelivery) => void }> = [];
+  const minionTurns: Array<{ agent: string; prompt: string; session_id: string }> = [];
+  const minionPort = {
+    async hello() { return { role: "minion" }; },
+    async call(method: string, params?: any) {
+      if (method === "fleet.send") for (const s of core.subs) if (s.kinds.includes(params.kind)) s.cb({ from: "m1.example.test", envelope: { kind: params.kind, payload: params.payload } } as never);
+      return {};
+    },
+    subscribe(_k: string[], cb: (d: FleetDelivery) => void) { minionSubs.push({ cb }); return () => {}; },
+    async ledgerAppend() { return []; },
+    async reply() {},
+  };
+  const unMinion = wireUiMinion({ port: minionPort as never, agent: async () => "minion-agent", onError: (e) => { throw e; }, chatTurn: async (r) => (minionTurns.push(r), "The disk is 40% full.") });
+  const overlordPrompts: string[] = [];
+  const replies: string[] = [
+    JSON.stringify({ say: "Asking the machine.", tell_machine: { machine: "m1.example.test", text: "check disk" } }),
+    JSON.stringify({ say: "The machine says the disk is fine." }),
+  ];
+  const turn = async (a: { prompt: string }) => (overlordPrompts.push(a.prompt), { text: replies.shift() ?? '{"say":"ok","patch":null}' });
+  const router = { selection: { get: () => ({ id: "M1", name: "Ship it" }) }, missionStatus: () => ({ task_states: [{ task_id: "T9", state: "running", block_reason: null }], findings: [{ task_id: "T9", text: "disk is at 40 percent" }] }), getPlan: async () => ({ mission: { mission_id: "M1", name: "Ship it", state: "running", objective: "Ship the demo to Berlin", sub_objectives: ["pack the box"], apps: [], success_criteria: [] }, plan: { steps: [{ step_no: 1, instruction: "check the disk", assignee: "m1.example.test" }] } }) };
+  const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: turn as never });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  const ask = async (body: object) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", ...body }) })).json()) as any;
+  try {
+    const t = (await (await fetch(`${base}/assist/talk?mission_id=M1`, { headers: H })).json()) as any;
+    assert.deepEqual(t.targets.map((x: any) => x.to), ["mission", "machine:ov.example.test", "machine:m1.example.test"]);
+    assert.equal(t.targets.some((x: any) => x.to === "machine:old.example.test"), false); // offline: not listed
+
+    const a = await ask({ text: "how is the disk?", to: "machine:m1.example.test" });
+    assert.equal(a.say, "m1.example.test: The disk is 40% full.");
+    assert.equal(minionTurns.length, 1);
+    assert.equal(minionTurns[0]!.agent, "minion-agent");
+    assert.equal(minionTurns[0]!.prompt, "how is the disk?");
+
+    const off = await ask({ text: "hello", to: "machine:old.example.test" });
+    assert.equal(off.say, "old.example.test is offline");
+
+    const m = await ask({ text: "status?", to: "mission", mission_id: "M1" });
+    assert.match(overlordPrompts[0]!, /Ship the demo to Berlin/);
+    assert.match(overlordPrompts[0]!, /pack the box/);
+    assert.match(overlordPrompts[0]!, /\[m1\.example\.test\] check the disk/);
+    assert.match(overlordPrompts[0]!, /T9: running/);
+    assert.match(overlordPrompts[0]!, /disk is at 40 percent/);
+    assert.equal(minionTurns.length, 2); // mission_tell_machine reached the minion over the fleet
+    assert.equal(minionTurns[1]!.prompt, "check disk");
+    assert.match(m.say, /disk is fine/);
+  } finally {
+    server.close();
+    await unMinion();
+    await ui.close?.();
+  }
+});

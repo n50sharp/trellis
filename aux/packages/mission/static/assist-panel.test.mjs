@@ -70,7 +70,7 @@ test("history render loads GET /mission/api/assist and sets status dot green", a
   });
   await panel.ready;
 
-  const assistCalls = calls.filter((c) => !c.url.endsWith("/chat/agents"));
+  const assistCalls = calls.filter((c) => !c.url.endsWith("/chat/agents") && !c.url.includes("/assist/talk"));
   assert.equal(assistCalls.length, 1);
   assert.equal(assistCalls[0].method, "GET");
   const msgs = host.querySelectorAll(".assist-msg");
@@ -1143,4 +1143,54 @@ test("R54: New chat posts confirmation with real agent + model and a second pane
     await new Promise((r) => server.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- R49 + R55: machine agents and the Mission agent ----
+const TALK = {
+  "GET /mission/api/assist/talk?mission_id=m-1": () => ({
+    status: 200,
+    body: {
+      targets: [
+        { to: "mission", name: "Mission agent", kind: "mission", recommended: true },
+        { to: "machine:effibit01", name: "effibit01 agent", kind: "machine", node: "effibit01", online: true },
+      ],
+    },
+  }),
+};
+
+test("R49/R55: the picker lists the Mission agent (recommended) and each online machine's agent after the helper", async () => {
+  const { host } = await mountAt({ ...AGENTS, ...TALK });
+  const t = host.querySelectorAll(".assist-talk-chip").map((c) => c.textContent);
+  assert.match(t[0], /Chat helper/);
+  assert.match(t[1], /Mission agent \(recommended\)/);
+  assert.equal(t[2], "effibit01 agent");
+});
+
+test("R49: picking a machine's agent posts to /assist with `to`, and so does '@effibit01 text'", async () => {
+  const { host, calls, input } = await mountAt({
+    ...AGENTS,
+    ...TALK,
+    "POST /mission/api/assist": (b) => ({ status: 200, body: { msg_id: "am_9", say: `effibit01: ${b.text}`, patch: null } }),
+  });
+  host.querySelectorAll(".assist-talk-chip")[2].dispatch("click");
+  input.value = "status?";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle(80);
+  host.querySelectorAll(".assist-talk-chip")[0].dispatch("click");
+  input.value = "@effibit01 and now?";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle(80);
+  const posts = calls.filter((c) => c.method === "POST" && c.url.endsWith("/mission/api/assist")).map((c) => c.body);
+  assert.deepEqual(posts.map((p) => [p.to, p.text]), [["machine:effibit01", "status?"], ["machine:effibit01", "and now?"]]);
+  assert.ok(!calls.some((c) => c.method === "POST" && c.url.endsWith("/m-1/chat")), "not a task steer");
+});
+
+test("R55: the Mission agent chip sends `to: mission`", async () => {
+  const { host, calls, input } = await mountAt({ ...AGENTS, ...TALK, "POST /mission/api/assist": () => ({ status: 200, body: { msg_id: "am_8", say: "Trellis: on track", patch: null } }) });
+  host.querySelectorAll(".assist-talk-chip")[1].dispatch("click");
+  input.value = "how is it going?";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle(80);
+  const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/mission/api/assist"));
+  assert.equal(post.body.to, "mission");
 });

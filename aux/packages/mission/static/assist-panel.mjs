@@ -121,6 +121,9 @@ export function mountAssist(el, opts = {}) {
   const talkHint = node(doc, "p", "assist-talk-hint");
   talkHint.hidden = true;
   let agentList = [];
+  // R49 + R55: the Mission agent and every online machine's own agent (GET assist/talk). Picked, they answer through the
+  // assist POST with `to`, so their replies come back in the same shared history as the helper's.
+  let assistTargets = [];
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
   let offerResume = null; // { text, agent } after a not-running refusal
   const resumeRow = node(doc, "div", "assist-resume");
@@ -473,7 +476,7 @@ export function mountAssist(el, opts = {}) {
   // The minion page mounts this panel with no mission: the agents are this machine's own tasks (GET minion/agents) and an
   // instruction goes to POST minion/steer. On the overlord a missing mission just hides the picker (that route answers 404).
   let minionAgents = false;
-  const talkReady = () => !!missionId || minionAgents;
+  const talkReady = () => !!missionId || minionAgents || assistTargets.length > 0;
 
   function drawTalk() {
     if (!talkReady()) {
@@ -483,7 +486,7 @@ export function mountAssist(el, opts = {}) {
       talkHint.textContent = "";
       return;
     }
-    const chips = [{ agent: null, label: "Chat helper" }, ...agentList.map((a) => ({ agent: a, label: agentLabel(a) }))].map(({ agent, label }) => {
+    const chips = [{ agent: null, label: "Chat helper" }, ...assistTargets.map((t) => ({ agent: { ...t, assist: true }, label: t.recommended ? `${t.name} (recommended)` : t.name })), ...agentList.map((a) => ({ agent: a, label: agentLabel(a) }))].map(({ agent, label }) => {
       const on = (talkTo?.to ?? null) === (agent?.to ?? null);
       const b = node(doc, "button", on ? "btn assist-talk-chip assist-talk-on" : "btn assist-talk-chip", label);
       b.type = "button";
@@ -499,8 +502,22 @@ export function mountAssist(el, opts = {}) {
     const lead = node(doc, "span", "assist-talk-lead", "Talk to");
     talkRow.replaceChildren(lead, ...chips);
     talkRow.hidden = false;
-    talkHint.textContent = agentList.length === 0 ? TALK_EMPTY_HINT : "";
-    talkHint.hidden = agentList.length !== 0;
+    talkHint.textContent = agentList.length === 0 && missionId ? TALK_EMPTY_HINT : "";
+    talkHint.hidden = !(agentList.length === 0 && missionId);
+  }
+
+  async function loadTargets() {
+    if (!doFetch) return;
+    const forMission = missionId;
+    try {
+      const res = await doFetch(`${base}/assist/talk${missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""}`, { headers: { Accept: "application/json" } });
+      if (forMission !== missionId || !res.ok) return;
+      const data = await res.json();
+      assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
+      if (talkTo?.assist && !assistTargets.some((t) => t.to === talkTo.to)) talkTo = null; // that machine went offline
+    } catch {
+      // keep the list we have
+    }
   }
 
   function pickTalk(agent) {
@@ -508,12 +525,13 @@ export function mountAssist(el, opts = {}) {
     offerResume = null;
     resumeRow.hidden = true;
     errorLine.textContent = "";
-    input.placeholder = agent ? `Tell ${agent.name} what to do…` : "Ask how to fill this in…";
+    input.placeholder = agent?.kind === "assist" ? `Message ${agent.name}…` : agent ? `Tell ${agent.name} what to do…` : "Ask how to fill this in…";
     drawTalk();
     if (agent) void pollApprovals();
   }
 
   async function loadAgents(quiet) {
+    await loadTargets();
     if (!doFetch || (!missionId && screen !== "operate")) return drawTalk();
     const forMission = missionId;
     try {
@@ -538,7 +556,7 @@ export function mountAssist(el, opts = {}) {
 
   /** The chosen agent's replies and progress lines from the mission chat, shown under its name. Returns whether any is new. */
   async function pollAgent() {
-    if (!talkTo || !doFetch) return false;
+    if (!talkTo || talkTo.assist || !doFetch) return false;
     if (!missionId) {
       // minion page: no thread of replies here, keep the agent's state fresh
       await loadAgents(true);
@@ -798,11 +816,22 @@ export function mountAssist(el, opts = {}) {
     closeMentions();
 
     sending = true;
-    if (text.startsWith("@") && missionId) {
+    if (text.startsWith("@") && missionId && !assistTargets.some((t) => t.kind === "machine" && text.startsWith(`@${t.node} `))) {
       const target = await agentTarget(text);
       if (target) return sendToAgent(text, target);
     }
-    if (talkTo && (missionId || minionAgents)) return sendToTask(text, false);
+    // "@effibit01 text" reaches that machine's own agent; the picker's choice does the same for every message
+    let toAssist = talkTo?.assist ? talkTo : null;
+    let sendText = text;
+    const at = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
+    if (at) {
+      const hit = assistTargets.find((t) => t.kind === "machine" && (t.node === at[1] || t.name === at[1] || t.name === `${at[1]} agent`));
+      if (hit) {
+        toAssist = hit;
+        sendText = at[2].trim();
+      }
+    }
+    if (!toAssist && talkTo && !talkTo.assist && (missionId || minionAgents)) return sendToTask(text, false);
 
     waiting = true;
     errorLine.textContent = "";
@@ -813,10 +842,11 @@ export function mountAssist(el, opts = {}) {
 
     const payload = {
       screen,
-      text,
+      text: sendText,
       form: typeof opts.getForm === "function" ? opts.getForm() : undefined,
     };
     if (missionId) payload.mission_id = missionId;
+    if (toAssist) payload.to = toAssist.to;
     if (customSessionId) payload.session_id = customSessionId;
     if (typeof opts.getCanvas === "function") {
       try {
