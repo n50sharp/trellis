@@ -124,6 +124,7 @@ export function mountAssist(el, opts = {}) {
   const sampleTag = node(doc, "span", "sample-tag", "Sample data");
   sampleTag.hidden = true;
   const newChatBtn = node(doc, "button", "btn assist-new-chat", "New chat");
+  newChatBtn.setAttribute("title", "Start a new chat");
   newChatBtn.type = "button";
   newChatBtn.setAttribute("aria-label", "New chat");
   header.append(titleWrap, sampleTag, newChatBtn);
@@ -152,6 +153,7 @@ export function mountAssist(el, opts = {}) {
   log.setAttribute("aria-live", "polite");
 
   const newMsgChip = node(doc, "button", "assist-new-messages", "New messages ↓");
+  newMsgChip.setAttribute("title", "Jump to the newest message");
   newMsgChip.type = "button";
   newMsgChip.hidden = true;
 
@@ -173,6 +175,7 @@ export function mountAssist(el, opts = {}) {
   input.value = "";
 
   const sendBtn = node(doc, "button", "btn assist-send", "Send");
+  sendBtn.setAttribute("title", "Send message (Enter)");
   sendBtn.type = "submit";
   sendBtn.disabled = true; // R58: nothing to send yet
   const mentionHint = node(doc, "p", "assist-mention-hint");
@@ -567,7 +570,11 @@ export function mountAssist(el, opts = {}) {
     }
     const mission = assistTargets.filter((t) => t.kind === "mission");
     const online = assistTargets.filter((t) => t.kind !== "mission");
-    const hasMachines = online.length + offlineTargets.length > 0;
+    // R62: the owner's choice stays visible when a refresh returns a list without it (shown offline / kept as is)
+    const keptMachine = talkTo?.assist && talkTo.kind === "machine" && ![...online, ...offlineTargets].some((t) => t.to === talkTo.to) ? talkTo : null;
+    const keptMission = talkTo?.assist && talkTo.kind === "mission" && !mission.some((t) => t.to === talkTo.to) ? talkTo : null;
+    if (keptMission) mission.push(keptMission);
+    const hasMachines = online.length + offlineTargets.length > 0 || !!keptMachine;
     if (!missionId && !hasMachines && mission.length === 0) {
       // the minion page: only this machine's helper, one selected pill
       const pill = node(doc, "span", "btn assist-talk-chip at-opt sel assist-talk-on", "Chat helper ✓");
@@ -617,6 +624,11 @@ export function mountAssist(el, opts = {}) {
         o.disabled = true;
         mOpts.push(o);
       }
+      if (keptMachine) {
+        const o = opt(keptMachine.to, `${targetLabel(keptMachine)} (offline)`, keptMachine.node);
+        o.disabled = true;
+        mOpts.push(o);
+      }
       machineSel.append(...mOpts);
       machineSel.value = isMachine ? talkTo.to : "";
       machineSel.addEventListener("change", () => {
@@ -649,7 +661,8 @@ export function mountAssist(el, opts = {}) {
       mentionHint.hidden = true;
       return;
     }
-    mentionHint.replaceChildren(node(doc, "span", "", "Type @ to mention a machine: "), ...(handles.length ? handles : ["@name"]).map((h) => node(doc, "code", "", h)), node(doc, "span", "", "…"));
+    const codes = (handles.length ? handles : ["@name"]).flatMap((h, i) => (i ? [node(doc, "span", "at-sep", " · "), node(doc, "code", "", h)] : [node(doc, "code", "", h)]));
+    mentionHint.replaceChildren(node(doc, "span", "", "Type @ to mention a machine: "), ...codes, node(doc, "span", "", " …"));
     mentionHint.hidden = false;
   }
 
@@ -662,9 +675,7 @@ export function mountAssist(el, opts = {}) {
       const data = await res.json();
       assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
       offlineTargets = (Array.isArray(data?.offline) ? data.offline : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
-      // R57: a selected mission agent that is gone resets to the helper; a machine that went offline stays selected and shows the banner
-      if (talkTo?.assist && talkTo.kind !== "machine" && !assistTargets.some((t) => t.to === talkTo.to)) talkTo = null;
-      if (talkTo?.assist && talkTo.kind === "machine" && !assistTargets.some((t) => t.to === talkTo.to) && !offlineTargets.some((t) => t.to === talkTo.to)) talkTo = null;
+      // R62: the owner's choice is never dropped by a refresh; a machine missing from both lists shows the offline banner
       if (selectedOffline() !== bannerShown) draw();
     } catch {
       // keep the list we have
@@ -1149,6 +1160,7 @@ export function mountAssist(el, opts = {}) {
         return currentSessionId();
       }
     }
+    pickTalk(null); // R62: New chat is a drop point for the chosen agent
     messages = nextMessages;
     hasLoadedOnce = false;
     waiting = false;

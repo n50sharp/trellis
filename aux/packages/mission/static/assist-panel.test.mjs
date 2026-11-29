@@ -1412,3 +1412,102 @@ test("R61: Agent Chat CSS sets Arial on .assist-panel, font-family inherit on fo
   }
   assert.match(css, /\.assist-mention-hint\s+code\s*\{[^}]*font-family:\s*ui-monospace,\s*monospace/);
 });
+
+// ---- R62: the owner's chosen agent survives sends, polls and target-list refreshes ----
+test("R62: a picked machine stays picked over 3 sends, with polls where the talk list is empty or fails", async () => {
+  let mode = "ok";
+  const talk = () => {
+    if (mode === "fail") return { status: 500, body: {} };
+    if (mode === "empty") return { status: 200, body: { targets: [], offline: [] } };
+    return { status: 200, body: R57_TALK()["GET /mission/api/assist/talk?mission_id=m-1"]().body };
+  };
+  const posts = [];
+  const { host, input, panel } = await mountAt({
+    ...AGENTS,
+    "GET /mission/api/assist/talk?mission_id=m-1": talk,
+    "POST /mission/api/assist": (b) => (posts.push(b), { status: 200, body: { msg_id: `am_${posts.length}`, say: "ok", patch: null } }),
+  });
+  chooseMachine(host, `machine:${RAW}`);
+  for (const m of ["ok", "empty", "fail"]) {
+    mode = m;
+    input.value = `msg ${m}`;
+    host.querySelector(".assist-form").dispatch("submit");
+    await settle(120);
+    await panel.refresh();
+    assert.equal(panel.getTalkTo(), `machine:${RAW}`, `still the machine after ${m} poll`);
+    assert.equal(agentSel(host).value, "machine");
+  }
+  assert.equal(posts.length, 3);
+  assert.ok(posts.every((p) => p.to === `machine:${RAW}`), "every send went to the machine");
+});
+
+test("R62: a mission agent that vanishes from the list stays chosen; New chat and a mission change drop it", async () => {
+  let mode = "ok";
+  const { host, panel } = await mountAt({
+    ...AGENTS,
+    "GET /mission/api/assist/talk?mission_id=m-1": () => (mode === "ok" ? R57_TALK()["GET /mission/api/assist/talk?mission_id=m-1"]() : { status: 200, body: { targets: [], offline: [] } }),
+  });
+  chooseAgent(host, "mission");
+  assert.equal(panel.getTalkTo(), "mission");
+  mode = "empty";
+  await panel.refresh();
+  await settle(80);
+  assert.equal(panel.getTalkTo(), "mission", "kept");
+  await panel.setMission("m-2");
+  assert.equal(panel.getTalkTo(), null, "mission change drops it");
+});
+
+test("R62: New chat drops the chosen agent back to the chat helper", async () => {
+  const { host, panel } = await mountAt({ ...AGENTS, ...R57_TALK(), "POST /mission/api/assist/new": () => ({ status: 200, body: { session_id: "s-new" } }) });
+  chooseMachine(host, `machine:${RAW}`);
+  assert.equal(panel.getTalkTo(), `machine:${RAW}`);
+  await panel.newChat();
+  assert.equal(panel.getTalkTo(), null, "New chat drops it");
+});
+
+test("R62: the machine choice stays when the machine is missing from both lists, and the offline banner shows", async () => {
+  let gone = false;
+  const { host, panel } = await mountAt({
+    ...AGENTS,
+    "GET /mission/api/assist/talk?mission_id=m-1": () => (gone ? { status: 200, body: { targets: [], offline: [] } } : R57_TALK()["GET /mission/api/assist/talk?mission_id=m-1"]()),
+  });
+  chooseMachine(host, `machine:${RAW}`);
+  gone = true;
+  await panel.refresh();
+  await settle(150);
+  assert.equal(panel.getTalkTo(), `machine:${RAW}`);
+  assert.ok(host.querySelector(".at-banner"), "banner shown");
+});
+
+// ---- R67b: Agent Chat look + leftovers ----
+test("R67b: the @ mention hint separates each machine name", async () => {
+  const { host } = await mountAt({ ...AGENTS, ...R57_TALK() });
+  const hint = host.querySelector(".assist-mention-hint");
+  assert.equal(hint.querySelectorAll("code").length, 2);
+  assert.match(hint.textContent, /@\S+ · @\S+/);
+});
+
+test("R67b: new tokens with fallbacks, AA text colours, input well, talk row padding, tooltips", async () => {
+  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
+  assert.match(css, /background: var\(--surface-2, var\(--card-2\)\)/);
+  assert.match(css, /background: var\(--inset, var\(--bg-2\)\)/);
+  assert.doesNotMatch(css, /var\(--faint/, "no faint text colour");
+  assert.match(css, /\.assist-talk,\s*\.at-talk \{[^}]*padding: 8px 14px/);
+  const { host } = await mountAt({ ...AGENTS, ...R57_TALK() });
+  for (const b of host.querySelectorAll("button")) assert.ok(b.getAttribute("title") || b.getAttribute("aria-label") || b.textContent.trim(), "button has a name");
+  assert.equal(host.querySelector(".assist-send").getAttribute("title"), "Send message (Enter)");
+});
+
+test("R62: when the talk list comes back empty the pull-downs still show the chosen machine", async () => {
+  let gone = false;
+  const { host, panel } = await mountAt({
+    ...AGENTS,
+    "GET /mission/api/assist/talk?mission_id=m-1": () => (gone ? { status: 200, body: { targets: [], offline: [] } } : R57_TALK()["GET /mission/api/assist/talk?mission_id=m-1"]()),
+  });
+  chooseMachine(host, `machine:${RAW}`);
+  gone = true;
+  await panel.refresh();
+  await settle(150);
+  assert.equal(agentSel(host).value, "machine");
+  assert.equal(machineSel(host).value, `machine:${RAW}`);
+});
