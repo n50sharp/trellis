@@ -109,6 +109,7 @@ planner's skills.
 | R53 | 29 Nov | Team page: each minion shows its Tailscale link to open that minion's Trellis page | approved v0.10.9 (Cheng "Go" 29 Nov) |
 | R54 | 29 Nov | Cheng: "The new chat should have the same output like a telegrame /new which report the model and mentioned that the new is successful". Agent Chat "New chat" posts a confirmation line like Hermes /new on Telegram: a fresh chat has started (earlier messages forgotten), which agent and which model it uses (and the machine) | approved v0.10.9 (Cheng "Go" 29 Nov) |
 | R55 | 29 Nov | Cheng: "Since we move the mission to higher level, i should be able to talk to the mission agent of the session." With a mission selected, Agent Chat's Talk-to list has "Mission agent": the overlord agent that owns that mission (knows its objective, its machines and tasks). The owner gives it details, asks for status or changes direction; it hands work to the machine agents (R50) and reports back in the chat | approved v0.10.9 (Cheng "Go" 29 Nov) |
+| R56 | 29 Nov | Cheng: "Design a startup/loading page for Trellis, get dev2 to work on it. It should have picture depicting orchestrator controlling god eye views and army commanders controlling the battlefield." Design first (dev2): artwork + a startup/loading page mock in the Trellis theme; built into Trellis after Cheng picks the design | asked - design by dev2 |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
