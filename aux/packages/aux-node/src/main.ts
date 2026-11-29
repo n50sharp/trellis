@@ -15,11 +15,14 @@ import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
 import { socketFleetCore } from "./fleet.ts";
+import { announceMinionPageUrl, wrapMissionsCoreWithPageUrls } from "./fleet_status.ts";
+import { socketMissionsCore } from "./missions.ts";
 import { startServices } from "./wire_services.ts";
 import { connectAuxRpc, createAuxTurns, type AuxTurns } from "./wire_turns.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
 import { createAgentControl } from "./agent_control.ts";
 import { startPanes } from "./panes.ts";
+import { publishMinionPage } from "./tailnet.ts";
 
 interface CliConfig {
   socket: string;
@@ -166,16 +169,23 @@ async function main(): Promise<void> {
   // socket (wire_turns.ts); the /mission/ routes live on the overlord canvas server (the front door proxies
   // /mission/ and /canvas/ to it). Handles: see wire_services.ts.
   const auxSocketForTurns = auxApiServer?.socketPath;
+  const onServiceErr = (err: unknown): void =>
+    writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) });
+  const wrappedMissionsCore = auxCoreClient
+    ? wrapMissionsCoreWithPageUrls(socketMissionsCore(auxCoreClient, onServiceErr), {
+        stateDir: auxApiServer?.stateDir,
+      })
+    : undefined;
   const services = await startServices({
     core: auxCoreClient,
+    ...(wrappedMissionsCore ? { missionsCore: wrappedMissionsCore } : {}),
     configDir: auxApiServer?.configDir,
     stateDir: auxApiServer?.stateDir,
     canvas: panes ? panes.canvas : null,
     paneController: panes ? panes.controller : null,
     browserExt: panes ? panes.browserExt : null,
     chatApprovals: agentControl.approvals,
-    onError: (err: unknown) =>
-      writeLogLine({ level: "warn", msg: "fleet/missions", error: err instanceof Error ? err.message : String(err) }),
+    onError: onServiceErr,
     connectTurns: async () => {
       if (!auxSocketForTurns) throw new Error("aux.v1 server is not running on this node");
       return createAuxTurns(await connectAuxRpc(auxSocketForTurns));
@@ -186,8 +196,9 @@ async function main(): Promise<void> {
   busExtensions.handlers = services.busHandlers;
 
   // Minion only: the owner's page at the machine itself, on 127.0.0.1 (default port 4480, aux.toml [minion_pages]).
-  // Nothing listens on the tailnet or the LAN (minion_pages.ts). The overlord serves its pages on the canvas server.
-  let minionPages: { handle: { url: string }; close(): Promise<void> } | null = null;
+  // When Tailscale is present and not disabled, publish it on the tailnet and report page_url to the overlord.
+  let minionPages: { handle: { url: string; port: number }; close(): Promise<void> } | null = null;
+  let pageAnnouncer: { close(): void } | null = null;
   const fleetHandle = services.fleet || null;
   if (fleetHandle && fleetHandle.role === "minion" && auxCoreClient && auxSocketForTurns) {
     let pageTurns: Promise<AuxTurns> | null = null;
@@ -205,7 +216,26 @@ async function main(): Promise<void> {
       onError: (err: unknown) =>
         writeLogLine({ level: "warn", msg: "minion pages", error: err instanceof Error ? err.message : String(err) }),
     });
-    if (minionPages) writeLogLine({ level: "info", msg: "minion pages listening", url: minionPages.handle.url });
+    if (minionPages) {
+      writeLogLine({ level: "info", msg: "minion pages listening", url: minionPages.handle.url });
+      const served = await publishMinionPage({
+        port: minionPages.handle.port,
+        configDir: auxApiServer?.configDir,
+        onWarn: (msg) => writeLogLine({ level: "warn", msg }),
+      });
+      if (served.url) {
+        writeLogLine({ level: "info", msg: "minion pages on tailnet", url: served.url });
+        const fleetPort = socketFleetCore(auxCoreClient, (err) =>
+          writeLogLine({ level: "warn", msg: "minion page announce", error: err instanceof Error ? err.message : String(err) }),
+        );
+        pageAnnouncer = await announceMinionPageUrl({
+          url: served.url,
+          call: (m, p) => fleetPort.call(m, p),
+          onError: (err) =>
+            writeLogLine({ level: "warn", msg: "minion page announce", error: err instanceof Error ? err.message : String(err) }),
+        });
+      }
+    }
   }
 
   const cleanupListeners = (): void => {
@@ -219,7 +249,9 @@ async function main(): Promise<void> {
   };
 
   const closeAuxApi = async (): Promise<void> => {
+    pageAnnouncer?.close();
     await minionPages?.close().catch(() => {});
+    wrappedMissionsCore?.close();
     await services.close().catch(() => {});
     const srv = auxApiServer;
     auxApiServer = null;

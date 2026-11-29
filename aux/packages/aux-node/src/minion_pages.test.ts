@@ -346,3 +346,45 @@ test("minion pages serve GET /mission/api/version and /mission/static/version-la
   assert.equal(jsRes.status, 200);
   assert.equal(jsRes.headers.get("content-type"), "text/javascript; charset=utf-8");
 });
+
+test("R52: hostOk accepts node tailnet MagicDNS name and IP (with or without port), keeps cross-origin check, refuses others", async () => {
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "none" }),
+    login: () => "sam",
+    tailnetStatus: async () =>
+      JSON.stringify({
+        Self: { DNSName: "minion-a.taile6e66b.ts.net.", TailscaleIPs: ["100.88.1.2"] },
+      }),
+  });
+  open.push(h);
+
+  const req = (host: string, origin?: string) =>
+    new Promise<{ status: number }>((resolve, reject) => {
+      const r = http.request(
+        {
+          host: "127.0.0.1",
+          port: h.port,
+          path: "/mission/",
+          method: "GET",
+          headers: { Host: host, ...(origin ? { Origin: origin } : {}) },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+        },
+      );
+      r.on("error", reject);
+      r.end();
+    });
+
+  assert.equal((await req(`minion-a.taile6e66b.ts.net:${h.port}`)).status, 302);
+  assert.equal((await req("minion-a.taile6e66b.ts.net")).status, 302);
+  assert.equal((await req(`100.88.1.2:${h.port}`)).status, 302);
+  assert.equal((await req("100.88.1.2")).status, 302);
+  assert.equal((await req(`minion-a.taile6e66b.ts.net:${h.port}`, `https://minion-a.taile6e66b.ts.net:${h.port}`)).status, 302);
+  assert.equal((await req(`minion-a.taile6e66b.ts.net:${h.port}`, "https://evil.example.com")).status, 403);
+  assert.equal((await req(`evil.example.com:${h.port}`)).status, 403);
+  assert.equal((await req("192.168.1.50:4480")).status, 403);
+});

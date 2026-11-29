@@ -129,6 +129,7 @@ export function mountTeam(root, opts = {}) {
     setupInfo: null,
     authkeySaved: false,
     sampleData: false,
+    overlord: null,
     members: [],
     installLines: new Map(),
     pendingRequestIndex: null,
@@ -229,10 +230,44 @@ export function mountTeam(root, opts = {}) {
     wrap.append(box);
   }
 
+  function trellisLink(name, pageUrl) {
+    if (typeof pageUrl !== "string" || !/^https?:\/\//i.test(pageUrl)) return null;
+    const a = el(doc, "a", "btn trellis-link", `Open ${name || "machine"}'s Trellis`);
+    a.href = pageUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  }
+
+  function browserOverlord() {
+    if (typeof window === "undefined") return null;
+    const loc = window.location;
+    if (!loc || !/^https?:$/i.test(loc.protocol || "") || !loc.origin || loc.origin === "null") return null;
+    return { name: "Overlord", page_url: `${loc.origin}/mission/` };
+  }
+
+  function renderOverlordRow() {
+    const ov = state.overlord?.page_url ? state.overlord : browserOverlord();
+    const openLink = ov ? trellisLink(ov.name || "Overlord", ov.page_url) : null;
+    if (!openLink) return null;
+    const wrap = el(doc, "div", "pair-wrap overlord-wrap");
+    const row = el(doc, "div", "pair overlord-row");
+    const nameEl = el(doc, "span", "overlord-name", ov.name || "Overlord");
+    const link = el(doc, "span", "pair-link", "⇄");
+    const roleBox = el(doc, "div", "agentbox", "Overlord · this machine");
+    const actions = el(doc, "div", "row-actions");
+    actions.append(openLink);
+    row.append(nameEl, link, roleBox, actions);
+    wrap.append(row);
+    return wrap;
+  }
+
   function renderRows() {
     if (!dom.pairs) return;
+    const ovRow = renderOverlordRow();
     if (state.members.length === 0) {
-      dom.pairs.replaceChildren(el(doc, "p", "hint", "Set team size above 0 to add members and paired agents."));
+      const hint = el(doc, "p", "hint", "Set team size above 0 to add members and paired agents.");
+      dom.pairs.replaceChildren(...(ovRow ? [ovRow, hint] : [hint]));
       return;
     }
 
@@ -278,6 +313,8 @@ export function mountTeam(root, opts = {}) {
         sendBtn.addEventListener("click", () => void sendRequest(i));
         actions.append(sendBtn);
       }
+      const openLink = trellisLink(m.name || `Agent #${agentNo}`, m.page_url);
+      if (openLink) actions.append(openLink);
 
       row.append(nameInput, link, agentBox, badge, actions);
       wrap.append(row);
@@ -285,7 +322,7 @@ export function mountTeam(root, opts = {}) {
       return wrap;
     });
 
-    dom.pairs.replaceChildren(...rows);
+    dom.pairs.replaceChildren(...(ovRow ? [ovRow, ...rows] : rows));
   }
 
   function render() {
@@ -353,6 +390,7 @@ export function mountTeam(root, opts = {}) {
       state: m.state || "not_sent",
       node_id: m.node_id || "",
       expires_at: m.expires_at || "",
+      page_url: m.page_url || "",
     }));
   }
 
@@ -375,6 +413,7 @@ export function mountTeam(root, opts = {}) {
         return;
       }
       state.sampleData = false;
+      state.overlord = data?.overlord || null;
       const next = normalizeMembers(data?.members);
       const active = doc?.activeElement;
       const editingIdx =

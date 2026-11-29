@@ -1,0 +1,30 @@
+# Minion remote access over Tailscale (R52 + R53)
+
+By default, each minion's Trellis page listens on `127.0.0.1:4480` and is published on your tailnet over HTTPS so you can open it from any device on the same tailnet.
+
+## How it works
+
+1. **Loopback server + tailnet host check**: `minion_pages` still binds only `127.0.0.1:4480`. It accepts `Host` headers for `127.0.0.1:4480`, `localhost:4480`, and this machine's own Tailscale MagicDNS name and tailnet IPs (read from `tailscale status --json` and cached). Same-origin checks still apply.
+2. **Automatic `tailscale serve` at start**: When the `tailscale` CLI is installed and tailnet publishing is not turned off, the minion runs:
+   ```sh
+   tailscale serve --bg --https=4480 http://127.0.0.1:4480
+   ```
+   If `tailscale` is missing, this step is skipped. If `tailscale serve` fails (for example, not logged in or missing permission), one warning is logged and the minion continues with local-only access.
+3. **Team page links**: The minion reports `https://<magicdns>:4480/mission/` to the overlord. On the overlord's **Team** page, each machine row shows an **Open \<name\>'s Trellis** link (opening in a new tab) when its address is known, and the overlord row shows its own link.
+
+## Windows (SYSTEM and user mode)
+
+- On Windows, Trellis looks for `C:\Program Files\Tailscale\tailscale.exe` (falling back to `tailscale.exe` on `PATH`).
+- **System service (`TrellisBoot` as `SYSTEM`)**: `tailscale.exe serve` talks to the Tailscale service directly and works without extra setup.
+- **User mode (`TrellisBoot-User` as your Windows user, R33)**: `tailscale.exe serve` works when your user is allowed to manage Tailscale (for example, `tailscale up --operator=%USERNAME%` run once as Administrator). Without operator permission, `tailscale.exe serve` fails with a permission warning and the minion page stays available on `127.0.0.1:4480` only.
+
+## Turning it off
+
+To keep a minion's page local-only (`127.0.0.1:4480`), set in `aux.toml`:
+
+```toml
+[minion_pages]
+tailnet = false
+```
+
+Or set `TRELLIS_MINION_TAILNET=0` in the service environment.

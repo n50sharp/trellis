@@ -14,11 +14,19 @@ export interface TeamMember {
   state: MemberState;
   node_id?: string;
   expires_at?: string;
+  page_url?: string;
+}
+
+export interface TeamOverlord {
+  name: string;
+  node_id?: string;
+  page_url?: string;
 }
 
 export interface TeamState {
   size: number;
   members: TeamMember[];
+  overlord?: TeamOverlord;
 }
 
 export interface TeamDeps {
@@ -79,22 +87,29 @@ export function createTeam(deps: TeamDeps): Team {
     fs.renameSync(tmp, file);
   }
 
-  async function states(members: Stored[]): Promise<TeamMember[]> {
+  async function states(members: Stored[]): Promise<{ members: TeamMember[]; overlord?: TeamOverlord }> {
     const [inv, st] = await Promise.all([deps.invites(), deps.fleetStatus()]);
     const invites = (Array.isArray(rec(inv).invites) ? (rec(inv).invites as unknown[]) : []).map(rec);
     // newest first, whatever order core sent
     invites.sort((a, b) => Date.parse(str(b.created_at) ?? "") - Date.parse(str(a.created_at) ?? "") || 0);
     const nodes = new Map<string, string>();
+    const pageUrls = new Map<string, string>();
     for (const n of Array.isArray(rec(st).nodes) ? (rec(st).nodes as unknown[]) : []) {
-      const id = str(rec(n).node_id);
-      if (id) nodes.set(id, str(rec(n).state) ?? "");
+      const r = rec(n);
+      const id = str(r.node_id);
+      if (!id) continue;
+      nodes.set(id, str(r.state) ?? "");
+      const pu = str(r.page_url);
+      if (pu) pageUrls.set(id, pu);
     }
-    return members.map((m) => {
+    const mapped = members.map((m) => {
       const { adopted_node_id: adopted, ...rest } = m;
       const out: TeamMember = { ...rest, state: "not_sent" };
       if (adopted && nodes.has(adopted)) {
         out.node_id = adopted;
         out.state = nodes.get(adopted) === "active" ? "joined" : "pending";
+        const pu = pageUrls.get(adopted);
+        if (pu) out.page_url = pu;
         return out;
       }
       const iv = invites.find((i) => i.label === m.member_id);
@@ -105,7 +120,11 @@ export function createTeam(deps: TeamDeps): Team {
       if (s === "used") {
         const ns = (node_id && nodes.get(node_id)) || str(iv.node_state) || "";
         out.state = ns === "active" ? "joined" : "pending";
-        if (node_id) out.node_id = node_id;
+        if (node_id) {
+          out.node_id = node_id;
+          const pu = pageUrls.get(node_id);
+          if (pu) out.page_url = pu;
+        }
       } else if (s === "expired" || (s === "valid" && expires && Date.parse(expires) <= now())) {
         out.state = "expired";
         if (expires) out.expires_at = expires;
@@ -115,11 +134,19 @@ export function createTeam(deps: TeamDeps): Team {
       }
       return out;
     });
+    const stRec = rec(st);
+    const overlordPageUrl = str(stRec.overlord_page_url) ?? str(stRec.page_url);
+    const overlordId = str(stRec.node_id);
+    const overlordName = str(stRec.host) ?? "Overlord";
+    const overlord: TeamOverlord | undefined = overlordPageUrl
+      ? { name: overlordName, ...(overlordId ? { node_id: overlordId } : {}), page_url: overlordPageUrl }
+      : undefined;
+    return { members: mapped, ...(overlord ? { overlord } : {}) };
   }
 
   async function list(): Promise<TeamState> {
-    const members = await states(load().members);
-    return { size: members.length, members };
+    const res = await states(load().members);
+    return { size: res.members.length, members: res.members, ...(res.overlord ? { overlord: res.overlord } : {}) };
   }
 
   async function save(input: { members: Array<{ member_id?: string; name: string; node_id?: string }> }): Promise<TeamState> {
@@ -142,7 +169,7 @@ export function createTeam(deps: TeamDeps): Team {
     const removed = cur.members.filter((m) => !keep.has(m.member_id));
     if (removed.length) {
       const st = await states(removed);
-      const stuck = st.find((m) => m.state === "pending" || m.state === "joined");
+      const stuck = st.members.find((m) => m.state === "pending" || m.state === "joined");
       if (stuck) throw fail("E_CONFLICT", `${stuck.name} (Agent #${stuck.agent_no}) has already joined or is waiting for your OK, so it cannot be removed here`);
     }
     store({ next_no: next, members: out });

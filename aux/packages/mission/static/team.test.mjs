@@ -463,3 +463,56 @@ test("falls back to built-in sample fixture when fetch rejects", async () => {
   assert.equal(root.querySelectorAll(".pair-wrap").length, SAMPLE_TEAM_FIXTURE.members.length);
   ctrl.close();
 });
+
+test("R53: renders Open <name>'s Trellis link in new tab when page_url is known and for overlord; nothing when unknown", async () => {
+  const { doc, root } = makeTeamDom();
+  const { fetch } = makeFakeFetch({
+    "GET /ops/setup": () => ({
+      status: 200,
+      body: { owner_login: "alice@example.test", authkey_present: true },
+    }),
+    "GET /mission/api/team": () => ({
+      status: 200,
+      body: {
+        size: 2,
+        overlord: { name: "Main Box", node_id: "ov-1", page_url: "https://main.taile6e66b.ts.net/mission/" },
+        members: [
+          {
+            member_id: "m1",
+            name: "Linux Minion",
+            agent_no: 1,
+            state: "joined",
+            node_id: "n-1",
+            page_url: "https://minion-1.taile6e66b.ts.net:4480/mission/",
+          },
+          {
+            member_id: "m2",
+            name: "Win Minion",
+            agent_no: 2,
+            state: "joined",
+            node_id: "n-2",
+          },
+        ],
+      },
+    }),
+  });
+
+  const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {} });
+  await ctrl.ready;
+
+  const links = root.querySelectorAll(".trellis-link");
+  assert.equal(links.length, 2);
+  assert.equal(links[0].textContent, "Open Main Box's Trellis");
+  assert.equal(links[0].href, "https://main.taile6e66b.ts.net/mission/");
+  assert.equal(links[0].target, "_blank");
+  assert.equal(links[0].rel, "noopener noreferrer");
+
+  assert.equal(links[1].textContent, "Open Linux Minion's Trellis");
+  assert.equal(links[1].href, "https://minion-1.taile6e66b.ts.net:4480/mission/");
+  assert.equal(links[1].target, "_blank");
+
+  const m2Wrap = root.querySelectorAll(".pair-wrap").find((w) => w.dataset?.memberId === "m2");
+  assert.ok(m2Wrap);
+  assert.equal(m2Wrap.querySelectorAll(".trellis-link").length, 0);
+  ctrl.close();
+});

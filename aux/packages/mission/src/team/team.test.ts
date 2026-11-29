@@ -81,3 +81,35 @@ test("a machine that joined before the Team page is adopted by node id and shows
   const again = await x.team.save({ members: s.members });
   assert.deepEqual(again.members.map((m) => m.state), ["joined", "pending", "not_sent"]);
 });
+
+test("R53: team.list carries page_url from fleetStatus nodes and overlord_page_url", async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "team-url-"));
+  try {
+    const team = createTeam({
+      stateDir,
+      now: () => NOW,
+      invites: async () => ({
+        invites: [{ label: "m1", state: "used", created_at: "2026-11-25T10:00:00Z", node_id: "n-1" }],
+      }),
+      fleetStatus: async () => ({
+        node_id: "ov-1",
+        host: "ryzen",
+        overlord_page_url: "https://ryzen.taile6e66b.ts.net/mission/",
+        nodes: [
+          { node_id: "n-1", state: "active", page_url: "https://minion-1.taile6e66b.ts.net:4480/mission/" },
+        ],
+      }),
+    });
+    await team.save({ members: [{ member_id: "m1", name: "Linux Minion" }, { member_id: "m2", name: "Offline" }] });
+    const l = await team.list();
+    assert.equal(l.members[0]!.page_url, "https://minion-1.taile6e66b.ts.net:4480/mission/");
+    assert.equal(l.members[1]!.page_url, undefined);
+    assert.deepEqual(l.overlord, {
+      name: "ryzen",
+      node_id: "ov-1",
+      page_url: "https://ryzen.taile6e66b.ts.net/mission/",
+    });
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

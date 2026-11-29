@@ -13,6 +13,7 @@ import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
 import { parseTomlSubset } from "./config.ts";
+import { createTailnetIdentity } from "./tailnet.ts";
 
 export const MINION_PAGES_HOST = "127.0.0.1";
 export const DEFAULT_MINION_PAGES_PORT = 4480;
@@ -128,6 +129,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   extZipPath?: string;
   /** Restart route handler (GET/POST /ops/restart). */
   restart?: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
+  /** Override `tailscale status --json` reader for Host validation (tests). */
+  tailnetStatus?: () => Promise<string | null>;
   onError?: (err: unknown) => void;
 }
 
@@ -223,10 +226,13 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   const extZipPath = opts.extZipPath ?? EXT_ZIP_FILE;
   const onError = opts.onError ?? (() => {});
   let boundPort = 0;
+  const tailnet = createTailnetIdentity(opts.tailnetStatus ? { readStatus: opts.tailnetStatus } : undefined);
 
-  const hostOk = (req: http.IncomingMessage): boolean => {
+  const hostOk = async (req: http.IncomingMessage): Promise<boolean> => {
     const h = (req.headers.host ?? "").toLowerCase();
-    return h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`;
+    if (!h) return false;
+    if (h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`) return true;
+    return (await tailnet.hosts(boundPort)).has(h);
   };
   const originOk = (req: http.IncomingMessage, pathname: string): boolean => {
     const o = req.headers.origin;
@@ -318,7 +324,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   };
 
   const route = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-    if (!hostOk(req)) return plain(res, 403, "E_FORBIDDEN", "this page answers on 127.0.0.1 only");
+    if (!(await hostOk(req))) return plain(res, 403, "E_FORBIDDEN", "this page answers on 127.0.0.1 or this node's tailnet host only");
     const method = req.method ?? "GET";
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
     if (!originOk(req, pathname)) return plain(res, 403, "E_FORBIDDEN", "cross-origin request refused");
@@ -372,8 +378,10 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   server.on("upgrade", (req, socket, head) => {
     // The extension dials 127.0.0.1 from the owner's own Chrome on this machine; Host and chrome-extension Origin are checked.
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
-    if (hostOk(req) && originOk(req, pathname) && opts.browserExt?.upgrade(req, socket, head)) return;
-    socket.destroy();
+    void (async () => {
+      if ((await hostOk(req)) && originOk(req, pathname) && opts.browserExt?.upgrade(req, socket, head)) return;
+      socket.destroy();
+    })();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
