@@ -100,7 +100,7 @@ test("overlordRunTurn: two assist messages reach the runtime with the same sessi
   assert.equal(calls[2]!.opts?.session_id, undefined);
 });
 
-test("D4: when the core has no agent account for overlord-assist, the assist turn runs on overlord with the same session, and the missing agent is not asked again", async () => {
+test("D27: when the core has no agent account for overlord-assist, the assist turn never falls back to overlord (no terminal tools) and returns a plain not-ready reply", async () => {
   const calls: Array<{ agent: string; sid?: string }> = [];
   const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
     async listAgents() {
@@ -114,17 +114,36 @@ test("D4: when the core has no agent account for overlord-assist, the assist tur
   };
   const runTurn = overlordRunTurn(turns, "overlord");
   const r1 = await runTurn({ mission_id: "assist:assist-operate-m1", prompt: "hi", attempt: 1 });
-  assert.equal(r1.text, "ok");
+  assert.match(r1.text, /not ready/i);
   const r2 = await runTurn({ mission_id: "assist:assist-operate-m1", prompt: "again", attempt: 1 });
-  assert.equal(r2.text, "ok");
+  assert.match(r2.text, /not ready/i);
   assert.deepEqual(calls, [
     { agent: "overlord-assist", sid: "assist-operate-m1" },
-    { agent: "overlord", sid: "assist-operate-m1" },
-    { agent: "overlord", sid: "assist-operate-m1" },
   ]);
+  // Non-assist mission/planning turns still use overlord.
+  const r3 = await runTurn({ mission_id: "m1", prompt: "plan", attempt: 1 });
+  assert.equal(r3.text, "ok");
+  assert.equal(calls[1]?.agent, "overlord");
 });
 
-test("D4: other turn errors are not hidden by the fallback", async () => {
+test("D27: when overlord-assist is not in listAgents, assist turns never run on overlord", async () => {
+  const calls: string[] = [];
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() {
+      return ["overlord"];
+    },
+    async turn(agent) {
+      calls.push(agent);
+      return { stop_reason: "end", text: "ran-on-overlord" };
+    },
+  };
+  const runTurn = overlordRunTurn(turns, "overlord");
+  const r1 = await runTurn({ mission_id: "assist:assist-mission", prompt: "help me fill this in", attempt: 1 });
+  assert.match(r1.text, /not ready/i);
+  assert.deepEqual(calls, [], "must never invoke overlord for an assist turn");
+});
+
+test("D4: other turn errors are not hidden by the missing-agent guard", async () => {
   const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
     async listAgents() {
       return ["overlord", "overlord-assist"];
@@ -136,7 +155,7 @@ test("D4: other turn errors are not hidden by the fallback", async () => {
   await assert.rejects(overlordRunTurn(turns, "overlord")({ mission_id: "assist:x", prompt: "hi", attempt: 1 }), /budget exceeded/);
 });
 
-test("D13: the last-resort fallback to the main agent warns once, and the next assist turn does not warn again", async () => {
+test("D27: missing overlord-assist account warns once, and the next assist turn does not warn again", async () => {
   const warnings: string[] = [];
   const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
     async listAgents() {
@@ -151,5 +170,5 @@ test("D13: the last-resort fallback to the main agent warns once, and the next a
   await run({ mission_id: "assist:s1", prompt: "hi" } as never);
   await run({ mission_id: "assist:s1", prompt: "again" } as never);
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /overlord-assist.*no core account/);
+  assert.match(warnings[0]!, /overlord-assist.*not ready|no core account/);
 });

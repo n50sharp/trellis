@@ -108,8 +108,20 @@ test("POST and GET pass explicit session_id for New chat isolation", async () =>
     assert.equal(g2.messages.length, 0);
 
     // POST /mission/api/assist/new starts a fresh server-side session for that screen + mission
-    const n = (await (await fetch(`${base}/mission/api/assist/new`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1" }) })).json()) as { session_id: string };
+    const n = (await (await fetch(`${base}/mission/api/assist/new`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1" }) })).json()) as {
+      session_id: string;
+      agent?: string;
+      machine?: string;
+      model?: string | null;
+      message?: { role: string; text: string };
+    };
     assert.match(n.session_id, /^assist-operate-m1-/);
+    assert.equal(typeof n.agent, "string");
+    assert.equal(typeof n.machine, "string");
+    assert.ok(n.message?.text.includes("New chat started - earlier messages are forgotten."));
+    const gAfterNew = (await (await fetch(`${base}/mission/api/assist?screen=operate&mission_id=m1`, { headers: H })).json()) as { messages: Array<{ text: string }> };
+    assert.equal(gAfterNew.messages.length, 1);
+    assert.equal(gAfterNew.messages[0]!.text, n.message!.text);
     await fetch(`${base}/mission/api/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1", text: "after new" }) });
     assert.equal(sids[1], n.session_id);
   } finally { srv.close(); }

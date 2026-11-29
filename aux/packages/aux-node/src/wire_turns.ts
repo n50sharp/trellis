@@ -161,38 +161,48 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   };
 }
 
-/** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". */
+const ASSIST_NOT_READY = "The chat helper is not ready yet. Restart Trellis so it can start, then try again.";
+
+/** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". Assist turns never fall back to a full-tool agent (D27). */
 export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string, warn?: (msg: string) => void): RunTurnFn {
   const missing = new Set<string>();
+  const warnOnce = (helper: string, fallback?: string): void => {
+    if (missing.has(helper)) return;
+    missing.add(helper);
+    try {
+      warn?.(`agent ${helper} has no core account and is not ready, so Agent Chat will not fall back to ${fallback ?? "overlord"} with terminal tools (D27)`);
+    } catch {
+      // a warning never fails the turn
+    }
+  };
   return async (req) => {
     const names = await turns.listAgents();
     const reqExt = req as typeof req & { session_id?: string; profile?: string };
-    const isAssist = req.mission_id.startsWith("assist:");
-    const session_id = reqExt.session_id || (isAssist ? req.mission_id.slice("assist:".length) : undefined);
+    const isAssist = req.mission_id.startsWith("assist:") || reqExt.profile === "overlord-assist";
+    const session_id = reqExt.session_id || (req.mission_id.startsWith("assist:") ? req.mission_id.slice("assist:".length) : undefined);
     const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
     const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
+    const opts = session_id ? { session_id } : undefined;
+    if (isAssist) {
+      const helper = profile || "overlord-assist";
+      if (!names.includes(helper) || missing.has(helper)) {
+        warnOnce(helper, fallback);
+        return { text: JSON.stringify({ say: ASSIST_NOT_READY, patch: null }), stop_reason: "end" };
+      }
+      try {
+        const out = await turns.turn(helper, req.prompt, opts);
+        return { text: out.text ?? "", stop_reason: out.stop_reason };
+      } catch (err) {
+        if (!isMissingAgent(err)) throw err;
+        warnOnce(helper, fallback);
+        return { text: JSON.stringify({ say: ASSIST_NOT_READY, patch: null }), stop_reason: "end" };
+      }
+    }
     const wanted = profile && names.includes(profile) && !missing.has(profile) ? profile : undefined;
     const agent = wanted ?? fallback;
     if (!agent) throw new Error("no agent configured on this node to run the mission turn");
-    const opts = session_id ? { session_id } : undefined;
-    try {
-      const out = await turns.turn(agent, req.prompt, opts);
-      return { text: out.text ?? "", stop_reason: out.stop_reason };
-    } catch (err) {
-      // D4 (v0.10.2 on ryzen): a profile file can exist (agent.list names it) while the core has no agent account of
-      // that name, so the core answers "proc: agent \"overlord-assist\" does not exist". Run the turn on the main
-      // agent instead (as v0.10.1 did), keeping the session, and stop asking for the missing one.
-      if (!wanted || !fallback || fallback === wanted || !isMissingAgent(err)) throw err;
-      missing.add(wanted);
-      // D13: the last resort keeps Agent Chat working, but it runs with the main agent's files and terminal tools: say so once.
-      try {
-        warn?.(`agent ${wanted} has no core account, so Agent Chat runs on ${fallback} with its files and terminal tools; restart the core to create it (D13)`);
-      } catch {
-        // a warning never fails the turn
-      }
-      const out = await turns.turn(fallback, req.prompt, opts);
-      return { text: out.text ?? "", stop_reason: out.stop_reason };
-    }
+    const out = await turns.turn(agent, req.prompt, opts);
+    return { text: out.text ?? "", stop_reason: out.stop_reason };
   };
 }
 

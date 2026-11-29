@@ -2,7 +2,9 @@
 // click (spec 015 design decision 4 and scenario 2; tasks.md 'HTTP shapes' and 'Assist patches' = T197).
 // The service never writes a mission, a team or a setting: it validates the patch and returns it.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkedLine, evidenceNote } from "./evidence.ts";
@@ -47,6 +49,12 @@ export interface AssistDeps {
   browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
   /** R31 rule 4: the agent's own name (Welcome page). Default: the name in <stateDir>/welcome.json, else "Trellis". "" = no prefix (tests of other behaviour). */
   agentName?: () => string;
+  /** R54: aux config dir (agents/*.toml) for reading the real configured model. */
+  configDir?: string;
+  /** R54: override for the configured model id (default: read from configDir/agents/*.toml or stateDir/welcome.json). */
+  model?: () => string | null | undefined;
+  /** R54: override for the machine name shown in the New chat confirmation (default: os.hostname()). */
+  machineName?: () => string;
   /** D12 #8: a chat session whose estimated size passes this size (characters / 4) rolls to a fresh runtime session carrying a short summary (default 100000). */
   rollAt?: number;
   /** Fallback when the runtime session is unavailable: paste up to 6 recent turns into the prompt. */
@@ -86,12 +94,21 @@ export interface AssistAnswer {
   acted?: { op: PaneOp; ok: boolean; result: string };
 }
 
+export interface NewChatResult {
+  session_id: string;
+  agent: string;
+  machine: string;
+  model: string | null;
+  message: AssistMessage;
+}
+
 export interface Assist {
   ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer>;
   history(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<AssistMessage[]>;
   /** D24: true while an agent turn for this chat is running (the owner's message is already in the history). */
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
+  newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
 }
 
@@ -339,6 +356,30 @@ function fileStore(dir: string): AssistStore {
   };
 }
 
+function readConfiguredModel(configDir?: string, stateDir?: string): string | null {
+  const cfg = configDir?.trim() || process.env.TRELLIS_AUX_CONFIG?.trim();
+  if (cfg) {
+    for (const name of ["overlord-assist.toml", "overlord.toml"]) {
+      try {
+        const text = fsSync.readFileSync(path.join(cfg, "agents", name), "utf8");
+        const m = /^\s*model\s*=\s*"([^"]*)"/m.exec(text)?.[1]?.trim();
+        if (m) return m;
+      } catch {
+        /* try next */
+      }
+    }
+  }
+  if (stateDir) {
+    try {
+      const w = JSON.parse(fsSync.readFileSync(path.join(stateDir, "welcome.json"), "utf8")) as { model?: unknown };
+      if (typeof w.model === "string" && w.model.trim()) return w.model.trim();
+    } catch {
+      /* ignore */
+    }
+  }
+  return null;
+}
+
 export function sessionId(screen: AssistScreen, missionId?: string, explicitSessionId?: string): string {
   const clean = explicitSessionId?.trim();
   if (clean) return clean.slice(0, 128);
@@ -405,15 +446,25 @@ export function createAssist(deps: AssistDeps): Assist {
     const map = await loadSessions();
     return map[key] || key;
   };
-  const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> =>
+  const newChatInfo = async (screen: AssistScreen, missionId?: string): Promise<NewChatResult> =>
     serial(async () => {
       const key = sessionId(screen, missionId);
       const next = `${key}-${randomUUID().slice(0, 8)}`;
       const map = await loadSessions();
       map[key] = next;
       await saveSessions(map);
-      return next;
+      const agent = (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME).trim() || DEFAULT_AGENT_NAME;
+      const machine = (deps.machineName ? deps.machineName() : os.hostname()).trim() || "this machine";
+      const rawModel = deps.model ? deps.model()?.trim() : undefined;
+      const model = rawModel || readConfiguredModel(deps.configDir, deps.stateDir) || null;
+      const text = `New chat started - earlier messages are forgotten. Talking to ${agent} on ${machine}, ${model ? `model ${model}` : "model not set"}.`;
+      const message: AssistMessage = { msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() };
+      const data = await load();
+      data[next] = [message];
+      await save(data);
+      return { session_id: next, agent, machine, model, message };
     });
+  const newChat = async (screen: AssistScreen, missionId?: string): Promise<string> => (await newChatInfo(screen, missionId)).session_id;
 
   async function ask(input: { screen: AssistScreen; text: string; form?: unknown; mission_id?: string; session_id?: string; by?: string; context?: unknown; canvas?: CanvasPane[] }): Promise<AssistAnswer> {
     const { screen, text } = input;
@@ -583,5 +634,5 @@ export function createAssist(deps: AssistDeps): Assist {
     return inflight.has(await currentSessionId(screen, missionId, explicitSessionId));
   }
 
-  return { ask, history, working, newChat, currentSessionId };
+  return { ask, history, working, newChat, newChatInfo, currentSessionId };
 }

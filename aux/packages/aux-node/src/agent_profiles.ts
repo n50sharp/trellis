@@ -21,7 +21,7 @@ export const ASSIST_PROFILE = "overlord-assist";
 export const WORKER_PROFILE = "worker";
 /** D12/D16: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
 export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision"]);
-const ASSIST_FORBIDDEN = ["files", "terminal"];
+const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart"];
 
 export const ASSIST_PERSONA =
   "You are the Trellis assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +

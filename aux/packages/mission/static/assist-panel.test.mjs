@@ -1100,3 +1100,47 @@ test("D24: a message sent on one screen shows on the other screen before the age
     await new Promise((r) => server.close(r));
   }
 });
+
+test("R54: New chat posts confirmation with real agent + model and a second panel on the same history sees it", async () => {
+  const os = await import("node:os");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const http = await import("node:http");
+  const { createAssist, handleAssist } = await import("../src/assist/index.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "assist-r54-panel-"));
+  const cfg = path.join(dir, "cfg");
+  const state = path.join(dir, "state");
+  fs.mkdirSync(path.join(cfg, "agents"), { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(cfg, "agents", "overlord-assist.toml"), 'persona = "a"\nmodel = "anthropic/claude-sonnet-4"\n');
+  fs.writeFileSync(path.join(state, "welcome.json"), JSON.stringify({ name: "Nova" }));
+  const assist = createAssist({ configDir: cfg, stateDir: state, machineName: () => "ryzen-box", runTurn: async () => JSON.stringify({ say: "hi", patch: null }) });
+  const server = http.createServer((req, res) => {
+    void handleAssist(req, res, { assist, owner: () => "human:owner" }).then((h) => {
+      if (!h) {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const realFetch = (url, init) => fetch(origin + url, init);
+  try {
+    const a = makeHost();
+    const b = makeHost();
+    const pa = mountAssist(a.host, { screen: "operate", missionId: "m-1", fetch: realFetch, doc: a.doc, pollMs: 50, idlePollMs: 50 });
+    const pb = mountAssist(b.host, { screen: "operate", missionId: "m-1", fetch: realFetch, doc: b.doc, pollMs: 50, idlePollMs: 50 });
+    await Promise.all([pa.ready, pb.ready]);
+    a.host.querySelector(".assist-new-chat").dispatch("click");
+    const t0 = Date.now();
+    const want = /New chat started - earlier messages are forgotten\. Talking to Nova on ryzen-box, model anthropic\/claude-sonnet-4\./;
+    while ((!want.test(a.host.textContent) || !want.test(b.host.textContent)) && Date.now() - t0 < 2000) await settle(50);
+    assert.match(a.host.textContent, want, "first panel renders the confirmation line");
+    assert.match(b.host.textContent, want, "second panel on the same history sees the confirmation line");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

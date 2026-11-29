@@ -214,7 +214,9 @@ test("D8: the minion missioner and the ryzen overlord-assist profiles get every 
     assert.deepEqual(audited.sort(), ["missioner", "overlord-assist", "worker"]);
     const read = (n: string) => fs.readFileSync(path.join(dir, `${n}.toml`), "utf8");
     const list = (n: string): string[] => JSON.parse(/toolsets = (\[[^\]]*\])/.exec(read(n))![1]!);
-    for (const t of DEFAULT_AGENT_TOOLSETS) for (const n of ["missioner", "overlord-assist", "worker"]) assert.ok(list(n).includes(t), `${n} has ${t}`);
+    for (const t of DEFAULT_AGENT_TOOLSETS) for (const n of ["missioner", "worker"]) assert.ok(list(n).includes(t), `${n} has ${t}`);
+    for (const t of ["memory", "history", "pane", "skills", "notes", "vision"]) assert.ok(list("overlord-assist").includes(t), `overlord-assist has ${t}`);
+    for (const t of ["files", "terminal", "code_exec", "delegate", "restart"]) assert.ok(!list("overlord-assist").includes(t), `overlord-assist must not get ${t}`);
     assert.deepEqual(list("missioner").slice(0, 7), ["memory", "history", "pane", "skills", "files", "web", "mission"], "existing order kept");
     assert.ok(list("missioner").includes("terminal"));
     assert.ok(list("worker").includes("custom-x"), "extra entries kept");

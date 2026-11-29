@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { assistPrompt, createAssist as createAssistReal, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
 // the older tests are about other things: no name prefix there (R31 has its own test at the end)
 const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssistReal({ agentName: () => "", ...d });
@@ -290,7 +291,9 @@ test("newChat persists across reload (stateDir) and isolates per screen + missio
   // Reload from disk: keeps the new session for operate/m1, while m2 and browser keep their own sessions
   const a2 = createAssist({ runTurn: s1.runTurn, stateDir: dir, now });
   assert.equal(await a2.currentSessionId("operate", "m1"), nextSid);
-  assert.equal((await a2.history("operate", "m1")).map((m) => m.text).join(","), "q2,second");
+  const hist = await a2.history("operate", "m1");
+  assert.match(hist[0]!.text, /New chat started - earlier messages are forgotten\./);
+  assert.equal(hist.slice(1).map((m) => m.text).join(","), "q2,second");
   await a2.ask({ screen: "operate", text: "q3", mission_id: "m1" });
   assert.equal(s1.opts[2]!.session_id, nextSid);
   assert.equal(await a2.currentSessionId("operate", "m2"), "assist-operate-m2");
@@ -441,4 +444,39 @@ test("D17: the prompt names the real UI path for opening an app and never invent
   assert.match(p, /pane_open takes canvas main \(Main canvas\) or canvas2 \(Canvas 2\)/);
   assert.match(p, /canvas_show/);
   assert.match(p, /Never invent other menu items/);
+});
+
+test("R54: newChat reads real agent name + model from config/welcome and posts one confirmation line in the fresh chat", async () => {
+  const dir = fs.mkdtempSync("/tmp/assist-r54-");
+  const cfg = path.join(dir, "cfg");
+  const state = path.join(dir, "state");
+  fs.mkdirSync(path.join(cfg, "agents"), { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(cfg, "agents", "overlord-assist.toml"), 'persona = "a"\nmodel = "deepseek/deepseek-v4"\n');
+  fs.writeFileSync(path.join(state, "welcome.json"), JSON.stringify({ name: "Nova" }));
+  try {
+    const a = createAssistReal({ configDir: cfg, stateDir: state, machineName: () => "ryzen-box", now });
+    const info = await a.newChatInfo!("operate", "m1");
+    assert.equal(info.agent, "Nova");
+    assert.equal(info.machine, "ryzen-box");
+    assert.equal(info.model, "deepseek/deepseek-v4");
+    assert.equal(info.message.role, "agent");
+    assert.equal(
+      info.message.text,
+      "New chat started - earlier messages are forgotten. Talking to Nova on ryzen-box, model deepseek/deepseek-v4.",
+    );
+    const hist = await a.history("operate", "m1");
+    assert.equal(hist.length, 1);
+    assert.equal(hist[0]!.text, info.message.text);
+
+    // When no model is configured anywhere, it reports "model not set"
+    const emptyState = path.join(dir, "empty-state");
+    fs.mkdirSync(emptyState, { recursive: true });
+    const b = createAssistReal({ stateDir: emptyState, machineName: () => "ryzen-box", now });
+    const emptyInfo = await b.newChatInfo!("mission");
+    assert.equal(emptyInfo.model, null);
+    assert.match(emptyInfo.message.text, /Talking to Trellis on ryzen-box, model not set\./);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

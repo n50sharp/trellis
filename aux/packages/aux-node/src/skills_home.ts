@@ -37,6 +37,9 @@ export function isOldToolsets(list: readonly string[]): boolean {
 }
 
 const UPGRADE_ROLE_RE = /overlord|assist|worker|missioner/;
+const ASSIST_ROLE_RE = /assist/;
+const ASSIST_SAFE_TOOLSETS: readonly string[] = ["memory", "history", "pane", "skills", "notes", "vision"];
+const ASSIST_FORBIDDEN_TOOLSETS = new Set(["files", "terminal", "code_exec", "delegate", "restart"]);
 const TOOLSETS_LOCKED_RE = /^[ \t]*toolsets_locked[ \t]*=[ \t]*true\b/m;
 const TOOLSETS_RE = /^([ \t]*toolsets[ \t]*=[ \t]*)\[([^\]]*)\]/m;
 
@@ -77,9 +80,13 @@ export async function upgradeOldToolsets(
     const agent = n.replace(/\.toml$/, "");
     if (!UPGRADE_ROLE_RE.test(agent)) continue; // only overlord / assist / worker / missioner profiles
     if (TOOLSETS_LOCKED_RE.test(text)) continue; // opt out: toolsets_locked = true
-    // D8 (v0.10.4): union, existing entries and their order kept, every missing default appended
-    const to = [...from, ...DEFAULT_AGENT_TOOLSETS.filter((t) => !from.includes(t))];
-    if (to.length === from.length) continue;
+    // D8 (v0.10.4) + D27 (v0.10.9): union, existing entries and their order kept, every missing default appended;
+    // assist profiles never receive files/terminal/code_exec/delegate/restart.
+    const isAssist = ASSIST_ROLE_RE.test(agent);
+    const kept = isAssist ? from.filter((t) => !ASSIST_FORBIDDEN_TOOLSETS.has(t)) : from;
+    const add = isAssist ? ASSIST_SAFE_TOOLSETS : DEFAULT_AGENT_TOOLSETS;
+    const to = [...kept, ...add.filter((t) => !kept.includes(t))];
+    if (to.length === from.length && to.every((t, i) => t === from[i])) continue;
     const next = text.replace(TOOLSETS_RE, (_all, pre: string) => `${pre}[${to.map((t) => JSON.stringify(t)).join(", ")}]`);
     plan.push({ file, text: next, change: { agent, from, to } });
   }

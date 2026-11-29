@@ -917,6 +917,7 @@ export function mountAssist(el, opts = {}) {
   });
 
   async function newChat() {
+    let nextMessages = [];
     if (doFetch) {
       try {
         const res = await doFetch(`${base}/assist/new`, {
@@ -938,13 +939,26 @@ export function mountAssist(el, opts = {}) {
         }
         const data = await res.json().catch(() => null);
         if (typeof data?.session_id === "string" && data.session_id) customSessionId = data.session_id;
+        if (data?.message && typeof data.message.text === "string") {
+          nextMessages = [data.message];
+        } else if (typeof data?.agent === "string" || typeof data?.model === "string") {
+          const agent = data.agent || "Trellis";
+          const where = data.machine ? ` on ${data.machine}` : "";
+          const what = data.model ? `model ${data.model}` : "model not set";
+          nextMessages = [{
+            msg_id: `new-${Date.now()}`,
+            role: "agent",
+            text: `New chat started - earlier messages are forgotten. Talking to ${agent}${where}, ${what}.`,
+            at: new Date().toISOString(),
+          }];
+        }
       } catch (err) {
         errorLine.textContent = err?.message ?? String(err);
         setStatus("error");
         return currentSessionId();
       }
     }
-    messages = [];
+    messages = nextMessages;
     hasLoadedOnce = false;
     waiting = false;
     sending = false;

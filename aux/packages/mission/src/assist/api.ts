@@ -67,8 +67,12 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       const screen = b.screen as AssistScreen;
       const mission = screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const missionId = typeof b.mission_id === "string" ? b.mission_id : mission?.id;
-      const session_id = await deps.assist.newChat(screen, missionId);
-      send(res, 200, { session_id });
+      if (deps.assist.newChatInfo) {
+        send(res, 200, await deps.assist.newChatInfo(screen, missionId));
+      } else {
+        const session_id = await deps.assist.newChat(screen, missionId);
+        send(res, 200, { session_id });
+      }
     } catch (e) {
       const code = (e as { code?: string }).code ?? "E_INTERNAL";
       send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
