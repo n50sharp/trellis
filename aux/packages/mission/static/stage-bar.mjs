@@ -22,6 +22,14 @@ export const STAGE_LABELS = {
 };
 
 export const SETTING_UP_TOOLTIP = "Starting the mission leaves Setting-up";
+/** D29: while the mission is a draft or planned, Setting-up reopens its setup page. */
+export const SETTING_UP_OPEN_TOOLTIP = "Open this mission's setup";
+export const SETUP_PAGE = "/mission/static/mission-setup.html";
+
+/** The setup page of one mission (it loads and saves THAT mission, not the last one used). */
+export function setupUrl(missionId) {
+  return `${SETUP_PAGE}?mission=${encodeURIComponent(String(missionId))}`;
+}
 
 const SAMPLE_FIXTURE = {
   state: "running",
@@ -103,9 +111,8 @@ export function mountStageBar(el, opts = {}) {
     btn.dataset.stage = id;
     btn.setAttribute("data-stage", id);
     if (id === "setting_up") {
-      btn.disabled = true;
       btn.title = SETTING_UP_TOOLTIP;
-      btn.setAttribute("aria-disabled", "true");
+      btn.addEventListener("click", () => openSetup());
     } else {
       btn.addEventListener("click", () => {
         void selectStage(id);
@@ -125,6 +132,17 @@ export function mountStageBar(el, opts = {}) {
   root.append(bar, sampleTag, errEl);
   el.replaceChildren(root);
 
+  /** Setting-up can be reopened only while the selected mission is a draft or planned. */
+  function setupOpen() {
+    return !!missionId && (missionState === "draft" || missionState === "planned");
+  }
+
+  function openSetup() {
+    if (destroyed || busy || !setupOpen()) return;
+    const go = opts.navigate ?? ((url) => doc.defaultView?.location?.assign(url));
+    go(setupUrl(missionId));
+  }
+
   function render() {
     if (destroyed) return;
     const active = stageOf(missionState, currentMode);
@@ -143,7 +161,14 @@ export function mountStageBar(el, opts = {}) {
       if (isCurrent) btn.setAttribute("aria-current", "step");
       else btn.removeAttribute?.("aria-current");
       setButtonLoading(btn, busy && loadingStage === id);
-      btn.disabled = id === "setting_up" || busy;
+      if (id === "setting_up") {
+        const canOpen = setupOpen() && !busy;
+        btn.disabled = !canOpen;
+        btn.title = setupOpen() ? SETTING_UP_OPEN_TOOLTIP : SETTING_UP_TOOLTIP;
+        btn.setAttribute("aria-disabled", canOpen ? "false" : "true");
+      } else {
+        btn.disabled = busy;
+      }
     }
     if (busy) bar.setAttribute("aria-busy", "true");
     else bar.removeAttribute?.("aria-busy");

@@ -87,6 +87,13 @@ export interface CreateMissionInput {
   fields?: MissionFields;
 }
 
+/** D29: edits to a draft or planned mission's setup; only what is present changes (a list sent empty is cleared). */
+export interface UpdateMissionInput {
+  text?: string;
+  name?: string;
+  fields?: MissionFields;
+}
+
 export interface EditPlanInput {
   mission_id: string;
   revision: number;
@@ -131,6 +138,12 @@ export interface MissionWebService {
   ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
   unarchiveMission?(
     missionId: string,
+    actor?: string,
+  ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
+  /** D29: save setup edits (PATCH /mission/api/missions/<id>); a planned mission goes back to draft. */
+  updateMission?(
+    missionId: string,
+    input: UpdateMissionInput,
     actor?: string,
   ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
   cleanupMissions?(

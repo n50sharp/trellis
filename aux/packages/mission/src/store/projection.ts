@@ -8,7 +8,7 @@
 
 import { canTransition, isMissionState } from "./states.ts";
 import type { MissionRole } from "./ui_fields.ts";
-import type { AppRecord, MissionStore, ModeSop, MissionTask, TimeWindow } from "./store.ts";
+import type { AppRecord, MissionEdit, MissionStore, ModeSop, MissionTask, TimeWindow } from "./store.ts";
 
 export { canTransition } from "./states.ts";
 
@@ -19,6 +19,7 @@ export const MISSION_EVENT_KINDS = [
   "mission_mode_set",
   "mission_archived",
   "mission_unarchived",
+  "mission_updated",
 ] as const;
 export type MissionEventKind = (typeof MISSION_EVENT_KINDS)[number];
 
@@ -183,6 +184,9 @@ export class MissionProjection {
         case "mission_unarchived":
           this.unarchive(mission_id, payload, at);
           break;
+        case "mission_updated":
+          this.update(mission_id, payload, at);
+          break;
       }
       return { applied: true, mission_id };
     } catch (err) {
@@ -231,6 +235,7 @@ export class MissionProjection {
     if (!Array.isArray(p.steps) || p.steps.length === 0) throw new Reject("steps must be a non-empty list");
     const steps = p.steps.map(stepRow);
     this.store.setPlan(mission_id, revision, str(p, "planned_by") ?? str(p, "by") ?? null, steps, at);
+    this.store.updateMission(mission_id, { plan_error: "" }, at);
   }
 
   private modeSet(mission_id: string, p: P, at: string): void {
@@ -259,6 +264,44 @@ export class MissionProjection {
     if (from !== m.state) throw new Reject(`cannot move from ${from}: mission is ${m.state}`);
     if (!canTransition(from, to)) throw new Reject(`cannot move a mission from ${from} to ${to}`);
     this.store.setState(mission_id, to, at);
+  }
+
+  /** D29: edit a draft or planned mission's setup; a planned mission goes back to draft (its plan stays in the ledger). */
+  private update(mission_id: string, p: P, at: string): void {
+    const m = this.store.get(mission_id);
+    if (!m) throw new Reject(`mission ${mission_id} not found`);
+    if (m.archived) throw new Reject(`mission ${mission_id} is archived`);
+    if (m.state !== "draft" && m.state !== "planned") throw new Reject(`cannot edit a ${m.state} mission`);
+    const f: MissionEdit = {};
+    for (const k of ["text", "name", "objective", "scope"] as const) {
+      const v = str(p, k);
+      if (v !== undefined) f[k] = k === "name" ? v.trim().slice(0, 80) : v;
+    }
+    if (f.text !== undefined && f.text.trim() === "") throw new Reject("text must not be empty");
+    for (const k of ["success_criteria", "constraints", "interests", "sub_objectives"] as const) {
+      const v = strList(p, k);
+      if (v !== undefined) f[k] = v;
+    }
+    if (p.roles !== undefined) {
+      if (!Array.isArray(p.roles) || !p.roles.every((r) => r && typeof r === "object" && typeof (r as P).name === "string" && typeof (r as P).does === "string")) {
+        throw new Reject("roles must be a list of {name, does}");
+      }
+      f.roles = p.roles as MissionRole[];
+    }
+    const a = apps(p);
+    if (a) f.apps = a;
+    if (p.time_window === null) f.time_window = null;
+    else {
+      const tw = timeWindow(p);
+      if (tw) f.time_window = tw;
+    }
+    const note = str(p, "plan_error");
+    const changed = Object.keys(f).length > 0;
+    if (note !== undefined) f.plan_error = note;
+    else if (changed) f.plan_error = "";
+    // a planning failure note alone changes nothing about the setup, so a planned mission stays planned
+    if (changed && m.state === "planned") f.toDraft = true;
+    this.store.updateMission(mission_id, f, at);
   }
 
   private archive(mission_id: string, p: P, at: string): void {

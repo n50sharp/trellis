@@ -117,7 +117,10 @@ export function mountMissionSetup({
 } = {}) {
   if (!doc) throw new Error("document is required");
 
-  const isNewMode = new URLSearchParams(location?.search || "").get("new") === "1";
+  const params = new URLSearchParams(location?.search || "");
+  const isNewMode = params.get("new") === "1";
+  // D29: ?mission=<id> reopens THAT mission's setup (the Setting-up button on the stage bar).
+  const requestedId = isNewMode ? "" : (params.get("mission") || "").trim();
 
   const el = {
     fieldName: doc.getElementById("field-name"),
@@ -151,6 +154,10 @@ export function mountMissionSetup({
 
   const state = {
     existingDraftId: "",
+    /** D29: the draft or planned mission this page is editing; Save changes sends a PATCH for it. */
+    editId: "",
+    /** Nothing to save: the mission has already started (or was not found). */
+    locked: false,
     setupComplete: false,
     draftCriteria: [],
     draftConstraints: [],
@@ -159,6 +166,20 @@ export function mountMissionSetup({
   const pageLoader = createPageLoader(doc);
 
   function syncActionButtons() {
+    if (state.editId || state.locked) {
+      if (el.btnNext) {
+        el.btnNext.hidden = state.locked;
+        el.btnNext.textContent = "Save changes";
+      }
+      if (el.btnBackOperate) {
+        el.btnBackOperate.hidden = false;
+        el.btnBackOperate.textContent = "Back to Operation";
+        el.btnBackOperate.className = "btn next-btn";
+        const id = state.editId || requestedId;
+        el.btnBackOperate.setAttribute?.("href", id ? `./operate.html?mission=${encodeURIComponent(id)}` : "./operate.html");
+      }
+      return;
+    }
     if (isNewMode) {
       if (el.btnNext) {
         el.btnNext.hidden = false;
@@ -370,6 +391,35 @@ export function mountMissionSetup({
     return payload;
   }
 
+  /** D29: everything the page shows, as a PATCH body. Empty lists and empty text are sent so a removed item is removed. */
+  function buildUpdatePayload() {
+    addStringDraftItem(el.criteriaInput, state.draftCriteria, renderMoreDetailLists);
+    addStringDraftItem(el.constraintInput, state.draftConstraints, renderMoreDetailLists);
+    addStringDraftItem(el.interestInput, state.draftInterests, renderMoreDetailLists);
+    const objective = (el.fieldObjective?.value ?? "").trim();
+    const winFrom = (el.fieldWindowFrom?.value ?? "").trim();
+    const winTo = (el.fieldWindowTo?.value ?? "").trim();
+    const winTz = (el.fieldWindowTz?.value ?? "").trim();
+    return {
+      name: (el.fieldName?.value ?? "").trim(),
+      text: objective,
+      fields: {
+        objective,
+        sub_objectives: readSubObjectives(),
+        roles: readRoles(),
+        systems: readSystems(),
+        scope: (el.fieldScope?.value ?? "").trim(),
+        time_window:
+          winFrom || winTo || winTz
+            ? { ...(winFrom ? { from: winFrom } : {}), ...(winTo ? { to: winTo } : {}), ...(winTz ? { tz: winTz } : {}) }
+            : null,
+        success_criteria: [...state.draftCriteria],
+        constraints: [...state.draftConstraints],
+        interests: [...state.draftInterests],
+      },
+    };
+  }
+
   function prefillFromMission(mission) {
     if (!mission) return;
     if (el.fieldName) el.fieldName.value = mission.name || "";
@@ -433,10 +483,26 @@ export function mountMissionSetup({
       return;
     }
 
-    if (!isNewMode && state.existingDraftId) {
-      storage?.setItem?.(MISSION_ID_STORAGE_KEY, state.existingDraftId);
-      const nextUrl = await resolveNextRoute();
-      navigate(nextUrl);
+    if (state.locked) return;
+    const saveId = state.editId || (!isNewMode ? state.existingDraftId : "");
+    if (saveId) {
+      // D29: an existing mission is saved, not recreated; the edits are no longer thrown away.
+      try {
+        setButtonLoading(el.btnNext, true);
+        pageLoader.start();
+        await apiJson(`${API_BASE}/missions/${encodeURIComponent(saveId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildUpdatePayload()),
+        });
+        storage?.setItem?.(MISSION_ID_STORAGE_KEY, saveId);
+        navigate(state.editId ? `./operate.html?mission=${encodeURIComponent(saveId)}` : await resolveNextRoute());
+      } catch (err) {
+        setFeedback(el.setupFeedback, err instanceof Error ? err.message : String(err), "error");
+      } finally {
+        pageLoader.stop();
+        setButtonLoading(el.btnNext, false);
+      }
       return;
     }
 
@@ -480,6 +546,44 @@ export function mountMissionSetup({
     }
   }
 
+  /** D29: open one mission's setup. Only a draft or planned mission can be changed. */
+  async function loadForEdit(id, flowPromise) {
+    const flow = await flowPromise;
+    state.setupComplete = Boolean(flow?.setup_complete);
+    setSampleTagVisible(false);
+    let mission = null;
+    try {
+      mission = (await apiJson(`${API_BASE}/missions/${encodeURIComponent(id)}`))?.mission ?? null;
+    } catch (err) {
+      state.locked = true;
+      syncActionButtons();
+      setFeedback(el.setupFeedback, "I could not open this mission's setup.", "error");
+      return;
+    }
+    if (!mission || (mission.state !== "draft" && mission.state !== "planned")) {
+      state.locked = true;
+      syncActionButtons();
+      setFeedback(el.setupFeedback, "This mission has already started, so its setup cannot be changed.", "error");
+      return;
+    }
+    state.editId = mission.mission_id;
+    state.existingDraftId = mission.mission_id;
+    storage?.setItem?.(MISSION_ID_STORAGE_KEY, mission.mission_id);
+    prefillFromMission(mission);
+    syncActionButtons();
+    if (mission.plan_error) setFeedback(el.setupFeedback, mission.plan_error, "error");
+    else if (mission.state === "planned") setFeedback(el.setupFeedback, "Saving changes sends this mission back to planning.", "");
+  }
+
+  async function selectedMissionId() {
+    try {
+      const sel = (await apiJson(`${API_BASE}/selected`))?.mission;
+      return typeof sel === "string" ? sel : sel?.mission_id || "";
+    } catch {
+      return "";
+    }
+  }
+
   async function loadExistingDraft() {
     syncActionButtons();
     if (!fetchFn) {
@@ -492,6 +596,10 @@ export function mountMissionSetup({
       return;
     }
     const flowPromise = apiJson(`${API_BASE}/flow`).catch(() => null);
+    if (requestedId) {
+      await loadForEdit(requestedId, flowPromise);
+      return;
+    }
     if (isNewMode) {
       const flow = await flowPromise;
       state.setupComplete = Boolean(flow?.setup_complete);
@@ -504,6 +612,15 @@ export function mountMissionSetup({
       state.setupComplete = Boolean(flow?.setup_complete);
       syncActionButtons();
       const missions = Array.isArray(data?.missions) ? data.missions : [];
+      if (state.setupComplete) {
+        // Menu > Missions: setup is done, so open the mission picked on the Operation page, not whichever draft was used last.
+        const selId = await selectedMissionId();
+        const picked = selId && missions.find((m) => m.mission_id === selId && (m.state === "draft" || m.state === "planned"));
+        if (picked) {
+          await loadForEdit(picked.mission_id, flowPromise);
+          return;
+        }
+      }
       const savedId = storage?.getItem?.(MISSION_ID_STORAGE_KEY) || "";
       const draft =
         (savedId && missions.find((m) => m.mission_id === savedId && m.state === "draft")) ||
@@ -560,6 +677,7 @@ export function mountMissionSetup({
     getForm,
     applyPatch,
     buildCreatePayload,
+    buildUpdatePayload,
     handleNext,
     ready,
     addSubObjectiveRow,

@@ -43,7 +43,9 @@ export interface MissionStepRow {
 export interface MissionsPort {
   get(p: { mission_id: string }): { mission: MissionRecord; tasks: MissionStepRow[] };
   transition(p: { mission_id: string; to: string; reason?: string; by?: string }): Promise<unknown>;
-  record(kind: "mission_planned", payload: Record<string, unknown>): Promise<unknown>;
+  record(kind: "mission_planned" | "mission_updated", payload: Record<string, unknown>): Promise<unknown>;
+  /** D28: says a line in the mission's Agent Chat history (the real store has it; a test double may not). */
+  say?(mission_id: string, text: string): Promise<unknown>;
 }
 
 /** core fleet.status (schema/v1/core-api.json), the parts read here. */

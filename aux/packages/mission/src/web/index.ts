@@ -9,6 +9,7 @@ export {
   MissionWebError,
   type AppRecord,
   type CreateMissionInput,
+  type UpdateMissionInput,
   type EditPlanInput,
   type MissionAppRef,
   type MissionFields,

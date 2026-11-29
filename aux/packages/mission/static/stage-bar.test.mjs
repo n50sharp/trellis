@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { SETTING_UP_TOOLTIP, STAGES, mountStageBar, stageOf } from "./stage-bar.mjs";
+import { SETTING_UP_OPEN_TOOLTIP, SETTING_UP_TOOLTIP, STAGES, mountStageBar, setupUrl, stageOf } from "./stage-bar.mjs";
 
 function jsonResponse(status, body) {
   return {
@@ -339,4 +339,50 @@ test("D23: active mode button (Apprentice / Operator / Supervisor) is highlighte
   assert.equal(supervisorBtn.getAttribute("aria-pressed"), "true");
 
   mounted.close();
+});
+
+test("D29: Setting-up is clickable only for a draft or planned mission, and opens THAT mission's setup page", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  let missionState = "draft";
+  const visited = [];
+  const fakeFetch = async (url) => {
+    if (url === "/mission/api/missions") return jsonResponse(200, { missions: [{ mission_id: "m-A/1", state: missionState }] });
+    if (url.endsWith("/mode")) return jsonResponse(200, { mission_id: "m-A/1", mode: "", sops: [] });
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const mounted = mountStageBar(slot, { missionId: "m-A/1", fetch: fakeFetch, doc, navigate: (u) => visited.push(u) });
+  await flushMicrotasks();
+  const btn = slot.querySelector('[data-stage="setting_up"]');
+
+  assert.equal(btn.disabled, false, "draft: enabled");
+  assert.equal(btn.getAttribute("title"), SETTING_UP_OPEN_TOOLTIP);
+  btn.click();
+  assert.deepEqual(visited, ["/mission/static/mission-setup.html?mission=m-A%2F1"]);
+  assert.equal(setupUrl("m-1"), "/mission/static/mission-setup.html?mission=m-1");
+
+  missionState = "planned";
+  await mounted.refresh();
+  assert.equal(btn.disabled, false, "planned: enabled");
+
+  for (const st of ["running", "blocked", "judging", "done", "failed"]) {
+    missionState = st;
+    await mounted.refresh();
+    assert.equal(btn.disabled, true, `${st}: disabled`);
+    assert.equal(btn.getAttribute("title"), SETTING_UP_TOOLTIP);
+    btn.click();
+  }
+  assert.equal(visited.length, 1, "a disabled Setting-up opens nothing");
+  mounted.destroy();
+});
+
+test("D29: with no mission selected Setting-up stays disabled", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  const mounted = mountStageBar(slot, { missionId: "", missionState: "draft", doc, fetch: async () => jsonResponse(200, { missions: [] }) });
+  await flushMicrotasks();
+  assert.equal(slot.querySelector('[data-stage="setting_up"]').disabled, true);
+  mounted.destroy();
 });

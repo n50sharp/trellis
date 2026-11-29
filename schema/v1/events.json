@@ -186,6 +186,7 @@
         "mission_state_change",
         "mission_archived",
         "mission_unarchived",
+        "mission_updated",
         "mission_capability_gap",
         "mission_change",
         "mission_mode_set",
@@ -323,6 +324,7 @@
     "mission_state_change",
     "mission_archived",
     "mission_unarchived",
+    "mission_updated",
     "mission_capability_gap",
     "mission_change",
     "mission_mode_set",
@@ -4028,6 +4030,85 @@
         },
         "reason": {
           "type": "string"
+        }
+      }
+    },
+    "mission_updated": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "A9",
+      "stories": [
+        "E36-S01"
+      ],
+      "description": "A draft or planned mission's setup was edited. Only the fields present change; a planned mission goes back to draft so it can be planned again (earlier plans stay in the ledger).",
+      "required": [
+        "mission_id",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "mission_id": {
+          "type": "string",
+          "description": "m-<ulid>"
+        },
+        "by": {
+          "type": "string",
+          "description": "human:<login>, overlord, or agent:<id>."
+        },
+        "at": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "success_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "type": "string"
+        },
+        "apps": {
+          "type": "array"
+        },
+        "time_window": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sub_objectives": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "plan_error": {
+          "type": "string",
+          "description": "Why the last plan failed, in plain words. Empty text clears it."
+        },
+        "roles": {
+          "type": "array"
         }
       }
     },

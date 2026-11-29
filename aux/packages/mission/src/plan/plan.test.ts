@@ -43,6 +43,7 @@ function fakeMissions(): MissionsPort & { m: MissionRecord; rows: MissionStepRow
     },
     async record(kind: string, p: Record<string, unknown>) {
       self.kinds.push(kind);
+      if (kind !== "mission_planned") return;
       m.plan_revision = p.revision as number;
       self.rows = (p.steps as Record<string, unknown>[]).map((s) => ({
         step_no: s.step_no as number,
@@ -130,11 +131,11 @@ test("invalid JSON gets one repair turn, then blocked", async () => {
   const missions = fakeMissions();
   const a = agent([{ text: "I think we should look at ships" }, { text: "{not json" }]);
   const out = await planMission({ missions, fleetStatus: status, runTurn: a.runTurn }, "m-1");
-  assert.equal(out.state, "blocked");
+  assert.equal(out.state, "draft");
   assert.match((out as { reason: string }).reason, /^plan_invalid: invalid JSON/);
   assert.equal(a.prompts.length, 2);
   assert.match(a.prompts[1]!, /refused/);
-  assert.deepEqual(missions.kinds, ["state:draft->blocked"]);
+  assert.deepEqual(missions.kinds, ["mission_updated"]);
 });
 
 test("foreign app_origin is refused; the repair turn fixes it", async () => {
@@ -151,7 +152,8 @@ test("an E20 cap hit blocks the mission with the reason, no retry", async () => 
   const capErr = Object.assign(new Error("E_CAP_REACHED tool_calls cap (20) reached"), { code: "E_CAP_REACHED" });
   const a = agent([capErr]);
   const out = await planMission({ missions, fleetStatus: status, runTurn: a.runTurn }, "m-1");
-  assert.deepEqual(out, { state: "blocked", reason: "cap_reached: E_CAP_REACHED tool_calls cap (20) reached" });
+  assert.equal(out.state, "draft");
+  assert.equal((out as { reason: string }).reason, "cap_reached: E_CAP_REACHED tool_calls cap (20) reached");
   assert.equal(a.prompts.length, 1);
 });
 

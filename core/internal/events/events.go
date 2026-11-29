@@ -94,6 +94,7 @@ const (
 	KindMissionStateChange = "mission_state_change"
 	KindMissionArchived    = "mission_archived"
 	KindMissionUnarchived  = "mission_unarchived"
+	KindMissionUpdated     = "mission_updated"
 	KindUpdateOffered      = "update_offered"
 	KindUpdateResult       = "update_result"
 	KindBackupRun          = "backup_run"
@@ -182,6 +183,7 @@ const (
 	MissionStateChange = KindMissionStateChange
 	MissionArchived    = KindMissionArchived
 	MissionUnarchived  = KindMissionUnarchived
+	MissionUpdated     = KindMissionUpdated
 )
 
 var orderedKinds = []string{
@@ -271,6 +273,7 @@ var orderedKinds = []string{
 	KindMissionStateChange,
 	KindMissionArchived,
 	KindMissionUnarchived,
+	KindMissionUpdated,
 	KindUpdateOffered,
 	KindUpdateResult,
 	KindBackupRun,
@@ -367,6 +370,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindMissionStateChange:        {"mission_id", "from", "to", "reason", "by"},
 	KindMissionArchived:           {"mission_id", "by", "at", "reason"},
 	KindMissionUnarchived:         {"mission_id", "by", "at"},
+	KindMissionUpdated:            {"mission_id", "name", "text", "objective", "success_criteria", "scope", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "plan_error", "by", "at"},
 	KindUpdateOffered:             {"offer_id", "version", "node", "targets", "by"},
 	KindUpdateResult:              {"offer_id", "version", "phase", "kind", "error", "drained_tasks"},
 	KindBackupRun:                 {"backup_id", "ok", "target", "files", "bytes", "duration_ms", "integrity", "error", "by"},

@@ -11,6 +11,7 @@ import {
   MissionWebError,
   type AppRecord,
   type CreateMissionInput,
+  type UpdateMissionInput,
   type MissionAppRef,
   type MissionRole,
   type MissionFields,
@@ -340,6 +341,47 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   return out;
 }
 
+/** D29: the setup page's edits. Unlike create, an empty list or an empty text is a real change (it clears the field). */
+function parseUpdateInput(body: Record<string, unknown>): UpdateMissionInput {
+  const out: UpdateMissionInput = {};
+  if (body.text !== undefined && body.text !== null) {
+    const t = typeof body.text === "string" ? body.text.trim() : "";
+    if (!t) throw new MissionWebError("E_BAD_REQUEST", "text must be a non-empty string");
+    out.text = body.text;
+  }
+  if (body.name !== undefined && body.name !== null) {
+    if (typeof body.name !== "string") throw new MissionWebError("E_BAD_REQUEST", "name must be a string");
+    const trimmed = body.name.trim();
+    if (trimmed.length > 80) throw new MissionWebError("E_BAD_REQUEST", "name must be at most 80 characters");
+    out.name = trimmed;
+  }
+  const src =
+    body.fields && typeof body.fields === "object" && !Array.isArray(body.fields) ? (body.fields as Record<string, unknown>) : body;
+  const fields: MissionFields = {};
+  for (const k of ["objective", "scope"] as const) {
+    const v = src[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "string") throw new MissionWebError("E_BAD_REQUEST", `${k} must be a string`);
+    fields[k] = v.trim();
+  }
+  for (const k of ["success_criteria", "constraints", "interests", "sub_objectives", "systems"] as const) {
+    const v = asStringList(src[k], k);
+    if (v) fields[k] = v;
+  }
+  const apps = parseAppRefs(src.apps);
+  if (apps) fields.apps = apps;
+  if (src.time_window === null) (fields as Record<string, unknown>).time_window = null;
+  else {
+    const tw = parseTimeWindow(src.time_window);
+    if (tw) fields.time_window = tw;
+  }
+  const roles = parseRoles(src.roles);
+  if (roles) fields.roles = roles;
+  if (Object.keys(fields).length > 0) out.fields = fields;
+  if (Object.keys(out).length === 0) throw new MissionWebError("E_BAD_REQUEST", "nothing to change");
+  return out;
+}
+
 function parsePlanSteps(raw: unknown): PlanStep[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new MissionWebError("E_BAD_REQUEST", "steps must be a non-empty array");
@@ -544,6 +586,30 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         const keep = asStringList(body.keep, "keep");
         const result = await svc.cleanupMissions(keep ? { keep } : {}, actor);
         sendJson(res, 200, result);
+        return true;
+      }
+
+      const oneMatch = /^\/mission\/api\/missions\/([^/]+)$/.exec(pathname);
+      if (oneMatch && oneMatch[1] !== "cleanup") {
+        const missionId = decodeSegment(oneMatch[1]);
+        const svc = resolveService();
+        if (method === "GET") {
+          const found = await svc.getPlan(missionId);
+          if (!found) {
+            sendError(res, 404, "E_NOT_FOUND", `mission ${missionId} not found`);
+            return true;
+          }
+          sendJson(res, 200, { mission: found.mission });
+          return true;
+        }
+        if (method === "PATCH") {
+          if (!svc.updateMission) throw new MissionWebError("E_UNAVAILABLE", "mission edit not supported", false);
+          const body = await readJsonBody(req);
+          const result = await svc.updateMission(missionId, parseUpdateInput(body), actor);
+          sendJson(res, 200, "mission" in result ? result : { mission: result });
+          return true;
+        }
+        sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
         return true;
       }
 

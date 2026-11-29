@@ -68,6 +68,8 @@ export interface Mission {
   planned_by: string | null;
   created_by: string | null;
   report_ref: string | null;
+  /** Why the last planning attempt failed (plain words); cleared when the setup is edited or a plan is saved. */
+  plan_error?: string;
   archived?: boolean;
   archived_at?: string | null;
   archived_by?: string | null;
@@ -131,6 +133,7 @@ CREATE TABLE IF NOT EXISTS missions (
   planned_by TEXT,
   created_by TEXT,
   report_ref TEXT,
+  plan_error TEXT,
   archived INTEGER NOT NULL DEFAULT 0,
   archived_at TEXT,
   archived_by TEXT,
@@ -199,6 +202,7 @@ function toMission(r: Row): Mission {
     planned_by: strOrNull(r.planned_by),
     created_by: strOrNull(r.created_by),
     report_ref: strOrNull(r.report_ref),
+    ...(typeof r.plan_error === "string" && r.plan_error !== "" ? { plan_error: r.plan_error } : {}),
     ...(Number(r.archived) === 1 ? { archived: true } : {}),
     ...(typeof r.archived_at === "string" && r.archived_at !== "" ? { archived_at: r.archived_at } : {}),
     ...(typeof r.archived_by === "string" && r.archived_by !== "" ? { archived_by: r.archived_by } : {}),
@@ -229,6 +233,24 @@ function toMinionMode(r: Row): MinionMode {
     set_by: strOrNull(r.set_by),
     set_at: String(r.set_at),
   };
+}
+
+/** The setup fields a mission_updated can change (a key left out stays as it is). */
+export interface MissionEdit {
+  text?: string;
+  name?: string;
+  objective?: string;
+  scope?: string;
+  success_criteria?: string[];
+  apps?: AppRecord[];
+  time_window?: TimeWindow | null;
+  constraints?: string[];
+  interests?: string[];
+  sub_objectives?: string[];
+  roles?: MissionRole[];
+  /** "" clears the note. */
+  plan_error?: string;
+  toDraft?: boolean;
 }
 
 export interface NewMissionRow {
@@ -273,6 +295,7 @@ export class MissionStore {
     const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
     for (const [c, ddl] of [
       ["name", "TEXT"],
+      ["plan_error", "TEXT"],
       ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"],
       ["roles", "TEXT NOT NULL DEFAULT '[]'"],
       ["mode", "TEXT"],
@@ -404,6 +427,31 @@ export class MissionStore {
 
   setState(missionId: string, state: MissionState, at: string): void {
     this.stmt("UPDATE missions SET state = ?, updated_at = ? WHERE mission_id = ?").run(state, at, missionId);
+  }
+
+  /**
+   * Edit a mission's setup (mission_updated). Only the keys present in `f` change; `toDraft` moves a planned mission
+   * back to draft; `plan_error` null clears the note. The plan revision and its steps stay until the next plan replaces them.
+   */
+  updateMission(missionId: string, f: MissionEdit, at: string): void {
+    const sets: string[] = [];
+    const vals: Array<string | number | null> = [];
+    const put = (col: string, v: string | number | null) => {
+      sets.push(`${col} = ?`);
+      vals.push(v);
+    };
+    if (f.text !== undefined) put("text", f.text);
+    if (f.name !== undefined) put("name", f.name === "" ? null : f.name);
+    if (f.objective !== undefined) put("objective", f.objective);
+    if (f.scope !== undefined) put("scope", f.scope);
+    for (const k of ["success_criteria", "apps", "constraints", "interests", "sub_objectives", "roles"] as const) {
+      if (f[k] !== undefined) put(k, JSON.stringify(f[k]));
+    }
+    if (f.time_window !== undefined) put("time_window", f.time_window ? JSON.stringify(f.time_window) : null);
+    if (f.plan_error !== undefined) put("plan_error", f.plan_error === "" ? null : f.plan_error);
+    if (f.toDraft) put("state", "draft");
+    put("updated_at", at);
+    this.db.prepare(`UPDATE missions SET ${sets.join(", ")} WHERE mission_id = ?`).run(...vals, missionId);
   }
 
   setArchived(missionId: string, archived: boolean, by: string | null, at: string): void {

@@ -2,12 +2,14 @@
 // plan.md D2 and D3). One overlord agent turn gets a fixed planning prompt (objective, criteria, constraints, the
 // allowed apps, the online minions) and answers with a JSON plan:
 //   {"steps":[{"instruction","assignee":"minion:<id>|capability:<c>","app_origin","criterion_refs":[]}]}
-// An invalid reply (bad JSON, no steps, an app_origin outside the mission's apps) gets exactly one repair turn,
-// then the mission goes `blocked` with the reason. The E20 per-task caps apply to the turn: a cap hit
-// (E_CAP_REACHED / budget stop) puts the mission `blocked` with the reason, never a silent retry.
+// An invalid reply (bad JSON, no steps, an app_origin outside the mission's apps) gets exactly one repair turn.
+// Then the plan has failed (D28): the mission STAYS draft (draft -> blocked is not a legal move), and the reason is
+// said in plain words in the mission's chat and kept on the mission (plan_error) so the mission view shows it.
+// The E20 per-task caps apply to the turn: a cap hit (E_CAP_REACHED / budget stop) is a failure too, never a silent retry.
+// A mission with no apps whose text holds an http(s) address gets that address as its app before planning (D28).
 // A valid plan is recorded as `mission_planned` (revision + 1) and the mission moves draft -> planned.
 
-import { appFor, missionPlan, type PlanContext, type PlanToolDeps } from "./parse.ts";
+import { appFor, missionPlan, originOf, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 export interface PlanStep {
   step_no: number;
@@ -46,7 +48,8 @@ export interface PlanTurnDeps extends PlanToolDeps {
 
 export type PlanOutcome =
   | { state: "planned"; revision: number; steps: PlanStep[] }
-  | { state: "blocked"; reason: string };
+  /** The plan failed; the mission is still draft. `reason` is the technical cause, `said` the plain line the owner got. */
+  | { state: "draft"; reason: string; said: string };
 
 export function planningPrompt(ctx: PlanContext): string {
   const m = ctx.mission;
@@ -166,21 +169,67 @@ async function turn(deps: PlanTurnDeps, req: TurnRequest): Promise<{ reply?: Tur
   }
 }
 
-async function block(deps: PlanTurnDeps, mission_id: string, reason: string): Promise<PlanOutcome> {
-  await deps.missions.transition({ mission_id, to: "blocked", reason, by: "overlord" });
-  return { state: "blocked", reason };
+/** The plan failure in plain words for the owner (no codes). */
+export function plainPlanFailure(reason: string): string {
+  const app = /step (\d+): app_origin (\S+) is not one of the mission's apps/.exec(reason);
+  if (app) {
+    return `I could not plan this mission: step ${app[1]} uses ${app[2]} which is not in the mission's apps. Add it under Systems / Applications, or ask me to add it.`;
+  }
+  if (reason.startsWith("cap_reached")) {
+    return "I could not plan this mission: I used up my turn limit while planning. Try again, or make the objective smaller.";
+  }
+  const why = reason.replace(/^plan_invalid:\s*/, "").replace(/^step (\d+): /, "step $1: ");
+  return `I could not plan this mission: ${why}. Check the objective and apps, then save to try again.`;
+}
+
+/** http(s) origins named in the text, in order, each once. */
+export function addressesIn(...texts: Array<string | null | undefined>): string[] {
+  const out: string[] = [];
+  for (const t of texts) {
+    for (const m of (t ?? "").matchAll(/https?:\/\/[^\s"'<>`]+/gi)) {
+      const o = originOf(m[0].replace(/[.,;:!?)\]}]+$/, ""));
+      if (o && !out.includes(o)) out.push(o);
+    }
+  }
+  return out;
+}
+
+/** D28: the plan failed. The mission stays draft; the reason goes on the mission and into its chat. */
+async function fail(deps: PlanTurnDeps, mission_id: string, reason: string): Promise<PlanOutcome> {
+  const said = plainPlanFailure(reason);
+  const problems: unknown[] = [];
+  try {
+    await deps.missions.record("mission_updated", { mission_id, plan_error: said, by: "overlord" });
+  } catch (e) {
+    problems.push(e);
+  }
+  try {
+    await deps.missions.say?.(mission_id, said);
+  } catch (e) {
+    problems.push(e);
+  }
+  if (problems.length) throw problems[0];
+  return { state: "draft", reason, said };
 }
 
 /** Runs the planning turn (plus at most one repair turn) for a draft mission. */
 export async function planMission(deps: PlanTurnDeps, mission_id: string): Promise<PlanOutcome> {
-  const ctx = await missionPlan(deps, { mission_id });
+  let ctx = await missionPlan(deps, { mission_id });
   if (ctx.mission.state !== "draft") throw new Error(`mission ${mission_id} is ${ctx.mission.state}, not draft`);
+  if (ctx.allowed_apps.length === 0) {
+    // D28: the owner put the app address only in the text; make it the mission's app instead of failing every step.
+    const addr = addressesIn(deps.missions.get({ mission_id }).mission.text, ctx.mission.objective);
+    if (addr.length) {
+      await deps.missions.record("mission_updated", { mission_id, apps: addr, by: "overlord" });
+      ctx = await missionPlan(deps, { mission_id });
+    }
+  }
   let prompt = planningPrompt(ctx);
   let error = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     const r = await turn(deps, { mission_id, prompt, attempt });
     const cap = capHit(r);
-    if (cap) return block(deps, mission_id, `cap_reached: ${cap}`);
+    if (cap) return fail(deps, mission_id, `cap_reached: ${cap}`);
     const text = r.reply?.text ?? "";
     const parsed = parsePlanReply(text, ctx);
     if (parsed.ok) {
@@ -205,5 +254,5 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
     error = parsed.error;
     prompt = repairPrompt(error, text);
   }
-  return block(deps, mission_id, `plan_invalid: ${error}`);
+  return fail(deps, mission_id, `plan_invalid: ${error}`);
 }

@@ -532,6 +532,19 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+    async updateMission(missionId, input, actor) {
+      // D29: save the setup page's edits. A planned mission goes back to draft, so the planner runs again (as after create).
+      try {
+        const updated = await missions.update({ mission_id: missionId, ...input, by: actor } as never);
+        const runTurn = ctx.runTurn;
+        if (runTurn && (updated as { mission?: { state?: string } }).mission?.state === "draft") {
+          planMission({ ...(planDeps as never), runTurn, planned_by: "overlord" }, missionId).catch(onError);
+        }
+        return updated as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
     async unarchiveMission(missionId, actor) {
       try {
         return (await missions.unarchive({ mission_id: missionId, by: actor || "overlord" })) as never;

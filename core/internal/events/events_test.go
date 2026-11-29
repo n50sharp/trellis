@@ -171,6 +171,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindMissionStateChange,
 		KindMissionArchived,
 		KindMissionUnarchived,
+		KindMissionUpdated,
 		KindMissionCapabilityGap,
 		KindMissionChange,
 		KindMissionModeSet,

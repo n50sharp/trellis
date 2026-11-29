@@ -325,6 +325,7 @@ test("pre-fills existing draft mission and Next moves on without saving a new mi
       },
     }),
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "team" } }),
+    "PATCH /mission/api/missions/mis_draft_1": () => ({ status: 200, body: { mission: { mission_id: "mis_draft_1", state: "draft" } } }),
   });
   let navigated = "";
   const api = mountMissionSetup({
@@ -339,9 +340,11 @@ test("pre-fills existing draft mission and Next moves on without saving a new mi
   assert.equal(doc.getElementById("field-area-asset").value, "Storage");
   assert.deepEqual(api.getForm().systems, ["https://dash.example.test"]);
 
+  doc.getElementById("field-objective").value = "Existing draft goal, edited";
   await api.handleNext();
 
   assert.equal(calls.filter((c) => c.method === "POST").length, 0);
+  assert.equal(calls.filter((c) => c.method === "PATCH")[0].body.fields.objective, "Existing draft goal, edited", "edits are saved, not thrown away");
   assert.equal(storage.getItem(MISSION_ID_STORAGE_KEY), "mis_draft_1");
   assert.equal(navigated, "./team.html");
 });
@@ -551,4 +554,125 @@ test("loading an existing draft pre-fills #field-name", async () => {
   await api.ready;
 
   assert.equal(doc.getElementById("field-name").value, "Nightly backup");
+});
+
+// ---- D29: ?mission=<id> reopens that mission's setup and Save changes PATCHes it ----
+
+const PLANNED = {
+  mission_id: "m-planned",
+  name: "Harbour",
+  state: "planned",
+  text: "Watch the harbour",
+  objective: "Watch the harbour",
+  sub_objectives: ["Count ships"],
+  roles: [{ name: "Owner", does: "decides" }],
+  apps: ["https://harbour.example.test"],
+  scope: "north pier",
+  time_window: { from: "08:00", to: "17:00", tz: "UTC" },
+  success_criteria: ["no missed ship"],
+  constraints: ["read only"],
+  interests: ["storm"],
+};
+
+test("D29: ?mission=<id> loads THAT mission (not the last used draft), says Save changes, and PATCHes every field", async () => {
+  const { doc } = makeMissionSetupDom();
+  const storage = makeFakeStorage();
+  storage.setItem(MISSION_ID_STORAGE_KEY, "m-other-draft");
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
+    "PATCH /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: { ...PLANNED, state: "draft" } } }),
+  });
+  let navigated = "";
+  const api = mountMissionSetup({ doc, fetchFn, storage, location: { search: "?mission=m-planned" }, navigate: (u) => { navigated = u; } });
+  await api.ready;
+
+  assert.equal(calls.some((c) => c.url === "/mission/api/missions"), false, "no list lookup of the last used draft");
+  assert.equal(doc.getElementById("field-name").value, "Harbour");
+  assert.equal(doc.getElementById("field-objective").value, "Watch the harbour");
+  assert.equal(doc.getElementById("field-scope").value, "north pier");
+  assert.deepEqual(api.getForm().systems, ["https://harbour.example.test"]);
+  assert.equal(doc.getElementById("btn-next").textContent, "Save changes");
+  assert.equal(doc.getElementById("btn-next").hidden, false);
+  assert.match(doc.getElementById("setup-feedback").textContent, /sends this mission back to planning/);
+
+  doc.getElementById("field-objective").value = "Watch the harbour at night";
+  doc.getElementById("field-scope").value = "";
+  await api.handleNext();
+
+  const patch = calls.find((c) => c.method === "PATCH");
+  assert.ok(patch, "a PATCH was sent");
+  assert.equal(calls.some((c) => c.method === "POST"), false, "never creates a second mission");
+  assert.equal(patch.body.name, "Harbour");
+  assert.equal(patch.body.text, "Watch the harbour at night");
+  assert.deepEqual(patch.body.fields, {
+    objective: "Watch the harbour at night",
+    sub_objectives: ["Count ships"],
+    roles: [{ name: "Owner", does: "decides" }],
+    systems: ["https://harbour.example.test"],
+    scope: "",
+    time_window: { from: "08:00", to: "17:00", tz: "UTC" },
+    success_criteria: ["no missed ship"],
+    constraints: ["read only"],
+    interests: ["storm"],
+  });
+  assert.equal(navigated, "./operate.html?mission=m-planned", "returns to Operation on that mission");
+  assert.equal(storage.getItem(MISSION_ID_STORAGE_KEY), "m-planned");
+});
+
+test("D29: an edit that the server refuses stays on the page with the message", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
+    "PATCH /mission/api/missions/m-planned": () => ({ status: 409, body: { error: { message: "cannot edit a running mission" } } }),
+  });
+  let navigated = "";
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-planned" }, navigate: (u) => { navigated = u; } });
+  await api.ready;
+  await api.handleNext();
+  assert.equal(navigated, "");
+  assert.equal(doc.getElementById("setup-feedback").textContent, "cannot edit a running mission");
+});
+
+test("D29: a mission that already started cannot be edited here", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "GET /mission/api/missions/m-run": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-run", state: "running" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-run" }, navigate: () => {} });
+  await api.ready;
+  assert.equal(doc.getElementById("btn-next").hidden, true);
+  assert.match(doc.getElementById("setup-feedback").textContent, /already started/);
+  await api.handleNext();
+  assert.equal(calls.some((c) => c.method === "PATCH"), false);
+});
+
+test("D29: a failed plan shows its reason on the setup page", async () => {
+  const { doc } = makeMissionSetupDom();
+  const why = "I could not plan this mission: step 1 uses https://x.test which is not in the mission's apps. Add it under Systems / Applications, or ask me to add it.";
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: {} }),
+    "GET /mission/api/missions/m-d": () => ({ status: 200, body: { mission: { ...PLANNED, mission_id: "m-d", state: "draft", plan_error: why } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-d" }, navigate: () => {} });
+  await api.ready;
+  assert.equal(doc.getElementById("setup-feedback").textContent, why);
+});
+
+test("D29: Menu > Missions (no ?mission=) opens the mission picked on Operation once setup is done", async () => {
+  const { doc } = makeMissionSetupDom();
+  const storage = makeFakeStorage();
+  storage.setItem(MISSION_ID_STORAGE_KEY, "m-old");
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "GET /mission/api/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m-old", state: "draft", objective: "old" }, PLANNED] } }),
+    "GET /mission/api/selected": () => ({ status: 200, body: { mission: "m-planned" } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage, navigate: () => {} });
+  await api.ready;
+  assert.equal(doc.getElementById("field-objective").value, "Watch the harbour");
+  assert.equal(doc.getElementById("btn-next").textContent, "Save changes");
 });

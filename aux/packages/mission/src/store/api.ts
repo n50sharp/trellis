@@ -61,6 +61,14 @@ export interface CreateParams {
 /** Sets the first mission_mode_set right after mission_created (trust/modes.ts `init`, wired by T164). */
 export type ModeInit = (mission_id: string, p: { mode?: CreateParams["mode"]; sops?: string[]; by?: string }) => Promise<unknown>;
 
+export interface UpdateParams {
+  mission_id: string;
+  text?: string;
+  name?: string;
+  fields?: MissionFields;
+  by?: string;
+}
+
 export interface TransitionParams {
   mission_id: string;
   to: MissionState;
@@ -174,6 +182,50 @@ export class Missions {
         ...(includeArchived ? { includeArchived: true } : {}),
       }),
     };
+  }
+
+  /**
+   * D29: save edits to a draft or planned mission's setup (appends mission_updated). Only what is given changes.
+   * `fields.systems` replaces the mission's apps (an owner who removed a system expects it gone); a planned mission
+   * whose setup changed goes back to draft so it can be planned again. Anything else is refused: nothing appended.
+   */
+  update(params: UpdateParams): Promise<{ mission: Mission }> {
+    const p = obj(params);
+    const id = p.mission_id;
+    if (typeof id !== "string" || id === "") return Promise.reject(bad("mission_id is required"));
+    return this.serial(async () => {
+      if (!this.store.get(id)) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+      const fields = p.fields === undefined ? {} : obj(p.fields, "fields");
+      const payload: Record<string, unknown> = { mission_id: id };
+      if (p.text !== undefined) {
+        if (typeof p.text !== "string" || p.text.trim() === "") throw bad("text must be a non-empty string");
+        payload.text = p.text;
+      }
+      if (p.name !== undefined && p.name !== null) {
+        if (typeof p.name !== "string") throw bad("name must be a string");
+        const name = p.name.trim();
+        if (name.length > MISSION_NAME_MAX) throw bad(`name must be at most ${MISSION_NAME_MAX} characters`);
+        payload.name = name;
+      }
+      for (const k of FIELD_KEYS) if (fields[k] !== undefined) payload[k] = fields[k];
+      if (Array.isArray(fields.systems)) {
+        payload.apps = [...(Array.isArray(payload.apps) ? (payload.apps as unknown[]) : []), ...systemsToApps(fields.systems as string[])];
+      }
+      payload.by = typeof p.by === "string" && p.by !== "" ? p.by : "overlord";
+      await this.recordLocked("mission_updated", payload);
+      return { mission: this.store.get(id)! };
+    });
+  }
+
+  /**
+   * D28: say something in the mission's Agent Chat history, from the overlord (appends a plain mission_msg; the chat
+   * projection reads it from the ledger like any other). Used when planning could not finish.
+   */
+  say(mission_id: string, text: string): Promise<void> {
+    return this.serial(async () => {
+      const at = this.now().toISOString();
+      await this.append([{ kind: "mission_msg", payload: { mission_id, msg_id: `p-${ulid(this.now().getTime())}`, from: "overlord", text, at }, sensitivity: "internal" }]);
+    });
   }
 
   /** Archive a mission: appends mission_archived {mission_id, by, at, reason?}; idempotent if already archived. */

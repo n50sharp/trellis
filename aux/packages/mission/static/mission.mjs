@@ -219,6 +219,26 @@ function renderMissionPicker() {
   el.missionPicker.value = state.selectedId;
 }
 
+/** D28: why the last planning attempt failed, in plain words (the same line the owner got in Agent Chat). */
+function renderPlanError(m) {
+  if (!el.missionReview) return;
+  let note = el.missionReview.querySelector?.("#review-plan-error") ?? null;
+  const text = m.state === "draft" && m.plan_error ? m.plan_error : "";
+  if (!text) {
+    if (note) note.hidden = true;
+    return;
+  }
+  if (!note) {
+    note = document.createElement("p");
+    note.id = "review-plan-error";
+    note.className = "feedback-line error";
+    note.setAttribute("role", "alert");
+    el.missionReview.prepend(note);
+  }
+  note.hidden = false;
+  note.textContent = text;
+}
+
 function renderMissionReview() {
   const m = state.selectedMission;
   setStatePill(el.missionState, m ? m.state : "");
@@ -233,6 +253,7 @@ function renderMissionReview() {
     el.reviewId.title = m.mission_id;
   }
   setStatePill(el.reviewState, m.state);
+  renderPlanError(m);
   if (el.reviewText) el.reviewText.textContent = m.text || "";
   if (el.reviewCriteria) {
     el.reviewCriteria.textContent =
