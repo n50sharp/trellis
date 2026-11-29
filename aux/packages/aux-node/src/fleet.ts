@@ -21,6 +21,7 @@ import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, 
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
 import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
+import type { ApprovalNoticeIn } from "../../mission/src/assist/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { loadChangesConfig, loadTailConfig, parseTomlSubset } from "./config.ts";
 import { resolveAgentHome } from "./passthrough.ts";
@@ -64,7 +65,7 @@ export interface FleetContext {
   /** Minion: the A10 pane controller (main.ts startPanes); wireTrustMinion installs the mode gate on it. */
   paneController?: ({ setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void } & Partial<import("../../mission/src/openapp/minion.ts").OpenAppPanes>) | null;
   /** This node's chat approvals (agent_control.ts): a pane action Agent Chat on the overlord asks for forwards its notices. */
-  chatApprovals?: Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "subscribe">;
+  chatApprovals?: Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "subscribe"> & Partial<Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "notice">>;
   /** Overlord: starts the planning turn for mission.plan via handle.plan(). */
   runTurn?: RunTurnFn;
   /** Minion: records served by log.tail. Default: an in-memory ring. */
@@ -289,6 +290,27 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
       return undefined;
     }, onError);
   });
+  // D32 (R49/R50): a minion agent's pending approval (terminal command etc.) shows in the overlord's Agent Chat named by
+  // the machine. The decision goes back through the canvas approvals route to that node (the S05 forward), by request id.
+  const unsubMinionApprovals = ctx.chatApprovals?.notice
+    ? port.subscribe(["terminal.out"], (d) => {
+        const po = d.envelope.payload as { request_id?: unknown; minion_approval?: ApprovalNoticeIn } | null;
+        const n = po?.minion_approval;
+        const from = d.from || d.envelope.sender || "";
+        if (!n || typeof n.request_id !== "string" || !n.request_id || !from) return;
+        void (async () => {
+          let machine = from;
+          try {
+            const st = (await port.call("fleet.status", {})) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
+            machine = st?.nodes?.find((x) => x.node_id === from)?.name || from;
+          } catch {
+            // the node id names it
+          }
+          const what = n.summary || n.label || n.kind || "an action";
+          ctx.chatApprovals!.notice!({ ...n, node: from, summary: `${machine}: ${what}` });
+        })().catch(onError);
+      })
+    : () => {};
   const fleetmem = wireFleetMemory({ port, role: "overlord", ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
   const timer = setInterval(() => void tick(), ctx.tickMs ?? DEFAULT_TICK_MS);
   timer.unref?.();
@@ -317,6 +339,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     async close() {
       clearInterval(timer);
       unsub();
+      unsubMinionApprovals();
       await unwireSelfTrust?.();
       await fleetmem.dispose();
       await ticking;
@@ -447,6 +470,14 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
   const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
   const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError, ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "" } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
+  // D32: every approval this minion's agents wait on (a terminal command, a pane action) is also sent to the overlord's chat.
+  const unsubApprovalFwd = ctx.chatApprovals
+    ? ctx.chatApprovals.subscribe((n) => {
+        void port
+          .call("fleet.send", { kind: "terminal.out", payload: { request_id: `minion_approval_${n.request_id}_${n.state}`, exit_code: 0, output: "", truncated: false, decision: "permit", minion_approval: n } })
+          .catch(onError);
+      })
+    : () => {};
   const src: LogSource = ctx.logSource ?? new LogRing();
   const unsubLog = attachLogTail(
     {
@@ -465,6 +496,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     tick: async () => {},
     async close() {
       unsubTasks();
+      unsubApprovalFwd();
       unsubLog();
       runner.close();
       await unwireChanges();

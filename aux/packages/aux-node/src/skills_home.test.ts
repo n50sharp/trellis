@@ -273,3 +273,22 @@ test("D9: a skill saved in mirror A reaches shared and mirror B; edits propagate
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// D32: an upgraded machine's old on-disk assist / planner profile still lists terminal tools, even one marked locked.
+test("D32: upgradeOldToolsets strips files/terminal/code_exec/delegate/restart from assist and planner profiles, locked or not", async () => {
+  const cfg = tmp();
+  try {
+    const dir = path.join(cfg, "agents");
+    fs.mkdirSync(dir);
+    const old = `toolsets_locked = true\ntoolsets = ["memory", "history", "pane", "files", "terminal", "code_exec", "delegate", "restart"]\n`;
+    fs.writeFileSync(path.join(dir, "overlord-assist.toml"), old);
+    fs.writeFileSync(path.join(dir, "overlord-plan.toml"), old);
+    fs.writeFileSync(path.join(dir, "overlord.toml"), old); // the full agent keeps its tools
+    await upgradeOldToolsets(cfg);
+    const list = (n: string): string[] => JSON.parse(/toolsets = (\[[^\]]*\])/.exec(fs.readFileSync(path.join(dir, `${n}.toml`), "utf8"))![1]!);
+    for (const n of ["overlord-assist", "overlord-plan"]) for (const t of ["files", "terminal", "code_exec", "delegate", "restart"]) assert.ok(!list(n).includes(t), `${n} must not keep ${t}`);
+    assert.ok(list("overlord").includes("terminal"));
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});

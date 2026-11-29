@@ -161,3 +161,40 @@ test("D29: update is refused for running/archived/unknown missions, appends noth
     assert.equal(JSON.stringify(api.store.dump()), before, "replaying the ledger gives the same rows");
   });
 });
+
+test("D32: prose before the JSON, a fenced block and stray braces in the prose still parse; a bad first answer gets one stricter retry", async () => {
+  await withWorld(async ({ api }) => {
+    const { mission } = await api.create({ text: "check", fields: { objective: "check", systems: [APP] } });
+    const id = mission.mission_id;
+    const seen: Array<{ prompt: string; profile?: string }> = [];
+    const replies = ["I will do {my best} for you.", `Here you go:\n\`\`\`json\n${plan(APP)}\n\`\`\`\nGood luck {x}`];
+    const out = await planMission({ missions: api as never, fleetStatus: status, runTurn: async (r) => (seen.push(r), { text: replies.shift()! }) }, id);
+    assert.equal(out.state, "planned");
+    assert.equal(seen.length, 2);
+    assert.ok(seen.every((r) => r.profile === "overlord-plan"));
+    assert.match(seen[1]!.prompt, /ONE JSON object only/);
+    assert.doesNotMatch(seen[0]!.prompt, /call the mission\.plan tool/i);
+  });
+});
+
+test("D32: the failed-plan reason is said once through deps.say", async () => {
+  await withWorld(async ({ api }) => {
+    const { mission } = await api.create({ text: "check", fields: { objective: "check", systems: [APP] } });
+    const said: string[] = [];
+    const out = await planMission({ missions: api as never, fleetStatus: status, runTurn: async () => ({ text: "no json here" }), say: async (_id, t) => void said.push(t) }, mission.mission_id);
+    assert.equal(out.state, "draft");
+    assert.equal(said.length, 1);
+    assert.match(said[0]!, /invalid JSON: no JSON object in the answer/);
+  });
+});
+
+test("D32 rework: a planning turn that throws is said in the chat and leaves the mission draft", async () => {
+  await withWorld(async ({ api }) => {
+    const { mission } = await api.create({ text: "check", fields: { objective: "check", systems: [APP] } });
+    const said: string[] = [];
+    const out = await planMission({ missions: api as never, fleetStatus: status, runTurn: async () => { throw new Error("the mission planner is not ready"); }, say: async (_id, t) => void said.push(t) }, mission.mission_id);
+    assert.equal(out.state, "draft");
+    assert.equal(said.length, 1);
+    assert.match(said[0]!, /planner is not ready/);
+  });
+});

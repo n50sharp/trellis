@@ -41,6 +41,7 @@ import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
+import { postMissionChatLine } from "../../mission/src/assist/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
@@ -417,6 +418,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     missions: missions as never,
     fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
     tasks: tasks as never,
+    // D28/D32: a failed plan's reason goes into the mission's chat history, once
+    say: async (mission_id: string, text: string) => {
+      if (ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text);
+    },
   };
   let selfIdCache = "";
   const getSelfId = async (): Promise<string> => {

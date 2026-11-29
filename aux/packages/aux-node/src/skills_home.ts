@@ -36,8 +36,8 @@ export function isOldToolsets(list: readonly string[]): boolean {
   return list.every((t) => OLD_BASE.includes(t) || OLD_EXTRA.has(t));
 }
 
-const UPGRADE_ROLE_RE = /overlord|assist|worker|missioner/;
-const ASSIST_ROLE_RE = /assist/;
+const UPGRADE_ROLE_RE = /overlord|assist|worker|missioner|plan/;
+const ASSIST_ROLE_RE = /assist|plan/;
 const ASSIST_SAFE_TOOLSETS: readonly string[] = ["memory", "history", "pane", "skills", "notes", "vision"];
 const ASSIST_FORBIDDEN_TOOLSETS = new Set(["files", "terminal", "code_exec", "delegate", "restart"]);
 const TOOLSETS_LOCKED_RE = /^[ \t]*toolsets_locked[ \t]*=[ \t]*true\b/m;
@@ -76,6 +76,17 @@ export async function upgradeOldToolsets(
     }
     const m = TOOLSETS_RE.exec(text);
     if (!m) continue;
+    const agent0 = n.replace(/\.toml$/, "");
+    // D32: files/terminal/code tools are stripped from an assist or planner profile even when it says toolsets_locked
+    // (an older install may hold both). Locked only stops additions.
+    if (UPGRADE_ROLE_RE.test(agent0) && ASSIST_ROLE_RE.test(agent0) && TOOLSETS_LOCKED_RE.test(text)) {
+      const cur = m[2]!.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+      const kept0 = cur.filter((t) => !ASSIST_FORBIDDEN_TOOLSETS.has(t));
+      if (kept0.length !== cur.length) {
+        plan.push({ file, text: text.replace(TOOLSETS_RE, (_a, pre: string) => `${pre}[${kept0.map((t) => JSON.stringify(t)).join(", ")}]`), change: { agent: agent0, from: cur, to: kept0 } });
+      }
+      continue;
+    }
     const from = m[2]!.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
     const agent = n.replace(/\.toml$/, "");
     if (!UPGRADE_ROLE_RE.test(agent)) continue; // only overlord / assist / worker / missioner profiles
@@ -84,7 +95,7 @@ export async function upgradeOldToolsets(
     // assist profiles never receive files/terminal/code_exec/delegate/restart.
     const isAssist = ASSIST_ROLE_RE.test(agent);
     const kept = isAssist ? from.filter((t) => !ASSIST_FORBIDDEN_TOOLSETS.has(t)) : from;
-    const add = isAssist ? ASSIST_SAFE_TOOLSETS : DEFAULT_AGENT_TOOLSETS;
+    const add = isAssist ? (/plan/.test(agent) && !/assist/.test(agent) ? ["memory", "history"] : ASSIST_SAFE_TOOLSETS) : DEFAULT_AGENT_TOOLSETS;
     const to = [...kept, ...add.filter((t) => !kept.includes(t))];
     if (to.length === from.length && to.every((t, i) => t === from[i])) continue;
     const next = text.replace(TOOLSETS_RE, (_all, pre: string) => `${pre}[${to.map((t) => JSON.stringify(t)).join(", ")}]`);

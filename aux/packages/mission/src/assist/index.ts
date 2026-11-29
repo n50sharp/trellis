@@ -1,4 +1,4 @@
-export { createAssist, type Assist, type AssistDeps, type AssistWork, type WorkRequest, type AssistMessage, type AssistScreen, type BrowserTab, type CanvasPane, type PaneOp, type TalkMachine, type TalkTarget } from "./assist.ts";
+export { createAssist, findMachine, postMissionChatLine, type Assist, type AssistDeps, type AssistWork, type WorkRequest, type AssistMessage, type AssistScreen, type BrowserTab, type CanvasPane, type PaneOp, type TalkMachine, type TalkTarget } from "./assist.ts";
 export { handleAssist, type AssistApiDeps } from "./api.ts";
 export { createOperateContext, formatCanvasContext, normalizeCanvasContext } from "./context.ts";
 export * from "./approvals.ts";

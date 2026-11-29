@@ -172,3 +172,36 @@ test("D27: missing overlord-assist account warns once, and the next assist turn 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /overlord-assist.*not ready|no core account/);
 });
+
+test("D32: planning turns (profile overlord-plan) never run on overlord; without the planner profile they use the chat helper, else they fail", async () => {
+  const calls: string[] = [];
+  const mk = (names: string[]): Pick<AuxTurns, "turn" | "listAgents"> => ({
+    async listAgents() { return names; },
+    async turn(agent) { calls.push(agent); return { stop_reason: "end", text: "{}" }; },
+  });
+  const req = { mission_id: "m1", prompt: "plan", attempt: 1, profile: "overlord-plan" } as never;
+  await overlordRunTurn(mk(["overlord", "overlord-plan", "overlord-assist"]), "overlord")(req);
+  await overlordRunTurn(mk(["overlord", "overlord-assist"]), "overlord")(req);
+  assert.deepEqual(calls, ["overlord-plan", "overlord-assist"]);
+  await assert.rejects(overlordRunTurn(mk(["overlord"]), "overlord")(req), /planner is not ready/);
+  assert.equal(calls.includes("overlord"), false);
+});
+
+test("D32 rework: a planner profile with no core account falls back to overlord-assist, never to overlord", async () => {
+  const calls: string[] = [];
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() { return ["overlord", "overlord-plan", "overlord-assist"]; },
+    async turn(agent) {
+      calls.push(agent);
+      if (agent === "overlord-plan") throw Object.assign(new Error('proc: agent "overlord-plan" does not exist'), { code: "E_NOT_FOUND" });
+      return { stop_reason: "end", text: "{}" };
+    },
+  };
+  const warnings: string[] = [];
+  const run = overlordRunTurn(turns, "overlord", (m) => warnings.push(m));
+  const req = { mission_id: "m1", prompt: "plan", attempt: 1, profile: "overlord-plan" } as never;
+  await run(req);
+  await run(req);
+  assert.deepEqual(calls, ["overlord-plan", "overlord-assist", "overlord-assist"], "the missing planner is tried once, then skipped");
+  assert.equal(warnings.length, 1);
+});

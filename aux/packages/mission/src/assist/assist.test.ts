@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { assistPrompt, createAssist as createAssistReal, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
+import os from "node:os";
+import { assistPrompt, createAssist as createAssistReal, findMachine, postMissionChatLine, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
 // the older tests are about other things: no name prefix there (R31 has its own test at the end)
 const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssistReal({ agentName: () => "", ...d });
 
@@ -476,6 +477,40 @@ test("R54: newChat reads real agent name + model from config/welcome and posts o
     const emptyInfo = await b.newChatInfo!("mission");
     assert.equal(emptyInfo.model, null);
     assert.match(emptyInfo.message.text, /Talking to Trellis on ryzen-box, model not set\./);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("D32 (R48): a machine is found by node, member name, name without the bracket part, host name, case-insensitively", () => {
+  const ms = [{ node: "n_a", name: "effibit01 (Windows)", host: "EFFIBIT01", online: true }, { node: "n_b", name: "ryzen", online: true }];
+  for (const w of ["effibit01", "Effibit01", "effibit01 (Windows)", "EFFIBIT01 (windows)", "n_a"]) assert.equal(findMachine(ms, w)?.node, "n_a", w);
+  assert.equal(findMachine(ms, "RYZEN")?.node, "n_b");
+  assert.equal(findMachine(ms, "nothere"), undefined);
+  assert.equal(findMachine([{ node: "n_c", name: "box (Linux)", online: true }], "box")?.node, "n_c", "name without a host field");
+});
+
+test("D32 (R48): the mission agent's work for effibit01 reaches the Team member 'effibit01 (Windows)'", async () => {
+  const taken: string[] = [];
+  const a = createAssist({
+    machines: () => [{ node: "n1", name: "effibit01 (Windows)", online: true }],
+    runTurn: async () => JSON.stringify({ say: "ok", take_work: { machine: "effibit01", instruction: "check load" } }),
+    work: { take: async (i: { node: string }) => (taken.push(i.node), { task_id: "t1", moved_to_running: false, was: "running" }), stop: async () => 0, status: () => "" } as never,
+    missionBrief: async () => "brief",
+  } as never);
+  const r = await a.ask({ screen: "operate", mission_id: "m1", text: "task effibit01 to check load", to: "mission" });
+  assert.doesNotMatch(r.say, /No machine called/);
+});
+
+test("D32: postMissionChatLine puts a line in the mission's current chat session once", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d32-"));
+  try {
+    assert.equal(await postMissionChatLine(dir, "m9", "I could not plan this mission: x."), true);
+    assert.equal(await postMissionChatLine(dir, "m9", "I could not plan this mission: x."), false);
+    const a = createAssist({ stateDir: dir, agentName: () => "" });
+    const h = await a.history("mission", "m9");
+    assert.equal(h.length, 1);
+    assert.equal(h[0]!.role, "agent");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

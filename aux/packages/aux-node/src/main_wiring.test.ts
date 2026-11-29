@@ -96,7 +96,7 @@ function fakeAux(reply: () => string) {
   const rpc: AuxRpc = {
     async call<T>(method: string, params?: unknown): Promise<T> {
       calls.push({ method, params });
-      if (method === "agent.list") return { agents: [{ agent: "overlord" }] } as T;
+      if (method === "agent.list") return { agents: [{ agent: "overlord" }, { agent: "overlord-plan" }] } as T;
       if (method === "events.subscribe") return { ok: true } as T;
       if (method === "chat.send") {
         const turn_id = `t${calls.length}`;
@@ -148,7 +148,8 @@ test("real wiring: create -> mission_planned (overlord agent turn) -> start -> t
 
     await until(() => core.ledger.some((e) => e.kind === "mission_planned"), "mission_planned");
     assert.ok(core.ledger.some((e) => e.kind === "mission_created"));
-    assert.ok(aux.calls.some((c) => c.method === "chat.send" && (c.params as { agent: string }).agent === "overlord"));
+    assert.ok(aux.calls.some((c) => c.method === "chat.send" && (c.params as { agent: string }).agent === "overlord-plan"), "D32: planning runs on the planner profile");
+    assert.ok(!aux.calls.some((c) => c.method === "chat.send" && (c.params as { agent: string }).agent === "overlord"), "D32: never on the full overlord agent");
 
     const started = await req(sock, "POST", `/mission/api/${mission_id}/start`, {});
     assert.equal(started.status, 200, started.text);

@@ -53,8 +53,21 @@ export interface TalkMachine {
   node: string;
   /** Plain machine name (default: the node id). */
   name?: string;
+  /** The machine's host name, when known (D32: "effibit01" matches the member "effibit01 (Windows)" too). */
+  host?: string;
   online: boolean;
   job?: string;
+}
+
+const plainName = (v: string): string => v.replace(/\s*[([][^)\]]*[)\]]\s*$/, "").trim().toLowerCase();
+
+/** D32 (R48): the machine the owner meant: the node id, the member name, the name without its bracket part, or the host name, case-insensitive. */
+export function findMachine<T extends TalkMachine>(machines: readonly T[], wanted: string): T | undefined {
+  const w = wanted.trim().toLowerCase();
+  if (!w) return undefined;
+  const wp = plainName(wanted);
+  const keys = (m: T): string[] => [m.node, m.name ?? "", m.host ?? "", plainName(m.name ?? ""), plainName(m.host ?? "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return machines.find((m) => keys(m).includes(w)) ?? machines.find((m) => keys(m).includes(wp));
 }
 
 export interface AssistStore {
@@ -506,6 +519,42 @@ export function parseMissionAgentReply(raw: string): { say: string; tell?: { mac
   return { say: say || raw.trim() };
 }
 
+// One write queue for every history writer in this process (the assist service and postMissionChatLine share the files).
+let writeChain: Promise<unknown> = Promise.resolve();
+function serialWrites<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * D32/D28: a line from the mission's agent into the mission's chat history (the session the setup page and the operate
+ * page show, shared by every screen). Posted once: skipped when the newest message of that chat already says it.
+ */
+export async function postMissionChatLine(stateDir: string, missionId: string, text: string, now: () => Date = () => new Date()): Promise<boolean> {
+  return serialWrites(async () => {
+    const histFile = path.join(stateDir, "assist.json");
+    const readJson = async <T,>(f: string, empty: T): Promise<T> => {
+      try {
+        return JSON.parse(await fs.readFile(f, "utf8")) as T;
+      } catch {
+        return empty;
+      }
+    };
+    const sessions = await readJson<Record<string, string>>(path.join(stateDir, "assist-sessions.json"), {});
+    const key = sessionId("mission", missionId);
+    const sid = sessions[key] || key;
+    const data = await readJson<Record<string, AssistMessage[]>>(histFile, {});
+    const list = data[sid] ?? [];
+    if (list.length && list[list.length - 1]!.text === text) return false;
+    list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
+    data[sid] = list.slice(-KEEP);
+    await fs.mkdir(stateDir, { recursive: true });
+    await fs.writeFile(histFile, JSON.stringify(data));
+    return true;
+  });
+}
+
 export function createAssist(deps: AssistDeps): Assist {
   const store = deps.store ?? (deps.stateDir ? fileStore(deps.stateDir) : null);
   const now = deps.now ?? (() => new Date());
@@ -513,12 +562,7 @@ export function createAssist(deps: AssistDeps): Assist {
   let activeSessions: Record<string, string> = {};
   const sessionsFile = deps.stateDir ? path.join(deps.stateDir, "assist-sessions.json") : null;
   const inflight = new Map<string, number>();
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = chain.then(fn, fn);
-    chain = run.catch(() => undefined);
-    return run;
-  };
+  const serial = serialWrites;
   const load = async () => (store ? store.read() : mem);
   const save = async (d: Record<string, AssistMessage[]>) => {
     if (store) await store.write(d);
@@ -619,7 +663,7 @@ export function createAssist(deps: AssistDeps): Assist {
       let name = "Trellis";
       let plain = false; // a plain status line (offline, unknown) carries no agent name
       if (toMachine) {
-        const m = (await Promise.resolve(deps.machines?.() ?? []).catch(() => [])).find((x) => x.node === toMachine || x.name === toMachine);
+        const m = findMachine(await Promise.resolve(deps.machines?.() ?? []).catch(() => []), toMachine);
         const label = m ? friendlyMachineName(m.name, m.node) : friendlyMachineName(toMachine, toMachine);
         name = label;
         if (!m) { say = `${toMachine} is not a machine of this fleet`; plain = true; }
@@ -666,7 +710,7 @@ export function createAssist(deps: AssistDeps): Assist {
           say = parsed.say || say;
           if (parsed.work && deps.work) {
             const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
-            const m = machines.find((x) => x.node === parsed.work!.machine || x.name === parsed.work!.machine);
+            const m = findMachine(machines, parsed.work!.machine);
             if (!m) say = `No machine called ${parsed.work.machine}.`;
             else if (!m.online) say = `${m.name || m.node} is offline.`;
             else say = await acceptWork(m.node, m.name || m.node, parsed.work.request, parsed.say);
@@ -675,7 +719,7 @@ export function createAssist(deps: AssistDeps): Assist {
           if (!parsed.tell) break;
           let result: string;
           const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
-          const m = machines.find((x) => x.node === parsed.tell!.machine || x.name === parsed.tell!.machine);
+          const m = findMachine(machines, parsed.tell!.machine);
           if (!m) result = `no machine called ${parsed.tell.machine}`;
           else if (!m.online) result = `${m.name || m.node} is offline`;
           else if (!deps.machineTurn) result = "machines cannot be reached right now";

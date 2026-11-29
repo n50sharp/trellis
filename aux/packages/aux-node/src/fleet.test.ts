@@ -309,3 +309,32 @@ test("R50: a chat watch task is never reclaimed across 3+ checks (real DispatchL
     await h.close();
   }
 });
+
+// D32 (R49/R50): a minion agent's pending approval reaches the overlord's Agent Chat, named by machine; the decision path
+// (canvas approvals route -> that node) is keyed by the notice's node, which the overlord sets.
+test("D32: a minion forwards its chat approvals to the overlord as terminal.out, and the overlord shows them named by machine", async () => {
+  const notice = { request_id: "ap-1", state: "pending", pane_id: "", step: 0, kind: "terminal", label: "terminal", summary: "Run in the terminal: hostname; uptime", wait_ms: 120_000, deadline: Date.now() + 120_000 };
+  // minion side: the node's chat approvals announce a terminal approval
+  let announce: (n: typeof notice) => void = () => {};
+  const mcore = new FakeCore("minion");
+  const mh = (await startFleet({ core: null, fleetCore: mcore, stateDir: tmp(), configDir: tmp(), tickMs: 60_000, chatApprovals: { subscribe: (fn: never) => { announce = fn; return () => {}; } } } as never)) as FleetHandle;
+  announce(notice);
+  await settle();
+  const out = mcore.sent.find((m) => m.kind === "terminal.out");
+  assert.ok(out, "sent to the overlord (no `to`)");
+  assert.equal(out.to, undefined);
+  assert.deepEqual((out.payload as { minion_approval: unknown }).minion_approval, notice);
+  await mh.close();
+
+  // overlord side: the same payload arrives from node n_eff
+  const got: Array<Record<string, unknown>> = [];
+  const ocore = new FakeCore("overlord", { nodes: [{ node_id: "n_eff", name: "effibit01 (Windows)", state: "active" }] });
+  const oh = (await startFleet({ core: null, fleetCore: ocore, stateDir: tmp(), configDir: tmp(), tickMs: 60_000, chatApprovals: { subscribe: () => () => {}, notice: (n: Record<string, unknown>) => void got.push(n) } } as never)) as FleetHandle;
+  ocore.deliver("terminal.out", "n_eff", out.payload);
+  await settle();
+  assert.equal(got.length, 1);
+  assert.equal(got[0]!.node, "n_eff");
+  assert.equal(got[0]!.request_id, "ap-1");
+  assert.equal(got[0]!.summary, "effibit01 (Windows): Run in the terminal: hostname; uptime");
+  await oh.close();
+});

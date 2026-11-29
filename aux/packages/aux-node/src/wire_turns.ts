@@ -11,7 +11,7 @@ import net from "node:net";
 
 import { JsonRpcPeer } from "@trellis/aux-sdk";
 import type { AgentsPort, TurnOutcome, TurnRequest as FleetTurnRequest } from "../../fleet/src/minion/index.ts";
-import type { RunTurnFn } from "../../mission/src/plan/index.ts";
+import { PLANNER_PROFILE, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { MissionAgentPort } from "../../mission/src/runner/index.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
@@ -197,6 +197,22 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
         warnOnce(helper, fallback);
         return { text: JSON.stringify({ say: ASSIST_NOT_READY, patch: null }), stop_reason: "end" };
       }
+    }
+    if (profile === PLANNER_PROFILE) {
+      // D32: planning never runs on a profile with terminal or code tools, not even when the planner profile is missing.
+      const candidates = [PLANNER_PROFILE, "overlord-assist"].filter((n) => names.includes(n) && !missing.has(n));
+      for (const safe of candidates) {
+        try {
+          const out = await turns.turn(safe, req.prompt, opts);
+          return { text: out.text ?? "", stop_reason: out.stop_reason };
+        } catch (err) {
+          // the profile file exists but the core has no account for it: try the next tool-less profile
+          if (!isMissingAgent(err)) throw err;
+          warnOnce(safe, candidates.find((c) => c !== safe));
+        }
+      }
+      warnOnce(PLANNER_PROFILE, "overlord");
+      throw new Error("the mission planner is not ready (no overlord-plan agent profile); restart Trellis so it can start");
     }
     const wanted = profile && names.includes(profile) && !missing.has(profile) ? profile : undefined;
     const agent = wanted ?? fallback;

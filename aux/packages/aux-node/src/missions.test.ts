@@ -541,3 +541,53 @@ test("overlord: with only a watch task, the mission goes to judging when the wat
     await h.close();
   }
 });
+
+// D32 (a)+(b): through the real overlord mission service. Planning asks for the planner profile (never overlord), the prompt
+// tells it to call no tool, and a failed plan's reason lands once in the mission's chat history (assist.json, all screens).
+test("D32: planning runs on the planner profile, a non-JSON answer is retried once, and the failure reason is posted once into the mission chat", async () => {
+  const core = new FakeCore("overlord");
+  const stateDir = tmp();
+  const reqs: Array<{ profile?: string; prompt: string; attempt: number }> = [];
+  const runTurn = async (req: { profile?: string; prompt: string; attempt: number }) => {
+    reqs.push(req);
+    return { text: "Sorry, I cannot plan that right now." };
+  };
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000, runTurn: runTurn as never })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const id = ((await web.createMission({ text: "Check the CPU load on effibit01" }, "human:owner")) as { mission: { mission_id: string } }).mission.mission_id;
+    for (let i = 0; i < 100 && reqs.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(reqs.length, 2, "one planning turn and one stricter retry");
+    assert.ok(reqs.every((r) => r.profile === "overlord-plan"), "planning never runs on a profile with terminal tools");
+    assert.doesNotMatch(reqs[0]!.prompt, /call the mission\.plan tool/i);
+    assert.match(reqs[1]!.prompt, /JSON object only/);
+    const hist = JSON.parse(fs.readFileSync(path.join(stateDir, "assist.json"), "utf8")) as Record<string, Array<{ text: string; role: string }>>;
+    const mine = hist[`assist-mission-${id}`] ?? [];
+    assert.equal(mine.length, 1, "posted once");
+    assert.match(mine[0]!.text, /^I could not plan this mission: invalid JSON: no JSON object in the answer/);
+    assert.equal(mine[0]!.role, "agent");
+  } finally {
+    await h.close();
+  }
+});
+
+test("D32: an answer with a fenced json block and leading prose is a plan", async () => {
+  const core = new FakeCore("overlord");
+  const stateDir = tmp();
+  const reqs: unknown[] = [];
+  const runTurn = async () => {
+    reqs.push(1);
+    return { text: 'Sure, here is the plan {not json}:\n```json\n{"steps":[{"instruction":"read the load","assignee":"capability:web","app_origin":"https://app.test","criterion_refs":[]}]}\n```\nDone.' };
+  };
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000, runTurn: runTurn as never })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const id = ((await web.createMission({ text: "Open https://app.test and read the load" }, "human:owner")) as { mission: { mission_id: string } }).mission.mission_id;
+    for (let i = 0; i < 100 && web.getPlan(id).mission.state === "draft"; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(web.getPlan(id).mission.state, "planned");
+    assert.equal(reqs.length, 1, "no retry needed");
+  } finally {
+    await h.close();
+  }
+});

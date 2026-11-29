@@ -25,7 +25,12 @@ export interface TurnRequest {
   prompt: string;
   /** 1 for the planning turn, 2 for the repair turn. */
   attempt: number;
+  /** D32: the agent profile that runs the turn. Planning always asks for PLANNER_PROFILE (no terminal, files or code tools). */
+  profile?: string;
 }
+
+/** D32: the planning turn runs on this profile: it answers from the prompt and never calls tools. */
+export const PLANNER_PROFILE = "overlord-plan";
 
 /** The final answer of one agent turn (agent-runtime), the parts read here. */
 export interface TurnReply {
@@ -43,6 +48,8 @@ export interface PlanTurnDeps extends PlanToolDeps {
   /** Agent id of the overlord planning turn, recorded as planned_by. */
   planned_by?: string;
   /** T148: a plan step no minion can do (the gap handler's onPlanGap). */
+  /** D32: posts a line into the mission's chat history (shared by all screens); falls back to missions.say. */
+  say?: (mission_id: string, text: string) => Promise<unknown>;
   onPlanGap?: (mission_id: string, gap: { step?: number; need: string }) => unknown;
 }
 
@@ -55,7 +62,7 @@ export function planningPrompt(ctx: PlanContext): string {
   const m = ctx.mission;
   const lines = [
     "You are the overlord planner. Plan this mission into steps, each one task for one minion.",
-    "You may call the mission.plan tool to re-read the mission and the online minions.",
+    "Everything you need is in this message. Do not call any tool.",
     "",
     `Mission: ${m.mission_id}`,
     `Objective: ${m.objective}`,
@@ -88,7 +95,7 @@ export function planningPrompt(ctx: PlanContext): string {
 export function repairPrompt(error: string, previous: string): string {
   return [
     `Your plan was refused: ${error}`,
-    "Answer again with the corrected JSON plan only, in the same format:",
+    "Answer again with the corrected plan as ONE JSON object only: no prose before or after it, no code fence, no tool calls. Same format:",
     '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
     "",
     "Your previous answer was:",
@@ -96,13 +103,47 @@ export function repairPrompt(error: string, previous: string): string {
   ].join("\n");
 }
 
+/** The first balanced {...} in `text` from index `from` (string-aware), or null. */
+function balancedObject(text: string, from: number): string | null {
+  let depth = 0;
+  let inStr = false;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!;
+    if (inStr) {
+      if (c === "\\") i++;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return text.slice(from, i + 1);
+  }
+  return null;
+}
+
+/** D32: a fenced ```json block, leading or trailing prose and stray braces in the prose are all tolerated. */
 function extractJson(text: string): unknown {
-  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const body = fence ? fence[1]! : text;
-  const a = body.indexOf("{");
-  const b = body.lastIndexOf("}");
-  if (a < 0 || b < a) throw new Error("no JSON object in the answer");
-  return JSON.parse(body.slice(a, b + 1));
+  const bodies = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]!);
+  bodies.push(text);
+  let first: unknown;
+  let found = false;
+  for (const body of bodies) {
+    for (let a = body.indexOf("{"); a >= 0; a = body.indexOf("{", a + 1)) {
+      const obj = balancedObject(body, a);
+      if (!obj) continue;
+      let v: unknown;
+      try {
+        v = JSON.parse(obj);
+      } catch {
+        continue;
+      }
+      if (v && typeof v === "object" && "steps" in (v as object)) return v;
+      if (!found) {
+        first = v;
+        found = true;
+      }
+    }
+  }
+  if (found) return first;
+  throw new Error("no JSON object in the answer");
 }
 
 /** Validates an agent reply against the planning context; steps are numbered 1..n in order. */
@@ -233,6 +274,9 @@ export function plainPlanFailure(reason: string): string {
   if (reason.startsWith("cap_reached")) {
     return "I could not plan this mission: I used up my turn limit while planning. Try again, or make the objective smaller.";
   }
+  if (reason.startsWith("planner_unavailable")) {
+    return "I could not plan this mission: the planner is not ready. Restart Trellis so it can start, then save the mission to try again.";
+  }
   const why = reason.replace(/^plan_invalid:\s*/, "").replace(/^step (\d+): /, "step $1: ");
   return `I could not plan this mission: ${why}. Check the objective and apps, then save to try again.`;
 }
@@ -259,7 +303,7 @@ async function fail(deps: PlanTurnDeps, mission_id: string, reason: string): Pro
     problems.push(e);
   }
   try {
-    await deps.missions.say?.(mission_id, said);
+    await (deps.say ?? deps.missions.say?.bind(deps.missions))?.(mission_id, said);
   } catch (e) {
     problems.push(e);
   }
@@ -282,7 +326,13 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
   let prompt = planningPrompt(ctx);
   let error = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const r = await turn(deps, { mission_id, prompt, attempt });
+    let r: { reply?: TurnReply; error?: unknown };
+    try {
+      r = await turn(deps, { mission_id, prompt, attempt, profile: PLANNER_PROFILE });
+    } catch (e) {
+      // D32: a planning turn that throws (planner not ready, agent gone) is told to the owner in the chat, never silent.
+      return fail(deps, mission_id, `planner_unavailable: ${(e as Error)?.message ?? String(e)}`);
+    }
     const cap = capHit(r);
     if (cap) return fail(deps, mission_id, `cap_reached: ${cap}`);
     const text = r.reply?.text ?? "";

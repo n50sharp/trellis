@@ -28,7 +28,7 @@ test("withToolset appends once and keeps other settings", () => {
 test("migration: an existing overlord.toml gains pane and keeps everything else; assist and worker are created", () => {
   const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory", "history"]\n[caps]\nturns = 9\n' });
   const r = ensureOverlordAgentProfiles(cfg);
-  assert.deepEqual(r.changed.sort(), ["overlord", "overlord-assist", "worker"]);
+  assert.deepEqual(r.changed.sort(), ["overlord", "overlord-assist", "overlord-plan", "worker"]);
   const o = loadAgentProfile(cfg, "overlord")!;
   assert.deepEqual(o.toolsets.sort(), ["history", "memory", "pane"]);
   assert.equal(o.model, "m1");
@@ -199,4 +199,40 @@ test("D16: an existing locked assist profile without vision gets vision back on 
   assert.ok(p.toolsets.includes("vision"));
   assert.ok(!p.toolsets.includes("files") && !p.toolsets.includes("terminal"));
   assert.deepEqual(ensureOverlordAgentProfiles(cfg).changed, [], "idempotent on second start");
+});
+
+test("D32: an old overlord-assist without a toolsets line gets the chat toolsets, and the planner profile is created with no terminal tools", () => {
+  const cfg = dirWith({ overlord: 'model = "m1"\ntoolsets = ["memory"]\n', "overlord-assist": 'persona = "a"\nrole = "assistant"\n', "overlord-plan": 'toolsets = ["memory", "terminal", "code_exec"]\n' });
+  try {
+    ensureOverlordAgentProfiles(cfg);
+    for (const n of ["overlord-assist", "overlord-plan"]) {
+      const text = read(cfg, n);
+      assert.match(text, /toolsets = \[/, n);
+      for (const t of ["terminal", "code_exec", "files"]) assert.doesNotMatch(text, new RegExp(`"${t}"`), `${n} has ${t}`);
+    }
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+  const fresh = dirWith({ overlord: 'model = "m1"\ntoolsets = ["memory"]\n' });
+  try {
+    ensureOverlordAgentProfiles(fresh);
+    assert.deepEqual(JSON.parse(/toolsets = (\[[^\]]*\])/.exec(read(fresh, "overlord-plan"))![1]!), ["memory", "history"]);
+    assert.match(read(fresh, "overlord-plan"), /toolsets_locked = true/);
+  } finally {
+    fs.rmSync(fresh, { recursive: true, force: true });
+  }
+});
+
+test("D32 rework: the planner profile follows the overlord's model on every start", () => {
+  const cfg = dirWith({ overlord: 'model = "m1"\ntoolsets = ["memory"]\n' });
+  try {
+    ensureOverlordAgentProfiles(cfg);
+    assert.match(read(cfg, "overlord-plan"), /^model = "m1"$/m);
+    fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), 'model = "m2"\ntoolsets = ["memory"]\n');
+    ensureOverlordAgentProfiles(cfg);
+    assert.match(read(cfg, "overlord-plan"), /^model = "m2"$/m);
+    assert.doesNotMatch(read(cfg, "overlord-plan"), /m1/);
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
 });
