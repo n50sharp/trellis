@@ -1401,3 +1401,14 @@ test("R57: the CSS keeps ember tokens, the small Send button scale and the new p
   assert.doesNotMatch(css, /\.at-group|\.at-opt\.dim/);
   assert.match(css, /\.assist-send:not\(:disabled\)\s*\{[^}]*var\(--grad-btn\)/);
 });
+
+test("R61: Agent Chat CSS sets Arial on .assist-panel, font-family inherit on form controls, and keeps monospace for code", () => {
+  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
+  assert.match(css, /\.assist-panel\s*\{[^}]*font-family:\s*Arial,\s*"Helvetica Neue",\s*Helvetica,\s*sans-serif/);
+  const controlsMatch = css.match(/\.assist-panel\s+input[\s\S]*?\{[^}]*font-family:\s*inherit[^}]*\}/);
+  assert.ok(controlsMatch, "expected .assist-panel form controls rule with font-family: inherit");
+  for (const tag of ["input", "textarea", "select", "button", "option", "optgroup"]) {
+    assert.match(controlsMatch[0], new RegExp(`\\.assist-panel\\s+${tag}\\b`), `expected .assist-panel ${tag} in controls rule`);
+  }
+  assert.match(css, /\.assist-mention-hint\s+code\s*\{[^}]*font-family:\s*ui-monospace,\s*monospace/);
+});

@@ -12,6 +12,16 @@
   min-height: 0;
   border-radius: 16px;
   overflow: hidden;
+  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+}
+
+.assist-panel input,
+.assist-panel textarea,
+.assist-panel select,
+.assist-panel button,
+.assist-panel option,
+.assist-panel optgroup {
+  font-family: inherit;
 }
 
 .assist-header {
