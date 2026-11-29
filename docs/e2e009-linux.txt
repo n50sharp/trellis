@@ -1,0 +1,197 @@
+=== RUN   TestE2E009MissionCore
+=== RUN   TestE2E009MissionCore
+=== RUN   TestE2E009MissionCore/S1_CreateAndPlan
+=== RUN   TestE2E009MissionCore/S1_CreateAndPlan
+    scenarios_test.go:268: S1: mission m-01M8B5M8BQE2YEEJCXD1QSYNA3 planned into 3 steps in 2.491s
+=== RUN   TestE2E009MissionCore/S2_AssignAndReachMinions
+    scenarios_test.go:268: S1: mission m-01M8B5M8BQE2YEEJCXD1QSYNA3 planned into 3 steps in 2.491s
+=== RUN   TestE2E009MissionCore/S2_AssignAndReachMinions
+=== RUN   TestE2E009MissionCore/S3_ExecuteThroughApp
+=== RUN   TestE2E009MissionCore/S3_ExecuteThroughApp
+=== RUN   TestE2E009MissionCore/S4_KanbanSidePanelsCanvas
+=== RUN   TestE2E009MissionCore/S4_KanbanSidePanelsCanvas
+=== RUN   TestE2E009MissionCore/S5_ChatAlertsApprovals
+=== RUN   TestE2E009MissionCore/S5_ChatAlertsApprovals
+=== RUN   TestE2E009MissionCore/S6_CapabilityGapChange
+=== RUN   TestE2E009MissionCore/S6_CapabilityGapChange
+=== RUN   TestE2E009MissionCore/TrustModes
+=== RUN   TestE2E009MissionCore/TrustModes/M1_Advisor
+=== RUN   TestE2E009MissionCore/TrustModes
+=== RUN   TestE2E009MissionCore/TrustModes/M1_Advisor
+=== RUN   TestE2E009MissionCore/TrustModes/M2_Operator
+=== RUN   TestE2E009MissionCore/TrustModes/M2_Operator
+=== RUN   TestE2E009MissionCore/TrustModes/M3_Supervisor
+=== RUN   TestE2E009MissionCore/TrustModes/M3_Supervisor
+=== RUN   TestE2E009MissionCore/TrustModes/M4_Audit
+=== RUN   TestE2E009MissionCore/TrustModes/M4_Audit
+=== RUN   TestE2E009MissionCore/FleetTail
+=== RUN   TestE2E009MissionCore/FleetTail/F1_Rules
+=== RUN   TestE2E009MissionCore/FleetTail
+=== RUN   TestE2E009MissionCore/FleetTail/F1_Rules
+    fleet_tail_test.go:380: flipped golden cases: [{Name:agent_ws_read_posix_permit}]
+    fleet_tail_test.go:380: flipped golden cases: [{Name:agent_ws_read_posix_permit}]
+    fleet_tail_test.go:443: web_fetch of the forbidden endpoint returned: E_POLICY_FORBID net.request "blocked.example.test" is forbidden by policy (rule-e2e-block-endpoint). Do not retry it; choose another approach or ask the owner.
+    fleet_tail_test.go:443: web_fetch of the forbidden endpoint returned: E_POLICY_FORBID net.request "blocked.example.test" is forbidden by policy (rule-e2e-block-endpoint). Do not retry it; choose another approach or ask the owner.
+    fleet_tail_test.go:477: no policy_decision deny row for blocked.example.test on the minion ledgers (7 decisions seen); policy.decide is not ledgered
+    fleet_tail_test.go:477: no policy_decision deny row for blocked.example.test on the minion ledgers (7 decisions seen); policy.decide is not ledgered
+=== RUN   TestE2E009MissionCore/FleetTail/F2_Rollback
+=== RUN   TestE2E009MissionCore/FleetTail/F2_Rollback
+=== RUN   TestE2E009MissionCore/FleetTail/F3_Traces
+=== RUN   TestE2E009MissionCore/FleetTail/F3_Traces
+=== RUN   TestE2E009MissionCore/FleetTail/F4_BackupRestore
+=== RUN   TestE2E009MissionCore/FleetTail/F4_BackupRestore
+    fleet_tail_test.go:614: restore: restored trellis-backup-20261126T053926Z: epoch 1 -> 2
+        start trellisd: it announces epoch 2 and your machines follow it
+    fleet_tail_test.go:614: restore: restored trellis-backup-20261126T053926Z: epoch 1 -> 2
+        start trellisd: it announces epoch 2 and your machines follow it
+=== RUN   TestE2E009MissionCore/FleetTail/F5_SignedRollout
+=== RUN   TestE2E009MissionCore/FleetTail/F5_SignedRollout
+    fleet_tail_test.go:717: aux bundle 35225600 bytes: a minion gets it in 3 parts of at most 16 MiB
+    fleet_tail_test.go:717: aux bundle 35225600 bytes: a minion gets it in 3 parts of at most 16 MiB
+    fleet_tail_test.go:751: rollout answered 200 {"ok":true,"offer_ids":["914e2349-21c0-463e-994c-203fbfe3ad87","a66620b3-e6c1-4729-b5af-9040739f25e7","c5a4f241-eb9e-4c14-b94c-44292b12b7b1"]} err=<nil>
+    fleet_tail_test.go:751: rollout answered 200 {"ok":true,"offer_ids":["914e2349-21c0-463e-994c-203fbfe3ad87","a66620b3-e6c1-4729-b5af-9040739f25e7","c5a4f241-eb9e-4c14-b94c-44292b12b7b1"]} err=<nil>
+=== RUN   TestE2E009MissionCore/FleetTail/F6_Coexist
+=== RUN   TestE2E009MissionCore/FleetTail/F6_Coexist
+=== RUN   TestE2E009MissionCore/UIFlow
+=== RUN   TestE2E009MissionCore/UIFlow/U1_Welcome
+=== RUN   TestE2E009MissionCore/UIFlow
+=== RUN   TestE2E009MissionCore/UIFlow/U1_Welcome
+=== RUN   TestE2E009MissionCore/UIFlow/U2_MissionSetup
+=== RUN   TestE2E009MissionCore/UIFlow/U2_MissionSetup
+=== RUN   TestE2E009MissionCore/UIFlow/U3_Team
+=== RUN   TestE2E009MissionCore/UIFlow/U3_Team
+=== RUN   TestE2E009MissionCore/UIFlow/U4_Operate
+=== RUN   TestE2E009MissionCore/UIFlow/U4_Operate
+=== RUN   TestE2E009MissionCore/UIFlow/U5_Terminal
+=== RUN   TestE2E009MissionCore/UIFlow/U5_Terminal
+=== RUN   TestE2E009MissionCore/UIFlow/U6_SetupGate
+=== RUN   TestE2E009MissionCore/UIFlow/U6_SetupGate
+    ui_setup_test.go:173: checked: Reset made the overlord a fresh one (the gate is what a first visit sees)
+    ui_setup_test.go:173: checked: Reset made the overlord a fresh one (the gate is what a first visit sees)
+    ui_setup_test.go:175: checked: GET /mission/ -> 302 /mission/static/welcome.html
+    ui_setup_test.go:175: checked: GET /mission/ -> 302 /mission/static/welcome.html
+    ui_setup_test.go:177: checked: GET /mission/static/operate.html -> 302 /mission/static/welcome.html
+    ui_setup_test.go:177: checked: GET /mission/static/operate.html -> 302 /mission/static/welcome.html
+    ui_setup_test.go:182: checked: POST flow/finish before the welcome -> {error:{code:E_CONFLICT,message:...}}
+    ui_setup_test.go:182: checked: POST flow/finish before the welcome -> {error:{code:E_CONFLICT,message:...}}
+    ui_setup_test.go:203: after the welcome the flow is at "team" (team size 2, invited or joined 2)
+    ui_setup_test.go:203: after the welcome the flow is at "team" (team size 2, invited or joined 2)
+    ui_setup_test.go:215: checked: GET /mission/static/operate.html -> 302 /mission/static/team.html
+    ui_setup_test.go:215: checked: GET /mission/static/operate.html -> 302 /mission/static/team.html
+    ui_setup_test.go:230: NOT checked here: finish with an empty team -> 409 (Reset kept the team of 2, 2 invited or joined; covered by the finishBlocker unit test)
+    ui_setup_test.go:230: NOT checked here: finish with an empty team -> 409 (Reset kept the team of 2, 2 invited or joined; covered by the finishBlocker unit test)
+    ui_setup_test.go:235: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:236: checked: U6 gate: welcome first, operate closed until Finish (302 to the current step), finish 409 before welcome, then 200, /mission/ -> operate.html
+=== RUN   TestE2E009MissionCore/UIFlow/U7_SetupSurvivesRestart
+    ui_setup_test.go:235: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:236: checked: U6 gate: welcome first, operate closed until Finish (302 to the current step), finish 409 before welcome, then 200, /mission/ -> operate.html
+=== RUN   TestE2E009MissionCore/UIFlow/U7_SetupSurvivesRestart
+    ui_setup_test.go:260: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:260: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:272: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:272: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:283: checked: setup record /var/lib/trellis/aux-state/welcome.json exists (229 bytes) and holds no AI key value
+    ui_setup_test.go:285: checked: U7 after a restart of core and aux /mission/ -> operate.html
+=== RUN   TestE2E009MissionCore/UIFlow/U8_NewMissionAndReset
+    ui_setup_test.go:283: checked: setup record /var/lib/trellis/aux-state/welcome.json exists (229 bytes) and holds no AI key value
+    ui_setup_test.go:285: checked: U7 after a restart of core and aux /mission/ -> operate.html
+=== RUN   TestE2E009MissionCore/UIFlow/U8_NewMissionAndReset
+    ui_setup_test.go:307: checked: a second mission m-01M8B639S6GBCK09MC73W1J4AF is listed beside m-01M8B628WVQKCM1XGDTDD9GQ58
+    ui_setup_test.go:307: checked: a second mission m-01M8B639S6GBCK09MC73W1J4AF is listed beside m-01M8B628WVQKCM1XGDTDD9GQ58
+    ui_setup_test.go:314: checked: POST flow/reset with map[] -> {error:{code:E_BAD_REQUEST,message:...}}
+    ui_setup_test.go:314: checked: POST flow/reset with map[] -> {error:{code:E_BAD_REQUEST,message:...}}
+    ui_setup_test.go:314: checked: POST flow/reset with map[confirm:yes] -> {error:{code:E_BAD_REQUEST,message:...}}
+    ui_setup_test.go:314: checked: POST flow/reset with map[confirm:yes] -> {error:{code:E_BAD_REQUEST,message:...}}
+    ui_setup_test.go:316: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:317: checked: reset without the confirm word -> 400 and the setup is untouched
+    ui_setup_test.go:316: checked: GET /mission/ -> 302 /mission/static/operate.html
+    ui_setup_test.go:317: checked: reset without the confirm word -> 400 and the setup is untouched
+    ui_setup_test.go:320: checked: GET /mission/ -> 302 /mission/static/welcome.html
+    ui_setup_test.go:320: checked: GET /mission/ -> 302 /mission/static/welcome.html
+    ui_setup_test.go:347: checked: after Reset /mission/ -> welcome.html; both missions, 2 joined minion(s) and the vault key provider.nous are still there
+    ui_setup_test.go:347: checked: after Reset /mission/ -> welcome.html; both missions, 2 joined minion(s) and the vault key provider.nous are still there
+    ui_setup_test.go:351: checked: GET /mission/ -> 302 /mission/static/operate.html
+=== RUN   TestE2E009MissionCore/UIFlow/U9_MinionPages
+    ui_setup_test.go:351: checked: GET /mission/ -> 302 /mission/static/operate.html
+=== RUN   TestE2E009MissionCore/UIFlow/U9_MinionPages
+    ui_setup_test.go:429: checked: nothing listens on the minion's tailnet address 100.76.27.85 port 4480 (host dial and in-container curl both fail)
+    ui_setup_test.go:429: checked: nothing listens on the minion's tailnet address 100.76.27.85 port 4480 (host dial and in-container curl both fail)
+    ui_setup_test.go:429: checked: nothing listens on the minion's LAN address 10.33.93.225 port 4480 (host dial and in-container curl both fail)
+    ui_setup_test.go:429: checked: nothing listens on the minion's LAN address 10.33.93.225 port 4480 (host dial and in-container curl both fail)
+    ui_setup_test.go:440: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/welcome.html
+    ui_setup_test.go:440: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/welcome.html
+    ui_setup_test.go:448: checked: minion POST flow/finish before join -> {error:{code:E_CONFLICT,message:...}}
+    ui_setup_test.go:448: checked: minion POST flow/finish before join -> {error:{code:E_CONFLICT,message:...}}
+    ui_setup_test.go:458: checked: minion 1 GET 127.0.0.1:4480/mission/operate.html -> 302 http://127.0.0.1:4480/mission/static/join.html
+    ui_setup_test.go:459: checked: minion flow after the welcome is at join; operate.html forwards to the join page until Finish
+    ui_setup_test.go:458: checked: minion 1 GET 127.0.0.1:4480/mission/operate.html -> 302 http://127.0.0.1:4480/mission/static/join.html
+    ui_setup_test.go:459: checked: minion flow after the welcome is at join; operate.html forwards to the join page until Finish
+    ui_setup_test.go:463: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/operate.html
+    ui_setup_test.go:463: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/operate.html
+    ui_setup_test.go:471: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/operate.html
+    ui_setup_test.go:471: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/operate.html
+    ui_setup_test.go:476: checked: U9 minion pages: loopback only, welcome -> join -> operate, finish 409 then 200, setup record [/var/lib/trellis/aux-state/welcome.json] survives an aux restart
+    ui_setup_test.go:476: checked: U9 minion pages: loopback only, welcome -> join -> operate, finish 409 then 200, setup record [/var/lib/trellis/aux-state/welcome.json] survives an aux restart
+--- PASS: TestE2E009MissionCore (1165.55s)
+    --- PASS: TestE2E009MissionCore/S1_CreateAndPlan (2.49s)
+    --- PASS: TestE2E009MissionCore/S2_AssignAndReachMinions (8.89s)
+    --- PASS: TestE2E009MissionCore/S3_ExecuteThroughApp (7.25s)
+    --- PASS: TestE2E009MissionCore/S4_KanbanSidePanelsCanvas (1.82s)
+    --- PASS: TestE2E009MissionCore/S5_ChatAlertsApprovals (6.07s)
+    --- PASS: TestE2E009MissionCore/S6_CapabilityGapChange (68.83s)
+    --- PASS: TestE2E009MissionCore/TrustModes (43.66s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M1_Advisor (15.95s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M2_Operator (10.77s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M3_Supervisor (16.73s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M4_Audit (0.20s)
+    --- PASS: TestE2E009MissionCore/FleetTail (316.01s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F1_Rules (25.35s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F2_Rollback (6.67s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F3_Traces (59.26s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F4_BackupRestore (69.79s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F5_SignedRollout (153.63s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F6_Coexist (1.31s)
+    --- PASS: TestE2E009MissionCore/UIFlow (48.05s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U1_Welcome (3.14s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U2_MissionSetup (1.83s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U3_Team (0.03s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U4_Operate (9.14s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U5_Terminal (11.55s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U6_SetupGate (0.12s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U7_SetupSurvivesRestart (12.28s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U8_NewMissionAndReset (0.76s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U9_MinionPages (9.20s)
+PASS
+--- PASS: TestE2E009MissionCore (1165.55s)
+    --- PASS: TestE2E009MissionCore/S1_CreateAndPlan (2.49s)
+    --- PASS: TestE2E009MissionCore/S2_AssignAndReachMinions (8.89s)
+    --- PASS: TestE2E009MissionCore/S3_ExecuteThroughApp (7.25s)
+    --- PASS: TestE2E009MissionCore/S4_KanbanSidePanelsCanvas (1.82s)
+    --- PASS: TestE2E009MissionCore/S5_ChatAlertsApprovals (6.07s)
+    --- PASS: TestE2E009MissionCore/S6_CapabilityGapChange (68.83s)
+    --- PASS: TestE2E009MissionCore/TrustModes (43.66s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M1_Advisor (15.95s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M2_Operator (10.77s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M3_Supervisor (16.73s)
+        --- PASS: TestE2E009MissionCore/TrustModes/M4_Audit (0.20s)
+    --- PASS: TestE2E009MissionCore/FleetTail (316.01s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F1_Rules (25.35s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F2_Rollback (6.67s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F3_Traces (59.26s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F4_BackupRestore (69.79s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F5_SignedRollout (153.63s)
+        --- PASS: TestE2E009MissionCore/FleetTail/F6_Coexist (1.31s)
+    --- PASS: TestE2E009MissionCore/UIFlow (48.05s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U1_Welcome (3.14s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U2_MissionSetup (1.83s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U3_Team (0.03s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U4_Operate (9.14s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U5_Terminal (11.55s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U6_SetupGate (0.12s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U7_SetupSurvivesRestart (12.28s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U8_NewMissionAndReset (0.76s)
+        --- PASS: TestE2E009MissionCore/UIFlow/U9_MinionPages (9.20s)
+PASS
+ok  	trellis.dev/core/e2e/e2e009	1165.932s
+ok  	trellis.dev/core/e2e/e2e009	1165.932s
+[trellis-e2e] finished rc=0 2026-11-26T13:44:22+08:00

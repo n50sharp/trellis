@@ -1,0 +1,40 @@
+=== RUN   TestS01_OpenIsolated
+=== RUN   TestS01_OpenIsolated
+--- PASS: TestS01_OpenIsolated (192.60s)
+=== RUN   TestS02_EgressByPolicy
+--- PASS: TestS01_OpenIsolated (192.60s)
+=== RUN   TestS02_EgressByPolicy
+--- PASS: TestS02_EgressByPolicy (201.90s)
+=== RUN   TestS03_Drive
+--- PASS: TestS02_EgressByPolicy (201.90s)
+=== RUN   TestS03_Drive
+--- PASS: TestS03_Drive (202.86s)
+=== RUN   TestS04_WatchLive
+--- PASS: TestS03_Drive (202.86s)
+=== RUN   TestS04_WatchLive
+scenario4: frames=1161 duration_s=20.00 median_fps=55.50 overall_fps=58.05 median_age_ms=6.8 p95_age_ms=19.3 max_age_ms=68.0
+    scenarios_1_4_test.go:434: Scenario 4 measured: frames=1161 median_fps=55.50 overall_fps=58.05 median_age_ms=6.8 p95_age_ms=19.3
+    scenarios_1_4_test.go:434: Scenario 4 measured: frames=1161 median_fps=55.50 overall_fps=58.05 median_age_ms=6.8 p95_age_ms=19.3
+--- PASS: TestS04_WatchLive (288.93s)
+--- PASS: TestS04_WatchLive (288.93s)
+=== RUN   TestS05_IrreversibleApproval
+=== RUN   TestS05_IrreversibleApproval
+--- PASS: TestS05_IrreversibleApproval (332.11s)
+=== RUN   TestS06_TakeOverAndHandBack
+--- PASS: TestS05_IrreversibleApproval (332.11s)
+=== RUN   TestS06_TakeOverAndHandBack
+--- PASS: TestS06_TakeOverAndHandBack (238.54s)
+=== RUN   TestS07_TrustBoundaries
+--- PASS: TestS06_TakeOverAndHandBack (238.54s)
+=== RUN   TestS07_TrustBoundaries
+--- PASS: TestS07_TrustBoundaries (185.61s)
+=== RUN   TestS08_StopAndVerify
+--- PASS: TestS07_TrustBoundaries (185.61s)
+=== RUN   TestS08_StopAndVerify
+--- PASS: TestS08_StopAndVerify (178.96s)
+PASS
+--- PASS: TestS08_StopAndVerify (178.96s)
+PASS
+ok  	trellis.dev/core/e2e/e2e008	1821.540s
+ok  	trellis.dev/core/e2e/e2e008	1821.540s
+[trellis-e2e] finished rc=0 2026-11-25T10:48:25+08:00

@@ -1,0 +1,8 @@
+﻿=== RUN   TestWinLane_Defender
+    win_lane_test.go:85: Defender RealTimeProtectionEnabled="False"
+    win_lane_test.go:93: active antivirus (Security Center): "Trend Micro Maximum Security\r\nTrend Micro Maximum Security\r\nTrend Micro Maximum Security\r\nBitdefender Antivirus"
+--- PASS: TestWinLane_Defender (2.28s)
+=== RUN   TestWinLane_Minion
+    win_lane_test.go:104: skipped on Windows minion (Linux-only assertions): bwrap sandbox, cgroup limits, ss listener scan
+--- PASS: TestWinLane_Minion (0.47s)
+PASS

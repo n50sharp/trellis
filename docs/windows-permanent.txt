@@ -1,0 +1,30 @@
+winperm T153 2026-11-25T09:40:51Z host=ryzen
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+== winperm first half 2026-11-25T17:40:53 host=NGOM-RYZEN5800X
+[PASS] live antivirus: DefenderRealTime=False active=Trend Micro Maximum Security; Bitdefender Antivirus
+[FAIL] service exists: TrellisBoot
+[FAIL] service StartType Automatic: StartMode=
+[FAIL] service account LocalSystem: StartName=
+[FAIL] recovery restart without limit: actions= reset_period=
+[FAIL] exe path: PathName=
+Get-AuthenticodeSignature : File C:\Program Files\Trellis\bin\trellisd.exe was not found.
+At C:\ProgramData\trellis-winperm\winperm.ps1:48 char:10
++   $sig = Get-AuthenticodeSignature $Exe
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (:) [Get-AuthenticodeSignature], FileNotFoundException
+    + FullyQualifiedErrorId : SignatureCommandsBaseFileNotFound,Microsoft.PowerShell.Commands.GetAuthenticodeSignature 
+   Command
+ 
+[FAIL] Authenticode signature: Status= Signer=
+[FAIL] trellisd doctor: C:\Program Files\Trellis\bin\trellisd.exe not found (Trellis not installed: install.ps1)
+[FAIL] kill trellis-boot, service returns: pid  -> 
+FAIL (8 failed)
+first half exit=8
