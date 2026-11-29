@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { parseTomlSubset } from "./config.ts";
+import { isValidPageUrl } from "./fleet_status.ts";
 
 export interface TailnetIdentity {
   dnsName?: string;
@@ -154,6 +155,35 @@ export function isTailnetServeEnabled(configDir?: string, env: NodeJS.ProcessEnv
   return true;
 }
 
+/** Configured public page URL: env TRELLIS_MINION_PAGE_URL wins over aux.toml [minion_pages] page_url (D30). */
+export function readConfiguredPageUrl(
+  configDir: string | undefined,
+  env: NodeJS.ProcessEnv,
+  onWarn?: (msg: string) => void,
+): string | undefined {
+  let raw: unknown = env.TRELLIS_MINION_PAGE_URL?.trim() || undefined;
+  let source = "TRELLIS_MINION_PAGE_URL";
+  if (raw === undefined && configDir) {
+    try {
+      const table = parseTomlSubset(fs.readFileSync(path.join(configDir, "aux.toml"), "utf8")).minion_pages as
+        | Record<string, unknown>
+        | undefined;
+      if (table && typeof table === "object" && table.page_url !== undefined) {
+        raw = table.page_url;
+        source = "aux.toml [minion_pages] page_url";
+      }
+    } catch {
+      /* no aux.toml */
+    }
+  }
+  if (raw === undefined || raw === "") return undefined;
+  if (!isValidPageUrl(raw)) {
+    onWarn?.(`ignoring invalid ${source}; it must be an http(s) URL such as https://host.tailnet.ts.net:4480/mission/`);
+    return undefined;
+  }
+  return raw.trim();
+}
+
 export async function publishMinionPage(opts: {
   port: number;
   configDir?: string;
@@ -161,7 +191,9 @@ export async function publishMinionPage(opts: {
   exec?: (bin: string, args: string[]) => Promise<{ ok: boolean; missing?: boolean; error?: string }>;
   readStatus?: () => Promise<string | null>;
   onWarn?: (msg: string) => void;
-}): Promise<{ served: boolean; url?: string }> {
+}): Promise<{ served: boolean; url?: string; configured?: boolean }> {
+  const configured = readConfiguredPageUrl(opts.configDir, opts.env ?? process.env, opts.onWarn);
+  if (configured) return { served: false, url: configured, configured: true };
   if (!isTailnetServeEnabled(opts.configDir, opts.env)) return { served: false };
   const bin = resolveTailscaleBin({ env: opts.env });
   const run = opts.exec ?? ((b, args) => execTailscale(b, args, 8_000));
@@ -174,6 +206,11 @@ export async function publishMinionPage(opts: {
   }
   const raw = await (opts.readStatus ?? defaultReadStatus)().catch(() => null);
   const id = raw ? parseTailscaleStatus(raw) : { ips: [] };
-  if (!id.dnsName) return { served: true };
+  if (!id.dnsName) {
+    opts.onWarn?.(
+      "tailscale serve ok but no DNS name could be read, so the Team page gets no Open Trellis link; set [minion_pages] page_url = \"https://<host>.<tailnet>.ts.net:<port>/mission/\" in aux.toml (or TRELLIS_MINION_PAGE_URL)",
+    );
+    return { served: true };
+  }
   return { served: true, url: `https://${id.dnsName}:${opts.port}/mission/` };
 }

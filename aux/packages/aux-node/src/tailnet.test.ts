@@ -127,3 +127,68 @@ test("publishMinionPage runs serve, returns https://<magicdns>:<port>/mission/, 
   assert.equal(warnsErr.length, 1);
   assert.match(warnsErr[0]!, /not logged in/);
 });
+
+test("publishMinionPage with [minion_pages] page_url set skips serve and returns that URL (D30)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tailnet-pu-"));
+  try {
+    fs.writeFileSync(
+      path.join(dir, "aux.toml"),
+      '[minion_pages]\npage_url = "https://host.taile6e66b.ts.net:4480/mission/"\n',
+    );
+    const ran: string[][] = [];
+    const res = await publishMinionPage({
+      port: 4480,
+      configDir: dir,
+      env: {},
+      exec: async (_b, args) => {
+        ran.push(args);
+        return { ok: true };
+      },
+    });
+    assert.equal(ran.length, 0, "no tailscale serve call");
+    assert.deepEqual(res, { served: false, url: "https://host.taile6e66b.ts.net:4480/mission/", configured: true });
+
+    const viaEnv = await publishMinionPage({
+      port: 4480,
+      configDir: dir,
+      env: { TRELLIS_MINION_PAGE_URL: "https://env.example.ts.net/mission/" },
+      exec: async () => ({ ok: true }),
+    });
+    assert.equal(viaEnv.url, "https://env.example.ts.net/mission/");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("publishMinionPage ignores an invalid page_url with a warning and falls back to serve (D30)", async () => {
+  const warns: string[] = [];
+  const ran: string[][] = [];
+  const res = await publishMinionPage({
+    port: 4480,
+    env: { TRELLIS_MINION_PAGE_URL: "javascript:alert(1)" },
+    exec: async (_b, args) => {
+      ran.push(args);
+      return { ok: true };
+    },
+    readStatus: async () => JSON.stringify({ Self: { DNSName: "b.ts.net.", TailscaleIPs: [] } }),
+    onWarn: (m) => warns.push(m),
+  });
+  assert.equal(ran.length, 1);
+  assert.equal(res.url, "https://b.ts.net:4480/mission/");
+  assert.equal(warns.length, 1);
+  assert.match(warns[0]!, /page_url/i);
+});
+
+test("publishMinionPage warns how to set page_url when serve works but no DNS name is read (D30)", async () => {
+  const warns: string[] = [];
+  const res = await publishMinionPage({
+    port: 4480,
+    env: {},
+    exec: async () => ({ ok: true }),
+    readStatus: async () => JSON.stringify({ Self: { TailscaleIPs: ["100.1.1.1"] } }),
+    onWarn: (m) => warns.push(m),
+  });
+  assert.deepEqual(res, { served: true });
+  assert.equal(warns.length, 1);
+  assert.match(warns[0]!, /\[minion_pages\] page_url/);
+});

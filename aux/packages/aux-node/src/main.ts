@@ -224,7 +224,7 @@ async function main(): Promise<void> {
         onWarn: (msg) => writeLogLine({ level: "warn", msg }),
       });
       if (served.url) {
-        writeLogLine({ level: "info", msg: "minion pages on tailnet", url: served.url });
+        writeLogLine({ level: "info", msg: served.configured ? "minion pages on tailnet (configured)" : "minion pages on tailnet", url: served.url });
         const fleetPort = socketFleetCore(auxCoreClient, (err) =>
           writeLogLine({ level: "warn", msg: "minion page announce", error: err instanceof Error ? err.message : String(err) }),
         );

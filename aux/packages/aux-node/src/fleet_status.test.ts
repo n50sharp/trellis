@@ -102,3 +102,18 @@ test("wrapMissionsCoreWithPageUrls subscribes to hello + terminal.out and enrich
   wrapped.close();
   assert.equal(unsubbed, true);
 });
+
+test("announceMinionPageUrl re-announces on the refresh timer so an overlord restart recovers the URL (D30)", async () => {
+  let n = 0;
+  const handle = await announceMinionPageUrl({
+    url: "https://m.taile6e66b.ts.net:4480/mission/",
+    refreshMs: 10,
+    call: async () => {
+      n++;
+      return {};
+    },
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  handle.close();
+  assert.ok(n >= 3, `expected repeated announces, got ${n}`);
+});
