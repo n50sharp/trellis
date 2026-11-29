@@ -33,6 +33,20 @@ export interface TalkTarget {
   node?: string;
   online?: boolean;
   recommended?: boolean;
+  /** R57: the friendly machine name for the picker, thread and mentions (never a raw n_... node id). */
+  label?: string;
+  /** R57: what the machine is doing now ("running ...", "idle"), when known. */
+  job?: string;
+}
+
+/** R57: a node key such as n_zdccf6cctgfx3lto5fz4dih5q is never shown to the owner as a name. */
+export const RAW_NODE_ID = /^n_[a-z0-9]{8,}$/i;
+export const UNNAMED_MACHINE = "Machine (unnamed)";
+export function friendlyMachineName(name: string | undefined, node?: string): string {
+  const n = (name ?? "").trim();
+  if (n && !RAW_NODE_ID.test(n)) return n;
+  if (node && !RAW_NODE_ID.test(node)) return node; // a hostname-style node key reads fine as a name
+  return UNNAMED_MACHINE;
 }
 
 export interface TalkMachine {
@@ -40,6 +54,7 @@ export interface TalkMachine {
   /** Plain machine name (default: the node id). */
   name?: string;
   online: boolean;
+  job?: string;
 }
 
 export interface AssistStore {
@@ -178,6 +193,8 @@ export interface Assist {
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
   /** R49/R55: who the owner can talk to besides the helper (online machines' agents, the mission agent). */
   talkTargets?(missionId?: string): Promise<TalkTarget[]>;
+  /** R57: the machines that are down right now (shown dimmed in the picker, never selectable). */
+  offlineTargets?(): Promise<TalkTarget[]>;
   /** R50: a line from an agent into the chat history of `session_id` (a watch alert). */
   postAgent?(session_id: string, text: string): Promise<void>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
@@ -603,7 +620,7 @@ export function createAssist(deps: AssistDeps): Assist {
       let plain = false; // a plain status line (offline, unknown) carries no agent name
       if (toMachine) {
         const m = (await Promise.resolve(deps.machines?.() ?? []).catch(() => [])).find((x) => x.node === toMachine || x.name === toMachine);
-        const label = m?.name || toMachine;
+        const label = m ? friendlyMachineName(m.name, m.node) : friendlyMachineName(toMachine, toMachine);
         name = label;
         if (!m) { say = `${toMachine} is not a machine of this fleet`; plain = true; }
         else if (!m.online) { say = `${label} is offline`; plain = true; }
@@ -829,12 +846,26 @@ export function createAssist(deps: AssistDeps): Assist {
     }
   }
 
+  // R57: the picker's job line: the machine's own, else what its watch job under this mission is doing
+  function jobLine(m: TalkMachine, missionId?: string): string {
+    if (m.job) return m.job;
+    let st = "";
+    try { st = missionId && deps.work ? deps.work.status(missionId, m.node) : ""; } catch { st = ""; }
+    st = st.replace(/\s+/g, " ").trim();
+    return st.length > 70 ? `${st.slice(0, 69)}…` : st;
+  }
+
   async function talkTargets(missionId?: string): Promise<TalkTarget[]> {
     const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
     const out: TalkTarget[] = [];
     if (missionId) out.push({ to: "mission", name: "Mission agent", kind: "mission", recommended: true });
-    for (const m of machines) if (m.online) out.push({ to: `machine:${m.node}`, name: `${m.name || m.node} agent`, kind: "machine", node: m.node, online: true });
+    for (const m of machines) if (m.online) { const job = jobLine(m, missionId); out.push({ to: `machine:${m.node}`, name: `${friendlyMachineName(m.name, m.node)} agent`, kind: "machine", node: m.node, online: true, label: friendlyMachineName(m.name, m.node), ...(job ? { job } : {}) }); }
     return out;
+  }
+
+  async function offlineTargets(): Promise<TalkTarget[]> {
+    const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
+    return machines.filter((m) => !m.online).map((m) => ({ to: `machine:${m.node}`, name: `${friendlyMachineName(m.name, m.node)} agent`, kind: "machine" as const, node: m.node, online: false, label: friendlyMachineName(m.name, m.node) }));
   }
 
   async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
@@ -854,5 +885,5 @@ export function createAssist(deps: AssistDeps): Assist {
       data[session_id] = list.slice(-KEEP);
       await save(data);
     });
-  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets, postAgent };
+  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, postAgent };
 }

@@ -775,3 +775,34 @@ test("R50: the reply says the mission was a draft only for a draft; a planned mi
     } finally { await rig.close(); }
   }
 });
+
+test("R57: the Talk to list names a machine by its Team member name, not its node id, and lists offline ones apart", async () => {
+  const raw = "n_zdccf6cctgfx3lto5fz4dih5q";
+  const down = "n_downdownnode0001";
+  const core = {
+    call: async (m: string) => {
+      if (m === "fleet.status") return { nodes: [{ node_id: raw, state: "active" }, { node_id: down, state: "active", name: down }], health: [{ node_id: down, state: "unhealthy" }] };
+      if (m === "fleet.invites") return { invites: [] };
+      return {};
+    },
+    subscribe: () => () => {},
+    async ledgerAppend() { return []; },
+    async reply() {},
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r57-"));
+  fs.writeFileSync(path.join(dir, "team.json"), JSON.stringify({ next_no: 3, members: [{ member_id: "m1", name: "Ryzen desktop", agent_no: 1, adopted_node_id: raw }, { member_id: "m2", name: "Linux minion", agent_no: 2, adopted_node_id: down }] }));
+  const ui = wireUiOverlord({ port: core as never, append: async () => [], router: {}, ledger: core as never, fleetStatus: () => core.call("fleet.status"), config: {}, stateDir: dir, onError: () => {}, runTurn: (async () => ({ text: "" })) as never });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  try {
+    const t = (await (await fetch(`${base}/assist/talk`, { headers: { "Trellis-Login": "alice" } })).json()) as any;
+    const online = t.targets.find((x: any) => x.node === raw);
+    assert.equal(online.label, "Ryzen desktop");
+    assert.equal(JSON.stringify(t).includes(`"label":"${raw}"`), false);
+    assert.deepEqual(t.offline.map((x: any) => [x.node, x.label]), [[down, "Linux minion"]]);
+  } finally {
+    server.close();
+    ui.dispose?.();
+  }
+});

@@ -146,7 +146,7 @@ test("send flow shows thinking line, disables Send, sets amber dot, then renders
   await new Promise((r) => setTimeout(r, 0));
 
   assert.equal(host.querySelector(".assist-thinking"), null);
-  assert.equal(sendBtn.disabled, false);
+  assert.equal(sendBtn.disabled, true, "R58: the input was cleared by the sent message, so Send stays off");
   assert.equal(host.querySelector(".assist-dot")?.dataset.status, "ok");
   assert.equal(input.value, "");
 
@@ -345,7 +345,9 @@ test("layout: .assist-log is the scroll container, .assist-form is outside it an
   assert.ok(suggestions, "assist-suggestions exists");
   assert.equal(log.querySelector(".assist-form"), null, "form is outside scroll container");
   assert.equal(log.querySelector(".assist-suggestions"), null, "suggestions are outside scroll container");
-  assert.equal(host.children[host.children.length - 1], form, "input row is the last child of panel");
+  // R57: the one-line "Type @ to mention a machine" hint sits right under the input row
+  assert.equal(host.children[host.children.length - 1], host.querySelector(".assist-mention-hint"), "mention hint is the last child of panel");
+  assert.equal(host.children[host.children.length - 2], form, "input row is right above the hint");
   assert.equal(host.querySelector(".assist-input")?.tagName, "TEXTAREA");
 });
 
@@ -955,7 +957,7 @@ test("picking a task agent sends the message to it as an instruction, not to /as
   await tick();
   await tick();
   const froms = host.querySelectorAll(".assist-msg-from");
-  assert.ok(froms.some((f) => f.textContent === "a1"));
+  assert.ok(froms.some((f) => f.querySelector(".nm")?.textContent === "a1"));
   assert.match(host.textContent, /found 3 prices/);
   assert.doesNotMatch(host.textContent, /other task|my own/);
 });
@@ -995,7 +997,7 @@ test("@name still works while a task agent is picked", async () => {
   assert.deepEqual(calls.filter((c) => c.method === "POST")[0].body, { text: "hello", to: "minion:a1" });
 });
 
-test("R45 minion page: no mission passed, the picker lists this machine's own tasks and a message steers the running one", async () => {
+test("R45/R57 minion page: no mission passed, Talk to is the one selected helper pill even when this machine has tasks", async () => {
   const { doc, host } = makeHost();
   const { fetch, calls } = makeFakeFetch({
     "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
@@ -1009,21 +1011,11 @@ test("R45 minion page: no mission passed, the picker lists this machine's own ta
     "POST /mission/api/minion/steer": () => ({ status: 200, body: { ok: true } }),
   });
   await mountAssist(host, { screen: "operate", fetch, doc }).ready;
+  // R57 / R58 section 5: even with task agents the minion page's Talk to is the one selected helper pill
   const chips = host.querySelectorAll(".assist-talk-chip");
-  assert.equal(chips.length, 3);
+  assert.equal(chips.length, 1);
+  assert.equal(chips[0].textContent.trim(), "Chat helper ✓");
   assert.equal(host.querySelector(".assist-talk").hidden, false);
-  assert.match(chips[1].textContent, /check prices.*running/);
-  chips[1].dispatch("click");
-  const input = host.querySelector("textarea");
-  input.value = "use the cheaper store";
-  input.dispatch("keydown", { key: "Enter", shiftKey: false });
-  await tick();
-  await tick();
-  const posts = calls.filter((c) => c.method === "POST");
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0].url, "/mission/api/minion/steer");
-  assert.deepEqual(posts[0].body, { task_id: "t1", text: "use the cheaper store" });
-  assert.match(host.textContent, /sent to this machine/);
 });
 
 test("D21: a mission without task agents says so under the picker; with agents (incl. review/done, not running) the line is gone", async () => {
@@ -1163,7 +1155,7 @@ test("R49/R55: the picker lists the Mission agent (recommended) and each online 
   const t = host.querySelectorAll(".assist-talk-chip").map((c) => c.textContent);
   assert.match(t[0], /Chat helper/);
   assert.match(t[1], /Mission agent \(recommended\)/);
-  assert.equal(t[2], "effibit01 agent");
+  assert.match(t[2], /effibit01/);
 });
 
 test("R49: picking a machine's agent posts to /assist with `to`, and so does '@effibit01 text'", async () => {
@@ -1193,4 +1185,163 @@ test("R55: the Mission agent chip sends `to: mission`", async () => {
   await settle(80);
   const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/mission/api/assist"));
   assert.equal(post.body.to, "mission");
+});
+
+// ---- R57: Agent Chat "Talk to" redesign ----
+const RAW = "n_zdccf6cctgfx3lto5fz4dih5q";
+const R57_TALK = (offline = []) => ({
+  "GET /mission/api/assist/talk?mission_id=m-1": () => ({
+    status: 200,
+    body: {
+      targets: [
+        { to: "mission", name: "Mission agent", kind: "mission", recommended: true },
+        { to: `machine:${RAW}`, name: `${RAW} agent`, kind: "machine", node: RAW, online: true, label: "Ryzen desktop", job: "running “Track SQ321”" },
+        { to: "machine:n_u2u7650000000", name: "n_u2u7650000000 agent", kind: "machine", node: "n_u2u7650000000", online: true },
+      ],
+      offline,
+    },
+  }),
+});
+
+test("R57: the picker shows friendly names, never a raw n_ node id (the id is only a tooltip)", async () => {
+  const { host } = await mountAt({ ...AGENTS, ...R57_TALK() });
+  const text = host.querySelector(".assist-talk").textContent;
+  assert.doesNotMatch(text, /n_[a-z0-9]{8,}/);
+  assert.match(text, /Ryzen desktop/);
+  assert.match(text, /Machine \(unnamed\)/);
+  const row = host.querySelectorAll(".at-opt").find((r) => r.dataset.to === `machine:${RAW}`);
+  assert.equal(row.getAttribute("title"), RAW);
+  assert.match(row.textContent, /running “Track SQ321”/);
+  const titles = host.querySelectorAll(".at-group-title").map((g) => g.textContent);
+  assert.deepEqual(titles.slice(0, 2), ["This machine", "Machines"]);
+});
+
+test("R57: Agent Chat has exactly one heading on the Team page mount", async () => {
+  const { host } = await mountAt({ ...AGENTS, ...R57_TALK() });
+  const heads = host.querySelectorAll("h3").filter((h) => /Agent Chat/.test(h.textContent));
+  assert.equal(heads.length, 1);
+  const html = readFileSync(new URL("./team.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /<h3>\s*Agent Chat/);
+  assert.match(html, /id="assist-slot"/);
+});
+
+test("R57: an offline machine is listed dimmed with an offline tag and cannot be selected", async () => {
+  const off = [{ to: "machine:old-box", name: "old-box agent", kind: "machine", node: "old-box", online: false, label: "Old box" }];
+  const { host, input } = await mountAt({ ...AGENTS, ...R57_TALK(off) });
+  const row = host.querySelectorAll(".at-opt").find((r) => r.dataset.to === "machine:old-box");
+  assert.ok(row.classList.contains("dim"));
+  assert.equal(row.getAttribute("aria-disabled"), "true");
+  assert.match(row.textContent, /Old box/);
+  assert.match(row.textContent, /offline/);
+  row.dispatch("click");
+  assert.equal(row.getAttribute("aria-checked"), "false");
+  assert.match(input.placeholder, /Ask how to fill this in…/);
+});
+
+test("R57: a selected machine that drops offline shows the banner with a Switch to helper link", async () => {
+  let up = true;
+  const talk = () => ({
+    status: 200,
+    body: {
+      targets: [{ to: `machine:${RAW}`, name: `${RAW} agent`, kind: "machine", node: RAW, online: true, label: "Ryzen desktop" }],
+      offline: [],
+    },
+  });
+  const down = () => ({ status: 200, body: { targets: [], offline: [{ to: `machine:${RAW}`, name: `${RAW} agent`, kind: "machine", node: RAW, online: false, label: "Ryzen desktop" }] } });
+  const { host, input } = await mountAt({ ...AGENTS, "GET /mission/api/assist/talk?mission_id=m-1": () => (up ? talk() : down()) });
+  host.querySelectorAll(".at-opt").find((r) => r.dataset.to === `machine:${RAW}`).dispatch("click");
+  assert.equal(input.placeholder, "Message Ryzen desktop…");
+  assert.equal(host.querySelector(".at-banner"), null);
+  up = false;
+  host.querySelector(".assist-new-chat"); // keep the panel alive
+  await host.querySelectorAll(".at-opt").find((r) => r.dataset.to === `machine:${RAW}`).dispatch("click"); // re-pick triggers a poll + reload
+  await settle(80);
+  const banner = host.querySelector(".at-banner");
+  assert.ok(banner, "banner shown");
+  assert.match(banner.textContent, /Ryzen desktop went offline — messages can't reach it; its replies stop until it's back\./);
+  assert.doesNotMatch(banner.textContent, /n_z/);
+  banner.querySelector(".at-switch").dispatch("click");
+  await settle(20);
+  assert.equal(host.querySelector(".at-banner"), null);
+  assert.equal(input.placeholder, "Ask how to fill this in…");
+});
+
+test("R57: a machine's reply carries its friendly name and time in the from-line; owner bubbles do not", async () => {
+  const { host, input } = await mountAt({
+    ...AGENTS,
+    ...R57_TALK(),
+    "POST /mission/api/assist": () => ({ status: 200, body: { msg_id: "am_1", say: `Ryzen desktop: all quiet (${RAW})`, patch: null } }),
+  });
+  host.querySelectorAll(".at-opt").find((r) => r.dataset.to === `machine:${RAW}`).dispatch("click");
+  input.value = "status?";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle(80);
+  const from = host.querySelectorAll(".assist-msg-from").pop();
+  assert.equal(from.querySelector(".nm").textContent, "Ryzen desktop");
+  assert.match(from.querySelector(".t").textContent, /^\d{2}:\d{2}$/);
+  assert.doesNotMatch(host.querySelector(".assist-log").textContent, /n_z/);
+  assert.equal(host.querySelector(".assist-msg-owner").querySelector(".assist-msg-from"), null);
+});
+
+test("R57: @ offers friendly machine names, inserts a name handle and sends to that machine", async () => {
+  const posts = [];
+  const { host, input } = await mountAt({
+    ...AGENTS,
+    ...R57_TALK(),
+    "POST /mission/api/assist": (init) => (posts.push(init), { status: 200, body: { msg_id: "am_2", say: "ok", patch: null } }),
+  });
+  input.value = "@";
+  input.dispatch("input");
+  await tick();
+  const opts = host.querySelectorAll(".assist-mention-option").map((o) => o.textContent);
+  assert.ok(opts.some((o) => /Ryzen desktop/.test(o)));
+  assert.ok(!opts.some((o) => /n_[a-z0-9]{8,}/.test(o)));
+  assert.match(host.querySelector(".assist-mention-hint").textContent, /Type @ to mention a machine: @ryzen-desktop/);
+  input.value = "@ry";
+  input.dispatch("input");
+  await tick();
+  input.dispatch("keydown", { key: "Enter" });
+  assert.match(input.value, /^@ryzen-desktop /);
+  input.value = "@ryzen-desktop how are you";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle(80);
+  assert.equal(posts.length, 1);
+});
+
+test("R57: the minion page (operate, no mission) shows one selected pill 'Chat helper ✓'", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/assist/talk": () => ({ status: 404, body: {} }),
+    "GET /mission/api/minion/agents": () => ({ status: 200, body: { agents: [] } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc });
+  await panel.ready;
+  const pills = host.querySelectorAll(".at-opt");
+  assert.equal(pills.length, 1);
+  assert.equal(pills[0].textContent, "Chat helper ✓");
+  assert.equal(pills[0].getAttribute("aria-checked"), "true");
+});
+
+test("R57/R58: placeholders follow the recipient; Send is disabled while the input is empty", async () => {
+  const { host, input } = await mountAt({ ...AGENTS, ...R57_TALK() });
+  const send = host.querySelector(".assist-send");
+  assert.equal(send.disabled, true);
+  input.value = "hello";
+  input.dispatch("input");
+  assert.equal(send.disabled, false);
+  input.value = "   ";
+  input.dispatch("input");
+  assert.equal(send.disabled, true);
+  host.querySelectorAll(".at-opt").find((r) => r.dataset.to === `machine:${RAW}`).dispatch("click");
+  assert.equal(input.placeholder, "Message Ryzen desktop…");
+  host.querySelectorAll(".at-opt")[0].dispatch("click");
+  assert.equal(input.placeholder, "Ask how to fill this in…");
+});
+
+test("R57: the CSS keeps ember tokens, the small Send button scale and the new picker classes", () => {
+  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
+  for (const c of [".at-talk", ".at-opt.sel", ".at-opt.dim", ".at-banner", ".at-row", ".at-msg .t"]) assert.ok(css.includes(c), c);
+  assert.match(css, /\.assist-send\s*\{[^}]*min-height:\s*30px/);
+  assert.match(css, /\.assist-send:not\(:disabled\)\s*\{[^}]*var\(--grad-btn\)/);
 });

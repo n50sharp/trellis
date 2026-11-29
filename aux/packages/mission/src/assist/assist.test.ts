@@ -480,3 +480,29 @@ test("R54: newChat reads real agent name + model from config/welcome and posts o
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("R57: a raw n_ node id is never a picker label; offline machines are listed apart", async () => {
+  const raw = "n_zdccf6cctgfx3lto5fz4dih5q";
+  const a = createAssist({ runTurn: async () => "", machines: () => [
+    { node: raw, online: true },
+    { node: "n_u2u7650000000", name: "Ryzen desktop", online: true },
+    { node: "old-box", name: "Old box", online: false },
+  ] });
+  const t = await a.talkTargets!();
+  assert.deepEqual(t.map((x) => x.label), ["Machine (unnamed)", "Ryzen desktop"]);
+  assert.ok(t.every((x) => !/n_[a-z0-9]{8,}/.test(x.name) && !/n_[a-z0-9]{8,}/.test(x.label ?? "")));
+  assert.deepEqual((await a.offlineTargets!()).map((x) => [x.to, x.label, x.online]), [["machine:old-box", "Old box", false]]);
+});
+
+test("R57: a machine's job line comes from the mission's work status, not a made-up 'idle'", async () => {
+  const seen: Array<[string, string | undefined]> = [];
+  const a = createAssist({
+    runTurn: async () => "",
+    machines: () => [{ node: "n_a", name: "Ryzen desktop", online: true }, { node: "n_b", name: "Linux minion", online: true }],
+    work: { take: async () => ({ task_id: "t", moved_to_running: false }), stop: async () => 0, status: (m, node) => { seen.push([m, node]); return node === "n_a" ? "watching “Track SQ321” every 5 min" : ""; } },
+  });
+  const t = await a.talkTargets!("m-1");
+  assert.equal(t.find((x) => x.node === "n_a")?.job, "watching “Track SQ321” every 5 min");
+  assert.equal(t.find((x) => x.node === "n_b")?.job, undefined);
+  assert.deepEqual(seen.map((x) => x[0]), ["m-1", "m-1"]);
+});

@@ -201,15 +201,23 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   const talkMachines = async (): Promise<Array<{ node: string; name?: string; online: boolean }>> => {
     const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
     const down = new Set((st.health ?? []).filter((h) => h.state === "unhealthy").map((h) => h.node_id));
+    // R57: the Team page's member name for a node beats the node's own name (a raw n_... key is never shown)
+    const names = new Map<string, string>();
+    try {
+      const t = team ? await team.list() : null;
+      for (const m of t?.members ?? []) if (m.node_id && m.name) names.set(m.node_id, m.name);
+      if (t?.overlord?.node_id && t.overlord.name) names.set(t.overlord.node_id, t.overlord.name);
+    } catch { /* names fall back to the node's own */ }
     const out: Array<{ node: string; name?: string; online: boolean }> = [];
     if (deps.runTurn) {
       await isSelf("");
       const self = [...selfIds].find((id) => id !== "overlord");
-      if (self) out.push({ node: self, name: "main machine", online: true });
+      if (self) out.push({ node: self, name: names.get(self) ?? "main machine", online: true });
     }
     for (const n of st.nodes ?? []) {
       if (!n.node_id || selfIds.has(n.node_id) || n.state === "revoked") continue;
-      out.push({ node: n.node_id, ...(n.name ? { name: n.name } : {}), online: n.state === "active" && !down.has(n.node_id) });
+      const nm = names.get(n.node_id) ?? n.name;
+      out.push({ node: n.node_id, ...(nm ? { name: nm } : {}), online: n.state === "active" && !down.has(n.node_id) });
     }
     return out;
   };

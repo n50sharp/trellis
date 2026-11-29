@@ -43,6 +43,23 @@ function node(doc, tag, cls, text) {
 
 const MINION_TTL_MS = 10000;
 
+// R57: a node key (n_zdccf6cctgfx3lto5fz4dih5q) is never shown as a name; it only goes into title= tooltips.
+const RAW_ID_RE = /\bn_[a-z0-9]{8,}\b/gi;
+const UNNAMED = "Machine (unnamed)";
+function friendly(name) {
+  const n = String(name ?? "").replace(/ agent$/, "").trim();
+  if (!n || /^n_[a-z0-9]{8,}$/i.test(n)) return UNNAMED;
+  return n.replace(RAW_ID_RE, UNNAMED);
+}
+function handleOf(label) {
+  return String(label).toLowerCase().replace(/\s+/g, "-");
+}
+function clock(at) {
+  const d = new Date(at);
+  if (!at || Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 function buildAssistUrl(base, screen, missionId) {
   const qs = new URLSearchParams();
   qs.set("screen", screen || "mission");
@@ -112,7 +129,7 @@ export function mountAssist(el, opts = {}) {
   header.append(titleWrap, sampleTag, newChatBtn);
 
   // R45: "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
-  const talkRow = node(doc, "div", "assist-talk");
+  const talkRow = node(doc, "div", "assist-talk at-talk");
   talkRow.setAttribute("role", "radiogroup");
   talkRow.setAttribute("aria-label", "Talk to");
   talkRow.hidden = true;
@@ -124,6 +141,8 @@ export function mountAssist(el, opts = {}) {
   // R49 + R55: the Mission agent and every online machine's own agent (GET assist/talk). Picked, they answer through the
   // assist POST with `to`, so their replies come back in the same shared history as the helper's.
   let assistTargets = [];
+  let bannerShown = false;
+  let offlineTargets = []; // R57: machines that are down: listed dimmed, never selectable
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
   let offerResume = null; // { text, agent } after a not-running refusal
   const resumeRow = node(doc, "div", "assist-resume");
@@ -155,16 +174,25 @@ export function mountAssist(el, opts = {}) {
 
   const sendBtn = node(doc, "button", "btn assist-send", "Send");
   sendBtn.type = "submit";
+  sendBtn.disabled = true; // R58: nothing to send yet
+  const mentionHint = node(doc, "p", "assist-mention-hint");
+  mentionHint.hidden = true;
   const mentionList = node(doc, "ul", "assist-mention-list");
   mentionList.setAttribute("role", "listbox");
   mentionList.setAttribute("aria-label", "Agents");
   mentionList.hidden = true;
   form.append(mentionList, input, sendBtn);
 
-  el.replaceChildren(header, talkRow, talkHint, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form);
+  el.replaceChildren(header, talkRow, talkHint, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form, mentionHint);
   el.dataset.assistMounted = "1";
 
+  // R58: Send is off while the input is empty or a send is in flight
+  function updateSend() {
+    sendBtn.disabled = sending || (input.value ?? "").trim() === "";
+  }
+
   function resizeInput() {
+    updateSend();
     if (!input.style) return;
     input.style.height = "auto";
     if (typeof input.scrollHeight === "number" && input.scrollHeight > 0) {
@@ -236,13 +264,43 @@ export function mountAssist(el, opts = {}) {
     dot.setAttribute("aria-label", status === "wait" ? "Thinking" : status === "error" ? "Error" : "Ready");
   }
 
+  // R57: the friendly name of a machine node, from the picker's lists
+  function labelOfNode(id) {
+    const t = [...assistTargets, ...offlineTargets].find((x) => x.node === id);
+    return t ? targetLabel(t) : UNNAMED;
+  }
+
+  function friendlyText(text) {
+    return String(text).replace(RAW_ID_RE, (id) => labelOfNode(id));
+  }
+
+  /** Who answered: dot + friendly name (raw id only in the tooltip) + time. */
+  function fromLine(msg) {
+    let name = msg.agentName ? friendly(msg.agentName) : "";
+    let raw = "";
+    if (!name) {
+      const text = String(msg.text ?? "");
+      const hit = [...assistTargets, ...offlineTargets].find((t) => text.startsWith(`${targetLabel(t)}:`) || (t.node && text.startsWith(`${t.node}:`)));
+      name = hit ? targetLabel(hit) : "Chat helper";
+      raw = hit?.node ?? "";
+    } else {
+      raw = [...assistTargets, ...offlineTargets].find((t) => targetLabel(t) === name)?.node ?? "";
+    }
+    const row = node(doc, "div", "assist-msg-from at-row");
+    if (raw) row.setAttribute("title", raw);
+    row.append(node(doc, "span", "sd", "●"), node(doc, "span", "nm", name));
+    const time = clock(msg.at);
+    if (time) row.append(node(doc, "span", "t", time));
+    return row;
+  }
+
   function renderMessage(msg) {
     const role = msg.role === "owner" ? "owner" : "agent";
     const item = node(doc, "div", `assist-msg assist-msg-${role}`);
     if (msg.unavailable) item.classList.add("assist-msg-unavailable");
 
-    if (role === "agent" && msg.agentName) item.append(node(doc, "span", "assist-msg-from", msg.agentName));
-    const textEl = node(doc, "p", "assist-msg-text", msg.text ?? "");
+    if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg));
+    const textEl = node(doc, "p", "assist-msg-text", role === "agent" ? friendlyText(msg.text ?? "") : (msg.text ?? ""));
     if (msg.unavailable) {
       textEl.append(" ");
       const link = node(doc, "a", "assist-welcome-link", "Set up a model");
@@ -303,6 +361,8 @@ export function mountAssist(el, opts = {}) {
     if (waiting || remoteWorking) {
       nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
     }
+    bannerShown = selectedOffline();
+    if (bannerShown) nodes.push(offlineBanner());
     log.replaceChildren(...nodes);
 
     if (!hasLoadedOnce || forceScroll) {
@@ -318,7 +378,7 @@ export function mountAssist(el, opts = {}) {
       scrollToBottom();
     }
 
-    sendBtn.disabled = sending;
+    updateSend();
   }
 
   /** Approve / Deny of an approval message: the core canvas route first, the node-local /assist/approval as fallback. */
@@ -478,32 +538,96 @@ export function mountAssist(el, opts = {}) {
   let minionAgents = false;
   const talkReady = () => !!missionId || minionAgents || assistTargets.length > 0;
 
+  const targetLabel = (t) => (t.kind === "mission" ? "Mission agent" : friendly(t.label ?? t.name));
+  const selectedOffline = () => !!talkTo?.assist && talkTo.kind === "machine" && !assistTargets.some((t) => t.to === talkTo.to);
+
+  function offlineBanner() {
+    const b = node(doc, "div", "at-banner");
+    b.setAttribute("role", "status");
+    b.append(node(doc, "span", "", `${targetLabel(talkTo)} went offline — messages can't reach it; its replies stop until it's back. `));
+    const link = node(doc, "button", "at-switch", "Switch to helper");
+    link.type = "button";
+    link.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      pickTalk(null);
+      draw();
+    });
+    b.append(link);
+    return b;
+  }
+
+  function optionRow({ agent, name, job, offline, tip }) {
+    const on = (talkTo?.to ?? null) === (agent?.to ?? null);
+    const b = node(doc, "button", "btn assist-talk-chip at-opt");
+    if (on) b.classList.add("assist-talk-on", "sel");
+    if (offline) b.classList.add("dim");
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", on ? "true" : "false");
+    if (offline) b.setAttribute("aria-disabled", "true");
+    if (tip) b.setAttribute("title", tip);
+    if (agent) b.dataset.to = agent.to;
+    b.append(node(doc, "span", "sd", "●"), node(doc, "span", "nm", name));
+    if (job) b.append(node(doc, "span", "job", job));
+    if (offline) b.append(node(doc, "span", "st", "offline"));
+    else if (on) b.append(node(doc, "span", "st", "✓"));
+    b.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      if (offline) return;
+      pickTalk(agent);
+    });
+    return b;
+  }
+
   function drawTalk() {
     if (!talkReady()) {
       talkRow.hidden = true;
       talkRow.replaceChildren();
       talkHint.hidden = true;
       talkHint.textContent = "";
+      drawMentionHint();
       return;
     }
-    const chips = [{ agent: null, label: "Chat helper" }, ...assistTargets.map((t) => ({ agent: { ...t, assist: true }, label: t.recommended ? `${t.name} (recommended)` : t.name })), ...agentList.map((a) => ({ agent: a, label: agentLabel(a) }))].map(({ agent, label }) => {
-      const on = (talkTo?.to ?? null) === (agent?.to ?? null);
-      const b = node(doc, "button", on ? "btn assist-talk-chip assist-talk-on" : "btn assist-talk-chip", label);
-      b.type = "button";
-      b.setAttribute("role", "radio");
-      b.setAttribute("aria-checked", on ? "true" : "false");
-      if (agent) b.dataset.to = agent.to;
-      b.addEventListener("click", (ev) => {
-        ev.preventDefault?.();
-        pickTalk(agent);
-      });
-      return b;
-    });
-    const lead = node(doc, "span", "assist-talk-lead", "Talk to");
-    talkRow.replaceChildren(lead, ...chips);
+    const helper = optionRow({ agent: null, name: "Chat helper", job: "routes to machines" });
+    const group = (title, rows) => {
+      const g = node(doc, "div", "at-group");
+      g.setAttribute("role", "group");
+      g.setAttribute("aria-label", title);
+      g.append(node(doc, "span", "at-group-title", title), ...rows);
+      return g;
+    };
+    const mission = assistTargets.filter((t) => t.kind === "mission").map((t) => optionRow({ agent: { ...t, assist: true }, name: t.recommended ? `${targetLabel(t)} (recommended)` : targetLabel(t), job: "knows the plan" }));
+    const machines = [
+      ...assistTargets.filter((t) => t.kind !== "mission").map((t) => optionRow({ agent: { ...t, assist: true }, name: targetLabel(t), job: t.job || "idle", tip: t.node })),
+      ...offlineTargets.map((t) => optionRow({ agent: { ...t, assist: true }, name: targetLabel(t), offline: true, tip: t.node })),
+    ];
+    const tasks = agentList.map((a) => optionRow({ agent: a, name: friendly(a.name), job: `${a.title} (${a.running ? "running" : a.state})` }));
+    if (!missionId && machines.length === 0 && mission.length === 0) {
+      // the minion page: only this machine's helper, one selected pill
+      helper.classList.add("sel", "assist-talk-on");
+      helper.setAttribute("aria-checked", "true");
+      helper.replaceChildren(node(doc, "span", "nm", "Chat helper ✓"));
+      talkRow.replaceChildren(helper);
+    } else {
+      const groups = [group("This machine", [helper, ...mission])];
+      if (machines.length) groups.push(group("Machines", machines));
+      if (tasks.length) groups.push(group("Task agents", tasks));
+      talkRow.replaceChildren(...groups);
+    }
     talkRow.hidden = false;
     talkHint.textContent = agentList.length === 0 && missionId ? TALK_EMPTY_HINT : "";
     talkHint.hidden = !(agentList.length === 0 && missionId);
+    drawMentionHint();
+  }
+
+  function drawMentionHint() {
+    const handles = assistTargets.filter((t) => t.kind === "machine").slice(0, 2).map((t) => `@${handleOf(targetLabel(t))}`);
+    if (!doFetch || (!missionId && assistTargets.length === 0)) {
+      mentionHint.hidden = true;
+      return;
+    }
+    mentionHint.replaceChildren(node(doc, "span", "", "Type @ to mention a machine: "), ...(handles.length ? handles : ["@name"]).map((h) => node(doc, "code", "", h)), node(doc, "span", "", "…"));
+    mentionHint.hidden = false;
   }
 
   async function loadTargets() {
@@ -514,7 +638,11 @@ export function mountAssist(el, opts = {}) {
       if (forMission !== missionId || !res.ok) return;
       const data = await res.json();
       assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
-      if (talkTo?.assist && !assistTargets.some((t) => t.to === talkTo.to)) talkTo = null; // that machine went offline
+      offlineTargets = (Array.isArray(data?.offline) ? data.offline : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
+      // R57: a selected mission agent that is gone resets to the helper; a machine that went offline stays selected and shows the banner
+      if (talkTo?.assist && talkTo.kind !== "machine" && !assistTargets.some((t) => t.to === talkTo.to)) talkTo = null;
+      if (talkTo?.assist && talkTo.kind === "machine" && !assistTargets.some((t) => t.to === talkTo.to) && !offlineTargets.some((t) => t.to === talkTo.to)) talkTo = null;
+      if (selectedOffline() !== bannerShown) draw();
     } catch {
       // keep the list we have
     }
@@ -525,7 +653,7 @@ export function mountAssist(el, opts = {}) {
     offerResume = null;
     resumeRow.hidden = true;
     errorLine.textContent = "";
-    input.placeholder = agent?.kind === "assist" ? `Message ${agent.name}…` : agent ? `Tell ${agent.name} what to do…` : "Ask how to fill this in…";
+    input.placeholder = agent?.assist ? `Message ${targetLabel(agent)}…` : agent ? `Tell ${friendly(agent.name)} what to do…` : "Ask how to fill this in…";
     drawTalk();
     if (agent) void pollApprovals();
   }
@@ -736,8 +864,10 @@ export function mountAssist(el, opts = {}) {
       li.setAttribute("aria-selected", i === mentionIdx ? "true" : "false");
       if (i === mentionIdx) li.classList.add("assist-mention-active");
       li.append(node(doc, "span", m.online ? "assist-mention-dot assist-mention-on" : "assist-mention-dot", "●"));
-      li.append(node(doc, "span", "assist-mention-id", m.minion));
-      const task = m.current_task ? (typeof m.current_task === "string" ? m.current_task : m.current_task.title ?? m.current_task.id ?? "") : "";
+      const idEl = node(doc, "span", "assist-mention-id", m.label);
+      if (m.raw) idEl.setAttribute("title", m.raw);
+      li.append(idEl);
+      const task = m.job ?? (m.current_task ? (typeof m.current_task === "string" ? m.current_task : m.current_task.title ?? m.current_task.id ?? "") : "");
       li.append(node(doc, "span", "assist-mention-task", task ? String(task) : "idle"));
       li.addEventListener("mousedown", (ev) => ev.preventDefault?.());
       li.addEventListener("click", (ev) => {
@@ -753,11 +883,16 @@ export function mountAssist(el, opts = {}) {
 
   async function updateMentions() {
     const q = mentionQuery();
-    if (!q || !missionId || !doFetch) return closeMentions();
+    if (!q || (!missionId && assistTargets.length === 0) || !doFetch) return closeMentions();
     const list = await loadMinions();
     const now = mentionQuery();
     if (!now) return closeMentions();
-    mentionItems = list.filter((m) => m.minion.startsWith(now.prefix));
+    // R57: machines by their friendly name first; a board minion that is one of them is not listed twice
+    const machines = assistTargets.filter((t) => t.kind === "machine").map((t) => ({ minion: t.node, handle: handleOf(targetLabel(t)), label: targetLabel(t), raw: t.node, online: true, job: t.job || "idle" }));
+    const known = new Set(machines.map((m) => m.minion));
+    const boards = list.filter((m) => !known.has(m.minion)).map((m) => ({ ...m, handle: m.minion, label: friendly(m.name ?? m.minion), raw: m.minion }));
+    const pre = now.prefix.toLowerCase();
+    mentionItems = [...machines, ...boards].filter((m) => m.handle.toLowerCase().startsWith(pre));
     mentionIdx = 0;
     drawMentions();
   }
@@ -767,7 +902,7 @@ export function mountAssist(el, opts = {}) {
     const q = mentionQuery();
     if (!m || !q) return;
     const v = input.value ?? "";
-    input.value = `${v.slice(0, q.start)}@${m.minion} ${v.slice(q.caret)}`;
+    input.value = `${v.slice(0, q.start)}@${m.handle} ${v.slice(q.caret)}`;
     closeMentions();
     resizeInput();
     input.focus?.();
@@ -816,7 +951,8 @@ export function mountAssist(el, opts = {}) {
     closeMentions();
 
     sending = true;
-    if (text.startsWith("@") && missionId && !assistTargets.some((t) => t.kind === "machine" && text.startsWith(`@${t.node} `))) {
+    const machineByHandle = (h) => assistTargets.find((t) => t.kind === "machine" && (t.node === h || t.name === h || t.name === `${h} agent` || handleOf(targetLabel(t)) === h.toLowerCase()));
+    if (text.startsWith("@") && missionId && !machineByHandle(/^@([^\s@]*)/.exec(text)?.[1] ?? "")) {
       const target = await agentTarget(text);
       if (target) return sendToAgent(text, target);
     }
@@ -825,7 +961,7 @@ export function mountAssist(el, opts = {}) {
     let sendText = text;
     const at = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
     if (at) {
-      const hit = assistTargets.find((t) => t.kind === "machine" && (t.node === at[1] || t.name === at[1] || t.name === `${at[1]} agent`));
+      const hit = machineByHandle(at[1]);
       if (hit) {
         toAssist = hit;
         sendText = at[2].trim();
@@ -896,6 +1032,7 @@ export function mountAssist(el, opts = {}) {
         messages.push({
           msg_id: replyId,
           role: "agent",
+          ...(toAssist ? { agentName: targetLabel(toAssist) } : {}),
           text: data?.say ?? "",
           patch: data?.patch ?? null,
           at: new Date().toISOString(),
