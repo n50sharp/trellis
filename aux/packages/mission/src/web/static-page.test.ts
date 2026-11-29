@@ -5,11 +5,12 @@ import http from "node:http";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import "../../static/mission.test.mjs";
 
 import { MISSION_STATIC_DIR } from "../index.ts";
 import {
+  createMissionHandler,
   MissionWebError,
-  mountMissionRoutes,
   type CreateMissionInput,
   type EditPlanInput,
   type MissionPlan,
@@ -255,12 +256,18 @@ test("static/index.html links ember.css first, keeps board.mjs, loads mission.mj
   assert.ok(tabsPos < tabMissionPos, "#tabs must precede #tab-mission");
   assert.ok(kanbanPos > tabMissionPos && kanbanPos < chatPos, "#kanban must sit inside #tab-mission above #chat");
 
-  // Strict text-only rendering: zero HTML-injection sinks in mission.mjs
-  assert.equal(/innerHTML/i.test(js), false, "mission.mjs must never use innerHTML");
-  assert.equal(/outerHTML/i.test(js), false, "mission.mjs must never use outerHTML");
-  assert.equal(/insertAdjacentHTML/i.test(js), false, "mission.mjs must never use insertAdjacentHTML");
-  assert.equal(/document\.write/i.test(js), false, "mission.mjs must never use document.write");
-  assert.match(js, /\.textContent\b/, "mission.mjs must set DOM text via textContent");
+  // Strict text-only rendering: zero HTML-injection sinks in mission.mjs and plan-steps.mjs
+  const planStepsJs = fs.readFileSync(path.join(MISSION_STATIC_DIR, "plan-steps.mjs"), "utf8");
+  for (const [name, src] of [
+    ["mission.mjs", js],
+    ["plan-steps.mjs", planStepsJs],
+  ] as const) {
+    assert.equal(/innerHTML/i.test(src), false, `${name} must never use innerHTML`);
+    assert.equal(/outerHTML/i.test(src), false, `${name} must never use outerHTML`);
+    assert.equal(/insertAdjacentHTML/i.test(src), false, `${name} must never use insertAdjacentHTML`);
+    assert.equal(/document\.write/i.test(src), false, `${name} must never use document.write`);
+    assert.match(src, /\.textContent\b/, `${name} must set DOM text via textContent`);
+  }
 
   // mission.css uses ember.css tokens and does not override body/html background
   assert.match(css, /var\(--/);
@@ -277,10 +284,25 @@ test("static/index.html links ember.css first, keeps board.mjs, loads mission.mj
   assert.match(js, /\/start/);
 });
 
-test("mission.mjs drives create from plain words + fields, plan review/edit, and start against routes", async () => {
+test("mission.mjs drives create from plain words + fields, plan review/edit with machine picker, and start against routes", async () => {
   const svc = new InMemService();
-  const server = http.createServer();
-  mountMissionRoutes(server, { service: svc });
+  const missionHandler = createMissionHandler({ service: svc });
+  const server = http.createServer(async (req, res) => {
+    if (req.url === "/mission/api/machines" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          machines: [
+            { node_id: "ryzen", host: "ryzen", role: "overlord", online: true },
+            { node_id: "m-alpha", host: "effibit01", role: "minion", online: true },
+            { node_id: "m-off", host: "trellis-demo-mn", role: "minion", online: false },
+          ],
+        }),
+      );
+      return;
+    }
+    await missionHandler.handle(req, res);
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   openServers.push(server);
   const addr = server.address() as { port: number };
@@ -342,23 +364,54 @@ test("mission.mjs drives create from plain words + fields, plan review/edit, and
     assert.equal(elements.get("review-criteria")?.textContent, "Flag HTTP 500 spikes");
     assert.match(elements.get("review-apps")?.textContent ?? "", /portal\.example\.test/);
 
-    // Add a step in #kanban, edit instruction/assignee/app, save plan, then start
+    // Add a step in #kanban, edit instruction/assignee (machine picker)/app, save plan, then start
     elements.get("btn-add-step")!.dispatch("click");
     const stepRows = elements.get("plan-steps-list")!.children;
     assert.equal(stepRows.length, 1);
     const rowInputs = stepRows[0]!.children.filter((c) => c.tagName === "input");
-    assert.equal(rowInputs.length, 3);
+    const rowSelects = stepRows[0]!.children.filter((c) => c.tagName === "select");
+    assert.equal(rowInputs.length, 2);
+    assert.equal(rowSelects.length, 1);
+    const picker = rowSelects[0]!;
+    assert.deepEqual(
+      picker.children.map((o) => ({ value: o.value, label: o.textContent })),
+      [
+        { value: "capability:web", label: "Any machine that can" },
+        { value: "minion:ryzen", label: "ryzen" },
+        { value: "minion:m-alpha", label: "effibit01" },
+      ],
+    );
     rowInputs[0]!.value = "Open portal and inspect health page";
     rowInputs[0]!.dispatch("input");
-    rowInputs[1]!.value = "minion:m-alpha";
+    picker.value = "minion:m-alpha";
+    picker.dispatch("change");
+    rowInputs[1]!.value = "https://portal.example.test";
     rowInputs[1]!.dispatch("input");
-    rowInputs[2]!.value = "https://portal.example.test";
-    rowInputs[2]!.dispatch("input");
 
     elements.get("btn-save-plan")!.dispatch("click");
     await waitFor(() => elements.get("mission-state")?.textContent === "planned", "plan saved");
     assert.equal(elements.get("plan-revision")?.textContent, "rev 1");
     assert.equal(elements.get("mission-state")?.textContent, "planned");
+    const missionId = [...svc.missions.keys()][0]!;
+    assert.equal(svc.plans.get(missionId)?.steps[0]?.assignee, "minion:m-alpha");
+
+    // Changing picker on a planned mission to "Any machine that can" saves capability:web through PUT /plan
+    const pickerRev1 = elements.get("plan-steps-list")!.children[0]!.children.find((c) => c.tagName === "select")!;
+    pickerRev1.value = "capability:web";
+    pickerRev1.dispatch("change");
+    await waitFor(() => elements.get("plan-revision")?.textContent === "rev 2", "picker auto-saved rev 2");
+    assert.equal(svc.plans.get(missionId)?.steps[0]?.assignee, "capability:web");
+
+    // Revision conflict is still refused with 409
+    const staleRes = await prevFetch(`${baseUrl}/mission/api/${missionId}/plan`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        revision: 0,
+        steps: [{ step_no: 1, instruction: "stale", assignee: "minion:m-alpha" }],
+      }),
+    });
+    assert.equal(staleRes.status, 409);
 
     elements.get("btn-start-mission")!.dispatch("click");
     await waitFor(() => elements.get("mission-state")?.textContent === "running", "mission started");

@@ -229,3 +229,87 @@ test("onlineMinions drops active nodes whose scopes lack work (no scopes field =
   ] });
   assert.deepEqual(got.map((m) => m.node_id), ["a", "c"]);
 });
+
+test("R48: planner prompt includes machine names and post-check moves steps to the named online machine", async () => {
+  const missions = fakeMissions();
+  missions.m.objective = "Check the harbour dashboard on effibit01";
+  const fleet = async () => ({
+    nodes: [
+      { node_id: "n-ryzen", host: "ryzen", state: "active", scopes: ["work"], capabilities: ["main-machine", "pane", "host:ryzen"], pane_apps: [] },
+      { node_id: "n-effi", host: "effibit01", state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [APP] },
+    ],
+    health: [
+      { node_id: "n-ryzen", state: "online" },
+      { node_id: "n-effi", state: "online" },
+    ],
+  });
+  // Planner wrongly assigns step 1 to capability:web and step 2 to minion:n-ryzen
+  const reply = JSON.stringify({
+    steps: [
+      { instruction: "Open dashboard", assignee: "capability:web", app_origin: APP, criterion_refs: [1] },
+      { instruction: "Check status", assignee: "minion:n-ryzen", app_origin: APP, criterion_refs: [2] },
+    ],
+  });
+  const a = agent([{ text: reply }]);
+  const gaps: Array<{ step?: number; need: string }> = [];
+  const out = await planMission(
+    { missions, fleetStatus: fleet, runTurn: a.runTurn, onPlanGap: (_id, g) => gaps.push(g) },
+    "m-1",
+  );
+  assert.equal(out.state, "planned");
+  assert.match(a.prompts[0]!, /effibit01/);
+  assert.match(a.prompts[0]!, /name an online machine/i);
+  assert.equal(missions.rows[0]!.assignee, "minion:n-effi");
+  assert.equal(missions.rows[1]!.assignee, "minion:n-effi");
+  assert.deepEqual(gaps, []);
+});
+
+test("R48: post-check keeps step and records plan gap when the named machine lacks the capability or desktop app", async () => {
+  const missions = fakeMissions();
+  missions.m.sub_objectives = ["Run desktop notes on effibit01"];
+  const fleet = async () => ({
+    nodes: [
+      { node_id: "n-effi", host: "effibit01", state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [] },
+    ],
+    health: [{ node_id: "n-effi", state: "online" }],
+  });
+  const reply = JSON.stringify({
+    steps: [
+      { instruction: "Write notes", assignee: "capability:desktop", app_origin: "notes", criterion_refs: [2] },
+    ],
+  });
+  const a = agent([{ text: reply }]);
+  const gaps: Array<{ step?: number; need: string }> = [];
+  const out = await planMission(
+    { missions, fleetStatus: fleet, runTurn: a.runTurn, onPlanGap: (_id, g) => gaps.push(g) },
+    "m-1",
+  );
+  assert.equal(out.state, "planned");
+  assert.equal(missions.rows[0]!.assignee, "capability:desktop");
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0]!.step, 1);
+  assert.match(gaps[0]!.need, /effibit01/);
+  assert.match(gaps[0]!.need, /desktop/);
+});
+
+test("R48: post-check does not force-move steps when multiple online machines are named", async () => {
+  const missions = fakeMissions();
+  missions.m.objective = "Compare ryzen and effibit01";
+  const fleet = async () => ({
+    nodes: [
+      { node_id: "n-ryzen", host: "ryzen", state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [] },
+      { node_id: "n-effi", host: "effibit01", state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [] },
+    ],
+    health: [],
+  });
+  const reply = JSON.stringify({
+    steps: [
+      { instruction: "Check ryzen", assignee: "minion:n-ryzen", app_origin: APP, criterion_refs: [1] },
+      { instruction: "Check effibit01", assignee: "minion:n-effi", app_origin: APP, criterion_refs: [1] },
+    ],
+  });
+  const a = agent([{ text: reply }]);
+  await planMission({ missions, fleetStatus: fleet, runTurn: a.runTurn }, "m-1");
+  assert.equal(missions.rows[0]!.assignee, "minion:n-ryzen");
+  assert.equal(missions.rows[1]!.assignee, "minion:n-effi");
+});

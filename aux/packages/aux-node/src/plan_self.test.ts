@@ -14,7 +14,7 @@ test("the overlord is an online planning target when it has panes", () => {
   const ms = onlineMinions(withOverlordRow(status, { hasPanes: true, host: "ryzen" }));
   assert.deepEqual(ms.map((m) => m.node_id), ["n_min", "n_ryzen"]);
   assert.deepEqual(ms[1]!.capabilities, ["main-machine", "pane", "host:ryzen"]);
-  assert.match(planningPrompt(ctxFor(ms)), /minion:n_ryzen capabilities=\[main-machine, pane, host:ryzen\]/);
+  assert.match(planningPrompt(ctxFor(ms)), /minion:n_ryzen (name=ryzen )?capabilities=\[main-machine, pane, host:ryzen\]/);
 });
 
 test("a plan assigned to the main machine is accepted; before, it was refused", () => {

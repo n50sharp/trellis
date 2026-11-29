@@ -2,6 +2,7 @@
 // Plain ES module, no build step. Every DOM text write uses textContent.
 
 import { missionLabel } from "./mission-label.mjs";
+import { createAssigneeSelect } from "./plan-steps.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -61,6 +62,8 @@ const el = {
 const state = {
   login: null,
   missions: [],
+  machines: [],
+  teamMembers: [],
   selectedId: "",
   selectedMission: null,
   planRevision: 0,
@@ -358,16 +361,25 @@ function renderPlanSteps() {
     });
     li.appendChild(instrInput);
 
-    const assigneeInput = document.createElement("input");
-    assigneeInput.type = "text";
-    assigneeInput.value = step.assignee || "";
-    assigneeInput.placeholder = "minion:<id> or capability:<c>";
-    assigneeInput.disabled = !editable;
-    assigneeInput.setAttribute("aria-label", `Step ${idx + 1} assignee`);
-    assigneeInput.addEventListener("input", () => {
-      step.assignee = assigneeInput.value;
+    const assigneeSelect = createAssigneeSelect({
+      doc: document,
+      step,
+      idx,
+      editable,
+      machines: state.machines,
+      teamMembers: state.teamMembers,
+      onChange: (val) => {
+        step.assignee = val;
+        if (
+          editable &&
+          state.selectedMission?.state === "planned" &&
+          state.steps.every((s) => (s.instruction || "").trim() !== "" && (s.assignee || "").trim() !== "")
+        ) {
+          void handleSavePlan();
+        }
+      },
     });
-    li.appendChild(assigneeInput);
+    li.appendChild(assigneeSelect);
 
     const appInput = document.createElement("input");
     appInput.type = "text";
@@ -423,9 +435,22 @@ async function loadSelectedPlan(missionId) {
   }
 }
 
+async function refreshMachines() {
+  const [mRes, tRes] = await Promise.allSettled([
+    apiJson(`${API_BASE}/machines`),
+    apiJson(`${API_BASE}/team`),
+  ]);
+  if (mRes.status === "fulfilled" && Array.isArray(mRes.value?.machines)) {
+    state.machines = mRes.value.machines;
+  }
+  if (tRes.status === "fulfilled" && Array.isArray(tRes.value?.members)) {
+    state.teamMembers = tRes.value.members;
+  }
+}
+
 async function refreshMissions(preferId = "") {
   try {
-    const data = await apiJson(`${API_BASE}/missions`);
+    const [data] = await Promise.all([apiJson(`${API_BASE}/missions`), refreshMachines()]);
     state.login = data.login ?? null;
     if (el.ownerLogin) {
       el.ownerLogin.textContent = state.login || "—";

@@ -9,7 +9,7 @@
 // A mission with no apps whose text holds an http(s) address gets that address as its app before planning (D28).
 // A valid plan is recorded as `mission_planned` (revision + 1) and the mission moves draft -> planned.
 
-import { appFor, missionPlan, originOf, type PlanContext, type PlanToolDeps } from "./parse.ts";
+import { appFor, missionPlan, originOf, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 export interface PlanStep {
   step_no: number;
@@ -72,13 +72,15 @@ export function planningPrompt(ctx: PlanContext): string {
     "Online minions:",
     ...(ctx.minions.length
       ? ctx.minions.map(
-          (n) => `  minion:${n.node_id} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
+          (n) =>
+            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
         )
       : ["  (none online; assign by capability:<c>)"]),
     "",
     "Answer with JSON only, no prose:",
     '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
     "At least one step. A step no minion can do yet is still planned, assigned by the capability it needs.",
+    "If the objective or sub-objectives name an online machine (by name), assign those steps to that machine (minion:<id>).",
   ];
   return lines.join("\n");
 }
@@ -134,6 +136,59 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     steps.push(step);
   }
   return { ok: true, steps };
+}
+
+/** R48: online minions whose plain name appears in the objective or sub-objectives. */
+export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
+  const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
+  if (texts.length === 0) return [];
+  return ctx.minions.filter((m) => {
+    if (!m.name) return false;
+    const escaped = m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?<![a-zA-Z0-9_-])${escaped}(?![a-zA-Z0-9_-])`, "i");
+    return texts.some((t) => re.test(t));
+  });
+}
+
+function lackReason(target: MinionInfo, step: PlanStep, ctx: PlanContext): string | null {
+  const who = target.name ?? target.node_id;
+  if (step.assignee.startsWith("capability:")) {
+    const cap = step.assignee.slice("capability:".length);
+    const hasCap = target.capabilities.includes(cap) || (cap === "web" && target.capabilities.includes("pane"));
+    if (!hasCap) return `${who} lacks capability ${cap}`;
+  }
+  const app = appFor(ctx.mission.apps, step.app_origin);
+  if (app && typeof app === "object" && app.source === "desktop") {
+    if (target.capabilities.length > 0 && !target.capabilities.includes("desktop")) {
+      return `${who} lacks app ${app.app_id} (no desktop capability)`;
+    }
+  }
+  return null;
+}
+
+/**
+ * R48: when the objective or sub-objectives name exactly one online machine, move steps assigned elsewhere
+ * onto that machine unless it lacks the required capability or app (in which case record a plan gap).
+ */
+export function applyNamedMachine(
+  steps: PlanStep[],
+  ctx: PlanContext,
+): { steps: PlanStep[]; gaps: Array<{ step?: number; need: string }> } {
+  const named = namedOnlineMinions(ctx);
+  if (named.length !== 1) return { steps, gaps: [] };
+  const target = named[0]!;
+  const targetAssignee = `minion:${target.node_id}`;
+  const gaps: Array<{ step?: number; need: string }> = [];
+  const out = steps.map((step) => {
+    if (step.assignee === targetAssignee) return step;
+    const reason = lackReason(target, step, ctx);
+    if (reason) {
+      gaps.push({ step: step.step_no, need: reason });
+      return step;
+    }
+    return { ...step, assignee: targetAssignee };
+  });
+  return { steps: out, gaps };
 }
 
 /** The planner's optional `gaps: [{step, need}]`. */
@@ -233,23 +288,24 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
     const text = r.reply?.text ?? "";
     const parsed = parsePlanReply(text, ctx);
     if (parsed.ok) {
+      const adjusted = applyNamedMachine(parsed.steps, ctx);
       const revision = ctx.mission.plan_revision + 1;
       await deps.missions.record("mission_planned", {
         mission_id,
         revision,
-        steps: parsed.steps,
+        steps: adjusted.steps,
         planned_by: deps.planned_by ?? "overlord",
         by: "overlord",
       });
       await deps.missions.transition({ mission_id, to: "planned", reason: "plan ready", by: "overlord" });
-      for (const g of planGaps(text)) {
+      for (const g of [...planGaps(text), ...adjusted.gaps]) {
         try {
           await deps.onPlanGap?.(mission_id, g);
         } catch {
           /* the plan itself still saves */
         }
       }
-      return { state: "planned", revision, steps: parsed.steps };
+      return { state: "planned", revision, steps: adjusted.steps };
     }
     error = parsed.error;
     prompt = repairPrompt(error, text);

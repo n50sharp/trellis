@@ -53,6 +53,7 @@ export type FleetStatusFn = () => Promise<unknown>;
 
 export interface MinionInfo {
   node_id: string;
+  name?: string;
   capabilities: string[];
   pane_apps: string[];
 }
@@ -153,9 +154,19 @@ export function onlineMinions(status: unknown): MinionInfo[] {
     const hs = typeof h?.state === "string" ? h.state : "online";
     if (hs === "offline" || hs === "lost" || hs === "dead") continue;
     const info = (h?.info ?? {}) as Record<string, unknown>;
+    const caps = strings(n.capabilities ?? info.capabilities);
+    const hostCap = caps.find((c) => c.startsWith("host:"))?.slice("host:".length);
+    const name =
+      (typeof n.name === "string" && n.name) ||
+      (typeof n.host === "string" && n.host) ||
+      (typeof info.name === "string" && info.name) ||
+      (typeof info.host === "string" && info.host) ||
+      hostCap ||
+      undefined;
     out.push({
       node_id: n.node_id,
-      capabilities: strings(n.capabilities ?? info.capabilities),
+      ...(name ? { name } : {}),
+      capabilities: caps,
       pane_apps: strings(n.pane_apps ?? info.pane_apps),
     });
   }
