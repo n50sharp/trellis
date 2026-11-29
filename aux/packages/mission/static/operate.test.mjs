@@ -275,7 +275,7 @@ test("operate.html and operate.mjs follow ember.css, textContent-only, mockup gr
     drawerIdx > chatIdx && kanbanIdx > drawerIdx && tabsIdx > kanbanIdx,
     "Mission Plan and ops tabs must live inside the side drawer outside the main grid",
   );
-  assert.match(css, /grid-template-rows:\s*3fr\s+2fr/);
+  assert.match(css, /grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /overflow-wrap:\s*anywhere/);
 });
 
@@ -691,7 +691,7 @@ test("operate.html header menu entries, targets, and reset dialog copy match con
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
   assert.match(html, /id="new-mission-btn"[^>]*href="\.\/mission-setup\.html\?new=1"/);
-  assert.match(html, /id="menu-toggle-btn"[^>]*class="btn btn-small"[^>]*>[\s\S]*☰ Menu[\s\S]*<\/button>/);
+  assert.match(html, /id="menu-toggle-btn"[^>]*class="btn btn-small ghost"[^>]*>[\s\S]*☰ Menu[\s\S]*<\/button>/);
   assert.match(html, /id="menu-new-mission"[^>]*href="\.\/mission-setup\.html\?new=1"[^>]*>New mission<\/a>/);
   assert.match(html, /id="menu-settings-owner"[^>]*href="\.\/welcome\.html"[^>]*>Owner and AI<\/a>/);
   assert.match(html, /id="menu-settings-missions"[^>]*href="\.\/mission-setup\.html"[^>]*>Missions<\/a>/);
@@ -702,19 +702,19 @@ test("operate.html header menu entries, targets, and reset dialog copy match con
     /Start the setup again from the Welcome page\? Your missions, machines and AI key are kept\./,
   );
 
-  // Menu toggle is in the first header row (.topbar-head) and is the last control of that row
-  const headMatch = html.match(/<div class="topbar-head">([\s\S]*?)<div class="topbar-controls">/);
-  assert.ok(headMatch, "header must have .topbar-head as the first row before .topbar-controls");
+  // Menu toggle is the last control of the header's single 64px row (R66: .topbar-right, after .topbar-controls)
+  const headMatch = html.match(/<div class="topbar-right">([\s\S]*?)<\/header>/);
+  assert.ok(headMatch, "header must have .topbar-right holding the controls and the Menu");
   const firstRow = headMatch[1];
-  assert.ok(firstRow.includes('id="menu-toggle-btn"'), "menu toggle must be in the first header row");
+  assert.ok(firstRow.includes('id="menu-toggle-btn"'), "menu toggle must be in the header row");
+  assert.ok(firstRow.indexOf('class="topbar-controls"') < firstRow.indexOf('id="menu-toggle-btn"'));
   const afterMenuClose = firstRow.slice(firstRow.indexOf('id="menu-reset-btn"'));
   const afterResetButton = afterMenuClose.slice(afterMenuClose.indexOf("</button>") + "</button>".length);
-  assert.doesNotMatch(afterResetButton, /<(?:button|a|select|input)\b/i, "menu toggle must be the last control in the first header row");
+  assert.doesNotMatch(afterResetButton, /<(?:button|a|select|input)\b/i, "menu toggle must be the last control in the header row");
 
-  // Header container and rows use flex-wrap, and dropdown is bounded inside viewport
-  assert.match(css, /\.topbar\s*\{[^}]*flex-wrap:\s*wrap/);
-  assert.match(css, /\.topbar-head\s*\{[^}]*flex-wrap:\s*wrap/);
-  assert.match(css, /\.topbar-brand,\s*\.topbar-controls\s*\{[^}]*flex-wrap:\s*wrap/);
+  // The header row never wraps (R66); the dropdown is bounded inside the viewport
+  assert.match(css, /\.topbar\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(css, /\.topbar-brand,\s*\.topbar-controls,\s*\.topbar-right\s*\{[^}]*flex-wrap:\s*nowrap/);
   assert.match(css, /\.operate-menu\s*\{[^}]*right:\s*0;[^}]*max-width:\s*calc\(100vw - 16px\)/);
 });
 
@@ -1126,7 +1126,8 @@ test("operate.html has the Connect my browser menu item, the install steps and t
 
 test("operate.css sizes Agent Chat column responsively (clamp 320-440px, R40) and hugs .canvas-view iframe at 16:9 with own scroll bar (R37)", () => {
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*1fr\s+clamp\(320px,\s*28vw,\s*440px\)/s);
+  // R66 replaced the clamp() column with a 12-column grid: Agent Chat is span 4 (see the R66 tests below)
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
@@ -1236,11 +1237,10 @@ test("Archive this mission, Show archived + Restore, and Clean up old missions..
 
 test("R39: all Trellis, minion, canvas, and extension buttons share one rounded-rectangle radius (8px)", () => {
   const checks = [
-    ["./operate.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./stage-bar.css", /\.stage-bar-btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./mode.css", /\.mode-seg-btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./stop.css", /\.stop-btn\s*\{[^}]*border-radius:\s*8px/s],
-    ["./minion-operate.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
+    ["../../canvas/static/theme/ember.css", /\.btn\s*\{[^}]*border-radius:\s*var\(--rad-sm\)/s],
     ["./welcome.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./mission-setup.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
     ["./team.css", /\.btn\s*\{[^}]*border-radius:\s*8px/s],
@@ -1856,4 +1856,106 @@ test("D34: with no pane chosen the overlord shows the most recently active minio
 test("D34: an attached tab with no picture yet says it is waiting, not that the machine has no browser", () => {
   assert.equal(shotProblem(Object.assign(new Error("E_UNAVAILABLE: Waiting for the first picture of this tab."), { code: "E_UNAVAILABLE" }), "effibit01"), "Waiting for the first picture of this tab.");
   assert.equal(shotProblem({ code: "E_UNAVAILABLE", message: "x" }, "effibit01"), "effibit01 has no browser to show.");
+});
+
+
+// ---- R66 / R63-R65 / R67c: layout and look of the overlord Operation page ---------------------------------------------
+
+const readStatic = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
+
+test("R66: grid areas - LEFT span 8 is the nested grid, RIGHT span 4 is #assist-panel alone and spans every row", () => {
+  const css = readStatic("./operate.css");
+  const html = readStatic("./operate.html");
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px[^}]*padding:\s*24px/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1\s*\/\s*9[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px/s);
+  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*9\s*\/\s*13[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*>\s*#canvas-main\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-bottom\s*>\s*#terminal-panel\s*\{[^}]*grid-column:\s*1\s*\/\s*2/s);
+  assert.match(css, /\.operate-bottom\s*>\s*#canvas-second\s*\{[^}]*grid-column:\s*2\s*\/\s*3/s);
+  // the shell's direct children are .operate-left and #assist-panel, nothing else can enter the right column
+  const main = html.slice(html.indexOf('<main id="operate-root"'), html.indexOf("</main>"));
+  const topLevel = [...main.matchAll(/\n {6}<(div|aside|section) ([^>]*)>/g)].map((m) => m[2]);
+  assert.equal(topLevel.length, 2, `shell children: ${topLevel.join(" | ")}`);
+  assert.match(topLevel[0], /class="operate-left"/);
+  assert.match(topLevel[1], /id="assist-panel"/);
+  const left = main.slice(0, main.indexOf('<aside id="assist-panel"'));
+  for (const id of ["canvas-main", "terminal-panel", "canvas-second", "operate-minimized-strip"]) assert.ok(left.includes(`id="${id}"`), `${id} sits inside the left area`);
+  // chat input stays at the rail's bottom: the slot grows, the context meter comes after it
+  assert.ok(main.indexOf('id="assist-slot"') < main.indexOf('id="context-meter"'));
+  // mobile: one column below ~900px, the chat becomes a normal panel
+  assert.match(css, /@media\s*\(max-width:\s*899px\)[\s\S]*#assist-panel\s*\{[^}]*height:\s*70vh/);
+  // the shared startup picture stays: no new picture files
+  assert.doesNotMatch(html + css, /bg-human|bg-shapes/);
+  assert.match(html, /\.\/background\.css/);
+});
+
+test("R66: the header is a 64px row that never wraps (title left, controls right) plus a 40px step / status row", () => {
+  const css = readStatic("./operate.css");
+  const html = readStatic("./operate.html");
+  assert.match(css, /\.topbar\s*\{[^}]*height:\s*64px[^}]*flex-wrap:\s*nowrap[^}]*padding:\s*0\s+24px/s);
+  assert.match(css, /\.stagebar\s*\{[^}]*height:\s*40px[^}]*padding:\s*0\s+24px/s);
+  const head = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+  assert.ok(head.indexOf('class="topbar-brand"') < head.indexOf('class="topbar-right"'), "title left, controls right");
+  assert.doesNotMatch(head, /id="stage-bar"/, "steps moved out of the title row");
+  const bar = html.slice(html.indexOf('<div class="stagebar'), html.indexOf("</div>\n    </div>", html.indexOf('<div class="stagebar')));
+  for (const id of ["stage-bar", "stop-slot"]) assert.ok(bar.includes(`id="${id}"`), `${id} in the step row`);
+  assert.ok(html.indexOf("</header>") < html.indexOf('<div class="stagebar'));
+  assert.match(css, /\.panel\s*\{[^}]*border-radius:\s*var\(--rad\)/s);
+  assert.match(css, /\.panel-header\s*\{[^}]*padding:\s*14px\s+20px/s);
+});
+
+test("R67: no page-local .btn rules or glass - the shared ember classes carry buttons and panels", () => {
+  const css = readStatic("./operate.css");
+  assert.doesNotMatch(css, /(^|\n)\.btn(-primary|-small)?\s*\{/);
+  assert.doesNotMatch(css, /backdrop-filter/);
+  const html = readStatic("./operate.html");
+  assert.match(html, /id="new-mission-btn"[^>]*class="btn btn-small btn-primary"/);
+});
+
+test("R67c: icon-only and ambiguous controls have a tooltip (title / aria-label)", () => {
+  const html = readStatic("./operate.html");
+  for (const m of html.matchAll(/<button\b[^>]*>/g)) {
+    // buttons with text are labelled by it; the icon-only ones (no text child) must carry a name
+    const open = m[0];
+    const rest = html.slice(m.index + open.length, html.indexOf("</button>", m.index));
+    if (rest.replace(/<svg[\s\S]*?<\/svg>/g, "").trim() === "") assert.match(open, /aria-label=|title=/, `icon-only button: ${open}`);
+  }
+  assert.match(html, /id="refresh-missions-btn"[^>]*title="Refresh missions"/);
+  const sizeMod = readStatic("./card-size.mjs");
+  assert.match(sizeMod, /setAttribute\("title", label\)/);
+});
+
+/** WCAG contrast of the small caption colours the two pages use, over the lightest backdrop the glass can sit on */
+test("R67c: faint small text reaches WCAG AA (>= 4.5:1) on the glass", () => {
+  const theme = readStatic("../../canvas/static/theme/ember.css");
+  const hex = (name) => {
+    const m = theme.match(new RegExp(`${name}:\\s*#([0-9a-fA-F]{6})`));
+    assert.ok(m, `token ${name}`);
+    return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  };
+  const lum = ([r, g, b]) => {
+    const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const over = (fg, alpha, bg) => fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)));
+  // glass = rgba(46,29,20,.60) (+ the .08 cream highlight) over the lightest page tone (the legacy --bg #4a382f)
+  const glass = over([255, 226, 196], 0.08, over([46, 29, 20], 0.6, hex("--bg")));
+  for (const token of ["--text", "--text-dim", "--muted"]) {
+    assert.ok(ratio(hex(token), glass) >= 4.5, `${token} on the glass: ${ratio(hex(token), glass).toFixed(2)}`);
+  }
+  // every caption rule on the two pages uses one of those tokens, never --faint / --text-faint / --off
+  for (const rel of ["./operate.css", "./minion-operate.css", "./kanban.css", "./tabs.css", "./loading.css"]) {
+    const css = readStatic(rel);
+    assert.doesNotMatch(css, /color:\s*var\(--(faint|text-faint)\)/, `${rel} caption colour`);
+  }
+  for (const sel of [".picker-label", ".canvas-empty", ".slot-placeholder", ".show-archived-toggle"]) {
+    const css = readStatic("./operate.css");
+    const m = css.match(new RegExp(`${sel.replace(".", "\\.")}[^{]*\\{[^}]*color:\\s*var\\(--([\\w-]+)\\)`));
+    assert.ok(m && ["text", "text-dim", "muted"].includes(m[1]), `${sel} uses an AA colour (${m?.[1]})`);
+  }
 });

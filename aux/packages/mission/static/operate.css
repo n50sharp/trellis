@@ -13,12 +13,13 @@ body {
   line-height: 1.45;
 }
 
+/* R66: header rows are full-width bars (64px + 40px); the grid below carries the 24px page padding. */
 body {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 0;
+  padding: 0;
   overflow: hidden;
 }
 
@@ -26,46 +27,45 @@ body {
   position: relative;
   z-index: 30;
   overflow: visible;
+  flex: 0 0 64px;
+  height: 64px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  gap: 16px;
+  padding: 0 24px;
+  border-radius: 0;
+  border-width: 0 0 1px;
   max-width: 100%;
-  min-width: 0;
-}
-
-.topbar-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
   min-width: 0;
 }
 
 .topbar-brand,
-.topbar-controls {
+.topbar-controls,
+.topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  gap: 12px;
   min-width: 0;
-  max-width: 100%;
 }
 
-.topbar-controls {
-  width: 100%;
+.topbar-brand {
+  flex: 0 1 auto;
+  white-space: nowrap;
+}
+
+.topbar-right {
+  flex: 0 1 auto;
+  justify-content: flex-end;
 }
 
 .topbar-brand h1 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: 24px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .topbar-brand h1 span {
@@ -73,62 +73,169 @@ body {
 }
 
 .brand-dot {
-  width: 9px;
-  height: 9px;
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--grad);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px rgba(246, 188, 98, 0.45);
 }
 
 .picker-label,
 .muted-note {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-dim);
+  font-size: 12.5px;
 }
 
 select {
-  background: var(--bg-2);
+  background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--rad-sm);
+  height: 32px;
+  padding: 0 10px;
   font: inherit;
-  min-width: 150px;
+  font-family: var(--font-sans);
+  min-width: 140px;
 }
 
-.btn {
+select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* R67: buttons come from the shared theme (.btn, .btn-small, .btn-primary, .ghost, .danger in ember.css). */
+.topbar .btn {
+  white-space: nowrap;
+}
+
+/* R66: row 2, the 40px step / status row */
+.stagebar {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 24px;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  min-width: 0;
+}
+
+/* R67c: an inactive step stays readable (>= 4.5:1) - stage-bar.css fades it with opacity .45, which fails AA */
+.stagebar .stage-bar-btn:disabled {
+  opacity: 1;
+  color: var(--text-dim);
+  border-style: dashed;
+  border-color: var(--line-2);
+  background: transparent;
+}
+
+.stagebar .stage-slot {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+}
+
+.stage-notes {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.stage-notes #stop-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
+.stage-notes #stop-slot .btn,
+.stage-notes #stop-slot button {
+  height: 32px;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* R67: the status counters (counts.mjs writes them before #stop-slot) read as pills with coloured, glowing dots */
+.stagebar .topbar-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.stagebar .topbar-summary .summary-sep {
+  display: none;
+}
+
+.stagebar .topbar-summary .summary-item {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  text-decoration: none;
-  border: 1px solid var(--border-2);
-  border-radius: 8px;
-  padding: 6px 12px;
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-  color: var(--text);
-  background: var(--elev);
-}
-
-.btn:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: var(--grad-btn);
-  border-color: var(--accent);
   color: var(--text);
 }
 
-.btn-small {
-  padding: 4px 10px;
-  font-size: 12px;
+.stagebar .topbar-summary .summary-item::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--off);
+}
+
+.stagebar .topbar-summary .summary-item-mission::before,
+.stagebar .topbar-summary .summary-item-approvals::before {
+  background: var(--attn);
+  box-shadow: 0 0 8px var(--attn);
+}
+
+.stagebar .topbar-summary .summary-item-machines::before {
+  background: var(--ok);
+  box-shadow: 0 0 8px var(--ok);
+}
+
+.stagebar .topbar-summary .count-num {
+  color: var(--text-hi);
+}
+
+/* Terminal bar (terminal.mjs draws it): the same 56px header as the other panels, never wrapping */
+.terminal-panel .term-bar {
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-height: 56px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line-divider);
+}
+
+.terminal-panel .term-title {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-hi);
+}
+
+.terminal-panel .term-controls {
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 6px;
+}
+
+.terminal-panel .term-controls select {
+  min-width: 0;
+  max-width: 120px;
 }
 
 .status-pill,
@@ -138,11 +245,13 @@ select {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg-2);
-  color: var(--text-2);
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .count-pill {
@@ -180,14 +289,14 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
   max-width: 100%;
 }
 
 .stage-slot .stage-bar,
 .stage-slot .stage-bar-wrap {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   max-width: 100%;
   min-width: 0;
 }
@@ -213,7 +322,7 @@ select {
 }
 
 .feedback-line {
-  margin: 0;
+  margin: 8px 24px 0;
   padding: 6px 12px;
   border-radius: 8px;
   font-size: 13px;
@@ -222,36 +331,69 @@ select {
   border: 1px solid var(--border);
 }
 
-/* Mockup layout: left (Main Canvas 3fr over Terminal + Canvas 2 2fr) | full-height Agent Chat 408px */
+/* R66: two grid areas only. LEFT span 8 (.operate-left, a nested grid: Main Canvas on top, the bottom row below) and
+   RIGHT span 4 = #assist-panel, rows 1 / -1, full height down to the 24px page padding. Nothing else enters the right
+   column. minmax(0, 1fr) rows so a tall bottom panel can never open a third row under the rail. */
 .operate-shell {
   position: relative;
   z-index: 1;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr clamp(320px, 28vw, 440px);
-  grid-template-rows: minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  padding: 24px;
 }
 
 .operate-left {
+  grid-column: 1 / 9;
+  grid-row: 1 / -1;
+  --row-main: 1;
+  --row-bottom: 2;
   display: grid;
-  grid-template-rows: 3fr 2fr;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 24px;
   min-height: 0;
   min-width: 0;
 }
 
+/* the bottom wrapper only groups Terminal + Canvas 2 for the min/max code; its panels are cells of .operate-left */
 .operate-bottom {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  min-height: 0;
-  min-width: 0;
+  display: contents;
+}
+
+.operate-left > #canvas-main {
+  grid-column: 1 / -1;
+  grid-row: var(--row-main);
+}
+
+.operate-bottom > #terminal-panel {
+  grid-column: 1 / 2;
+  grid-row: var(--row-bottom);
+}
+
+.operate-bottom > #canvas-second {
+  grid-column: 2 / 3;
+  grid-row: var(--row-bottom);
+}
+
+/* ids carry the cell placement above, so the single-panel / maximized spans are id-level too */
+.operate-bottom.single-visible > #terminal-panel,
+.operate-bottom.single-visible > #canvas-second,
+.operate-left.has-maximized .operate-bottom > #terminal-panel,
+.operate-left.has-maximized .operate-bottom > #canvas-second {
+  grid-column: 1 / -1;
+}
+
+#assist-panel {
+  grid-column: 9 / 13;
+  grid-row: 1 / -1;
 }
 
 .panel {
-  border-radius: 12px;
+  border-radius: var(--rad);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -268,17 +410,18 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
+  gap: 10px;
+  min-height: 56px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line-divider);
 }
 
 .panel-header h2,
 .panel-header h3 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-hi);
 }
 
 .canvas-controls {
@@ -298,7 +441,7 @@ select {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: var(--bg-2);
+  background: var(--inset);
 }
 
 .canvas-view iframe {
@@ -343,15 +486,38 @@ select {
   font-size: 13px;
 }
 
+/* R67: empty state = 44px icon ring + line + hint. The text is set by operate.mjs through textContent, so the icon is
+   a ::before; --text-dim keeps the caption above WCAG AA (4.5:1) on the glass. */
 .canvas-empty {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   text-align: center;
-  padding: 16px;
-  color: var(--muted);
-  font-size: 13px;
+  padding: 20px;
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.canvas-empty::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background:
+    radial-gradient(circle, var(--accent) 0 4px, transparent 5px),
+    radial-gradient(circle, transparent 0 11px, var(--accent-soft) 12px),
+    var(--accent-soft);
+}
+
+.canvas-empty[hidden] {
+  display: none;
 }
 
 .terminal-slot,
@@ -364,7 +530,16 @@ select {
 }
 
 .assist-panel {
-  height: 100%;
+  min-height: 0;
+}
+
+.assist-panel .assist-slot {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.panel.terminal-panel > .terminal-slot {
+  flex: 1;
   min-height: 0;
 }
 
@@ -440,32 +615,57 @@ select {
 }
 
 .slot-placeholder {
-  padding: 16px;
-  color: var(--muted);
+  padding: 20px;
+  color: var(--text-dim);
   font-size: 13px;
 }
 
-@media (max-width: 900px) {
+/* header: the 64px row never wraps, so the secondary controls give way first */
+@media (max-width: 1100px) {
+  .topbar .picker-label,
+  .topbar .show-archived-toggle,
+  #refresh-missions-btn {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .topbar .owner-badge,
+  #new-mission-btn {
+    display: none;
+  }
+}
+
+/* one column below ~900px: Agent Chat becomes a normal full-width panel */
+@media (max-width: 899px) {
   body {
     height: auto;
+    min-height: 100vh;
     overflow: auto;
   }
-  .operate-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto;
+  .topbar,
+  .stagebar {
+    padding: 0 16px;
   }
+  .stagebar {
+    overflow-x: auto;
+  }
+  .operate-shell,
   .operate-left {
-    grid-template-rows: 420px 360px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
-  .operate-bottom {
-    grid-template-columns: 1fr;
-    grid-template-rows: 300px 300px;
+  .operate-shell {
+    padding: 16px;
   }
-  .assist-panel {
-    height: 420px;
+  .operate-left > .panel,
+  .operate-bottom > .panel {
+    min-height: 300px;
   }
-  .assist-slot.assist-panel {
-    height: 100%;
+  #assist-panel {
+    height: 70vh;
+    min-height: 420px;
   }
 }
 
@@ -711,16 +911,18 @@ select {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid var(--border-2);
+  border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--elev);
-  color: var(--text);
+  background: transparent;
+  color: var(--text-dim);
   font: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
   padding: 4px 7px;
   line-height: 1;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
 .card-size-btn {
@@ -730,11 +932,21 @@ select {
 
 .card-size-chip {
   padding: 5px 10px;
+  border-color: var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .card-size-btn:hover,
 .card-size-chip:hover {
-  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--line);
+  color: var(--text-hi);
+}
+
+.card-size-btn:active,
+.card-size-chip:active {
+  transform: scale(0.95);
 }
 
 .card-size-btn:focus-visible,
@@ -749,27 +961,40 @@ select {
 }
 
 .minimized-strip {
+  grid-column: 1 / -1;
+  grid-row: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--card);
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--rad);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
 }
 
 .minimized-strip[hidden] {
   display: none !important;
 }
 
+/* min/max states of the nested left grid (card-size.mjs toggles these classes). The strip takes row 1, the visible
+   panels move to the rows below it. */
 .operate-left.has-strip {
-  grid-template-rows: auto 3fr 2fr;
+  --row-main: 2;
+  --row-bottom: 3;
+  grid-template-rows: auto repeat(2, minmax(0, 1fr));
 }
 
 .operate-left.has-maximized,
 .operate-left.has-minimized {
+  --row-main: 2;
+  --row-bottom: 2;
   grid-template-rows: auto minmax(0, 1fr);
+}
+
+.operate-left.has-maximized > .panel,
+.operate-left.has-maximized .operate-bottom > .panel {
+  grid-column: 1 / -1;
 }
 
 .operate-left.has-maximized.all-minimized,
@@ -777,9 +1002,8 @@ select {
   grid-template-rows: auto;
 }
 
-.operate-bottom.single-visible {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+.operate-left.has-minimized > #canvas-main {
+  grid-row: 2;
 }
 
 .panel.is-minimized,
@@ -788,6 +1012,5 @@ select {
 }
 
 .panel.is-maximized {
-  height: 100%;
   min-height: 0;
 }

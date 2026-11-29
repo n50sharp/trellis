@@ -6,6 +6,7 @@
 // embedded for the selected pane, with Take over / Hand back inside it. All of it talks to this page's own loopback server.
 // All text goes in through textContent.
 
+import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { createRestartController } from "./restart.mjs";
 
@@ -71,6 +72,88 @@ export function localOpenAppFetch(doFetch, getNode, getName) {
     }
     return doFetch(url, init);
   };
+}
+
+
+const TASKS_CARD_TITLE = "Assigned tasks";
+
+/** Rename the overlord's "Canvas 2" card (the id Assigned tasks is mounted under) in a label or chip text. */
+function renameTasksCard(text) {
+  return typeof text === "string" ? text.replace("Canvas 2", TASKS_CARD_TITLE) : text;
+}
+
+/**
+ * R64: mount card-size.mjs (the overlord's minimize / maximize code) on the minion page. Terminal's buttons go into the
+ * Terminal bar once terminal.mjs has drawn it (the mount shim runs on its own).
+ */
+export function mountMinionCardSize(doc, byId) {
+  const tasksPanel = byId("tasks-panel");
+  const query = (sel) => doc.querySelector?.(sel) ?? doc.body?.querySelector?.(sel) ?? null;
+  const handle = mountCardSize(doc, {
+    leftEl: query(".operate-left"),
+    bottomEl: query(".operate-bottom"),
+    stripEl: byId("operate-minimized-strip"),
+    cards: {
+      main: { panel: byId("canvas-main"), slot: byId("card-size-slot-main") },
+      terminal: { panel: byId("terminal-panel") },
+      second: { panel: tasksPanel, slot: byId("card-size-slot-tasks") },
+    },
+  });
+  const walk = (n, fn) => {
+    for (const c of n?.children ?? []) {
+      fn(c);
+      walk(c, fn);
+    }
+  };
+  const relabel = () => {
+    for (const root of [byId("card-size-slot-tasks"), byId("operate-minimized-strip")]) {
+      walk(root, (node) => {
+        for (const attr of ["title", "aria-label"]) {
+          const v = node.getAttribute?.(attr);
+          if (v && v.includes("Canvas 2")) node.setAttribute(attr, renameTasksCard(v));
+        }
+        if (node.tagName === "SPAN" && node.textContent === "Canvas 2") node.textContent = TASKS_CARD_TITLE;
+      });
+    }
+  };
+  relabel();
+  // card-size.mjs rewrites its labels on every state change: follow it after each of its buttons (and a strip chip)
+  // has run its own handler, and through a MutationObserver where there is one.
+  const sizeButtons = [];
+  for (const root of [byId("card-size-slot-main"), byId("card-size-slot-tasks"), handle?.terminalActions]) {
+    walk(root, (n) => n.tagName === "BUTTON" && sizeButtons.push(n));
+  }
+  for (const b of sizeButtons) b.addEventListener?.("click", relabel);
+  byId("operate-minimized-strip")?.addEventListener?.("click", relabel);
+  const win = doc.defaultView;
+  const Observer = win?.MutationObserver ?? (typeof MutationObserver === "function" ? MutationObserver : null);
+  const observers = [];
+  if (Observer) {
+    for (const target of [byId("card-size-slot-tasks"), byId("operate-minimized-strip")]) {
+      if (!target) continue;
+      const mo = new Observer(relabel);
+      mo.observe(target, { subtree: true, childList: true, attributes: true, attributeFilter: ["title", "aria-label"] });
+      observers.push(mo);
+    }
+  }
+  // Terminal: put the buttons into terminal.mjs's bar as soon as it exists
+  const actions = handle?.terminalActions ?? null;
+  const slot = byId("terminal-slot");
+  const attach = () => {
+    const bar = slot?.querySelector?.(".term-controls") ?? null;
+    if (!actions || !bar) return false;
+    bar.append(actions);
+    return true;
+  };
+  if (actions && slot && !attach() && Observer) {
+    const mo = new Observer(() => {
+      if (attach()) mo.disconnect();
+    });
+    mo.observe(slot, { subtree: true, childList: true });
+    observers.push(mo);
+  }
+  const destroy = handle?.destroy;
+  return handle ? { ...handle, destroy() { for (const o of observers) o.disconnect?.(); destroy?.call(handle); } } : handle;
 }
 
 /** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, pollMs }. pollMs 0 turns the refresh timer off. */
@@ -309,7 +392,11 @@ export function mountMinionOperate(opts = {}) {
         dom.linkState.className = `status-pill state-${state}`;
         dom.linkState.dataset.state = state;
       }
-      if (dom.login) dom.login.textContent = flow?.login || "—";
+      if (dom.login) {
+        // R63: no unlabelled "-" pill; the badge shows only once the owner's login is known
+        dom.login.textContent = flow?.login || "";
+        dom.login.hidden = !flow?.login;
+      }
     } catch {
       /* the badge keeps its last text */
     }
@@ -493,6 +580,12 @@ export function mountMinionOperate(opts = {}) {
     }
   });
 
+  // R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize / maximize buttons (card-size.mjs, the same
+  // module and classes). Agent Chat keeps no size buttons (the layout never shrinks the rail). card-size.mjs knows the
+  // overlord's three cards by id (main, terminal, second); the minion's bottom-right panel is Assigned tasks, so it is
+  // mounted as the "second" card and its labels are renamed below.
+  const cardSizeHandle = mountMinionCardSize(doc, byId);
+
   // Agent Chat: the shared panel, a fixed box with its input at the bottom.
   let assistHandle = null;
   const mountAssistFn = opts.mountAssist;
@@ -536,13 +629,21 @@ export function mountMinionOperate(opts = {}) {
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
       openApp?.close?.();
       assistHandle?.close?.();
+      cardSizeHandle?.destroy?.();
     },
+    cardSize: cardSizeHandle,
   };
 }
 
 if (typeof document !== "undefined" && document.getElementById("operate-root")) {
   import("./flow-nav.mjs")
-    .then((m) => m.mountFlowNav(document.getElementById("flow-slot"), { current: "operate" }))
+    .then((m) => {
+      const bar = m.mountFlowNav(document.getElementById("flow-slot"), { current: "operate" });
+      // R63: the steps are the second header line; flow-nav hides itself once setup is complete, this row keeps it
+      return bar?.ready?.then(() => {
+        if (bar.nav) bar.nav.hidden = false;
+      });
+    })
     .catch(() => {});
   Promise.all([import("./assist-panel.mjs").catch(() => null), import("./open-app.mjs").catch(() => null)]).then(([assist, app]) =>
     mountMinionOperate({ ...(assist ? { mountAssist: assist.mountAssist } : {}), ...(app ? { mountOpenApp: app.mountOpenApp } : {}) }),

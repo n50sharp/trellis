@@ -10,7 +10,7 @@
 }
 .kanban-minion-chip.online .kanban-minion-status { color: var(--ok-text); }
 .kanban-minion-chip.offline .kanban-minion-status { color: var(--off-text); }
-.kanban-minion-task { font-family: var(--font-mono); color: var(--faint); }
+.kanban-minion-task { font-family: var(--font-mono); color: var(--text-dim); }
 
 .kanban-minion {
   font: inherit; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer;
@@ -42,7 +42,7 @@
 .kanban-degraded { color: var(--attn-text); border: 1px solid var(--attn); }
 .kanban-progress, .kanban-step { margin: 0; font-size: 0.85em; overflow-wrap: anywhere; }
 .kanban-progress { color: var(--text-2); }
-.kanban-step { color: var(--faint); font-family: var(--font-mono); }
+.kanban-step { color: var(--text-dim); font-family: var(--font-mono); }
 .kanban-chat-link { color: var(--link); font-size: 0.85em; }
 .kanban-error { color: var(--block-text); }
 .kanban-empty { color: var(--muted); }

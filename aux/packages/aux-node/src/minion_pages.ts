@@ -38,6 +38,7 @@ const PAGES: Record<string, string> = {
   "flow-nav.mjs": "flow-nav.mjs", // replaced by the minion bar (MINION_UI_FILES): Welcome, Join, Operation
   "flow-nav.css": "flow-nav.css",
   "assist-panel.mjs": "assist-panel.mjs",
+  "card-size.mjs": "card-size.mjs", // R64: minion-operate.mjs imports it for the panel minimize / maximize buttons
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "assist-panel.css": "assist-panel.css",
   "version-label.mjs": "version-label.mjs",

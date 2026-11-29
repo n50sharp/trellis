@@ -202,7 +202,7 @@ test("minion-operate.html: ember theme, assist-panel.css, no plan board, team or
   assert.match(html, /href="\/get\/trellis-browser-ext\.zip"/);
   assert.match(html, /Reset setup/);
   assert.match(html, /Owner and AI/);
-  assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission|Terminal/i);
+  assert.doesNotMatch(html, /Mission Plan|Plan &amp; approvals|new-mission/i);
   assert.doesNotMatch(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /innerHTML/);
   assert.doesNotMatch(readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8"), /url\(|#[0-9a-f]{3,6}\b/i);
 });
@@ -567,35 +567,174 @@ test("R44: two screens on the minion page follow one shared canvas pane; an agen
   pb.close();
 });
 
-test("R46: minion-operate.css stretches Main Canvas card to full row height like Agent Chat while keeping 16:9 canvas-view scroll (R37)", () => {
+test("R46/R66: minion-operate.css keeps the 16:9 canvas-view scroll (R37) and the Main Canvas fills its nested-grid cell", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/s);
-  assert.match(css, /\.operate-shell\s*\{[^}]*align-items:\s*stretch/s);
-  assert.match(css, /\.canvas-panel\s*\{[^}]*height:\s*100%/s);
-  assert.match(css, /\.canvas-panel\s*\{[^}]*align-self:\s*stretch/s);
   assert.match(css, /\.canvas-view\s*\{[^}]*flex:\s*1/s);
   assert.match(css, /\.canvas-view\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*width:\s*100%/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
   assert.match(css, /\.canvas-view\s+iframe\s*\{[^}]*height:\s*auto/s);
+  assert.match(css, /\.operate-left\s*>\s*#canvas-main\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s);
 });
 
-test("D22: minion-operate.css keeps html/body/shell definite height chain and spans Main Canvas + Agent Chat full height even when Terminal is injected", () => {
+test("D22/R66: html/body/shell keep a definite height chain; the shell is the 12-column grid with 24px gap and padding", () => {
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
-  // Definite height chain: html/body 100% -> body 100vh flex column -> .operate-shell flex:1 min-height:0
   assert.match(css, /html,\s*body\s*\{[^}]*height:\s*100%/s);
   assert.match(css, /body\s*\{[^}]*height:\s*100vh[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
   assert.match(css, /\.operate-shell\s*\{[^}]*flex:\s*1[^}]*min-height:\s*0/s);
-  assert.match(css, /\.operate-shell\s*\{[^}]*grid-auto-rows:\s*minmax\(0,\s*1fr\)/s);
-
-  // When R38 injects #terminal-panel as 4th child of .operate-shell, Tasks + Terminal share col 1 (2 bounded 1fr rows)
-  // while Main Canvas (col 2) and Agent Chat (col 3) span grid-row: 1 / -1 so Terminal never squashes row 1.
-  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/s);
-  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.terminal-panel\s*\{[^}]*grid-column:\s*1[^}]*grid-row:\s*2[^}]*min-height:\s*0/s);
-  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.terminal-panel\s*>\s*\.terminal-slot[^{]*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*1[^}]*min-height:\s*0/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(css, /\.operate-shell\s*\{[^}]*gap:\s*24px[^}]*padding:\s*24px/s);
   assert.match(css, /\.terminal-slot\s*>\s*\.term-root\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
-  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.canvas-panel\s*\{[^}]*grid-column:\s*2[^}]*grid-row:\s*1\s*\/\s*-1/s);
-  assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.assist-panel\s*\{[^}]*grid-column:\s*3[^}]*grid-row:\s*1\s*\/\s*-1/s);
+});
+
+/** the R66 grid contract, read from the page itself: two areas only, the right one is Agent Chat from row 1 to the last */
+test("R66: grid areas - LEFT span 8 holds the nested grid, RIGHT span 4 is #assist-panel alone, rows 1 / -1", () => {
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(css, /#assist-panel\s*\{[^}]*grid-column:\s*9\s*\/\s*13[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-column:\s*1\s*\/\s*9[^}]*grid-row:\s*1\s*\/\s*-1/s);
+  assert.match(css, /\.operate-left\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)[^}]*gap:\s*24px/s);
+  // the shell has exactly two direct children: .operate-left and #assist-panel
+  const main = html.slice(html.indexOf('<main id="operate-root"'), html.indexOf("</main>"));
+  const topLevel = [...main.matchAll(/\n {6}<(div|aside|section) ([^>]*)>/g)].map((m) => m[2]);
+  assert.equal(topLevel.length, 2, `shell children: ${topLevel.join(" | ")}`);
+  assert.match(topLevel[0], /class="operate-left"/);
+  assert.match(topLevel[1], /id="assist-panel"/);
+  // Main Canvas on top, then Terminal + Assigned tasks as the bottom row, all inside .operate-left
+  const left = main.slice(0, main.indexOf('<aside id="assist-panel"'));
+  for (const id of ["canvas-main", "terminal-panel", "tasks-panel"]) assert.ok(left.includes(`id="${id}"`), `${id} inside the left area`);
+  assert.ok(left.indexOf('id="canvas-main"') < left.indexOf('id="terminal-panel"'));
+  assert.ok(left.indexOf('id="terminal-panel"') < left.indexOf('id="tasks-panel"'));
+  // mobile: one column below ~900px
+  assert.match(css, /@media\s*\(max-width:\s*899px\)/);
+  // the page keeps the shared startup picture: no bg-human / bg-shapes files are linked by the page
+  assert.doesNotMatch(html + css, /bg-human|bg-shapes/);
+  assert.match(html, /\.\/background\.css/);
+});
+
+test("R63: minion header is two rows - the title alone on line 1 (64px, no wrap), Welcome / Join / Operation steps on line 2 (40px)", () => {
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(css, /\.topbar\s*\{[^}]*height:\s*64px[^}]*flex-wrap:\s*nowrap/s);
+  assert.match(css, /\.stepsbar\s*\{[^}]*height:\s*40px/s);
+  const brand = html.slice(html.indexOf('<div class="topbar-brand">'), html.indexOf("</div>", html.indexOf('<div class="topbar-brand">')));
+  assert.match(brand, /<h1>Trellis minion beta/);
+  assert.doesNotMatch(brand, /role-pill|status-pill|link-state|Minion<\/span>/, "nothing but the dot and the title next to it");
+  const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+  assert.doesNotMatch(header, /id="flow-slot"|id="link-state"/);
+  const steps = html.slice(html.indexOf('<div class="stepsbar'), html.indexOf("</div>", html.indexOf('id="link-state"')));
+  assert.match(steps, /id="flow-slot"/);
+  assert.match(steps, /id="link-state"/);
+  assert.ok(html.indexOf("</header>") < html.indexOf('<div class="stepsbar'), "steps row sits below the title row");
+});
+
+test("R63: no unlabelled '-' pill - the owner badge is hidden until the login is known, then shows it", async () => {
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="owner-login"[^>]*\bhidden\b[^>]*><\/span>/);
+  assert.doesNotMatch(html, /id="owner-login"[^>]*>\s*[—-]\s*</);
+  const d = makeDom();
+  d.login.hidden = true;
+  const noLogin = mountMinionOperate({ doc: d.doc, pollMs: 0, fetch: fakeFetch({ "GET /mission/api/flow": () => ({ status: 200, body: { join: { state: "none" } } }) }) });
+  await noLogin.ready;
+  assert.equal(d.login.hidden, true);
+  assert.equal(d.login.textContent ?? "", "");
+  noLogin.close();
+  const d2 = makeDom();
+  d2.login.hidden = true;
+  const withLogin = mountMinionOperate({ doc: d2.doc, pollMs: 0, fetch: fakeFetch({ "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) }) });
+  await withLogin.ready;
+  assert.equal(d2.login.hidden, false);
+  assert.equal(d2.login.textContent, "sam");
+  withLogin.close();
+});
+
+function addPanels(d) {
+  const { doc } = d;
+  const mk = (tag, id, cls = "", parent = doc.body) => {
+    const e = doc.createElement(tag);
+    if (id) e.id = id;
+    if (cls) e.className = cls;
+    parent.appendChild(e);
+    return e;
+  };
+  const left = mk("div", "", "operate-left");
+  const strip = mk("div", "operate-minimized-strip", "minimized-strip", left);
+  strip.hidden = true;
+  const main = mk("section", "canvas-main", "card panel", left);
+  const mainSlot = mk("span", "card-size-slot-main", "card-size-actions", main);
+  const bottom = mk("div", "", "operate-bottom", left);
+  const term = mk("section", "terminal-panel", "card panel terminal-panel", bottom);
+  const termSlot = mk("div", "terminal-slot", "terminal-slot", term);
+  const tasks = mk("section", "tasks-panel", "card panel tasks-panel", bottom);
+  const tasksSlot = mk("span", "card-size-slot-tasks", "card-size-actions", tasks);
+  const chat = mk("aside", "assist-panel", "card panel assist-panel");
+  return { left, strip, main, mainSlot, bottom, term, termSlot, tasks, tasksSlot, chat };
+}
+
+test("R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize / maximize buttons (card-size.mjs); Agent Chat gets none", async () => {
+  const d = makeDom();
+  const p = addPanels(d);
+  const page = mountMinionOperate({ doc: d.doc, pollMs: 0, fetch: fakeFetch({}) });
+  await page.ready;
+  const btns = (el) => el.querySelectorAll(".card-size-btn");
+  assert.deepEqual(btns(p.main).map((b) => b.dataset.cardAction), ["minimize", "maximize"]);
+  assert.deepEqual(btns(p.tasks).map((b) => b.dataset.cardAction), ["minimize", "maximize"]);
+  assert.equal(btns(p.chat).length, 0, "Agent Chat keeps no size buttons");
+  // icon-only buttons carry a name for tooltips and screen readers, and the tasks card is called by its own name
+  for (const b of [...btns(p.main), ...btns(p.tasks)]) {
+    assert.ok(b.getAttribute("title") && b.getAttribute("aria-label"), "icon-only button needs title and aria-label");
+  }
+  assert.match(btns(p.tasks)[0].getAttribute("aria-label"), /^Minimize Assigned tasks$/);
+  assert.match(btns(p.tasks)[1].getAttribute("title"), /^Maximize Assigned tasks$/);
+  // Terminal: card-size's actions are the terminal bar's, appended to .term-controls once terminal.mjs has drawn it
+  const bar = d.doc.createElement("div");
+  bar.className = "term-controls";
+  p.termSlot.appendChild(bar);
+  const actions = page.cardSize.terminalActions;
+  assert.ok(actions, "the terminal card has an actions slot");
+
+  // minimize Assigned tasks: the panel goes, a chip in the strip brings it back, the layout classes follow
+  btns(p.tasks)[0].click();
+  assert.equal(p.tasks.hidden, true);
+  assert.ok(p.tasks.classList.contains("is-minimized"));
+  assert.equal(p.strip.hidden, false);
+  const chip = p.strip.querySelector(".card-size-chip");
+  assert.match(chip.getAttribute("aria-label"), /^Restore Assigned tasks$/);
+  assert.ok(p.left.classList.contains("has-strip"));
+  assert.ok(p.bottom.classList.contains("single-visible"), "Terminal takes the whole bottom row");
+  chip.click();
+  assert.equal(p.tasks.hidden, false);
+  assert.equal(p.strip.hidden, true);
+
+  // maximize Main Canvas: Terminal and tasks fold into the strip; the second click restores
+  btns(p.main)[1].click();
+  assert.ok(p.left.classList.contains("has-maximized"));
+  assert.equal(p.tasks.hidden, true);
+  assert.equal(p.term.hidden, true);
+  assert.match(p.strip.querySelectorAll(".card-size-chip").map((c) => c.textContent).join(" "), /Assigned tasks/);
+  assert.doesNotMatch(p.strip.querySelectorAll(".card-size-chip").map((c) => c.textContent).join(" "), /Canvas 2/);
+  btns(p.main)[1].click();
+  assert.equal(p.tasks.hidden, false);
+  assert.equal(p.term.hidden, false);
+  assert.equal(page.cardSize.getState().maximized, null);
+  page.close();
+});
+
+test("R64: the minion page runs the overlord's code - it imports card-size.mjs and carries no second copy of the min/max logic", () => {
+  const js = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  assert.match(js, /import \{ mountCardSize \} from "\.\/card-size\.mjs"/);
+  assert.doesNotMatch(js, /is-minimized|is-maximized|has-maximized/);
+  for (const cls of [".card-size-actions", ".card-size-btn", ".card-size-chip", ".minimized-strip"]) assert.ok(css.includes(cls), `${cls} styled`);
+});
+
+test("R65/R67: panel look - 14px radius, 20px padding, glass from the shared theme, no page-local .btn", () => {
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  assert.match(css, /\.panel\s*\{[^}]*border-radius:\s*var\(--rad\)/s);
+  assert.match(css, /\.panel-header\s*\{[^}]*padding:\s*14px\s+20px/s);
+  assert.doesNotMatch(css, /(^|\n)\.btn\s*\{/, "buttons come from ember.css");
+  assert.doesNotMatch(css, /backdrop-filter/, "glass comes from ember.css");
 });
 
 test("R58: Menu stays secondary, .btn-primary and .btn:disabled rules exist, and canvas inputs match small button height", () => {
@@ -606,8 +745,18 @@ test("R58: Menu stays secondary, .btn-primary and .btn:disabled rules exist, and
   assert.doesNotMatch(menuMatch[0], /\bbtn-primary\b/);
 
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
-  assert.match(css, /\.btn-primary\s*\{[^}]*background:\s*var\(--grad-btn\)[^}]*border-color:\s*var\(--accent\)[^}]*color:\s*var\(--text\)/s);
-  assert.match(css, /\.btn:disabled\s*\{[^}]*opacity:\s*0?\.45[^}]*cursor:\s*not-allowed/s);
-  assert.match(css, /\.btn:disabled:hover\s*\{[^}]*border-color:\s*var\(--border-2\)/s);
-  assert.match(css, /\.canvas-controls\s+select,\s*\.canvas-controls\s+input\s*\{[^}]*font-size:\s*13px[^}]*padding:\s*4px\s+10px/s);
+  const theme = readFileSync(new URL("../../canvas/static/theme/ember.css", import.meta.url), "utf8");
+  assert.match(theme, /\.btn\.btn-primary\s*\{[^}]*background:\s*linear-gradient/s);
+  assert.match(theme, /\.btn:disabled\s*\{[^}]*opacity:\s*0?\.45[^}]*cursor:\s*not-allowed/s);
+  assert.match(css, /\.canvas-controls\s+select,\s*\.canvas-controls\s+input\s*\{[^}]*font-size:\s*13px[^}]*height:\s*32px/s);
+});
+
+test("every module the minion page imports is on the minion page server whitelist (R64 card-size.mjs)", () => {
+  // A static import the minion server answers 404 aborts the whole module graph, so nothing on the page would run.
+  const pagesSrc = readFileSync(new URL("../../aux-node/src/minion_pages.ts", import.meta.url), "utf8");
+  const served = new Set([...pagesSrc.matchAll(/^\s*"([^"]+)":\s*"[^"]+",/gm)].map((m) => m[1]));
+  const src = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
+  const imports = [...src.matchAll(/^import\s[^;]*?from\s+"\.\/([^"]+)";/gms)].map((m) => m[1]);
+  assert.ok(imports.includes("card-size.mjs"), "minion-operate.mjs imports card-size.mjs");
+  for (const name of imports) assert.ok(served.has(name), `${name} is imported by minion-operate.mjs but not served by minion_pages.ts`);
 });
