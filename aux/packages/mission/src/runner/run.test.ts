@@ -358,3 +358,48 @@ test("attached browser tabs: the step agent lists and drives its mission's tab, 
   assert.equal(h.mr.missionOfAgent("m1"), undefined); // the run is over
   assert.equal(h.mr.currentMission(), undefined);
 });
+
+// card t_05039a98 (R50): work taken from Agent Chat has no planned app; the agent gets the steps and the watch note and runs without a pane
+test("chat work task: no app is needed, the agent turn gets the steps, the watch note and the report-when line, and no pane is opened or closed", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "load is 1.2" }));
+  await h.runner.assign({
+    task_id: "w1",
+    run_id: "run-w1",
+    mission_id: "mis-1",
+    body: JSON.stringify({ mission_id: "mis-1", chat_work: true, instruction: "Monitor the Linux machine", steps: ["Open the VAOS apps", "Watch the load"], watch: { every_minutes: 5 }, report_when: "the load is above 8" }),
+  } as never);
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 0);
+  assert.equal(h.turns.length, 1);
+  assert.deepEqual(h.turns[0]!.tools, [...MISSION_TOOLS]);
+  const prompt = String((h.turns[0] as { prompt?: string; text?: string }).prompt ?? (h.turns[0] as { text?: string }).text ?? JSON.stringify(h.turns[0]));
+  assert.match(prompt, /Instruction: Monitor the Linux machine/);
+  assert.match(prompt, /1\. Open the VAOS apps/);
+  assert.match(prompt, /2\. Watch the load/);
+  assert.match(prompt, /re-checks every 5 minutes/);
+  assert.match(prompt, /the load is above 8/);
+  assert.deepEqual(h.closed, []);
+  // a watch job's first look is progress, not the end: the mission stays running while the watch lives
+  assert.ok(!h.sent.some((s) => s.kind === "task.result"));
+  assert.ok(h.sent.some((s) => s.kind === "task.progress" && /watching/.test(String(s.payload["text"]))));
+});
+
+test("chat work task without watch: the result is sent as done (a one-off job ends)", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "disk is fine" }));
+  await h.runner.assign({ task_id: "w2", run_id: "run-w2", mission_id: "mis-1", body: JSON.stringify({ mission_id: "mis-1", chat_work: true, instruction: "check the disk" }) } as never);
+  await h.runner.idle();
+  await tick();
+  const r = h.sent.find((s) => s.kind === "task.result");
+  assert.ok(r);
+  assert.equal(r!.payload["outcome"], "done");
+});
+
+test("a task without an app and without chat_work is still blocked (app_unavailable)", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "x" }));
+  await h.runner.assign({ task_id: "w2", run_id: "run-w2", mission_id: "mis-1", body: JSON.stringify({ mission_id: "mis-1", instruction: "do it" }) } as never);
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.turns.length, 0);
+  assert.ok(h.sent.some((s) => s.kind === "task.blocked"));
+});

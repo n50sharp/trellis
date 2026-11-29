@@ -280,3 +280,32 @@ test("main machine steps go through the mission runner when the overlord has one
     await h.close();
   }
 });
+
+test("R50: a chat watch task is never reclaimed across 3+ checks (real DispatchLoop.tick, fake clock); stop ends it as done", async () => {
+  const core = new FakeCore("overlord", { node_id: "ryzen", nodes: [], health: [] });
+  let clock = Date.parse("2026-11-29T10:00:00Z");
+  const h = (await startFleet({ core: null, fleetCore: core, stateDir: tmp(), configDir: tmp(), tickMs: 3_600_000, now: () => new Date(clock) })) as FleetHandle;
+  try {
+    const q = h.tasks!;
+    const body = JSON.stringify({ chat_work: true, instruction: "Monitor the load", watch: { every_minutes: 5 } });
+    const { task } = (await q.create({ idempotency_key: "w1", title: "Monitor the load", body, assignee: "minion:n1", mission_id: "m1" })) as { task: { task_id: string } };
+    const id = task.task_id;
+    await q.record("task_claimed", { task_id: id, run_id: "r1", mission_id: "m1", claimed_by: "n1", lease_expires: new Date(clock + 90_000).toISOString() });
+    // the minion's first look: progress without a lease (the minion has released it)
+    await q.record("task_progress", { task_id: id, run_id: "r1", mission_id: "m1", text: "First look done; watching." });
+    for (let check = 1; check <= 4; check++) {
+      clock += 5 * 60_000; // one watch interval, far past lease + 30 s grace
+      await h.tick();
+      const t = q.get({ task_id: id }).task;
+      assert.equal(t.state, "running", `check ${check}: still running`);
+      assert.equal(t.failures, 0);
+    }
+    // stop: the mission service ends the task as done
+    await q.record("task_result", { task_id: id, run_id: "r1", mission_id: "m1", outcome: "done", result_ref: "sha256:" + "a".repeat(64) });
+    clock += 10 * 60_000;
+    await h.tick();
+    assert.equal(q.get({ task_id: id }).task.state, "done");
+  } finally {
+    await h.close();
+  }
+});

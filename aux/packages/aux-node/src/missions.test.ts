@@ -455,3 +455,89 @@ test("R45: Agent Chat lists a task assigned minion:<own node id> as the main mac
     await h.close();
   }
 });
+
+// card t_05039a98 (R50): the REAL overlord mission service takes chat work: a task on the machine under the mission, draft -> running, a finding for an alert
+test("overlord: web.takeWork makes the task (kanban card with the machine) and starts a draft mission; recordFinding lands in the mission's findings", async () => {
+  const core = new FakeCore("overlord");
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const created = (await web.createMission({ text: "Keep the Linux machine healthy" }, "human:owner")) as { mission: { mission_id: string } };
+    const id = created.mission.mission_id;
+    const r = await web.takeWork({ mission_id: id, node: "n1", machine_name: "effibit01", request: { instruction: "Monitor the load", steps: ["Open VAOS"], watch: { every_minutes: 5 }, report_when: "load above 8" }, by: "human:owner" });
+    assert.equal(r.was, "draft");
+    assert.equal(web.getPlan(id).mission.state, "running");
+    await h.poll();
+    const task = core.ledger.find((e: any) => e.kind === "task_assigned" && e.payload.mission_id === id) as any;
+    assert.ok(task, "the task is in the ledger under the mission");
+    assert.equal(task.payload.assignee, "minion:n1");
+    const body = JSON.parse(task.payload.body ?? "{}");
+    assert.deepEqual(body.steps, ["Open VAOS"]);
+    assert.equal(body.chat_work, true);
+    const f = await web.recordFinding({ mission_id: id, task_id: r.task_id, text: "effibit01 agent: load above 8 (now 9.4)" });
+    assert.ok(f.finding_id);
+    assert.ok(web.missionStatus(id).findings.some((x: any) => /now 9\.4/.test(x.text)));
+    // a second job on the running mission: another task, state unchanged
+    const r2 = await web.takeWork({ mission_id: id, node: "n2", machine_name: "ryzen", request: { instruction: "check disk" } });
+    assert.equal(r2.was, "running");
+    assert.notEqual(r2.task_id, r.task_id);
+  } finally {
+    await h.close();
+  }
+});
+
+// card t_05039a98 rework: a watch job keeps the mission running across several checks (progress, never a result), and judging
+// starts only when the watch ends (cancelWorkTask closes the task). Real FindingsConsumer + queue; fake fleet port only.
+test("overlord: a watch task stays running across checks (mission stays running, alert is a finding); ending the watch moves the mission to judging", async () => {
+  const core = new FakeCore("overlord");
+  const stateDir = tmp();
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const id = ((await web.createMission({ text: "Keep the Linux machine healthy" }, "human:owner")) as { mission: { mission_id: string } }).mission.mission_id;
+    const q = new FleetTasks({ store: new TaskStore(path.join(stateDir, "fleet.db")), append: (evs) => core.ledgerAppend(evs) });
+    const r = await web.takeWork({ mission_id: id, node: "n1", machine_name: "effibit01", request: { instruction: "Monitor the load", watch: { every_minutes: 5 }, report_when: "load above 8" } });
+    const runId = "run-1";
+    const lines = async (kind: string, payload: Record<string, unknown>) => { await q.record(kind as never, { task_id: r.task_id, ...(kind === "task_claimed" ? {} : { run_id: runId }), mission_id: id, ...payload }); await h.poll(); };
+    await lines("task_claimed", { claimed_by: "n1", run_id: runId });
+    // the runner turns a watch job's first look into progress; later checks are progress too
+    for (const text of ["First look done; watching. load 1.2", "check 2: load 1.5", "check 3: load 9.4"]) {
+      await lines("task_progress", { text });
+      assert.equal(web.getPlan(id).mission.state, "running", `still running after: ${text}`);
+    }
+    await web.recordFinding({ mission_id: id, task_id: r.task_id, text: "effibit01 agent: load above 8 (now 9.4)" });
+    assert.ok(web.missionStatus(id).findings.some((x: any) => /now 9\.4/.test(x.text)));
+    assert.equal(web.getPlan(id).mission.state, "running");
+    // a second chat instruction while watching is still taken (the mission is not judging)
+    const r2 = await web.takeWork({ mission_id: id, node: "n2", machine_name: "ryzen", request: { instruction: "check disk" } });
+    assert.equal(r2.was, "running");
+    // the owner says stop: the watch task is closed and the mission may judge (the other task is still open, so it stays running)
+    await web.cancelWorkTask(r.task_id, "n1");
+    await h.poll();
+    const st = web.missionStatus(id).task_states.find((t: any) => t.task_id === r.task_id);
+    assert.equal(st.state, "done");
+  } finally {
+    await h.close();
+  }
+});
+
+test("overlord: with only a watch task, the mission goes to judging when the watch is stopped, not before", async () => {
+  const core = new FakeCore("overlord");
+  const stateDir = tmp();
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const id = ((await web.createMission({ text: "Watch the load" }, "human:owner")) as { mission: { mission_id: string } }).mission.mission_id;
+    const q = new FleetTasks({ store: new TaskStore(path.join(stateDir, "fleet.db")), append: (evs) => core.ledgerAppend(evs) });
+    const r = await web.takeWork({ mission_id: id, node: "n1", machine_name: "effibit01", request: { instruction: "Monitor the load", watch: { every_minutes: 5 } } });
+    await q.record("task_claimed", { task_id: r.task_id, run_id: "run-1", mission_id: id, claimed_by: "n1" });
+    await q.record("task_progress", { task_id: r.task_id, run_id: "run-1", mission_id: id, text: "First look done; watching." });
+    await h.poll();
+    assert.equal(web.getPlan(id).mission.state, "running");
+    await web.cancelWorkTask(r.task_id, "n1");
+    await h.poll();
+    assert.equal(web.getPlan(id).mission.state, "judging");
+  } finally {
+    await h.close();
+  }
+});

@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
-import { createAssist, handleAssist, type ApprovalNoticeIn, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { ChatWork, fileWorkStore, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
 import { createCanvasState, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas } from "./pane_canvas.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
@@ -58,6 +59,8 @@ export interface UiOverlordDeps {
   contextMeter?: ContextMeterPort;
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
+  /** R50: the clock and the job file of Agent Chat's watch jobs (tests use a fake clock and an in-memory store). */
+  work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore };
   /** R33 card 5: override isolation config file path (tests). */
   isolationFile?: string;
 }
@@ -76,6 +79,11 @@ export function openAppCarrier(requestId: string, msg: { open_app?: unknown; clo
   const body = (msg.open_app ?? msg.close_app) as { by?: unknown } | undefined;
   const by = typeof body?.by === "string" && body.by ? body.by : "owner";
   return { request_id: requestId, command: msg.open_app ? "open_app" : "close_app", approved_by: `human:${by}`, ...msg };
+}
+
+function memWorkStore(): WorkStore {
+  let jobs: WorkJob[] = [];
+  return { read: async () => jobs, write: async (j) => { jobs = JSON.parse(JSON.stringify(j)); } };
 }
 
 export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
@@ -205,6 +213,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     }
     return out;
   };
+  let chatWork: ChatWork | null = null;
   const missionBrief = async (mission_id: string): Promise<string> => {
     const svc = deps.router as { getPlan?: (id: string) => Promise<{ mission: Record<string, any>; plan: { steps: Array<Record<string, any>> } | null } | null> | null } | undefined;
     const got = svc?.getPlan ? await Promise.resolve(svc.getPlan(mission_id)).catch(() => null) : null;
@@ -220,6 +229,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     lines.push("Task states:");
     for (const t of st?.task_states ?? []) lines.push(`  ${t.task_id}: ${t.state}${t.block_reason ? ` (${t.block_reason})` : ""}`);
     if (!st?.task_states?.length) lines.push("  (no tasks running yet)");
+    for (const j of chatWork?.jobs(mission_id) ?? []) lines.push(`Chat job on ${j.machine_name} (${j.state}${j.stop_reason ? `: ${j.stop_reason}` : ""}): ${j.instruction.slice(0, 120)}; tell the owner when ${j.report_when}; every ${j.every_minutes} min, ${j.checks} checks${j.last_status ? `, last look: ${j.last_status}` : ""}`);
     lines.push("Recent findings:");
     for (const f of st?.findings ?? []) lines.push(`  - ${f.task_id}: ${String(f.text).slice(0, 300)}`);
     if (!st?.findings?.length) lines.push("  (none yet)");
@@ -235,7 +245,53 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       },
       remote: (node, req) => agentTurn.remote(node, req),
     });
+    // R50: chat instructions become mission work. The mission service makes the task; ChatWork keeps the watch jobs.
+    const svc = deps.router as {
+      takeWork?: (i: { mission_id: string; node: string; machine_name: string; request: unknown; by?: string; nonce?: string }) => Promise<{ task_id: string; was: string }>;
+      recordFinding?: (i: { mission_id: string; task_id: string; text: string }) => Promise<unknown>;
+      cancelWorkTask?: (task_id: string, node: string) => Promise<unknown>;
+      getPlan?: (id: string) => Promise<{ mission: Record<string, any> } | null> | { mission: Record<string, any> } | null;
+    };
+    let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
+    let work: AssistWork | undefined;
+    if (svc.takeWork) {
+      const w = deps.work ?? {};
+      const store = w.store ?? (deps.stateDir ? fileWorkStore(deps.stateDir) : memWorkStore());
+      chatWork = new ChatWork({
+        store,
+        now: w.now ?? Date.now,
+        setTimer: w.setTimer ?? ((fn, ms) => { const t = setTimeout(fn, Math.min(ms, 2_000_000_000)); t.unref?.(); return t; }),
+        clearTimer: w.clearTimer ?? ((t) => clearTimeout(t as NodeJS.Timeout)),
+        check: (job, prompt) => machineTurn(job.node, prompt, `work:${job.id}`),
+        post: async (job, text) => { await assistRef?.postAgent?.(job.session_id, text); },
+        finding: async (job, text) => { await svc.recordFinding?.({ mission_id: job.mission_id, task_id: job.task_id, text }); },
+        missionActive: async (id) => {
+          const got = await Promise.resolve(svc.getPlan?.(id)).catch(() => null);
+          if (!got) return true;
+          return !["done", "failed"].includes(String(got.mission.state)) && !got.mission.archived_at && !got.mission.archived;
+        },
+        cancelTask: async (job: WorkJob) => { await svc.cancelWorkTask?.(job.task_id, job.node); },
+        onError,
+      });
+      const cw = chatWork;
+      void cw.load().catch(onError);
+      disposers.push(() => cw.close());
+      work = {
+        async take(i) {
+          const r = await svc.takeWork!({ mission_id: i.mission_id, node: i.node, machine_name: i.machine_name, request: i.request, ...(i.by ? { by: i.by } : {}) });
+          let every_minutes: number | undefined;
+          if (i.request.watch) {
+            const job = await cw.add({ mission_id: i.mission_id, task_id: r.task_id, session_id: i.session_id, node: i.node, machine_name: i.machine_name, instruction: i.request.instruction, ...(i.request.steps ? { steps: i.request.steps } : {}), ...(i.request.report_when ? { report_when: i.request.report_when } : {}), ...(i.request.watch.every_minutes ? { every_minutes: i.request.watch.every_minutes } : {}), ...(i.request.watch.until ? { until: i.request.watch.until } : {}) });
+            every_minutes = job.every_minutes;
+          }
+          return { task_id: r.task_id, moved_to_running: r.was === "draft" || r.was === "planned", was: r.was, ...(every_minutes ? { every_minutes } : {}) };
+        },
+        stop: (mission_id, node) => cw.stop(mission_id, node),
+        status: (mission_id, node) => cw.status(mission_id, node),
+      };
+    }
     const assist = createAssist({
+      ...(work ? { work } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
       machineTurn,
@@ -244,6 +300,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });
+    assistRef = assist;
     return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
 

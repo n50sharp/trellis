@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import type { CoreClient, LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
 import { LogRing } from "../../aux-sdk/src/log.ts";
 import { FleetTasks, TaskStore, fleetTaskHandlers } from "../../fleet/src/queue/index.ts";
-import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
+import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
 import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
@@ -71,6 +71,8 @@ export interface FleetContext {
   logSource?: LogSource;
   /** Dispatch tick (default 5 s). */
   tickMs?: number;
+  /** Clock for lease checks (tests use a fake one). */
+  now?: () => Date;
 }
 
 export interface FleetConfig {
@@ -136,6 +138,24 @@ function helloAgents(payload: unknown): MinionInfo["agents"] {
   return agents
     .filter((a): a is { agent: string; capabilities?: unknown } => typeof a?.agent === "string")
     .map((a) => ({ agent: a.agent, capabilities: Array.isArray(a.capabilities) ? a.capabilities.filter((c): c is string => typeof c === "string") : [] }));
+}
+
+/** Lease the overlord keeps alive for a running chat watch task (reclaim would otherwise requeue it ~2 min after the first look). */
+export const WATCH_LEASE_MS = 120_000;
+
+/** R50: renews the lease of every claimed/running task that is a chat-work watch job. It ends when the task leaves running (stop, mission end). */
+export function holdWatchLeases(queue: DispatchQueue, leases: DispatchLoop["leases"], now: Date, leaseMs = WATCH_LEASE_MS): number {
+  let n = 0;
+  for (const t of queue.store.list({ state: ["claimed", "running"] })) {
+    let body: { chat_work?: unknown; watch?: unknown } | null = null;
+    try { body = JSON.parse(t.body) as typeof body; } catch { body = null; }
+    if (!body || body.chat_work !== true || !body.watch) continue;
+    const run = queue.store.runs(t.task_id).find((r) => r.state !== "ended");
+    if (!run) continue;
+    leases.renew(run.run_id, new Date(now.getTime() + leaseMs).toISOString());
+    n++;
+  }
+  return n;
 }
 
 export async function startFleet(ctx: FleetContext): Promise<FleetHandle | void> {
@@ -219,7 +239,9 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
     }
     return port.call("fleet.send", msg);
   };
+  const nowFn = ctx.now ?? (() => new Date());
   const dispatch = new DispatchLoop({
+    ...(ctx.now ? { now: ctx.now } : {}),
     queue: tasks as never,
     fleet: { send: selfSend },
     minions: async () => {
@@ -234,7 +256,8 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   let ticking: Promise<void> | null = null;
   const skipNoted = new Set<string>();
   const tick = (): Promise<void> => {
-    ticking ??= dispatch.tick().then(
+    // R50: a chat watch job's task stays running for the whole watch; its first look ended the minion's lease, so keep it alive here.
+    ticking ??= Promise.resolve().then(() => holdWatchLeases(tasks as never, dispatch.leases, nowFn())).then(() => dispatch.tick()).then(
       (out) => {
         // No silent drops (design error rule 1): a refused fleet.send stays visible in the aux log.
         for (const f of out.dispatch.failed) onError(new Error(`task.assign ${f.task_id} to ${f.node_id} failed: ${f.error}`));

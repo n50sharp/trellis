@@ -602,3 +602,176 @@ test("Agent Chat: Talk-to lists the online machine's agent, a message runs a tur
     await ui.close?.();
   }
 });
+
+// card t_05039a98 (R50): chat instructions become mission work. REAL overlord + REAL minion UI wiring, a fake fleet port, a fake clock.
+function r50Rig(opts: { state?: string; store?: { read(): Promise<any[]>; write(j: any[]): Promise<void> }; minionReplies: string[]; overlordReplies?: string[] }) {
+  return (async () => {
+    const { wireUiMinion } = await import("./wire_ui_minion.ts");
+    const core = new Core();
+    core.call = async function <T>(method: string, params?: any): Promise<T> {
+      this.calls.push({ method, params });
+      if (method === "fleet.status") return { nodes: [{ node_id: "m1.example.test", state: "active", name: "effibit01" }], health: [] } as T;
+      if (method === "core.hello") return { node_id: "ov.example.test" } as T;
+      if (method === "fleet.send" && params.kind === "terminal.run") { for (const s of minionSubs) s.cb({ from: "ov.example.test", envelope: { kind: "terminal.run", payload: params.payload } } as never); }
+      return {} as T;
+    } as never;
+    const minionSubs: Array<{ cb: (d: FleetDelivery) => void }> = [];
+    const minionTurns: Array<{ prompt: string; session_id: string }> = [];
+    const minionPort = {
+      async hello() { return { role: "minion" }; },
+      async call(method: string, params?: any) {
+        if (method === "fleet.send") for (const s of core.subs) if (s.kinds.includes(params.kind)) s.cb({ from: "m1.example.test", envelope: { kind: params.kind, payload: params.payload } } as never);
+        return {};
+      },
+      subscribe(_k: string[], cb: (d: FleetDelivery) => void) { minionSubs.push({ cb }); return () => {}; },
+      async ledgerAppend() { return []; },
+      async reply() {},
+    };
+    const unMinion = wireUiMinion({ port: minionPort as never, agent: async () => "minion-agent", onError: (e) => { throw e; }, chatTurn: async (r) => (minionTurns.push(r), opts.minionReplies.shift() ?? '{"met":false,"status":"quiet"}') });
+    // fake clock: timers fire when the test advances it
+    let t = Date.parse("2026-11-29T10:00:00Z");
+    let timers: Array<{ at: number; fn: () => void }> = [];
+    const clock = {
+      now: () => t,
+      setTimer: (fn: () => void, ms: number) => { const x = { at: t + ms, fn }; timers.push(x); return x; },
+      clearTimer: (x: unknown) => { timers = timers.filter((y) => y !== x); },
+      async advance(ms: number) {
+        const end = t + ms;
+        for (;;) {
+          const next = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0];
+          if (!next) break;
+          timers = timers.filter((x) => x !== next);
+          t = Math.max(t, next.at);
+          next.fn();
+          for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); // let the check, the post and the save settle
+        }
+        t = end;
+      },
+    };
+    const state = { mission: opts.state ?? "draft" };
+    const taken: any[] = [];
+    const findings: Array<{ task_id: string; text: string }> = [];
+    const cancelled: string[] = [];
+    const router = {
+      selection: { get: () => ({ id: "M1", name: "Watch the Linux box" }) },
+      missionStatus: () => ({ task_states: [], findings }),
+      getPlan: async () => ({ mission: { mission_id: "M1", name: "Watch the Linux box", state: state.mission, objective: "Keep the Linux machine healthy", sub_objectives: [], apps: [], success_criteria: [] }, plan: { steps: [] } }),
+      async takeWork(i: any) { taken.push(i); const was = state.mission; if (was === "draft" || was === "planned") state.mission = "running"; return { task_id: `T${taken.length}`, created: true, was, state: state.mission }; },
+      async recordFinding(i: any) { findings.push({ task_id: i.task_id, text: i.text }); return { finding_id: "f1" }; },
+      async cancelWorkTask(task_id: string) { cancelled.push(task_id); },
+    };
+    const overlordPrompts: string[] = [];
+    const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: (async (a: { prompt: string }) => (overlordPrompts.push(a.prompt), { text: opts.overlordReplies?.shift() ?? '{"say":"ok","patch":null}' })) as never, work: { ...clock, ...(opts.store ? { store: opts.store as never } : {}) } });
+    const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+    const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+    const ask = async (body: object) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", ...body }) })).json()) as any;
+    const history = async () => ((await (await fetch(`${base}/assist?screen=operate&mission_id=M1`, { headers: H })).json()) as any).messages as Array<{ role: string; text: string }>;
+    const close = async () => { server.close(); await unMinion(); await ui.close?.(); };
+    return { ask, history, close, clock, state, taken, findings, cancelled, minionTurns, overlordPrompts };
+  })();
+}
+
+const TAKE_WORK = JSON.stringify({ say: "Understood.", take_work: { instruction: "Monitor the status of the Linux machine and tell me when the load is very high", steps: ["Open the VAOS apps and monitor"], watch: {}, report_when: "the load stays above 8" } });
+
+test("R50: a chat job to a machine agent makes a task on that machine under the selected mission, moves a draft mission to running, and the agent's check alert lands in chat and as a finding; stop ends it", async () => {
+  const rig = await r50Rig({ minionReplies: [TAKE_WORK, '{"met":false,"status":"load 1.2"}', '{"met":true,"status":"the Linux machine load has been above 8 for 15 minutes (now 9.4)"}', '{"met":true,"status":"still 9.6"}'] });
+  try {
+    const a = await rig.ask({ text: "@effibit01 agent, your mission is to monitor the Linux machine and tell me when the load is very high. Step 1 open the VAOS apps and monitor.", to: "machine:m1.example.test" });
+    assert.match(rig.minionTurns[0]!.prompt, /mission_take_work/); // the agent is told it can take the job as mission work
+    assert.match(rig.minionTurns[0]!.prompt, /your mission is to monitor/);
+    assert.equal(rig.taken.length, 1);
+    assert.equal(rig.taken[0].node, "m1.example.test"); // the task is on that machine, under the selected mission
+    assert.equal(rig.taken[0].mission_id, "M1");
+    assert.deepEqual(rig.taken[0].request.steps, ["Open the VAOS apps and monitor"]); // the runner gets the steps
+    assert.equal(rig.state.mission, "running");
+    assert.match(a.say, /^effibit01: /); // named by the agent (R47)
+    assert.match(a.say, /Task added on effibit01/);
+    assert.match(a.say, /The mission was a draft; it is running now/);
+    assert.match(a.say, /every 5 minutes/);
+
+    // one check every 5 minutes; nothing is posted while the condition is not met
+    await rig.clock.advance(4 * 60_000);
+    assert.equal(rig.minionTurns.length, 1);
+    await rig.clock.advance(60_000);
+    assert.equal(rig.minionTurns.length, 2);
+    assert.match(rig.minionTurns[1]!.session_id, /^work:/);
+    assert.equal((await rig.history()).some((m) => /load/.test(m.text) && m.role === "agent" && /^effibit01 agent/.test(m.text)), false);
+    assert.equal(rig.findings.length, 0);
+
+    // the condition is met: ONE alert in the same chat, and a finding of the mission
+    await rig.clock.advance(5 * 60_000);
+    const alerts = (await rig.history()).filter((m) => m.text.startsWith("effibit01 agent: "));
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!.text, /above 8 for 15 minutes \(now 9\.4\)/);
+    assert.deepEqual(rig.findings.map((f) => f.task_id), ["T1"]);
+    // still met: no repeat on the next check
+    await rig.clock.advance(5 * 60_000);
+    assert.equal((await rig.history()).filter((m) => m.text.startsWith("effibit01 agent: ")).length, 1);
+    // the mission agent's brief shows the job and the finding (R55)
+    await rig.ask({ text: "what have the agents found so far?", to: "mission", mission_id: "M1" });
+    assert.match(rig.overlordPrompts.at(-1)!, /Chat job on effibit01/);
+    assert.match(rig.overlordPrompts.at(-1)!, /now 9\.4/);
+
+    // a short status when asked, then stop
+    const st = await rig.ask({ text: "status", to: "machine:m1.example.test" });
+    assert.match(st.say, /watching/);
+    const stop = await rig.ask({ text: "stop", to: "machine:m1.example.test" });
+    assert.match(stop.say, /Stopped/);
+    assert.deepEqual(rig.cancelled, ["T1"]);
+    const before = rig.minionTurns.length;
+    await rig.clock.advance(30 * 60_000);
+    assert.equal(rig.minionTurns.length, before); // no more checks
+  } finally { await rig.close(); }
+});
+
+test("R50: a watch survives an aux restart, stops when the mission ends, and stops at its until time", async () => {
+  let saved: any[] = [];
+  const store = { read: async () => JSON.parse(JSON.stringify(saved)), write: async (j: any[]) => { saved = JSON.parse(JSON.stringify(j)); } };
+  const first = await r50Rig({ state: "running", store, minionReplies: [JSON.stringify({ say: "On it.", take_work: { instruction: "watch disk", watch: { every_minutes: 2, until: "10m" }, report_when: "disk is above 90%" } })] });
+  try {
+    const a = await first.ask({ text: "watch the disk and tell me when it is above 90%", to: "machine:m1.example.test" });
+    assert.doesNotMatch(a.say, /draft/); // already running: no state move to announce
+    assert.match(a.say, /every 2 minutes/);
+  } finally { await first.close(); }
+  assert.equal(saved.length, 1);
+  // restart: a new overlord wiring reads the same job file and goes on checking
+  const second = await r50Rig({ state: "running", store, minionReplies: ['{"met":true,"status":"disk is at 93%"}'] });
+  try {
+    await second.clock.advance(3 * 60_000);
+    assert.equal(second.minionTurns.length, 1);
+    assert.equal(second.findings.length, 1);
+    assert.match(second.findings[0]!.text, /disk is at 93%/);
+    second.state.mission = "done"; // the mission ends: the next due check stops the job
+    await second.clock.advance(60 * 60_000);
+    assert.equal(second.minionTurns.length, 1);
+    assert.equal(saved[0].state, "stopped");
+    assert.equal(saved[0].stop_reason, "the mission ended");
+  } finally { await second.close(); }
+});
+
+test("R50: the Mission agent can take a job for a named machine as mission work too (and says so)", async () => {
+  const rig = await r50Rig({ state: "planned", minionReplies: [], overlordReplies: [JSON.stringify({ say: "Handing it over.", take_work: { machine: "effibit01", instruction: "Check the disk every 10 minutes", watch: { every_minutes: 10 }, report_when: "disk is above 90%" } })] });
+  try {
+    const a = await rig.ask({ text: "@effibit01 keep an eye on the disk and tell me when it is above 90%", to: "mission", mission_id: "M1" });
+    assert.equal(rig.taken.length, 1);
+    assert.equal(rig.taken[0].node, "m1.example.test"); // the plain name resolves to the machine
+    assert.equal(rig.taken[0].request.watch.every_minutes, 10);
+    assert.equal(rig.state.mission, "running"); // planned -> running
+    assert.match(a.say, /Task added on effibit01/);
+    assert.match(a.say, /every 10 minutes/);
+  } finally { await rig.close(); }
+});
+
+test("R50: the reply says the mission was a draft only for a draft; a planned mission just says it is running now; a running one says neither", async () => {
+  const job = JSON.stringify({ say: "On it.", take_work: { instruction: "check disk" } });
+  for (const [state, want, not] of [["planned", /The mission is running now/, /was a draft/], ["running", /Task added/, /running now|draft/]] as const) {
+    const rig = await r50Rig({ state, minionReplies: [job] });
+    try {
+      const a = await rig.ask({ text: "@effibit01 agent, check the disk", to: "machine:m1.example.test", mission_id: "M1" });
+      assert.match(a.say, want, state);
+      assert.doesNotMatch(a.say, not, state);
+    } finally { await rig.close(); }
+  }
+});

@@ -55,12 +55,18 @@ interface Run {
   steps: number;
   steers: Steer[];
   detail?: string;
+  /** R50: a watch job from Agent Chat: the first look is progress, not the end (the mission keeps running while the watch lives). */
+  watch?: boolean;
   /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
   agent?: string;
   session_id?: string;
 }
 
 type Body = Record<string, unknown>;
+
+function chatBodyOf(task: TaskAssign): Body {
+  return parseBody(task.body);
+}
 
 function parseBody(body: TaskAssign["body"]): Body {
   if (typeof body !== "string") return body;
@@ -107,16 +113,28 @@ function webOrigin(origin: string): string | undefined {
   }
 }
 
+const NO_APP: RunnerApp = { app_id: "", source: "web", origin: "" };
+
 export function turnTextFor(run: Run, body: Body, notes: string[]): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
   if (objective) lines.push(`Mission objective: ${objective}`);
   const interests = strList(body["interests"] ?? run.task["interests"]);
   if (interests.length > 0) lines.push(`Report anything about: ${interests.join("; ")}`);
-  const where =
-    run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
-  lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}.`);
+  if (run.pane_id) {
+    const where =
+      run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
+    lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}.`);
+  }
   lines.push(`Instruction: ${str(body["instruction"]) ?? str(body["text"]) ?? ""}`);
+  const steps = strList(body["steps"]);
+  if (steps.length > 0) lines.push("Steps:", ...steps.map((s, i) => `${i + 1}. ${s}`));
+  const watch = body["watch"] as { every_minutes?: unknown } | undefined;
+  const report = str(body["report_when"]);
+  if (watch) {
+    const every = typeof watch.every_minutes === "number" && watch.every_minutes >= 1 ? watch.every_minutes : 5;
+    lines.push(`This is a watch job: do the first look now. After you, the machine's agent re-checks every ${every} minutes and tells the owner in Agent Chat${report ? ` when ${report}` : ""}. Say in your result what you saw.`);
+  } else if (report) lines.push(`Tell the owner when: ${report}`);
   for (const n of notes) lines.push(`Owner note: ${n}`);
   lines.push(
     `Use the tools ${MISSION_TOOLS.join(", ")}. Record anything you find with mission_finding. ` +
@@ -151,16 +169,20 @@ export class MissionRunner {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
     const body = parseBody(task.body);
-    const app = appOf(task, body);
+    const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
+    const app = appOf(task, body) ?? (chatWork ? NO_APP : undefined);
     if (!app) return { block: BLOCK_APP_UNAVAILABLE };
     let url: string | undefined;
-    if (app.source === "web") {
+    if (app === NO_APP) {
+      // no pane to open: the agent has the pane tools and opens the apps the instruction names
+    } else if (app.source === "web") {
       url = webOrigin(app.origin);
       if (!url || !this.#o.allowOrigin(url)) return { block: BLOCK_ORIGIN_NOT_ALLOWED };
     }
-    let pane_id: string;
+    let pane_id = "";
     try {
-      const opened = await this.#o.host.open({
+      if (app !== NO_APP) {
+        const opened = await this.#o.host.open({
         agentId: ctx.agent,
         sessionId: ctx.session_id,
         source: app.source,
@@ -169,17 +191,18 @@ export class MissionRunner {
         mission_id,
         task_id: task.task_id,
       });
-      pane_id = opened.pane_id;
+        pane_id = opened.pane_id;
+      }
     } catch (err) {
       this.#onError(err);
       return { block: BLOCK_APP_CRASH };
     }
     const prev = this.#byTask.get(task.task_id);
     if (prev) this.#forget(prev);
-    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [] };
+    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}) };
     this.#bySession.set(ctx.session_id, run);
     this.#byTask.set(task.task_id, run);
-    this.#byPane.set(pane_id, run);
+    if (pane_id) this.#byPane.set(pane_id, run);
     const notes = this.#notes.get(task.task_id) ?? [];
     this.#notes.delete(task.task_id);
     return { text: turnTextFor(run, body, notes) };
@@ -217,6 +240,13 @@ export class MissionRunner {
         const p: Record<string, unknown> = { ...payload, mission_id: run.mission_id };
         // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
         // reviewed one by one: it ends done (Done column) unless the turn named another outcome.
+        // R50: a watch job's first look is only progress; the mission stays running until the watch ends (missions.ts endWatchTask).
+        if (kind === "task.result" && run.watch) {
+          const text = typeof p["text"] === "string" ? p["text"] : "First look done; watching.";
+          await this.#closeCanvas(run);
+          this.#forget(run);
+          return inner.send("task.progress", { task_id: p["task_id"], ...(p["run_id"] !== undefined ? { run_id: p["run_id"] } : {}), mission_id: run.mission_id, text: clip(`First look done; watching. ${text}`, 200) });
+        }
         if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
         // Any end (done or blocked) closes the task's panes (host + agent-opened); owner panes are never closed by the host.
@@ -363,6 +393,7 @@ export class MissionRunner {
   }
 
   async #closeCanvas(run: Run): Promise<void> {
+    if (!run.pane_id) return;
     try {
       await this.#o.host.close(run.pane_id);
     } catch (err) {

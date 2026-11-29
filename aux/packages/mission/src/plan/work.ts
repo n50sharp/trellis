@@ -1,0 +1,75 @@
+// Card t_05039a98 (R50): mission details come from Agent Chat. An agent that accepts a chat instruction as mission work
+// ends up here: ONE E31 task on the named machine under the selected mission (the same task_* ledger and kanban card a
+// started mission step uses). A draft or planned mission moves to running (the owner's chat instruction is the start).
+import type { FanoutDeps } from "./fanout.ts";
+
+export interface WatchSpec {
+  /** Minutes between two checks (default 5, at least 1). */
+  every_minutes?: number;
+  /** When the watch ends: an ISO time, or a span like "2h" / "30m" counted from now. */
+  until?: string;
+}
+
+export interface TakeWorkParams {
+  mission_id: string;
+  /** The machine's assignee: `minion:<node id>`. */
+  assignee: string;
+  /** Plain name of the machine, for the card title and the task body. */
+  machine_name?: string;
+  instruction: string;
+  steps?: string[];
+  watch?: WatchSpec;
+  report_when?: string;
+  by?: string;
+  /** Makes the task key unique per instruction. */
+  nonce?: string;
+}
+
+export interface TakeWorkResult {
+  task_id: string;
+  created: boolean;
+  /** The mission's state before this instruction (so the reply can say a draft moved to running). */
+  was: string;
+  state: string;
+}
+
+/** The task body the minion's runner reads (runner/run.ts turnTextFor): steps, watch and report_when ride along. */
+export function workTaskBody(p: TakeWorkParams, mission_id: string): string {
+  return JSON.stringify({
+    mission_id,
+    chat_work: true,
+    instruction: p.instruction,
+    ...(p.steps?.length ? { steps: p.steps } : {}),
+    ...(p.watch ? { watch: p.watch } : {}),
+    ...(p.report_when ? { report_when: p.report_when } : {}),
+  });
+}
+
+export async function takeWork(deps: FanoutDeps, p: TakeWorkParams): Promise<TakeWorkResult> {
+  const instruction = p.instruction.trim();
+  if (!instruction) throw new Error("the instruction is empty");
+  const { mission } = deps.missions.get({ mission_id: p.mission_id });
+  const was = mission.state;
+  if (was === "done" || was === "failed" || was === "judging") throw new Error(`mission ${p.mission_id} is ${was}; it takes no new work`);
+  const by = p.by ?? "owner";
+  if (was === "draft") {
+    // a plan of one step: the chat instruction itself (the plan form stays optional)
+    await deps.missions.record("mission_planned", {
+      mission_id: p.mission_id,
+      revision: mission.plan_revision + 1,
+      steps: [{ step_no: 1, instruction, assignee: p.assignee, criterion_refs: [] }],
+      by,
+    });
+  }
+  if (was === "draft") await deps.missions.transition({ mission_id: p.mission_id, to: "planned", reason: "chat instruction", by });
+  if (was === "draft" || was === "planned") await deps.missions.transition({ mission_id: p.mission_id, to: "running", reason: "started from Agent Chat", by });
+  const title = `${p.machine_name ?? p.assignee}: ${instruction.slice(0, 80)}`;
+  const res = await deps.tasks.create({
+    idempotency_key: `${p.mission_id}/chat/${p.nonce ?? Date.now().toString(36)}`,
+    title,
+    body: workTaskBody(p, p.mission_id),
+    assignee: p.assignee,
+    mission_id: p.mission_id,
+  });
+  return { task_id: res.task.task_id, created: res.created, was, state: "running" };
+}

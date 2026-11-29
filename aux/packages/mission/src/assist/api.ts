@@ -108,7 +108,8 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
       send(res, 200, { messages: withApprovals, ...(working ? { working: true } : {}), ...(screen === "browser" ? { mission: mission ?? null } : {}) });
     } else {
       const b = await readBody(req);
-      const mission = b.screen === "browser" && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
+      // R50: a message to a machine's agent works in the selected mission too (a job given there is that mission's work)
+      const mission = (b.screen === "browser" || (typeof b.to === "string" && b.to)) && typeof b.mission_id !== "string" ? deps.selectedMission?.() ?? null : null;
       const out = await deps.assist.ask({
         screen: b.screen as AssistScreen,
         text: b.text as string,

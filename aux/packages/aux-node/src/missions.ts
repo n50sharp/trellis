@@ -39,7 +39,8 @@ import { wireTailOverlord } from "./wire_tail_overlord.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
-import { planEdit, missionStart, planMission } from "../../mission/src/plan/index.ts";
+import { planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
+import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
@@ -475,6 +476,46 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return { mission_id: missionId, state: r.state as never, task_ids: r.steps.map((s) => s.task_id) };
       } catch (err) {
         return webErr(err);
+      }
+    },
+    /** R50: a chat instruction becomes mission work: ONE task on the machine under the mission (a draft or planned mission starts running). */
+    async takeWork(input: { mission_id: string; node: string; machine_name: string; request: WorkRequest; by?: string; nonce?: string }) {
+      try {
+        const r = await takeWorkTask(planDeps as never, {
+          mission_id: input.mission_id,
+          assignee: `minion:${input.node}`,
+          machine_name: input.machine_name,
+          instruction: input.request.instruction,
+          ...(input.request.steps ? { steps: input.request.steps } : {}),
+          ...(input.request.watch ? { watch: input.request.watch } : {}),
+          ...(input.request.report_when ? { report_when: input.request.report_when } : {}),
+          by: input.by ?? "owner",
+          nonce: input.nonce ?? randomUUID().slice(0, 8),
+        });
+        return r;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    /** R50: a watch alert is a finding of the mission (the mission agent's brief lists it). */
+    async recordFinding(input: { mission_id: string; task_id: string; text: string }) {
+      const finding_id = `f_${randomUUID().slice(0, 12)}`;
+      const payload = { mission_id: input.mission_id, task_id: input.task_id, finding_id, text: input.text, evidence_refs: [] };
+      const receipts = (await append([{ kind: "mission_finding" as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" }])) as unknown as Array<{ event_id?: string; seq?: number }> | undefined;
+      // the poll applies the ledger event too (the insert is idempotent by finding_id); apply now so the brief shows it at once
+      consumer.apply({ seq: receipts?.[0]?.seq ?? 0, event_id: receipts?.[0]?.event_id ?? finding_id, kind: "mission_finding", payload } as never);
+      return { finding_id };
+    },
+    /** R50: stop a chat job's task on its machine. */
+    async cancelWorkTask(task_id: string, node: string) {
+      const selfId = await getSelfId();
+      if (!node || node === "overlord" || (selfId !== "" && node === selfId)) await local?.cancelTask(task_id).catch(onError);
+      else await port.call("fleet.send", { kind: "task.cancel", to: node, payload: { task_id, reason: "the owner said stop" } }).catch(onError);
+      // The watch is over: close its task as done so the mission can move on to judging (while it ran the task stayed running).
+      const t = taskStore.get(task_id);
+      const openRun = taskStore.runs(task_id).filter((r) => r.state !== "ended").pop();
+      if (t && t.mission_id && t.state !== "done") {
+        await tasks.record("task_result", { task_id, ...(openRun ? { run_id: openRun.run_id } : {}), mission_id: t.mission_id, outcome: "done", text: "The watch ended." }).catch(onError);
       }
     },
     async archiveMission(missionId, actor) {

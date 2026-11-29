@@ -313,3 +313,28 @@ test("R48: post-check does not force-move steps when multiple online machines ar
   assert.equal(missions.rows[0]!.assignee, "minion:n-ryzen");
   assert.equal(missions.rows[1]!.assignee, "minion:n-effi");
 });
+
+// card t_05039a98 (R50): a chat instruction makes ONE task on the named machine; a draft mission moves to running
+test("takeWork: a draft mission gets a one-step plan and moves to running; the task is on the machine and carries steps, watch and report_when", async () => {
+  const { takeWork } = await import("./index.ts");
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  const r = await takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n1", machine_name: "effibit01", instruction: "Monitor the load", steps: ["Open VAOS"], watch: { every_minutes: 5 }, report_when: "load above 8", nonce: "a" });
+  assert.equal(r.was, "draft");
+  assert.deepEqual(missions.kinds, ["mission_planned", "state:draft->planned", "state:planned->running"]);
+  assert.equal(missions.m.state, "running");
+  assert.equal(tasks.created.length, 1);
+  const t = tasks.created[0] as { assignee: string; mission_id: string; title: string; body: string };
+  assert.equal(t.assignee, "minion:n1");
+  assert.equal(t.mission_id, "m-1");
+  assert.match(t.title, /^effibit01: Monitor the load/);
+  assert.deepEqual(JSON.parse(t.body), { mission_id: "m-1", chat_work: true, instruction: "Monitor the load", steps: ["Open VAOS"], watch: { every_minutes: 5 }, report_when: "load above 8" });
+  // a second job on the running mission adds a task and changes no state
+  const r2 = await takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n1", instruction: "Also check the disk", nonce: "b" });
+  assert.equal(r2.was, "running");
+  assert.equal(tasks.created.length, 2);
+  assert.deepEqual(missions.kinds, ["mission_planned", "state:draft->planned", "state:planned->running"]);
+  // an ended mission takes no work
+  missions.m.state = "done";
+  await assert.rejects(() => takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n1", instruction: "x" }), /takes no new work/);
+});

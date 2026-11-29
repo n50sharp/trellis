@@ -140,6 +140,12 @@ export interface MissionWebService {
     missionId: string,
     actor?: string,
   ): Promise<{ mission: MissionRecord }> | { mission: MissionRecord };
+  /** R50 (Agent Chat): a chat instruction becomes a task on a machine under the mission; a draft or planned mission starts running. */
+  takeWork?(input: { mission_id: string; node: string; machine_name: string; request: { instruction: string; steps?: string[]; watch?: { every_minutes?: number; until?: string }; report_when?: string }; by?: string; nonce?: string }): Promise<{ task_id: string; created: boolean; was: string; state: string }>;
+  /** R50: a watch alert recorded as a finding of the mission. */
+  recordFinding?(input: { mission_id: string; task_id: string; text: string }): Promise<{ finding_id: string }>;
+  /** R50: stop a chat job's task on its machine. */
+  cancelWorkTask?(task_id: string, node: string): Promise<void>;
   /** D29: save setup edits (PATCH /mission/api/missions/<id>); a planned mission goes back to draft. */
   updateMission?(
     missionId: string,

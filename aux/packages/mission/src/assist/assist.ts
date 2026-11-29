@@ -74,6 +74,8 @@ export interface AssistDeps {
   machineTurn?: (node: string, text: string, session_id: string) => Promise<string>;
   /** R55: the mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
   missionBrief?: (mission_id: string) => Promise<string> | string;
+  /** R50: chat instructions become mission work (tasks on a machine, watch jobs). Absent: agents only reply. */
+  work?: AssistWork;
   /** R54: aux config dir (agents/*.toml) for reading the real configured model. */
   configDir?: string;
   /** R54: override for the configured model id (default: read from configDir/agents/*.toml or stateDir/welcome.json). */
@@ -84,6 +86,48 @@ export interface AssistDeps {
   rollAt?: number;
   /** Fallback when the runtime session is unavailable: paste up to 6 recent turns into the prompt. */
   sessionFallback?: boolean;
+}
+
+/** R50: what an agent asks for with take_work (the mission_take_work tool). */
+export interface WorkRequest {
+  instruction: string;
+  steps?: string[];
+  watch?: { every_minutes?: number; until?: string };
+  report_when?: string;
+}
+
+export interface AssistWork {
+  /** Creates the task on the machine under the mission (and the watch job). Throws a plain message when it cannot. */
+  take(i: { mission_id: string; session_id: string; node: string; machine_name: string; request: WorkRequest; by?: string }): Promise<{ task_id: string; moved_to_running: boolean; was?: string; every_minutes?: number }>;
+  /** Stops the watch jobs of the mission (of one machine when `node` is given); returns how many were stopped. */
+  stop(mission_id: string, node?: string): Promise<number>;
+  /** A plain status of the watch jobs; "" when there are none. */
+  status(mission_id: string, node?: string): string;
+}
+
+const STOP_RE = /^\s*(please\s+)?(stop|cancel|end|quit)(\s+(the\s+)?(watch|watching|monitoring|checking|job|work|mission|it|this|everything|all))?[\s.!]*$/i;
+const STATUS_RE = /^\s*(what('s| is) the )?(status|how('s| is) it going|any news|any update)[?\s.!]*$/i;
+
+/** R50: the part of a machine agent's prompt that lets it accept a chat instruction as mission work. */
+export function workPreamble(): string {
+  return [
+    "If the owner gives you a job to carry on as mission work (\"your mission is ...\", steps, or \"monitor ... and tell me when ...\"), accept it with the tool mission_take_work. Do that by replying with ONLY this JSON:",
+    '{"say": "<one short plain line to the owner>", "take_work": {"instruction": "<the job>", "steps": ["<step 1>", "..."] (optional), "watch": {"every_minutes": 5, "until": "<optional end: 2h or a time>"} (only for monitor and tell-me-when jobs), "report_when": "<the condition to tell the owner about>"}}',
+    "Otherwise just answer in plain text.",
+  ].join("\n");
+}
+
+export function parseWorkRequest(v: unknown): WorkRequest | null {
+  const w = v as { instruction?: unknown; steps?: unknown; watch?: { every_minutes?: unknown; until?: unknown } | null; report_when?: unknown } | null;
+  if (!w || typeof w !== "object" || typeof w.instruction !== "string" || !w.instruction.trim()) return null;
+  const steps = Array.isArray(w.steps) ? w.steps.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+  const every = Number(w.watch?.every_minutes);
+  return {
+    instruction: w.instruction.trim(),
+    ...(steps.length ? { steps } : {}),
+    ...(w.watch && typeof w.watch === "object" ? { watch: { ...(Number.isFinite(every) && every > 0 ? { every_minutes: every } : {}), ...(typeof w.watch.until === "string" && w.watch.until ? { until: w.watch.until } : {}) } } : {}),
+    ...(typeof w.report_when === "string" && w.report_when.trim() ? { report_when: w.report_when.trim() } : {}),
+  };
 }
 
 /** A tab the owner attached from his own browser: a pane on `node`. */
@@ -134,6 +178,8 @@ export interface Assist {
   working?(screen: AssistScreen, missionId?: string, sessionId?: string): Promise<boolean>;
   /** R49/R55: who the owner can talk to besides the helper (online machines' agents, the mission agent). */
   talkTargets?(missionId?: string): Promise<TalkTarget[]>;
+  /** R50: a line from an agent into the chat history of `session_id` (a watch alert). */
+  postAgent?(session_id: string, text: string): Promise<void>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
   currentSessionId(screen: AssistScreen, missionId?: string): Promise<string>;
@@ -415,11 +461,12 @@ export function sessionId(screen: AssistScreen, missionId?: string, explicitSess
 
 /** R55: the mission agent's prompt: the mission's own context, then the owner's words. It reads the mission through this brief
  * (D27: no terminal or code tools on the overlord for that) and may hand work to a machine's agent with `tell_machine`. */
-export function missionAgentPrompt(brief: string, ownerText: string): string {
+export function missionAgentPrompt(brief: string, ownerText: string, work = false): string {
   return [
     "You are the mission agent: the overlord's agent for this one mission. The owner talks to you about it: they give details, ask for status or change direction.",
     "Answer from the mission context below. Do not use terminal or code tools to read the mission.",
     'To hand work to a machine\'s own agent, reply with JSON {"say": "<short note to the owner>", "tell_machine": {"machine": "<machine name>", "text": "<what to tell that agent>"}}. Otherwise reply with JSON {"say": "<your answer>"}.',
+    ...(work ? ['When the owner gives a job for a machine ("@effibit01 your mission is ...", "monitor ... and tell me when ..."), accept it as mission work: {"say": "...", "take_work": {"machine": "<machine name>", "instruction": "<the job>", "steps": ["..."] (optional), "watch": {"every_minutes": 5, "until": "<optional>"} (only for monitor and tell-me-when jobs), "report_when": "<condition>"}}.'] : []),
     "Keep it short and plain. Start your reply with your name only; never open by addressing the owner.",
     "",
     "Mission context:",
@@ -429,10 +476,14 @@ export function missionAgentPrompt(brief: string, ownerText: string): string {
   ].join("\n");
 }
 
-export function parseMissionAgentReply(raw: string): { say: string; tell?: { machine: string; text: string } } {
-  const j = extractJson(raw) as { say?: unknown; tell_machine?: { machine?: unknown; text?: unknown } } | null;
+export function parseMissionAgentReply(raw: string): { say: string; tell?: { machine: string; text: string }; work?: { machine: string; request: WorkRequest } } {
+  let j: { say?: unknown; tell_machine?: { machine?: unknown; text?: unknown }; take_work?: { machine?: unknown } } | null = null;
+  try { j = extractJson(raw) as typeof j; } catch { /* plain text answer */ }
   if (!j || typeof j !== "object") return { say: raw.trim() };
   const say = typeof j.say === "string" ? j.say.trim() : "";
+  const tw = j.take_work;
+  const req = parseWorkRequest(tw);
+  if (tw && typeof tw.machine === "string" && tw.machine && req) return { say, work: { machine: tw.machine, request: req } };
   const t = j.tell_machine;
   if (t && typeof t.machine === "string" && t.machine && typeof t.text === "string" && t.text.trim()) return { say, tell: { machine: t.machine, text: t.text } };
   return { say: say || raw.trim() };
@@ -557,9 +608,23 @@ export function createAssist(deps: AssistDeps): Assist {
         if (!m) { say = `${toMachine} is not a machine of this fleet`; plain = true; }
         else if (!m.online) { say = `${label} is offline`; plain = true; }
         else if (!deps.machineTurn) say = `${label} cannot take messages from here right now`;
-        else {
+        else if (deps.work && input.mission_id && STOP_RE.test(text) && deps.work.status(input.mission_id, m.node)) {
+          const n = await deps.work.stop(input.mission_id, m.node);
+          say = `Stopped. ${label} is no longer watching (${n} job${n === 1 ? "" : "s"}).`;
+        } else if (deps.work && input.mission_id && STATUS_RE.test(text) && deps.work.status(input.mission_id, m.node)) {
+          say = deps.work.status(input.mission_id, m.node);
+        } else {
           try {
-            say = (await deps.machineTurn(m.node, text, `chat:${sid}:${m.node}`)).trim() || `${label} had nothing to say`;
+            const withWork = !!(deps.work && input.mission_id);
+            const raw = (await deps.machineTurn(m.node, withWork ? `${workPreamble()}\n\nOwner: ${text}` : text, `chat:${sid}:${m.node}`)).trim();
+            say = raw || `${label} had nothing to say`;
+            if (withWork) {
+              let parsed: { say?: unknown; take_work?: unknown } | null = null;
+              try { parsed = extractJson(raw) as typeof parsed; } catch { /* plain answer */ }
+              const req = parsed ? parseWorkRequest(parsed.take_work) : null;
+              if (parsed && req) say = await acceptWork(m.node, label, req, typeof parsed.say === "string" ? parsed.say.trim() : "");
+              else if (parsed && typeof parsed.say === "string") say = parsed.say.trim() || say;
+            }
           } catch (err) {
             if (/offline|not connected|unreachable/i.test((err as Error)?.message ?? "")) { say = `${label} is offline`; plain = true; } else say = `${label} did not answer: ${(err as Error)?.message ?? err}`;
           }
@@ -570,12 +635,26 @@ export function createAssist(deps: AssistDeps): Assist {
         // the owner's Operate snapshot (objective, plan steps and their machines, chat) is the default context when no richer brief is wired
         const brief = deps.missionBrief ? String(await deps.missionBrief(input.mission_id)) : deps.context ? JSON.stringify(await deps.context(input.mission_id)).slice(0, 12000) : "";
         const opts = { session_id: `mission-agent:${input.mission_id}`, profile: "overlord-assist" };
-        let prompt = missionAgentPrompt(brief, text);
+        const withWork = !!deps.work;
+        let prompt = missionAgentPrompt(brief, text, withWork);
         say = "";
+        if (deps.work && STOP_RE.test(text) && deps.work.status(input.mission_id)) {
+          const n = await deps.work.stop(input.mission_id);
+          return finish(`Stopped. ${n} watch job${n === 1 ? "" : "s"} no longer running.`);
+        }
+        if (deps.work && STATUS_RE.test(text) && deps.work.status(input.mission_id)) return finish(deps.work.status(input.mission_id));
         for (let step = 0; step < 4; step++) {
           const raw = await deps.runTurn!(prompt, opts);
           const parsed = parseMissionAgentReply(raw);
           say = parsed.say || say;
+          if (parsed.work && deps.work) {
+            const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
+            const m = machines.find((x) => x.node === parsed.work!.machine || x.name === parsed.work!.machine);
+            if (!m) say = `No machine called ${parsed.work.machine}.`;
+            else if (!m.online) say = `${m.name || m.node} is offline.`;
+            else say = await acceptWork(m.node, m.name || m.node, parsed.work.request, parsed.say);
+            break;
+          }
           if (!parsed.tell) break;
           let result: string;
           const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
@@ -584,9 +663,12 @@ export function createAssist(deps: AssistDeps): Assist {
           else if (!m.online) result = `${m.name || m.node} is offline`;
           else if (!deps.machineTurn) result = "machines cannot be reached right now";
           else result = await deps.machineTurn(m.node, parsed.tell.text, `mission:${input.mission_id}:${m.node}`).catch((e) => `no answer: ${(e as Error)?.message ?? e}`);
-          prompt = `${missionAgentPrompt(brief, text)}\n\nYou told ${parsed.tell.machine}: ${parsed.tell.text}\nIt answered: ${shortResult(result)}\nNow tell the owner what happened. Reply as JSON {"say": "..."}.`;
+          prompt = `${missionAgentPrompt(brief, text, withWork)}\n\nYou told ${parsed.tell.machine}: ${parsed.tell.text}\nIt answered: ${shortResult(result)}\nNow tell the owner what happened. Reply as JSON {"say": "..."}.`;
         }
       }
+      return finish(say);
+      function finish(line: string): Promise<AssistAnswer> {
+      say = line;
       if (!plain) say = applyNamePrefix(say, name, input.by);
       return serial(async () => {
         const data = await load();
@@ -596,6 +678,21 @@ export function createAssist(deps: AssistDeps): Assist {
         await save(data);
         return { msg_id, say, patch: null };
       });
+      }
+    }
+    // R50: the agent took the instruction as mission work: a task on that machine under the selected mission (and a watch job).
+    async function acceptWork(node: string, label: string, request: WorkRequest, agentSay: string): Promise<string> {
+      try {
+        const r = await deps.work!.take({ mission_id: input.mission_id!, session_id: sid, node, machine_name: label, request, ...(input.by ? { by: input.by } : {}) });
+        return [
+          agentSay || "On it.",
+          `Task added on ${label}: ${request.instruction.slice(0, 120)}.`,
+          r.was === "draft" ? "The mission was a draft; it is running now." : r.moved_to_running ? "The mission is running now." : "",
+          request.watch ? `It checks every ${r.every_minutes ?? request.watch.every_minutes ?? 5} minutes and I will tell you here when ${request.report_when ?? "something needs your attention"}. Say "stop" to end it.` : "",
+        ].filter(Boolean).join(" ");
+      } catch (err) {
+        return `I could not start that job: ${(err as Error)?.message ?? err}`;
+      }
     }
     async function answer(): Promise<AssistAnswer> {
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
@@ -749,5 +846,13 @@ export function createAssist(deps: AssistDeps): Assist {
     return inflight.has(await currentSessionId(screen, missionId, explicitSessionId));
   }
 
-  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets };
+  const postAgent = (session_id: string, text: string): Promise<void> =>
+    serial(async () => {
+      const data = await load();
+      const list = data[session_id] ?? [];
+      list.push({ msg_id: `am_${randomUUID().slice(0, 8)}`, role: "agent", text, patch: null, at: now().toISOString() });
+      data[session_id] = list.slice(-KEEP);
+      await save(data);
+    });
+  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets, postAgent };
 }
