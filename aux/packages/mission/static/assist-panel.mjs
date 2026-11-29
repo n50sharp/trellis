@@ -573,6 +573,7 @@ export function mountAssist(el, opts = {}) {
       const pill = node(doc, "span", "btn assist-talk-chip at-opt sel assist-talk-on", "Chat helper ✓");
       pill.setAttribute("aria-label", "Talking to Chat helper");
       talkRow.replaceChildren(pill);
+      if (talkRow.dataset) talkRow.dataset.sig = "";
     } else {
       // R59: two native pull-downs side by side (Agent, Machine) instead of the R57 grouped list
       const opt = (value, text, tip) => {
@@ -608,33 +609,33 @@ export function mountAssist(el, opts = {}) {
       });
       const machineSel = node(doc, "select", "at-select at-machine");
       machineSel.setAttribute("aria-label", "Machine");
-      if (agentKey !== "machine") {
-        machineSel.append(opt("", "-"));
-        machineSel.value = "";
-        machineSel.disabled = true;
-      } else {
-        const mOpts = [opt("", "Choose a machine")];
-        for (const t of online) mOpts.push(opt(t.to, targetLabel(t), t.node));
-        for (const t of offlineTargets) {
-          const o = opt(t.to, `${targetLabel(t)} (offline)`, t.node);
-          o.disabled = true;
-          mOpts.push(o);
-        }
-        machineSel.append(...mOpts);
-        machineSel.value = isMachine ? talkTo.to : "";
-        machineSel.addEventListener("change", () => {
-          const to = String(machineSel.value);
-          const t = [...online, ...offlineTargets].find((x) => x.to === to);
-          if (!t || offlineTargets.includes(t)) return;
-          pickTalk({ ...t, assist: true });
-        });
+      // R59 fix: the Machine pull-down is always usable; picking a machine switches Agent to Machine agent
+      const mOpts = [opt("", "Choose a machine")];
+      for (const t of online) mOpts.push(opt(t.to, targetLabel(t), t.node));
+      for (const t of offlineTargets) {
+        const o = opt(t.to, `${targetLabel(t)} (offline)`, t.node);
+        o.disabled = true;
+        mOpts.push(o);
       }
+      machineSel.append(...mOpts);
+      machineSel.value = isMachine ? talkTo.to : "";
+      machineSel.addEventListener("change", () => {
+        const to = String(machineSel.value);
+        const t = [...online, ...offlineTargets].find((x) => x.to === to);
+        if (!t || offlineTargets.includes(t)) return;
+        pickTalk({ ...t, assist: true });
+      });
       const field = (label, sel) => {
         const f = node(doc, "label", "at-field");
         f.append(node(doc, "span", "at-field-label", label), sel);
         return f;
       };
-      talkRow.replaceChildren(field("Agent", agentSel), field("Machine", machineSel));
+      const sig = JSON.stringify([agentSel.value, machineSel.value, [...agentSel.querySelectorAll?.("option") ?? []].map((o) => [o.value, o.textContent]), mOpts.map((o) => [o.value, o.textContent, o.disabled])]);
+      // R59 fix: a poll that changes nothing must not rebuild the pull-downs (it snapped an open list shut)
+      if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-agent")) {
+        talkRow.replaceChildren(field("Agent", agentSel), field("Machine", machineSel));
+        if (talkRow.dataset) talkRow.dataset.sig = sig;
+      }
     }
     talkRow.hidden = false;
     talkHint.textContent = agentList.length === 0 && missionId ? TALK_EMPTY_HINT : "";

@@ -389,10 +389,24 @@
   height: 30px;
   padding: 0 6px;
   font-size: 0.8rem;
-  border: 1px solid var(--line, currentColor);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: transparent;
-  color: inherit;
+  background: var(--card-2);
+  color: var(--text);
+  color-scheme: dark; /* R59 fix: the open list follows the dark theme, not a white OS list */
+  cursor: pointer;
+}
+.at-select option,
+.at-select optgroup {
+  background: var(--card-2);
+  color: var(--text);
+}
+.at-select option:disabled {
+  color: var(--muted, #8a7a6a);
+}
+.at-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .at-select:disabled {
   opacity: 0.55;

@@ -719,7 +719,7 @@ async function mountAt(extra = {}) {
   const { fetch, calls } = makeFakeFetch({ ...KANBAN, ...extra });
   const panel = mountAssist(host, { screen: "mission", missionId: "m-1", fetch, doc });
   await panel.ready;
-  return { host, calls, input: host.querySelector(".assist-input") };
+  return { host, calls, panel, input: host.querySelector(".assist-input") };
 }
 
 test("typing @ lists the kanban minions, a prefix filters, Enter inserts @id", async () => {
@@ -1241,22 +1241,34 @@ test("R59: two pull-downs (Agent, Machine) side by side replace the grouped list
   assert.equal(row.getAttribute("title"), RAW);
 });
 
-test("R59: the Machine pull-down is disabled and shows '-' unless Machine agent is chosen", async () => {
+test("R59 fix: the Machine pull-down is always usable; picking a machine switches Agent to Machine agent", async () => {
   const { host, input } = await mountAt({ ...AGENTS, ...R57_TALK() });
-  assert.equal(machineSel(host).disabled, true);
-  assert.deepEqual(optText(machineSel(host)), ["-"]);
-  chooseAgent(host, "mission");
-  assert.equal(machineSel(host).disabled, true);
-  chooseAgent(host, "machine");
   assert.equal(machineSel(host).disabled, false);
-  assert.equal(agentSel(host).value, "machine");
+  assert.equal(optText(machineSel(host))[0], "Choose a machine");
   machineSel(host).value = `machine:${RAW}`;
   machineSel(host).dispatch("change");
   assert.equal(input.placeholder, "Message Ryzen desktop…");
+  assert.equal(agentSel(host).value, "machine");
   assert.equal(machineSel(host).value, `machine:${RAW}`);
   chooseAgent(host, "helper");
-  assert.equal(machineSel(host).disabled, true);
+  assert.equal(machineSel(host).value, "");
   assert.equal(input.placeholder, "Ask how to fill this in…");
+});
+
+test("R59 fix: a redraw that changes nothing keeps the same pull-down elements (an open list stays open)", async () => {
+  const { host, panel } = await mountAt({ ...AGENTS, ...R57_TALK() });
+  const before = machineSel(host);
+  await panel.refresh?.();
+  assert.equal(machineSel(host), before);
+});
+
+test("R59 fix: the pull-downs use the dark theme colours, not transparent text on a white list", () => {
+  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
+  const rule = css.slice(css.indexOf(".at-select {"), css.indexOf("}", css.indexOf(".at-select {")));
+  assert.match(rule, /background: var\(--card-2\)/);
+  assert.match(rule, /color: var\(--text\)/);
+  assert.match(rule, /color-scheme: dark/);
+  assert.match(css, /\.at-select option,\s*\.at-select optgroup \{[^}]*background: var\(--card-2\)/);
 });
 
 test("R57: Agent Chat has exactly one heading on the Team page mount", async () => {
