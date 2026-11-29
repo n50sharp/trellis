@@ -107,6 +107,7 @@ planner's skills.
 | R51 | 29 Nov | The overlord can see what each minion's agent is seeing on its canvas (live view of the minion's canvas panes from ryzen's Operation page) | planned v0.10.9 - do not build until Cheng says |
 | R52 | 29 Nov | Every minion's Trellis page is reachable over Tailscale for remote access (as a product feature, not only the Linux box hand setup done 29 Nov: https://ngom-virtualbox.taile6e66b.ts.net:4480/mission/ ) - effibit01 included | planned v0.10.9 - do not build until Cheng says |
 | R53 | 29 Nov | Team page: each minion shows its Tailscale link to open that minion's Trellis page | planned v0.10.9 - do not build until Cheng says |
+| R54 | 29 Nov | Cheng: "The new chat should have the same output like a telegrame /new which report the model and mentioned that the new is successful". Agent Chat "New chat" posts a confirmation line like Hermes /new on Telegram: a fresh chat has started (earlier messages forgotten), which agent and which model it uses (and the machine) | planned v0.10.9 - do not build until Cheng says |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
@@ -122,7 +123,7 @@ installed).
 
 ### v0.10.9 (planned; Cheng 29 Nov "Add to the list v0.10.9 ... don't build till i say so")
 - D27 no terminal approvals during mission setup; R48 machine picker per plan step; D28 failed plan shows its reason; D29 reopen and edit a mission's setup
-- R49 talk to agents on other machines; R50 mission details given through Agent Chat; R51 overlord sees minion canvases; R52 minion pages on Tailscale; R53 Team page links to minion pages
+- R49 talk to agents on other machines; R50 mission details given through Agent Chat; R51 overlord sees minion canvases; R52 minion pages on Tailscale; R53 Team page links to minion pages; R54 New chat confirms with agent + model
 
 ### v0.10.8 (Cheng 29 Nov "Release v0.10.8 now"; released 29 Nov on ryzen + Linux minion, tag v0.10.8 = 682b427, local only; effibit01: core 0.10.8, aux rolled back to 0.10.6 - see D26)
 - Agent Chat: your message shows on other screens within about a second, before the reply (D24)
