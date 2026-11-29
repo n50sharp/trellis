@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import "../../static/mission.test.mjs";
+import "../../static/startup.test.mjs";
 
 import { MISSION_STATIC_DIR } from "../index.ts";
 import {
@@ -421,5 +422,37 @@ test("mission.mjs drives create from plain words + fields, plan review/edit with
     (globalThis as Record<string, unknown>).window = prevWindow;
     (globalThis as Record<string, unknown>).document = prevDocument;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test("R56: GET /mission/static/img/startup.jpg, startup.mjs, and startup.css are served with right content types", async () => {
+  const missionHandler = createMissionHandler({ service: null });
+  const server = http.createServer((req, res) => {
+    void missionHandler.handle(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const imgRes = await fetch(`${baseUrl}/mission/static/img/startup.jpg`);
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get("content-type"), "image/jpeg");
+    const imgBytes = new Uint8Array(await imgRes.arrayBuffer());
+    assert.ok(imgBytes.byteLength > 1000 && imgBytes.byteLength < 300 * 1024, "startup.jpg should be non-empty and under 300 KB");
+
+    const jsRes = await fetch(`${baseUrl}/mission/static/startup.mjs`);
+    assert.equal(jsRes.status, 200);
+    assert.equal(jsRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+
+    const cssRes = await fetch(`${baseUrl}/mission/static/startup.css`);
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get("content-type"), "text/css; charset=utf-8");
+
+    const bgRes = await fetch(`${baseUrl}/mission/static/background.css`);
+    assert.equal(bgRes.status, 200);
+    assert.equal(bgRes.headers.get("content-type"), "text/css; charset=utf-8");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

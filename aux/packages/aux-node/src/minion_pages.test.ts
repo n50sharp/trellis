@@ -388,3 +388,24 @@ test("R52: hostOk accepts node tailnet MagicDNS name and IP (with or without por
   assert.equal((await req(`evil.example.com:${h.port}`)).status, 403);
   assert.equal((await req("192.168.1.50:4480")).status, 403);
 });
+
+test("R56: minion_pages serves startup.mjs, startup.css, and img/startup.jpg with right content types", async () => {
+  const { get } = await up();
+  const imgRes = await get("/mission/static/img/startup.jpg");
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get("content-type"), "image/jpeg");
+  const imgBytes = new Uint8Array(await imgRes.arrayBuffer());
+  assert.ok(imgBytes.byteLength > 1000 && imgBytes.byteLength < 300 * 1024);
+
+  const jsRes = await get("/mission/static/startup.mjs");
+  assert.equal(jsRes.status, 200);
+  assert.equal(jsRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+
+  const cssRes = await get("/mission/static/startup.css");
+  assert.equal(cssRes.status, 200);
+  assert.equal(cssRes.headers.get("content-type"), "text/css; charset=utf-8");
+
+  const bgRes = await get("/mission/static/background.css");
+  assert.equal(bgRes.status, 200);
+  assert.equal(bgRes.headers.get("content-type"), "text/css; charset=utf-8");
+});

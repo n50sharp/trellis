@@ -1,0 +1,27 @@
+/* R56: Shared Trellis page background (design A, war-room map table) with dark readability overlay. */
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    linear-gradient(rgba(16, 6, 0, 0.78), rgba(12, 5, 0, 0.86)),
+    url("./img/startup.jpg") center / cover no-repeat fixed;
+}
+
+@media (max-width: 640px) {
+  body::before {
+    background:
+      linear-gradient(rgba(16, 6, 0, 0.78), rgba(12, 5, 0, 0.86)),
+      url("./img/startup.jpg") center / cover no-repeat fixed;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body::before {
+    background-image: none;
+    background: var(--bg);
+  }
+}

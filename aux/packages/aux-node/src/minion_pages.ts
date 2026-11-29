@@ -43,6 +43,10 @@ const PAGES: Record<string, string> = {
   "version-label.mjs": "version-label.mjs",
   "restart.mjs": "restart.mjs",
   "loading.mjs": "loading.mjs",
+  "startup.mjs": "startup.mjs",
+  "startup.css": "startup.css",
+  "background.css": "background.css",
+  "img/startup.jpg": "img/startup.jpg",
 };
 
 /** Files that come from the minionui source dir instead of the shared static dir. */
@@ -64,6 +68,8 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
   ".woff2": "font/woff2",
   ".zip": "application/zip",
 };
