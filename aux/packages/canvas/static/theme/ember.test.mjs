@@ -86,3 +86,90 @@ test("ember.css text/background pairs meet WCAG AA (>= 4.5:1)", () => {
     );
   }
 });
+
+test("R67: ember.css defines new tokens, aliases, glass recipe with fallbacks, type scale, and button states", () => {
+  const css = readFileSync(fileURLToPath(new URL("./ember.css", import.meta.url)), "utf8");
+  const vars = parseRootVars(css);
+
+  // R67 section 1 tokens + legacy aliases
+  const requiredVars = [
+    "--bg-ink",
+    "--surface-1",
+    "--surface-2",
+    "--inset",
+    "--surface-solid",
+    "--line",
+    "--line-2",
+    "--line-divider",
+    "--text-hi",
+    "--text",
+    "--text-dim",
+    "--text-faint",
+    "--accent",
+    "--accent-deep",
+    "--accent-ink",
+    "--accent-soft",
+    "--ok-soft",
+    "--attn-soft",
+    "--block-soft",
+    "--off-soft",
+    "--font-serif",
+    "--font-sans",
+    "--font-ui",
+    "--font-mono",
+    "--rad",
+    "--rad-sm",
+    "--rad-pill",
+    "--shadow-panel",
+    "--ease",
+    "--t-fast",
+    "--t-med",
+    // Legacy aliases
+    "--bg",
+    "--bg-2",
+    "--card",
+    "--card-2",
+    "--elev",
+    "--card-glass",
+    "--border",
+    "--border-2",
+    "--muted",
+    "--faint",
+    "--accent-2",
+    "--grad",
+    "--grad-btn",
+  ];
+  for (const name of requiredVars) {
+    assert.ok(vars.has(name), `missing ${name} in ember.css :root`);
+  }
+
+  // AA contrast for R67 text tokens on --surface-solid and --accent-ink on --accent/--accent-deep
+  const surfaceSolid = vars.get("--surface-solid");
+  assert.ok(contrastRatio(vars.get("--text-hi"), surfaceSolid) >= 4.5, "--text-hi on --surface-solid >= 4.5:1");
+  assert.ok(contrastRatio(vars.get("--text-dim"), surfaceSolid) >= 4.5, "--text-dim on --surface-solid >= 4.5:1");
+  assert.ok(contrastRatio(vars.get("--text-faint"), surfaceSolid) >= 4.5, "--text-faint on --surface-solid >= 4.5:1");
+  assert.ok(contrastRatio(vars.get("--accent-ink"), vars.get("--accent")) >= 4.5, "--accent-ink on --accent >= 4.5:1");
+  assert.ok(contrastRatio(vars.get("--accent-ink"), vars.get("--accent-deep")) >= 4.5, "--accent-ink on --accent-deep >= 4.5:1");
+
+  // Glass recipe + solid fallbacks
+  assert.match(css, /\.card[\s\S]*\.panel[\s\S]*\.glass/);
+  assert.match(css, /backdrop-filter:\s*blur\(14px\)/);
+  assert.match(css, /@supports\s+not\s*\(\(backdrop-filter:/);
+  assert.match(css, /@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+  // Type scale: serif titles, sans UI
+  assert.match(vars.get("--font-serif"), /Spectral/);
+  assert.match(vars.get("--font-sans"), /Arial/);
+
+  // Buttons: primary, ghost, danger, sm, hover, active, focus-visible, disabled
+  assert.match(css, /\.btn\s*\{[^}]*height:\s*40px/s);
+  assert.match(css, /\.btn\.sm[\s\S]*height:\s*32px/s);
+  assert.match(css, /\.btn\.primary/);
+  assert.match(css, /\.btn\.ghost/);
+  assert.match(css, /\.btn\.danger/);
+  assert.match(css, /\.btn:hover/);
+  assert.match(css, /\.btn:active/);
+  assert.match(css, /\.btn:focus-visible/);
+  assert.match(css, /\.btn:disabled/);
+});

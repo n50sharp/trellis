@@ -43,17 +43,18 @@ body {
 
 .topbar-brand h1 {
   margin: 0;
-  font-size: 16px;
+  font-family: var(--font-serif);
+  font-size: 18px;
   font-weight: 700;
-  color: var(--text);
+  color: var(--text-hi);
 }
 
 .brand-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 4px;
-  background: var(--grad);
-  box-shadow: 0 0 12px rgba(224, 162, 74, 0.45);
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .subtitle-pill,
@@ -84,10 +85,12 @@ body {
 
 .hero h1 {
   margin: 0;
+  font-family: var(--font-serif);
   font-size: 28px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
+  color: var(--text-hi);
 }
 
 .hero h1 em {
@@ -134,9 +137,10 @@ body {
 }
 
 .rstep.cur .step-num {
-  background: var(--grad-btn);
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
   border-color: transparent;
-  color: #fff;
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .rstep.done .step-num {
@@ -168,7 +172,7 @@ body {
 .step-desc {
   margin: 0 0 12px;
   font-size: 13px;
-  color: var(--muted);
+  color: var(--text-dim);
 }
 
 .step-done-note {
@@ -214,31 +218,43 @@ body {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: var(--elev);
-  border: 1px solid var(--border-2);
+  height: 40px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
   color: var(--text);
-  font: inherit;
+  font-family: var(--font-sans);
   font-size: 13.5px;
   font-weight: 600;
-  padding: 8px 15px;
+  padding: 0 15px;
   border-radius: 8px;
   cursor: pointer;
   text-decoration: none;
 }
 
 .btn:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--line-2);
+  filter: brightness(1.06);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-ink), 0 0 0 4px var(--accent);
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .btn.pri {
-  background: var(--grad-btn);
-  border-color: transparent;
-  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  border: none;
+  color: var(--accent-ink);
+  font-weight: 700;
 }
 
 .btn.copied {

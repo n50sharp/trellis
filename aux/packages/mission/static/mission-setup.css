@@ -37,23 +37,25 @@ body {
 
 .topbar-brand h1 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-hi);
 }
 
 .brand-dot {
-  width: 9px;
-  height: 9px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  background: var(--grad);
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .subtitle-pill {
   font-size: 12px;
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  color: var(--text-dim);
+  border: 1px solid var(--line-2);
+  border-radius: var(--rad-pill);
   padding: 2px 10px;
 }
 
@@ -104,26 +106,28 @@ body {
 
 .setup-section h2 {
   margin: 0 0 4px;
+  font-family: var(--font-serif);
   font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
+  font-weight: 700;
+  color: var(--text-hi);
 }
 
 .hint {
   margin: 0 0 10px;
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 12.5px;
+  color: var(--text-dim);
 }
 
 input[type="text"],
 textarea {
   width: 100%;
-  background: var(--bg-2);
+  background: var(--inset);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--rad-sm);
   padding: 8px 11px;
-  font: inherit;
+  font-family: var(--font-sans);
+  font-size: 14px;
 }
 
 textarea {
@@ -159,18 +163,34 @@ textarea.bad {
 }
 
 .btn {
-  border: 1px solid var(--border-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  border: 1px solid var(--line-2);
   border-radius: 8px;
-  padding: 7px 12px;
-  font: inherit;
-  font-weight: 500;
+  padding: 0 16px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
   color: var(--text);
-  background: var(--elev);
+  background: var(--surface-2);
 }
 
 .btn:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--line-2);
+  filter: brightness(1.06);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-ink), 0 0 0 4px var(--accent);
 }
 
 .btn:disabled {
@@ -179,14 +199,16 @@ textarea.bad {
 }
 
 .btn-primary {
-  background: var(--grad-btn);
-  border-color: var(--accent);
-  color: var(--text);
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  border: none;
+  color: var(--accent-ink);
+  font-weight: 700;
 }
 
 .btn-small {
-  padding: 4px 9px;
-  font-size: 12px;
+  height: 32px;
+  padding: 0 13px;
+  font-size: 13px;
 }
 
 .add-btn {

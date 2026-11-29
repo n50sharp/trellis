@@ -1,40 +1,76 @@
-/* Trellis ember theme (docs/spec/05-design.md section 11.1) for @trellis/browser-ext side panel. */
+/* Trellis ember theme (docs/spec/05-design.md section 11.1, R67 v0.10.14) for @trellis/browser-ext side panel. */
 :root {
-  --bg: #4a382f;
-  --bg-2: #42322a;
-  --card: #5a463b;
-  --card-2: #634d41;
-  --elev: #6e5648;
-  --card-glass: rgba(90, 70, 59, 0.92);
-  --border: #7d6454;
-  --border-2: #92776a;
-  --text: #fff1e2;
-  --text-2: #f6e0c8;
-  --muted: #e8d0b8;
-  --faint: #d2b59a;
-  --link: #ffc98f;
-  --ok: #22c55e;
-  --attn: #f59e0b;
-  --block: #ef4444;
-  --off: #6b7280;
-  --ok-text: #86efac;
-  --attn-text: #fcd34d;
+  /* ---- R67 ember deep scale ---- */
+  --bg-ink: #1c120d;
+  --surface-1: rgba(46, 29, 20, 0.60);
+  --surface-2: rgba(58, 37, 26, 0.88);
+  --inset: rgba(12, 6, 3, 0.45);
+  --surface-solid: #2b1b12;
+
+  --line: rgba(255, 226, 196, 0.14);
+  --line-2: rgba(255, 226, 196, 0.24);
+  --line-divider: rgba(255, 226, 196, 0.10);
+
+  --text-hi: #fff3e6;
+  --text: #f6e4cf;
+  --text-dim: #cfb294;
+  --text-faint: #a98a6d;
+
+  --accent: #f6bc62;
+  --accent-deep: #e07a4f;
+  --accent-ink: #261208;
+  --accent-soft: rgba(246, 188, 98, 0.14);
+
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --ok-text: #bbf7d0;
+  --attn: #fbbf24;
+  --attn-soft: rgba(251, 191, 36, 0.14);
+  --attn-text: #fde68a;
+  --block: #f87171;
+  --block-soft: rgba(248, 113, 113, 0.14);
   --block-text: #fecaca;
-  --off-text: #d8c8b8;
-  --accent: #f2b45e;
+  --off: #a89a8a;
+  --off-soft: rgba(168, 154, 138, 0.16);
+  --off-text: #d9cdc0;
+
+  --font-serif: "Spectral", Georgia, "Times New Roman", serif;
+  --font-sans: Arial, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+  --font-ui: Arial, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --rad: 14px;
+  --rad-sm: 9px;
+  --rad-pill: 999px;
+  --shadow-panel: 0 18px 44px -20px rgba(0, 0, 0, 0.55);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 160ms;
+  --t-med: 220ms;
+
+  /* ---- Legacy aliases kept for backwards compatibility ---- */
+  --bg:#4a382f;
+  --bg-2: #241610;
+  --card: #2b1b12;
+  --card-2: #3a251a;
+  --elev: #3a251a;
+  --card-glass: rgba(46, 29, 20, 0.60);
+  --border: rgba(255, 226, 196, 0.14);
+  --border-2: rgba(255, 226, 196, 0.24);
+  --text-2: #f6e4cf;
+  --muted: #cfb294;
+  --faint: #a98a6d;
+  --link: #f6bc62;
   --accent-2: #e07a4f;
   --accent-2-d: #c4633b;
-  --grad: linear-gradient(135deg, #f2b45e, #e07a4f);
-  --grad-btn: linear-gradient(135deg, #9a5222, #b4472a);
-  --success: #22c55e;
+  --grad: linear-gradient(135deg, #f6bc62, #e07a4f);
+  --grad-btn: linear-gradient(135deg, #9a5222, #a63f24);
+  --success: #4ade80;
   --warning: #f97316;
   --danger: #c92d0f;
   --danger-text: #fecaca;
-  --focus-ring: #f59b3a;
+  --focus-ring: #f6bc62;
   --estop: #c92d0f;
   --estop-text: #ffffff;
-  --font-sans: "Spectral", Georgia, "Times New Roman", serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
 * {
@@ -46,21 +82,62 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: radial-gradient(900px 460px at 85% 108%, rgba(224, 122, 79, 0.14), transparent 66%),
-    radial-gradient(700px 420px at 12% -8%, rgba(242, 180, 94, 0.1), transparent 62%),
-    var(--bg);
+  background: radial-gradient(900px 460px at 85% 108%, rgba(224, 122, 79, 0.16), transparent 66%),
+    radial-gradient(700px 420px at 12% -8%, rgba(246, 188, 98, 0.12), transparent 62%),
+    var(--bg-ink);
   color: var(--text);
   font-family: var(--font-sans);
 }
 
-.card {
-  background: linear-gradient(180deg, rgba(255, 226, 196, 0.05), rgba(0, 0, 0, 0)), var(--card-glass);
-  border: 1px solid var(--border);
+h1,
+h2,
+h3,
+.panel-title,
+.title-serif {
+  font-family: var(--font-serif);
+  color: var(--text-hi);
+}
+
+.card,
+.panel,
+.glass {
+  background: linear-gradient(165deg, rgba(255, 226, 196, 0.08), rgba(255, 226, 196, 0.02) 40%, rgba(0, 0, 0, 0.07)), var(--surface-1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  backdrop-filter: blur(14px) saturate(1.18);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 196, 0.10), var(--shadow-panel);
+}
+
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .card,
+  .panel,
+  .glass {
+    background: linear-gradient(165deg, #3d271c, #2b1a10);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .card,
+  .panel,
+  .glass {
+    background: var(--surface-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-ink), 0 0 0 4px var(--accent);
 }
 
 [hidden] {

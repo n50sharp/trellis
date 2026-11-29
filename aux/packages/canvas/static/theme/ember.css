@@ -1,46 +1,335 @@
-/* Trellis ember theme + shape backdrop (owner decision, Cheng 2026-11-23).
-   Source of truth: docs/spec/05-design.md section 11 (tokens 11.1, backdrop rules 11.2).
+/* Trellis ember theme + shape backdrop (owner decision, Cheng 2026-11-23; R67 v0.10.14).
+   Source of truth: docs/spec/05-design.md section 11 (tokens 11.1, backdrop rules 11.2) and R67 spec sections 1-4.
    Every Trellis page and side panel links this file first: <link rel="stylesheet" href="theme/ember.css">
    Chosen backdrop: shape candidate 1 "Translucent polyhedra", assets/bg-shapes-final.webp. */
-:root{
-  --bg:#4a382f; --bg-2:#42322a; --card:#5a463b; --card-2:#634d41; --elev:#6e5648;
-  --card-glass:rgba(90,70,59,.92);
-  --border:#7d6454; --border-2:#92776a;
-  --text:#fff1e2; --text-2:#f6e0c8; --muted:#e8d0b8; --faint:#d2b59a;
-  --link:#ffc98f;
-  --ok:#22C55E; --attn:#F59E0B; --block:#EF4444; --off:#6B7280;
-  --ok-text:#86EFAC; --attn-text:#FCD34D; --block-text:#FECACA; --off-text:#D8C8B8;
-  --accent:#f2b45e; --accent-2:#e07a4f; --accent-2-d:#c4633b;
-  --grad:linear-gradient(135deg,#F2B45E,#E07A4F);
-  --grad-btn:linear-gradient(135deg,#9a5222,#b4472a);
-  --success:#22C55E; --warning:#F97316; --danger:#C92D0F; --danger-text:#FECACA;
-  --focus-ring:#F59B3A; --estop:#C92D0F; --estop-text:#FFFFFF;
-  --font-sans:"Spectral",Georgia,"Times New Roman",serif;
-  --font-mono:"IBM Plex Mono",ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+:root {
+  /* ---- R67 ember deep scale ---- */
+  --bg-ink: #1c120d;
+  --surface-1: rgba(46, 29, 20, 0.60);
+  --surface-2: rgba(58, 37, 26, 0.88);
+  --inset: rgba(12, 6, 3, 0.45);
+  --surface-solid: #2b1b12;
+
+  --line: rgba(255, 226, 196, 0.14);
+  --line-2: rgba(255, 226, 196, 0.24);
+  --line-divider: rgba(255, 226, 196, 0.10);
+
+  --text-hi: #fff3e6;
+  --text: #f6e4cf;
+  --text-dim: #cfb294;
+  --text-faint: #a98a6d;
+
+  --accent: #f6bc62;
+  --accent-deep: #e07a4f;
+  --accent-ink: #261208;
+  --accent-soft: rgba(246, 188, 98, 0.14);
+
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --ok-text: #bbf7d0;
+  --attn: #fbbf24;
+  --attn-soft: rgba(251, 191, 36, 0.14);
+  --attn-text: #fde68a;
+  --block: #f87171;
+  --block-soft: rgba(248, 113, 113, 0.14);
+  --block-text: #fecaca;
+  --off: #a89a8a;
+  --off-soft: rgba(168, 154, 138, 0.16);
+  --off-text: #d9cdc0;
+
+  --font-serif: "Spectral", Georgia, "Times New Roman", serif;
+  --font-sans: Arial, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+  --font-ui: Arial, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --rad: 14px;
+  --rad-sm: 9px;
+  --rad-pill: 999px;
+  --shadow-panel: 0 18px 44px -20px rgba(0, 0, 0, 0.55);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 160ms;
+  --t-med: 220ms;
+
+  /* ---- Legacy aliases kept for backwards compatibility ---- */
+  --bg:#4a382f;
+  --bg-2: #241610;
+  --card: #2b1b12;
+  --card-2: #3a251a;
+  --elev: #3a251a;
+  --card-glass: rgba(46, 29, 20, 0.60);
+  --border: rgba(255, 226, 196, 0.14);
+  --border-2: rgba(255, 226, 196, 0.24);
+  --text-2: #f6e4cf;
+  --muted: #cfb294;
+  --faint: #a98a6d;
+  --link: #f6bc62;
+  --accent-2: #e07a4f;
+  --accent-2-d: #c4633b;
+  --grad: linear-gradient(135deg, #f6bc62, #e07a4f);
+  --grad-btn: linear-gradient(135deg, #9a5222, #a63f24);
+  --success: #4ade80;
+  --warning: #f97316;
+  --danger: #c92d0f;
+  --danger-text: #fecaca;
+  --focus-ring: #f6bc62;
+  --estop: #c92d0f;
+  --estop-text: #ffffff;
 }
-html,body{background:var(--bg);color:var(--text);font-family:var(--font-sans)}
-body::before{
-  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
-    radial-gradient(1100px 520px at 82% 108%,rgba(224,122,79,.14),transparent 66%),
-    radial-gradient(900px 500px at 12% -8%,rgba(242,180,94,.10),transparent 62%),
-    linear-gradient(rgba(74,56,47,.62),rgba(66,50,42,.80)),
+
+html,
+body {
+  background: var(--bg-ink);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(1100px 520px at 82% 108%, rgba(224, 122, 79, 0.14), transparent 66%),
+    radial-gradient(900px 500px at 12% -8%, rgba(242, 180, 94, 0.10), transparent 62%),
+    linear-gradient(rgba(74, 56, 47, 0.62), rgba(66, 50, 42, 0.80)),
     url("assets/bg-shapes-final.webp") center/cover no-repeat fixed;
 }
-body::after{
-  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.04;
-  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='.9'/></svg>");
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.04;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='.9'/></svg>");
 }
-body > *{position:relative;z-index:1}
-.card{background:linear-gradient(180deg,rgba(255,226,196,.05),rgba(0,0,0,0)),var(--card-glass);border:1px solid var(--border)}
-:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
-@media (prefers-reduced-transparency:reduce){
-  body::before{background-image:none;background:var(--bg)}
-  body::after{display:none}
-  .card{background:var(--card)}
+
+body > * {
+  position: relative;
+  z-index: 1;
 }
-@media (max-width:640px){
-  body::before{background:
-    radial-gradient(700px 420px at 50% 105%,rgba(224,122,79,.14),transparent 70%),
-    linear-gradient(rgba(74,56,47,.62),rgba(66,50,42,.80)),
-    url("assets/bg-shapes-final.webp") 78% 12%/auto 125% no-repeat fixed}
+
+/* ---- R67 section 3: type scale (serif titles, sans UI) ---- */
+h1,
+h2,
+h3,
+.panel-title,
+.title-serif {
+  font-family: var(--font-serif);
+  color: var(--text-hi);
+}
+
+h1 {
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: 0.005em;
+}
+
+.type-display {
+  font-family: var(--font-serif);
+  font-size: 34px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.type-label {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* ---- R67 section 2: frosted ember glass recipe ---- */
+.card,
+.panel,
+.glass,
+.topbar,
+.stepsbar {
+  background: linear-gradient(165deg, rgba(255, 226, 196, 0.08), rgba(255, 226, 196, 0.02) 40%, rgba(0, 0, 0, 0.07)), var(--surface-1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  backdrop-filter: blur(14px) saturate(1.18);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 196, 0.10), var(--shadow-panel);
+}
+
+.topbar {
+  background: linear-gradient(180deg, rgba(32, 20, 14, 0.62), rgba(32, 20, 14, 0.42));
+}
+
+.stepsbar {
+  background: linear-gradient(180deg, rgba(38, 24, 17, 0.46), rgba(38, 24, 17, 0.30));
+  -webkit-backdrop-filter: blur(10px) saturate(1.14);
+  backdrop-filter: blur(10px) saturate(1.14);
+}
+
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .card,
+  .panel,
+  .glass {
+    background: linear-gradient(165deg, #3d271c, #2b1a10);
+  }
+  .topbar {
+    background: #241610;
+  }
+  .stepsbar {
+    background: #1e130d;
+  }
+}
+
+/* ---- R67 section 4: shared buttons (md 40px, sm 32px) ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--rad-sm);
+  cursor: pointer;
+  text-decoration: none;
+  border: 1px solid var(--line-2);
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px -2px rgba(0, 0, 0, 0.35);
+  transition: transform var(--t-fast) var(--ease), filter var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.btn.sm,
+.btn.btn-sm,
+.btn.btn-small {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.btn:hover:not(:disabled) {
+  background: #3a2618;
+  border-color: var(--line-2);
+  color: var(--text-hi);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-ink), 0 0 0 4px var(--accent);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn.primary,
+.btn.pri,
+.btn.btn-primary {
+  border: none;
+  color: var(--accent-ink);
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 16px -6px rgba(224, 122, 79, 0.55);
+}
+
+.btn.primary:hover:not(:disabled),
+.btn.pri:hover:not(:disabled),
+.btn.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+  color: var(--accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 22px -6px rgba(224, 122, 79, 0.7);
+}
+
+.btn.primary:active:not(:disabled),
+.btn.pri:active:not(:disabled),
+.btn.btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+  filter: brightness(0.98);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-dim);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--line);
+  color: var(--text-hi);
+}
+
+.btn.danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--block-text);
+  background: transparent;
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: var(--block-soft);
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #ffffff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body::before {
+    background-image: none;
+    background: var(--bg);
+  }
+  body::after {
+    display: none;
+  }
+  .card,
+  .panel,
+  .glass,
+  .topbar,
+  .stepsbar {
+    background: var(--surface-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media (max-width: 640px) {
+  body::before {
+    background:
+      radial-gradient(700px 420px at 50% 105%, rgba(224, 122, 79, 0.14), transparent 70%),
+      linear-gradient(rgba(74, 56, 47, 0.62), rgba(66, 50, 42, 0.80)),
+      url("assets/bg-shapes-final.webp") 78% 12%/auto 125% no-repeat fixed;
+  }
 }

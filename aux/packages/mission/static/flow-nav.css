@@ -1,6 +1,37 @@
-/* Flow bar: thin row of four step links; ember tokens come from theme/ember.css. */
-.flow-nav { display: flex; gap: 0.5rem; padding: 0.4rem 0.75rem; font-size: 0.85rem; }
-.flow-step { padding: 0.2rem 0.7rem; border-radius: 999px; text-decoration: none; color: inherit; opacity: 0.55; border: 1px solid transparent; }
-.flow-step:hover { opacity: 0.9; }
-.flow-step.done { opacity: 0.85; }
-.flow-step.current { opacity: 1; font-weight: 600; border-color: currentColor; }
+/* Flow bar: thin row of four step links; R67 ember tokens come from theme/ember.css. */
+.flow-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.flow-step {
+  padding: 4px 12px;
+  border-radius: var(--rad-pill);
+  text-decoration: none;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.flow-step:hover {
+  color: var(--text-hi);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.flow-step.done {
+  color: var(--text);
+}
+
+.flow-step.current {
+  color: var(--accent-ink);
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  border-color: transparent;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}

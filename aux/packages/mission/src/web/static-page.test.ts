@@ -7,6 +7,7 @@ import { afterEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import "../../static/mission.test.mjs";
 import "../../static/startup.test.mjs";
+import "../../static/static-css.test.mjs";
 
 import { MISSION_STATIC_DIR } from "../index.ts";
 import {
@@ -453,7 +454,7 @@ test("R56: GET /mission/static/img/startup.jpg, startup.mjs, and startup.css are
     assert.equal(bgRes.headers.get("content-type"), "text/css; charset=utf-8");
     const bgCss = await bgRes.text();
     assert.doesNotMatch(bgCss, /0\.78|0\.86/, "D31: overlay must stay light enough to see the picture");
-    assert.match(bgCss, /linear-gradient\(rgba\(16, 6, 0, 0\.4\), rgba\(12, 5, 0, 0\.56\)\)/);
+    assert.match(bgCss, /linear-gradient\(rgba\(28, 18, 13, 0\.46\), rgba\(20, 12, 8, 0\.64\)\)/);
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
