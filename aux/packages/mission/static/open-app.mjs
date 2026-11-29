@@ -87,7 +87,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
-  const toggle = el(doc, "button", "btn btn-small open-app-btn", "Open app...");
+  const toggle = el(doc, "button", "btn btn-primary btn-small open-app-btn", "Open app...");
   toggle.type = "button";
   const closeBtn = el(doc, "button", "btn btn-small open-app-close", "Close app");
   closeBtn.type = "button";
@@ -216,6 +216,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
     s.errorCode = "";
     form.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
+    refreshState();
     try {
       s.machines = opts.machines ? await opts.machines() : doFetch ? ((await (await doFetch(`${apiBase}/machines`, { headers: { Accept: "application/json" } })).json())?.machines ?? []) : [];
     } catch (err) {

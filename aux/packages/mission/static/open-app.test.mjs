@@ -219,3 +219,49 @@ test("onOpened carries the title the machine answered, falling back to the addre
   assert.ok(p, "opened");
   assert.deepEqual([p.title, p.source, p.opened_by], ["Wiki", "owner_open_app", "ana"]);
 });
+
+test("R58: Open app... and Open are primary small buttons; Cancel and Close app are secondary small buttons", () => {
+  const r = rig();
+  const hasClass = (el, cls) => el.className.split(/\s+/).includes(cls);
+  assert.equal(hasClass(r.q("open-app-btn"), "btn"), true);
+  assert.equal(hasClass(r.q("open-app-btn"), "btn-primary"), true);
+  assert.equal(hasClass(r.q("open-app-btn"), "btn-small"), true);
+  assert.equal(hasClass(r.q("open-app-open"), "btn-primary"), true);
+  assert.equal(hasClass(r.q("open-app-open"), "btn-small"), true);
+  assert.equal(hasClass(r.q("open-app-cancel"), "btn-primary"), false);
+  assert.equal(hasClass(r.q("open-app-cancel"), "btn-small"), true);
+  assert.equal(hasClass(r.q("open-app-close"), "btn-primary"), false);
+  assert.equal(hasClass(r.q("open-app-close"), "btn-small"), true);
+});
+
+test("R58: Open is disabled while busy submitting and while machines are loading", async () => {
+  let releasePost;
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const fetch = async (url, init = {}) => {
+    if (init.method === "POST") {
+      await new Promise((resolve) => {
+        releasePost = resolve;
+      });
+      return { ok: false, status: 500, json: async () => ({ error: { message: "boom" } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ apps: KNOWN }) };
+  };
+  const h = mountOpenApp(doc, slot, { canvas: "main", getMissionId: () => "mis1", fetch, machines: async () => MACHINES });
+  await h.open();
+  const urlIn = slot.querySelector(".open-app-url");
+  const openBtn = slot.querySelector(".open-app-open");
+  urlIn.value = "http://wiki.lan:3000/";
+  urlIn.dispatch("input");
+  assert.equal(openBtn.disabled, false);
+
+  openBtn.click();
+  assert.equal(h.state().busy, true);
+  assert.equal(openBtn.disabled, true, "Open must be disabled while request is in flight");
+
+  releasePost();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(h.state().busy, false);
+  assert.equal(openBtn.disabled, false, "Open re-enables after failure when preconditions are met");
+});

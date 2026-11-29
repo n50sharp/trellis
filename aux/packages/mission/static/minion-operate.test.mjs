@@ -597,3 +597,17 @@ test("D22: minion-operate.css keeps html/body/shell definite height chain and sp
   assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.canvas-panel\s*\{[^}]*grid-column:\s*2[^}]*grid-row:\s*1\s*\/\s*-1/s);
   assert.match(css, /\.operate-shell:has\(>\s*\.terminal-panel\)\s*>\s*\.assist-panel\s*\{[^}]*grid-column:\s*3[^}]*grid-row:\s*1\s*\/\s*-1/s);
 });
+
+test("R58: Menu stays secondary, .btn-primary and .btn:disabled rules exist, and canvas inputs match small button height", () => {
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  const menuMatch = html.match(/<button[^>]*id="menu-btn"[^>]*>/);
+  assert.ok(menuMatch, "#menu-btn exists in minion-operate.html");
+  assert.match(menuMatch[0], /class="[^"]*\bbtn\b[^"]*\bbtn-small\b[^"]*"/);
+  assert.doesNotMatch(menuMatch[0], /\bbtn-primary\b/);
+
+  const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
+  assert.match(css, /\.btn-primary\s*\{[^}]*background:\s*var\(--grad-btn\)[^}]*border-color:\s*var\(--accent\)[^}]*color:\s*var\(--text\)/s);
+  assert.match(css, /\.btn:disabled\s*\{[^}]*opacity:\s*0?\.45[^}]*cursor:\s*not-allowed/s);
+  assert.match(css, /\.btn:disabled:hover\s*\{[^}]*border-color:\s*var\(--border-2\)/s);
+  assert.match(css, /\.canvas-controls\s+select,\s*\.canvas-controls\s+input\s*\{[^}]*font-size:\s*13px[^}]*padding:\s*4px\s+10px/s);
+});

@@ -142,6 +142,21 @@ body {
   border-color: var(--accent);
 }
 
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover {
+  border-color: var(--border-2);
+}
+
+.btn-primary {
+  background: var(--grad-btn);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
 .btn-danger {
   background: var(--danger);
   border-color: transparent;
@@ -431,7 +446,7 @@ body {
   background: var(--surface-2, transparent);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 5px 8px;
+  padding: 4px 10px;
 }
 
 .canvas-view {
@@ -548,7 +563,7 @@ body {
 }
 
 .open-app-actions button[disabled] {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
