@@ -361,70 +361,55 @@
   white-space: nowrap;
 }
 
-/* R45 + R57: Talk to picker, two groups: This machine / Machines */
+/* R59: Talk to = two pull-downs side by side (Agent, Machine); wraps below ~360px */
 .assist-talk,
 .at-talk {
   display: flex;
-  flex-direction: column;
+  flex-flow: row wrap;
   gap: 8px;
   margin: 0 0 8px;
 }
-.at-group {
+.at-field {
   display: flex;
+  flex: 1 1 170px;
   flex-direction: column;
-  gap: 4px;
-  margin: 0;
+  gap: 2px;
+  min-width: 0;
 }
-.at-group-title {
+.at-field-label {
   color: var(--muted, inherit);
   font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.assist-talk-chip,
-.at-opt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.at-select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 6px;
   font-size: 0.8rem;
-  text-align: left;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.at-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.assist-talk-chip,
+.at-opt.sel,
+.assist-talk-on {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.8rem;
 }
 .at-opt.sel,
 .assist-talk-on {
   border-color: var(--accent, currentColor);
   background: rgba(242, 180, 94, 0.1);
   font-weight: 600;
-}
-.at-opt.dim {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.at-opt .sd {
-  color: var(--ok, #3fb950);
-  font-size: 0.7rem;
-}
-.at-opt.dim .sd {
-  color: var(--off, #8b8b8b);
-}
-.at-opt .nm {
-  font-weight: 600;
-}
-.at-opt .job {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted, inherit);
-  font-weight: 400;
-}
-.at-opt .st {
-  margin-left: auto;
-  font-size: 0.7rem;
-  color: var(--muted, inherit);
-}
-.at-opt.sel .st {
-  color: var(--accent, currentColor);
 }
 .at-banner {
   margin: 6px 0;

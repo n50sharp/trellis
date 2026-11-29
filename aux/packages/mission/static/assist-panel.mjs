@@ -130,7 +130,6 @@ export function mountAssist(el, opts = {}) {
 
   // R45: "Talk to" picker: the chat helper (default) or a task agent of the selected mission.
   const talkRow = node(doc, "div", "assist-talk at-talk");
-  talkRow.setAttribute("role", "radiogroup");
   talkRow.setAttribute("aria-label", "Talk to");
   talkRow.hidden = true;
   // D21: one plain line under the picker while the mission has no task agents, so the helper being alone is explained
@@ -144,6 +143,7 @@ export function mountAssist(el, opts = {}) {
   let bannerShown = false;
   let offlineTargets = []; // R57: machines that are down: listed dimmed, never selectable
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
+  let machineMode = false; // R59: Agent = Machine agent chosen, machine not picked yet
   let offerResume = null; // { text, agent } after a not-running refusal
   const resumeRow = node(doc, "div", "assist-resume");
   resumeRow.hidden = true;
@@ -556,29 +556,6 @@ export function mountAssist(el, opts = {}) {
     return b;
   }
 
-  function optionRow({ agent, name, job, offline, tip }) {
-    const on = (talkTo?.to ?? null) === (agent?.to ?? null);
-    const b = node(doc, "button", "btn assist-talk-chip at-opt");
-    if (on) b.classList.add("assist-talk-on", "sel");
-    if (offline) b.classList.add("dim");
-    b.type = "button";
-    b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", on ? "true" : "false");
-    if (offline) b.setAttribute("aria-disabled", "true");
-    if (tip) b.setAttribute("title", tip);
-    if (agent) b.dataset.to = agent.to;
-    b.append(node(doc, "span", "sd", "●"), node(doc, "span", "nm", name));
-    if (job) b.append(node(doc, "span", "job", job));
-    if (offline) b.append(node(doc, "span", "st", "offline"));
-    else if (on) b.append(node(doc, "span", "st", "✓"));
-    b.addEventListener("click", (ev) => {
-      ev.preventDefault?.();
-      if (offline) return;
-      pickTalk(agent);
-    });
-    return b;
-  }
-
   function drawTalk() {
     if (!talkReady()) {
       talkRow.hidden = true;
@@ -588,31 +565,76 @@ export function mountAssist(el, opts = {}) {
       drawMentionHint();
       return;
     }
-    const helper = optionRow({ agent: null, name: "Chat helper", job: "routes to machines" });
-    const group = (title, rows) => {
-      const g = node(doc, "div", "at-group");
-      g.setAttribute("role", "group");
-      g.setAttribute("aria-label", title);
-      g.append(node(doc, "span", "at-group-title", title), ...rows);
-      return g;
-    };
-    const mission = assistTargets.filter((t) => t.kind === "mission").map((t) => optionRow({ agent: { ...t, assist: true }, name: t.recommended ? `${targetLabel(t)} (recommended)` : targetLabel(t), job: "knows the plan" }));
-    const machines = [
-      ...assistTargets.filter((t) => t.kind !== "mission").map((t) => optionRow({ agent: { ...t, assist: true }, name: targetLabel(t), job: t.job || "idle", tip: t.node })),
-      ...offlineTargets.map((t) => optionRow({ agent: { ...t, assist: true }, name: targetLabel(t), offline: true, tip: t.node })),
-    ];
-    const tasks = agentList.map((a) => optionRow({ agent: a, name: friendly(a.name), job: `${a.title} (${a.running ? "running" : a.state})` }));
-    if (!missionId && machines.length === 0 && mission.length === 0) {
+    const mission = assistTargets.filter((t) => t.kind === "mission");
+    const online = assistTargets.filter((t) => t.kind !== "mission");
+    const hasMachines = online.length + offlineTargets.length > 0;
+    if (!missionId && !hasMachines && mission.length === 0) {
       // the minion page: only this machine's helper, one selected pill
-      helper.classList.add("sel", "assist-talk-on");
-      helper.setAttribute("aria-checked", "true");
-      helper.replaceChildren(node(doc, "span", "nm", "Chat helper ✓"));
-      talkRow.replaceChildren(helper);
+      const pill = node(doc, "span", "btn assist-talk-chip at-opt sel assist-talk-on", "Chat helper ✓");
+      pill.setAttribute("aria-label", "Talking to Chat helper");
+      talkRow.replaceChildren(pill);
     } else {
-      const groups = [group("This machine", [helper, ...mission])];
-      if (machines.length) groups.push(group("Machines", machines));
-      if (tasks.length) groups.push(group("Task agents", tasks));
-      talkRow.replaceChildren(...groups);
+      // R59: two native pull-downs side by side (Agent, Machine) instead of the R57 grouped list
+      const opt = (value, text, tip) => {
+        const o = node(doc, "option", "", text);
+        o.value = value;
+        if (tip) o.setAttribute("title", tip);
+        return o;
+      };
+      const isMachine = talkTo?.assist && talkTo.kind === "machine";
+      const agentKey = isMachine || machineMode ? "machine" : talkTo?.assist && talkTo.kind === "mission" ? "mission" : talkTo ? `task:${talkTo.to}` : "helper";
+      const agentSel = node(doc, "select", "at-select at-agent");
+      agentSel.setAttribute("aria-label", "Agent");
+      const aOpts = [opt("helper", "Chat helper")];
+      for (const t of mission) aOpts.push(opt("mission", t.recommended ? `${targetLabel(t)} (recommended)` : targetLabel(t)));
+      if (hasMachines) aOpts.push(opt("machine", "Machine agent"));
+      agentSel.append(...aOpts);
+      if (agentList.length) {
+        const g = node(doc, "optgroup", "at-optgroup");
+        g.setAttribute("label", "Task agents");
+        g.append(...agentList.map((a) => opt(`task:${a.to}`, `${friendly(a.name)} (${a.running ? "running" : a.state})`, a.title)));
+        agentSel.append(g);
+      }
+      agentSel.value = agentKey;
+      agentSel.addEventListener("change", () => {
+        const v = String(agentSel.value);
+        if (v === "helper") pickTalk(null);
+        else if (v === "mission") pickTalk({ ...mission[0], assist: true });
+        else if (v === "machine") {
+          pickTalk(null);
+          machineMode = true;
+          drawTalk();
+        } else pickTalk(agentList.find((a) => `task:${a.to}` === v) ?? null);
+      });
+      const machineSel = node(doc, "select", "at-select at-machine");
+      machineSel.setAttribute("aria-label", "Machine");
+      if (agentKey !== "machine") {
+        machineSel.append(opt("", "-"));
+        machineSel.value = "";
+        machineSel.disabled = true;
+      } else {
+        const mOpts = [opt("", "Choose a machine")];
+        for (const t of online) mOpts.push(opt(t.to, targetLabel(t), t.node));
+        for (const t of offlineTargets) {
+          const o = opt(t.to, `${targetLabel(t)} (offline)`, t.node);
+          o.disabled = true;
+          mOpts.push(o);
+        }
+        machineSel.append(...mOpts);
+        machineSel.value = isMachine ? talkTo.to : "";
+        machineSel.addEventListener("change", () => {
+          const to = String(machineSel.value);
+          const t = [...online, ...offlineTargets].find((x) => x.to === to);
+          if (!t || offlineTargets.includes(t)) return;
+          pickTalk({ ...t, assist: true });
+        });
+      }
+      const field = (label, sel) => {
+        const f = node(doc, "label", "at-field");
+        f.append(node(doc, "span", "at-field-label", label), sel);
+        return f;
+      };
+      talkRow.replaceChildren(field("Agent", agentSel), field("Machine", machineSel));
     }
     talkRow.hidden = false;
     talkHint.textContent = agentList.length === 0 && missionId ? TALK_EMPTY_HINT : "";
@@ -650,6 +672,7 @@ export function mountAssist(el, opts = {}) {
 
   function pickTalk(agent) {
     talkTo = agent;
+    machineMode = agent?.assist === true && agent.kind === "machine";
     offerResume = null;
     resumeRow.hidden = true;
     errorLine.textContent = "";
