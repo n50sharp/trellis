@@ -109,7 +109,7 @@ planner's skills.
 | R53 | 29 Nov | Team page: each minion shows its Tailscale link to open that minion's Trellis page | approved v0.10.9 (Cheng "Go" 29 Nov) |
 | R54 | 29 Nov | Cheng: "The new chat should have the same output like a telegrame /new which report the model and mentioned that the new is successful". Agent Chat "New chat" posts a confirmation line like Hermes /new on Telegram: a fresh chat has started (earlier messages forgotten), which agent and which model it uses (and the machine) | approved v0.10.9 (Cheng "Go" 29 Nov) |
 | R55 | 29 Nov | Cheng: "Since we move the mission to higher level, i should be able to talk to the mission agent of the session." With a mission selected, Agent Chat's Talk-to list has "Mission agent": the overlord agent that owns that mission (knows its objective, its machines and tasks). The owner gives it details, asks for status or changes direction; it hands work to the machine agents (R50) and reports back in the chat | approved v0.10.9 (Cheng "Go" 29 Nov) |
-| R56 | 29 Nov | Cheng: "Design a startup/loading page for Trellis, get dev2 to work on it. It should have picture depicting orchestrator controlling god eye views and army commanders controlling the battlefield." Design first (dev2): artwork + a startup/loading page mock in the Trellis theme; built into Trellis after Cheng picks the design | design ready (dev2, docs/ux/startup: A war-room map table, B all-seeing eye over the field); waiting for Cheng to pick |
+| R56 | 29 Nov | Cheng: "Design a startup/loading page for Trellis, get dev2 to work on it. It should have picture depicting orchestrator controlling god eye views and army commanders controlling the battlefield." Design first (dev2): artwork + a startup/loading page mock in the Trellis theme; built into Trellis after Cheng picks the design | Cheng picked A (war-room map table) 29 Nov; building in v0.10.9 |
 
 ## Known gaps (not requests)
 - Opening an app on effibit01 (Windows minion) has not been checked since its update.
@@ -125,7 +125,7 @@ installed).
 
 ### v0.10.9 (Cheng 29 Nov "Add to the list v0.10.9 ... don't build till i say so"; "Go" 29 Nov - building)
 - D27 no terminal approvals during mission setup; R48 machine picker per plan step; D28 failed plan shows its reason; D29 reopen and edit a mission's setup
-- R49 talk to agents on other machines; R50 mission details given through Agent Chat; R51 overlord sees minion canvases; R52 minion pages on Tailscale; R53 Team page links to minion pages; R54 New chat confirms with agent + model; R55 talk to the mission agent
+- R49 talk to agents on other machines; R50 mission details given through Agent Chat; R51 overlord sees minion canvases; R52 minion pages on Tailscale; R53 Team page links to minion pages; R54 New chat confirms with agent + model; R55 talk to the mission agent; R56 startup page (design A)
 
 ### v0.10.8 (Cheng 29 Nov "Release v0.10.8 now"; released 29 Nov on ryzen + Linux minion, tag v0.10.8 = 682b427, local only; effibit01: core 0.10.8, aux rolled back to 0.10.6 - see D26)
 - Agent Chat: your message shows on other screens within about a second, before the reply (D24)
