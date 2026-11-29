@@ -245,9 +245,9 @@ test("a busy port does not stop the node: wireMinionPages reports and answers nu
   }
 });
 
+import { wireUiMinion } from "./wire_ui_minion.ts";
 // Owner "Open app..." (card t_da4bf081): terminal.run with an open_app object is never run as a command; it opens a pane on the
 // node's controller (the dep fleet.ts hands over as `panes`) and answers terminal.out {open_app_result}.
-import { wireUiMinion } from "./wire_ui_minion.ts";
 
 test("terminal.run with open_app opens a pane (not a command) and answers terminal.out open_app_result", async () => {
   const core = new FakeCore([]);
@@ -671,4 +671,100 @@ test("R38 rework: the real minion page serves the Terminal panel, and ?mission= 
     await w.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- D34 (v0.10.14): the overlord sees an attached browser-extension tab of a minion, with or without a CDP controller ----
+// Real: the extension service + its HTTP/WebSocket door (a real WebSocket plays the extension), the minion's wireUiMinion
+// pane_op handler, the real carrier shape (terminal.run out, terminal.out back). Only the core port and publisher are fakes.
+import net from "node:net";
+import { createBrowserExt, setNodeBrowserExt } from "./browser_ext.ts";
+import { paneOpCarrier } from "./pane_route.ts";
+
+async function extRig(wrap: ((ext: ReturnType<typeof createBrowserExt>) => unknown) | null) {
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const subs: Array<(d: FleetDelivery) => void> = [];
+  const port = {
+    async call(method: string, params?: any) { if (method === "fleet.send") sent.push(params); return {} as never; },
+    subscribe(_k: string[], cb: (d: FleetDelivery) => void) { subs.push(cb); return () => {}; },
+  };
+  const ext = createBrowserExt({ nodeId: () => "n_eff", core: { async call() { return [] as never; } }, publisher: { async publish() {} } as never });
+  setNodeBrowserExt(ext);
+  const dispose = wireUiMinion({ port: port as never, agent: async () => "worker", onError: (e) => { throw e; }, panes: (wrap ? wrap(ext) : null) as never });
+  const srv = http.createServer((req, res) => void ext.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
+  srv.on("upgrade", (req, sock, head) => void (ext.http.upgrade(req, sock, head) || sock.destroy()));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+  const post = async (p: string, body: unknown) => (await fetch(`http://${base}${p}`, { method: "POST", body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+  const paired = await post("/mission/api/browser/pair", { ticket: (await post("/mission/api/browser/ticket", {})).ticket });
+  const ws = new WebSocket(`ws://${base}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+  await new Promise<void>((r) => (ws.onopen = () => r()));
+  let n = 0;
+  const ask = async (op: Record<string, unknown>): Promise<any> => {
+    const id = `req${++n}`;
+    const before = sent.length;
+    for (const s of subs) s({ from: "ov", envelope: { kind: "terminal.run", sender: "ov", payload: paneOpCarrier(id, op as never) } } as never);
+    await until(() => sent.slice(before).some((m) => m.payload.request_id === id), `answer to ${id}`);
+    return sent.slice(before).find((m) => m.payload.request_id === id)!.payload.pane_op_result;
+  };
+  return {
+    ext, ws, ask,
+    attach: async (tab_id: number, title: string) => { ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id, title, url: "https://god.example.com/" } })); await until(() => ext.service.list().length > 0, "tab attached"); },
+    frame: (tab_id: number, bytes: Uint8Array) => ws.send(JSON.stringify({ type: "frame", tab_id, jpeg_b64: Buffer.from(bytes).toString("base64"), w: 800, h: 600 })),
+    close: async () => { ws.close(); dispose(); setNodeBrowserExt(null); srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); ext.service.close(); },
+  };
+}
+
+test("D34: with no CDP controller the overlord still lists the extension tab and gets its last frame; no frame yet says waiting, not closed", async () => {
+  const x = await extRig(null);
+  try {
+    await x.attach(128, "God's Eye View");
+    const listed = JSON.parse((await x.ask({ node: "n_eff", pane_id: "", kind: "list" })).text);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].title, "God's Eye View");
+    assert.equal(listed[0].source, "browser_ext");
+    assert.equal(listed[0].opened_by, "owner");
+    assert.ok(listed[0].active_at, "carries a time so the freshest pane can be shown first");
+    const paneId = listed[0].pane_id as string;
+
+    const early = await x.ask({ node: "n_eff", pane_id: paneId, kind: "screenshot" });
+    assert.equal(early.error.code, "E_UNAVAILABLE");
+    assert.match(early.error.message, /waiting for the first picture/);
+    assert.doesNotMatch(early.error.message, /closed|E_NOT_FOUND/);
+
+    const jpeg = Uint8Array.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
+    x.frame(128, jpeg);
+    await new Promise((r) => setTimeout(r, 80));
+    const shot = await x.ask({ node: "n_eff", pane_id: paneId, kind: "screenshot" });
+    assert.equal(shot.text, `data:image/jpeg;base64,${Buffer.from(jpeg).toString("base64")}`);
+
+    // a frame that is too large for the fleet is skipped: the last one that fits is answered
+    await new Promise((r) => setTimeout(r, 560));
+    x.frame(128, new Uint8Array(80_000).fill(7));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal((await x.ask({ node: "n_eff", pane_id: paneId, kind: "screenshot" })).text, shot.text);
+
+    // detached: now it really is gone
+    x.ws.send(JSON.stringify({ type: "tab_detached", tab_id: 128 }));
+    await until(() => x.ext.service.list().length === 0, "detached");
+    assert.equal((await x.ask({ node: "n_eff", pane_id: paneId, kind: "screenshot" })).error.code, "E_NOT_FOUND");
+  } finally { await x.close(); }
+});
+
+test("D34: a tab whose only frame is too large is waiting (nothing re-encoded); with a CDP controller both kinds of pane are listed and shot", async () => {
+  const cdp = {
+    list: () => [{ pane_id: "p1", app: "http://orders.test/", url: "http://orders.test/", title: "Orders", source: "mission_task", agent_id: "worker" }],
+    get: (id: string) => (id === "p1" ? { agentId: "worker", page: { send: async () => ({ data: "QUJD" }) } } : undefined),
+    open: async () => ({}), close: async () => ({}),
+  };
+  const x = await extRig((ext) => ext.panes(cdp)); // as panes.ts hands it: the controller wrapped with the extension tabs
+  try {
+    await x.attach(5, "Inbox");
+    x.frame(5, new Uint8Array(80_000).fill(9));
+    await new Promise((r) => setTimeout(r, 80));
+    const rows = JSON.parse((await x.ask({ node: "n_eff", pane_id: "", kind: "list" })).text) as Array<{ pane_id: string; title: string }>;
+    assert.deepEqual(rows.map((r) => r.title).sort(), ["Inbox", "Orders"]);
+    assert.equal((await x.ask({ node: "n_eff", pane_id: "p1", kind: "screenshot" })).text, "data:image/jpeg;base64,QUJD");
+    const ext = rows.find((r) => r.title === "Inbox")!;
+    assert.match((await x.ask({ node: "n_eff", pane_id: ext.pane_id, kind: "screenshot" })).error.message, /first picture/);
+  } finally { await x.close(); }
 });

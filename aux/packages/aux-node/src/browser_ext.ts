@@ -11,6 +11,7 @@ import {
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
+import { SHOT_MAX_CHARS } from "./fleet_panes.ts";
 
 /** The part of the core client the wiring uses (the pane CoreApi: ledger.append). */
 export interface BrowserExtCore {
@@ -22,6 +23,17 @@ export interface BrowserExtWiring {
   http: BrowserExtHttp;
   /** The pane controller (or null when the node has no CDP) with the extension's panes merged in. */
   panes<T extends object>(base: T | null): T;
+  /** D34: the latest picture of an attached tab that fits the fleet limit; "waiting" = attached but no picture yet; undefined = no such tab. */
+  shot(paneId: string): { jpeg: Uint8Array } | "waiting" | undefined;
+}
+
+/** The node's browser extension, for the fleet pane_op path (list + screenshot work with no CDP pane controller). Set by main.ts. */
+let nodeExt: BrowserExtWiring | null = null;
+export function setNodeBrowserExt(w: BrowserExtWiring | null): void {
+  nodeExt = w;
+}
+export function nodeBrowserExt(): BrowserExtWiring | null {
+  return nodeExt;
 }
 
 export interface BrowserExtWiringOptions {
@@ -48,8 +60,13 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const bare = (paneId: string, item: Record<string, unknown>): Promise<unknown> =>
     o.publisher.publish({ kind: "live.overlay", pane_id: paneId, body_type: "application/json" }, Buffer.from(canonicalJson({ ...item, t_ms: Math.round(clock()) }), "utf8"));
 
+  // D34: the newest picture of each tab, and the newest one small enough for the fleet (a big one is skipped, not re-encoded)
+  const frames = new Map<string, { last: Uint8Array; fit?: Uint8Array }>();
+  const fits = (j: Uint8Array): boolean => Math.ceil(j.length / 3) * 4 <= SHOT_MAX_CHARS;
+
   const onPane = (ev: ExtPaneEvent): void => {
     if (ev.type === "detached") {
+      frames.delete(ev.pane_id);
       void bare(ev.pane_id, { item: "pane_closed" }).catch(fail("pane_closed"));
       return;
     }
@@ -68,6 +85,8 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
       return Array.isArray(r) ? r[0]?.event_id : undefined;
     },
     onFrame: (paneId, f) => {
+      const prev = frames.get(paneId);
+      frames.set(paneId, { last: f.jpeg, ...(fits(f.jpeg) ? { fit: f.jpeg } : prev?.fit ? { fit: prev.fit } : {}) });
       void o.publisher
         .publish(
           {
@@ -113,6 +132,13 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   return {
     service,
     http: createBrowserExtHttp(service),
+    shot(paneId) {
+      if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
+      const f = frames.get(paneId);
+      if (!f) return "waiting";
+      const jpeg = fits(f.last) ? f.last : f.fit;
+      return jpeg ? { jpeg } : "waiting";
+    },
     panes<T extends object>(base: T | null): T {
       const b = (base ?? {}) as Panes;
       const own: Panes = {

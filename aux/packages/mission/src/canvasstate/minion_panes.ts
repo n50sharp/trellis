@@ -48,6 +48,8 @@ function plain(err: unknown, node: string): MinionPaneError {
   const msg = err instanceof Error ? err.message : String(err);
   const code = /^(E_[A-Z_]+)/.exec(msg)?.[1] ?? "";
   if (code === "E_NOT_FOUND") return new MinionPaneError("E_NOT_FOUND", 404, "That pane has been closed.");
+  // D34: a tab the owner attached whose first picture has not come yet is not closed and not missing a browser
+  if (code === "E_UNAVAILABLE" && /first picture/.test(msg)) return new MinionPaneError("E_UNAVAILABLE", 409, "Waiting for the first picture of this tab.");
   if (code === "E_UNAVAILABLE") return new MinionPaneError("E_UNAVAILABLE", 409, "This machine has no browser to show.");
   return new MinionPaneError("E_OFFLINE", 503, `${node} is offline or not answering.`);
 }
@@ -62,6 +64,9 @@ export async function listMinionPanes(node: string, now: () => number = Date.now
       if (!Array.isArray(rows)) return [];
       return rows.flatMap((r) => {
         const row = cleanRow({ ...(r as object), node_id: node });
+        // D34: when the pane came up (cleanRow keeps known fields only), so the page can show the freshest one first
+        const at = (r as { active_at?: unknown })?.active_at;
+        if (row && typeof at === "string" && at) (row as { active_at?: string }).active_at = at.slice(0, 40);
         return row ? [row] : [];
       });
     }, now);

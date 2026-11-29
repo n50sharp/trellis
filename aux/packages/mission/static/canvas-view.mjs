@@ -9,6 +9,7 @@ export function shotProblem(err, name) {
   const who = name || "That machine";
   if (code === "E_OFFLINE") return `${who} is offline. This view comes back when it does.`;
   if (code === "E_NOT_FOUND") return "That app has been closed on the machine.";
+  if (code === "E_UNAVAILABLE" && /first picture/.test(err?.message || "")) return "Waiting for the first picture of this tab.";
   if (code === "E_UNAVAILABLE") return `${who} has no browser to show.`;
   return "Can't see this app right now. Trying again.";
 }

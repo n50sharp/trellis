@@ -23,6 +23,7 @@ import type { Disposer } from "./wire_trust_minion.ts";
 import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
 import { createAgentTurnMinion } from "./minion_chat.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
+import { nodeBrowserExt } from "./browser_ext.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
 import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
@@ -40,6 +41,21 @@ export interface UiMinionDeps {
   approvals?: Pick<ChatApprovals, "subscribe">;
   /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
   chatTurn?: (req: { agent: string; prompt: string; session_id: string }) => Promise<string>;
+}
+
+/** D34: the node's attached browser tabs are panes for the overlord's list/screenshot even when the node has no CDP controller;
+ * with one, its list already carries them and only the picture of an extension tab (extShot) is added. */
+function withExtTabs(base: PaneOpPanes | null | undefined): PaneOpPanes | null | undefined {
+  const ext = nodeBrowserExt();
+  if (!ext) return base;
+  const eff = base ?? (ext.panes<object>(null) as PaneOpPanes);
+  return new Proxy(eff, {
+    get(t, p) {
+      if (p === "extShot") return (id: string) => ext.shot(id);
+      const v = Reflect.get(t, p, t);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
 }
 
 export function wireUiMinion(deps: UiMinionDeps): Disposer {
@@ -63,7 +79,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   });
   // Agent Chat on the overlord acts on a pane shown in the canvas (card t_9ecd4077): same carrier, same pane controller
   const paneOp = createPaneOpMinion({
-    panes: () => ((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as PaneOpPanes | null | undefined),
+    panes: () => withExtTabs((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as PaneOpPanes | null | undefined),
     agent: deps.agent,
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,

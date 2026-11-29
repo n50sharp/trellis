@@ -1049,8 +1049,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
     const savedSecond = state.canvasServer ? fromServer("second") : readStorage(storage, paneStorageKey(state.selectedId, "second"));
 
-    const defaultMain = keys[0] ?? "";
-    const defaultSecond = keys.length > 1 ? keys[1] : "";
+    // D34: nothing chosen yet and a minion has a pane its agent uses or a tab the owner attached: show it by itself,
+    // the most recently active first (kept while it stays valid, so the picture does not jump), and the owner can still pick another
+    const autoKeys = state.minionPanes
+      .map((p, i) => ({ p, i }))
+      .filter(({ p }) => !have.has(paneOptionKey(p)) && state.minionNodes[p.node_id]?.online !== false)
+      .sort((a, b) => (Date.parse(b.p.active_at || "") || 0) - (Date.parse(a.p.active_at || "") || 0) || b.i - a.i)
+      .map(({ p }) => paneOptionKey(p));
+    const staying = (slot) => (autoKeys.includes(shownKey[slot]) ? shownKey[slot] : "");
+    const autoMain = staying("main") || autoKeys[0] || "";
+    const defaultMain = keys[0] ?? autoMain;
+    const autoSecond = staying("second") || autoKeys.find((k) => k !== defaultMain) || "";
+    const defaultSecond = keys.length > 1 ? keys[1] : autoSecond;
 
     const mainKey =
       savedMain === "__none__" ? "" : savedMain ? (keys.includes(savedMain) || minionKeys.includes(savedMain) ? savedMain : "") : defaultMain;

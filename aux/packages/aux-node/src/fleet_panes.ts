@@ -7,6 +7,9 @@ export interface FleetPanes {
   list?(): Array<Record<string, unknown>>;
   /** The PaneController get: the pane (any agent's) with its page session. */
   get?(paneId: string): { closed?: boolean; agentId?: string; page?: ShotPage } | undefined;
+  /** D34: the latest picture of a tab the owner attached through the browser extension (it has no CDP page here).
+   * undefined = not an attached tab; "waiting" = attached, no picture yet. */
+  extShot?(paneId: string): { jpeg: Uint8Array } | "waiting" | undefined;
 }
 
 const LIST_MAX = 50;
@@ -24,6 +27,9 @@ export function listPaneRows(panes: FleetPanes): string {
     const app = s(p.app, 2048);
     const row: Record<string, string> = { pane_id, app, url: s(p.url, 2048) || app, title: s(p.title) || app };
     for (const k of ["source", "agent_id", "opened_by"] as const) if (s(p[k])) row[k] = s(p[k]);
+    // D34: how recently the pane came to be, so the overlord can show the freshest one first
+    const at = s(p.opened_at, 40) || s(p.active_at, 40);
+    if (at) row.active_at = at;
     return [row];
   });
   return JSON.stringify(rows);
@@ -34,6 +40,12 @@ const notFound = (id: string) => Object.assign(new Error(`E_NOT_FOUND: no open p
 /** One JPEG of the pane's page as a data URL; throws {code:E_NOT_FOUND} for a closed pane. */
 export async function capturePane(panes: FleetPanes, paneId: string): Promise<string> {
   const p = panes.get?.(paneId);
+  if (!p) {
+    // D34: an extension tab: the picture the extension last sent (no CDP page, so no Page.captureScreenshot)
+    const e = panes.extShot?.(paneId);
+    if (e === "waiting") throw Object.assign(new Error("E_UNAVAILABLE: waiting for the first picture of this tab"), { code: "E_UNAVAILABLE" });
+    if (e) return `data:image/jpeg;base64,${Buffer.from(e.jpeg).toString("base64")}`;
+  }
   if (!p || p.closed || !p.page) throw notFound(paneId);
   for (const quality of SHOT_QUALITIES) {
     const r = (await p.page.send("Page.captureScreenshot", { format: "jpeg", quality }, { timeoutMs: 5_000 })) as { data?: string } | undefined;

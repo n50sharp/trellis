@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { EMPTY_PANE_TEXT, embedCanvasHref, mountOperate } from "./operate.mjs";
+import { shotProblem } from "./canvas-view.mjs";
 import "./loading.test.mjs";
 import "./card-size.test.mjs";
 
@@ -1702,7 +1703,7 @@ test("D19/D20: one Close app per canvas closes whatever it shows; no extra Open 
 
 // R51: the owner watches what a minion's agent sees: pickers group each minion's panes, the view polls a picture and stops when hidden.
 test("R51: the pickers list a minion's panes under its name; picking one shows a live view that stops when hidden and says when the machine is offline", async () => {
-  const server = { slots: {}, online: true, shots: 0, frameFail: "" };
+  const server = { slots: { main: "", second: "" }, /* the owner chose "No pane": D34 shows a minion pane by itself only when nothing was chosen */ online: true, shots: 0, frameFail: "" };
   const panes = [{ pane_id: "pa", node_id: "n-eff", title: "Orders console", app: "http://orders.test/", source: "mission_task" }, { pane_id: "pb", node_id: "n-eff", title: "CRM", app: "http://crm.test/" }];
   const inner = makeFakeFetch({
     "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
@@ -1781,4 +1782,78 @@ test("R51: the pickers list a minion's panes under its name; picking one shows a
   assert.equal(shotTimers[0].live, false);
   assert.equal(doc.getElementById("canvas-shot-main").hidden, true);
   op.close();
+});
+
+test("D34: with no pane chosen the overlord shows the most recently active minion pane by itself, keeps it, and the owner can still pick another or none", async () => {
+  const server = { slots: {}, online: true, shots: 0, frameFail: "" };
+  const panes = [{ pane_id: "pa", node_id: "n-eff", title: "Orders console", app: "http://orders.test/", source: "mission_task", active_at: "2026-11-29T09:00:00.000Z" }, { pane_id: "x-1-ab", node_id: "n-eff", title: "God's Eye View", app: "god.example.com", source: "browser_ext", opened_by: "owner", active_at: "2026-11-29T10:00:00.000Z" }];
+  const inner = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+  const fail = (status, code) => ({ ok: false, status, json: async () => ({ error: { code, message: "x" } }) });
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const u = new URL(url, "http://x");
+    if (u.pathname === "/mission/api/missions/m-1/canvas-state") {
+      if (method === "POST") { const b = JSON.parse(init.body); if (b.op === "slot") server.slots = { ...server.slots, [b.slot]: b.key }; }
+      return { ok: true, status: 200, json: async () => ({ rev: JSON.stringify(server.slots), slots: server.slots, owner_panes: [], agent_panes: [] }) };
+    }
+    if (u.pathname === "/mission/api/machines") return { ok: true, status: 200, json: async () => ({ machines: [{ node_id: "n-ryzen", role: "overlord", online: true, name: "ryzen" }, { node_id: "n-eff", name: "effibit01", online: server.online }] }) };
+    if (u.pathname === "/mission/api/minion-panes") return { ok: true, status: 200, json: async () => ({ panes }) };
+    if (u.pathname === "/mission/api/minion-panes/frame") {
+      if (server.frameFail) return fail(503, server.frameFail);
+      server.shots++;
+      return { ok: true, status: 200, json: async () => ({ image: `data:image/jpeg;base64,S${server.shots}` }) };
+    }
+    return inner.fetch(url, init);
+  };
+  const doc = makeOperateDom();
+  const shotTimers = [];
+  const canvasTimers = [];
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" }, canvasSetInterval: (fn) => (canvasTimers.push(fn), canvasTimers.length), canvasClearInterval: () => {}, shotSetInterval: (fn, ms) => (shotTimers.push({ fn, ms, live: true }), shotTimers.length), shotClearInterval: (id) => { shotTimers[id - 1].live = false; }, minionListMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  await op.ready;
+  await tick();
+
+  // nothing was picked: the newest pane (the owner's attached tab) is on screen, named by machine and tab title
+  const picker = doc.getElementById("pane-picker-main");
+  assert.equal(picker.value, "n-eff\0x-1-ab");
+  assert.equal(picker.querySelectorAll("optgroup")[0].querySelectorAll("option").map((o) => o.textContent)[1], "effibit01 - God's Eye View");
+  assert.equal(doc.getElementById("canvas-shot-main").hidden, false);
+  assert.match(doc.getElementById("canvas-shot-main").src, /^data:image\/jpeg;base64,S\d+$/);
+  assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
+  assert.equal(server.slots.main, undefined, "an automatic view is not a choice posted for every screen");
+
+  // a poll keeps it (no jump), and the owner can pick the other one
+  await canvasTimers[0]();
+  await tick();
+  assert.equal(picker.value, "n-eff\0x-1-ab");
+  picker.value = "n-eff\0pa";
+  picker.dispatch("change");
+  await tick();
+  assert.equal(server.slots.main, "n-eff\0pa");
+  await canvasTimers[0]();
+  await tick();
+  assert.equal(picker.value, "n-eff\0pa");
+
+  // "No pane" is a choice too: nothing comes back by itself
+  picker.value = "";
+  picker.dispatch("change");
+  await tick();
+  await canvasTimers[0]();
+  await tick();
+  assert.equal(picker.value, "");
+  assert.equal(doc.getElementById("canvas-shot-main").hidden, true);
+  op.close();
+});
+
+
+test("D34: an attached tab with no picture yet says it is waiting, not that the machine has no browser", () => {
+  assert.equal(shotProblem(Object.assign(new Error("E_UNAVAILABLE: Waiting for the first picture of this tab."), { code: "E_UNAVAILABLE" }), "effibit01"), "Waiting for the first picture of this tab.");
+  assert.equal(shotProblem({ code: "E_UNAVAILABLE", message: "x" }, "effibit01"), "effibit01 has no browser to show.");
 });

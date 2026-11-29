@@ -22,6 +22,7 @@ import { connectAuxRpc, createAuxTurns, type AuxTurns } from "./wire_turns.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
 import { createAgentControl } from "./agent_control.ts";
 import { startPanes } from "./panes.ts";
+import { setNodeBrowserExt } from "./browser_ext.ts";
 import { publishMinionPage } from "./tailnet.ts";
 
 interface CliConfig {
@@ -165,6 +166,8 @@ async function main(): Promise<void> {
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
   });
+  // D34: the extension's attached tabs reach the overlord's pane_op list/screenshot even with no CDP controller
+  setNodeBrowserExt(panes ? panes.browserExt : null);
   // Fleet + mission services with every handle used: runTurn and the minion agents port go through the local aux
   // socket (wire_turns.ts); the /mission/ routes live on the overlord canvas server (the front door proxies
   // /mission/ and /canvas/ to it). Handles: see wire_services.ts.
