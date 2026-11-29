@@ -9,6 +9,7 @@ import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
+import { createShotView } from "./canvas-view.mjs";
 import { renderModeControl } from "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
@@ -338,6 +339,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panePickerMain: getById("pane-picker-main"),
     frameMain: getById("canvas-frame-main"),
     emptyMain: getById("canvas-empty-main"),
+    shotMain: getById("canvas-shot-main"),
+    shotNoteMain: getById("canvas-shot-note-main"),
+    shotSecond: getById("canvas-shot-second"),
+    shotNoteSecond: getById("canvas-shot-note-second"),
     panePickerSecond: getById("pane-picker-second"),
     openAppSlotMain: getById("open-app-slot-main"),
     openAppSlotSecond: getById("open-app-slot-second"),
@@ -359,6 +364,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     ownerPanes: [],
     // R44: the canvas state lives on the main machine; canvasServer is true once a screen has read it (else the browser fallback below)
     agentPanes: [],
+    // R51: panes open on each online minion (last known rows are kept while a minion is offline) and which minions are offline
+    minionPanes: [],
+    minionNodes: {},
     serverSlots: {},
     canvasServer: false,
     canvasRev: "",
@@ -431,6 +439,62 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
   // every screen on this mission follows the shared canvas state: a short poll (R44)
+  // ---- R51: watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
+  const slotVisible = (slot) => doc.visibilityState !== "hidden" && !(cardSizeHandle?.getState?.().minimized ?? []).includes(slot);
+  const shotEvery = opts.shotSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
+  const shotStop = opts.shotClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
+  const fetchShot = async (node, pane) => {
+    const v = await apiJson(doFetch, `${apiBase}/minion-panes/frame?node=${encodeURIComponent(node)}&pane_id=${encodeURIComponent(pane)}`, { headers: { Accept: "application/json" } });
+    if (typeof v?.image !== "string") throw Object.assign(new Error("no picture"), { code: "E_INTERNAL" });
+    return v.image;
+  };
+  const shotViews = {};
+  for (const [slot, img, note] of [["main", el.shotMain, el.shotNoteMain], ["second", el.shotSecond, el.shotNoteSecond]]) {
+    if (!img || !doFetch) continue;
+    shotViews[slot] = createShotView({
+      img, note, fetchFrame: fetchShot, every: shotEvery, stopEvery: shotStop, visible: () => slotVisible(slot),
+      nameOf: (node) => state.minionNodes[node]?.name || "",
+      isOffline: (node) => state.minionNodes[node]?.online === false,
+    });
+  }
+  const onVisibility = () => { for (const v of Object.values(shotViews)) v.visibilityChanged(); };
+  doc.addEventListener?.("visibilitychange", onVisibility);
+  const isMinionOnly = (key) => !state.ownerPanes.some((p) => paneOptionKey(p) === key) && !state.agentPanes.some((p) => paneOptionKey(p) === key)
+    && !state.panes.some((p) => paneOptionKey(p) === key) && state.minionPanes.some((p) => paneOptionKey(p) === key);
+  let minionLoadedAt = -Infinity;
+  /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~6 s), not every poll. */
+  async function loadMinionPanes(force = false) {
+    if (state.sampleMode || !doFetch || !state.selectedId || doc.visibilityState === "hidden") return false;
+    const t = nowMs();
+    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 6000)) return false;
+    minionLoadedAt = t;
+    const before = JSON.stringify([state.minionPanes, state.minionNodes]);
+    try {
+      const machines = (await apiJson(doFetch, `${apiBase}/machines`, { headers: { Accept: "application/json" } }))?.machines;
+      const nodes = {};
+      const rows = [];
+      for (const m of Array.isArray(machines) ? machines : []) {
+        if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
+        const name = m.name || m.host || m.node_id;
+        const online = m.online === true;
+        nodes[m.node_id] = { name, online };
+        const old = state.minionPanes.filter((p) => p.node_id === m.node_id);
+        if (!online) { rows.push(...old); continue; }
+        try {
+          const v = await apiJson(doFetch, `${apiBase}/minion-panes?node=${encodeURIComponent(m.node_id)}`, { headers: { Accept: "application/json" } });
+          rows.push(...(Array.isArray(v?.panes) ? v.panes : []).filter((p) => p?.pane_id).map((p) => ({ ...p, node_id: m.node_id, node_name: name })));
+        } catch (err) {
+          if (err?.code === "E_OFFLINE") nodes[m.node_id] = { name, online: false };
+          rows.push(...old);
+        }
+      }
+      state.minionNodes = nodes;
+      state.minionPanes = rows;
+    } catch {
+      // no machine list: keep what was shown
+    }
+    return JSON.stringify([state.minionPanes, state.minionNodes]) !== before;
+  }
   let canvasPollTimer = null;
   let canvasPolling = false;
   function startCanvasPoll() {
@@ -441,7 +505,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
       if (canvasPolling || !state.canvasServer) return;
       canvasPolling = true;
       try {
-        if (await loadCanvasState(false)) await renderPanePickers({ keep: true });
+        const changed = await loadCanvasState(false);
+        const minions = await loadMinionPanes(false);
+        if (changed || minions) await renderPanePickers({ keep: true });
       } finally {
         canvasPolling = false;
       }
@@ -889,8 +955,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (keep && key && shownKey[slot] === key) return;
     shownKey[slot] = "";
     const seq = ++probeSeq[slot];
+    shotViews[slot]?.stop();
     showEmptyCanvas(frame, emptyEl);
     if (!key) return;
+
+    // R51: a pane that is only on a minion (an agent's) is watched as a live picture, read-only
+    if (shotViews[slot] && isMinionOnly(key)) {
+      const [node, pane] = key.split("\0");
+      emptyEl.hidden = true;
+      shownKey[slot] = key;
+      shotViews[slot].start(node, pane);
+      return;
+    }
 
     const src = embedCanvasHref(key, state.ownerPanes.find((p) => paneOptionKey(p) === key)?.nav_error || "");
     const probeFetch = doFetch;
@@ -926,6 +1002,16 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     }
 
+    // R51: the panes open on each minion, grouped under the minion's name ("effibit01 - Orders console")
+    const minionGroups = new Map();
+    for (const p of state.minionPanes) {
+      if (have.has(paneOptionKey(p))) continue;
+      const list = minionGroups.get(p.node_id) ?? [];
+      list.push(p);
+      minionGroups.set(p.node_id, list);
+    }
+    const minionName = (node) => state.minionNodes[node]?.name || minionGroups.get(node)?.[0]?.node_name || node;
+
     const populate = (picker) => {
       if (!picker) return;
       picker.textContent = "";
@@ -939,12 +1025,25 @@ export function mountOperate(rootOrDoc, opts = {}) {
         opt.textContent = formatPaneLabel(pane);
         picker.appendChild(opt);
       }
+      for (const [node, rows] of minionGroups) {
+        const group = doc.createElement("optgroup");
+        const name = minionName(node);
+        group.label = state.minionNodes[node]?.online === false ? `${name} (offline)` : name;
+        for (const pane of rows) {
+          const opt = doc.createElement("option");
+          opt.value = paneOptionKey(pane);
+          opt.textContent = `${name} - ${pane.title || pane.app || pane.pane_id}`;
+          group.appendChild(opt);
+        }
+        picker.appendChild(group);
+      }
     };
 
     populate(el.panePickerMain);
     populate(el.panePickerSecond);
 
     const keys = livePanes.map(paneOptionKey);
+    const minionKeys = [...minionGroups.values()].flat().map(paneOptionKey);
     // R44: the slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
     const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
@@ -954,9 +1053,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const defaultSecond = keys.length > 1 ? keys[1] : "";
 
     const mainKey =
-      savedMain === "__none__" ? "" : savedMain ? (keys.includes(savedMain) ? savedMain : "") : defaultMain;
+      savedMain === "__none__" ? "" : savedMain ? (keys.includes(savedMain) || minionKeys.includes(savedMain) ? savedMain : "") : defaultMain;
     const secondKey =
-      savedSecond === "__none__" ? "" : savedSecond ? (keys.includes(savedSecond) ? savedSecond : "") : defaultSecond;
+      savedSecond === "__none__" ? "" : savedSecond ? (keys.includes(savedSecond) || minionKeys.includes(savedSecond) ? savedSecond : "") : defaultSecond;
 
     await Promise.all([
       applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep),
@@ -1166,6 +1265,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
 
     await loadCanvasState(true);
+    await loadMinionPanes(true);
     await renderPanePickers();
     startCanvasPoll();
 
@@ -1531,6 +1631,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       openAppHandles.main?.close();
       openAppHandles.second?.close();
       stopCanvasPoll();
+      doc.removeEventListener?.("visibilitychange", onVisibility);
+      for (const v of Object.values(shotViews)) v.stop();
     },
   };
 }

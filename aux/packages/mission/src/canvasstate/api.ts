@@ -2,6 +2,7 @@
 // POST same {op:"slot",slot,key} | {op:"add_pane",pane,slot?} | {op:"remove_pane",key} -> the new view. Owner = proxied Trellis-Login.
 import type http from "node:http";
 import { cleanRow, type CanvasState, type SlotName } from "./state.ts";
+import { handleMinionPanes } from "./minion_panes.ts";
 
 export interface CanvasStateApiDeps {
   state: CanvasState;
@@ -34,6 +35,8 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
 const slotOf = (v: unknown): SlotName | null => (v === "main" ? "main" : v === "second" ? "second" : null);
 
 export async function handleCanvasState(deps: CanvasStateApiDeps, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  // R51: what a minion's panes look like (list, frame) is served from the same mount
+  if (await handleMinionPanes({ owner: deps.owner }, req, res)) return true;
   const url = new URL(req.url || "/", "http://mission.local");
   const m = RE.exec(url.pathname);
   if (!m) return false;

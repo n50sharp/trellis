@@ -106,6 +106,10 @@ function makeOperateDom() {
   const frameMain = make("iframe", "canvas-frame-main");
   frameMain.hidden = true;
   const emptyMain = make("div", "canvas-empty-main");
+  const shotMain = make("img", "canvas-shot-main");
+  shotMain.hidden = true;
+  const shotNoteMain = make("div", "canvas-shot-note-main");
+  shotNoteMain.hidden = true;
 
   const bottom = make("div", "", "operate-bottom");
   const terminalPanel = make("section", "terminal-panel", "card panel terminal-panel");
@@ -117,11 +121,15 @@ function makeOperateDom() {
   const frameSecond = make("iframe", "canvas-frame-second");
   frameSecond.hidden = true;
   const emptySecond = make("div", "canvas-empty-second");
+  const shotSecond = make("img", "canvas-shot-second");
+  shotSecond.hidden = true;
+  const shotNoteSecond = make("div", "canvas-shot-note-second");
+  shotNoteSecond.hidden = true;
 
   const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
   const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
-  canvasMain.append(panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, emptyMain);
-  canvasSecond.append(panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, emptySecond);
+  canvasMain.append(panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
+  canvasSecond.append(panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
   bottom.append(terminalPanel, canvasSecond);
   left.append(minimizedStrip, canvasMain, bottom);
 
@@ -1690,4 +1698,87 @@ test("D19/D20: one Close app per canvas closes whatever it shows; no extra Open 
   assert.equal(b.doc.getElementById("canvas-frame-main").hidden, true);
   a.op.close();
   b.op.close();
+});
+
+// R51: the owner watches what a minion's agent sees: pickers group each minion's panes, the view polls a picture and stops when hidden.
+test("R51: the pickers list a minion's panes under its name; picking one shows a live view that stops when hidden and says when the machine is offline", async () => {
+  const server = { slots: {}, online: true, shots: 0, frameFail: "" };
+  const panes = [{ pane_id: "pa", node_id: "n-eff", title: "Orders console", app: "http://orders.test/", source: "mission_task" }, { pane_id: "pb", node_id: "n-eff", title: "CRM", app: "http://crm.test/" }];
+  const inner = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [] } }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+  const fail = (status, code) => ({ ok: false, status, json: async () => ({ error: { code, message: "x" } }) });
+  const fetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    const u = new URL(url, "http://x");
+    if (u.pathname === "/mission/api/missions/m-1/canvas-state") {
+      if (method === "POST") { const b = JSON.parse(init.body); if (b.op === "slot") server.slots = { ...server.slots, [b.slot]: b.key }; }
+      return { ok: true, status: 200, json: async () => ({ rev: JSON.stringify(server.slots), slots: server.slots, owner_panes: [], agent_panes: [] }) };
+    }
+    if (u.pathname === "/mission/api/machines") return { ok: true, status: 200, json: async () => ({ machines: [{ node_id: "n-ryzen", role: "overlord", online: true, name: "ryzen" }, { node_id: "n-eff", name: "effibit01", online: server.online }] }) };
+    if (u.pathname === "/mission/api/minion-panes") return { ok: true, status: 200, json: async () => ({ panes }) };
+    if (u.pathname === "/mission/api/minion-panes/frame") {
+      if (server.frameFail) return fail(503, server.frameFail);
+      server.shots++;
+      return { ok: true, status: 200, json: async () => ({ image: `data:image/jpeg;base64,S${server.shots}` }) };
+    }
+    return inner.fetch(url, init);
+  };
+  const doc = makeOperateDom();
+  const shotTimers = [];
+  const canvasTimers = [];
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" }, canvasSetInterval: (fn) => (canvasTimers.push(fn), canvasTimers.length), canvasClearInterval: () => {}, shotSetInterval: (fn, ms) => (shotTimers.push({ fn, ms, live: true }), shotTimers.length), shotClearInterval: (id) => { shotTimers[id - 1].live = false; }, minionListMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  await op.ready;
+
+  // grouped under the minion's name, "effibit01 - Orders console"
+  const picker = doc.getElementById("pane-picker-main");
+  const group = picker.querySelectorAll("optgroup")[0];
+  assert.equal(group.label, "effibit01");
+  assert.deepEqual(group.querySelectorAll("option").map((o) => o.textContent), ["effibit01 - Orders console", "effibit01 - CRM"]);
+
+  // picking one shows the live view, not the canvas frame; the choice is shared (posted to the canvas state)
+  picker.value = "n-eff\0pa";
+  picker.dispatch("change");
+  await tick();
+  assert.equal(server.slots.main, "n-eff\0pa");
+  assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
+  assert.equal(doc.getElementById("canvas-shot-main").hidden, false);
+  assert.equal(doc.getElementById("canvas-shot-main").src, "data:image/jpeg;base64,S1");
+  assert.equal(shotTimers[0].ms, 1500);
+
+  // it keeps looking while the tab is visible ...
+  await shotTimers[0].fn();
+  await tick();
+  assert.equal(doc.getElementById("canvas-shot-main").src, "data:image/jpeg;base64,S2");
+  // ... and asks nothing while hidden
+  doc.visibilityState = "hidden";
+  const before = server.shots;
+  await shotTimers[0].fn();
+  await tick();
+  assert.equal(server.shots, before);
+  doc.visibilityState = "visible";
+
+  // the machine goes offline: the page says so in plain words
+  server.online = false;
+  server.frameFail = "E_OFFLINE";
+  await canvasTimers[0]();
+  await tick();
+  await shotTimers[0].fn();
+  await tick();
+  assert.equal(doc.getElementById("canvas-shot-note-main").textContent, "effibit01 is offline. This view comes back when it does.");
+  assert.equal(doc.getElementById("pane-picker-main").querySelectorAll("optgroup")[0].label, "effibit01 (offline)");
+
+  // choosing "No pane" stops the view
+  picker.value = "";
+  picker.dispatch("change");
+  await tick();
+  assert.equal(shotTimers[0].live, false);
+  assert.equal(doc.getElementById("canvas-shot-main").hidden, true);
+  op.close();
 });

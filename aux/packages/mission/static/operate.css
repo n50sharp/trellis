@@ -316,6 +316,33 @@ select {
   display: none;
 }
 
+/* R51: the live, view-only picture of a pane open on another machine */
+.canvas-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.canvas-shot[hidden],
+.canvas-shot-note[hidden] {
+  display: none;
+}
+
+.canvas-shot-note {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
 .canvas-empty {
   position: absolute;
   inset: 0;
