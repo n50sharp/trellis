@@ -1,0 +1,8 @@
+task r75-uia-oneoff-9805ac67 state=Ready lastResult=0x0
+--- task stdout/stderr ---
+client integrity: Mandatory Label\Medium Mandatory Level
+client sees window: name='Registry Editor' pid=31112 cls=RegEdit_RegEdit
+client snapshot nodes: 5  nodes: Window:RegEdit_RegEdit: ; Pane:SysTreeView32:1 ; Pane:SysListView32:2 ; Pane:SysHeader32: ; Pane:Edit:
+client finds File menu: False
+SetFocus: FAIL Exception calling "SetFocus" with "0" argument(s): "Target element cannot receive focus."
+task r75-uia-oneoff-9805ac67 deleted

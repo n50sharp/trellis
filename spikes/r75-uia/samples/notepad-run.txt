@@ -1,0 +1,68 @@
+task r75-uia-oneoff-4df016da state=Ready lastResult=0x0
+--- task stdout/stderr ---
+session: 1
+notepad windows already open: 0
+window: cls=Notepad hwnd=1117384 pid=40416
+snapshot: 74 nodes in 687 ms
+  e1 d0 Window name='<redacted>' id='' cls=Notepad patterns=WindowPattern,TransformPattern
+  e7 d2 Document name='Text editor' id='' cls=RichEditD2DPT patterns=ValuePattern,TextPattern
+  e10 d3 Tab name='' id='Tabs' cls=Microsoft.UI.Xaml.Controls.TabView patterns=SelectionPattern,ScrollItemPattern
+  e44 d4 Button name='Add New Tab' id='AddButton' cls=Button patterns=InvokePattern,ScrollItemPattern
+  e47 d3 MenuBar name='' id='MenuBar' cls= patterns=ScrollItemPattern
+  e48 d4 MenuItem name='File' id='File' cls=Microsoft.UI.Xaml.Controls.MenuBarItem patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e49 d4 MenuItem name='Edit' id='Edit' cls=Microsoft.UI.Xaml.Controls.MenuBarItem patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e50 d4 MenuItem name='View' id='View' cls=Microsoft.UI.Xaml.Controls.MenuBarItem patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e51 d3 Button name='Headings' id='' cls=Microsoft.UI.Xaml.Controls.DropDownButton patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e52 d3 Button name='Lists' id='' cls=Microsoft.UI.Xaml.Controls.DropDownButton patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e53 d3 Button name='Bold (Ctrl+B)' id='' cls=ToggleButton patterns=TogglePattern,ScrollItemPattern
+  e54 d3 Button name='Italic (Ctrl+I)' id='' cls=ToggleButton patterns=TogglePattern,ScrollItemPattern
+  e55 d3 Button name='Strikethrough (Ctrl+Shift+X)' id='' cls=ToggleButton patterns=TogglePattern,ScrollItemPattern
+  e56 d3 Button name='Link (Ctrl+K)' id='' cls=ToggleButton patterns=TogglePattern,ScrollItemPattern
+  e57 d3 Button name='Table' id='' cls=Microsoft.UI.Xaml.Controls.DropDownButton patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e58 d3 Button name='Clear formatting (Ctrl+Space)' id='' cls=ToggleButton patterns=TogglePattern,ScrollItemPattern
+  e59 d3 Button name='Writing tools' id='RewriteDropDownButton' cls=Microsoft.UI.Xaml.Controls.DropDownButton patterns=InvokePattern,ExpandCollapsePattern,ScrollItemPattern
+  e60 d3 Button name='What's new' id='FREButton' cls=Button patterns=InvokePattern,ScrollItemPattern
+  e61 d3 Button name='User avatar' id='AvatarButton' cls=Button patterns=InvokePattern,ScrollItemPattern
+  e62 d3 Button name='Settings' id='SettingsButton' cls=Button patterns=InvokePattern,ScrollItemPattern
+  e63 d3 Window name='' id='PrivacyTeachingTip' cls=Microsoft.UI.Xaml.Controls.TeachingTip patterns=ScrollItemPattern
+  e70 d3 Button name='Formatted' id='ContentButton' cls=Button patterns=InvokePattern,ScrollItemPattern
+pre-existing tabs: 16
+add-tab button: name='Add New Tab' id='AddButton'
+my tab: selected=True textLength=0 patterns(Document)=ValuePattern,TextPattern
+ValuePattern.SetValue: ok
+recorded events: 94
+  06:13:55.259	focus	TabItem||<redacted>|pid=40416
+  06:13:55.260	focus	Button|AddButton|Add New Tab|pid=40416
+  06:13:55.261	invoke	Button|AddButton|Add New Tab|pid=40416
+  06:13:55.261	selected	TabItem||<redacted>|pid=40416
+  06:13:55.262	selected	TabItem||<redacted>|pid=40416
+  06:13:55.262	selected	TabItem||<redacted>|pid=40416
+  06:13:55.284	focus	Document||Text editor|pid=40416
+  06:13:56.015	textchanged	Document||Text editor|pid=40416
+  06:13:56.017	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new=hello from UIA
+  06:13:56.979	textchanged	Document||Text editor|pid=40416
+  06:13:56.981	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new= hello from UIA
+  06:13:57.002	textchanged	Document||Text editor|pid=40416
+  06:13:57.006	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new= thello from UIA
+  06:13:57.029	textchanged	Document||Text editor|pid=40416
+  06:13:57.034	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new= tyhello from UIA
+  06:13:57.063	textchanged	Document||Text editor|pid=40416
+  06:13:57.067	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new= typhello from UIA
+  06:13:57.101	textchanged	Document||Text editor|pid=40416
+  06:13:57.102	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new= typehello from UIA
+  06:13:57.127	textchanged	Document||Text editor|pid=40416
+  06:13:57.129	prop:ValuePatternIdentifiers.ValueProperty	Document||Text editor|pid=40416	new= typedhello from UIA
+  06:13:58.163	focus	MenuItem|File|File|pid=40416
+  06:13:58.164	focus	Window||Popup|pid=40416
+  06:13:58.164	focus	Menu|||pid=40416
+  06:13:58.165	prop:NameProperty	Pane||PopupHost|pid=40416	new=PopupHost
+  06:13:58.165	focus	MenuItem||New tab|pid=40416
+  06:13:58.794	focus	MenuItem|File|File|pid=40416
+event counts by kind: focus=8 invoke=1 selected=3 prop:NameProperty:Window=9 prop:NameProperty:TabItem=21 prop:NameProperty:Text=37 textchanged=7 prop:ValuePatternIdentifiers.ValueProperty:Document=7 prop:NameProperty:Pane=1
+text after record: ' typedhello from UIA'
+replay result (readtext): 'replayed op 42'  in 395 ms
+replay verdict: PASS
+dismissed save prompt via Invoke on Don't save
+tabs now: 16 (was 16)
+window closed gracefully: True
+task r75-uia-oneoff-4df016da deleted

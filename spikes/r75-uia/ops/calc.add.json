@@ -1,0 +1,17 @@
+{
+  "kind": "uia",
+  "name": "calc.add",
+  "description": "Add two non-negative integers in Windows Calculator (standard mode) and read the display",
+  "app": { "package": "Microsoft.WindowsCalculator", "window_name_like": "Calculator" },
+  "params": { "a": { "type": "integer" }, "b": { "type": "integer" } },
+  "steps": [
+    { "verb": "invoke", "id": "clearButton" },
+    { "verb": "invoke", "foreach_char": "a", "id": "num{c}Button" },
+    { "verb": "invoke", "id": "plusButton" },
+    { "verb": "invoke", "foreach_char": "b", "id": "num{c}Button" },
+    { "verb": "invoke", "id": "equalButton", "settle": 400 },
+    { "verb": "readname", "id": "CalculatorResults" }
+  ],
+  "extract": "Display is (\\d+)",
+  "readOnly": false
+}

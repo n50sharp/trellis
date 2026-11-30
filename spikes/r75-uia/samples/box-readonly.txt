@@ -1,0 +1,29 @@
+TrellisAux principal: user=SYSTEM logon=ServiceAccount run=Highest trigger=MSFT_TaskBootTrigger action=cmd.exe
+
+Name            Id SessionId
+----            -- ---------
+node          9644         0
+node         12460         0
+trellis-boot  7240         0
+trellisd      9876         0
+
+
+
+Defender events (last 3h, ids 1116/1117/1015/5007):
+
+TimeCreated              Id m                                                                                                                       
+-----------              -- -                                                                                                                       
+30/11/2026 1:44:46 pm  5007 Microsoft Defender Antivirus Configuration has changed. If this is an unexpected event you should review the settings as
+30/11/2026 1:04:21 pm  5007 Microsoft Defender Antivirus Configuration has changed. If this is an unexpected event you should review the settings as
+30/11/2026 12:42:33 pm 5007 Microsoft Defender Antivirus Configuration has changed. If this is an unexpected event you should review the settings as
+30/11/2026 12:28:20 pm 5007 Microsoft Defender Antivirus Configuration has changed. If this is an unexpected event you should review the settings as
+30/11/2026 11:35:10 am 5007 Microsoft Defender Antivirus Configuration has changed. If this is an unexpected event you should review the settings as
+
+
+
+Defender status: RealTimeProtectionEnabled : False AMRunningMode : SxS Passive Mode
+Third-party AV: Windows Defender state=393472; Trend Micro Maximum Security state=266240
+AppLocker/SRP/WDAC: 0
+PowerShell language mode: FullLanguage  exec policy: Bypass
+leftover r75 tasks: 0
+UIA registry/config: UIAccess policy EnableUIADesktopToggle=0

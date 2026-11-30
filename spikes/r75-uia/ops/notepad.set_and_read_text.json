@@ -1,0 +1,13 @@
+{
+  "kind": "uia",
+  "name": "notepad.set_and_read_text",
+  "description": "Set the text of the open Notepad document and read it back",
+  "app": { "process": "Notepad", "window_name_like": "*Notepad*" },
+  "params": { "text": { "type": "string" } },
+  "steps": [
+    { "verb": "focus", "type": "Document" },
+    { "verb": "setvalue", "type": "Document", "arg": "text", "settle": 300 },
+    { "verb": "readtext", "type": "Document" }
+  ],
+  "readOnly": false
+}

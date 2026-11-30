@@ -1,0 +1,5 @@
+task r75-uia-oneoff-0dd8f980 state=Ready lastResult=0x0
+--- task stdout/stderr ---
+elevated side: Mandatory Label\High Mandatory Level
+regedit window: True pid=31112
+task r75-uia-oneoff-0dd8f980 deleted
