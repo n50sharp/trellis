@@ -193,6 +193,36 @@ export class DebuggerTabDriver {
     this.onTabDetached?.(tabId, reason);
   }
 
+  /**
+   * D36: one picture of the tab at `quality` for the overlord (the live screencast above stays at its own quality).
+   * Capped to the screencast size (1280x800 CSS px) so a big window does not make a picture the fleet must refuse.
+   */
+  async shot(tabId: number, quality: number): Promise<{ jpeg_b64: string; w: number; h: number }> {
+    if (!this.attached.has(tabId)) throw new ExtError("detached", `Tab ${tabId} is not attached`);
+    const q = Math.min(100, Math.max(1, Math.round(Number(quality) || 12)));
+    const params: Record<string, unknown> = { format: "jpeg", quality: q };
+    let w = 0;
+    let h = 0;
+    try {
+      const m = await this.send(tabId, "Page.getLayoutMetrics");
+      const vp = (m.cssVisualViewport ?? m.visualViewport ?? {}) as Record<string, unknown>;
+      const cw = Number(vp.clientWidth);
+      const ch = Number(vp.clientHeight);
+      if (cw > 0 && ch > 0) {
+        const scale = Math.min(1, 1280 / cw, 800 / ch);
+        params.clip = { x: Number(vp.pageX) || 0, y: Number(vp.pageY) || 0, width: cw, height: ch, scale };
+        w = Math.round(cw * scale);
+        h = Math.round(ch * scale);
+      }
+    } catch (err) {
+      if (err instanceof ExtError && err.code === "detached") throw err;
+    }
+    const r = await this.send(tabId, "Page.captureScreenshot", params);
+    const data = typeof r.data === "string" ? r.data : "";
+    if (!data) throw new ExtError("E_INTERNAL", "the tab gave no picture");
+    return { jpeg_b64: data, w, h };
+  }
+
   private async handleScreencastFrame(tabId: number, params: Record<string, unknown>): Promise<void> {
     const sessionId = params.sessionId;
     const ackPromise =

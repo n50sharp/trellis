@@ -62,14 +62,24 @@ export interface ActRequestMsg {
   action: BrowserAction;
 }
 
-export type NodeToExtMsg = SnapshotRequestMsg | ActRequestMsg;
+/** D36: a one-off picture of the tab at the given JPEG quality (the overlord picture; the live screencast is not touched). */
+export interface ShotRequestMsg {
+  type: "shot";
+  req_id: string;
+  tab_id: number;
+  quality: number;
+}
+
+export type NodeToExtMsg = SnapshotRequestMsg | ActRequestMsg | ShotRequestMsg;
 
 export type ExtToNodeMsg =
-  | { type: "hello"; ext_version: string; browser: string }
+  /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request). An older one sends none. */
+  | { type: "hello"; ext_version: string; browser: string; caps?: string[] }
   | { type: "tab_attached"; tab: AttachedTabInfo }
   | { type: "tab_detached"; tab_id: number }
   | { type: "snapshot_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
   | { type: "act_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
+  | { type: "shot_result"; req_id: string; ok: boolean; result?: { jpeg_b64: string; w: number; h: number }; error?: { code: string; message: string } }
   | { type: "frame"; tab_id: number; jpeg_b64: string; w: number; h: number };
 
 export function isLoopbackHost(hostish: string): boolean {

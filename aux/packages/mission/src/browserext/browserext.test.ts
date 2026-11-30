@@ -400,3 +400,28 @@ test("an attached tab joins the selected mission; switching moves it with an aud
     await r.close();
   }
 });
+
+test("D36: shot asks the extension for one picture at the given quality; an error answer rejects; no ledger row", async () => {
+  const r = await rig();
+  try {
+    const x = await fakeExt(r);
+    x.ws.addEventListener("message", (e) => {
+      const m = JSON.parse(String(e.data));
+      if (m.type !== "shot") return;
+      x.ws.send(JSON.stringify(m.quality === 1 ? { type: "shot_result", req_id: m.req_id, ok: false, error: { code: "detached", message: "gone" } } : { type: "shot_result", req_id: m.req_id, ok: true, result: { jpeg_b64: Buffer.from("jpegbytes").toString("base64"), w: 1280, h: 800 } }));
+    });
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.1", browser: "Chrome 140", caps: ["shot"] }));
+    x.attach(5);
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    await x.until(() => r.svc.canShot(id));
+    const s = await r.svc.shot(id, 25);
+    assert.equal(Buffer.from(s.jpeg).toString(), "jpegbytes");
+    assert.equal(s.w, 1280);
+    assert.ok(x.got.some((m) => m.type === "shot" && m.quality === 25 && m.tab_id === 5));
+    await assert.rejects(r.svc.shot(id, 1), /gone/);
+    assert.equal(r.audits.length, 0, "a picture is not an act: nothing in the ledger");
+  } finally {
+    await r.close();
+  }
+});

@@ -11,6 +11,7 @@ import {
   normalizeNodeOrigin,
   type NodeToExtMsg,
   type PairResult,
+  type ShotRequestMsg,
   type SnapshotRequestMsg,
 } from "./protocol.ts";
 
@@ -78,6 +79,8 @@ export interface BrowserSessionClientOptions {
   getAttachedTabs: () => AttachedTabInfo[];
   onSnapshot: (req: SnapshotRequestMsg) => Promise<unknown>;
   onAct: (req: ActRequestMsg) => Promise<unknown>;
+  /** D36: a one-off picture at a given quality for the overlord; an extension without it answers E_BAD_REQUEST. */
+  onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
   onStatusChange?: (status: SessionStatus, detail?: string) => void;
   createWebSocket?: (url: string, protocols: string[]) => WebSocket;
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -154,7 +157,7 @@ export class BrowserSessionClient {
       if (this.ws !== ws) return;
       this.attempt = 0;
       this.setStatus("connected");
-      this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome" });
+      this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome", ...(this.opts.onShot ? { caps: ["shot"] } : {}) });
       for (const tab of this.opts.getAttachedTabs()) {
         this.send({ type: "tab_attached", tab });
       }
@@ -209,6 +212,22 @@ export class BrowserSessionClient {
       } catch (err) {
         this.send({
           type: "snapshot_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "shot") {
+      try {
+        if (!this.opts.onShot) throw new ExtError("E_BAD_REQUEST", "this extension cannot take a picture on request");
+        const result = await this.opts.onShot(msg);
+        this.send({ type: "shot_result", req_id: msg.req_id, ok: true, result });
+      } catch (err) {
+        this.send({
+          type: "shot_result",
           req_id: msg.req_id,
           ok: false,
           error: {

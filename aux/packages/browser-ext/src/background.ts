@@ -86,6 +86,7 @@ function startSession(cfg: StoredSession): void {
     getAttachedTabs: (): AttachedTabInfo[] => driver.getAttachedTabs(),
     onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
     onAct: (req) => driver.act(req.tab_id, req.action),
+    onShot: (req) => driver.shot(req.tab_id, req.quality),
     onStatusChange: (next, detail) => {
       status = next;
       statusDetail = detail ?? "";

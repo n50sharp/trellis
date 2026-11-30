@@ -116,6 +116,8 @@ interface Session {
   ws?: WsConn;
   browser?: string;
   extVersion?: string;
+  /** D36: what the extension said it answers (hello.caps); an older one says nothing. */
+  caps?: Set<string>;
   tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission; viewport?: { w: number; h: number } }>;
   pending: Map<string, Pending>;
 }
@@ -262,6 +264,7 @@ export class BrowserExtService {
       case "hello":
         s.browser = str(m.browser, 80);
         s.extVersion = str(m.ext_version, 40);
+        s.caps = new Set(Array.isArray(m.caps) ? m.caps.slice(0, 20).map((c) => str(c, 40)) : []);
         return;
       case "tab_attached": {
         const tab = (m.tab ?? {}) as Record<string, unknown>;
@@ -288,7 +291,8 @@ export class BrowserExtService {
         return;
       }
       case "snapshot_result":
-      case "act_result": {
+      case "act_result":
+      case "shot_result": {
         const p = s.pending.get(String(m.req_id ?? ""));
         if (!p) return;
         s.pending.delete(String(m.req_id));
@@ -467,6 +471,25 @@ export class BrowserExtService {
     const f = this.find(paneId);
     if (!f) throw new BrowserExtError("detached", `${paneId} is not attached any more (the owner detached the tab or closed the browser)`);
     return f;
+  }
+
+  /** D36: true when the browser attached to this pane says it answers a one-off picture request (an older extension does not). */
+  canShot(paneId: string): boolean {
+    return this.find(paneId)?.s.caps?.has("shot") === true;
+  }
+
+  /**
+   * D36: one picture of the tab at the given JPEG quality, asked of the extension on demand (the overlord picture:
+   * the live screencast is a different, bigger frame). Not an act: no ledger row, no lease.
+   */
+  async shot(paneId: string, quality: number): Promise<{ jpeg: Uint8Array; w: number; h: number }> {
+    const { s, tabId } = this.target(paneId);
+    const m = await this.request(s, paneId, { type: "shot", tab_id: tabIdOut(tabId), quality });
+    const r = m.result && typeof m.result === "object" ? (m.result as Record<string, unknown>) : {};
+    const b64 = typeof r.jpeg_b64 === "string" ? r.jpeg_b64 : "";
+    const jpeg = Buffer.from(b64, "base64");
+    if (jpeg.length === 0) throw new BrowserExtError("E_INTERNAL", "the browser sent an empty picture");
+    return { jpeg, w: Number(r.w) || 0, h: Number(r.h) || 0 };
   }
 
   /** Reads the tab: text with refs for act. */

@@ -7,7 +7,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { createPaneRouter, createPaneOpMinion, runPaneOp, type PaneOpResult, type PaneOpPanes } from "./pane_route.ts";
 import { handleCanvasState, createCanvasState, setMinionPaneSource } from "../../mission/src/canvasstate/index.ts";
-import { SHOT_MAX_CHARS } from "./fleet_panes.ts";
+import { readFileSync } from "node:fs";
+import { SHOT_MAX_CHARS, capturePane } from "./fleet_panes.ts";
 
 interface Fake { panes: PaneOpPanes; shots: number; sent: number }
 function fakeMinion(opts: { jpeg?: string[] } = {}): Fake {
@@ -128,4 +129,25 @@ test("without a router the route says it is not set up", async () => {
   setMinionPaneSource(null);
   const s = await serve();
   try { assert.equal((await s.get("/mission/api/minion-panes?node=a")).status, 409); } finally { s.close(); }
+});
+
+// D36: an extension tab's picture is never sent over the fleet limit. REAL-size frames: JPEGs of a real page at 1280x800.
+const fixture = (q: number): Uint8Array => readFileSync(new URL(`../../browser-ext/test/fixtures/page-1280x800-q${q}.jpg`, import.meta.url));
+
+test("D36: capturePane returns a data URL <= SHOT_MAX_CHARS for an extension tab (real-size frame, async extShot)", async () => {
+  const jpeg = fixture(25);
+  const url = await capturePane({ extShot: async () => ({ jpeg }) }, "x-ryzen-abc123");
+  assert.match(url, /^data:image\/jpeg;base64,/);
+  assert.ok(url.length - "data:image/jpeg;base64,".length <= SHOT_MAX_CHARS);
+  assert.ok(jpeg.length > 50_000, "a real-size picture, not a stub");
+});
+
+test("D36: capturePane refuses to send the live q60 frame of a real page (over 100,000 chars)", async () => {
+  const jpeg = fixture(60);
+  assert.ok(Math.ceil(jpeg.length / 3) * 4 > SHOT_MAX_CHARS);
+  await assert.rejects(capturePane({ extShot: () => ({ jpeg }) }, "x-ryzen-abc123"), /E_UNAVAILABLE: the picture is too large/);
+});
+
+test("D36: capturePane still says waiting when the extension tab has no picture yet", async () => {
+  await assert.rejects(capturePane({ extShot: async () => "waiting" }, "x-ryzen-abc123"), /waiting for the first picture/);
 });

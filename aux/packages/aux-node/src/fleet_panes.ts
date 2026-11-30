@@ -7,9 +7,9 @@ export interface FleetPanes {
   list?(): Array<Record<string, unknown>>;
   /** The PaneController get: the pane (any agent's) with its page session. */
   get?(paneId: string): { closed?: boolean; agentId?: string; page?: ShotPage } | undefined;
-  /** D34: the latest picture of a tab the owner attached through the browser extension (it has no CDP page here).
-   * undefined = not an attached tab; "waiting" = attached, no picture yet. */
-  extShot?(paneId: string): { jpeg: Uint8Array } | "waiting" | undefined;
+  /** D34/D36: a picture of a tab the owner attached through the browser extension (it has no CDP page here), already
+   * stepped down to fit SHOT_MAX_CHARS. undefined = not an attached tab; "waiting" = attached, no picture yet. */
+  extShot?(paneId: string): { jpeg: Uint8Array } | "waiting" | undefined | Promise<{ jpeg: Uint8Array } | "waiting" | undefined>;
 }
 
 const LIST_MAX = 50;
@@ -42,9 +42,14 @@ export async function capturePane(panes: FleetPanes, paneId: string): Promise<st
   const p = panes.get?.(paneId);
   if (!p) {
     // D34: an extension tab: the picture the extension last sent (no CDP page, so no Page.captureScreenshot)
-    const e = panes.extShot?.(paneId);
+    const e = await panes.extShot?.(paneId);
     if (e === "waiting") throw Object.assign(new Error("E_UNAVAILABLE: waiting for the first picture of this tab"), { code: "E_UNAVAILABLE" });
-    if (e) return `data:image/jpeg;base64,${Buffer.from(e.jpeg).toString("base64")}`;
+    if (e) {
+      // D36: never send what the fleet refuses; a real page at the live screencast quality is 110k-175k chars
+      const b64 = Buffer.from(e.jpeg).toString("base64");
+      if (b64.length > SHOT_MAX_CHARS) throw Object.assign(new Error("E_UNAVAILABLE: the picture is too large to send"), { code: "E_UNAVAILABLE" });
+      return `data:image/jpeg;base64,${b64}`;
+    }
   }
   if (!p || p.closed || !p.page) throw notFound(paneId);
   for (const quality of SHOT_QUALITIES) {

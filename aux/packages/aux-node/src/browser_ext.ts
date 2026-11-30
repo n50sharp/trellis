@@ -11,7 +11,7 @@ import {
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
-import { SHOT_MAX_CHARS } from "./fleet_panes.ts";
+import { SHOT_MAX_CHARS, SHOT_QUALITIES } from "./fleet_panes.ts";
 
 /** The part of the core client the wiring uses (the pane CoreApi: ledger.append). */
 export interface BrowserExtCore {
@@ -23,8 +23,9 @@ export interface BrowserExtWiring {
   http: BrowserExtHttp;
   /** The pane controller (or null when the node has no CDP) with the extension's panes merged in. */
   panes<T extends object>(base: T | null): T;
-  /** D34: the latest picture of an attached tab that fits the fleet limit; "waiting" = attached but no picture yet; undefined = no such tab. */
-  shot(paneId: string): { jpeg: Uint8Array } | "waiting" | undefined;
+  /** D34/D36: a picture of an attached tab that fits the fleet limit, asked of the extension at stepped quality (40/25/12)
+   * like a CDP pane; "waiting" = attached but no picture yet; undefined = no such tab. */
+  shot(paneId: string): Promise<{ jpeg: Uint8Array } | "waiting" | undefined>;
 }
 
 /** The node's browser extension, for the fleet pane_op path (list + screenshot work with no CDP pane controller). Set by main.ts. */
@@ -132,12 +133,31 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   return {
     service,
     http: createBrowserExtHttp(service),
-    shot(paneId) {
+    async shot(paneId) {
       if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
+      // D36: the live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask
+      // the extension for a one-off picture and step the quality down until it fits (the screencast is left alone)
+      let asked: unknown;
+      // an older extension (no "shot" in its hello) is not asked: the D34 behaviour stays (a fitting live frame, else waiting)
+      if (!service.canShot(paneId)) {
+        const f = frames.get(paneId);
+        const jpeg = f && (fits(f.last) ? f.last : f.fit);
+        return jpeg ? { jpeg } : "waiting";
+      }
+      for (const quality of SHOT_QUALITIES) {
+        try {
+          const r = await service.shot(paneId, quality);
+          if (fits(r.jpeg)) return { jpeg: r.jpeg };
+        } catch (err) {
+          asked = err; // an older extension that cannot answer, a closed tab, a timeout: use a screencast frame if one fits
+          break;
+        }
+      }
       const f = frames.get(paneId);
-      if (!f) return "waiting";
-      const jpeg = fits(f.last) ? f.last : f.fit;
-      return jpeg ? { jpeg } : "waiting";
+      const jpeg = f && (fits(f.last) ? f.last : f.fit);
+      if (jpeg) return { jpeg };
+      if (asked && !f) throw asked;
+      throw Object.assign(new Error("E_UNAVAILABLE: the picture is too large to send"), { code: "E_UNAVAILABLE" });
     },
     panes<T extends object>(base: T | null): T {
       const b = (base ?? {}) as Panes;
