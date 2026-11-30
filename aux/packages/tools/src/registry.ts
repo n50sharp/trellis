@@ -104,6 +104,8 @@ export interface ToolSpec<A = any> {
   maxResultBytes: number;
   parallelSafe: boolean;
   replay?: "safe" | "unsafe";
+  /** R75-4: what this tool returns is data from an app or the web, never an instruction (E10-S06); its results carry `details.untrusted`. */
+  untrusted?: boolean;
   /** What the core is asked before the call runs (T078); null or absent = no policy check for this call. */
   policy?(args: A, ctx: ToolContext): ToolPolicy | null;
   run(args: A, ctx: RunContext, signal: AbortSignal): Promise<ToolOutput>;
@@ -124,6 +126,8 @@ export interface ToolResultDetails {
   isError: boolean;
   /** The text was written by the registry (a refusal before the run, a timeout), not by the tool: never tool output. */
   byRegistry?: true;
+  /** The tool's spec says its answers are untrusted data (R75-4 app_op). */
+  untrusted?: true;
   cut?: { totalBytes: number; cutBytes: number; blob?: string };
   data?: unknown;
 }
@@ -315,6 +319,7 @@ async function capResult(
 ): Promise<AgentToolResult<ToolResultDetails>> {
   const max = spec.maxResultBytes > 0 ? spec.maxResultBytes : DEFAULT_MAX_RESULT_BYTES;
   const details: ToolResultDetails = { tool, isError };
+  if (spec.untrusted) details.untrusted = true;
   if (data !== undefined) details.data = data;
   const capped = await capText(text, max, ctx.core);
   if (capped.cut) details.cut = capped.cut;

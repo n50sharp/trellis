@@ -187,3 +187,15 @@ test("timeout message formats whole seconds", async () => {
     rmrf(ws);
   }
 });
+
+test("R75-4: a tool marked untrusted tags every result it returns, errors included; others carry no tag", async () => {
+  const reg = new Registry();
+  reg.register(spec({ name: "plain" }));
+  reg.register(spec({ name: "from_app", untrusted: true, async run(args: any) { if (args.v === "boom") throw new ToolError("E_X", "bad"); return `data ${args.v}`; } }));
+  const ws = tempDir();
+  const ctx = { ...makeCtx(ws), toolCallId: "t1" };
+  assert.equal((await reg.runTool("from_app", { v: "a" }, ctx)).details.untrusted, true);
+  assert.equal((await reg.runTool("from_app", { v: "boom" }, ctx)).details.untrusted, true);
+  assert.equal((await reg.runTool("plain", { v: "a" }, ctx)).details.untrusted, undefined);
+  rmrf(ws);
+});

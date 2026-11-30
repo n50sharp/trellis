@@ -7,6 +7,9 @@
 import { obj, str, int, num, bool, opt, oneOf, arr } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 import { runSkillTool } from "./run_skill.ts";
+import { appOpTool, formatOpAnswer, formatOpFailure, type AppOpHost } from "./app_op.ts";
+
+export type { AppOpHost, AppOpInfoView, AppOpCallView, AppOpTagged } from "./app_op.ts";
 
 export type PaneSource = "owner_open_app" | "mission_task" | "browser_ext";
 export type PaneCanvasSlot = "main" | "second" | "none";
@@ -56,6 +59,8 @@ export interface PaneToolHost {
   canvasShow(paneId: string, agentId: string, canvas: AgentCanvas): Promise<{ pane_id: string; canvas: AgentCanvas }>;
   /** Sync for the in-process controller; a Promise when the host proxies over the core (agent-runtime). */
   list(agentId: string): PaneView[] | Promise<PaneView[]>;
+  /** R75-4: learned ops of apps (rung 0). Absent on a node that cannot run them; app_op is then hidden. */
+  appOps?: AppOpHost;
 }
 
 export const PANE_INTENT_MAX = 120;
@@ -102,6 +107,25 @@ function leaseLine(l: PaneLeaseView): string {
   return `lease ${l.state}, holder ${l.holder}`;
 }
 
+/** pane_act kind read (R75-4): rung 0 picked by the tool itself. A read that matches a learned op is one app_op call; otherwise it says what to do instead. */
+async function readByOp(h: PaneToolHost, ctx: ToolContext, a: Record<string, unknown> & { pane_id: string; text?: string; op?: string; args?: Record<string, unknown> }, signal: AbortSignal) {
+  const ops = h.appOps;
+  if (!ops) throw new ToolError("E_UNAVAILABLE", "no learned-op support on this node; use pane_snapshot to read the page");
+  const pane = (await Promise.resolve(h.list(ctx.agentId)).catch(err)).find((p) => p.pane_id === a.pane_id);
+  if (!pane) throw new ToolError("E_NOT_FOUND", `no open pane ${a.pane_id}; see pane_list`);
+  let name = typeof a.op === "string" && a.op ? a.op : undefined;
+  if (!name) {
+    const want = typeof a.text === "string" ? a.text.trim() : "";
+    if (!want) throw new ToolError("E_BAD_REQUEST", "kind read needs text (what to read) or op");
+    const hit = await Promise.resolve(ops.match?.(pane.app, want, ctx.agentId)).catch(err);
+    if (!hit) throw new ToolError("E_NOT_FOUND", `no learned op of ${pane.app} fits "${want.slice(0, 80)}". Use pane_snapshot to read the page, or app_op without op to list the ops`);
+    name = hit.name;
+  }
+  const r = await ops.call({ agentId: ctx.agentId, sessionId: ctx.sessionId, app: pane.app, op: name, args: a.args ?? {}, paneId: a.pane_id, ...(ctx.fetch ? { fetch: ctx.fetch } : {}), signal }).catch(err);
+  if (!r.ok) return { text: `step read via API ${name}: failed\n${formatOpFailure(r.code, r.message)}`, isError: true, details: { ok: false, tier: "API", op: name, error: { code: r.code, message: r.message } } };
+  return { text: `step read via API ${name}\n${formatOpAnswer(r.tagged)}`, details: { ok: true, tier: "API", trust: "untrusted", op: name, ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
+}
+
 /** The pane tools (run_skill shows only where the owner taught a skill) bound to a host resolver (aux-node passes its PaneController, T096). */
 export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined): ToolSpec[] {
   const available = (ctx: ToolContext) => (host(ctx) ? true : "no pane controller on this node");
@@ -145,12 +169,14 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     ...base,
     name: "pane_act",
     description:
-      "Do one action in a pane: click, type, key, scroll, navigate, select, wait or screenshot, by ref (preferred), for a click by the element's visible text (text: \"Layers\", exact first, then contains; an ambiguous text lists the candidates), or by x/y in CSS px; or kind batch with up to 20 steps in actions. intent (at most 120 chars) names the step for the owner. Irreversible actions (delete, pay, send, accept terms, unknown form submit) wait for the owner's approval (the request stays open until the owner answers or stops the run, and an approval given late still lets the action run; if your call ends first, look at the page with pane_snapshot before you try again); typing into password, payment or one-time-code fields is refused. While a human holds the pane this returns E_FORBIDDEN.",
+      "Do one action in a pane: click, type, key, scroll, navigate, select, wait or screenshot, by ref (preferred), for a click by the element's visible text (text: \"Layers\", exact first, then contains; an ambiguous text lists the candidates), or by x/y in CSS px; or kind read, which reads from a learned op that matches text (the words of what you want to read; or name it with op and args) in one call with no clicks, like app_op, and says so when no op fits; or kind batch with up to 20 steps in actions. intent (at most 120 chars) names the step for the owner. Irreversible actions (delete, pay, send, accept terms, unknown form submit) wait for the owner's approval (the request stays open until the owner answers or stops the run, and an approval given late still lets the action run; if your call ends first, look at the page with pane_snapshot before you try again); typing into password, payment or one-time-code fields is refused. While a human holds the pane this returns E_FORBIDDEN.",
     schema: obj({
       pane_id: str({ minLength: 1, maxLength: 128 }),
-      kind: oneOf([...KINDS, "batch"]),
+      kind: oneOf([...KINDS, "batch", "read"]),
       intent: opt(str({ maxLength: PANE_INTENT_MAX })),
       ...actionFields,
+      op: opt(str({ maxLength: 64, description: "kind read: the learned op to call (leave out to pick one that matches text)" })),
+      args: opt(obj({}, { open: true })),
       actions: opt(arr(obj({ kind: oneOf([...STEP_KINDS]), ...actionFields }), { maxItems: 20 })),
     }),
     timeoutMs: 180_000, // the call ends here; the action itself keeps waiting for the owner on the node (D41)
@@ -159,6 +185,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     async run(a, ctx, signal) {
       const { pane_id, intent, ...request } = a;
       if (typeof intent === "string" && intent.length > PANE_INTENT_MAX) throw new ToolError("E_BAD_REQUEST", `intent is at most ${PANE_INTENT_MAX} chars`);
+      if (a.kind === "read") return readByOp(need(ctx), ctx, a, signal);
       const r = await need(ctx).act(pane_id, ctx.agentId, request, { ...(intent ? { intent } : {}), signal }).catch(err);
       const lines = r.steps ? [r.summary, ...r.steps.map(stepLine), ...(r.error ? [`error ${r.error.code}: ${r.error.message}`] : [])] : [stepLine(r)];
       if (r.snapshot) lines.push("", r.snapshot.text);
@@ -252,5 +279,6 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     },
   };
 
-  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base)];
+  const appOps = (ctx: ToolContext) => host(ctx)?.appOps;
+  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base), appOpTool(appOps, base)];
 }
