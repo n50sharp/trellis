@@ -448,13 +448,14 @@ describe("lease state machine (architecture A10 lease table, design 10.5)", () =
   });
 
   test("a silent human lease goes to paused, never to agent", async () => {
-    const { lease, rec } = mk(40);
+    // 10x wider timings: 40/25/25/60 ms flaked under machine load (load avg ~17)
+    const { lease, rec } = mk(400);
     await lease.apply(human("p-1", "take_over"));
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 250));
     lease.humanInput(); // input restarts the timer
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 250));
     assert.equal(lease.state().state, "human");
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 600));
     assert.equal(lease.state().state, "paused");
     assert.equal(rec[rec.length - 1]!.by, "a10:input_silent");
     lease.close();
