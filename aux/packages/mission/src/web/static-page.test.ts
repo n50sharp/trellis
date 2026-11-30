@@ -454,7 +454,7 @@ test("R56: GET /mission/static/img/startup.jpg, startup.mjs, and startup.css are
     assert.equal(bgRes.headers.get("content-type"), "text/css; charset=utf-8");
     const bgCss = await bgRes.text();
     assert.doesNotMatch(bgCss, /0\.78|0\.86/, "D31: overlay must stay light enough to see the picture");
-    assert.match(bgCss, /linear-gradient\(rgba\(28, 18, 13, 0\.46\), rgba\(20, 12, 8, 0\.64\)\)/);
+    assert.match(bgCss, /linear-gradient\(rgba\(28, 18, 13, 0\.40\), rgba\(20, 12, 8, 0\.56\)\)/, "D37: overlay back to 0.40-0.56 so the war-room picture shows");
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));

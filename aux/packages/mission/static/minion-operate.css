@@ -822,3 +822,56 @@ body {
   flex: 1;
   min-height: 0;
 }
+
+/* D35: keep Context used footer inside the outer #assist-panel chat card */
+#assist-panel > .assist-slot {
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+#assist-panel > .context-meter {
+  flex: 0 0 auto;
+  padding: 4px 14px 8px !important;
+  color: var(--text-dim);
+  opacity: 1 !important;
+  border-top: 1px solid var(--line-divider);
+}
+
+/* D35: dark themed scrollbars on minion scrollable lists and canvas */
+.tasks-list,
+.canvas-view {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);
+}
+
+.tasks-list::-webkit-scrollbar,
+.canvas-view::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.tasks-list::-webkit-scrollbar-track,
+.canvas-view::-webkit-scrollbar-track {
+  background: rgba(12, 6, 3, 0.35);
+  border-radius: 999px;
+}
+
+.tasks-list::-webkit-scrollbar-thumb,
+.canvas-view::-webkit-scrollbar-thumb {
+  background: rgba(255, 226, 196, 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.tasks-list::-webkit-scrollbar-thumb:hover,
+.canvas-view::-webkit-scrollbar-thumb:hover {
+  background: rgba(246, 188, 98, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

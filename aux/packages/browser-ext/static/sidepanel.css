@@ -384,3 +384,42 @@
 .sp-mission:empty {
   display: none;
 }
+
+/* D35: dark themed scrollbars on side panel lists, chat log, and input */
+.sp-tab-list,
+.assist-log,
+.assist-input {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);
+}
+
+.sp-tab-list::-webkit-scrollbar,
+.assist-log::-webkit-scrollbar,
+.assist-input::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.sp-tab-list::-webkit-scrollbar-track,
+.assist-log::-webkit-scrollbar-track,
+.assist-input::-webkit-scrollbar-track {
+  background: rgba(12, 6, 3, 0.35);
+  border-radius: 999px;
+}
+
+.sp-tab-list::-webkit-scrollbar-thumb,
+.assist-log::-webkit-scrollbar-thumb,
+.assist-input::-webkit-scrollbar-thumb {
+  background: rgba(255, 226, 196, 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.sp-tab-list::-webkit-scrollbar-thumb:hover,
+.assist-log::-webkit-scrollbar-thumb:hover,
+.assist-input::-webkit-scrollbar-thumb:hover {
+  background: rgba(246, 188, 98, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

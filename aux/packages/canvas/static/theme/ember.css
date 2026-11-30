@@ -298,10 +298,6 @@ h2 {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  body::before {
-    background-image: none;
-    background: var(--bg);
-  }
   body::after {
     display: none;
   }
@@ -325,11 +321,37 @@ h2 {
   }
 }
 
-@media (max-width: 640px) {
-  body::before {
-    background:
-      radial-gradient(700px 420px at 50% 105%, rgba(224, 122, 79, 0.14), transparent 70%),
-      linear-gradient(rgba(74, 56, 47, 0.62), rgba(66, 50, 42, 0.80)),
-      url("assets/bg-shapes-final.webp") 78% 12%/auto 125% no-repeat fixed;
-  }
+/* D35: dark themed scrollbars across all scrollable surfaces */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: rgba(12, 6, 3, 0.35);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 226, 196, 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(246, 188, 98, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* D35: outer #assist-panel provides the frosted card; #assist-slot inside it stays unblurred */
+#assist-panel > .assist-slot {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

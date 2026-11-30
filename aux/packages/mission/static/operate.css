@@ -410,8 +410,10 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 10px;
   min-height: 56px;
+  min-width: 0;
   padding: 14px 20px;
   border-bottom: 1px solid var(--line-divider);
 }
@@ -422,18 +424,56 @@ select:focus-visible {
   font-size: 16px;
   font-weight: 700;
   color: var(--text-hi);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .canvas-controls {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
   gap: 6px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .canvas-controls select {
   max-width: 240px;
   min-width: 140px;
+}
+
+/* D35: Canvas 2 header stays on one line at 1440px (shrink/ellipsis title, compact buttons) */
+#canvas-second .panel-header {
+  padding: 10px 14px;
+  gap: 8px;
+}
+
+#canvas-second .panel-header h2 {
+  font-size: 15px;
+}
+
+#canvas-second .canvas-controls select {
+  min-width: 72px;
+  flex: 1 1 90px;
+  max-width: 150px;
+}
+
+#canvas-second .canvas-controls .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#canvas-second .card-size-btn {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px 5px;
 }
 
 .canvas-view {
@@ -1013,4 +1053,62 @@ select:focus-visible {
 
 .panel.is-maximized {
   min-height: 0;
+}
+
+/* D35: keep Context used footer inside the outer #assist-panel chat card */
+#assist-panel > .assist-slot {
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+#assist-panel > .context-meter {
+  flex: 0 0 auto;
+  padding: 4px 14px 8px !important;
+  color: var(--text-dim);
+  opacity: 1 !important;
+  border-top: 1px solid var(--line-divider);
+}
+
+/* D35: dark themed scrollbars on overlord scrollable panels */
+.canvas-view,
+.ops-drawer,
+.browser-tabs {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);
+}
+
+.canvas-view::-webkit-scrollbar,
+.ops-drawer::-webkit-scrollbar,
+.browser-tabs::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.canvas-view::-webkit-scrollbar-track,
+.ops-drawer::-webkit-scrollbar-track,
+.browser-tabs::-webkit-scrollbar-track {
+  background: rgba(12, 6, 3, 0.35);
+  border-radius: 999px;
+}
+
+.canvas-view::-webkit-scrollbar-thumb,
+.ops-drawer::-webkit-scrollbar-thumb,
+.browser-tabs::-webkit-scrollbar-thumb {
+  background: rgba(255, 226, 196, 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.canvas-view::-webkit-scrollbar-thumb:hover,
+.ops-drawer::-webkit-scrollbar-thumb:hover,
+.browser-tabs::-webkit-scrollbar-thumb:hover {
+  background: rgba(246, 188, 98, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }

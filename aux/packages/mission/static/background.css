@@ -1,5 +1,5 @@
-/* R56 / R67: Shared Trellis page background (war-room map table) with tuned readability overlay for frosted glass panels.
-   D31 / R67: keeps ./img/startup.jpg visible in the middle while deepening the ember-ink scrim so glass panels and text read >= AA. */
+/* R56 / R67 / D37: Shared Trellis page background (war-room map table) with tuned readability overlay for frosted glass panels.
+   D37: keeps ./img/startup.jpg visible (including under prefers-reduced-transparency) with 0.40-0.56 scrim. */
 
 body::before {
   content: "";
@@ -9,13 +9,15 @@ body::before {
   z-index: 0;
   background:
     radial-gradient(ellipse at 50% 45%, rgba(28, 18, 13, 0) 42%, rgba(16, 8, 4, 0.22) 100%),
-    linear-gradient(rgba(28, 18, 13, 0.46), rgba(20, 12, 8, 0.64)),
+    linear-gradient(rgba(28, 18, 13, 0.40), rgba(20, 12, 8, 0.56)),
     url("./img/startup.jpg") center / cover no-repeat fixed;
 }
 
 @media (prefers-reduced-transparency: reduce) {
   body::before {
-    background-image: none;
-    background: var(--bg);
+    background:
+      radial-gradient(ellipse at 50% 45%, rgba(28, 18, 13, 0) 42%, rgba(16, 8, 4, 0.22) 100%),
+      linear-gradient(rgba(28, 18, 13, 0.40), rgba(20, 12, 8, 0.56)),
+      url("./img/startup.jpg") center / cover no-repeat fixed;
   }
 }

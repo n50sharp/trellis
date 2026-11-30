@@ -501,3 +501,42 @@
 .assist-resume {
   margin: 0 0 6px;
 }
+
+/* D35: dark themed scrollbars for Agent Chat log, input, and mention list */
+.assist-log,
+.assist-input,
+.assist-mention-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 226, 196, 0.24) rgba(12, 6, 3, 0.35);
+}
+
+.assist-log::-webkit-scrollbar,
+.assist-input::-webkit-scrollbar,
+.assist-mention-list::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.assist-log::-webkit-scrollbar-track,
+.assist-input::-webkit-scrollbar-track,
+.assist-mention-list::-webkit-scrollbar-track {
+  background: rgba(12, 6, 3, 0.35);
+  border-radius: 999px;
+}
+
+.assist-log::-webkit-scrollbar-thumb,
+.assist-input::-webkit-scrollbar-thumb,
+.assist-mention-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 226, 196, 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.assist-log::-webkit-scrollbar-thumb:hover,
+.assist-input::-webkit-scrollbar-thumb:hover,
+.assist-mention-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(246, 188, 98, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
