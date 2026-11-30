@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
-import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
+import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
+import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
 import { ChatWork, fileWorkStore, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
 import { createCanvasState, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas } from "./pane_canvas.ts";
@@ -60,7 +62,7 @@ export interface UiOverlordDeps {
   /** Receives the `terminal` SSE event {request_id, state}. */
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
   /** R50: the clock and the job file of Agent Chat's watch jobs (tests use a fake clock and an in-memory store). */
-  work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore };
+  work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore; /** D38: how long a hand-off waits for the machine agent's answer (default 10 minutes). */ resultWaitMs?: number; /** D38: how often the main machine's own task results are looked up in the ledger (default 1500). */ selfPollMs?: number };
   /** R33 card 5: override isolation config file path (tests). */
   isolationFile?: string;
 }
@@ -84,6 +86,27 @@ export function openAppCarrier(requestId: string, msg: { open_app?: unknown; clo
 function memWorkStore(): WorkStore {
   let jobs: WorkJob[] = [];
   return { read: async () => jobs, write: async (j) => { jobs = JSON.parse(JSON.stringify(j)); } };
+}
+
+/** D39: the text of a finished task: the runner stores {summary} (or plain text) as the result blob; read whole, never cut. */
+export function resultTextOf(blob: string): string {
+  const t = blob.trim();
+  try {
+    const j = JSON.parse(t) as { summary?: unknown; text?: unknown };
+    if (j && typeof j === "object") {
+      if (typeof j.summary === "string") return j.summary.trim();
+      if (typeof j.text === "string") return j.text.trim();
+    }
+  } catch { /* plain text */ }
+  return t;
+}
+
+function decodeBlob(r: unknown): string {
+  if (typeof r === "string") return r;
+  const o = (r ?? {}) as Record<string, unknown>;
+  if (typeof o.text === "string") return o.text;
+  if (typeof o.data === "string") return o.encoding === "utf8" ? o.data : Buffer.from(o.data, "base64").toString("utf8");
+  return "";
 }
 
 export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
@@ -249,7 +272,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       isSelf,
       local: async (req) => {
         if (!runTurn) throw new Error("the main machine has no agent ready");
-        return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: req.prompt, attempt: 1, profile: "overlord" } as never)).text;
+        return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord" } as never)).text;
       },
       remote: (node, req) => agentTurn.remote(node, req),
     });
@@ -262,6 +285,67 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
+    // D38/D39: the end of a task handed to a machine's agent. A hand-off that waits (`done`) gets the answer; a job that does
+    // not wait (the owner talked to the machine directly, the mission agent took work) has its answer posted into that chat.
+    const waiting = new Map<string, { label: string; resolve: (d: WorkDone) => void; timer: NodeJS.Timeout }>();
+    const relaying = new Map<string, { label: string; session_id: string }>();
+    const taskEnded = async (kind: string, p: Record<string, unknown>): Promise<void> => {
+      const task_id = typeof p.task_id === "string" ? p.task_id : "";
+      const w = waiting.get(task_id);
+      const rl = relaying.get(task_id);
+      if (!w && !rl) return;
+      let text = "";
+      let outcome: WorkDone["outcome"] = "done";
+      if (kind === "task.blocked") {
+        outcome = "blocked";
+        text = `It could not finish${typeof p.detail === "string" && p.detail ? `: ${p.detail}` : typeof p.block_reason === "string" && p.block_reason ? ` (${p.block_reason})` : ""}.`;
+      } else if (typeof p.text === "string" && p.text.trim()) {
+        // D39: the machine's runner carries the full answer in the task.result itself; its result blob stays in THAT machine's core.
+        text = p.text.trim();
+      } else if (typeof p.result_ref === "string" && p.result_ref) {
+        // a result without text (an older minion): the blob is only readable when it happens to be in this core (the main machine)
+        try { text = resultTextOf(decodeBlob(await port.call("blob.get", { ref: p.result_ref }))); } catch (err) { onError(err); }
+      }
+      if (kind === "task.result" && p.outcome !== undefined && p.outcome !== "done") outcome = "blocked";
+      if (w) { clearTimeout(w.timer); waiting.delete(task_id); w.resolve({ text, outcome }); }
+      if (rl) {
+        relaying.delete(task_id);
+        await assistRef?.postAgent?.(rl.session_id, applyNamePrefix(text || (outcome === "done" ? "Done." : "It stopped without an answer."), rl.label));
+      }
+    };
+    // A task run on the overlord's OWN node never arrives through port.subscribe (its runner loops straight back into the task
+    // queue, fleet.ts selfSender), so its end is read from the ledger (task_result / task_blocked) until every such hand-off is over.
+    const selfTasks = new Set<string>();
+    let selfCursor = 0;
+    let selfTimer: NodeJS.Timeout | null = null;
+    const pollSelf = async (): Promise<void> => {
+      for (const id of [...selfTasks]) if (!waiting.has(id) && !relaying.has(id)) selfTasks.delete(id);
+      if (selfTasks.size === 0) { if (selfTimer) clearInterval(selfTimer); selfTimer = null; return; }
+      for (;;) {
+        const res = (await port.call("ledger.read", { from_seq: selfCursor + 1, limit: 500, filter: { kinds: ["task_result", "task_blocked"] } })) as { events?: Array<{ seq: number; kind: string; payload?: unknown }> } | undefined;
+        const page = Array.isArray(res?.events) ? res!.events! : [];
+        for (const ev of page) {
+          selfCursor = Math.max(selfCursor, Number(ev.seq) || 0);
+          const p = (ev.payload && typeof ev.payload === "object" ? ev.payload : {}) as Record<string, unknown>;
+          const id = typeof p.task_id === "string" ? p.task_id : "";
+          if (!selfTasks.has(id)) continue;
+          selfTasks.delete(id);
+          await taskEnded(ev.kind === "task_blocked" ? "task.blocked" : "task.result", p);
+        }
+        if (page.length < 500) break;
+      }
+    };
+    const watchSelf = (task_id: string, from: number): void => {
+      if (selfTasks.size === 0) selfCursor = from;
+      selfTasks.add(task_id);
+      if (selfTimer) return;
+      const ms = deps.work?.selfPollMs ?? 1500;
+      selfTimer = setInterval(() => { void pollSelf().catch(onError); }, ms);
+      selfTimer.unref?.();
+    };
+    disposers.push(() => { if (selfTimer) clearInterval(selfTimer); selfTimer = null; selfTasks.clear(); });
+    disposers.push(port.subscribe(["task.result", "task.blocked"], (d) => { void taskEnded(d.envelope.kind, (d.envelope.payload ?? {}) as Record<string, unknown>).catch(onError); }));
+    disposers.push(() => { for (const w of waiting.values()) { clearTimeout(w.timer); w.resolve({ text: "The overlord is shutting down.", outcome: "timeout" }); } waiting.clear(); });
     if (svc.takeWork) {
       const w = deps.work ?? {};
       const store = w.store ?? (deps.stateDir ? fileWorkStore(deps.stateDir) : memWorkStore());
@@ -286,13 +370,28 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       disposers.push(() => cw.close());
       work = {
         async take(i) {
+          const onSelf = !i.request.watch && (await isSelf(i.node));
+          let head = 0;
+          if (onSelf) { try { head = Number(((await port.call("ledger.head", {})) as { seq?: number } | undefined)?.seq) || 0; } catch { /* poll from the start */ } }
           const r = await svc.takeWork!({ mission_id: i.mission_id, node: i.node, machine_name: i.machine_name, request: i.request, ...(i.by ? { by: i.by } : {}) });
           let every_minutes: number | undefined;
           if (i.request.watch) {
             const job = await cw.add({ mission_id: i.mission_id, task_id: r.task_id, session_id: i.session_id, node: i.node, machine_name: i.machine_name, instruction: i.request.instruction, ...(i.request.steps ? { steps: i.request.steps } : {}), ...(i.request.report_when ? { report_when: i.request.report_when } : {}), ...(i.request.watch.every_minutes ? { every_minutes: i.request.watch.every_minutes } : {}), ...(i.request.watch.until ? { until: i.request.watch.until } : {}) });
             every_minutes = job.every_minutes;
           }
-          return { task_id: r.task_id, moved_to_running: r.was === "draft" || r.was === "planned", was: r.was, ...(every_minutes ? { every_minutes } : {}) };
+          let done: Promise<WorkDone> | undefined;
+          if (!i.request.watch) {
+            if (i.wait) {
+              const ms = deps.work?.resultWaitMs ?? 600_000;
+              done = new Promise<WorkDone>((resolve) => {
+                const timer = setTimeout(() => { waiting.delete(r.task_id); resolve({ text: `${i.machine_name} did not answer in ${Math.round(ms / 60_000)} minutes.`, outcome: "timeout" }); }, ms);
+                timer.unref?.();
+                waiting.set(r.task_id, { label: i.machine_name, resolve, timer });
+              });
+            } else relaying.set(r.task_id, { label: i.machine_name, session_id: i.session_id });
+            if (onSelf) watchSelf(r.task_id, head);
+          }
+          return { task_id: r.task_id, moved_to_running: r.was === "draft" || r.was === "planned", was: r.was, ...(every_minutes ? { every_minutes } : {}), ...(done ? { done } : {}) };
         },
         stop: (mission_id, node) => cw.stop(mission_id, node),
         status: (mission_id, node) => cw.status(mission_id, node),

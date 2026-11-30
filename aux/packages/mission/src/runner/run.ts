@@ -18,6 +18,7 @@
 
 import type { minion } from "@trellis/fleet";
 import { clip, progressLine, resultJson } from "./progress.ts";
+import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import type { AgentStep, AppHost, MissionAgentPort, RunnerApp, Steer, TaskAssign, TaskSteer } from "./types.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
@@ -29,6 +30,18 @@ export const BLOCK_APP_CRASH = "app_crash";
 export const BLOCK_AGENT_CRASH = "agent_crash";
 export const BLOCK_CAPABILITY_GAP = "capability_gap";
 export const NOT_RUNNING_NOTE = "not running, note kept";
+/** D39: the longest answer text carried in task.result (generous: a full machine answer, not a clip). */
+const ANSWER_CAP = 60_000;
+
+/** The plain answer inside a stored result: a mission turn stores a summary JSON ({summary}), a plain task stores the text. */
+function answerOf(stored: string): string {
+  const t = stored.trim();
+  try {
+    const j = JSON.parse(t) as { summary?: unknown } | null;
+    if (j && typeof j === "object" && typeof j.summary === "string") return j.summary.trim();
+  } catch { /* plain text */ }
+  return t;
+}
 
 export interface MissionRunnerOptions {
   host: AppHost;
@@ -136,6 +149,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[]): string {
     lines.push(`This is a watch job: do the first look now. After you, the machine's agent re-checks every ${every} minutes and tells the owner in Agent Chat${report ? ` when ${report}` : ""}. Say in your result what you saw.`);
   } else if (report) lines.push(`Tell the owner when: ${report}`);
   for (const n of notes) lines.push(`Owner note: ${n}`);
+  lines.push(PLAIN_REPLY); // R69: the owner reads this answer in Agent Chat
   lines.push(
     `Use the tools ${MISSION_TOOLS.join(", ")}. Record anything you find with mission_finding. ` +
       `If a step needs a tool you do not have, stop and say what you need in plain words.`,
@@ -150,6 +164,8 @@ export class MissionRunner {
   readonly #byPane = new Map<string, Run>();
   /** Steer text kept for a task that was not running; given to its next turn. */
   readonly #notes = new Map<string, string[]>();
+  /** D39: the final answer text per task, kept from storeResult until task.result goes out (the blob stays on this machine). */
+  readonly #answers = new Map<string, string>();
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
@@ -225,6 +241,7 @@ export class MissionRunner {
   /** Wraps storeResult: a mission turn's final text (the summary JSON) is stored as a blob. */
   storeResult(inner?: (task: Readonly<TaskAssign>, text: string) => Promise<string>) {
     return async (task: Readonly<TaskAssign>, text: string): Promise<string> => {
+      this.#answers.set(task.task_id, answerOf(text).slice(0, ANSWER_CAP));
       if (this.#byTask.has(task.task_id)) return this.#o.storeBlob(text);
       return inner ? inner(task, text) : this.#o.storeBlob(text);
     };
@@ -236,7 +253,11 @@ export class MissionRunner {
       send: async (kind, payload) => {
         const task_id = payload["task_id"];
         const run = typeof task_id === "string" ? this.#byTask.get(task_id) : undefined;
-        if (!run) return inner.send(kind, payload);
+        // D39: the result blob lives only in THIS machine's core (the overlord's core cannot read it), so the full answer
+        // text rides in the task.result payload itself; the overlord chat shows it from there.
+        const answer = typeof task_id === "string" ? this.#answers.get(task_id) : undefined;
+        if (typeof task_id === "string" && (kind === "task.result" || kind === "task.blocked")) this.#answers.delete(task_id);
+        if (!run) return inner.send(kind, kind === "task.result" && answer && payload["text"] === undefined ? { ...payload, text: answer } : payload);
         const p: Record<string, unknown> = { ...payload, mission_id: run.mission_id };
         // A mission task's result is judged with the mission (goal judgement + owner confirm, scenario 7), not
         // reviewed one by one: it ends done (Done column) unless the turn named another outcome.
@@ -248,6 +269,7 @@ export class MissionRunner {
           return inner.send("task.progress", { task_id: p["task_id"], ...(p["run_id"] !== undefined ? { run_id: p["run_id"] } : {}), mission_id: run.mission_id, text: clip(`First look done; watching. ${text}`, 200) });
         }
         if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
+        if (kind === "task.result" && answer && p["text"] === undefined) p["text"] = answer;
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
         // Any end (done or blocked) closes the task's panes (host + agent-opened); owner panes are never closed by the host.
         if (kind === "task.blocked" || kind === "task.result") await this.#closeCanvas(run);

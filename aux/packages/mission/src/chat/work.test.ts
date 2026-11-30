@@ -47,3 +47,14 @@ test("two jobs due together are checked one after the other, an unreadable answe
   assert.match(r.posts[0]!, /^box agent: I stopped watching/);
   assert.equal(r.saved().filter((j) => j.state === "stopped").length, 1);
 });
+
+// D39: a long status line from the machine agent reaches the chat whole
+test("a watch alert with a long answer (over 2,000 characters) is posted whole", async () => {
+  const long = `above 8 on nous:deepseek/deepseek-v4-pro ${"and so on ".repeat(300)}END`;
+  const r = rig([JSON.stringify({ met: true, status: long })]);
+  await r.w.add({ mission_id: "M", task_id: "T", session_id: "s", node: "n", machine_name: "box", instruction: "watch", report_when: "bad", every_minutes: 1 });
+  await r.advance(60_000);
+  assert.equal(r.posts.length, 1);
+  assert.ok(r.posts[0]!.endsWith("END"));
+  assert.ok(r.posts[0]!.length > 2000);
+});

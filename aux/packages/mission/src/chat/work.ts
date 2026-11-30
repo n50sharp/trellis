@@ -99,7 +99,7 @@ function readCheck(raw: string): { met: boolean; status: string } | null {
   try {
     const j = JSON.parse(m[0]) as { met?: unknown; status?: unknown };
     if (typeof j.met !== "boolean") return null;
-    return { met: j.met, status: typeof j.status === "string" ? j.status.trim().slice(0, 300) : "" };
+    return { met: j.met, status: typeof j.status === "string" ? j.status.trim() : "" };
   } catch {
     return null;
   }

@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { assistPrompt, createAssist as createAssistReal, findMachine, postMissionChatLine, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
+import { PLAIN_REPLY, withPlainRule } from "../chat/plain_reply.ts";
+import { assistPrompt, createAssist as createAssistReal, findMachine, missionAgentPrompt, namedMachines, postMissionChatLine, workPreamble, MAX_PANE_STEPS, NO_MODEL } from "./assist.ts";
 // the older tests are about other things: no name prefix there (R31 has its own test at the end)
 const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssistReal({ agentName: () => "", ...d });
 
@@ -540,4 +541,93 @@ test("R57: a machine's job line comes from the mission's work status, not a made
   assert.equal(t.find((x) => x.node === "n_a")?.job, "watching “Track SQ321” every 5 min");
   assert.equal(t.find((x) => x.node === "n_b")?.job, undefined);
   assert.deepEqual(seen.map((x) => x[0]), ["m-1", "m-1"]);
+});
+
+// --- v0.10.15: D38 (hand a named machine's step to its agent), D39 (the answer comes back whole), R69 (plain replies), operate context ---
+const BRIEF = [
+  "Mission: testrun 4 (draft)",
+  "Objective: Step 1: ask effibit01 agent to open Mission Control. Step 2: agents page. Step 3: get Scout's model. Step 4: reply to overlord.",
+  "Plan steps (machine = assignee):",
+  "  (no plan yet)",
+].join("\n");
+const MACHINES = [{ node: "n_eff", name: "effibit01 (Windows)", online: true }, { node: "n-local", name: "main machine", online: true }];
+function workDeps(takes: Array<{ node: string; wait?: boolean; instruction: string }>, answer: string) {
+  return {
+    take: async (i: { node: string; wait?: boolean; request: { instruction: string } }) => {
+      takes.push({ node: i.node, ...(i.wait !== undefined ? { wait: i.wait } : {}), instruction: i.request.instruction });
+      return { task_id: "t1", moved_to_running: true, was: "draft", done: Promise.resolve({ text: answer, outcome: "done" as const }) };
+    },
+    stop: async () => 0,
+    status: () => "",
+  };
+}
+
+test("operate: the selected mission's objective and steps reach the helper (never 'the snapshot is empty')", async () => {
+  const s = scripted([JSON.stringify({ say: "ok", patch: null })]);
+  const a = createAssist({ runTurn: s.runTurn, now, missionBrief: () => BRIEF });
+  await a.ask({ screen: "operate", text: "run mission testrun 4", mission_id: "m1" });
+  assert.match(s.prompts[0]!, /Objective: Step 1: ask effibit01 agent to open Mission Control/);
+  assert.doesNotMatch(s.prompts[0]!, /Mission snapshot: \{\}/);
+});
+
+test("D38: a mission step that names effibit01 is handed to that agent with take_work; the helper never opens a pane on n-local for it", async () => {
+  const takes: Array<{ node: string; wait?: boolean; instruction: string }> = [];
+  const long = `Mission Control is open. ${"The agents page lists Scout on nous:deepseek/deepseek-v4-pro. ".repeat(60)}END`;
+  assert.ok(long.length > 2000);
+  const s = scripted([
+    JSON.stringify({ say: "Handing step 1 to effibit01.", take_work: { machine: "effibit01", instruction: "open Mission Control" } }),
+    JSON.stringify({ say: "Step 1 is done on effibit01.", patch: null }),
+  ]);
+  const panes: unknown[] = [];
+  const a = createAssist({ runTurn: s.runTurn, now, stateDir: fs.mkdtempSync(path.join(os.tmpdir(), "as-")), missionBrief: () => BRIEF, machines: () => MACHINES, work: workDeps(takes, long), paneAct: async (op) => (panes.push(op), "") });
+  const r = await a.ask({ screen: "operate", text: "run mission testrun 4", mission_id: "m1" });
+  assert.deepEqual(takes, [{ node: "n_eff", wait: true, instruction: "open Mission Control" }]);
+  assert.equal(panes.length, 0, "no pane_open / pane_act on the overlord for a step that belongs to effibit01");
+  assert.match(s.prompts[0]!, /names the agent of: effibit01/);
+  assert.match(s.prompts[1]!, /effibit01 \(Windows\): answered/);
+  assert.match(r.say, /Step 1 is done/);
+  assert.doesNotMatch(r.say, /no action was run/i, "the step really ran on effibit01: no evidence note says otherwise");
+  // D39: the machine agent's answer is in the chat, whole, as its own message, before the helper's line
+  const hist = await a.history("operate", "m1");
+  const msg = hist.find((m) => m.role === "agent" && /^effibit01 \(Windows\): /.test(m.text));
+  assert.ok(msg, "the machine agent's message is in the chat");
+  assert.ok(msg!.text.endsWith("END"), "the long answer is not cut");
+  assert.ok(msg!.text.length > 2000);
+});
+
+test("D38: an offline or unknown machine is told to the helper, which tells the owner; nothing is run", async () => {
+  const takes: Array<{ node: string; instruction: string }> = [];
+  const s = scripted([JSON.stringify({ say: "x", take_work: { machine: "ghost", instruction: "do it" } }), JSON.stringify({ say: "I do not know a machine called ghost.", patch: null })]);
+  const a = createAssist({ runTurn: s.runTurn, now, missionBrief: () => BRIEF, machines: () => MACHINES, work: workDeps(takes, "") });
+  const r = await a.ask({ screen: "operate", text: "go", mission_id: "m1" });
+  assert.equal(takes.length, 0);
+  assert.match(s.prompts[1]!, /No machine called ghost/);
+  assert.match(r.say, /ghost/);
+});
+
+test("D39: the mission agent's tell_machine answer reaches the chat whole (it was cut to 200 characters)", async () => {
+  const long = `Scout runs on nous:deepseek/deepseek-v4-pro. ${"detail ".repeat(400)}END`;
+  const told: string[] = [];
+  const s = scripted([JSON.stringify({ say: "asking", tell_machine: { machine: "effibit01", text: "which model is Scout?" } }), JSON.stringify({ say: "Scout uses deepseek." })]);
+  const a = createAssist({ runTurn: s.runTurn, now, agentName: () => "Trellis", missionBrief: () => BRIEF, machines: () => MACHINES, machineTurn: async (_n, t) => (told.push(t), long) });
+  await a.ask({ screen: "operate", text: "ask effibit01", mission_id: "m1", to: "mission" });
+  assert.match(s.prompts[1]!, /END/);
+  const hist = await a.history("operate", "m1");
+  const msg = hist.find((m) => /^effibit01 \(Windows\): /.test(m.text));
+  assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000);
+});
+
+test("R69: every agent prompt carries the plain-reply rule (helper, mission agent, machine agent)", async () => {
+  const rule = /Plain-reply rule: start with the outcome in one short plain line\. Use everyday words/;
+  assert.match(assistPrompt("operate", "hi", {}), rule);
+  assert.match(missionAgentPrompt("brief", "hi"), rule);
+  assert.match(workPreamble(), rule);
+  assert.equal(withPlainRule("hi"), `${PLAIN_REPLY}\n\nhi`);
+  assert.equal(withPlainRule(`${PLAIN_REPLY}\n\nhi`), `${PLAIN_REPLY}\n\nhi`, "never added twice");
+  assert.equal(withPlainRule("check", "work:w_1"), "check", "a watch check answers JSON and is left as it is");
+});
+
+test("namedMachines finds @name, 'ask X agent' and 'X agent' against D32 names", () => {
+  const got = namedMachines("Step 1: ask effibit01 agent to open it. Then @main machine", MACHINES).map((m) => m.node);
+  assert.deepEqual(got, ["n_eff"]);
 });

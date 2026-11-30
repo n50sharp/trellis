@@ -1,6 +1,7 @@
 // Minion wiring of the spec 015 UI flow (design decision 7): terminal.run reaches the T201 terminal handler, which
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
+import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
@@ -90,7 +91,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
       if (!deps.chatTurn) throw new Error("this machine has no agent runner");
       const agent = req.agent ?? (await deps.agent());
       if (!agent) throw new Error("no agent on this machine");
-      return deps.chatTurn({ agent, prompt: req.prompt, session_id: req.session_id });
+      return deps.chatTurn({ agent, prompt: withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
     },
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,

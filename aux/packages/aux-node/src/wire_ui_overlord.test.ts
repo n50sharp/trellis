@@ -582,7 +582,7 @@ test("Agent Chat: Talk-to lists the online machine's agent, a message runs a tur
     assert.equal(a.say, "m1.example.test: The disk is 40% full.");
     assert.equal(minionTurns.length, 1);
     assert.equal(minionTurns[0]!.agent, "minion-agent");
-    assert.equal(minionTurns[0]!.prompt, "how is the disk?");
+    assert.match(minionTurns[0]!.prompt, /Plain-reply rule[\s\S]*how is the disk\?$/);
 
     const off = await ask({ text: "hello", to: "machine:old.example.test" });
     assert.equal(off.say, "old.example.test is offline");
@@ -594,7 +594,7 @@ test("Agent Chat: Talk-to lists the online machine's agent, a message runs a tur
     assert.match(overlordPrompts[0]!, /T9: running/);
     assert.match(overlordPrompts[0]!, /disk is at 40 percent/);
     assert.equal(minionTurns.length, 2); // mission_tell_machine reached the minion over the fleet
-    assert.equal(minionTurns[1]!.prompt, "check disk");
+    assert.match(minionTurns[1]!.prompt, /Plain-reply rule[\s\S]*check disk$/);
     assert.match(m.say, /disk is fine/);
   } finally {
     server.close();
@@ -661,7 +661,7 @@ function r50Rig(opts: { state?: string; store?: { read(): Promise<any[]>; write(
       async cancelWorkTask(task_id: string) { cancelled.push(task_id); },
     };
     const overlordPrompts: string[] = [];
-    const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: (async (a: { prompt: string }) => (overlordPrompts.push(a.prompt), { text: opts.overlordReplies?.shift() ?? '{"say":"ok","patch":null}' })) as never, work: { ...clock, ...(opts.store ? { store: opts.store as never } : {}) } });
+    const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: (async (a: { prompt: string }) => (overlordPrompts.push(a.prompt), { text: opts.overlordReplies?.shift() ?? '{"say":"ok","patch":null}' })) as never, work: { ...clock, selfPollMs: 10, ...(opts.store ? { store: opts.store as never } : {}) } });
     const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
@@ -669,7 +669,7 @@ function r50Rig(opts: { state?: string; store?: { read(): Promise<any[]>; write(
     const ask = async (body: object) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", ...body }) })).json()) as any;
     const history = async () => ((await (await fetch(`${base}/assist?screen=operate&mission_id=M1`, { headers: H })).json()) as any).messages as Array<{ role: string; text: string }>;
     const close = async () => { server.close(); await unMinion(); await ui.close?.(); };
-    return { ask, history, close, clock, state, taken, findings, cancelled, minionTurns, overlordPrompts };
+    return { ask, history, close, clock, state, taken, findings, cancelled, minionTurns, overlordPrompts, core };
   })();
 }
 
@@ -805,4 +805,118 @@ test("R57: the Talk to list names a machine by its Team member name, not its nod
     server.close();
     ui.dispose?.();
   }
+});
+
+// card t_0787a336 (D38 + D39): a step that names effibit01 goes to that agent as a task; the helper waits; the answer comes back whole
+test("D38+D39: the Chat helper hands effibit01's step over (no pane on the overlord), waits, and effibit01's long answer lands in the chat whole; a direct job's answer is relayed too", async () => {
+  const long = `Mission Control is open. ${"Scout runs on nous:deepseek/deepseek-v4-pro. ".repeat(60)}END`;
+  assert.ok(long.length > 2000);
+  const rig = await r50Rig({
+    state: "draft",
+    minionReplies: [],
+    overlordReplies: [
+      JSON.stringify({ say: "Handing step 1 to effibit01.", take_work: { machine: "effibit01", instruction: "open Mission Control" } }),
+      JSON.stringify({ say: "Step 1 is done on effibit01.", patch: null }),
+    ],
+  });
+  try {
+    const blobs = new Map<string, string>();
+    const ref = `sha256:${"a".repeat(64)}`;
+    blobs.set(ref, JSON.stringify({ mission_id: "M1", task_id: "T1", steps: 3, summary: long }));
+    const call = rig.core.call.bind(rig.core);
+    rig.core.call = (async (method: string, params?: any) => (method === "blob.get" ? { size: 1, data: Buffer.from(blobs.get(params.ref) ?? "").toString("base64"), encoding: "base64" } : call(method, params))) as never;
+    const pending = rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
+    // the helper waits: nothing is answered until the machine agent's task ends
+    for (let i = 0; i < 60 && rig.taken.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rig.taken.length, 1);
+    assert.equal(rig.taken[0].node, "m1.example.test");
+    assert.equal(rig.taken[0].request.instruction, "open Mission Control");
+    assert.match(rig.overlordPrompts[0]!, /Objective: Keep the Linux machine healthy/); // the selected mission reaches the helper
+    assert.equal(rig.overlordPrompts.length, 1, "the helper has not gone on yet");
+    for (const s of rig.core.subs.filter((x) => x.kinds.includes("task.result"))) s.cb({ from: "m1.example.test", envelope: { kind: "task.result", payload: { task_id: "T1", result_ref: ref, outcome: "done" } } } as never);
+    const a = await pending;
+    assert.match(a.say, /Step 1 is done/);
+    assert.match(rig.overlordPrompts[1]!, /effibit01: answered/);
+    const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("effibit01: "));
+    assert.ok(msg, "effibit01's answer is a message of its own in the overlord chat");
+    assert.ok(msg!.text.endsWith("END") && msg!.text.length > 2000, "the answer is whole");
+  } finally { await rig.close(); }
+});
+
+test("D39: a job the mission agent took for effibit01 (no waiting) has its full answer relayed into the chat when the task ends; a blocked task says so plainly", async () => {
+  const rig = await r50Rig({ state: "running", minionReplies: [], overlordReplies: [JSON.stringify({ say: "Handing it over.", take_work: { machine: "effibit01", instruction: "get Scout's model" } })] });
+  try {
+    const long = `Scout model: nous:deepseek/deepseek-v4-pro. ${"detail ".repeat(400)}END`;
+    const ref = `sha256:${"b".repeat(64)}`;
+    const call = rig.core.call.bind(rig.core);
+    rig.core.call = (async (method: string, params?: any) => (method === "blob.get" && params.ref === ref ? { size: 1, data: Buffer.from(long).toString("base64"), encoding: "base64" } : call(method, params))) as never;
+    await rig.ask({ text: "@effibit01 get Scout's model", to: "mission", mission_id: "M1" });
+    const fire = (kind: string, payload: object) => { for (const s of rig.core.subs.filter((x) => x.kinds.includes(kind))) s.cb({ from: "m1.example.test", envelope: { kind, payload } } as never); };
+    fire("task.result", { task_id: "T1", result_ref: ref, outcome: "done" });
+    for (let i = 0; i < 60 && !(await rig.history()).some((m) => m.text.endsWith("END")); i++) await new Promise((r) => setTimeout(r, 10));
+    const msg = (await rig.history()).find((m) => m.text.startsWith("effibit01: "));
+    assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000);
+  } finally { await rig.close(); }
+});
+
+test("D39: effibit01's task.result carries the full answer text; the overlord's core has no such blob (E_NOT_FOUND) and the chat still shows the whole answer", async () => {
+  const long = `Scout runs on nous:deepseek/deepseek-v4-pro. ${"detail ".repeat(500)}END`;
+  assert.ok(long.length > 2000);
+  const rig = await r50Rig({
+    state: "draft",
+    minionReplies: [],
+    overlordReplies: [
+      JSON.stringify({ say: "Handing step 3 to effibit01.", take_work: { machine: "effibit01", instruction: "get Scout's model" } }),
+      JSON.stringify({ say: "Scout's model is in.", patch: null }),
+    ],
+  });
+  try {
+    const call = rig.core.call.bind(rig.core);
+    let blobAsked = 0;
+    rig.core.call = (async (method: string, params?: any) => {
+      if (method === "blob.get") { blobAsked++; throw new Error("E_NOT_FOUND"); }
+      return call(method, params);
+    }) as never;
+    const pending = rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
+    for (let i = 0; i < 60 && rig.taken.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    const ref = `sha256:${"d".repeat(64)}`;
+    for (const s of rig.core.subs.filter((x) => x.kinds.includes("task.result"))) s.cb({ from: "m1.example.test", envelope: { kind: "task.result", payload: { task_id: "T1", result_ref: ref, text: long, outcome: "done" } } } as never);
+    const a = await pending;
+    assert.match(a.say, /Scout's model is in/);
+    const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("effibit01: "));
+    assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000, "the answer is whole");
+    assert.equal(blobAsked, 0, "the answer text in the result is used; no blob read on the overlord");
+  } finally { await rig.close(); }
+});
+
+test("D38: a hand-off to the main machine itself waits for its task result from the ledger (not the 10-minute timer) and posts the answer in full", async () => {
+  const rig = await r50Rig({
+    state: "running",
+    minionReplies: [],
+    overlordReplies: [
+      JSON.stringify({ say: "Handing it to the main machine.", take_work: { machine: "main machine", instruction: "list the agents" } }),
+      JSON.stringify({ say: "The agents list is ready.", patch: null }),
+    ],
+  });
+  try {
+    const long = `Agents: Scout, Planner. ${"detail ".repeat(400)}END`;
+    const ref = `sha256:${"c".repeat(64)}`;
+    const events: Array<{ seq: number; kind: string; payload: unknown }> = [];
+    const call = rig.core.call.bind(rig.core);
+    rig.core.call = (async (method: string, params?: any) => {
+      if (method === "blob.get") return { size: 1, data: Buffer.from(JSON.stringify({ summary: long })).toString("base64"), encoding: "base64" };
+      if (method === "ledger.head") return { seq: 5, hash: "h" };
+      if (method === "ledger.read") return { events: events.filter((e) => e.seq >= params.from_seq) };
+      return call(method, params);
+    }) as never;
+    const pending = rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
+    for (let i = 0; i < 60 && rig.taken.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rig.taken[0].node, "ov.example.test");
+    events.push({ seq: 6, kind: "task_result", payload: { task_id: "T1", result_ref: ref, outcome: "done" } });
+    const a = await pending;
+    assert.match(a.say, /agents list is ready/);
+    assert.doesNotMatch(a.say, /did not answer/);
+    const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("main machine: "));
+    assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000, "the main machine's answer is whole");
+  } finally { await rig.close(); }
 });

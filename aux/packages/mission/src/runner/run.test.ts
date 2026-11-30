@@ -250,6 +250,17 @@ test("task.steer for a running task goes straight to the agent's turn.steer when
   await runner.idle();
 });
 
+test("D39: task.result carries the full answer text (the overlord's core never holds the minion's blob)", async () => {
+  const long = "Scout runs nous:deepseek/deepseek-v4-pro. " + "y".repeat(5000);
+  const h = await setup(async () => ({ stop_reason: "end", text: long }));
+  await h.runner.assign(webTask("t9"));
+  await h.runner.idle();
+  await tick();
+  const res = h.sent.find((s) => s.kind === "task.result")!;
+  assert.equal(res.payload["text"], long, "the whole answer rides in the task.result payload, untruncated");
+  assert.match(res.payload["result_ref"] as string, /^sha256:/);
+});
+
 test("task.steer for a task that is not running: 'not running, note kept', text goes to the next turn", async () => {
   const h = await setup(async () => ({ stop_reason: "end", text: "ok" }));
   assert.equal(await h.mr.steer({ task_id: "t4", text: "also check delays", by: "human:owner" }), "kept");
@@ -402,4 +413,17 @@ test("a task without an app and without chat_work is still blocked (app_unavaila
   await tick();
   assert.equal(h.turns.length, 0);
   assert.ok(h.sent.some((s) => s.kind === "task.blocked"));
+});
+
+// R69 (v0.10.15): the mission turn's prompt carries the plain-reply rule, in code (not only in a machine's config file)
+test("R69: a mission task's prompt carries the plain-reply rule and the result keeps the agent's whole answer", async () => {
+  const long = `Scout runs on nous:deepseek/deepseek-v4-pro. ${"more words ".repeat(300)}END`;
+  const h = await setup(async () => ({ stop_reason: "end", text: long }));
+  await h.runner.assign({ task_id: "w9", run_id: "run-w9", mission_id: "mis-1", body: JSON.stringify({ mission_id: "mis-1", chat_work: true, instruction: "get Scout's model" }) } as never);
+  await h.runner.idle();
+  await tick();
+  const prompt = String((h.turns[0] as { prompt?: string; text?: string }).prompt ?? (h.turns[0] as { text?: string }).text ?? JSON.stringify(h.turns[0]));
+  assert.match(prompt, /Plain-reply rule: start with the outcome in one short plain line/);
+  assert.match(prompt, /Leave out ids, file paths and error codes unless the owner asks/);
+  assert.ok(h.sent.some((s) => s.kind === "task.result"));
 });
