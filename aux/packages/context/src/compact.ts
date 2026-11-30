@@ -58,6 +58,16 @@ export interface CompactDeps {
   /** Skip the "prune was enough" early exit (live <= 0.7 B after prune). */
   force?: boolean;
   newId?: () => string;
+  /**
+   * R82-C1 hand-over (T4, idle >= 30 min): the capsule covers the whole view and the next epoch starts with the
+   * capsule and the frozen prefix only (empty verbatim tail). The cache is cold by then, so nothing is lost.
+   */
+  coverAll?: boolean;
+  /**
+   * Asked once, after the summary is back and before anything is written. True: stop and change nothing (the
+   * owner wrote while the idle summary was running). The call that returns false is the point of no return.
+   */
+  shouldAbort?: () => boolean;
 }
 
 export interface CompactionPayload {
@@ -133,7 +143,7 @@ export async function compact(state: ContextState, deps: CompactDeps): Promise<C
   const trigger = deps.trigger ?? "manual";
   const tokens_before = liveTokens(state);
 
-  const tailStart = chooseCut(state.items, cfg.tail_floor);
+  const tailStart = deps.coverAll ? state.items.length : chooseCut(state.items, cfg.tail_floor);
   if (tailStart <= 0) {
     return { status: "skipped", reason: "nothing outside the verbatim tail", tokens_before, tokens_after: tokens_before, reclaimed: 0 };
   }
@@ -191,6 +201,9 @@ export async function compact(state: ContextState, deps: CompactDeps): Promise<C
     sections = redactSections(fallbackSections(constraints, identifiers, lastUser ?? ""), deps.redact);
     model = "fallback";
     prompt_version = FALLBACK_PROMPT_VERSION;
+  }
+  if (deps.shouldAbort?.()) {
+    return { status: "skipped", reason: "stopped before the capsule was written", tokens_before, tokens_after: tokens_before, reclaimed };
   }
   const fit = fitSections(capsule_id, "segment", sections, cfg.segment_tokens, count);
   sections = fit.sections;

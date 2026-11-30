@@ -32,6 +32,7 @@ import {
   compactionFrame,
   decide,
   handover,
+  SESSION_IDLE_MS,
   makePrefix,
   startView,
   systemText,
@@ -102,6 +103,8 @@ export interface AgentRuntimeOptions {
   profile: AgentProfile;
   catalog: CatalogModel[];
   retryBackoffsMs?: readonly number[];
+  /** R82-C1: idle time after a turn before the session capsule is made. Default 30 min (SESSION_IDLE_MS); tests shorten it. */
+  idleCapsuleMs?: number;
   /** Core broker calls (escalate, escalation.status, blob.get). Defaults to the core client. */
   broker?: BrokerCore;
   /** Checkpoint hook per session. Defaults to a Checkpointer under `<home>/checkpoints`. */
@@ -175,6 +178,29 @@ interface ActiveTurnState {
   childAborts: Set<() => void>;
 }
 
+/** R82-C1: where the time of one turn goes; one aux log line per turn (pre, each model call, tools, ledger). */
+interface TurnTiming {
+  startedAt: number;
+  /** Set when the first model call is about to start. */
+  preEndedAt?: number;
+  modelStartedAt?: number;
+  modelMs: number[];
+  toolsMs: number;
+  ledgerMs: number;
+}
+
+/** R82-C1: the idle session capsule of one session, while its summary is being made. */
+interface IdleCapsuleRun {
+  /** The owner wrote (or the runtime closed) while the summary ran: drop the result. */
+  cancelled: boolean;
+  /** Past the point of no return: the capsule is being written; a new turn waits for it. */
+  committing: boolean;
+  done: Promise<void>;
+}
+
+/** A capsule only pays when the view is bigger than the capsule itself (segment_tokens, 3k by default). */
+const IDLE_CAPSULE_MIN_TOKENS = 3_000;
+
 interface SessionEntry {
   sessionId: string;
   agent: Agent;
@@ -184,6 +210,9 @@ interface SessionEntry {
   lastKnownSkillIndex: string;
   lastTurnId?: string;
   lastTurnEndedAt?: number;
+  /** R82-C1: fires SESSION_IDLE_MS after the turn ended and makes the session capsule (unref'd). */
+  idleTimer?: NodeJS.Timeout;
+  idleCapsule?: IdleCapsuleRun;
   /** B2: the last user message of the session; remember / notes source it when the post-turn review runs after the turn. */
   lastUserMsgEventId?: string;
   /** B2: the tool context of this session (the review runs its memory / notes / skills tools with it). */
@@ -302,6 +331,9 @@ export class AgentRuntime {
   private readonly notes: Notes;
   private readonly compiler: ContextCompiler;
   private readonly retryBackoffsMs: readonly number[];
+  private readonly idleCapsuleMs: number;
+  /** R82-C1: timing of the running turns, by turn id. */
+  private readonly turnTimings = new Map<string, TurnTiming>();
   private defaultModel: CatalogModel;
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly provenanceTables = new Map<string, ProvenanceTable>();
@@ -328,6 +360,7 @@ export class AgentRuntime {
     this.checkpointHook = opts.checkpointHook;
     this.registry = checkpointedRegistry(createDefaultRegistry(), (ctx) => this.checkpointerFor(ctx.sessionId));
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
+    this.idleCapsuleMs = opts.idleCapsuleMs ?? SESSION_IDLE_MS;
 
     const initialModel = resolveCatalogModel(this.catalog, this.profile.model) ?? this.catalog[0];
     if (!initialModel) {
@@ -637,6 +670,8 @@ export class AgentRuntime {
 
   async close(): Promise<void> {
     for (const session of this.sessions.values()) {
+      if (session.idleTimer) clearTimeout(session.idleTimer);
+      if (session.idleCapsule) session.idleCapsule.cancelled = true;
       session.activeTurn?.abortController.abort();
       session.agent.abort();
       this.notes.endSession(session.sessionId);
@@ -696,16 +731,23 @@ export class AgentRuntime {
     sessionId?: string | null,
     turnId?: string | null,
   ): Promise<{ event_id: string; seq: number }> {
-    const receipts = await this.core.ledgerAppend([
-      {
-        kind,
-        agent_id: this.agentId,
-        session_id: sessionId ?? null,
-        turn_id: turnId ?? null,
-        sensitivity: "internal",
-        payload,
-      },
-    ]);
+    const timing = turnId ? this.turnTimings.get(turnId) : undefined;
+    const t0 = timing ? performance.now() : 0;
+    let receipts: Awaited<ReturnType<CoreClient["ledgerAppend"]>>;
+    try {
+      receipts = await this.core.ledgerAppend([
+        {
+          kind,
+          agent_id: this.agentId,
+          session_id: sessionId ?? null,
+          turn_id: turnId ?? null,
+          sensitivity: "internal",
+          payload,
+        },
+      ]);
+    } finally {
+      if (timing) timing.ledgerMs += performance.now() - t0;
+    }
     return {
       event_id: receipts[0]?.event_id ?? "",
       seq: receipts[0]?.seq ?? 0,
@@ -1008,6 +1050,8 @@ export class AgentRuntime {
         break;
       }
       case "turn_start": {
+        const tm = this.turnTimings.get(turn.turnId);
+        if (tm) tm.modelStartedAt = performance.now();
         this.emitBusEvent(turn.sessionId, turn.turnId, "turn_start", {
           model: turn.effectiveModel.id,
         });
@@ -1067,6 +1111,13 @@ export class AgentRuntime {
           break;
         }
         if (ev.message.role !== "assistant") break;
+        {
+          const tm = this.turnTimings.get(turn.turnId);
+          if (tm?.modelStartedAt !== undefined) {
+            tm.modelMs.push(Math.round(performance.now() - tm.modelStartedAt));
+            tm.modelStartedAt = undefined;
+          }
+        }
         const msg = ev.message as AssistantMessage;
         turn.lastAssistantMsg = msg;
         if (msg.stopReason === "error" || msg.stopReason === "aborted") {
@@ -1144,6 +1195,8 @@ export class AgentRuntime {
           turn.clarifyText = `${data.question}${opts}`;
         }
         const durationMs = Math.max(0, Math.round(ev.durationMs ?? 0));
+        const toolTiming = this.turnTimings.get(turn.turnId);
+        if (toolTiming) toolTiming.toolsMs += durationMs;
         const truncated = Boolean((ev.result as { details?: { cut?: unknown } } | undefined)?.details?.cut);
         const blobRef = extractBlobRef(ev.result);
         const content = (ev.result as { content?: unknown } | undefined)?.content ?? [];
@@ -1467,6 +1520,10 @@ export class AgentRuntime {
     };
 
     session.activeTurn = turn;
+    const timing: TurnTiming = { startedAt: performance.now(), modelMs: [], toolsMs: 0, ledgerMs: 0 };
+    this.turnTimings.set(turn.turnId, timing);
+    // R82-C1: the owner wrote, so the idle capsule is not wanted any more: no timer, and a summary still running is dropped.
+    const idleRun = this.stopIdleCapsule(session);
     session.toolCtxState.turnId = params.turn_id;
     session.toolCtxState.onGuardNotice = (notice: GuardNotice) => {
       const p = (async () => {
@@ -1490,12 +1547,16 @@ export class AgentRuntime {
     }
 
     try {
+      // A capsule that is already being written finishes first (a moment); one still waiting for its summary is dropped.
+      if (idleRun?.committing) await idleRun.done;
       // B follows the model this turn starts on (a per-turn model or an earlier fallback changed it).
       this.compiler.setBudget(this.budgetOf(turn.effectiveModel));
       // Check epoch-boundary compaction (T2) if idle >= 5 min before this turn starts
       if (session.lastTurnEndedAt !== undefined && session.ctxState.items.length > 0) {
         const idleMs = Math.max(0, Date.now() - session.lastTurnEndedAt);
         const d = decide(this.compiler.liveTokens(session.ctxState), this.compiler.config.budget, idleMs, false);
+        // R82-C1: d.action "session_capsule" (idle >= 30 min) is made by the idle timer, never here: a summary call
+        // at turn start would put the owner's reply behind it. If the timer's capsule is not ready, the turn goes on as before.
         if (d.action === "compact" && d.immediate) {
           await this.runCompaction(session, { trigger: d.trigger ?? "T2", turnId: turn.turnId });
         }
@@ -1610,6 +1671,7 @@ export class AgentRuntime {
       }
 
       if (!turn.capHit) {
+        timing.preEndedAt = performance.now();
         await this.executeWithRetryAndFallback(session, turn, promptText);
       }
 
@@ -1633,6 +1695,9 @@ export class AgentRuntime {
         for (const l of late) void this.appendLedger("follow_up", { text: l.text, by: l.by }, session.sessionId, null).catch(() => {});
       }
       session.lastTurnEndedAt = Date.now();
+      this.logTurnTiming(turn, timing);
+      this.turnTimings.delete(turn.turnId);
+      if (!unattended) this.armIdleCapsule(session);
       if (unattended) {
         // The per-job model (and any fallback made during the job) holds for this turn only.
         session.sessionModelOverride = savedOverride;
@@ -1812,9 +1877,99 @@ export class AgentRuntime {
     session.agent.state.messages = [sysMsg, ...session.ctxState.items.map((i) => i.message)];
   }
 
+  /** R82-C1: one aux line per turn: where the time went (ms). pre = before the first model call. */
+  private logTurnTiming(turn: ActiveTurnState, t: TurnTiming): void {
+    const now = performance.now();
+    console.error(
+      JSON.stringify({
+        level: "info",
+        msg: "turn timing",
+        agent: this.agentId,
+        session: turn.sessionId,
+        turn: turn.turnId,
+        pre_ms: Math.round((t.preEndedAt ?? now) - t.startedAt),
+        model_ms: t.modelMs,
+        tools_ms: Math.round(t.toolsMs),
+        ledger_ms: Math.round(t.ledgerMs),
+        total_ms: Math.round(now - t.startedAt),
+      }),
+    );
+  }
+
+  /** R82-C1: (re)starts the idle clock of a session; SESSION_IDLE_MS after its last turn the capsule is made. */
+  private armIdleCapsule(session: SessionEntry): void {
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    session.idleTimer = undefined;
+    if (!(this.idleCapsuleMs > 0) || this.sessions.get(session.sessionId) !== session) return;
+    const timer = setTimeout(() => {
+      if (session.idleTimer === timer) session.idleTimer = undefined;
+      void this.runIdleCapsule(session);
+    }, this.idleCapsuleMs);
+    timer.unref();
+    session.idleTimer = timer;
+  }
+
+  /** R82-C1: a turn starts. Cancels the timer and any summary still running; returns that run so the turn can wait if it is committing. */
+  private stopIdleCapsule(session: SessionEntry): IdleCapsuleRun | undefined {
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    session.idleTimer = undefined;
+    const run = session.idleCapsule;
+    if (run && !run.committing) run.cancelled = true;
+    return run;
+  }
+
+  /**
+   * R82-C1 (T4): the owner has been away SESSION_IDLE_MS, so the provider cache is cold. Make the session capsule
+   * now, in the background, and start a new epoch of capsule + frozen prefix, so the next reply is not slowed by
+   * the old chat and never waits for this summary.
+   */
+  private async runIdleCapsule(session: SessionEntry): Promise<void> {
+    if (this.sessions.get(session.sessionId) !== session || session.activeTurn || session.idleCapsule) return;
+    if (session.ctxState.items.length === 0 || this.compiler.liveTokens(session.ctxState) < IDLE_CAPSULE_MIN_TOKENS) return;
+    const run: IdleCapsuleRun = { cancelled: false, committing: false, done: Promise.resolve() };
+    session.idleCapsule = run;
+    run.done = (async () => {
+      try {
+        const res = await this.runCompaction(session, {
+          trigger: "T4",
+          force: true,
+          coverAll: true,
+          turnId: session.lastTurnId,
+          shouldAbort: () => {
+            if (run.cancelled || session.activeTurn) return true;
+            run.committing = true;
+            return false;
+          },
+        });
+        console.error(
+          JSON.stringify({
+            level: "info",
+            msg: "idle session capsule",
+            agent: this.agentId,
+            session: session.sessionId,
+            status: res.status,
+            ...(res.reason ? { reason: res.reason } : {}),
+            tokens_before: res.tokens_before,
+            tokens_after: res.tokens_after,
+          }),
+        );
+      } catch (err) {
+        console.error(
+          JSON.stringify({ level: "warn", msg: "idle session capsule failed", agent: this.agentId, session: session.sessionId, detail: err instanceof Error ? err.message : String(err) }),
+        );
+      } finally {
+        if (session.idleCapsule === run) session.idleCapsule = undefined;
+        // A dropped summary (the owner wrote meanwhile) can leave a later idle timer that found it still running and
+        // gave up: start the idle clock again, so a quiet chat still gets its capsule.
+        if (run.cancelled && !session.activeTurn && !session.idleTimer) this.armIdleCapsule(session);
+      }
+    })();
+    await run.done;
+  }
+
   private async runCompaction(
     session: SessionEntry,
-    opts: { trigger: Trigger; force?: boolean; turnId?: string },
+    opts: { trigger: Trigger; force?: boolean; turnId?: string; coverAll?: boolean; shouldAbort?: () => boolean },
   ): Promise<CompactionResult> {
     let compactionLedgerId = "";
     const summarize = makeLaneSummarize({
@@ -1850,6 +2005,8 @@ export class AgentRuntime {
       redact: redactSecrets,
       trigger: opts.trigger,
       force: opts.force,
+      ...(opts.coverAll ? { coverAll: true } : {}),
+      ...(opts.shouldAbort ? { shouldAbort: opts.shouldAbort } : {}),
       model: this.resolved.lanes.compaction.model,
     });
     if (res.status === "compacted" && res.compaction) {
