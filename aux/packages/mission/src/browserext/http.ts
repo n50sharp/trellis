@@ -13,7 +13,16 @@ const PREFIX = "/mission/api/browser/";
 export const EXT_DOWNLOAD_PATH = "/get/trellis-browser-ext.zip";
 export const WS_PROTOCOL_PREFIX = "trellis-ext.";
 
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_FORBIDDEN: 403, E_UNAVAILABLE: 429 };
+const STATUS: Record<string, number> = {
+  E_BAD_REQUEST: 400,
+  E_UNAUTHENTICATED: 401,
+  E_FORBIDDEN: 403,
+  E_NEEDS_APPRENTICE: 403,
+  E_DENIED: 403,
+  E_NOT_FOUND: 404,
+  E_CONFLICT: 409,
+  E_UNAVAILABLE: 429,
+};
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
@@ -81,13 +90,67 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
           send(res, 200, svc.status());
           return true;
         }
+        if (sub.startsWith("learn/")) {
+          const handler = svc.learnHandler();
+          if (!handler) {
+            fail(res, 404, "E_NOT_FOUND", "Learning is not available on this node");
+            return true;
+          }
+          const resolvePane = (tabOrPane: unknown): string | null => {
+            const raw = tabOrPane === undefined || tabOrPane === null ? "" : String(tabOrPane).trim();
+            if (!raw) return null;
+            if (svc.isExtId(raw)) return svc.has(raw) ? raw : null;
+            const match = svc.list().find((p) => p.pane_id.startsWith(`x-${raw}-`));
+            return match?.pane_id ?? null;
+          };
+          const url = new URL(req.url ?? "/", "http://x");
+          if (sub === "learn/status" && req.method === "GET") {
+            const paneId = resolvePane(url.searchParams.get("pane_id") ?? url.searchParams.get("tab_id"));
+            if (!paneId) {
+              send(res, 200, { attached: false, mode: null, api: { learning: false, session: null }, rec: { recording: false, session: null }, approvals: [] });
+              return true;
+            }
+            send(res, 200, await handler.status(paneId));
+            return true;
+          }
+          if (sub === "learn/approve" && req.method === "POST") {
+            const b = await readJson(req);
+            const id = typeof b.id === "string" ? b.id.trim() : "";
+            const decision = b.decision === "approve" ? "approve" : b.decision === "deny" ? "deny" : null;
+            if (!id || !decision) throw new BrowserExtError("E_BAD_REQUEST", "id and decision (approve or deny) are required");
+            if (!handler.decideApproval(id, decision)) throw new BrowserExtError("E_NOT_FOUND", "approval request is no longer pending");
+            send(res, 200, { ok: true });
+            return true;
+          }
+          const b = req.method === "POST" ? await readJson(req) : {};
+          const paneId = resolvePane(b.pane_id ?? b.tab_id);
+          if (!paneId) throw new BrowserExtError("E_NOT_FOUND", "that tab is not attached");
+          if (sub === "learn/api/start" && req.method === "POST") {
+            send(res, 200, await handler.startApi(paneId, typeof b.app_name === "string" ? b.app_name : undefined));
+            return true;
+          }
+          if (sub === "learn/api/stop" && req.method === "POST") {
+            send(res, 200, await handler.stopApi(paneId));
+            return true;
+          }
+          if (sub === "learn/rec/start" && req.method === "POST") {
+            const name = typeof b.name === "string" ? b.name : "";
+            send(res, 200, await handler.startRec(paneId, name, typeof b.app_name === "string" ? b.app_name : undefined));
+            return true;
+          }
+          if (sub === "learn/rec/stop" && req.method === "POST") {
+            send(res, 200, await handler.stopRec(paneId, b.save !== false));
+            return true;
+          }
+        }
         if (sub === "session") {
           fail(res, 426, "E_BAD_REQUEST", "this address takes a WebSocket upgrade");
           return true;
         }
         fail(res, 404, "E_NOT_FOUND", "not found");
       } catch (e) {
-        const code = e instanceof BrowserExtError ? e.code : "E_INTERNAL";
+        const rawCode = (e as { code?: unknown })?.code;
+        const code = typeof rawCode === "string" && rawCode ? rawCode : "E_INTERNAL";
         fail(res, STATUS[code] ?? 500, code, e instanceof Error ? e.message : "internal error");
       }
       return true;

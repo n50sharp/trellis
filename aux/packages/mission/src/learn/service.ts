@@ -232,6 +232,7 @@ function validEvent(e: unknown): boolean {
     case "tap":
     case "up":
     case "move":
+    case "select":
       return num("x") && num("y");
     case "wheel":
       return num("x") && num("y") && num("dx") && num("dy");

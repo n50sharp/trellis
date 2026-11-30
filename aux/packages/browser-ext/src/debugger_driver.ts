@@ -3,10 +3,14 @@
 // (browser-control-browser-adapters.mjs, browser-control-executor.mjs).
 
 import { resolveKeyPress } from "./keys.ts";
+import { ExtNetCapture } from "./netcapture.ts";
 import {
   type AttachedTabInfo,
   type BrowserAction,
+  type ExtApiCall,
+  type ExtApiCaptureSummary,
   ExtError,
+  type ExtRecEvent,
   validateNavUrl,
 } from "./protocol.ts";
 import { compactText, isSensitiveTarget } from "./sensitive.ts";
@@ -29,6 +33,113 @@ const CDP_VERSION = "1.3";
 const FRAME_MIN_INTERVAL_MS = 500; // max 2 fps
 const STALE_NODE_RE =
   /could not find node|no node with given id|node with given id|node is detached|does not belong to the document|no node found for given backend id|could not find object/i;
+
+const WATCH_ME_BINDING = "__trellisLearnRec";
+const WATCH_ME_SCRIPT = `(() => {
+  window.__trellisLearnRecActive = true;
+  if (window.__trellisLearnRecInstalled) return;
+  window.__trellisLearnRecInstalled = true;
+  const SENS_RE = /pass(word|wd|code)?|\\bpin\\b|secret|token|otp|2fa|cvv|cvc|card[-_ ]?(number|no)|cc-/i;
+  const isSens = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "input" && String(el.type || "").toLowerCase() === "password") return true;
+    const ac = String(el.getAttribute && el.getAttribute("autocomplete") || "");
+    if (/password|one-time-code|cc-/i.test(ac)) return true;
+    const blob = [el.getAttribute && el.getAttribute("name"), el.id, el.getAttribute && el.getAttribute("aria-label"), el.getAttribute && el.getAttribute("placeholder")].filter(Boolean).join(" ");
+    return SENS_RE.test(blob);
+  };
+  const roleOf = (el) => {
+    if (!el || el.nodeType !== 1) return "";
+    const r = el.getAttribute && el.getAttribute("role");
+    if (r) return String(r);
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "a") return "link";
+    if (tag === "button") return "button";
+    if (tag === "select") return "combobox";
+    if (tag === "textarea") return "textbox";
+    if (tag === "input") {
+      const t = String(el.type || "text").toLowerCase();
+      if (t === "checkbox") return "checkbox";
+      if (t === "radio") return "radio";
+      if (t === "submit" || t === "button" || t === "reset") return "button";
+      return "textbox";
+    }
+    return tag;
+  };
+  const metaOf = (raw) => {
+    const el = raw && raw.closest ? (raw.closest("button,a,input,select,textarea,[role]") || raw) : raw;
+    if (!el || el.nodeType !== 1) return { role: "", name: "", sensitive: false };
+    const sens = isSens(el);
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    const aria = el.getAttribute && el.getAttribute("aria-label");
+    const lbl = el.labels && el.labels[0] && el.labels[0].innerText;
+    const txt = (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") ? "" : el.innerText;
+    const name = String(aria || lbl || txt || (el.getAttribute && el.getAttribute("placeholder")) || el.title || el.name || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+    return {
+      role: roleOf(el),
+      name,
+      box: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+      sensitive: sens,
+    };
+  };
+  const emit = (ev) => {
+    if (!window.__trellisLearnRecActive) return;
+    const fn = window.${WATCH_ME_BINDING};
+    if (typeof fn === "function") fn(JSON.stringify(ev));
+  };
+  window.addEventListener("mousedown", (e) => {
+    emit({
+      type: "down",
+      x: Math.round(e.clientX),
+      y: Math.round(e.clientY),
+      button: e.button === 2 ? "right" : e.button === 1 ? "middle" : "left",
+      clicks: e.detail || 1,
+      target: metaOf(e.target),
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      url: location.href,
+    });
+  }, { capture: true, passive: true });
+  window.addEventListener("keydown", (e) => {
+    if (!window.__trellisLearnRecActive) return;
+    if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
+    const mods = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+    const sens = isSens(e.target);
+    if (sens) {
+      if (e.key.length === 1 && !(e.ctrlKey || e.altKey || e.metaKey)) {
+        emit({ type: "text", text: "", secret: true, chars: 1, target: metaOf(e.target), vw: window.innerWidth, vh: window.innerHeight, url: location.href });
+      } else {
+        emit({ type: "key_down", key: e.key, mods, secret: true });
+      }
+      return;
+    }
+    if (e.key.length === 1 && !(e.ctrlKey || e.altKey || e.metaKey)) {
+      emit({ type: "key_down", key: e.key, text: e.key, mods, target: metaOf(e.target), vw: window.innerWidth, vh: window.innerHeight, url: location.href });
+    } else {
+      emit({ type: "key_down", key: e.key, mods });
+    }
+  }, { capture: true, passive: true });
+  window.addEventListener("change", (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== "SELECT") return;
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    const opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+    const name = String((opt && opt.text) || el.value || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+    emit({
+      type: "select",
+      x: Math.round(rect.left + rect.width / 2),
+      y: Math.round(rect.top + rect.height / 2),
+      target: { role: "option", name, box: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) }, sensitive: false },
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      url: location.href,
+    });
+  }, { capture: true, passive: true });
+  window.addEventListener("wheel", (e) => {
+    emit({ type: "wheel", x: Math.round(e.clientX), y: Math.round(e.clientY), dx: Math.round(e.deltaX), dy: Math.round(e.deltaY) });
+  }, { capture: true, passive: true });
+})();`;
 
 export interface ChromeDebuggerLike {
   attach(target: { tabId: number }, version: string): Promise<void>;
@@ -62,6 +173,8 @@ export interface DriverOptions {
   onFrame?: (frame: ScreencastFrame) => void;
   onTabAttached?: (tab: AttachedTabInfo) => void;
   onTabDetached?: (tabId: number, reason?: string) => void;
+  onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
+  onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
 }
 
 interface AXNode {
@@ -91,8 +204,12 @@ export class DebuggerTabDriver {
   private onFrame?: (frame: ScreencastFrame) => void;
   private onTabAttached?: (tab: AttachedTabInfo) => void;
   private onTabDetached?: (tabId: number, reason?: string) => void;
+  private onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
+  private onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
   private attached = new Map<number, AttachedTabInfo>();
   private lastFrameAt = new Map<number, number>();
+  private netCaptures = new Map<number, ExtNetCapture>();
+  private watchMeTabs = new Map<number, { scriptId?: string }>();
   private refStore = new RefStore();
 
   constructor(opts: DriverOptions) {
@@ -101,6 +218,8 @@ export class DebuggerTabDriver {
     this.onFrame = opts.onFrame;
     this.onTabAttached = opts.onTabAttached;
     this.onTabDetached = opts.onTabDetached;
+    this.onLearnApiCall = opts.onLearnApiCall;
+    this.onLearnRecEvent = opts.onLearnRecEvent;
 
     this.chrome.debugger.onDetach?.addListener((source, reason) => {
       const tabId = source.tabId;
@@ -110,8 +229,21 @@ export class DebuggerTabDriver {
     });
 
     this.chrome.debugger.onEvent?.addListener((source, method, params) => {
-      if (method === "Page.screencastFrame" && typeof source.tabId === "number") {
-        void this.handleScreencastFrame(source.tabId, params ?? {});
+      const tabId = source.tabId;
+      if (typeof tabId !== "number") return;
+      if (method === "Page.screencastFrame") {
+        void this.handleScreencastFrame(tabId, params ?? {});
+      } else if (method.startsWith("Network.")) {
+        this.netCaptures.get(tabId)?.handleCdpEvent(method, params ?? {});
+      } else if (method === "Runtime.bindingCalled" && params?.name === WATCH_ME_BINDING && this.watchMeTabs.has(tabId)) {
+        try {
+          const ev = JSON.parse(String(params.payload ?? "")) as ExtRecEvent;
+          if (ev && typeof ev === "object" && typeof ev.type === "string") {
+            this.onLearnRecEvent?.(tabId, ev);
+          }
+        } catch {
+          /* ignore malformed binding payload */
+        }
       }
     });
 
@@ -176,6 +308,8 @@ export class DebuggerTabDriver {
 
   async detachTab(tabId: number, reason = "user_detached"): Promise<void> {
     if (!this.attached.has(tabId)) return;
+    await this.stopNetCapture(tabId).catch(() => {});
+    await this.stopWatchMe(tabId).catch(() => {});
     await this.send(tabId, "Page.stopScreencast").catch(() => {});
     await this.chrome.debugger.detach({ tabId }).catch(() => {});
     this.cleanupTab(tabId, reason);
@@ -188,10 +322,85 @@ export class DebuggerTabDriver {
   }
 
   private cleanupTab(tabId: number, reason?: string): void {
+    const cap = this.netCaptures.get(tabId);
+    if (cap) {
+      this.netCaptures.delete(tabId);
+      void cap.stop(false).catch(() => {});
+    }
+    this.watchMeTabs.delete(tabId);
     this.attached.delete(tabId);
     this.lastFrameAt.delete(tabId);
     this.refStore.clearTab(tabId);
     this.onTabDetached?.(tabId, reason);
+  }
+
+  async startNetCapture(tabId: number, origin: string): Promise<void> {
+    const info = this.assertAttached(tabId);
+    if (this.netCaptures.has(tabId)) {
+      throw new ExtError("E_BAD_REQUEST", `Network capture is already running on tab ${tabId}`);
+    }
+    const resolvedOrigin = origin || (() => {
+      try {
+        return new URL(info.url).origin;
+      } catch {
+        return info.url;
+      }
+    })();
+    const cap = new ExtNetCapture(
+      { send: (method, params) => this.send(tabId, method, params) },
+      {
+        origin: resolvedOrigin,
+        now: this.now,
+        onCall: (call) => this.onLearnApiCall?.(tabId, call),
+      },
+    );
+    this.netCaptures.set(tabId, cap);
+    try {
+      await cap.start();
+    } catch (err) {
+      this.netCaptures.delete(tabId);
+      throw err;
+    }
+  }
+
+  async stopNetCapture(tabId: number): Promise<ExtApiCaptureSummary> {
+    const cap = this.netCaptures.get(tabId);
+    if (!cap) {
+      return { origin: "", started_at: this.now(), stopped_at: this.now(), seen: 0, dropped: {}, calls: [] };
+    }
+    this.netCaptures.delete(tabId);
+    return cap.stop(this.attached.has(tabId));
+  }
+
+  async startWatchMe(tabId: number): Promise<void> {
+    this.assertAttached(tabId);
+    if (this.watchMeTabs.has(tabId)) {
+      throw new ExtError("E_BAD_REQUEST", `Watch me is already running on tab ${tabId}`);
+    }
+    await this.send(tabId, "Runtime.addBinding", { name: WATCH_ME_BINDING });
+    const res = await this.send(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: WATCH_ME_SCRIPT });
+    const scriptId = typeof res.identifier === "string" ? res.identifier : undefined;
+    this.watchMeTabs.set(tabId, { scriptId });
+    try {
+      await this.send(tabId, "Runtime.evaluate", { expression: WATCH_ME_SCRIPT });
+    } catch (err) {
+      this.watchMeTabs.delete(tabId);
+      if (scriptId) await this.send(tabId, "Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId }).catch(() => {});
+      await this.send(tabId, "Runtime.removeBinding", { name: WATCH_ME_BINDING }).catch(() => {});
+      throw err;
+    }
+  }
+
+  async stopWatchMe(tabId: number): Promise<void> {
+    const entry = this.watchMeTabs.get(tabId);
+    if (!entry) return;
+    this.watchMeTabs.delete(tabId);
+    if (!this.attached.has(tabId)) return;
+    await this.send(tabId, "Runtime.evaluate", { expression: "window.__trellisLearnRecActive = false;" }).catch(() => {});
+    if (entry.scriptId) {
+      await this.send(tabId, "Page.removeScriptToEvaluateOnNewDocument", { identifier: entry.scriptId }).catch(() => {});
+    }
+    await this.send(tabId, "Runtime.removeBinding", { name: WATCH_ME_BINDING }).catch(() => {});
   }
 
   /**

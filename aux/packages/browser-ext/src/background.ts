@@ -57,6 +57,12 @@ const driver = new DebuggerTabDriver({
     session?.send({ type: "tab_detached", tab_id: tabId });
     broadcastState();
   },
+  onLearnApiCall: (tabId, call) => {
+    session?.send({ type: "learn_api_call", tab_id: tabId, call });
+  },
+  onLearnRecEvent: (tabId, event) => {
+    session?.send({ type: "learn_rec_event", tab_id: tabId, event });
+  },
 });
 
 function getStatePayload() {
@@ -87,6 +93,10 @@ function startSession(cfg: StoredSession): void {
     onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
     onAct: (req) => driver.act(req.tab_id, req.action),
     onShot: (req) => driver.shot(req.tab_id, req.quality),
+    onLearnApiStart: (req) => driver.startNetCapture(req.tab_id, req.origin),
+    onLearnApiStop: (req) => driver.stopNetCapture(req.tab_id),
+    onLearnRecStart: (req) => driver.startWatchMe(req.tab_id),
+    onLearnRecStop: (req) => driver.stopWatchMe(req.tab_id),
     onStatusChange: (next, detail) => {
       status = next;
       statusDetail = detail ?? "";

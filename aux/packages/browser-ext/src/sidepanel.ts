@@ -3,17 +3,25 @@
 import { type AttachedTabInfo, parseConnectInput } from "./protocol.ts";
 import {
   type AssistChatMessage,
+  type AssistMission,
+  type ExtLearnStatus,
+  type PermissionsApiLike,
+  decideLearnApproval,
   fetchAssistView,
+  fetchLearnStatus,
+  formatLearnTimer,
   getAssistSessionId,
   missionLabel,
-  type AssistMission,
-  type PermissionsApiLike,
   pollAssistMission,
   requestNodeHostPermission,
   resetAssistSessionId,
   sendAssistMessage,
   setAssistSessionId,
+  startLearnApi,
+  startLearnRec,
   startNewAssistChat,
+  stopLearnApi,
+  stopLearnRec,
 } from "./sidepanel_api.ts";
 
 declare const chrome: {
@@ -67,6 +75,16 @@ const attachBtn = $<HTMLButtonElement>("attach-btn");
 const tabList = $<HTMLUListElement>("tab-list");
 const tabEmpty = $<HTMLDivElement>("tab-empty");
 
+const learnSection = $<HTMLElement>("learn-section");
+const learnApprovals = $<HTMLDivElement>("learn-approvals");
+const recNameInput = $<HTMLInputElement>("rec-name-input");
+const recBtn = $<HTMLButtonElement>("rec-btn");
+const recTimer = $<HTMLDivElement>("rec-timer");
+const apiBtn = $<HTMLButtonElement>("api-btn");
+const apiTimer = $<HTMLDivElement>("api-timer");
+const learnMsg = $<HTMLParagraphElement>("learn-msg");
+const learnError = $<HTMLParagraphElement>("learn-error");
+
 const chatDot = $<HTMLSpanElement>("chat-dot");
 const chatLog = $<HTMLDivElement>("chat-log");
 const chatError = $<HTMLParagraphElement>("chat-error");
@@ -99,6 +117,7 @@ let currentState: BgState = {
 let activeTab: AttachedTabInfo | null = null;
 let chatMessages: AssistChatMessage[] = [];
 let historyLoadedFor = "";
+let learnStatus: ExtLearnStatus | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -130,11 +149,13 @@ function renderState(): void {
   }
 
   renderTabs();
+  renderLearn();
   renderMission();
   if (connected && currentState.nodeOrigin && historyLoadedFor !== currentState.sessionToken) {
     historyLoadedFor = currentState.sessionToken;
     void loadChatHistory();
   }
+  void refreshLearnStatus();
 }
 
 function renderTabs(): void {
@@ -165,6 +186,90 @@ function renderTabs(): void {
   attachBtn.disabled = !activeTab;
 }
 
+function renderLearn(): void {
+  const connected = Boolean(currentState.sessionToken && currentState.status === "connected");
+  const activeAttached = Boolean(
+    connected && activeTab && (currentState.attachedTabs ?? []).some((t) => t.tab_id === activeTab!.tab_id),
+  );
+  learnSection.hidden = !activeAttached;
+  if (!activeAttached) {
+    learnStatus = null;
+    learnApprovals.textContent = "";
+    recTimer.hidden = true;
+    apiTimer.hidden = true;
+    return;
+  }
+
+  const st = learnStatus;
+  const capMs = st?.cap_ms ?? 10 * 60 * 1000;
+  const recOn = Boolean(st?.rec.recording && st.rec.session);
+  const apiOn = Boolean(st?.api.learning && st.api.session);
+
+  recBtn.textContent = recOn ? "Stop" : "Watch me";
+  recBtn.className = recOn ? "sp-btn sp-btn-sm sp-btn-primary" : "sp-btn sp-btn-sm";
+  recNameInput.disabled = recOn;
+  if (recOn && st?.rec.session) {
+    const t = formatLearnTimer(st.rec.session.started_at, st.rec.ends_at, capMs);
+    recTimer.textContent = `${t} · ${st.rec.session.steps} step${st.rec.session.steps === 1 ? "" : "s"}`;
+    recTimer.hidden = false;
+  } else {
+    recTimer.hidden = true;
+  }
+
+  apiBtn.textContent = apiOn ? "Stop" : "Learn API";
+  apiBtn.className = apiOn ? "sp-btn sp-btn-sm sp-btn-primary" : "sp-btn sp-btn-sm";
+  if (apiOn && st?.api.session) {
+    const t = formatLearnTimer(st.api.session.started_at, st.api.session.ends_at, capMs);
+    apiTimer.textContent = `${t} · ${st.api.session.calls} call${st.api.session.calls === 1 ? "" : "s"}`;
+    apiTimer.hidden = false;
+  } else {
+    apiTimer.hidden = true;
+  }
+
+  learnApprovals.textContent = "";
+  for (const ap of st?.approvals ?? []) {
+    const card = el("div", "sp-approval-card");
+    card.append(el("p", "sp-approval-what", ap.what));
+    const actions = el("div", "sp-approval-actions");
+    const deny = el("button", "sp-btn sp-btn-sm", "Deny");
+    deny.type = "button";
+    deny.addEventListener("click", () => {
+      void decideLearnApproval({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, id: ap.id, decision: "deny" })
+        .then(() => refreshLearnStatus())
+        .catch((err) => {
+          learnError.textContent = (err as Error).message;
+        });
+    });
+    const allow = el("button", "sp-btn sp-btn-sm sp-btn-primary", "Approve");
+    allow.type = "button";
+    allow.addEventListener("click", () => {
+      void decideLearnApproval({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, id: ap.id, decision: "approve" })
+        .then(() => refreshLearnStatus())
+        .catch((err) => {
+          learnError.textContent = (err as Error).message;
+        });
+    });
+    actions.append(deny, allow);
+    card.append(actions);
+    learnApprovals.append(card);
+  }
+}
+
+async function refreshLearnStatus(): Promise<void> {
+  if (!currentState.nodeOrigin || !currentState.sessionToken || currentState.status !== "connected" || !activeTab) return;
+  if (!(currentState.attachedTabs ?? []).some((t) => t.tab_id === activeTab!.tab_id)) return;
+  try {
+    learnStatus = await fetchLearnStatus({
+      nodeOrigin: currentState.nodeOrigin,
+      sessionToken: currentState.sessionToken,
+      tabId: activeTab.tab_id,
+    });
+    renderLearn();
+  } catch {
+    /* next poll retries */
+  }
+}
+
 function renderChat(): void {
   chatLog.textContent = "";
   if (chatMessages.length === 0) {
@@ -188,6 +293,8 @@ async function refreshActiveTab(): Promise<void> {
       ? { tab_id: tab.id, title: tab.title ?? "", url: tab.url ?? "" }
       : null;
   renderTabs();
+  renderLearn();
+  void refreshLearnStatus();
 }
 
 function renderMission(): void {
@@ -213,6 +320,66 @@ async function refreshMission(): Promise<void> {
   }
 }
 setInterval(() => void refreshMission(), 5000);
+setInterval(() => {
+  if (learnStatus?.rec.recording || learnStatus?.api.learning || (learnStatus?.approvals.length ?? 0) > 0) {
+    renderLearn();
+    void refreshLearnStatus();
+  }
+}, 1000);
+
+recBtn.addEventListener("click", async () => {
+  if (!activeTab || !currentState.nodeOrigin || !currentState.sessionToken) return;
+  learnError.textContent = "";
+  learnMsg.textContent = "";
+  const recOn = Boolean(learnStatus?.rec.recording);
+  recBtn.disabled = true;
+  try {
+    if (recOn) {
+      const res = await stopLearnRec({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, tabId: activeTab.tab_id });
+      const sk = res.skill as { title?: string } | undefined;
+      learnMsg.textContent = sk?.title ? `Saved "${sk.title}".` : "Watch me stopped.";
+    } else {
+      const name = recNameInput.value.trim();
+      if (!name) {
+        learnError.textContent = "Enter a skill name first.";
+        return;
+      }
+      const p = startLearnRec({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, tabId: activeTab.tab_id, name });
+      setTimeout(() => void refreshLearnStatus(), 150);
+      await p;
+      learnMsg.textContent = "Watching this tab. Do the steps in Chrome, then click Stop.";
+    }
+    await refreshLearnStatus();
+  } catch (err) {
+    learnError.textContent = (err as Error).message;
+  } finally {
+    recBtn.disabled = false;
+  }
+});
+
+apiBtn.addEventListener("click", async () => {
+  if (!activeTab || !currentState.nodeOrigin || !currentState.sessionToken) return;
+  learnError.textContent = "";
+  learnMsg.textContent = "";
+  const apiOn = Boolean(learnStatus?.api.learning);
+  apiBtn.disabled = true;
+  try {
+    if (apiOn) {
+      const res = await stopLearnApi({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, tabId: activeTab.tab_id });
+      learnMsg.textContent = typeof res.message === "string" && res.message ? res.message : "Learn API stopped.";
+    } else {
+      const p = startLearnApi({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, tabId: activeTab.tab_id });
+      setTimeout(() => void refreshLearnStatus(), 150);
+      await p;
+      learnMsg.textContent = "Capturing this app's data calls. Use the app, then click Stop.";
+    }
+    await refreshLearnStatus();
+  } catch (err) {
+    learnError.textContent = (err as Error).message;
+  } finally {
+    apiBtn.disabled = false;
+  }
+});
 
 async function loadChatHistory(): Promise<void> {
   if (!currentState.nodeOrigin) return;

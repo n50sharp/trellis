@@ -219,3 +219,143 @@ export async function sendAssistMessage(
 export function missionLabel(m: AssistMission | null | undefined): string {
   return m?.id ? `Mission: ${m.name || m.id}` : "No mission selected";
 }
+
+export interface ExtLearnApproval {
+  id: string;
+  what: string;
+  state: string;
+}
+
+export interface ExtLearnStatus {
+  attached: boolean;
+  pane_id?: string;
+  mode: string | null;
+  cap_ms?: number;
+  api: {
+    learning: boolean;
+    session: { id: string; started_at: string; ends_at: string; calls: number; seen: number } | null;
+  };
+  rec: {
+    recording: boolean;
+    session: { id: string; name: string; started_at: string; steps: number; secrets: number } | null;
+    ends_at?: string;
+  };
+  approvals: ExtLearnApproval[];
+}
+
+function fmtMmSs(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function formatLearnTimer(startedAtIso: string, endsAtIso?: string, capMs = 10 * 60 * 1000, nowMs = Date.now()): string {
+  const start = Date.parse(startedAtIso);
+  const end = endsAtIso ? Date.parse(endsAtIso) : start + capMs;
+  if (!Number.isFinite(start)) return "";
+  const elapsed = Math.max(0, nowMs - start);
+  const cap = Number.isFinite(end) ? Math.max(0, end - start) : capMs;
+  return `${fmtMmSs(Math.min(elapsed, cap))} / ${fmtMmSs(cap)}`;
+}
+
+async function learnJson<T>(
+  url: string,
+  init: RequestInit,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<T> {
+  const res = await fetchImpl(url, init);
+  const data = (await res.json().catch(() => ({}))) as T & { error?: { code?: string; message?: string } };
+  if (!res.ok) {
+    throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function fetchLearnStatus(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<ExtLearnStatus> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  return learnJson<ExtLearnStatus>(
+    `${origin}/mission/api/browser/learn/status?tab_id=${encodeURIComponent(String(opts.tabId))}`,
+    { method: "GET", headers: authHeaders(opts.sessionToken) },
+    fetchImpl,
+  );
+}
+
+export async function startLearnApi(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; appName?: string },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<string, unknown>> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  return learnJson(
+    `${origin}/mission/api/browser/learn/api/start`,
+    {
+      method: "POST",
+      headers: authHeaders(opts.sessionToken),
+      body: JSON.stringify({ tab_id: opts.tabId, ...(opts.appName ? { app_name: opts.appName } : {}) }),
+    },
+    fetchImpl,
+  );
+}
+
+export async function stopLearnApi(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<string, unknown>> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  return learnJson(
+    `${origin}/mission/api/browser/learn/api/stop`,
+    { method: "POST", headers: authHeaders(opts.sessionToken), body: JSON.stringify({ tab_id: opts.tabId }) },
+    fetchImpl,
+  );
+}
+
+export async function startLearnRec(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; name: string; appName?: string },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<string, unknown>> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  return learnJson(
+    `${origin}/mission/api/browser/learn/rec/start`,
+    {
+      method: "POST",
+      headers: authHeaders(opts.sessionToken),
+      body: JSON.stringify({ tab_id: opts.tabId, name: opts.name, ...(opts.appName ? { app_name: opts.appName } : {}) }),
+    },
+    fetchImpl,
+  );
+}
+
+export async function stopLearnRec(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; save?: boolean },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<string, unknown>> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  return learnJson(
+    `${origin}/mission/api/browser/learn/rec/stop`,
+    {
+      method: "POST",
+      headers: authHeaders(opts.sessionToken),
+      body: JSON.stringify({ tab_id: opts.tabId, ...(opts.save === false ? { save: false } : {}) }),
+    },
+    fetchImpl,
+  );
+}
+
+export async function decideLearnApproval(
+  opts: { nodeOrigin: string; sessionToken?: string; id: string; decision: "approve" | "deny" },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ ok: boolean }> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  return learnJson(
+    `${origin}/mission/api/browser/learn/approve`,
+    {
+      method: "POST",
+      headers: authHeaders(opts.sessionToken),
+      body: JSON.stringify({ id: opts.id, decision: opts.decision }),
+    },
+    fetchImpl,
+  );
+}

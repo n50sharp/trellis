@@ -6,13 +6,21 @@
 import { secretField, secretText } from "./redact.ts";
 import type { Box, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
 
-/** The pane's input event shape (pane/src/index.ts InputEvent), structurally, as the canvas sends it. */
+export interface RecTargetHint {
+  role?: string;
+  name?: string;
+  sensitive?: boolean;
+  box?: Box;
+}
+
+/** The pane's input event shape (pane/src/index.ts InputEvent), structurally, plus optional page-listener hints (R79). */
 export type RecInputEvent =
   | { type: "move"; x: number; y: number }
-  | { type: "down" | "up" | "tap"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; mods?: number }
+  | { type: "down" | "up" | "tap"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; mods?: number; target?: RecTargetHint; vw?: number; vh?: number; url?: string }
+  | { type: "select"; x: number; y: number; target?: RecTargetHint; vw?: number; vh?: number; url?: string }
   | { type: "wheel"; x: number; y: number; dx: number; dy: number; mods?: number }
-  | { type: "key_down" | "key_up"; key: string; code?: string; mods?: number; text?: string }
-  | { type: "text"; text: string };
+  | { type: "key_down" | "key_up"; key: string; code?: string; mods?: number; text?: string; secret?: boolean; target?: RecTargetHint; vw?: number; vh?: number; url?: string }
+  | { type: "text"; text: string; secret?: boolean; chars?: number; target?: RecTargetHint; vw?: number; vh?: number; url?: string };
 
 export const MAX_STEPS = 200;
 const MAX_TEXT = 500;
@@ -126,6 +134,8 @@ export class Recorder {
       case "down":
       case "tap":
         return this.click(ev);
+      case "select":
+        return this.select(ev);
       case "wheel":
         this.flushText();
         if (this.wheel) {
@@ -137,7 +147,7 @@ export class Recorder {
         return this.key(ev);
       case "text":
         this.flushWheel();
-        this.addText(ev.text);
+        this.addText(ev.text, ev.secret, ev.chars, ev.target, ev.vw, ev.vh);
         return;
       default:
         return; // move, up, key_up carry nothing a replay needs
@@ -154,20 +164,32 @@ export class Recorder {
       prev.clicks = clicks;
       return;
     }
-    let view: PaneView | undefined;
-    try {
-      view = await this.port.view(this.paneId);
-    } catch {
-      view = undefined;
+    let hit: { role?: string; name?: string; sensitive?: boolean } | undefined;
+    let vw = 0;
+    let vh = 0;
+    if (ev.target) {
+      if (ev.url) this.noteUrl(ev.url, true);
+      hit = ev.target;
+      vw = ev.vw ?? 0;
+      vh = ev.vh ?? 0;
+    } else {
+      let view: PaneView | undefined;
+      try {
+        view = await this.port.view(this.paneId);
+      } catch {
+        view = undefined;
+      }
+      if (view) this.noteUrl(view.url, true);
+      hit = view ? elementAt(view.refs, ev.x, ev.y) : undefined;
+      vw = view?.viewport.w ?? 0;
+      vh = view?.viewport.h ?? 0;
     }
-    if (view) this.noteUrl(view.url, true);
-    const hit = view ? elementAt(view.refs, ev.x, ev.y) : undefined;
     const target: LearnTarget = {
       role: hit?.role ?? "",
       name: (hit?.name ?? "").slice(0, 200),
       point: { x: Math.round(ev.x), y: Math.round(ev.y) },
-      vw: view?.viewport.w ?? 0,
-      vh: view?.viewport.h ?? 0,
+      vw,
+      vh,
     };
     const secret = hit ? secretField(hit) : false;
     this.lastClick = { target, secret, at: this.now() };
@@ -177,11 +199,26 @@ export class Recorder {
     else this.push({ kind: "click", target, ...(button ? { button } : {}), ...(clicks > 1 ? { clicks } : {}) });
   }
 
+  private select(ev: Extract<RecInputEvent, { type: "select" }>): void {
+    this.flushText();
+    this.flushWheel();
+    if (ev.url) this.noteUrl(ev.url, true);
+    const target: LearnTarget = {
+      role: ev.target?.role || "option",
+      name: (ev.target?.name ?? "").slice(0, 200),
+      point: { x: Math.round(ev.x), y: Math.round(ev.y) },
+      vw: ev.vw ?? 0,
+      vh: ev.vh ?? 0,
+    };
+    this.mayNavigate = false;
+    this.push({ kind: "select", target });
+  }
+
   private key(ev: Extract<RecInputEvent, { type: "key_down" }>): void {
     const mods = modNames(ev.mods);
     if (ev.text !== undefined && ev.text !== "" && mods.length === 0 && ev.key.length === 1) {
       this.flushWheel();
-      this.addText(ev.text);
+      this.addText(ev.text, ev.secret, undefined, ev.target, ev.vw, ev.vh);
       return;
     }
     if (ev.key === "Backspace" && mods.length === 0 && this.buf.chars > 0) {
@@ -196,13 +233,27 @@ export class Recorder {
     if (ev.key === "Enter") this.mayNavigate = true;
   }
 
-  private addText(text: string): void {
-    if (text === "") return;
+  private addText(text: string, secretFlag?: boolean, explicitChars?: number, targetHint?: RecTargetHint, vw?: number, vh?: number): void {
+    const isSecret = secretFlag === true || (targetHint ? secretField(targetHint) : false);
+    if (!isSecret && text === "") return;
     if (this.buf.chars === 0) {
-      this.buf.target = this.lastClick?.target;
-      this.buf.secret = this.lastClick?.secret ?? false;
+      if (targetHint && !this.lastClick) {
+        const bx = targetHint.box;
+        this.buf.target = {
+          role: targetHint.role ?? "",
+          name: (targetHint.name ?? "").slice(0, 200),
+          point: bx ? { x: Math.round(bx.x + bx.w / 2), y: Math.round(bx.y + bx.h / 2) } : { x: 0, y: 0 },
+          vw: vw ?? 0,
+          vh: vh ?? 0,
+        };
+      } else {
+        this.buf.target = this.lastClick?.target;
+      }
+      this.buf.secret = isSecret || (this.lastClick?.secret ?? false);
+    } else if (isSecret) {
+      this.buf.secret = true;
     }
-    const n = Array.from(text).length;
+    const n = typeof explicitChars === "number" && explicitChars > 0 ? explicitChars : Array.from(text).length;
     this.buf.chars += n;
     // text typed into a secret field is never kept, not even in memory until the step is made
     if (!this.buf.secret && this.buf.text.length < MAX_TEXT) this.buf.text += text;

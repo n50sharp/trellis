@@ -70,16 +70,96 @@ export interface ShotRequestMsg {
   quality: number;
 }
 
-export type NodeToExtMsg = SnapshotRequestMsg | ActRequestMsg | ShotRequestMsg;
+/** R79: Learn API capture on an attached tab (CDP Network.*). */
+export interface ExtApiCall {
+  n: number;
+  t: number;
+  dur_ms: number;
+  method: string;
+  url: string;
+  host: string;
+  path: string;
+  resource: "xhr" | "fetch";
+  graphql?: { operation?: string; query_kind?: "query" | "mutation" | "subscription" | "unknown" };
+  write: boolean;
+  status: number;
+  mime: string;
+  request: { headers: Record<string, string>; body?: string; body_sha256?: string };
+  response: { headers: Record<string, string>; body: string; bytes: number; truncated: boolean; sha256: string };
+}
+
+export interface ExtApiCaptureSummary {
+  origin: string;
+  started_at: number;
+  stopped_at: number;
+  seen: number;
+  dropped: Record<string, number>;
+  calls: ExtApiCall[];
+}
+
+export interface LearnApiStartMsg {
+  type: "learn_api_start";
+  req_id: string;
+  tab_id: number;
+  origin: string;
+}
+
+export interface LearnApiStopMsg {
+  type: "learn_api_stop";
+  req_id: string;
+  tab_id: number;
+}
+
+/** R79: Watch me page listener events on an attached tab. */
+export interface ExtRecTarget {
+  role: string;
+  name: string;
+  box?: { x: number; y: number; w: number; h: number };
+  sensitive?: boolean;
+}
+
+export type ExtRecEvent =
+  | { type: "down"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; target?: ExtRecTarget; vw?: number; vh?: number; url?: string }
+  | { type: "select"; x: number; y: number; target?: ExtRecTarget; vw?: number; vh?: number; url?: string }
+  | { type: "key_down"; key: string; text?: string; mods?: number; secret?: boolean; target?: ExtRecTarget; vw?: number; vh?: number; url?: string }
+  | { type: "text"; text: string; secret?: boolean; chars?: number; target?: ExtRecTarget; vw?: number; vh?: number; url?: string }
+  | { type: "wheel"; x: number; y: number; dx: number; dy: number };
+
+export interface LearnRecStartMsg {
+  type: "learn_rec_start";
+  req_id: string;
+  tab_id: number;
+}
+
+export interface LearnRecStopMsg {
+  type: "learn_rec_stop";
+  req_id: string;
+  tab_id: number;
+}
+
+export type NodeToExtMsg =
+  | SnapshotRequestMsg
+  | ActRequestMsg
+  | ShotRequestMsg
+  | LearnApiStartMsg
+  | LearnApiStopMsg
+  | LearnRecStartMsg
+  | LearnRecStopMsg;
 
 export type ExtToNodeMsg =
-  /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request). An older one sends none. */
+  /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request, "learn" = R79). An older one sends none. */
   | { type: "hello"; ext_version: string; browser: string; caps?: string[] }
   | { type: "tab_attached"; tab: AttachedTabInfo }
   | { type: "tab_detached"; tab_id: number }
   | { type: "snapshot_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
   | { type: "act_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
   | { type: "shot_result"; req_id: string; ok: boolean; result?: { jpeg_b64: string; w: number; h: number }; error?: { code: string; message: string } }
+  | { type: "learn_api_start_result"; req_id: string; ok: boolean; error?: { code: string; message: string } }
+  | { type: "learn_api_stop_result"; req_id: string; ok: boolean; result?: ExtApiCaptureSummary; error?: { code: string; message: string } }
+  | { type: "learn_api_call"; tab_id: number; call: ExtApiCall }
+  | { type: "learn_rec_start_result"; req_id: string; ok: boolean; error?: { code: string; message: string } }
+  | { type: "learn_rec_stop_result"; req_id: string; ok: boolean; error?: { code: string; message: string } }
+  | { type: "learn_rec_event"; tab_id: number; event: ExtRecEvent }
   | { type: "frame"; tab_id: number; jpeg_b64: string; w: number; h: number };
 
 export function isLoopbackHost(hostish: string): boolean {

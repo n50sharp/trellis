@@ -22,8 +22,11 @@ import { SkillStore, SKILL_FILE } from "@trellis/skills";
 import {
   ApiLearnService,
   API_CAPTURE_KEEP_MS,
+  API_LEARN_CAP_MS,
+  APPRENTICE_MODE,
   LearnError,
   LearnService,
+  NEEDS_APPRENTICE_MESSAGE,
   handleLearnHttp,
   type ApiCall,
   type ApiCaptureHandle,
@@ -39,10 +42,12 @@ import {
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
+import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
+import { nodeBrowserExt } from "./browser_ext.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
@@ -274,6 +279,8 @@ export interface LearnWiringOptions {
   /** The owner's login for the ledger (human:<login>); default "owner". */
   login?: () => string;
   controller: LearnPaneController | null | undefined;
+  /** R79: optional browser extension service (defaults to nodeBrowserExt()?.service). */
+  browserExt?: BrowserExtService | null;
   stateDir: string | undefined;
   append: LearnStoreOptions["append"];
   settleMs?: number;
@@ -334,12 +341,36 @@ async function purgeCaptures(dir: string, now: number): Promise<void> {
   }
 }
 
-/** Null when this node has no pane controller or no state dir (nothing to watch, nowhere to save). */
+/** Null when this node has no pane controller (or browser extension) or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
-  if (!o.controller || !o.stateDir) return null;
-  const ctl = o.controller;
+  const ext = o.browserExt !== undefined ? o.browserExt : (nodeBrowserExt()?.service ?? null);
+  if ((!o.controller && !ext) || !o.stateDir) return null;
+  const ctl: LearnPaneController = o.controller ?? { list: () => [], get: () => undefined };
   const stateDir = o.stateDir;
-  const panes = learnPanePort(ctl, { ...(o.login ? { login: o.login } : {}) });
+  const basePanes = learnPanePort(ctl, { ...(o.login ? { login: o.login } : {}) });
+  const panes: LearnPanePort = ext
+    ? {
+        ...basePanes,
+        async view(paneId) {
+          if (!ext.isExtId(paneId)) return basePanes.view(paneId);
+          const tab = ext.list().find((t) => t.pane_id === paneId);
+          if (!tab) throw new Error("pane is closed");
+          return { url: tab.url, title: tab.title, viewport: { w: 1280, h: 800 }, refs: [] };
+        },
+        app(paneId) {
+          const local = basePanes.app(paneId);
+          if (local) return local;
+          const tab = ext.list().find((t) => t.pane_id === paneId);
+          return tab ? { name: tab.title || tab.app, origin: tab.url } : null;
+        },
+        async exec(paneId, action, as, note) {
+          if (!ext.isExtId(paneId)) return basePanes.exec(paneId, action, as, note);
+          const req = action.kind === "click" || action.kind === "type" ? agentRequest(action) : action;
+          const out = await ext.act(paneId, as === "owner" ? "owner" : "agent", req as Record<string, unknown>, { intent: "run learned skill" });
+          return agentResult(out);
+        },
+      }
+    : basePanes;
   const service = new LearnService({
     panes,
     store: learnStorePort({ stateDir, append: o.append }),
@@ -358,6 +389,36 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     app: (paneId) => panes.app(paneId),
     approve: apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id }),
     async openCapture(p): Promise<ApiCaptureHandle> {
+      if (ext?.isExtId(p.pane_id)) {
+        const startedAt = now();
+        let seen = 0;
+        const calls: ApiCall[] = [];
+        await ext.startNetCapture(
+          p.pane_id,
+          p.origin,
+          (c) => {
+            seen++;
+            const call = c as unknown as ApiCall;
+            calls.push(call);
+            p.onCall(call);
+          },
+          p.onClosed,
+        );
+        return {
+          async stop() {
+            const res = await ext.stopNetCapture(p.pane_id);
+            return {
+              origin: p.origin,
+              started_at: startedAt,
+              stopped_at: now(),
+              seen: typeof res?.seen === "number" ? res.seen : seen,
+              dropped: (res?.dropped as Record<string, number>) ?? {},
+              calls: Array.isArray(res?.calls) ? (res.calls as ApiCall[]) : calls,
+            };
+          },
+          counts: () => ({ seen, kept: calls.length, dropped: {}, writes: calls.filter((c) => c.write).length }),
+        };
+      }
       const pane = ctl.get(p.pane_id);
       if (!pane) throw new Error("pane is closed");
       if (typeof pane.page.on !== "function") throw new Error("this pane cannot be listened to");
@@ -405,7 +466,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
   const api = new ApiLearnService({ ports, now, ...(o.capMs !== undefined ? { capMs: o.capMs } : {}) });
   // The agent's tool (app_learn): the same service, but an agent only reaches its own panes and sessions.
-  const mine = (agent: string): Set<string> => new Set(ctl.list(agent).map((p) => p.pane_id));
+  const mine = (agent: string): Set<string> =>
+    new Set([...ctl.list(agent).map((p) => p.pane_id), ...(ext ? ext.listFor(ext.missionOfAgent(agent)).map((p) => p.pane_id) : [])]);
   const handler = async (c: AgentLearnCall): Promise<unknown> => {
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
@@ -422,6 +484,113 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
   agentLearnHandler = handler;
   const unStop = o.onStop?.(() => void api.stopAll("node_stop").catch(() => {}));
+
+  // R79: Watch me + Learn API from the browser extension side panel, with Apprentice approval and 10-min cap.
+  const extRec = new Map<string, { sessionId: string; endsAt: string; timer: ReturnType<typeof setTimeout> }>();
+  let recApprovalSeq = 0;
+  const stopExtRec = async (paneId: string, save = true): Promise<Record<string, unknown>> => {
+    const live = extRec.get(paneId);
+    if (!live) throw new LearnError("E_NOT_FOUND", "no Watch me session is running on this tab");
+    extRec.delete(paneId);
+    clearTimeout(live.timer);
+    if (ext) await ext.stopWatchMe(paneId).catch(() => {});
+    const res = await service.stop(live.sessionId, save);
+    return res as unknown as Record<string, unknown>;
+  };
+
+  if (ext) {
+    const capMs = o.capMs ?? API_LEARN_CAP_MS;
+    const machineName = (o.machine ?? (() => "this machine"))();
+    ext.setLearnHandler({
+      status(paneId) {
+        const apiSessions = api.status(paneId).sessions;
+        const recLive = extRec.get(paneId);
+        let recSession: unknown = null;
+        if (recLive) {
+          try {
+            recSession = service.status(recLive.sessionId);
+          } catch {
+            extRec.delete(paneId);
+          }
+        }
+        const pendingApprovals = approvals
+          .pending()
+          .filter((a) => a.task_id.startsWith(`learn-api:${paneId}:`) || a.task_id.startsWith(`learn-rec:${paneId}:`));
+        return {
+          attached: true,
+          pane_id: paneId,
+          mode: ports.mode() ?? null,
+          cap_ms: capMs,
+          api: { learning: apiSessions.length > 0, session: apiSessions[0] ?? null },
+          rec: { recording: recSession !== null, session: recSession, ...(recLive ? { ends_at: recLive.endsAt } : {}) },
+          approvals: pendingApprovals,
+        };
+      },
+      async startApi(paneId, appName) {
+        const session = await api.start({ pane_id: paneId, ...(appName ? { app_name: appName } : {}) });
+        return { session };
+      },
+      async stopApi(paneId) {
+        return (await api.stop(paneId, "owner")) as unknown as Record<string, unknown>;
+      },
+      async startRec(paneId, name, appName) {
+        if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+        if (extRec.has(paneId)) throw new LearnError("E_CONFLICT", "already watching you on this tab; stop that one first");
+        const found = panes.app(paneId);
+        if (!found) throw new LearnError("E_NOT_FOUND", "that tab is not attached");
+        const appLabel = (appName?.trim() || found.name || found.origin).slice(0, 60);
+        const minutes = Math.max(1, Math.round(capMs / 60_000));
+        const task = `learn-rec:${paneId}:${++recApprovalSeq}`;
+        const { decision } = approvals.request({
+          mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
+          task_id: task,
+          minion: machineName,
+          what: `Watch what you do on ${appLabel}, ${machineName}, for up to ${minutes} minutes to save a skill. Password fields are never recorded. Stop any time.`,
+        });
+        const d = await decision;
+        if (d !== "approve") {
+          throw new LearnError("E_DENIED", "the owner did not approve watching this tab; nothing was recorded");
+        }
+        if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+        const session = await service.start({ name, pane_id: paneId, ...(appName ? { app_name: appName } : {}) });
+        try {
+          await ext.startWatchMe(
+            paneId,
+            (ev) => {
+              void service.events(session.id, [ev]).catch(() => {});
+            },
+            () => {
+              void stopExtRec(paneId, false).catch(() => {});
+            },
+          );
+        } catch (err) {
+          await service.stop(session.id, false).catch(() => {});
+          throw err;
+        }
+        const endsAt = new Date(now() + capMs).toISOString();
+        const timer = setTimeout(() => {
+          const st = (() => {
+            try {
+              return service.status(session.id).steps;
+            } catch {
+              return 0;
+            }
+          })();
+          void stopExtRec(paneId, st > 0).catch(() => {});
+        }, capMs);
+        timer.unref?.();
+        extRec.set(paneId, { sessionId: session.id, endsAt, timer });
+        return { session: service.status(session.id), ends_at: endsAt };
+      },
+      async stopRec(paneId, save = true) {
+        return stopExtRec(paneId, save);
+      },
+      decideApproval(id, decision) {
+        return approvals.decide(id, decision, "owner");
+      },
+    });
+  }
+
   const wiring: LearnWiring = {
     service,
     api,
@@ -429,6 +598,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
       if (nodeWiring === wiring) nodeWiring = null;
+      ext?.setLearnHandler(null);
+      for (const live of extRec.values()) clearTimeout(live.timer);
+      extRec.clear();
       unStop?.();
       for (const p of polls) clearInterval(p);
       polls.clear();

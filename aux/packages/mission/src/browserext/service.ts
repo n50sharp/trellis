@@ -85,6 +85,15 @@ export interface ExtActionItem {
   result: "ok" | "failed" | "waiting" | "denied";
 }
 
+export interface BrowserExtLearnHandler {
+  status(paneId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
+  startApi(paneId: string, appName?: string): Promise<Record<string, unknown>>;
+  stopApi(paneId: string): Promise<Record<string, unknown>>;
+  startRec(paneId: string, name: string, appName?: string): Promise<Record<string, unknown>>;
+  stopRec(paneId: string, save?: boolean): Promise<Record<string, unknown>>;
+  decideApproval(id: string, decision: "approve" | "deny"): boolean;
+}
+
 export interface BrowserExtOptions {
   nodeId: string | (() => string);
   /** The mission selected on this node now (Operation page picker); null/absent = none. Read when a tab attaches (late-bindable: bindMission). */
@@ -109,6 +118,16 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
+interface NetCaptureObserver {
+  onCall: (call: Record<string, unknown>) => void;
+  onClosed: () => void;
+}
+
+interface WatchMeObserver {
+  onEvent: (event: Record<string, unknown>) => void;
+  onClosed: () => void;
+}
+
 interface Session {
   id: string;
   token: string;
@@ -120,6 +139,8 @@ interface Session {
   caps?: Set<string>;
   tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission; viewport?: { w: number; h: number } }>;
   pending: Map<string, Pending>;
+  netCaptures: Map<string, NetCaptureObserver>;
+  watchMe: Map<string, WatchMeObserver>;
 }
 
 const norm = (t: string): string => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -171,6 +192,7 @@ export class BrowserExtService {
   private failures: number[] = [];
   private canvas: { main: string | null; second: string | null } = { main: null, second: null };
   private now: () => number;
+  private learn: BrowserExtLearnHandler | null = null;
 
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
@@ -207,7 +229,7 @@ export class BrowserExtService {
     }
     const token = randomBytes(24).toString("base64url");
     const expiresAt = t + SESSION_TTL_MS;
-    this.sessions.set(token, { id: randomUUID().replace(/-/g, "").slice(0, 6), token, expiresAt, tabs: new Map(), pending: new Map() });
+    this.sessions.set(token, { id: randomUUID().replace(/-/g, "").slice(0, 6), token, expiresAt, tabs: new Map(), pending: new Map(), netCaptures: new Map(), watchMe: new Map() });
     return { session_token: token, node_id: this.nodeId, expires_at: new Date(expiresAt).toISOString() };
   }
 
@@ -292,7 +314,11 @@ export class BrowserExtService {
       }
       case "snapshot_result":
       case "act_result":
-      case "shot_result": {
+      case "shot_result":
+      case "learn_api_start_result":
+      case "learn_api_stop_result":
+      case "learn_rec_start_result":
+      case "learn_rec_stop_result": {
         const p = s.pending.get(String(m.req_id ?? ""));
         if (!p) return;
         s.pending.delete(String(m.req_id));
@@ -301,6 +327,30 @@ export class BrowserExtService {
         else {
           const e = (m.error ?? {}) as Record<string, unknown>;
           p.reject(new BrowserExtError(str(e.code, 40) || "E_INTERNAL", str(e.message, 500) || "the browser extension reported an error"));
+        }
+        return;
+      }
+      case "learn_api_call": {
+        const id = String(m.tab_id ?? "");
+        const obs = s.netCaptures.get(id);
+        if (obs && m.call && typeof m.call === "object" && !Array.isArray(m.call)) {
+          try {
+            obs.onCall(m.call as Record<string, unknown>);
+          } catch {
+            /* observer error must not kill session */
+          }
+        }
+        return;
+      }
+      case "learn_rec_event": {
+        const id = String(m.tab_id ?? "");
+        const obs = s.watchMe.get(id);
+        if (obs && m.event && typeof m.event === "object" && !Array.isArray(m.event)) {
+          try {
+            obs.onEvent(m.event as Record<string, unknown>);
+          } catch {
+            /* observer error must not kill session */
+          }
         }
         return;
       }
@@ -324,6 +374,24 @@ export class BrowserExtService {
   private dropTab(s: Session, tabId: string, reason: string): void {
     const pid = this.paneId(s, tabId);
     s.tabs.delete(tabId);
+    const netObs = s.netCaptures.get(tabId);
+    if (netObs) {
+      s.netCaptures.delete(tabId);
+      try {
+        netObs.onClosed();
+      } catch {
+        /* ignore */
+      }
+    }
+    const recObs = s.watchMe.get(tabId);
+    if (recObs) {
+      s.watchMe.delete(tabId);
+      try {
+        recObs.onClosed();
+      } catch {
+        /* ignore */
+      }
+    }
     for (const [rid, p] of s.pending) {
       if (p.paneId === pid) {
         clearTimeout(p.timer);
@@ -492,6 +560,56 @@ export class BrowserExtService {
     return { jpeg, w: Number(r.w) || 0, h: Number(r.h) || 0 };
   }
 
+  /** R79: starts CDP Network capture on an attached tab for Learn API. */
+  async startNetCapture(
+    paneId: string,
+    origin: string,
+    onCall: (call: Record<string, unknown>) => void,
+    onClosed: () => void,
+  ): Promise<void> {
+    const { s, tabId } = this.target(paneId);
+    s.netCaptures.set(tabId, { onCall, onClosed });
+    try {
+      await this.request(s, paneId, { type: "learn_api_start", tab_id: tabIdOut(tabId), origin });
+    } catch (err) {
+      s.netCaptures.delete(tabId);
+      throw err;
+    }
+  }
+
+  /** R79: stops CDP Network capture on an attached tab; returns null if already detached. */
+  async stopNetCapture(paneId: string): Promise<Record<string, unknown> | null> {
+    const f = this.find(paneId);
+    if (!f) return null;
+    f.s.netCaptures.delete(f.tabId);
+    const m = await this.request(f.s, paneId, { type: "learn_api_stop", tab_id: tabIdOut(f.tabId) });
+    return m.result && typeof m.result === "object" ? (m.result as Record<string, unknown>) : null;
+  }
+
+  /** R79: starts Watch me page listener on an attached tab. */
+  async startWatchMe(
+    paneId: string,
+    onEvent: (event: Record<string, unknown>) => void,
+    onClosed: () => void,
+  ): Promise<void> {
+    const { s, tabId } = this.target(paneId);
+    s.watchMe.set(tabId, { onEvent, onClosed });
+    try {
+      await this.request(s, paneId, { type: "learn_rec_start", tab_id: tabIdOut(tabId) });
+    } catch (err) {
+      s.watchMe.delete(tabId);
+      throw err;
+    }
+  }
+
+  /** R79: stops Watch me page listener on an attached tab. */
+  async stopWatchMe(paneId: string): Promise<void> {
+    const f = this.find(paneId);
+    if (!f) return;
+    f.s.watchMe.delete(f.tabId);
+    await this.request(f.s, paneId, { type: "learn_rec_stop", tab_id: tabIdOut(f.tabId) });
+  }
+
   /** Reads the tab: text with refs for act. */
   async snapshot(paneId: string, opts: { full?: boolean } = {}): Promise<{ text: string; url: string; title: string }> {
     const { s, tabId } = this.target(paneId);
@@ -620,6 +738,15 @@ export class BrowserExtService {
       this.o.onError?.(e);
     }
     return view;
+  }
+
+  /** R79: late-binds the node's learn wiring so /mission/api/browser/learn/* routes work from the side panel. */
+  setLearnHandler(h: BrowserExtLearnHandler | null): void {
+    this.learn = h;
+  }
+
+  learnHandler(): BrowserExtLearnHandler | null {
+    return this.learn;
   }
 
   /** Ends every session (node shutdown). */

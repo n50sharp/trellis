@@ -5,9 +5,14 @@ import {
   type ActRequestMsg,
   type AttachedTabInfo,
   buildSessionWsUrl,
+  type ExtApiCaptureSummary,
   ExtError,
   type ExtToNodeMsg,
   isLoopbackHost,
+  type LearnApiStartMsg,
+  type LearnApiStopMsg,
+  type LearnRecStartMsg,
+  type LearnRecStopMsg,
   normalizeNodeOrigin,
   type NodeToExtMsg,
   type PairResult,
@@ -81,6 +86,10 @@ export interface BrowserSessionClientOptions {
   onAct: (req: ActRequestMsg) => Promise<unknown>;
   /** D36: a one-off picture at a given quality for the overlord; an extension without it answers E_BAD_REQUEST. */
   onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
+  onLearnApiStart?: (req: LearnApiStartMsg) => Promise<void>;
+  onLearnApiStop?: (req: LearnApiStopMsg) => Promise<ExtApiCaptureSummary>;
+  onLearnRecStart?: (req: LearnRecStartMsg) => Promise<void>;
+  onLearnRecStop?: (req: LearnRecStopMsg) => Promise<void>;
   onStatusChange?: (status: SessionStatus, detail?: string) => void;
   createWebSocket?: (url: string, protocols: string[]) => WebSocket;
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -157,7 +166,11 @@ export class BrowserSessionClient {
       if (this.ws !== ws) return;
       this.attempt = 0;
       this.setStatus("connected");
-      this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome", ...(this.opts.onShot ? { caps: ["shot"] } : {}) });
+      const caps = [
+        ...(this.opts.onShot ? ["shot"] : []),
+        ...(this.opts.onLearnApiStart ? ["learn"] : []),
+      ];
+      this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome", ...(caps.length ? { caps } : {}) });
       for (const tab of this.opts.getAttachedTabs()) {
         this.send({ type: "tab_attached", tab });
       }
@@ -243,6 +256,70 @@ export class BrowserSessionClient {
       } catch (err) {
         this.send({
           type: "act_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "learn_api_start") {
+      try {
+        if (!this.opts.onLearnApiStart) throw new ExtError("E_BAD_REQUEST", "Learn API is not supported");
+        await this.opts.onLearnApiStart(msg);
+        this.send({ type: "learn_api_start_result", req_id: msg.req_id, ok: true });
+      } catch (err) {
+        this.send({
+          type: "learn_api_start_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "learn_api_stop") {
+      try {
+        if (!this.opts.onLearnApiStop) throw new ExtError("E_BAD_REQUEST", "Learn API is not supported");
+        const result = await this.opts.onLearnApiStop(msg);
+        this.send({ type: "learn_api_stop_result", req_id: msg.req_id, ok: true, result });
+      } catch (err) {
+        this.send({
+          type: "learn_api_stop_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "learn_rec_start") {
+      try {
+        if (!this.opts.onLearnRecStart) throw new ExtError("E_BAD_REQUEST", "Watch me is not supported");
+        await this.opts.onLearnRecStart(msg);
+        this.send({ type: "learn_rec_start_result", req_id: msg.req_id, ok: true });
+      } catch (err) {
+        this.send({
+          type: "learn_rec_start_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "learn_rec_stop") {
+      try {
+        if (!this.opts.onLearnRecStop) throw new ExtError("E_BAD_REQUEST", "Watch me is not supported");
+        await this.opts.onLearnRecStop(msg);
+        this.send({ type: "learn_rec_stop_result", req_id: msg.req_id, ok: true });
+      } catch (err) {
+        this.send({
+          type: "learn_rec_stop_result",
           req_id: msg.req_id,
           ok: false,
           error: {
