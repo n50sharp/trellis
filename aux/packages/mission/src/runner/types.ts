@@ -33,6 +33,13 @@ export interface AppHost {
    * run (an owner-opened app, an attached tab) are never in the list. Nothing else ever closes a mission's apps.
    */
   closeMission?(p: { mission_id: string; sessions: Array<{ agent: string; session_id: string }> }): Promise<string[]>;
+  /** D48: true while the pane is still open; a reused pane the owner closed meanwhile is opened again. Absent: assumed open. */
+  isOpen?(pane_id: string): boolean;
+  /**
+   * D48: the open panes THIS mission has on this machine (the panes its tasks opened and the ones its agents opened in `sessions`),
+   * `app` = the web origin or the desktop command. The agent is told about them so it reuses a pane instead of opening another.
+   */
+  openPanes?(p: { mission_id: string; sessions: Array<{ agent: string; session_id: string }> }): Array<{ pane_id: string; app: string }>;
 }
 
 /** One agent step (a tool batch) as the agent loop reports it. */

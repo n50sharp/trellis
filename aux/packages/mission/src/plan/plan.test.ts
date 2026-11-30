@@ -364,7 +364,7 @@ test("R68: the planner's cleanup:true step reads as a clean-up step and needs no
   assert.match(a.prompts[0]!, /clean-up step/);
 });
 
-test("R68: a clean-up step is created last and for every machine of the plan; other steps' bodies carry no cleanup flag", async () => {
+test("R68 (D48: one task per machine): a clean-up step is the last step of its machine's task and a task of its own for every other machine of the plan", async () => {
   const missions = fakeMissions();
   const tasks = fakeTasks();
   const deps = { missions, fleetStatus: status, runTurn: agent([]).runTurn, tasks };
@@ -377,11 +377,13 @@ test("R68: a clean-up step is created last and for every machine of the plan; ot
   const out = await missionStart(deps, { mission_id: "m-1" });
   assert.deepEqual(out.steps.map((s) => s.step_no), [1, 2, 3]);
   const made = tasks.created as Array<{ assignee: string; body: string; idempotency_key: string }>;
-  assert.deepEqual(made.map((t) => [t.assignee, JSON.parse(t.body).cleanup === true]), [["minion:n1", false], ["minion:n9", false], ["minion:n1", true], ["minion:n9", true]]);
-  assert.equal(made[3]!.idempotency_key, "m-1/3/minion:n9");
+  assert.deepEqual(made.map((t) => [t.assignee, JSON.parse(t.body).cleanup === true]), [["minion:n1", false], ["minion:n9", false], ["minion:n9", true]]);
+  assert.deepEqual(JSON.parse(made[0]!.body).steps, ["Open the map", "Step 3: clean up"]);
+  assert.equal(JSON.parse(made[0]!.body).cleanup_last, true);
+  assert.equal(made[2]!.idempotency_key, "m-1/3/minion:n9");
   // starting again creates nothing new
   const again = await missionStart(deps, { mission_id: "m-1" });
-  assert.equal(tasks.created.length, 4);
+  assert.equal(tasks.created.length, 3);
   assert.deepEqual(again.steps.map((s) => s.task_id), out.steps.map((s) => s.task_id));
 });
 
@@ -395,8 +397,9 @@ test("R68: a clean-up step with a capability step in the plan goes to every onli
   ];
   await missionStart({ missions, fleetStatus: status, runTurn: agent([]).runTurn, tasks }, { mission_id: "m-1" });
   const made = tasks.created as Array<{ assignee: string; body: string }>;
-  assert.deepEqual(made.map((t) => t.assignee), ["capability:web", "capability:web", "minion:n1"]);
-  assert.equal(JSON.parse(made[2]!.body).cleanup, true);
+  assert.deepEqual(made.map((t) => t.assignee), ["capability:web", "minion:n1"]);
+  assert.deepEqual(JSON.parse(made[0]!.body).steps, ["Open the map", "close the apps"]);
+  assert.equal(JSON.parse(made[1]!.body).cleanup, true);
 });
 
 test("R68: takeWork on a clean-up instruction goes to every online machine with cleanup set; any other instruction to one", async () => {
@@ -411,4 +414,92 @@ test("R68: takeWork on a clean-up instruction goes to every online machine with 
   await takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n1", instruction: "check the disk", nonce: "d" });
   assert.equal(tasks.created.length, 3);
   assert.equal("cleanup" in JSON.parse(String((tasks.created[2] as { body: string }).body)), false);
+});
+
+// ---- v0.11.1 D48 (Cheng 30 Nov, testrun 6): a machine's steps are ONE ordered task, clean-up last -------------------
+const TESTRUN6 = ["Open the console", "Open the Agents page", "Read the #scribe model", "Report to the overlord", "Step 5: clean up"];
+function testrun6Rows(assignee = "minion:n1"): MissionStepRow[] {
+  return TESTRUN6.map((instruction, i) => ({ step_no: i + 1, task_id: null, assignee, app_origin: APP, instruction }));
+}
+
+test("D48 repro (planned start): the owner's 5 steps for one machine make ONE task, steps in order, clean-up last", async () => {
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  missions.m.state = "planned";
+  missions.rows = testrun6Rows();
+  const out = await missionStart({ missions, fleetStatus: status, runTurn: agent([]).runTurn, tasks }, { mission_id: "m-1" });
+  assert.equal(tasks.created.length, 1, "before the fix this made 5 tasks, one per step, and the machine ran them in arrival order");
+  const made = tasks.created[0] as { assignee: string; body: string; idempotency_key: string };
+  assert.equal(made.assignee, "minion:n1");
+  const body = JSON.parse(made.body);
+  assert.deepEqual(body.steps, TESTRUN6);
+  assert.equal(body.cleanup_last, true);
+  assert.equal(body.cleanup, undefined, "it is not a pure clean-up task: the machine's work runs first");
+  assert.equal(body.app_origin, APP);
+  // every step -> task link points at the one task
+  assert.deepEqual(out.steps.map((s) => [s.step_no, s.task_id]), [[1, "t-1"], [2, "t-1"], [3, "t-1"], [4, "t-1"], [5, "t-1"]]);
+  assert.deepEqual(missions.rows.map((r) => r.task_id), ["t-1", "t-1", "t-1", "t-1", "t-1"]);
+  // starting again creates nothing new
+  await missionStart({ missions, fleetStatus: status, runTurn: agent([]).runTurn, tasks }, { mission_id: "m-1" });
+  assert.equal(tasks.created.length, 1);
+});
+
+test("D48: the steps are ordered by step number even when the plan rows come unsorted; clean-up is last even if written earlier", async () => {
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  missions.m.state = "planned";
+  const rows = testrun6Rows();
+  missions.rows = [rows[4]!, rows[2]!, rows[0]!, rows[3]!, rows[1]!];
+  await missionStart({ missions, fleetStatus: status, runTurn: agent([]).runTurn, tasks }, { mission_id: "m-1" });
+  assert.deepEqual(JSON.parse(String(tasks.created[0]!.body)).steps, TESTRUN6);
+  // a clean-up written as step 2 still runs last
+  const m2 = fakeMissions();
+  const t2 = fakeTasks();
+  m2.m.state = "planned";
+  m2.rows = [
+    { step_no: 1, task_id: null, assignee: "minion:n1", app_origin: APP, instruction: "Open the map" },
+    { step_no: 2, task_id: null, assignee: "minion:n1", app_origin: APP, instruction: "close the apps" },
+    { step_no: 3, task_id: null, assignee: "minion:n1", app_origin: APP, instruction: "Check the ships" },
+  ];
+  await missionStart({ missions: m2, fleetStatus: status, runTurn: agent([]).runTurn, tasks: t2 }, { mission_id: "m-1" });
+  assert.deepEqual(JSON.parse(String(t2.created[0]!.body)).steps, ["Open the map", "Check the ships", "close the apps"]);
+});
+
+test("D48: two machines get one task each; a machine with no clean-up step of its own still gets the clean-up (R68), after its work", async () => {
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  missions.m.state = "planned";
+  missions.rows = [
+    { step_no: 1, task_id: null, assignee: "minion:n1", app_origin: APP, instruction: "Open the map" },
+    { step_no: 2, task_id: null, assignee: "minion:n9", app_origin: APP, instruction: "Check the ships" },
+    { step_no: 3, task_id: null, assignee: "minion:n1", app_origin: APP, instruction: "List the alarms" },
+    { step_no: 4, task_id: null, assignee: "minion:n9", app_origin: APP, instruction: "Read the log" },
+    { step_no: 5, task_id: null, assignee: "minion:n1", app_origin: APP, instruction: "Step 5: clean up" },
+  ];
+  const out = await missionStart({ missions, fleetStatus: status, runTurn: agent([]).runTurn, tasks }, { mission_id: "m-1" });
+  const made = tasks.created as Array<{ assignee: string; body: string; idempotency_key: string }>;
+  assert.deepEqual(made.map((t) => t.assignee), ["minion:n1", "minion:n9", "minion:n9"]);
+  assert.deepEqual(JSON.parse(made[0]!.body).steps, ["Open the map", "List the alarms", "Step 5: clean up"]);
+  assert.equal(JSON.parse(made[0]!.body).cleanup_last, true);
+  assert.deepEqual(JSON.parse(made[1]!.body).steps, ["Check the ships", "Read the log"]);
+  assert.equal(JSON.parse(made[1]!.body).cleanup_last, undefined);
+  assert.equal(JSON.parse(made[2]!.body).cleanup, true, "n9's own clean-up task runs last in its queue");
+  assert.equal(made[2]!.idempotency_key, "m-1/5/minion:n9");
+  assert.deepEqual(out.steps.map((s) => [s.step_no, s.task_id]), [[1, "t-1"], [2, "t-2"], [3, "t-1"], [4, "t-2"], [5, "t-1"]]);
+});
+
+test("D48: takeWork with steps whose last step is a clean-up carries them in one body and sends the clean-up to the other online machines", async () => {
+  const { takeWork } = await import("./index.ts");
+  const missions = fakeMissions();
+  const tasks = fakeTasks();
+  missions.m.state = "running";
+  const steps = ["Open the console", "Read the model", "clean up"];
+  await takeWork({ missions, tasks, fleetStatus: status } as never, { mission_id: "m-1", assignee: "minion:n7", instruction: "the owner's steps", steps, nonce: "x" });
+  const made = tasks.created as Array<{ assignee: string; body: string }>;
+  assert.deepEqual(made.map((t) => t.assignee), ["minion:n7", "minion:n1"]);
+  const b0 = JSON.parse(made[0]!.body);
+  assert.deepEqual(b0.steps, steps);
+  assert.equal(b0.cleanup_last, true);
+  assert.equal(b0.cleanup, undefined);
+  assert.equal(JSON.parse(made[1]!.body).cleanup, true);
 });

@@ -2,6 +2,8 @@
 // minion, seeded from the body of each claimed mission task (task.assign) and updated by the O2M mission.mode kind
 // (newest seq wins), and installs ONE ModeGate on the pane controller. A mode change applies to the next act.
 // The gate reads ActInfo.mission_id; an act without one (an unstamped pane) gets no mode (today's behaviour).
+// D48 (v0.11.1): the same mission.mode push carries `ended: true` when the mission is done, failed or archived; the node then
+// closes the mission's panes (onMissionEnded -> MissionRunner.endMission -> AppHost.closeMission).
 // R73 (Cheng 30 Nov): approval is per RUN, not per act. Apprentice asks the owner before a task is carried out
 // (mission/src/runner/run.ts, run_approvals.ts); Operator and Supervisor never ask on a minion. So the gate allows every
 // act and only records the mode (and the SOP name of a hit) on the pane_action. The mode is shown, never chosen, here.
@@ -37,6 +39,21 @@ export function feedLocalMode(kind: "task.assign" | "mission.mode", payload: unk
   for (const f of localFeeds) f(kind, payload);
 }
 
+/**
+ * D48: who wants to know that a mission ended (the mission.mode push with `ended: true`) or changed its mode. The mission runner of
+ * this node registers here (missions.ts localMissionRunner): it closes the mission's panes and forgets its approval.
+ */
+const endHandlers = new Set<(mission_id: string) => unknown>();
+const modeHandlers = new Set<(mission_id: string, mode: string) => unknown>();
+export function onMissionEnded(h: (mission_id: string) => unknown): Disposer {
+  endHandlers.add(h);
+  return () => void endHandlers.delete(h);
+}
+export function onMissionMode(h: (mission_id: string, mode: string) => unknown): Disposer {
+  modeHandlers.add(h);
+  return () => void modeHandlers.delete(h);
+}
+
 export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Disposer {
   const modes = new Map<string, MissionMode>();
 
@@ -46,6 +63,13 @@ export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Di
     if (cur && seq < cur.seq) return;
     modes.set(missionId, { mode, sop_allow: entries(sopAllow), seq });
     runApprovals.setMissionMode(missionId, mode);
+    for (const h of modeHandlers) {
+      try {
+        void Promise.resolve(h(missionId, mode)).catch(deps.onError);
+      } catch (err) {
+        deps.onError(err);
+      }
+    }
   };
 
   const gate: ModeGate = (act: ActInfo): ModeDecision => {
@@ -67,6 +91,18 @@ export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Di
       const p = obj(payload);
       if (!p) return;
       if (kind === "mission.mode") {
+        // D48: the overlord says the mission ended (done, failed or archived): its panes on this machine close. No new fleet kind: the same push.
+        if (p.ended === true && typeof p.mission_id === "string" && p.mission_id) {
+          modes.delete(p.mission_id);
+          for (const h of endHandlers) {
+            try {
+              void Promise.resolve(h(p.mission_id)).catch(deps.onError);
+            } catch (err) {
+              deps.onError(err);
+            }
+          }
+          return;
+        }
         set(p.mission_id, p.mode, p.sop_allow, typeof p.seq === "number" ? p.seq : 0);
         return;
       }

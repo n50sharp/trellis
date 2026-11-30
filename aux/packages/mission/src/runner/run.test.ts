@@ -542,7 +542,7 @@ test("R68: a run that opened apps and has no clean-up step closes nothing", asyn
   await h.runner.assign(webTask("t2"));
   await h.runner.idle();
   await tick();
-  assert.equal(h.opened.length, 2);
+  assert.equal(h.opened.length, 1, "D48: the second task of the mission reuses the first task's pane on the same app");
   assert.deepEqual(h.closed, []);
   assert.deepEqual(h.cleanups, []);
 });
@@ -599,4 +599,250 @@ test("R68: the clean-up step runs after the mission's other task here has ended"
   await h.runner.idle();
   await tick();
   assert.deepEqual(h.closed, ["pane-1"]);
+});
+
+// ---- v0.11.1 D48 + D49 (Cheng 30 Nov, testrun 6): one approval, one pane per app, the steps of a machine as ONE ordered task ----
+const TESTRUN6 = ["Open the console", "Open the Agents page", "Read the #scribe model", "Report to the overlord", "Step 5: clean up"];
+function stepsTask(id: string, steps: string[], extra: Record<string, unknown> = {}, mission = "mis-1") {
+  return {
+    task_id: id,
+    run_id: `run-${id}`,
+    mission_id: mission,
+    app: { app_id: "app-1", source: "web", origin: "http://app.test:4173", name: "Tracker" },
+    body: JSON.stringify({ mission_id: mission, app_origin: "http://app.test:4173", instruction: "Do these steps in this order, one after the other.", steps, ...extra }),
+  } as never;
+}
+const promptOf = (h: Harness, i = 0) => String((h.turns[i] as { prompt?: string; text?: string }).prompt ?? (h.turns[i] as { text?: string }).text ?? JSON.stringify(h.turns[i]));
+
+test("D48: one approval per mission run on a machine: the second task of the mission starts without asking again", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  await h.runner.assign(modeTask("ap1", "advisor"));
+  await tick();
+  await tick();
+  const [w] = runApprovals.pending("mis-advisor");
+  assert.ok(w);
+  runApprovals.decide(w!.id, "approve");
+  await h.runner.idle();
+  await tick();
+  await h.runner.assign(modeTask("ap2", "advisor"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(runApprovals.pending("mis-advisor").length, 0, "no second question");
+  assert.equal(h.turns.length, 2, "both tasks ran");
+  assert.equal(h.sent.filter((s) => s.kind === "task.progress" && /Waiting for the owner's approval/.test(String(s.payload["text"]))).length, 1);
+});
+
+test("D48: tasks that arrive together share ONE approval question", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  const m = "mis-advisor-2";
+  runApprovals.setMissionMode(m, "advisor");
+  const t = (id: string) => ({ ...modeTask(id, "advisor"), mission_id: m, body: JSON.stringify({ ...JSON.parse(modeTask(id, "advisor").body), mission_id: m }) });
+  await h.runner.assign(t("b1"));
+  await h.runner.assign(t("b2"));
+  await tick();
+  await tick();
+  assert.equal(runApprovals.pending(m).length, 1);
+  runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.turns.length, 2);
+});
+
+test("D48: a Deny still blocks, and the next task of the mission asks again", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  const m = "mis-deny-again";
+  runApprovals.setMissionMode(m, "advisor");
+  const t = (id: string) => ({ ...webTask(id), mission_id: m, body: JSON.stringify({ ...JSON.parse(webTask(id).body), mission_id: m }) });
+  await h.runner.assign(t("d1"));
+  await tick();
+  await tick();
+  runApprovals.decide(runApprovals.pending(m)[0]!.id, "deny");
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.sent.find((s) => s.kind === "task.blocked")?.payload["block_reason"], BLOCK_OWNER_DENIED);
+  await h.runner.assign(t("d2"));
+  await tick();
+  await tick();
+  assert.equal(runApprovals.pending(m).length, 1, "a Deny is not remembered as an approval");
+  runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
+  await h.runner.idle();
+});
+
+test("D48: the approval ends when the mission's mode changes, and when the mission ends", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  const m = "mis-mode-change";
+  runApprovals.setMissionMode(m, "advisor");
+  const t = (id: string) => ({ ...webTask(id), mission_id: m, body: JSON.stringify({ ...JSON.parse(webTask(id).body), mission_id: m }) });
+  await h.runner.assign(t("m1"));
+  await tick();
+  await tick();
+  runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
+  await h.runner.idle();
+  await tick();
+  // the owner switches to Operator and back to Apprentice: the earlier approval no longer counts
+  runApprovals.setMissionMode(m, "operator");
+  h.mr.modeChanged(m, "operator");
+  runApprovals.setMissionMode(m, "advisor");
+  h.mr.modeChanged(m, "advisor");
+  await h.runner.assign(t("m2"));
+  await tick();
+  await tick();
+  assert.equal(runApprovals.pending(m).length, 1, "asks again after a mode change");
+  runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
+  await h.runner.idle();
+  await tick();
+  // the mission ends: the approval is forgotten
+  await h.mr.endMission(m);
+  await h.runner.assign(t("m3"));
+  await tick();
+  await tick();
+  assert.equal(runApprovals.pending(m).length, 1, "asks again after the mission ended");
+  runApprovals.decide(runApprovals.pending(m)[0]!.id, "approve");
+  await h.runner.idle();
+});
+
+test("D48: the second task of a mission reuses the first pane (host.open called once); another mission opens its own", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }));
+  await h.runner.assign(webTask("p1"));
+  await h.runner.idle();
+  await tick();
+  await h.runner.assign(webTask("p2"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 1, "host.open once for two tasks");
+  assert.match(promptOf(h, 1), /pane pane-1/, "the second task is given the same pane");
+  const t4 = { ...webTask("p4"), mission_id: "mis-2", body: JSON.stringify({ ...JSON.parse(webTask("p4").body), mission_id: "mis-2" }) };
+  await h.runner.assign(t4);
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 2, "another mission has its own pane");
+});
+
+test("D48: a reused pane the owner closed meanwhile is opened again; so is the app after the clean-up step", async () => {
+  const gone = new Set<string>();
+  // this harness's host also tells whether a pane is still open
+  const h2 = await setupWithIsOpen((id) => !gone.has(id));
+  await h2.runner.assign(webTask("q1"));
+  await h2.runner.idle();
+  await tick();
+  gone.add("pane-1");
+  await h2.runner.assign(webTask("q2"));
+  await h2.runner.idle();
+  await tick();
+  assert.equal(h2.opened.length, 2, "the first pane was closed: a new one is opened");
+  await h2.runner.assign(cleanupTask("q-clean"));
+  await h2.runner.idle();
+  await tick();
+  await h2.runner.assign(webTask("q3"));
+  await h2.runner.idle();
+  await tick();
+  assert.equal(h2.opened.length, 3, "after the clean-up step the mission's apps are gone: a later task opens a new one");
+});
+
+function setupWithIsOpen(isOpen: (id: string) => boolean) {
+  const opened: Array<Record<string, unknown>> = [];
+  const sender: minion.FleetSender = { send: async () => {} };
+  const mr = createMissionRunner({
+    host: {
+      open: async (p) => (opened.push({ ...p }), { pane_id: `pane-${opened.length}` }),
+      close: async () => {},
+      closeMission: async () => [],
+      isOpen,
+    },
+    agent: { runTurn: async () => ({ stop_reason: "end", text: "done" }) },
+    allowOrigin: (o) => o === "http://app.test:4173",
+    storeBlob: async (text) => `sha256:${Buffer.from(text).toString("hex").slice(0, 16)}`,
+    sender,
+  });
+  const runner = new minion.TaskRunner({
+    sender: mr.sender(sender),
+    agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => {} }),
+    defaultAgent: "m1",
+    storeResult: mr.storeResult(async () => "sha256:plain"),
+    scheduleEvery: () => () => {},
+  });
+  mr.install(runner);
+  return { opened, runner, mr };
+}
+
+test("D48: the agent is told which apps of the mission are already open, so its own pane_open is not needed twice", async () => {
+  const opened: Array<Record<string, unknown>> = [];
+  const turns: MissionTurnRequest[] = [];
+  const sender: minion.FleetSender = { send: async () => {} };
+  const mr = createMissionRunner({
+    host: {
+      open: async (p) => (opened.push({ ...p }), { pane_id: `pane-${opened.length}` }),
+      close: async () => {},
+      openPanes: () => [{ pane_id: "agent-pane-7", app: "https://scribe.example" }, { pane_id: "pane-1", app: "http://app.test:4173" }],
+    },
+    agent: { runTurn: async (req) => (turns.push(req), { stop_reason: "end", text: "done" }) },
+    allowOrigin: (o) => o === "http://app.test:4173",
+    storeBlob: async () => "sha256:x",
+    sender,
+  });
+  const runner = new minion.TaskRunner({
+    sender: mr.sender(sender),
+    agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => {} }),
+    defaultAgent: "m1",
+    storeResult: mr.storeResult(async () => "sha256:plain"),
+    scheduleEvery: () => () => {},
+  });
+  mr.install(runner);
+  await runner.assign(webTask("r1"));
+  await runner.idle();
+  await tick();
+  const prompt = String((turns[0] as { prompt?: string; text?: string }).prompt ?? (turns[0] as { text?: string }).text);
+  assert.match(prompt, /already has these apps open on this machine: https:\/\/scribe\.example \(pane agent-pane-7\)/);
+  assert.doesNotMatch(prompt, /pane-1\)/, "its own pane is stated once, on the 'Your app' line");
+  assert.match(prompt, /never open the same app a second time with pane_open/);
+});
+
+test("D48 repro (testrun 6): the 5 owner steps for one machine run as ONE task, in order, one pane, one approval; the clean-up closes the pane at the end", async () => {
+  const seen: string[] = [];
+  const h = await setup(async (req) => {
+    seen.push(String((req as { text?: string }).text ?? ""));
+    return { stop_reason: "end", text: "the model is nous:deepseek/deepseek-v4-flash-0731" };
+  }, { node: "effibit01" });
+  await h.runner.assign(stepsTask("one", TESTRUN6, { cleanup_last: true }));
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.turns.length, 1, "one agent turn for the 5 steps");
+  assert.equal(h.opened.length, 1, "one pane");
+  const prompt = promptOf(h);
+  const at = ["1. Open the console", "2. Open the Agents page", "3. Read the #scribe model", "4. Report to the overlord"].map((s) => prompt.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), "the four work steps are in the prompt");
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in the owner's order");
+  assert.doesNotMatch(prompt, /5\. Step 5: clean up/, "the clean-up is not left to the agent");
+  assert.match(prompt, /last step \("Step 5: clean up"\) is done for you when the steps above end/);
+  // the pane closed when the steps ended (the clean-up step)
+  assert.deepEqual(h.closed, ["pane-1"]);
+  assert.equal(h.cleanups.length, 1);
+  const result = h.sent.find((s) => s.kind === "task.result");
+  assert.ok(result);
+  assert.match(String(result!.payload["text"]), /Clean-up: closed 1 app this mission opened/);
+});
+
+test("D48: a task whose steps failed does not run its clean-up (the apps stay for the owner to look at)", async () => {
+  const h = await setup(async () => ({ stop_reason: "error", detail: "boom" }));
+  await h.runner.assign(stepsTask("two", TESTRUN6, { cleanup_last: true }));
+  await h.runner.idle();
+  await tick();
+  assert.deepEqual(h.closed, []);
+  assert.deepEqual(h.cleanups, []);
+});
+
+test("D48: endMission closes only that mission's panes and forgets its panes", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }));
+  await h.runner.assign(webTask("e1"));
+  await h.runner.idle();
+  await tick();
+  h.mine.set("mis-2", ["other-mission-pane"]);
+  const closed = await h.mr.endMission("mis-1");
+  assert.deepEqual(closed, ["pane-1"]);
+  assert.deepEqual(h.cleanups.map((c) => c.mission_id), ["mis-1"]);
+  assert.deepEqual(h.closed, ["pane-1"], "mis-2's pane stays");
+  await h.runner.assign(webTask("e2"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 2, "after the mission ended its pane is not reused");
 });

@@ -34,7 +34,8 @@ import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
 import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
-import { wireTrustOverlord } from "./wire_trust_overlord.ts";
+import { endedMissionOf, wireTrustOverlord } from "./wire_trust_overlord.ts";
+import { onMissionEnded, onMissionMode } from "./wire_trust_minion.ts";
 import type { Modes } from "../../mission/src/trust/modes.ts";
 import { wireTailOverlord } from "./wire_tail_overlord.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
@@ -266,6 +267,10 @@ function localMissionRunner(
     return res;
   };
   const unhook = onTask(hook);
+  // D48: the overlord says a mission ended (mission.mode push with `ended`): its panes on this machine close and its approval is forgotten;
+  // a mode change forgets an approval given under the old mode.
+  const unEnded = onMissionEnded((mission_id) => runner.endMission(mission_id));
+  const unMode = onMissionMode((mission_id, mode) => runner.modeChanged(mission_id, mode));
   const handlers: Record<string, Handler> = {
     ...findingToolHandlers({ core: port, ...(ctx.pane ? { pane: ctx.pane } : {}), context: () => current }),
   };
@@ -273,7 +278,7 @@ function localMissionRunner(
     const entry = activeByTask.get(taskId);
     if (entry && cancelLocalTurn) await cancelLocalTurn(entry.agent, entry.session_id);
   };
-  return { runner, hook, handlers, cancelTask, stop: unhook };
+  return { runner, hook, handlers, cancelTask, stop: () => (unhook(), unEnded(), unMode()) };
 }
 
 function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
@@ -712,6 +717,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (task_id && p.state === "open") projection.setOpenAction(task_id, `alert:${p.id}`, `ev:${p.event_id}`);
     }
     await chat.apply(ev as never);
+    // D48: the mission ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
+    const ended = ev.imported !== 1 ? endedMissionOf(ev) : undefined;
+    if (ended) void unwireTrust.missionEnded(ended).catch(onError);
     if ((JUDGE_EVENT_KINDS as readonly string[]).includes(ev.kind)) {
       judge.book.apply({ kind: ev.kind, event_id: ev.event_id, seq: ev.seq, payload: (ev.payload ?? {}) as Record<string, unknown> });
     }
@@ -803,6 +811,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ...(ctx.runTurn ? { runTurn: (prompt: string) => ctx.runTurn!({ mission_id: "trust", prompt, attempt: 1 }).then((r) => r.text) } : {}),
   });
   trustModes = unwireTrust.modes;
+  void unwireTrust.sweepEnded().catch(onError); // D48: panes left by missions that ended before this start close too
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),

@@ -1,8 +1,8 @@
 // T104 step 3: edit the plan and fan it out (specs/009-missions/spec.md design decisions 1 and 4, scenarios 1
 // and 2; plan.md D2). `mission_planned` holds the plan; while the mission is `planned` the owner may replace its
 // steps (mission.plan_edit, a new mission_planned revision, same checks as the planner's reply). mission.start
-// creates one E31 task per step (idempotency key `<mission_id>/<step_no>`, body carries mission_id, app_origin and
-// instruction), records the step -> task links as a final plan revision and moves the mission to `running`.
+// creates one E31 task per MACHINE (v0.11.1 D48: idempotency key `<mission_id>/<first step_no>`, body carries mission_id,
+// app_origin and instruction, plus the ordered `steps` when a machine has several), records the step -> task links as a final plan revision and moves the mission to `running`.
 // No approval step beyond pressing start. Starting again returns the same task ids (the E31 key dedupes).
 // R68: a clean-up step the owner wrote is created last and for every machine (body.cleanup = true).
 
@@ -76,21 +76,29 @@ function appRecord(app: AppRecord | undefined, app_origin: string): Record<strin
   return { app_id: app_origin, source: "web", origin: app_origin };
 }
 
-/** The other machines a clean-up step also goes to (the step's own machine already has it). */
-async function cleanupMachines(deps: FanoutDeps, own: string, work: MissionStepRow[]): Promise<string[]> {
-  const out = new Set(work.map((r) => r.assignee).filter((a) => a.startsWith("minion:")));
-  if (own.startsWith("capability:") || work.some((r) => r.assignee.startsWith("capability:"))) {
+/** What the one task of a machine says when it carries several steps (the steps themselves ride in body.steps, in order). */
+export const ORDERED_STEPS_INSTRUCTION = "Do these steps in this order, one after the other. Do not skip or reorder them.";
+
+/** The machines a clean-up also goes to: the machines the plan's work names (every online machine when a capability step is in it), minus those that already hold it. */
+async function cleanupMachines(deps: FanoutDeps, groups: Map<string, MissionStepRow[]>, cleaned: Set<string>): Promise<string[]> {
+  const out = new Set([...groups.keys()].filter((a) => a.startsWith("minion:")));
+  if ([...groups.keys()].some((a) => a.startsWith("capability:"))) {
     try {
       for (const m of onlineMinions(await deps.fleetStatus())) out.add(`minion:${m.node_id}`);
     } catch {
       /* the machines the plan names still get it */
     }
   }
-  out.delete(own);
+  for (const a of cleaned) out.delete(a);
   return [...out];
 }
 
-/** mission.start: one E31 task per planned step, then the mission moves to running. */
+/**
+ * mission.start: ONE E31 task per machine (v0.11.1 D48, Cheng 30 Nov on testrun 6). A machine runs its tasks in arrival order and
+ * a model may reorder them, so the owner's steps for one machine are one task: body.steps holds them in step order and a clean-up
+ * step goes last (body.cleanup_last: the machine closes what this mission opened when the steps end). The step -> task links all
+ * point at that task. A machine that only gets a clean-up (R68) gets a task of its own, created after the work tasks.
+ */
 export async function missionStart(deps: FanoutDeps, params: StartParams): Promise<{ state: string; steps: StartedStep[] }> {
   const mission_id = params.mission_id;
   const { mission, tasks: rows } = deps.missions.get({ mission_id });
@@ -98,37 +106,53 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     throw new Error(`mission ${mission_id} is ${mission.state}; only a planned mission can start`);
   }
   if (rows.length === 0) throw new Error(`mission ${mission_id} has no planned steps`);
-  const started: StartedStep[] = [];
   const ordered = [...rows].sort((a, b) => a.step_no - b.step_no);
-  // R68: a clean-up step the owner wrote goes last and to every machine (the machines' queues are in order, so it runs after
-  // the machine's own steps). The other steps' machines come from the plan; a capability: step may land anywhere, so then
-  // every online machine gets it. Each machine closes only the apps THIS mission opened there.
-  const cleanup = ordered.filter((r) => isCleanupStep(r.instruction));
-  const work = ordered.filter((r) => !isCleanupStep(r.instruction));
-  const create = async (row: MissionStepRow, assignee: string, key: string): Promise<{ task: { task_id: string }; created: boolean }> => {
-    const app_origin = row.app_origin ?? row.app_id ?? "";
+  // The machine's steps in the owner's order, with every clean-up step after the rest.
+  const groups = new Map<string, MissionStepRow[]>();
+  for (const row of ordered) groups.set(row.assignee, [...(groups.get(row.assignee) ?? []), row]);
+  for (const [assignee, list] of groups) groups.set(assignee, [...list.filter((r) => !isCleanupStep(r.instruction)), ...list.filter((r) => isCleanupStep(r.instruction))]);
+
+  const trustOf = (assignee: string): Record<string, unknown> => {
     const minion = assignee.startsWith("minion:") ? assignee.slice("minion:".length) : undefined;
-    const trust = deps.modes
-      ? { mode: deps.modes.effective(mission_id, minion), sop_allow: deps.modes.allow(mission_id, minion) }
-      : {};
-    return deps.tasks.create({
-      idempotency_key: key,
-      title: `${mission_id} step ${row.step_no}: ${row.instruction.slice(0, 80)}`,
-      body: JSON.stringify({ mission_id, app_origin, instruction: row.instruction, ...(isCleanupStep(row.instruction) ? { cleanup: true } : {}), ...trust }),
-      assignee,
-      mission_id,
-      app: appRecord(appFor(mission.apps, app_origin), app_origin),
-    });
+    return deps.modes ? { mode: deps.modes.effective(mission_id, minion), sop_allow: deps.modes.allow(mission_id, minion) } : {};
   };
-  for (const row of [...work, ...cleanup]) {
-    const res = await create(row, row.assignee, stepKey(mission_id, row.step_no));
-    started.push({ step_no: row.step_no, task_id: res.task.task_id, created: res.created });
-    if (!isCleanupStep(row.instruction)) continue;
-    for (const assignee of await cleanupMachines(deps, row.assignee, work)) {
-      await create(row, assignee, `${stepKey(mission_id, row.step_no)}/${assignee}`);
+  const create = async (title: string, body: Record<string, unknown>, assignee: string, key: string, app_origin: string) =>
+    deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify(body), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin) });
+
+  const taskOf = new Map<number, { task_id: string; created: boolean }>();
+  const cleaned = new Set<string>();
+  for (const [assignee, list] of groups) {
+    const first = list[0]!;
+    const lead = list.find((r) => !isCleanupStep(r.instruction)) ?? first;
+    const app_origin = lead.app_origin ?? lead.app_id ?? "";
+    const hasCleanup = list.some((r) => isCleanupStep(r.instruction));
+    const hasWork = list.some((r) => !isCleanupStep(r.instruction));
+    if (hasCleanup) cleaned.add(assignee);
+    const key = stepKey(mission_id, Math.min(...list.map((r) => r.step_no)));
+    let res;
+    if (list.length === 1) {
+      res = await create(`${mission_id} step ${first.step_no}: ${first.instruction.slice(0, 80)}`, { mission_id, app_origin, instruction: first.instruction, ...(isCleanupStep(first.instruction) ? { cleanup: true } : {}), ...trustOf(assignee) }, assignee, key, app_origin);
+    } else {
+      const steps = list.map((r) => r.instruction);
+      res = await create(
+        `${mission_id} steps ${list.map((r) => r.step_no).sort((a, b) => a - b).join(", ")}: ${first.instruction.slice(0, 60)}`,
+        { mission_id, app_origin, instruction: ORDERED_STEPS_INSTRUCTION, steps, ...(hasCleanup && hasWork ? { cleanup_last: true } : {}), ...(hasCleanup && !hasWork ? { cleanup: true } : {}), ...trustOf(assignee) },
+        assignee,
+        key,
+        app_origin,
+      );
+    }
+    for (const r of list) taskOf.set(r.step_no, { task_id: res.task.task_id, created: res.created });
+  }
+  // R68: a clean-up step the owner wrote also goes to the other machines of the plan (a capability: step may land anywhere, so then
+  // every online machine); each closes only the apps THIS mission opened there. Created after every work task: queues are in order.
+  const cleanupRow = ordered.find((r) => isCleanupStep(r.instruction));
+  if (cleanupRow) {
+    for (const assignee of await cleanupMachines(deps, groups, cleaned)) {
+      await create(`${mission_id} step ${cleanupRow.step_no}: ${cleanupRow.instruction.slice(0, 80)}`, { mission_id, app_origin: cleanupRow.app_origin ?? cleanupRow.app_id ?? "", instruction: cleanupRow.instruction, cleanup: true, ...trustOf(assignee) }, assignee, `${stepKey(mission_id, cleanupRow.step_no)}/${assignee}`, cleanupRow.app_origin ?? cleanupRow.app_id ?? "");
     }
   }
-  started.sort((a, b) => a.step_no - b.step_no);
+  const started: StartedStep[] = ordered.map((r) => ({ step_no: r.step_no, task_id: taskOf.get(r.step_no)!.task_id, created: taskOf.get(r.step_no)!.created }));
   if (mission.state === "planned") {
     const ids = new Map(started.map((s) => [s.step_no, s.task_id]));
     await deps.missions.record("mission_planned", {

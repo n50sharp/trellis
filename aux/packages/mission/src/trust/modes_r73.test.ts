@@ -124,9 +124,9 @@ test("Supervisor: a 3-step mission on 2 machines runs with exactly ONE approval 
   const before = runApprovals.list().length;
   const r = await run3("supervisor");
   await Promise.all(r.waiting);
-  assert.equal(r.created.length, 3);
-  assert.deepEqual(r.created.map((c) => JSON.parse(c.body as string).mode), ["supervisor", "supervisor", "supervisor"], "the overlord stamps the mode on each task");
-  assert.deepEqual(r.results.map((x) => x.started), [true, true, true], "every step on both machines was carried out without waiting");
+  assert.equal(r.created.length, 2, "D48: one task per machine (n1 has steps 1 and 3, n2 has step 2)");
+  assert.deepEqual(r.created.map((c) => JSON.parse(c.body as string).mode), ["supervisor", "supervisor"], "the overlord stamps the mode on each task");
+  assert.deepEqual(r.results.map((x) => x.started), [true, true], "every machine carried out its steps without waiting");
   assert.deepEqual([...new Set(r.results.map((x) => x.node))].sort(), ["n1", "n2"]);
   assert.equal(runApprovals.list().length - before, 0, "no run approval was asked on any machine");
   const asked = r.startApprovals + runApprovals.list().length - before;
@@ -138,7 +138,7 @@ test("Operator: the owner approves running the mission once; minions need no app
   const before = runApprovals.list().length;
   const r = await run3("operator");
   await Promise.all(r.waiting);
-  assert.deepEqual(r.results.map((x) => x.started), [true, true, true]);
+  assert.deepEqual(r.results.map((x) => x.started), [true, true]);
   assert.equal(runApprovals.list().length - before, 0);
   assert.equal(r.startApprovals, 1);
 });
@@ -149,15 +149,14 @@ test("Apprentice: every task waits for the owner on ITS machine, and the overlor
   await tick();
   assert.deepEqual(r.results, [], "nothing is carried out before the owner approves");
   const mine = runApprovals.pending("m-3").filter((x) => !before.has(x.id));
-  assert.deepEqual(mine.map((x) => [x.task_id, x.minion]).sort(), [["t-1", "n1"], ["t-2", "n2"], ["t-3", "n1"]], "one approval per run, on the machine that carries it out");
+  assert.deepEqual(mine.map((x) => [x.task_id, x.minion]).sort(), [["t-1", "n1"], ["t-2", "n2"]], "D48: one approval per mission run, on the machine that carries it out");
   for (const m of r.machines.values()) {
     const lines = m.sent.filter((s) => s.kind === "task.progress").map((s) => String(s.payload.text));
     assert.ok(lines.length > 0 && lines.every((l) => l.includes(`on ${m.node}`) && /Waiting for the owner's approval/.test(l)), `${m.node}: the overlord chat says it is waiting for this machine: ${lines.join(" | ")}`);
   }
-  // approve two, deny one: only the approved ones start
+  // approve one machine, deny the other: only the approved one starts
   runApprovals.decide(mine.find((x) => x.task_id === "t-1")!.id, "approve");
-  runApprovals.decide(mine.find((x) => x.task_id === "t-2")!.id, "approve");
-  runApprovals.decide(mine.find((x) => x.task_id === "t-3")!.id, "deny");
+  runApprovals.decide(mine.find((x) => x.task_id === "t-2")!.id, "deny");
   await Promise.all(r.waiting);
-  assert.deepEqual(r.results.map((x) => [x.step, x.started]).sort(), [[1, true], [2, true], [3, false]]);
+  assert.deepEqual(r.results.map((x) => [x.step, x.started]).sort(), [[1, true], [2, false]]);
 });

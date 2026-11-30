@@ -13,6 +13,9 @@
 //                detail (capability_gap need in plain words).
 //   - steer()    applies an O2M `task.steer` {task_id, text, by}.
 //   - stampPaneAction(): pane_action payloads appended for a mission canvas carry mission_id and task_id.
+//   - one task per machine (v0.11.1 D48): the owner's steps for this machine are ONE task (body.steps, in order; a clean-up step
+//                last = body.cleanup_last, run after the steps end). One Apprentice approval covers the mission's later tasks here
+//                (until it ends or its mode changes), and ONE pane per app serves every step (#panes); endMission() closes them.
 //   - clean-up   (R68): a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
 //                it closes every app this mission opened on this machine (AppHost.closeMission) and ends done. Nothing else
 //                closes a mission's apps (a task's end does not), so an owner-opened app or attached tab always stays.
@@ -82,6 +85,8 @@ interface Run {
   watch?: boolean;
   /** R68: the owner's clean-up step: closes the mission's apps on this machine, opens nothing, runs no agent turn. */
   cleanup?: boolean;
+  /** D48: the machine's one ordered task ends with the owner's clean-up step: the apps this mission opened here close when the steps end. */
+  cleanupLast?: boolean;
   /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
   agent?: string;
   session_id?: string;
@@ -140,7 +145,12 @@ function webOrigin(origin: string): string | undefined {
 
 const NO_APP: RunnerApp = { app_id: "", source: "web", origin: "" };
 
-export function turnTextFor(run: Run, body: Body, notes: string[]): string {
+/** D48: the key of an app for pane reuse: the web origin, or the desktop launch command. */
+export function appKeyOf(app: RunnerApp): string {
+  return app.source === "web" ? app.origin : `desktop:${app.command}`;
+}
+
+export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Array<{ pane_id: string; app: string }> = []): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
   if (objective) lines.push(`Mission objective: ${objective}`);
@@ -151,9 +161,18 @@ export function turnTextFor(run: Run, body: Body, notes: string[]): string {
       run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
     lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}.`);
   }
+  const others = openPanes.filter((p) => p.pane_id !== run.pane_id);
+  if (others.length > 0) {
+    lines.push(`This mission already has these apps open on this machine: ${others.map((p) => `${p.app} (pane ${p.pane_id})`).join("; ")}. Use that pane for the app (pane_snapshot, pane_act); never open the same app a second time with pane_open.`);
+  }
   lines.push(`Instruction: ${str(body["instruction"]) ?? str(body["text"]) ?? ""}`);
-  const steps = strList(body["steps"]);
+  // D48: the machine's steps are ONE task, in the owner's order; a clean-up step last is done by this machine when the steps end.
+  const cleanupLast = body["cleanup_last"] === true;
+  const all = strList(body["steps"]);
+  const steps = cleanupLast ? all.slice(0, -1) : all;
   if (steps.length > 0) lines.push("Steps:", ...steps.map((s, i) => `${i + 1}. ${s}`));
+  if (cleanupLast && all.length > 0) lines.push(`The last step ("${all[all.length - 1]}") is done for you when the steps above end: this machine closes the apps this mission opened. Do not close anything yourself, and do not skip or reorder the steps.`);
+  else if (steps.length > 1) lines.push("Do the steps in this order, one after the other, in the same app pane.");
   const watch = body["watch"] as { every_minutes?: unknown } | undefined;
   const report = str(body["report_when"]);
   if (watch) {
@@ -181,6 +200,12 @@ export class MissionRunner {
   readonly #answers = new Map<string, string>();
   /** R68: the agent turns (agent + session) each mission ran on this machine: the panes they opened are the mission's. */
   readonly #sessions = new Map<string, Map<string, { agent: string; session_id: string }>>();
+  /** D48: the mode the owner approved the mission's runs under on this machine (one approval covers the mission's later tasks until it ends or its mode changes). */
+  readonly #approved = new Map<string, string>();
+  /** D48: an approval being asked right now (a second task of the mission waits for the same answer). */
+  readonly #asking = new Map<string, Promise<"approve" | "deny">>();
+  /** D48: the panes this runner opened per mission and app (web origin or desktop command): every step of the mission reuses them. */
+  readonly #panes = new Map<string, Map<string, string>>();
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
@@ -200,13 +225,15 @@ export class MissionRunner {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
     const body = parseBody(task.body);
-    // R73 Apprentice: every run needs the owner's approval, given on THIS machine before the task is carried out.
+    // R73 Apprentice: the owner approves on THIS machine before a run is carried out. D48: one approval per mission run on a machine:
+    // it covers the mission's later tasks here until the mission ends or its mode changes (a Deny still blocks).
     // Operator and Supervisor never ask here (their tasks just run).
     // The mode this node last LEARNT (a mission.mode push or an earlier task body) is the newest word; the task body's own
     // `mode` (stamped at fan-out) is the fallback, so a queued task still follows an owner who switched to Apprentice meanwhile.
-    if (needsRunApproval(runApprovals.modeOf(mission_id) ?? str(body["mode"]))) {
-      if ((await this.#askOwner(task, mission_id, body)) === "deny") return { block: BLOCK_OWNER_DENIED };
-    }
+    const mode = runApprovals.modeOf(mission_id) ?? str(body["mode"]);
+    if (needsRunApproval(mode)) {
+      if ((await this.#approval(task, mission_id, body, mode!)) === "deny") return { block: BLOCK_OWNER_DENIED };
+    } else this.#approved.delete(mission_id);
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
     const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app
     const app = cleanup ? NO_APP : (appOf(task, body) ?? (chatWork ? NO_APP : undefined));
@@ -221,16 +248,26 @@ export class MissionRunner {
     let pane_id = "";
     try {
       if (app !== NO_APP) {
-        const opened = await this.#o.host.open({
-        agentId: ctx.agent,
-        sessionId: ctx.session_id,
-        source: app.source,
-        ...(url !== undefined ? { url } : {}),
-        ...(app.source === "desktop" ? { command: app.command } : {}),
-        mission_id,
-        task_id: task.task_id,
-      });
-        pane_id = opened.pane_id;
+        // D48: ONE pane per app per machine per mission: a later step of the mission reuses the pane an earlier one opened.
+        const key = appKeyOf(app);
+        const known = this.#panes.get(mission_id)?.get(key);
+        if (known && (!this.#o.host.isOpen || this.#o.host.isOpen(known))) {
+          pane_id = known;
+        } else {
+          const opened = await this.#o.host.open({
+            agentId: ctx.agent,
+            sessionId: ctx.session_id,
+            source: app.source,
+            ...(url !== undefined ? { url } : {}),
+            ...(app.source === "desktop" ? { command: app.command } : {}),
+            mission_id,
+            task_id: task.task_id,
+          });
+          pane_id = opened.pane_id;
+          const mine = this.#panes.get(mission_id) ?? new Map<string, string>();
+          mine.set(key, pane_id);
+          this.#panes.set(mission_id, mine);
+        }
       }
     } catch (err) {
       this.#onError(err);
@@ -238,7 +275,7 @@ export class MissionRunner {
     }
     const prev = this.#byTask.get(task.task_id);
     if (prev) this.#forget(prev);
-    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}), ...(cleanup ? { cleanup: true } : {}) };
+    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}), ...(cleanup ? { cleanup: true } : {}), ...(!cleanup && body["cleanup_last"] === true ? { cleanupLast: true } : {}) };
     const mine = this.#sessions.get(mission_id) ?? new Map();
     mine.set(`${ctx.agent}\0${ctx.session_id}`, { agent: ctx.agent, session_id: ctx.session_id });
     this.#sessions.set(mission_id, mine);
@@ -247,13 +284,55 @@ export class MissionRunner {
     if (pane_id) this.#byPane.set(pane_id, run);
     const notes = this.#notes.get(task.task_id) ?? [];
     this.#notes.delete(task.task_id);
-    return { text: turnTextFor(run, body, notes) };
+    let openPanes: Array<{ pane_id: string; app: string }> = [];
+    try {
+      openPanes = cleanup ? [] : (this.#o.host.openPanes?.({ mission_id, sessions: [...mine.values()] }) ?? []);
+    } catch (err) {
+      this.#onError(err);
+    }
+    return { text: turnTextFor(run, body, notes, openPanes) };
   };
+
+  /** D48: the owner's approval for this mission's runs on this machine: asked once, then remembered until the mission ends or its mode changes. */
+  async #approval(task: TaskAssign, mission_id: string, body: Body, mode: string): Promise<"approve" | "deny"> {
+    if (this.#approved.get(mission_id) === mode) return "approve";
+    const pending = this.#asking.get(mission_id);
+    if (pending) return pending;
+    const ask = this.#askOwner(task, mission_id, body).finally(() => this.#asking.delete(mission_id));
+    this.#asking.set(mission_id, ask);
+    const d = await ask;
+    if (d === "approve") this.#approved.set(mission_id, mode);
+    return d;
+  }
+
+  /** D48: this machine learnt the mission's mode changed: an approval given under another mode no longer counts. */
+  modeChanged(mission_id: string, mode: string): void {
+    if (this.#approved.has(mission_id) && this.#approved.get(mission_id) !== mode) this.#approved.delete(mission_id);
+  }
+
+  /**
+   * D48: the mission ended (done, failed or archived): close the apps it opened on this machine (the panes its tasks opened and the
+   * ones its agents opened in its turns) and forget its approval. Owner-opened apps and attached tabs are never in the list.
+   * Returns the closed pane ids.
+   */
+  async endMission(mission_id: string): Promise<string[]> {
+    this.#approved.delete(mission_id);
+    const sessions = [...(this.#sessions.get(mission_id)?.values() ?? [])];
+    this.#panes.delete(mission_id);
+    this.#sessions.delete(mission_id);
+    try {
+      return (await this.#o.host.closeMission?.({ mission_id, sessions })) ?? [];
+    } catch (err) {
+      this.#onError(err);
+      return [];
+    }
+  }
 
   /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
   async #askOwner(task: TaskAssign, mission_id: string, body: Body): Promise<"approve" | "deny"> {
     const node = this.#o.node ?? str(task["minion"]) ?? "this machine";
-    const what = clip(str(body["instruction"]) ?? str(body["text"]) ?? str(task["title"]) ?? task.task_id, 160);
+    const steps = strList(body["steps"]);
+    const what = clip(steps.length > 1 ? `${steps.length} steps: ${steps.join("; ")}` : (str(body["instruction"]) ?? str(body["text"]) ?? str(task["title"]) ?? task.task_id), 160);
     const { decision } = runApprovals.request({ mission_id, task_id: task.task_id, minion: node, what });
     const say = async (text: string): Promise<void> => {
       try {
@@ -434,13 +513,26 @@ export class MissionRunner {
       return { stop_reason: BLOCK_CAPABILITY_GAP };
     }
     if (out.stop_reason === "end") {
+      let said = out.text ?? "";
+      if (run.cleanupLast) {
+        // D48: the owner's clean-up was the last step of this task: it runs now, after the work above ended well.
+        let note: string;
+        try {
+          const closed = await this.#closeApps(run);
+          note = closed.length === 0 ? "Clean-up: nothing to close here." : `Clean-up: closed ${closed.length} app${closed.length === 1 ? "" : "s"} this mission opened.`;
+        } catch (err) {
+          this.#onError(err);
+          note = "Clean-up: the apps could not be closed.";
+        }
+        said = `${said}${said ? "\n\n" : ""}${note}`;
+      }
       const summary = resultJson({
         mission_id: run.mission_id,
         task_id: run.task.task_id,
         app_id: run.app.app_id,
         pane_id: run.pane_id,
         steps: run.steps,
-        summary: out.text ?? "",
+        summary: said,
       });
       return { stop_reason: "end", text: summary };
     }
@@ -463,22 +555,29 @@ export class MissionRunner {
     };
   }
 
-  /** R68: the clean-up step. Waits for the mission's other tasks here to end, then closes what this mission opened here. */
-  async #cleanup(run: Run): Promise<minion.TurnOutcome> {
-    const report = this.#reporter(run);
+  /** R68: waits for the mission's other tasks here to end, then closes what this mission opened here (the panes of its tasks and of its agents' turns). Throws when closing fails. */
+  async #closeApps(run: Run): Promise<string[]> {
     const until = Date.now() + (this.#o.cleanupWaitMs ?? 600_000);
     const busy = (): boolean => [...this.#byTask.values()].some((r) => r !== run && r.mission_id === run.mission_id && !r.cleanup && r.running);
     while (busy() && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    const sessions = [...(this.#sessions.get(run.mission_id)?.values() ?? [])];
+    const closed = (await this.#o.host.closeMission?.({ mission_id: run.mission_id, sessions })) ?? [];
+    this.#sessions.delete(run.mission_id);
+    this.#panes.delete(run.mission_id);
+    return closed;
+  }
+
+  /** R68: the clean-up step. Waits for the mission's other tasks here to end, then closes what this mission opened here. */
+  async #cleanup(run: Run): Promise<minion.TurnOutcome> {
+    const report = this.#reporter(run);
     let closed: string[] = [];
     try {
-      const sessions = [...(this.#sessions.get(run.mission_id)?.values() ?? [])];
-      closed = (await this.#o.host.closeMission?.({ mission_id: run.mission_id, sessions })) ?? [];
+      closed = await this.#closeApps(run);
     } catch (err) {
       this.#onError(err);
       run.detail = clip(err instanceof Error ? err.message : String(err), 500);
       return { stop_reason: BLOCK_APP_CRASH };
     }
-    this.#sessions.delete(run.mission_id);
     const summary = closed.length === 0 ? "Nothing to close here: this mission opened no apps on this machine." : `Closed ${closed.length} app${closed.length === 1 ? "" : "s"} this mission opened.`;
     await report(summary);
     run.steps++;

@@ -35,13 +35,18 @@ export interface TakeWorkResult {
   state: string;
 }
 
+/** D48: the owner's steps for this machine end with a clean-up step (the machine closes what the mission opened when the steps end). */
+export function endsWithCleanup(p: Pick<TakeWorkParams, "steps" | "instruction">): boolean {
+  return !isCleanupStep(p.instruction) && !!p.steps?.length && isCleanupStep(p.steps[p.steps.length - 1]);
+}
+
 /** The task body the minion's runner reads (runner/run.ts turnTextFor): steps, watch and report_when ride along. */
 export function workTaskBody(p: TakeWorkParams, mission_id: string, trust: Record<string, unknown> = {}): string {
   return JSON.stringify({
     mission_id,
     ...trust,
     chat_work: true,
-    ...(isCleanupStep(p.instruction) ? { cleanup: true } : {}),
+    ...(isCleanupStep(p.instruction) ? { cleanup: true } : endsWithCleanup(p) ? { cleanup_last: true } : {}),
     instruction: p.instruction,
     ...(p.steps?.length ? { steps: p.steps } : {}),
     ...(p.watch ? { watch: p.watch } : {}),
@@ -77,8 +82,9 @@ export async function takeWork(deps: FanoutDeps, p: TakeWorkParams): Promise<Tak
     assignee: p.assignee,
     mission_id: p.mission_id,
   });
-  // R68: an owner's clean-up instruction goes to every online machine; each closes only what this mission opened there.
-  if (isCleanupStep(instruction)) {
+  // R68: an owner's clean-up instruction (or steps that end with one, D48) goes to every online machine; each closes only what this mission opened there.
+  if (isCleanupStep(instruction) || endsWithCleanup(p)) {
+    const cleanupText = isCleanupStep(instruction) ? instruction : p.steps![p.steps!.length - 1]!;
     let others: Array<{ assignee: string; name: string }> = [];
     try {
       others = onlineMinions(await deps.fleetStatus()).map((m) => ({ assignee: `minion:${m.node_id}`, name: m.name ?? m.node_id })).filter((m) => m.assignee !== p.assignee);
@@ -86,7 +92,7 @@ export async function takeWork(deps: FanoutDeps, p: TakeWorkParams): Promise<Tak
       /* the machine named still gets it */
     }
     for (const { assignee, name } of others) {
-      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${instruction.slice(0, 80)}`, body: workTaskBody(p, p.mission_id), assignee, mission_id: p.mission_id });
+      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${cleanupText.slice(0, 80)}`, body: workTaskBody({ mission_id: p.mission_id, assignee, instruction: cleanupText }, p.mission_id), assignee, mission_id: p.mission_id });
     }
   }
   return { task_id: res.task.task_id, created: res.created, was, state: "running" };

@@ -42,6 +42,10 @@ export interface TrustOverlordDeps {
 }
 
 export interface TrustOverlordHandle extends Disposer {
+  /** D48: tells the machines that ran a mission's tasks that it ended (the mission.mode push with `ended: true`); once per mission. Returns the nodes told. */
+  missionEnded(mission_id: string): Promise<string[]>;
+  /** D48: on start, the same push for every mission that already ended, so panes left from earlier missions close too. */
+  sweepEnded(): Promise<void>;
   modes: Modes;
   recommendations: Recommendations;
   correlator: Correlator | null;
@@ -58,6 +62,60 @@ const TRUST_CHAT_KINDS = new Set(["mission_recommendation", "mission_recommendat
 // A minion's broker writes approval_* with request_id only (audit.Approval has no mission or task), so MissionChat
 // cannot place them; the order grouping joins them to the mission through the pane_action's approval_request_id.
 const APPROVAL_KINDS = new Set(["approval_requested", "approval_decided", "approval_expired"]);
+
+/** D48: the mission an overlord ledger event ends (it went done or failed, or was archived), else undefined. */
+export function endedMissionOf(ev: { kind: string; payload?: unknown }): string | undefined {
+  const p = (ev.payload && typeof ev.payload === "object" ? ev.payload : {}) as Record<string, unknown>;
+  const id = typeof p.mission_id === "string" && p.mission_id ? p.mission_id : undefined;
+  if (!id) return undefined;
+  if (ev.kind === "mission_archived") return id;
+  if (ev.kind === "mission_state_change" && (p.to === "done" || p.to === "failed")) return id;
+  return undefined;
+}
+
+export interface EndPushDeps {
+  /** The nodes that ran (or were given) the mission's tasks. */
+  machines(mission_id: string): string[] | Promise<string[]>;
+  /** The O2M mission.mode push to one node (the main machine goes straight to its own runner). */
+  push(node: string, payload: Record<string, unknown>): Promise<unknown>;
+  modeOf?(mission_id: string, node: string): string;
+  onError(err: unknown): void;
+  now?(): Date;
+}
+
+/** D48: the `ended` push of one mission, sent once to each machine that carried its tasks. */
+export function createMissionEndPush(deps: EndPushDeps): { ended(mission_id: string): Promise<string[]> } {
+  const sent = new Set<string>();
+  return {
+    async ended(mission_id) {
+      if (sent.has(mission_id)) return [];
+      sent.add(mission_id);
+      const told: string[] = [];
+      let nodes: string[] = [];
+      try {
+        nodes = [...new Set(await deps.machines(mission_id))];
+      } catch (err) {
+        deps.onError(err);
+      }
+      for (const node of nodes) {
+        let mode = "operator";
+        try {
+          mode = deps.modeOf?.(mission_id, node) ?? mode;
+        } catch {
+          /* the mission may have no mode any more: the machine ignores it for an ended push */
+        }
+        try {
+          // The mission.mode payload shape (core schema payloads/mission.mode.json) plus `ended`; the node reads only mission_id and ended.
+          await deps.push(node, { mission_id, minion: node, mode, sop_names: [], sop_allow: [], set_by: "overlord", at: (deps.now?.() ?? new Date()).toISOString(), seq: 0, ended: true });
+          told.push(node);
+        } catch (err) {
+          deps.onError(err);
+        }
+      }
+      return told;
+    },
+  };
+}
 
 function asSkill(name: string, text: string): Skill {
   const p = parseSkillText(text);
@@ -166,6 +224,33 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
     now,
     canWork: async (minion) => (await isSelf(minion)) || onlineMinions(await port.call("fleet.status", {})).some((m) => m.node_id === minion),
   });
+
+  // D48: a mission that ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
+  const taskStore = (deps.tasks as { store?: { list(f: { mission_id: string }): Array<{ task_id: string; assignee: string }>; runs?(id: string): Array<{ claimed_by?: string }> } }).store;
+  const endPush = createMissionEndPush({
+    machines: (mission_id) => {
+      const out = new Set<string>();
+      for (const t of taskStore?.list({ mission_id }) ?? []) {
+        if (t.assignee.startsWith("minion:")) out.add(t.assignee.slice("minion:".length));
+        for (const r of taskStore?.runs?.(t.task_id) ?? []) if (r.claimed_by) out.add(r.claimed_by);
+      }
+      return [...out];
+    },
+    push: async (minion, payload) => {
+      if (await isSelf(minion)) return feedLocalMode("mission.mode", payload);
+      return port.call("fleet.send", { kind: "mission.mode", to: minion, payload });
+    },
+    modeOf: (id, minion) => modes.effective(id, minion),
+    onError,
+    now,
+  });
+  const sweepEnded = async (): Promise<void> => {
+    const list = (deps.missions as { list?(o: { includeArchived: boolean }): { missions: Array<{ mission_id: string; state: string; archived?: unknown }> } }).list;
+    if (!list) return;
+    for (const m of list.call(deps.missions, { includeArchived: true }).missions) {
+      if (m.state === "done" || m.state === "failed" || m.archived) await endPush.ended(m.mission_id).catch(onError);
+    }
+  };
 
   // Steer = the chat task.steer path: a task.steer to the node of the task's assignee.
   const steer = async (task_id: string, text: string) => {
@@ -313,6 +398,8 @@ export function wireTrustOverlord(deps: TrustOverlordDeps): TrustOverlordHandle 
     setTrustProjector(null);
     delete router.trust;
   }) as TrustOverlordHandle;
+  handle.missionEnded = (id) => endPush.ended(id);
+  handle.sweepEnded = sweepEnded;
   handle.modes = modes;
   handle.recommendations = recommendations;
   handle.correlator = correlator;
