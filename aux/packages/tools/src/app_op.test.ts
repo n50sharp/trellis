@@ -138,3 +138,112 @@ test("an op failure inside pane_act read is a failed step with the next rung", a
   assert.match(text(r), /Next rung/);
   s.done();
 });
+
+// --- desktop (R75-8): uia ops through the same tool, and desktop_snapshot / desktop_act ----------------------------------
+
+import { appOpTool, composeAppOpHosts, desktopTools, formatOpFailure, type DesktopToolHost } from "./app_op.ts";
+
+function desktopSetup() {
+  const log: string[] = [];
+  const web: AppOpHost = {
+    list: async (app) => (log.push(`web.list ${app}`), []),
+    call: async (req) => (log.push(`web.call ${req.app}`), { ok: true, tagged: { trust: "untrusted", source: "app-op", op: req.op, kind: "http", data: "web" } }),
+  };
+  const desk: AppOpHost = {
+    handles: (app) => app.startsWith("desktop:"),
+    list: async (app) => (log.push(`desk.list ${app}`), [{ name: "read_display", kind: "uia", description: "Read the calculator display", auth: "pane-profile", params: {} }]),
+    call: async (req) => {
+      log.push(`desk.call ${req.app} ${req.op}`);
+      if (req.op === "elevated") return { ok: false, code: "uia_elevated", message: "regedit: app runs as administrator; Trellis cannot drive it", step: { tier: "UIA" } };
+      if (req.op === "stale") return { ok: false, code: "uia_stale", message: "control not found: Button id=plusButton", step: { tier: "UIA" } };
+      return { ok: true, tagged: { trust: "untrusted", source: "app-op", op: req.op, kind: "uia", data: "Display is 15" }, step: { tier: "UIA", ms: 3000, event_id: "ev-9" } };
+    },
+  };
+  const reg = new Registry();
+  const composed = composeAppOpHosts(web, desk);
+  reg.register(appOpTool(() => composed, { toolset: "pane", policy: undefined as never, parallelSafe: false }));
+  const ws = tempDir();
+  const ctx = makeCtx(ws, {});
+  let i = 0;
+  return { reg, log, web, desk, composed, call: (n: string, a: unknown) => reg.runTool(n, a, { ...ctx, toolCallId: `dc-${++i}` }), done: () => rmrf(ws) };
+}
+
+test("app_op routes desktop:<app> to the desktop host and everything else to the web host", async () => {
+  const s = desktopSetup();
+  const d = await s.call("app_op", { app: "desktop:calculator", op: "read_display" });
+  assert.ok(!d.isError, text(d));
+  assert.match(text(d), /untrusted data from learned op read_display/);
+  assert.match(text(d), /Display is 15/);
+  assert.equal((d.details.data as { tier: string }).tier, "UIA");
+  await s.call("app_op", { app: "https://app.example.test", op: "x" });
+  assert.deepEqual(s.log, ["desk.call desktop:calculator read_display", "web.call https://app.example.test"]);
+  const l = await s.call("app_op", { app: "desktop:calculator" });
+  assert.match(text(l), /read_display: Read the calculator display/);
+  s.done();
+});
+
+test("a desktop failure names the next rung; an elevated app has none and says why", async () => {
+  const s = desktopSetup();
+  const stale = await s.call("app_op", { app: "desktop:calculator", op: "stale" });
+  assert.equal(stale.isError, true);
+  assert.match(text(stale), /Next rung: desktop_snapshot and desktop_act/);
+  const el = await s.call("app_op", { app: "desktop:regedit", op: "elevated" });
+  assert.match(text(el), /runs as administrator; Trellis cannot drive it/);
+  assert.equal(/Next rung/.test(text(el)), false);
+  assert.equal(/pane_snapshot/.test(formatOpFailure("uia_no_window", "x")), false);
+  s.done();
+});
+
+test("composeAppOpHosts leaves a node without a desktop host as it was", () => {
+  const web: AppOpHost = { list: async () => [], call: async () => ({ ok: false, code: "x", message: "y" }) };
+  assert.equal(composeAppOpHosts(web, undefined), web);
+});
+
+function deskTools() {
+  const calls: string[] = [];
+  const host: DesktopToolHost = {
+    snapshot: async (q, o) => (calls.push(`snapshot ${JSON.stringify(q)} ${o?.redact === false}`), { text: "window Notepad: 3 controls\ne1 Window\n  e2 Button \"Add New Tab\" id=AddButton [Invoke]", nodes: 3, truncated: false }),
+    act: async (req) => (calls.push(`act ${req.verb} ${req.ref ?? JSON.stringify(req.locator)} ${req.value ?? ""}`), req.verb === "setvalue" ? { ok: false, code: "approval_denied", message: "The owner did not approve it" } : { ok: true, step: { tier: "UIA", event_id: "ev-3" } }),
+  };
+  const reg = new Registry();
+  for (const t of desktopTools(() => host, { toolset: "pane", policy: undefined as never, parallelSafe: false })) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws, {});
+  let i = 0;
+  return { reg, calls, call: (n: string, a: unknown) => reg.runTool(n, a, { ...ctx, toolCallId: `dt-${++i}` }), done: () => rmrf(ws) };
+}
+
+test("desktop_snapshot returns the refs, tagged as untrusted app content", async () => {
+  const s = deskTools();
+  const r = await s.call("desktop_snapshot", { window: { cls: "Notepad" } });
+  assert.ok(!r.isError, text(r));
+  assert.match(text(r), /e2 Button "Add New Tab" id=AddButton/);
+  assert.match(text(r), /untrusted/);
+  assert.equal(r.details.untrusted, true);
+  assert.deepEqual(s.calls, ['snapshot {"cls":"Notepad"} false']);
+  s.done();
+});
+
+test("desktop_act clicks and types through UIA patterns; a denial is an error with the owner's reason", async () => {
+  const s = deskTools();
+  const ok = await s.call("desktop_act", { window: { cls: "Notepad" }, verb: "invoke", ref: "e2" });
+  assert.ok(!ok.isError, text(ok));
+  assert.equal((ok.details.data as { tier: string }).tier, "UIA");
+  const no = await s.call("desktop_act", { window: { cls: "Notepad" }, verb: "setvalue", locator: { type: "Document" }, value: "hi" });
+  assert.equal(no.isError, true);
+  assert.match(text(no), /approval_denied/);
+  const bad = await s.call("desktop_act", { window: { cls: "Notepad" }, verb: "invoke" });
+  assert.equal(bad.isError, true);
+  assert.match(text(bad), /ref or locator/);
+  s.done();
+});
+
+test("the desktop tools are hidden on a node without a desktop host", async () => {
+  const reg = new Registry();
+  const tools = desktopTools(() => undefined, { toolset: "pane", policy: undefined as never, parallelSafe: false });
+  for (const t of tools) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws, {});
+  for (const t of tools) assert.notEqual(await t.available(ctx), true);
+  rmrf(ws);
+});

@@ -27,6 +27,30 @@ export {
   type ApiStepRef,
   type ApiStopReason,
 } from "./apilearn.ts";
+export {
+  UiaRecorder,
+  synthesizeUiaOp,
+  MAX_UIA_STEPS,
+  type UiaCandidate,
+  type UiaCandidateResult,
+  type UiaLearnStep,
+  type UiaRecEvent,
+  type UiaRecording,
+  type UiaSlotHint,
+  type UiaSynthOptions,
+} from "./uia_record.ts";
+export {
+  UiaLearnService,
+  uiaApprovalText,
+  type UiaLearnApproval,
+  type UiaLearnDeps,
+  type UiaLearnPorts,
+  type UiaLearnResult,
+  type UiaLearnSession,
+  type UiaStopOptions,
+  type UiaStopReason,
+  type UiaWinRef,
+} from "./uia_learn.ts";
 export { synthesizeOps, renameCandidate, isValueSegment, humanize, type OpCandidate, type SlotInfo, type SeenWrite, type RefusedCandidate, type SynthCall, type SynthStep, type SynthInput, type SynthResult } from "./ops_synth.ts";
 export { verifyAll, exampleArgs, outcomeOf, type VerifyOutcome, type VerifyState, type PageSession } from "./ops_verify.ts";
 export { LearnOpsService, reviewText, bumpPatch, type LearnOpsDeps, type LearnOpsPorts, type LearnReview, type LearnReviewMessage, type ReviewOp, type StoppedSession } from "./ops_review.ts";

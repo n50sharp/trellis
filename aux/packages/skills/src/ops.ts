@@ -10,7 +10,10 @@
 // Every op is untrusted data. validateAppOp() is the one gate, used when an op is proposed (driver.ts
 // proposeDriverChange) and again when a skill directory is loaded, so a hand-edited file gets the same checks:
 //   E_OP_FORMAT     the shape is wrong
-//   E_OP_WRITE      a write: a method other than GET/HEAD (a GraphQL query is a read), a mutation, a UI action, a shell
+//   E_OP_WRITE      a write: a method other than GET/HEAD (a GraphQL query is a read), a mutation, a UI action, a shell.
+//                   A uia op (R75-8) may drive a window with UI Automation patterns (invoke, select, expand, toggle, focus) and
+//                   read; it may set a value only inside a scratch tab or window it opens itself (uia.scratch), never mouse or
+//                   keyboard input, never a control named like Save, Delete or Send
 //   E_OP_HOST       the request host is not the app's own https host
 //   E_OP_SECRET     a live credential value (the 20 secret formats of E19-S04); the value is never echoed
 //   E_OP_INJECTION  the op text trips the injection scan (scan.ts, E10-S06)
@@ -56,10 +59,55 @@ export interface OpResponse {
   format?: "json" | "text" | "html";
 }
 
+/** The UI Automation verbs a step may use: patterns only (never mouse or keyboard injection). */
+export type UiaVerb = "invoke" | "toggle" | "select" | "expand" | "collapse" | "focus" | "setvalue" | "readname" | "readvalue" | "readtext" | "wait" | "close_created";
+
+export interface OpUiaStep {
+  verb: UiaVerb;
+  /** AutomationId (tried first). */
+  id?: string;
+  /** Name of the control (tried second, with `type`). */
+  name?: string;
+  /** ControlType ("Button", "Document", "TabItem"...). */
+  type?: string;
+  /** ClassName (tried last). */
+  cls?: string;
+  /** setvalue: the text to put in; `{{slot}}` marks an argument. */
+  value?: string;
+  /** Repeat the step once per character of this argument; `{c}` in id or name is the character. */
+  foreach_char?: string;
+  /** Milliseconds to wait after the step (default: the op's settle_ms, else 350). */
+  settle?: number;
+  /** Key of a read verb's answer in the result. */
+  as?: string;
+  /** This step opens the scratch target (see OpUia.scratch). */
+  creates?: boolean;
+  /** Read verbs: the answer must contain this text, or the op is reported as not working. */
+  expect?: string;
+}
+
+export interface OpUiaWindow {
+  /** Window title contains this (case-insensitive). Never matched against the owner's document titles by default: prefer cls. */
+  name?: string;
+  cls?: string;
+  /** Process name without .exe. */
+  process?: string;
+}
+
 export interface OpUia {
-  /** Element path from the window down: each step names a control by ControlType, Name, AutomationId or ClassName. */
-  path: { controlType?: string; name?: string; automationId?: string; className?: string }[];
-  read: "Name" | "Value" | "Text";
+  /** Older, read-only form. Element path from the window down; the last element is read. */
+  path?: { controlType?: string; name?: string; automationId?: string; className?: string }[];
+  read?: "Name" | "Value" | "Text";
+  /** Form with steps (R75-8): the window to work in, and the steps to run in it. */
+  window?: OpUiaWindow;
+  steps?: OpUiaStep[];
+  /** Milliseconds between steps; XAML apps take an Invoke asynchronously, 350 is the proven default. */
+  settle_ms?: number;
+  /**
+   * The kind of element the op's own `creates` step opens (a Notepad tab, a new window). setvalue and close_created only
+   * ever touch that element, so an app that restores the owner's own documents is never written to.
+   */
+  scratch?: { controlType: string };
 }
 
 export interface OpCli {
@@ -345,8 +393,55 @@ const UIA_READS = new Set(["Name", "Value", "Text"]);
 const UIA_ACTIONS = new Set(["Invoke", "Toggle", "SetValue", "SelectionItem", "ExpandCollapse", "Select", "Scroll", "ScrollItem", "Click", "Type"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "wsl", "wsl.exe"]);
 
-function checkUia(raw: unknown): OpUia {
-  if (!isObj(raw)) return fail("E_OP_FORMAT", "a uia op needs a `uia` object (path, read)");
+const UIA_VERBS = new Set<string>(["invoke", "toggle", "select", "expand", "collapse", "focus", "setvalue", "readname", "readvalue", "readtext", "wait", "close_created"]);
+/** Raw input: it moves the owner's real cursor and needs the window in front, so a step never uses it. */
+const UIA_RAW_INPUT = new Set(["click", "doubleclick", "rightclick", "type", "sendkeys", "keys", "key", "mouse", "press", "hotkey", "drag", "scroll"]);
+/** A control whose name says it saves, sends, pays or deletes is a change to the owner's data, not a read. */
+const UIA_WRITE_NAME = /^\s*(?:save|delete|remove|erase|send|submit|pay|buy|purchase|order|confirm|publish|post|overwrite|replace all|install|uninstall|format|empty|clear all|reply|forward)\b/i;
+const UIA_WRITE_ID = /^(?:save|delete|remove|erase|send|submit|pay|buy|purchase|publish|post|overwrite|install|uninstall|format)(?:[A-Z_]|$)/;
+export const UIA_MAX_STEPS = 60;
+export const UIA_MAX_SETTLE_MS = 10_000;
+
+function checkUiaStep(s: unknown, i: number, declared: Set<string>): OpUiaStep {
+  const where = `uia.steps[${i}]`;
+  if (!isObj(s)) return fail("E_OP_FORMAT", `${where} must be an object`);
+  const verb = s["verb"];
+  if (typeof verb !== "string") return fail("E_OP_FORMAT", `${where}.verb is required`);
+  const v = verb.toLowerCase();
+  if (UIA_RAW_INPUT.has(v)) return fail("E_OP_WRITE", `${where}: ${verb} is mouse or keyboard input; a step uses UI Automation patterns (invoke, select, setvalue, ...) so the owner's own cursor is never moved`);
+  if (!UIA_VERBS.has(v)) return fail("E_OP_FORMAT", `${where}.verb "${verb}" is not one of ${[...UIA_VERBS].join(", ")}`);
+  const step: OpUiaStep = { verb: v as UiaVerb };
+  for (const k of ["id", "name", "type", "cls", "value", "as", "expect"] as const) {
+    const x = optString(s, k, where, 500);
+    if (x !== undefined) step[k] = x;
+  }
+  if (v !== "wait" && v !== "close_created" && step.id === undefined && step.name === undefined && step.type === undefined && step.cls === undefined)
+    return fail("E_OP_FORMAT", `${where} needs id, name, type or cls: say which control`);
+  if (v === "setvalue" && step.value === undefined) return fail("E_OP_FORMAT", `${where}: setvalue needs a value`);
+  if (["invoke", "toggle", "select", "expand", "collapse"].includes(v)) {
+    if (step.name !== undefined && UIA_WRITE_NAME.test(step.name)) return fail("E_OP_WRITE", `${where}: "${step.name}" saves or changes the owner's data; learned ops only read`);
+    if (step.id !== undefined && UIA_WRITE_ID.test(step.id.replace(/^./, (c) => c.toLowerCase()))) return fail("E_OP_WRITE", `${where}: control id ${step.id} saves or changes the owner's data; learned ops only read`);
+  }
+  if (s["foreach_char"] !== undefined) {
+    const f = s["foreach_char"];
+    if (typeof f !== "string" || !declared.has(f)) return fail("E_OP_FORMAT", `${where}.foreach_char must name a declared argument`);
+    step.foreach_char = f;
+  }
+  if (s["settle"] !== undefined) {
+    const t = s["settle"];
+    if (typeof t !== "number" || !Number.isInteger(t) || t < 0 || t > UIA_MAX_SETTLE_MS) return fail("E_OP_FORMAT", `${where}.settle must be an integer from 0 to ${UIA_MAX_SETTLE_MS} (milliseconds)`);
+    step.settle = t;
+  }
+  if (s["creates"] !== undefined) {
+    if (typeof s["creates"] !== "boolean") return fail("E_OP_FORMAT", `${where}.creates must be true or false`);
+    if (s["creates"]) step.creates = true;
+  }
+  return step;
+}
+
+function checkUia(raw: unknown, declared: Set<string>): OpUia {
+  if (!isObj(raw)) return fail("E_OP_FORMAT", "a uia op needs a `uia` object (window and steps, or path and read)");
+  if (raw["steps"] !== undefined) return checkUiaSteps(raw, declared);
   const pattern = raw["pattern"];
   if (pattern !== undefined) {
     if (typeof pattern === "string" && UIA_ACTIONS.has(pattern))
@@ -359,7 +454,7 @@ function checkUia(raw: unknown): OpUia {
   if (!Array.isArray(p) || p.length === 0 || p.length > 32) return fail("E_OP_FORMAT", "uia.path must be a list of 1 to 32 control steps");
   const steps = p.map((s, i) => {
     if (!isObj(s)) return fail("E_OP_FORMAT", `uia.path[${i}] must be an object`);
-    const step: OpUia["path"][number] = {};
+    const step: NonNullable<OpUia["path"]>[number] = {};
     for (const k of ["controlType", "name", "automationId", "className"] as const) {
       const v = optString(s, k, `uia.path[${i}]`, 500);
       if (v !== undefined) step[k] = v;
@@ -367,7 +462,38 @@ function checkUia(raw: unknown): OpUia {
     if (Object.keys(step).length === 0) return fail("E_OP_FORMAT", `uia.path[${i}] needs controlType, name, automationId or className`);
     return step;
   });
-  return { path: steps, read: read as OpUia["read"] };
+  return { path: steps, read: read as NonNullable<OpUia["read"]> };
+}
+
+function checkUiaSteps(raw: Record<string, unknown>, declared: Set<string>): OpUia {
+  const w = raw["window"];
+  if (!isObj(w)) return fail("E_OP_FORMAT", "uia.window is required: say which window to work in (name, cls or process)");
+  const window: OpUiaWindow = {};
+  for (const k of ["name", "cls", "process"] as const) {
+    const x = optString(w, k, "uia.window", 300);
+    if (x !== undefined) window[k] = x;
+  }
+  if (Object.keys(window).length === 0) return fail("E_OP_FORMAT", "uia.window needs name, cls or process");
+  const list = raw["steps"];
+  if (!Array.isArray(list) || list.length === 0 || list.length > UIA_MAX_STEPS) return fail("E_OP_FORMAT", `uia.steps must be a list of 1 to ${UIA_MAX_STEPS} steps`);
+  const steps = list.map((s, i) => checkUiaStep(s, i, declared));
+  const out: OpUia = { window, steps };
+  if (raw["settle_ms"] !== undefined) {
+    const t = raw["settle_ms"];
+    if (typeof t !== "number" || !Number.isInteger(t) || t < 0 || t > UIA_MAX_SETTLE_MS) return fail("E_OP_FORMAT", `uia.settle_ms must be an integer from 0 to ${UIA_MAX_SETTLE_MS}`);
+    out.settle_ms = t;
+  }
+  if (raw["scratch"] !== undefined) {
+    const sc = raw["scratch"];
+    const ct = isObj(sc) ? optString(sc, "controlType", "uia.scratch", 100) : undefined;
+    if (!ct) return fail("E_OP_FORMAT", "uia.scratch must be {controlType}");
+    out.scratch = { controlType: ct };
+  }
+  const needsScratch = steps.some((s) => s.verb === "setvalue" || s.verb === "close_created");
+  if (needsScratch && !out.scratch)
+    return fail("E_OP_WRITE", "setvalue and close_created only touch a scratch element the op opens itself (a new tab or window): declare uia.scratch {controlType} and mark the opening step creates: true. Writing into the owner's own document is never saved");
+  if (needsScratch && !steps.some((s) => s.creates)) return fail("E_OP_WRITE", "uia.scratch is declared but no step has creates: true");
+  return out;
 }
 
 function checkCli(raw: unknown, ctx: OpContext): OpCli {
@@ -456,7 +582,7 @@ function build(raw: unknown, ctx: OpContext): { op: AppOp; stripped: string[]; i
     op.request = r.req;
     stripped = r.stripped;
   } else if (kind === "uia") {
-    op.uia = checkUia(raw["uia"]);
+    op.uia = checkUia(raw["uia"], new Set([...Object.keys(params), ...Object.keys(slots ?? {})]));
   } else {
     op.cli = checkCli(raw["cli"], ctx);
   }

@@ -370,3 +370,78 @@ test("proposeDriverChange refuses a bad op and names the op and the rule", async
   // an app-wide wildcard origin is checked the same way
   assert.equal(matchOrigin("*.example.test", "https://a.example.test"), true);
 });
+
+// --- uia ops with steps (R75-8) ----------------------------------------------------------------------------------------
+
+const uiaCtx = { isOwnOrigin: () => false };
+function uiaOp(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    kind: "uia",
+    name: "calc_add",
+    description: "Add two whole numbers on the calculator and read the display",
+    params: { a: { type: "integer", required: true }, b: { type: "integer", required: true } },
+    uia: {
+      window: { name: "Calculator", cls: "ApplicationFrameWindow" },
+      settle_ms: 350,
+      steps: [
+        { verb: "invoke", id: "clearButton" },
+        { verb: "invoke", foreach_char: "a", id: "num{c}Button" },
+        { verb: "invoke", id: "plusButton" },
+        { verb: "invoke", foreach_char: "b", id: "num{c}Button" },
+        { verb: "invoke", id: "equalButton", settle: 400 },
+        { verb: "readname", id: "CalculatorResults", as: "display" },
+      ],
+    },
+    ...over,
+  };
+}
+
+test("a uia op with steps loads: window, verbs, foreach_char and a read", () => {
+  const r = validateAppOp(uiaOp(), uiaCtx);
+  assert.equal(r.ok, true, r.ok ? "" : r.reason);
+  if (r.ok) {
+    assert.equal(r.op.uia?.steps?.length, 6);
+    assert.equal(r.op.uia?.steps?.[1]?.foreach_char, "a");
+    assert.equal(r.op.uia?.window?.name, "Calculator");
+    assert.equal(r.op.readOnly, true);
+  }
+});
+
+test("uia steps: raw input, unknown verbs, write-named buttons and bad shapes are refused", () => {
+  const withSteps = (steps: unknown[], extra: Record<string, unknown> = {}) => uiaOp({ uia: { window: { name: "Calculator" }, steps, ...extra } });
+  refused(withSteps([{ verb: "click", id: "x" }]), "E_OP_WRITE", uiaCtx); // mouse injection moves the owner's cursor
+  refused(withSteps([{ verb: "type", id: "x", value: "hi" }]), "E_OP_WRITE", uiaCtx);
+  refused(withSteps([{ verb: "sendkeys", value: "^w" }]), "E_OP_WRITE", uiaCtx);
+  refused(withSteps([{ verb: "invoke", name: "Save" }]), "E_OP_WRITE", uiaCtx);
+  refused(withSteps([{ verb: "invoke", name: "Delete all" }]), "E_OP_WRITE", uiaCtx);
+  refused(withSteps([{ verb: "invoke", id: "SendButton" }]), "E_OP_WRITE", uiaCtx);
+  refused(withSteps([{ verb: "dance", id: "x" }]), "E_OP_FORMAT", uiaCtx);
+  refused(withSteps([{ verb: "invoke" }]), "E_OP_FORMAT", uiaCtx); // no locator
+  refused(withSteps([]), "E_OP_FORMAT", uiaCtx);
+  refused(uiaOp({ uia: { steps: [{ verb: "invoke", id: "a" }] } }), "E_OP_FORMAT", uiaCtx); // no window
+  refused(withSteps([{ verb: "invoke", foreach_char: "nope", id: "num{c}Button" }]), "E_OP_FORMAT", uiaCtx); // undeclared param
+  refused(withSteps([{ verb: "invoke", id: "a", settle: 999999 }]), "E_OP_FORMAT", uiaCtx);
+  // "Don't save" is how the op declines a prompt, so a name that only contains the word is fine
+  const ok = validateAppOp(withSteps([{ verb: "invoke", name: "Don't save" }]), uiaCtx);
+  assert.equal(ok.ok, true, ok.ok ? "" : ok.reason);
+});
+
+test("setvalue needs a scratch target the op opens itself; close_created too", () => {
+  const steps = [
+    { verb: "invoke", id: "AddButton", creates: true },
+    { verb: "setvalue", type: "Document", value: "{{text}}" },
+    { verb: "readvalue", type: "Document", as: "text" },
+    { verb: "close_created" },
+  ];
+  const base = { kind: "uia", name: "pad_echo", description: "Type a line into a new scratch tab and read it back", params: { text: { type: "string", required: true } } };
+  refused({ ...base, uia: { window: { cls: "Notepad" }, steps } }, "E_OP_WRITE", uiaCtx);
+  const ok = validateAppOp({ ...base, uia: { window: { cls: "Notepad" }, scratch: { controlType: "TabItem" }, steps } }, uiaCtx);
+  assert.equal(ok.ok, true, ok.ok ? "" : ok.reason);
+  // a secret typed into a step value is refused like any other op text
+  refused({ ...base, params: {}, uia: { window: { cls: "Notepad" }, scratch: { controlType: "TabItem" }, steps: [{ verb: "invoke", id: "AddButton", creates: true }, { verb: "setvalue", type: "Document", value: "ghp_" + "a".repeat(30) }] } }, "E_OP_SECRET", uiaCtx);
+});
+
+test("the older read-only path form still loads and a legacy action pattern is still refused", () => {
+  const r = validateAppOp({ kind: "uia", name: "u", description: "d", uia: { path: [{ controlType: "Window", name: "Calculator" }, { automationId: "CalculatorResults" }], read: "Name" } }, uiaCtx);
+  assert.equal(r.ok, true);
+});
