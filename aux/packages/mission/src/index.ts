@@ -70,3 +70,6 @@ export { createWelcome, createFlow, handleWelcome, PROVIDER_PRESETS } from "./we
 export { createAssist, handleAssist } from "./assist/index.ts";
 export { createTeam, handleTeam } from "./team/index.ts";
 export { createTerminalService, handleTerminal } from "./terminal/index.ts";
+// R72 (v0.10.15): learn by watching, Apprentice mode
+export * as learn from "./learn/index.ts";
+export { LearnService, handleLearnHttp } from "./learn/index.ts";

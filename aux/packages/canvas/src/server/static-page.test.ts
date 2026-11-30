@@ -722,3 +722,17 @@ test("embed ?pane= shows the requested pane even when /api/panes does not list i
     "?pane=m-1%00p-new&embed=1",
   );
 });
+
+test("R72 Watch me: app.mjs shows each input batch to the learn service before delivering it, only for the Operation page's session", () => {
+  const js = fs.readFileSync(path.join(STATIC_DIR, "app.mjs"), "utf8");
+  assert.match(js, /from "\.\/lib\/learn-tap\.mjs"/);
+  // the session id comes from the parent page (same origin, parent window) and is cleared with on:false
+  assert.match(js, /ev\.origin !== window\.location\.origin \|\| ev\.source !== window\.parent \|\| ev\.data\?\.type !== "trellis-learn"/);
+  assert.match(js, /ev\.data\.on === false \? "" : String\(ev\.data\.session \|\| ""\)/);
+  // the tap runs in sendInputBatch before the POST to /input
+  const send = js.slice(js.indexOf("async function sendInputBatch"));
+  assert.ok(send.indexOf("learnTap.tap(wireBatch.events)") > 0 && send.indexOf("learnTap.tap(wireBatch.events)") < send.indexOf("/input?lease_id="));
+  const lib = fs.readFileSync(path.join(STATIC_DIR, "lib", "learn-tap.mjs"), "utf8");
+  assert.doesNotMatch(lib, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.match(lib, /\/mission\/api\/learn/);
+});

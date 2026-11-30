@@ -25,6 +25,7 @@ import type { AppHost } from "../../mission/src/runner/index.ts";
 import { prepareRulesHome } from "./rules_home.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
 import { prepareMcpHome } from "./mcp_home.ts";
+import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
@@ -293,7 +294,21 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
   const unbindTabs = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : () => {};
-  mountMissionHttp(opts.canvas, missions, opts.browserExt?.http);
+  // R72 (Apprentice mode): "Watch me" learning. Its routes answer first, then the browser extension's.
+  const learn = createLearnWiring({
+    controller: opts.paneController as unknown as LearnPaneController | null,
+    stateDir: opts.stateDir,
+    append: async (events) => {
+      if (opts.core) await opts.core.ledgerAppend(events as never);
+    },
+  });
+  const ext = learn || opts.browserExt?.http
+    ? {
+        handle: async (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): Promise<boolean> =>
+          (learn ? await learn.http.handle(req, res) : false) || (opts.browserExt?.http ? await opts.browserExt.http.handle(req, res) : false),
+      }
+    : null;
+  mountMissionHttp(opts.canvas, missions, ext);
 
   return {
     fleet,

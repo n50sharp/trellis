@@ -1,0 +1,81 @@
+// HTTP routes of the learn service (R72), mounted next to the other /mission/api routes:
+//   GET    /mission/api/learn/skills                    the learned skills
+//   POST   /mission/api/learn/start    {name, pane_id}  starts "Watch me"
+//   GET    /mission/api/learn/<id>                      recording status (steps so far)
+//   POST   /mission/api/learn/<id>/events {events}      the canvas sends the owner's input before the pane gets it
+//   POST   /mission/api/learn/<id>/stop {save}          stop; saves the skill
+//   POST   /mission/api/learn/skills/<skill>/rename {name}
+//   DELETE /mission/api/learn/skills/<skill>
+//   POST   /mission/api/learn/run     {name, pane_id, as?}  run by name ("show cloud layer")
+import type http from "node:http";
+import { LearnError } from "./types.ts";
+import type { LearnService } from "./service.ts";
+
+const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E_CONFLICT: 409, E_FORBIDDEN: 403 };
+const MAX_BODY = 256 * 1024;
+
+async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of req) {
+    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
+    n += b.length;
+    if (n > MAX_BODY) throw new LearnError("E_BAD_REQUEST", "request body is too large");
+    chunks.push(b);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (text.trim() === "") return {};
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    // fall through
+  }
+  throw new LearnError("E_BAD_REQUEST", "JSON body must be an object");
+}
+
+/** Handles the learn routes; false when the request is not one of them. */
+export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  const url = new URL(req.url || "/", "http://mission.local");
+  const prefix = "/mission/api/learn";
+  if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return false;
+  const send = (status: number, data: unknown): void => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(data));
+  };
+  const parts = url.pathname.slice(prefix.length).split("/").filter(Boolean).map(decodeURIComponent);
+  const m = req.method ?? "GET";
+  try {
+    if (parts[0] === "skills") {
+      if (parts.length === 1 && m === "GET") return send(200, { skills: await svc.list() }), true;
+      const id = parts[1];
+      if (id && parts.length === 2 && m === "DELETE") return await svc.remove(id), send(200, { ok: true }), true;
+      if (id && parts[2] === "rename" && parts.length === 3 && m === "POST") return send(200, { skill: await svc.rename(id, (await body(req)).name) }), true;
+      if (id && parts.length === 2 && m === "GET") return send(200, { skill: (await svc.get(id)).info }), true;
+      if (id && parts[2] === "replay" && parts.length === 3 && m === "POST") {
+        const b = await body(req);
+        return send(200, await svc.replay(id, String(b.pane_id ?? ""), "owner")), true;
+      }
+    } else if (parts[0] === "start" && parts.length === 1 && m === "POST") {
+      const b = await body(req);
+      return send(200, { session: await svc.start({ name: b.name, pane_id: b.pane_id, app_name: b.app_name }) }), true;
+    } else if (parts[0] === "run" && parts.length === 1 && m === "POST") {
+      const b = await body(req);
+      const as = b.as === "agent" ? "agent" : "owner";
+      return send(200, await svc.replay(String(b.name ?? ""), String(b.pane_id ?? ""), as)), true;
+    } else if (parts[0] && parts[0] !== "skills" && parts[0] !== "start" && parts[0] !== "run") {
+      const id = parts[0];
+      if (parts.length === 1 && m === "GET") return send(200, { session: svc.status(id) }), true;
+      if (parts[1] === "events" && parts.length === 2 && m === "POST") return send(200, { session: await svc.events(id, (await body(req)).events) }), true;
+      if (parts[1] === "stop" && parts.length === 2 && m === "POST") {
+        const b = await body(req);
+        return send(200, await svc.stop(id, b.save !== false)), true;
+      }
+    }
+    send(404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  } catch (e) {
+    const code = e instanceof LearnError ? e.code : "E_INTERNAL";
+    send(STATUS[code] ?? 502, { error: { code, message: (e as Error).message } });
+  }
+  return true;
+}

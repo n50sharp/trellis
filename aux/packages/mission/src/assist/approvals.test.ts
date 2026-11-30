@@ -63,15 +63,68 @@ test("a core refusal leaves the approval pending", async () => {
   assert.equal(a.messages()[0]!.approval.state, "pending");
 });
 
-test("timeout: the chat says plainly that it timed out and nothing ran", () => {
-  const a = createChatApprovals({ decide: async () => ({}) });
+test("R73: a timeout never ends as a 'Timed out' line: the request stays open with Approve / Deny", () => {
+  for (const state of ["timeout", "expired"] as const) {
+    const a = createChatApprovals({ decide: async () => ({}) });
+    a.notice(notice());
+    a.notice(notice({ state }));
+    const [m] = a.messages();
+    assert.equal(a.messages().length, 1);
+    assert.equal(m!.approval.state, "pending", state);
+    assert.equal(m!.approval.late, true);
+    assert.doesNotMatch(m!.text, /Timed out|expired/i);
+    assert.match(m!.text, /still need your approval/);
+    assert.match(m!.text, /until you answer or the run is stopped/);
+    assert.match(m!.text, /nothing has run/);
+  }
+});
+
+test("R73: Approve on a request the agent stopped waiting for is recorded and passed to onLate (never an error)", async () => {
+  const seen: unknown[] = [];
+  const told: Array<[string, string, boolean | undefined]> = [];
+  const a = createChatApprovals({
+    decide: async (id, d) => {
+      seen.push([id, d]);
+      throw new Error("approval expired in the core");
+    },
+    onLate: (ap, d) => void told.push([ap.request_id, d, ap.late]),
+  });
   a.notice(notice());
   a.notice(notice({ state: "timeout" }));
-  const [m] = a.messages();
-  assert.equal(a.messages().length, 1);
-  assert.equal(m!.approval.state, "timeout");
-  assert.match(m!.text, /Timed out: no decision within 120 s/);
-  assert.match(m!.text, /did not run/);
+  assert.deepEqual(await a.decide("req-1", "approve"), { request_id: "req-1", state: "approved" });
+  assert.deepEqual(seen, [["req-1", "approve"]]);
+  assert.deepEqual(told, [["req-1", "approve", true]]);
+  assert.match(a.messages()[0]!.text, /Approved:.*stopped waiting.*not run yet.*try again/);
+  await assert.rejects(a.decide("req-1", "deny"), { code: "E_CONFLICT" });
+  // a notice that arrives after the owner's answer does not reopen it
+  a.notice(notice({ state: "timeout" }));
+  assert.equal(a.messages()[0]!.approval.state, "approved");
+});
+
+test("R73: Deny on a late request closes it as denied; an onLate that throws never breaks the chat", async () => {
+  const a = createChatApprovals({ decide: async () => ({}), onLate: () => { throw new Error("agent gone"); } });
+  a.notice(notice());
+  a.notice(notice({ state: "timeout" }));
+  assert.deepEqual(await a.decide("req-1", "deny"), { request_id: "req-1", state: "denied" });
+  assert.match(a.messages()[0]!.text, /Denied.*did not run/);
+});
+
+test("R73: a stopped run closes open requests (one or all); a decided one is left alone", async () => {
+  const a = createChatApprovals({ decide: async () => ({}) });
+  a.notice(notice({ request_id: "r1" }));
+  a.notice(notice({ request_id: "r2" }));
+  a.notice(notice({ request_id: "r3" }));
+  a.notice(notice({ request_id: "r2", state: "timeout" }));
+  await a.decide("r3", "approve");
+  assert.equal(a.cancel("r1"), true);
+  assert.equal(a.cancel("r1"), false);
+  assert.equal(a.cancelAll(), 1); // r2 (late) is the one still open; r3 was decided
+  const by = Object.fromEntries(a.messages().map((m) => [m.approval.request_id, m.approval.state]));
+  assert.deepEqual(by, { r1: "cancelled", r2: "cancelled", r3: "approved" });
+  assert.match(a.messages()[0]!.text, /Cancelled: the run was stopped/);
+  await assert.rejects(a.decide("r1", "approve"), { code: "E_CONFLICT" });
+  a.notice(notice({ request_id: "r1", state: "timeout" })); // a late notice does not reopen a cancelled request
+  assert.equal(a.messages()[0]!.approval.state, "cancelled");
 });
 
 test("the agent's own notice (approved elsewhere, e.g. Plan & approvals) updates the message", () => {
@@ -98,6 +151,23 @@ test("POST /mission/api/assist/approval decides; other routes are not handled", 
     assert.equal((await post({ request_id: "req-1", decision: "approve" })).status, 409);
     assert.deepEqual(seen, [["req-1", "approve"]]);
     assert.equal((await fetch(`${base}/other`)).status, 404);
+  } finally {
+    srv.close();
+  }
+});
+
+test("R73: the HTTP route cancels one or every open request", async () => {
+  const a = createChatApprovals({ decide: async () => ({}) });
+  a.notice(notice({ request_id: "r1" }));
+  a.notice(notice({ request_id: "r2" }));
+  const srv = http.createServer((req, res) => void handleChatApprovalHttp(a, req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mission/api/assist/approval`;
+  const post = (b: unknown) => fetch(base, { method: "POST", body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  try {
+    assert.deepEqual((await post({ decision: "cancel", request_id: "r1" })).body, { cancelled: 1 });
+    assert.deepEqual((await post({ decision: "cancel", all: true })).body, { cancelled: 1 });
+    assert.equal((await post({ decision: "cancel" })).status, 400);
   } finally {
     srv.close();
   }

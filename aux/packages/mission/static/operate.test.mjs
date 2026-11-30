@@ -140,8 +140,10 @@ function makeOperateDom() {
 
   const appSlotMain = make("span", "open-app-slot-main", "open-app-slot");
   const appSlotSecond = make("span", "open-app-slot-second", "open-app-slot");
-  canvasMain.append(panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
-  canvasSecond.append(panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
+  const learnSlotMain = make("span", "learn-slot-main", "learn-slot");
+  const learnSlotSecond = make("span", "learn-slot-second", "learn-slot");
+  canvasMain.append(learnSlotMain, panePickerMain, appSlotMain, cardSizeSlotMain, frameMain, shotMain, shotNoteMain, emptyMain);
+  canvasSecond.append(learnSlotSecond, panePickerSecond, appSlotSecond, cardSizeSlotSecond, frameSecond, shotSecond, shotNoteSecond, emptySecond);
   bottom.append(terminalPanel, canvasSecond);
   left.append(minimizedStrip, canvasMain, bottom);
 
@@ -2298,4 +2300,34 @@ test("D35/R70: switching missions leaves one step bar in the flow slot (they use
   await op.selectMission("m-1");
   assert.equal(doc.getElementById("flow-slot").children.length, 1);
   op.close();
+});
+
+test("R72: operate.html has a Watch me slot in each canvas header and links learn.css", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  assert.ok(html.includes('id="learn-slot-main"') && html.includes('id="learn-slot-second"'));
+  assert.ok(html.includes('href="./learn.css"'));
+  // the control sits before the Open app slot in the header
+  assert.ok(html.indexOf('id="learn-slot-main"') < html.indexOf('id="open-app-slot-main"'));
+  const js = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
+  assert.match(js, /import \{ mountLearn \} from "\.\/learn\.mjs"/);
+});
+
+test("R72: mountOperate mounts Watch me on each canvas; it shows in Apprentice mode only and starts on the pane the canvas shows", async () => {
+  for (const [mode, hidden] of [["advisor", false], ["operator", true]]) {
+    const doc = makeOperateDom();
+    const { op, calls } = mountWith(doc, {
+      "GET /mission/api/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m-1", name: "Maps", state: "running" }] } }),
+      "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mission_id: "m-1", mode } }),
+      "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [] } }),
+    }, { location: { search: "?mission=m-1", hash: "" } });
+    await op.ready;
+    await settle(40);
+    const main = doc.getElementById("learn-slot-main");
+    const second = doc.getElementById("learn-slot-second");
+    assert.ok(main.querySelector(".learn-toggle") && second.querySelector(".learn-toggle"), "a Watch me button in each canvas header");
+    assert.equal(main.hidden, hidden, `${mode}: main`);
+    assert.equal(second.hidden, hidden, `${mode}: second`);
+    assert.ok(calls.some((c) => c.url === "/mission/api/m-1/mode"));
+    op.close();
+  }
 });

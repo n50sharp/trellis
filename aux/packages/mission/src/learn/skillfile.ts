@@ -1,0 +1,157 @@
+// SKILL.md of a learned skill (R72): frontmatter the skills store and driversForApp already read (name, description,
+// version, app_origins, app_kind), plus `learned: true`, the app name and the spoken name, and a body with the steps in
+// words (for an agent that reads the skill) and as JSON (for a replay). Typed secrets are never in the file.
+// Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
+
+import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type StoredSkill } from "./types.ts";
+
+export const LEARNED_PREFIX = "learned-";
+const NAME_MAX = 64;
+export const JSON_FENCE = "```json trellis-learned";
+
+export function slug(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Skill id (the directory and frontmatter name; SKILL_NAME_RE of the store): learned-<app>-<spoken name>. */
+export function skillId(app: LearnedApp, name: string): string {
+  const a = slug(app.name) || slug(hostOf(app.origin)) || "app";
+  const n = slug(name) || "skill";
+  const room = NAME_MAX - LEARNED_PREFIX.length - 1;
+  const aMax = Math.max(8, Math.min(a.length, Math.floor(room / 3)));
+  const aa = a.slice(0, aMax).replace(/-+$/, "");
+  const nn = n.slice(0, room - aa.length).replace(/-+$/, "");
+  return `${LEARNED_PREFIX}${aa}-${nn}`;
+}
+
+function hostOf(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return origin;
+  }
+}
+
+export function titleOf(app: LearnedApp, name: string): string {
+  return `${app.name}: ${name}`;
+}
+
+const q = (s: string): string => JSON.stringify(s);
+/** The inside of a JSON string: how a text reads in the quoted frontmatter value. */
+const esc = (s: string): string => JSON.stringify(s).slice(1, -1);
+
+function targetWords(t: { role: string; name: string }): string {
+  return t.name ? `${t.role || "element"} "${t.name}"` : "the element at the recorded spot";
+}
+
+export function stepWords(s: LearnStep): string {
+  switch (s.kind) {
+    case "click":
+      return `Click ${targetWords(s.target)}${s.clicks && s.clicks > 1 ? ` (${s.clicks} times)` : ""}`;
+    case "select":
+      return `Choose ${targetWords(s.target)}`;
+    case "type":
+      if (s.secret) return `Type a secret value${s.target?.name ? ` into "${s.target.name}"` : ""} (not stored; ask the owner)`;
+      return `Type ${q(s.text ?? "")}${s.target?.name ? ` into "${s.target.name}"` : ""}`;
+    case "key":
+      return `Press ${[...(s.modifiers ?? []), s.key].join("+")}`;
+    case "scroll":
+      return `Scroll ${s.dy > 0 ? "down" : s.dy < 0 ? "up" : s.dx > 0 ? "right" : "left"} by ${Math.round(Math.abs(s.dy || s.dx))} px`;
+    case "navigate":
+      return `Go to ${s.url}`;
+  }
+}
+
+export function buildSkillText(data: LearnedSkillData, opts: { version?: string } = {}): string {
+  const title = titleOf(data.app, data.name);
+  const description = `Learned by watching the owner: ${title}. Steps are replayed on ${data.app.origin}; targets are found by role and name first.`;
+  const words = data.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n");
+  const runLine = `Run it by name ("${data.name}") with the learn API (POST /mission/api/learn/run), or do the steps below with pane_act: pane_snapshot first, click each target by its name (text), type, press and scroll as listed.`;
+  return [
+    "---",
+    `name: ${skillIdOf(data)}`,
+    `description: ${q(description)}`,
+    `version: ${opts.version ?? "0.1.0"}`,
+    "learned: true",
+    `app_name: ${q(data.app.name)}`,
+    `spoken_name: ${q(data.name)}`,
+    "app_origins:",
+    `  - ${q(data.app.origin)}`,
+    "app_kind: web",
+    "read_ops: []",
+    "---",
+    "",
+    `# ${title}`,
+    "",
+    runLine,
+    "",
+    "## Steps",
+    "",
+    words || "(no steps)",
+    "",
+    "## Machine steps",
+    "",
+    JSON_FENCE,
+    JSON.stringify(data),
+    "```",
+    "",
+  ].join("\n");
+}
+
+function skillIdOf(d: LearnedSkillData): string {
+  return skillId(d.app, d.name);
+}
+
+/** Reads a learned skill file; null when the text is not one (no `learned: true` or no JSON block). */
+export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: LearnedSkillData } | null {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
+  if (!m || !/^learned:\s*true\s*$/m.test(m[1]!)) return null;
+  const f = s.text.indexOf(JSON_FENCE);
+  if (f < 0) return null;
+  const start = s.text.indexOf("\n", f) + 1;
+  const end = s.text.indexOf("\n```", start);
+  if (end < 0) return null;
+  let data: LearnedSkillData;
+  try {
+    data = JSON.parse(s.text.slice(start, end)) as LearnedSkillData;
+  } catch {
+    return null;
+  }
+  if (!data || data.v !== 1 || !Array.isArray(data.steps) || !data.app || typeof data.name !== "string") return null;
+  const info: LearnedSkillInfo = {
+    id: s.id,
+    title: titleOf(data.app, data.name),
+    name: data.name,
+    app: data.app,
+    steps: data.steps.length,
+    ...(s.updated_at ? { updated_at: s.updated_at } : {}),
+  };
+  return { info, data };
+}
+
+/** The two exact pieces to patch to rename a learned skill (the store patches one unique string at a time). */
+export function renamePatches(data: LearnedSkillData, nextName: string): Array<{ from: string; to: string }> {
+  const next: LearnedSkillData = { ...data, name: nextName };
+  const oldTitle = titleOf(data.app, data.name);
+  const newTitle = titleOf(data.app, nextName);
+  return [
+    { from: `spoken_name: ${q(data.name)}`, to: `spoken_name: ${q(nextName)}` },
+    { from: `# ${oldTitle}\n`, to: `# ${newTitle}\n` },
+    { from: JSON.stringify(data), to: JSON.stringify(next) },
+    { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
+    { from: `Run it by name ("${data.name}")`, to: `Run it by name ("${nextName}")` },
+  ];
+}
+
+export function cleanName(raw: unknown): string {
+  const s = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  if (s === "") throw new LearnError("E_BAD_REQUEST", "give the skill a name, for example: show cloud layer");
+  if (s.length > 80) throw new LearnError("E_BAD_REQUEST", "the skill name is longer than 80 characters");
+  if (/[\u0000-\u001f]/.test(s)) throw new LearnError("E_BAD_REQUEST", "the skill name has control characters");
+  return s;
+}

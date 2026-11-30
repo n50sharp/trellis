@@ -9,6 +9,7 @@ import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
+import { mountLearn } from "./learn.mjs";
 import { createShotView } from "./canvas-view.mjs";
 import { renderModeControl } from "./mode.mjs";
 import "./ops.mjs";
@@ -465,6 +466,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panePickerSecond: getById("pane-picker-second"),
     openAppSlotMain: getById("open-app-slot-main"),
     openAppSlotSecond: getById("open-app-slot-second"),
+    learnSlotMain: getById("learn-slot-main"),
+    learnSlotSecond: getById("learn-slot-second"),
     frameSecond: getById("canvas-frame-second"),
     emptySecond: getById("canvas-empty-second"),
     terminalSlot: getById("terminal-slot"),
@@ -510,6 +513,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   const probeSeq = { main: 0, second: 0 };
   const openAppHandles = { main: null, second: null };
+  const learnHandles = { main: null, second: null };
   const ownerPanesKey = (missionId) => `trellis.operate.openapps.${missionId || "none"}`;
   function loadOwnerPanes() {
     try {
@@ -1593,6 +1597,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (el.menuDeleteArchivedBtn) el.menuDeleteArchivedBtn.disabled = state.sampleMode;
     renderStartBar();
     renderMissionPicker();
+    // R72: Watch me follows the selected mission's mode
+    for (const h of Object.values(learnHandles)) void h?.refresh?.();
 
     if (state.sampleMode) {
       state.board = SAMPLE_FIXTURE.board;
@@ -1779,6 +1785,22 @@ export function mountOperate(rootOrDoc, opts = {}) {
       onOpened: (pane) => void onAppOpened(pane),
       onFailed: (pane) => void onAppFailed(pane),
       onClose: () => void onAppClose(slot),
+    });
+  }
+
+  // R72 "Watch me": learn by watching, shown in Apprentice mode only (the control hides itself in the other modes).
+  for (const [slot, slotEl, frame] of [["main", el.learnSlotMain, el.frameMain], ["second", el.learnSlotSecond, el.frameSecond]]) {
+    if (!slotEl || state.sampleMode) continue;
+    learnHandles[slot] = mountLearn(doc, slotEl, {
+      apiBase,
+      fetch: doFetch,
+      missionId: () => (state.sampleMode ? "" : state.selectedId),
+      getPane: () => {
+        const key = shownKey[slot];
+        if (!key || isMinionOnly(key)) return null; // a pane on another machine is watched, not taken over here
+        const pane = [...state.ownerPanes, ...state.agentPanes, ...state.panes].find((p) => paneOptionKey(p) === key);
+        return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", frame };
+      },
     });
   }
 
@@ -2005,6 +2027,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       setBrowserDialogOpen(false);
       openAppHandles.main?.close();
       openAppHandles.second?.close();
+      learnHandles.main?.destroy();
+      learnHandles.second?.destroy();
       stopCanvasPoll();
       doc.removeEventListener?.("visibilitychange", onVisibility);
       for (const v of Object.values(shotViews)) v.stop();

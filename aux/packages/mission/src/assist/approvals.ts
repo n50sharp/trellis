@@ -3,11 +3,13 @@
 // screen offers it. The pane controller announces each approval it waits on (pending) and how it ended; Approve or
 // Deny is decided by the page: the overlord's canvas route (/canvas/approvals/<id>, human:<login>, forwarded to the
 // minion's broker for a minion pane) or, on a minion's own page, the pane controller's local decision. Never the core's
-// approvals.decide over the aux socket: that principal is refused (admin only). The decision releases the waiting action at once; when nobody decides in time
-// the chat says so plainly.
+// approvals.decide over the aux socket: that principal is refused (admin only). The decision releases the waiting action at once.
+// R73 (v0.10.15): a request never ends as a "Timed out" line. When the pane controller gives up waiting (timeout, expired) the
+// message stays open with Approve / Deny (`late`): the owner's answer is still recorded and passed to onLate, so the agent can be
+// told to retry. It closes when the owner answers, or when the run is stopped (cancel / cancelAll).
 import type http from "node:http";
 
-export type ChatApprovalState = "pending" | "approved" | "denied" | "expired" | "timeout";
+export type ChatApprovalState = "pending" | "approved" | "denied" | "expired" | "timeout" | "cancelled";
 
 /** What the pane controller reports (pane/src/controller/owner_turns.ts ApprovalNotice, structurally). */
 export interface ApprovalNoticeIn {
@@ -36,6 +38,8 @@ export interface ChatApproval {
   deadline: number;
   /** The minion the approval waits on (absent: this node). The panel sends it with the canvas decision. */
   node?: string;
+  /** The agent stopped waiting (its wait ran out); the request stays open until the owner answers or the run is stopped. */
+  late?: boolean;
 }
 
 /** A chat message that carries an approval; the Agent Chat panel draws Approve / Deny on a pending one. */
@@ -66,12 +70,18 @@ export interface ChatApprovals {
   decide(requestId: string, decision: "approve" | "deny"): Promise<{ request_id: string; state: ChatApprovalState }>;
   /** A waiting action on this node asks to hear the owner's decision made here (terminal OK, D14); absent when the node has none. */
   watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
+  /** Closes one open request because the run was stopped; false when it is not open. */
+  cancel(requestId: string): boolean;
+  /** Closes every open request because the run was stopped; answers how many. */
+  cancelAll(): number;
 }
 
 export interface ChatApprovalsDeps {
   /** Records the owner's decision where the waiting action can see it (a minion page: the pane controller, LocalDecisions). */
   decide: (requestId: string, decision: "approve" | "deny") => Promise<unknown>;
   watch?: (requestId: string) => { done: Promise<"approve" | "deny">; stop(): void };
+  /** The owner answered a request the agent had stopped waiting for: tell the agent (for example to try again). Never throws into the chat. */
+  onLate?: (a: ChatApproval, decision: "approve" | "deny") => void | Promise<void>;
   now?: () => Date;
   max?: number;
 }
@@ -85,15 +95,18 @@ export function approvalText(a: ChatApproval): string {
   const what = words(a);
   switch (a.state) {
     case "pending":
+      if (a.late) return `I still need your approval to do this: ${what}. I stopped waiting, so nothing has run. This stays open until you answer or the run is stopped.`;
       return `I need your approval to do this: ${what}. I will wait ${a.wait_s} s.`;
     case "approved":
-      return `Approved: ${what}.`;
+      return a.late ? `Approved: ${what}. I had stopped waiting, so it has not run yet. Ask me to try again.` : `Approved: ${what}.`;
     case "denied":
       return `Denied: ${what}. I did not run it.`;
+    case "cancelled":
+      return `Cancelled: the run was stopped, so I did not run: ${what}.`;
+    // never shown as an ending: createChatApprovals keeps these open (late); kept for a message built by older callers
     case "timeout":
-      return `Timed out: no decision within ${a.wait_s} s, so I did not run: ${what}. Ask me again to retry.`;
     case "expired":
-      return `The approval expired before it was used, so I did not run: ${what}. Ask me again to retry.`;
+      return `I still need your approval to do this: ${what}. This stays open until you answer or the run is stopped.`;
   }
 }
 
@@ -110,9 +123,13 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
     notice(n) {
       if (!n || typeof n.request_id !== "string" || !n.request_id) return;
       const cur = items.get(n.request_id);
+      // The agent gave up waiting (timeout, expired): the request stays open for the owner. A decision already given stays.
+      const gaveUp = n.state === "timeout" || n.state === "expired";
+      const closed = cur && cur.a.state !== "pending";
       const a: ChatApproval = {
         request_id: n.request_id,
-        state: n.state,
+        state: gaveUp ? (closed ? cur!.a.state : "pending") : n.state,
+        ...(gaveUp && !closed ? { late: true } : cur?.a.late ? { late: true } : {}),
         label: n.label ?? "",
         summary: n.summary ?? "",
         kind: n.kind ?? "",
@@ -121,6 +138,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
         ...(typeof n.node === "string" && n.node ? { node: n.node } : {}),
       };
       // A decision the owner already gave in the chat stays (the notice that follows says the same).
+      if (cur && cur.a.state === "cancelled") return; // the run was stopped: a notice that follows does not reopen it
       items.set(n.request_id, { at: cur?.at ?? now().toISOString(), a });
       while (items.size > max) items.delete(items.keys().next().value as string);
       for (const fn of [...subs]) {
@@ -138,11 +156,38 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
     messages() {
       return [...items].map(([id, e]) => message(id, e));
     },
+    cancel(requestId) {
+      const e = items.get(requestId);
+      if (!e || e.a.state !== "pending") return false;
+      e.a = { ...e.a, state: "cancelled" };
+      return true;
+    },
+    cancelAll() {
+      let n = 0;
+      for (const e of items.values()) {
+        if (e.a.state !== "pending") continue;
+        e.a = { ...e.a, state: "cancelled" };
+        n++;
+      }
+      return n;
+    },
     async decide(requestId, decision) {
       if (decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
       const e = items.get(requestId);
       if (!e) throw new ChatApprovalError("E_NOT_FOUND", "no such approval in this chat");
       if (e.a.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${e.a.state}`);
+      if (e.a.late) {
+        // the waiting action is gone, so there is nothing to release: record the answer and tell the agent
+        await Promise.resolve(deps.decide(requestId, decision)).catch(() => undefined);
+        const cur = items.get(requestId)!;
+        cur.a = { ...cur.a, state: decision === "approve" ? "approved" : "denied" };
+        try {
+          await deps.onLate?.({ ...cur.a }, decision);
+        } catch {
+          // telling the agent never breaks the chat
+        }
+        return { request_id: requestId, state: cur.a.state };
+      }
       await deps.decide(requestId, decision);
       // The agent's own notice follows; show the decision now so the buttons go away.
       const cur = items.get(requestId);
@@ -154,7 +199,10 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
 
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E_CONFLICT: 409 };
 
-/** POST /mission/api/assist/approval {request_id, decision: "approve"|"deny"}. False when the request is not this route. */
+/**
+ * POST /mission/api/assist/approval {request_id, decision: "approve"|"deny"}. False when the request is not this route.
+ * {decision: "cancel", request_id} or {decision: "cancel", all: true} closes open requests because the run was stopped.
+ */
 export async function handleChatApprovalHttp(approvals: ChatApprovals, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
   if (url.pathname !== "/mission/api/assist/approval" || req.method !== "POST") return false;
@@ -171,6 +219,11 @@ export async function handleChatApprovalHttp(approvals: ChatApprovals, req: http
       if (v && typeof v === "object" && !Array.isArray(v)) body = v as Record<string, unknown>;
     } catch {
       throw new ChatApprovalError("E_BAD_REQUEST", "JSON body must be an object");
+    }
+    if (body.decision === "cancel") {
+      if (body.all === true) return send(200, { cancelled: approvals.cancelAll() }), true;
+      if (typeof body.request_id !== "string" || !body.request_id) throw new ChatApprovalError("E_BAD_REQUEST", "request_id is required");
+      return send(200, { cancelled: approvals.cancel(body.request_id) ? 1 : 0 }), true;
     }
     if (typeof body.request_id !== "string" || !body.request_id) throw new ChatApprovalError("E_BAD_REQUEST", "request_id is required");
     send(200, await approvals.decide(body.request_id, body.decision as "approve" | "deny"));

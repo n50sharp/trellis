@@ -9,6 +9,7 @@ import { formatStepText, StepListModel } from "./lib/step-list.mjs";
 import { canvasToCss, cdpMods, InputBatcher, mouseButton } from "./lib/input-batcher.mjs";
 import { chooseEmbedPane, parseEmbed } from "./lib/embed.mjs";
 import { applyNavItem, mountNavError, navErrorOf } from "./lib/nav-error.mjs";
+import { createLearnTap } from "./lib/learn-tap.mjs";
 
 const BASE_PREFIX = window.location.pathname.startsWith("/canvas") ? "/canvas" : "";
 const embedOpts = parseEmbed(window.location?.search ?? "");
@@ -880,9 +881,23 @@ async function sendApprovalDecision(decision) {
 
 let lastInputRefusalAt = 0;
 
+// R72 "Watch me": while the Operation page records a skill (it posts {type: "trellis-learn", session}), the owner's input is
+// shown to the learn service first (the element under a click is read before the click lands), then delivered as usual.
+const learnTap = createLearnTap({
+  fetch: (...a) => fetch(...a),
+  onProblem: (msg) => {
+    el.leaseFeedback.textContent = msg;
+  },
+});
+window.addEventListener?.("message", (ev) => {
+  if (ev.origin !== window.location.origin || ev.source !== window.parent || ev.data?.type !== "trellis-learn") return;
+  learnTap.set(ev.data.on === false ? "" : String(ev.data.session || ""));
+});
+
 async function sendInputBatch(batch) {
   if (!state.selectedNode || !state.selectedPane || !isHumanLeaseActive()) return;
   const { login: _omitLogin, seq: _omitSeq, ...wireBatch } = batch;
+  if (learnTap.active()) await learnTap.tap(wireBatch.events);
   // The core route reads the lease from the query only (canvasState.input).
   const leaseQ = encodeURIComponent(state.lease.lease_id || wireBatch.lease_id || "");
   try {

@@ -1,0 +1,229 @@
+// Learn service (R72): the "Watch me" sessions and the owner's learned skills (list, rename, delete, replay, run by name).
+// Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
+
+import { Recorder, type RecInputEvent } from "./recorder.ts";
+import { replaySkill } from "./replay.ts";
+import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, titleOf } from "./skillfile.ts";
+import {
+  LearnError,
+  type LearnedApp,
+  type LearnedSkillData,
+  type LearnedSkillInfo,
+  type LearnPanePort,
+  type LearnStorePort,
+  type ReplayAs,
+  type ReplayResult,
+} from "./types.ts";
+
+export interface LearnSession {
+  id: string;
+  pane_id: string;
+  name: string;
+  app: LearnedApp;
+  started_at: string;
+  state: "recording" | "saved" | "discarded";
+  steps: number;
+  secrets: number;
+}
+
+export interface LearnServiceDeps {
+  panes: LearnPanePort;
+  store: LearnStorePort;
+  now?: () => Date;
+  newId?: () => string;
+  /** Pause between replay steps (ms). */
+  settleMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Ledger note for a saved, renamed, deleted or replayed skill (best effort). */
+  audit?: (what: string, detail: Record<string, unknown>) => void;
+}
+
+interface Live {
+  info: LearnSession;
+  rec: Recorder;
+}
+
+function originOf(u: string): string {
+  try {
+    return new URL(u).origin;
+  } catch {
+    return u;
+  }
+}
+
+const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+export class LearnService {
+  private readonly live = new Map<string, Live>();
+  private readonly deps: LearnServiceDeps;
+  private seq = 0;
+
+  constructor(deps: LearnServiceDeps) {
+    this.deps = deps;
+  }
+
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  async start(p: { name: unknown; pane_id: unknown; app_name?: unknown }): Promise<LearnSession> {
+    const name = cleanName(p.name);
+    const paneId = typeof p.pane_id === "string" ? p.pane_id : "";
+    if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required: open the app on the canvas first");
+    const app = this.deps.panes.app(paneId);
+    if (!app) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
+    for (const l of this.live.values()) {
+      if (l.info.state === "recording" && l.info.pane_id === paneId) throw new LearnError("E_CONFLICT", `already watching you in this app (${l.info.name}); stop that one first`);
+    }
+    const custom = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    const learned: LearnedApp = { name: custom || app.name || originOf(app.origin), origin: originOf(app.origin) };
+    const id = this.deps.newId?.() ?? `lr-${this.now().getTime().toString(36)}-${(++this.seq).toString(36)}`;
+    const rec = new Recorder(this.deps.panes, paneId);
+    try {
+      await rec.begin();
+    } catch (e) {
+      throw new LearnError("E_NOT_FOUND", `cannot look at the app: ${(e as Error).message}`);
+    }
+    const info: LearnSession = { id, pane_id: paneId, name, app: learned, started_at: this.now().toISOString(), state: "recording", steps: 0, secrets: 0 };
+    this.live.set(id, { info, rec });
+    return { ...info };
+  }
+
+  private session(id: string): Live {
+    const l = this.live.get(id);
+    if (!l) throw new LearnError("E_NOT_FOUND", "no such recording");
+    return l;
+  }
+
+  status(id: string): LearnSession {
+    const l = this.session(id);
+    const st = l.rec.state();
+    return { ...l.info, steps: st.steps, secrets: st.secrets };
+  }
+
+  /** The owner's input events for a recording; resolves once they were looked at (the canvas then delivers them). */
+  async events(id: string, events: unknown): Promise<LearnSession> {
+    const l = this.session(id);
+    if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is ${l.info.state}`);
+    if (!Array.isArray(events)) throw new LearnError("E_BAD_REQUEST", "events must be a list");
+    await l.rec.feed(events.filter(validEvent) as RecInputEvent[]);
+    return this.status(id);
+  }
+
+  /** Stop and save as a skill tied to the app's origin (or discard). */
+  async stop(id: string, save = true): Promise<{ session: LearnSession; skill?: LearnedSkillInfo }> {
+    const l = this.session(id);
+    if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
+    const steps = await l.rec.finish();
+    if (!save) {
+      l.info.state = "discarded";
+      this.live.delete(id);
+      return { session: { ...l.info, steps: steps.length } };
+    }
+    if (steps.length === 0) throw new LearnError("E_BAD_REQUEST", "nothing was recorded: do the task by hand in the app, then stop");
+    const data: LearnedSkillData = { v: 1, app: l.info.app, name: l.info.name, start_url: l.rec.startUrl, steps };
+    const sid = skillId(data.app, data.name);
+    const existing = (await this.all()).find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
+    if (existing) throw new LearnError("E_CONFLICT", `"${existing.info.title}" already exists: pick another name, or delete it first`);
+    await this.deps.store.create(sid, buildSkillText(data));
+    l.info.state = "saved";
+    this.live.delete(id);
+    this.deps.audit?.("learn_saved", { skill: sid, app: data.app.origin, steps: steps.length });
+    const info: LearnedSkillInfo = { id: sid, title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length };
+    return { session: { ...l.info, steps: steps.length }, skill: info };
+  }
+
+  private async all(): Promise<Array<{ info: LearnedSkillInfo; data: LearnedSkillData }>> {
+    const out: Array<{ info: LearnedSkillInfo; data: LearnedSkillData }> = [];
+    for (const s of await this.deps.store.list()) {
+      const p = parseSkillText(s);
+      if (p) out.push(p);
+    }
+    return out.sort((a, b) => a.info.title.localeCompare(b.info.title));
+  }
+
+  async list(): Promise<LearnedSkillInfo[]> {
+    return (await this.all()).map((s) => s.info);
+  }
+
+  async get(id: string): Promise<{ info: LearnedSkillInfo; data: LearnedSkillData }> {
+    const s = (await this.all()).find((x) => x.info.id === id);
+    if (!s) throw new LearnError("E_NOT_FOUND", `no learned skill ${id}`);
+    return s;
+  }
+
+  async rename(id: string, nextRaw: unknown): Promise<LearnedSkillInfo> {
+    const s = await this.get(id);
+    const next = cleanName(nextRaw);
+    if (next === s.data.name) return s.info;
+    const clash = (await this.all()).find((x) => x.info.id !== id && x.info.app.origin === s.data.app.origin && norm(x.info.name) === norm(next));
+    if (clash) throw new LearnError("E_CONFLICT", `"${clash.info.title}" already exists`);
+    for (const p of renamePatches(s.data, next)) await this.deps.store.patch(id, p.from, p.to);
+    this.deps.audit?.("learn_renamed", { skill: id, from: s.data.name, to: next });
+    return { ...s.info, name: next, title: titleOf(s.data.app, next) };
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.get(id);
+    await this.deps.store.archive(id);
+    this.deps.audit?.("learn_deleted", { skill: id });
+  }
+
+  /** Finds a skill by what the owner or an agent says: "show cloud layer", "Orders console: show cloud layer" or its id. */
+  async find(query: string, pane_id?: string): Promise<{ info: LearnedSkillInfo; data: LearnedSkillData }> {
+    const q = norm(query);
+    if (q === "") throw new LearnError("E_BAD_REQUEST", "name the skill to run, for example: show cloud layer");
+    const all = await this.all();
+    const origin = pane_id ? this.deps.panes.app(pane_id)?.origin : undefined;
+    const here = origin ? all.filter((s) => s.info.app.origin === originOf(origin)) : all;
+    const pools = origin ? [here, all] : [all];
+    for (const pool of pools) {
+      const hit = pool.filter((s) => s.info.id === query || norm(s.info.title) === q || norm(s.info.name) === q);
+      if (hit.length === 1) return hit[0]!;
+      if (hit.length > 1) throw new LearnError("E_CONFLICT", `more than one app has "${query}": say "<app>: ${query}" (${hit.map((h) => h.info.title).join("; ")})`);
+    }
+    const near = all.filter((s) => norm(s.info.title).includes(q) || norm(s.info.name).includes(q));
+    if (near.length === 1) return near[0]!;
+    throw new LearnError("E_NOT_FOUND", near.length > 1 ? `which one: ${near.map((n) => n.info.title).join("; ")}` : `no learned skill called "${query}"`);
+  }
+
+  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal): Promise<ReplayResult> {
+    if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
+    const app = this.deps.panes.app(paneId);
+    if (!app) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
+    const s = await this.find(query, paneId);
+    if (s.info.app.origin !== originOf(app.origin)) {
+      throw new LearnError("E_BAD_REQUEST", `"${s.info.title}" belongs to ${s.info.app.origin}; this pane shows ${originOf(app.origin)}`);
+    }
+    const res = await replaySkill(this.deps.panes, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
+      as,
+      ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+      ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
+    return res;
+  }
+}
+
+function validEvent(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const t = (e as { type?: unknown }).type;
+  const num = (k: string): boolean => Number.isFinite((e as Record<string, unknown>)[k]);
+  switch (t) {
+    case "down":
+    case "tap":
+    case "up":
+    case "move":
+      return num("x") && num("y");
+    case "wheel":
+      return num("x") && num("y") && num("dx") && num("dy");
+    case "key_down":
+    case "key_up":
+      return typeof (e as { key?: unknown }).key === "string";
+    case "text":
+      return typeof (e as { text?: unknown }).text === "string";
+    default:
+      return false;
+  }
+}

@@ -22,3 +22,11 @@ test("mission states match schema/v1/events.json mission_state_change", () => {
   assert.deepEqual(change.properties["to"]?.enum, [...MISSION_STATES]);
   assert.ok(events.kinds["mission_created"] && events.kinds["mission_planned"]);
 });
+
+test("R72: the package exports the learn service and its HTTP handler; the Watch me control is a static module", async () => {
+  const m = await import("./index.ts");
+  assert.equal(typeof m.LearnService, "function");
+  assert.equal(typeof m.handleLearnHttp, "function");
+  assert.equal(typeof m.learn.replaySkill, "function");
+  for (const f of ["learn.mjs", "learn.css"]) assert.ok(fs.existsSync(path.join(MISSION_STATIC_DIR, f)), f);
+});
