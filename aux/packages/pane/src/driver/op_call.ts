@@ -13,9 +13,17 @@
 //    asks the owner (Apprentice: every run), draft is not run.
 //  * Open by default: no allow-list of hosts beyond "the op's own host is the pane's site".
 //
-// Drift handling (mark stale, fall to the next rung, cool-down) is card R75-5; this file only reports the failure
-// codes it needs. No code was taken from API-Anything: the in-page fetch idea and the pacing numbers come from the
-// proposal, the rest is written here; the op format credit is in THIRD_PARTY_NOTICES.md. No network in tests.
+// Drift and fallback (R75-5, proposal 3.6): a call whose checks fail, whose extract is missing, whose answer is no longer
+// JSON or whose address now answers 4xx says the site CHANGED, so the op is marked stale (OpStaleStore) and the agent drops
+// to the page tools: the step reads "API <op> (failed) -> page" and the answer says to re-learn it in Apprentice. There is
+// no silent self-heal. A login that ended (401 / sign-in redirect), a 429, a challenge page, a 403, a 5xx or a network error
+// say nothing about the op: the call falls back too but the op stays fresh, and a 429 / challenge cools the host down (no
+// request at all until it is over). A challenge page is never solved or retried here.
+// The classification (only drift is "stale"; throttled, challenged, logged-out and failed servers are "inconclusive, nothing
+// was learned about the op") and the per-host cool-down with a Retry-After are ported from API-Anything (MIT, pinned commit
+// 5787947: src/checks.ts judgeCase, src/execute.ts coolDown / markStale); the code below is written for Trellis's own paths
+// (pane CDP and core egress only) and no site spec of theirs is used. The notice is in THIRD_PARTY_NOTICES.md.
+// In-page fetch idea and pacing numbers come from the proposal. No network in tests.
 
 import { createHash } from "node:crypto";
 import type { ActInfo, ModeDecision } from "./actions.ts";
@@ -68,6 +76,8 @@ export type OpErrorCode =
   | "op_too_large"
   | "op_check_failed"
   | "op_extract_missing"
+  | "op_stale"
+  | "op_challenged"
   | "mode_drafted"
   | "approval_denied"
   | "aborted";
@@ -82,6 +92,95 @@ export class OpCallError extends Error {
     if (status !== undefined) this.status = status;
   }
 }
+
+// ---------------------------------------------------------------------------------------------- drift (R75-5)
+
+/** Failures where the agent should look at the page instead (the op did not work this time). */
+const FALLBACK_CODES = new Set<OpErrorCode>(["login_expired", "rate_limited", "op_challenged", "op_check_failed", "op_extract_missing", "op_http_error", "op_not_json", "op_fetch_failed", "op_too_large", "op_wrong_page", "op_no_pane", "op_no_egress", "op_stale"]);
+
+/** 4xx answers that say nothing about the op: login ended, this network refused, request timed out, rate limit, too early. */
+const NOT_DRIFT_4XX = new Set([401, 403, 407, 408, 421, 425, 429]);
+
+/**
+ * Which failures mean the SITE changed (the op is stale) and which only mean "not now". Ported from API-Anything's rule that
+ * a challenge, a sign-in page, a rate limit or a failing server "says nothing about the op": inconclusive, not stale.
+ */
+export function classifyOpFailure(code: OpErrorCode, status?: number): { stale: boolean; fallback: boolean } {
+  let stale = false;
+  if (code === "op_check_failed" || code === "op_extract_missing" || code === "op_not_json") stale = true;
+  else if (code === "op_http_error" && status !== undefined && status >= 400 && status < 500 && !NOT_DRIFT_4XX.has(status)) stale = true;
+  return { stale, fallback: FALLBACK_CODES.has(code) };
+}
+
+/** Words a bot check or "verify you are human" page carries (any status). */
+const CHALLENGE_WORDS = /just a moment|cf-chl|challenge-platform|checking your browser|attention required|verify you are (?:a )?human|are you a robot|are you human|captcha|px-captcha|datadome|perimeterx|unusual traffic|press (?:&|and) hold/i;
+/** The few that a normal 200 page would not carry by chance (a bot-check page served with 200). */
+const CHALLENGE_STRONG = /just a moment|cf-chl|challenge-platform|checking your browser|px-captcha|datadome|verify you are (?:a )?human/i;
+
+/**
+ * Whether an answer is the site's bot check (a challenge page, a captcha, "verify you are human"). The op never solves one:
+ * the host cools down and the agent uses the page. `mitigated` is the cf-mitigated header.
+ */
+export function looksLikeChallenge(status: number, type: string, text: string, mitigated: string): boolean {
+  if (/challenge/i.test(mitigated)) return true;
+  const htmlish = /html/i.test(type) || /^\s*</.test(text);
+  if (!htmlish) return false;
+  const head = text.slice(0, 30_000);
+  if (status === 403 || status === 429 || status === 503 || status === 401) return CHALLENGE_WORDS.test(head);
+  if (status === 200 || status === 202) return text.length < 60_000 && CHALLENGE_STRONG.test(head);
+  return false;
+}
+
+export const COOLDOWN_DEFAULT_MS = 60_000;
+export const COOLDOWN_MIN_MS = 5_000;
+export const COOLDOWN_MAX_MS = 10 * 60_000;
+export const CHALLENGE_COOLDOWN_MS = 5 * 60_000;
+
+/** A Retry-After header (seconds or an HTTP date) as a cool-down in ms, kept between 5 s and 10 min; one minute when absent. */
+export function parseRetryAfter(v: string | null | undefined, now = Date.now()): number {
+  const t = (v ?? "").trim();
+  let ms = NaN;
+  if (/^\d+(\.\d+)?$/.test(t)) ms = Number(t) * 1000;
+  else if (t) {
+    const at = Date.parse(t);
+    if (!Number.isNaN(at)) ms = at - now;
+  }
+  if (!Number.isFinite(ms)) return COOLDOWN_DEFAULT_MS;
+  return Math.min(COOLDOWN_MAX_MS, Math.max(COOLDOWN_MIN_MS, Math.round(ms)));
+}
+
+/** Why an op is stale: kept per app and op, with the hash of the op as it was learned (a re-learned op is a new hash). */
+export interface OpStaleMark {
+  at: string;
+  code: string;
+  status?: number;
+  reason: string;
+  op_sha256: string;
+}
+export interface OpStaleStore {
+  get(app: string, op: string): OpStaleMark | undefined;
+  set(app: string, op: string, mark: OpStaleMark): void;
+  clear(app: string, op: string): void;
+}
+export class MemoryOpStaleStore implements OpStaleStore {
+  private readonly m = new Map<string, OpStaleMark>();
+  get(app: string, op: string): OpStaleMark | undefined {
+    return this.m.get(`${app}\u0000${op}`);
+  }
+  set(app: string, op: string, mark: OpStaleMark): void {
+    this.m.set(`${app}\u0000${op}`, mark);
+  }
+  clear(app: string, op: string): void {
+    this.m.delete(`${app}\u0000${op}`);
+  }
+}
+
+/** The hash of an op as stored; a stale mark holds only while the op is unchanged. */
+export function opSha256(op: OpLike): string {
+  return createHash("sha256").update(JSON.stringify(op)).digest("hex");
+}
+
+export const RELEARN_HINT = "Re-learn it in Apprentice mode (the owner switches the mission to Apprentice and asks the agent to learn this app's API).";
 
 export interface OpBuiltRequest {
   method: string;
@@ -108,6 +207,10 @@ export interface OpCallFail {
   status?: number;
   host?: string;
   ms: number;
+  /** The site changed under the op (drift): the op is stale until re-learned. */
+  stale?: true;
+  /** The agent should use the page tools (rung 1/2/3) for this read. */
+  fallback?: true;
 }
 export type OpCallResult = OpCallOk | OpCallFail;
 
@@ -314,6 +417,24 @@ export class OpPacer {
     this.baseMs = o.baseMs ?? 1000;
     this.jitter = o.jitter ?? 0.3;
   }
+  private readonly cool = new Map<string, { until: number; code: "rate_limited" | "op_challenged"; reason: string }>();
+
+  /** Holds every call to `host` for `ms` (a 429 or a challenge): nothing is sent until it is over. */
+  coolDown(host: string, ms: number, code: "rate_limited" | "op_challenged", reason: string): void {
+    this.cool.set(host, { until: this.now() + ms, code, reason });
+  }
+  /** The cool-down in force for `host`, or undefined. */
+  cooling(host: string): { code: "rate_limited" | "op_challenged"; reason: string; leftMs: number } | undefined {
+    const c = this.cool.get(host);
+    if (!c) return undefined;
+    const leftMs = c.until - this.now();
+    if (leftMs <= 0) {
+      this.cool.delete(host);
+      return undefined;
+    }
+    return { code: c.code, reason: c.reason, leftMs };
+  }
+
   async wait(host: string, signal?: AbortSignal): Promise<void> {
     const prev = this.last.get(host);
     const t = this.now();
@@ -353,7 +474,7 @@ export function inPageFetchExpression(req: OpBuiltRequest, timeoutMs = OP_TIMEOU
     if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) init.signal = AbortSignal.timeout(${Math.max(1, Math.floor(timeoutMs))});
     const r = await fetch(q.url, init);
     const t = await r.text();
-    return { ok: true, status: r.status, type: r.headers.get("content-type") || "", url: r.url, redirected: !!r.redirected, truncated: t.length > max, text: t.length > max ? t.slice(0, max) : t };
+    return { ok: true, status: r.status, type: r.headers.get("content-type") || "", retryAfter: r.headers.get("retry-after") || "", mitigated: r.headers.get("cf-mitigated") || "", url: r.url, redirected: !!r.redirected, truncated: t.length > max, text: t.length > max ? t.slice(0, max) : t };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
@@ -367,6 +488,8 @@ interface RawResponse {
   redirected: boolean;
   truncated: boolean;
   text: string;
+  retryAfter: string;
+  mitigated: string;
 }
 
 async function fetchInPane(send: OpSend, req: OpBuiltRequest, timeoutMs: number): Promise<RawResponse> {
@@ -389,6 +512,8 @@ async function fetchInPane(send: OpSend, req: OpBuiltRequest, timeoutMs: number)
     redirected: v.redirected === true,
     truncated: v.truncated === true,
     text: typeof v.text === "string" ? v.text : "",
+    retryAfter: typeof v.retryAfter === "string" ? v.retryAfter : "",
+    mitigated: typeof v.mitigated === "string" ? v.mitigated : "",
   };
 }
 
@@ -402,7 +527,16 @@ async function fetchEgress(fetch: OpFetch, req: OpBuiltRequest, timeoutMs: numbe
   try {
     const res = await fetch(req.url, { method: req.method, headers: { ...req.headers }, signal: ac.signal });
     const text = await res.text();
-    return { status: res.status, type: res.headers.get("content-type") ?? "", url: req.url, redirected: false, truncated: text.length > OP_BODY_MAX, text: text.length > OP_BODY_MAX ? text.slice(0, OP_BODY_MAX) : text };
+    return {
+      status: res.status,
+      type: res.headers.get("content-type") ?? "",
+      url: req.url,
+      redirected: false,
+      truncated: text.length > OP_BODY_MAX,
+      text: text.length > OP_BODY_MAX ? text.slice(0, OP_BODY_MAX) : text,
+      retryAfter: res.headers.get("retry-after") ?? "",
+      mitigated: res.headers.get("cf-mitigated") ?? "",
+    };
   } catch (e) {
     throw new OpCallError(signal?.aborted ? "aborted" : "op_fetch_failed", `the request failed: ${(e as Error)?.message ?? e}`);
   } finally {
@@ -466,12 +600,27 @@ export async function callOp(deps: OpCallDeps, op: OpLike, args: Record<string, 
     const req = buildOpRequest(op, args, paneOrigin);
     host = hostOf(req.url);
     if (viaPane && !sameSite(host, hostOf(paneOrigin!))) throw new OpCallError("op_wrong_page", `${op.name} belongs to ${host}, but the pane is on ${hostOf(paneOrigin!)}; open the app's own page first`);
-    await (deps.pacer ?? sharedOpPacer).wait(host, deps.signal);
+    const pacer = deps.pacer ?? sharedOpPacer;
+    const cooling = pacer.cooling(host);
+    if (cooling) {
+      const secs = Math.ceil(cooling.leftMs / 1000);
+      throw new OpCallError(cooling.code, `${host} is cooling down (${cooling.reason}); no request sent, ${secs} s left. Use the page tools meanwhile`, undefined);
+    }
+    await pacer.wait(host, deps.signal);
     const raw = viaPane ? await fetchInPane(deps.send!, req, timeoutMs) : await fetchEgress(deps.egressFetch!, req, timeoutMs, deps.signal);
     const ms = Date.now() - t0;
 
+    // a bot check is never solved and never retried: the host cools down and the page tools take over
+    if (looksLikeChallenge(raw.status, raw.type, raw.text, raw.mitigated)) {
+      pacer.coolDown(host, CHALLENGE_COOLDOWN_MS, "op_challenged", "the site showed a bot check");
+      throw new OpCallError("op_challenged", `${host} answered with a bot check (challenge page). Trellis does not solve or get around it: the host is paused for ${Math.round(CHALLENGE_COOLDOWN_MS / 60_000)} minutes and the page tools take over`, raw.status);
+    }
     if (raw.status === 401) throw new OpCallError("login_expired", `${host} answered 401: the page's login ended. Sign in again (the vault login refreshes the pane), then retry`, 401);
-    if (raw.status === 429) throw new OpCallError("rate_limited", `${host} answered 429: slow down, then fall back to the page tools`, 429);
+    if (raw.status === 429) {
+      const ms = parseRetryAfter(raw.retryAfter);
+      pacer.coolDown(host, ms, "rate_limited", "the site answered 429");
+      throw new OpCallError("rate_limited", `${host} answered 429: slow down. The host is paused for ${Math.ceil(ms / 1000)} s; use the page tools meanwhile`, 429);
+    }
     if (raw.status >= 400) throw new OpCallError("op_http_error", `${host} answered ${raw.status}`, raw.status);
     if (raw.truncated) throw new OpCallError("op_too_large", `the answer is over ${OP_BODY_MAX} bytes; this op reads too much`, raw.status);
 
@@ -510,8 +659,12 @@ export async function callOp(deps: OpCallDeps, op: OpLike, args: Record<string, 
     return { ok: true, tier: "API", via: viaPane ? "pane" : "egress", data, status: raw.status, host, ms, bytes: Buffer.byteLength(raw.text) };
   } catch (e) {
     const ms = Date.now() - t0;
-    if (e instanceof OpCallError) return { ok: false, tier: "API", code: e.code, message: e.message, ...(e.status !== undefined ? { status: e.status } : {}), ...(host ? { host } : {}), ms };
-    return { ok: false, tier: "API", code: "op_fetch_failed", message: (e as Error)?.message ?? String(e), ...(host ? { host } : {}), ms };
+    const fail = (code: OpErrorCode, message: string, status?: number): OpCallFail => {
+      const cls = classifyOpFailure(code, status);
+      return { ok: false, tier: "API", code, message, ...(status !== undefined ? { status } : {}), ...(host ? { host } : {}), ms, ...(cls.stale ? { stale: true as const } : {}), ...(cls.fallback ? { fallback: true as const } : {}) };
+    };
+    if (e instanceof OpCallError) return fail(e.code, e.message, e.status);
+    return fail("op_fetch_failed", (e as Error)?.message ?? String(e));
   }
 }
 
@@ -536,6 +689,12 @@ export interface OpStep {
   args_sha256: string;
   result_sha256?: string;
   rule?: string;
+  /** R75-5: the call showed the site changed; the op is stale until re-learned. */
+  stale?: boolean;
+  /** R75-5: the agent drops to the page tools ("API (failed) -> page"). */
+  fallback?: "page";
+  /** The pane_action of this call in the ledger (set by the controller's recorder). */
+  event_id?: string;
   summary: string;
 }
 
@@ -573,6 +732,8 @@ export interface OpInfo {
   description: string;
   auth: OpLike["auth"];
   params: Record<string, { type?: string; description?: string; required?: boolean; default?: string | number | boolean; enum?: (string | number)[] }>;
+  /** R75-5: set when the op stopped working (see OpStaleMark); the description says so too. */
+  stale?: { at: string; code: string; reason: string };
 }
 
 export interface OpRunnerDeps {
@@ -588,6 +749,8 @@ export interface OpRunnerDeps {
   record?: (step: OpStep) => void | Promise<void>;
   egressFetch?: OpFetch;
   pacer?: OpPacer;
+  /** Where stale marks live (the node passes one shared by every pane); default: this runner's own. */
+  stale?: OpStaleStore;
 }
 
 export interface OpRunRequest {
@@ -600,7 +763,9 @@ export interface OpRunRequest {
   fetch?: OpFetch;
   signal?: AbortSignal;
 }
-export type OpRunResult = { ok: true; tagged: TaggedOpData; step: OpStep } | { ok: false; code: OpErrorCode; message: string; step?: OpStep };
+export type OpRunResult =
+  | { ok: true; tagged: TaggedOpData; step: OpStep }
+  | { ok: false; code: OpErrorCode; message: string; step?: OpStep; stale?: boolean; fallback?: "page" };
 
 const STOP = new Set(["the", "and", "for", "are", "was", "what", "which", "who", "how", "there", "their", "this", "that", "with", "from", "into", "your", "any", "all", "get", "show", "give", "tell", "read", "find", "please", "can", "you", "me", "of", "in", "on", "to", "by", "is", "it", "a", "an"]);
 function words(s: string): Set<string> {
@@ -614,13 +779,36 @@ function words(s: string): Set<string> {
 
 export class OpRunner {
   private readonly d: OpRunnerDeps;
+  private readonly staleStore: OpStaleStore;
   constructor(d: OpRunnerDeps) {
     this.d = d;
+    this.staleStore = d.stale ?? new MemoryOpStaleStore();
   }
 
-  /** The ops of an app, as the agent should see them (no request templates). */
+  /** The stale mark of an op that is still the op that failed (a re-learned op has another hash: its mark is dropped). */
+  staleMark(app: string, op: OpLike): OpStaleMark | undefined {
+    const m = this.staleStore.get(app, op.name);
+    if (!m) return undefined;
+    if (m.op_sha256 !== opSha256(op)) {
+      this.staleStore.clear(app, op.name);
+      return undefined;
+    }
+    return m;
+  }
+
+  /** The ops of an app, as the agent should see them (no request templates); a stale one says so. */
   list(app: string): OpInfo[] {
-    return this.d.ops(app).map((o) => ({ name: o.name, kind: o.kind, description: o.description, auth: o.auth, params: { ...o.params, ...(o.slots ?? {}) } }));
+    return this.d.ops(app).map((o) => {
+      const m = this.staleMark(app, o);
+      return {
+        name: o.name,
+        kind: o.kind,
+        description: m ? `${o.description} [stale: stopped working ${m.at.slice(0, 10)} (${m.code}); use the page tools; re-learn in Apprentice]` : o.description,
+        auth: o.auth,
+        params: { ...o.params, ...(o.slots ?? {}) },
+        ...(m ? { stale: { at: m.at, code: m.code, reason: m.reason } } : {}),
+      };
+    });
   }
 
   /** Picks the op a plain-words read matches (at least two shared words, no tie), for pane_act reads. */
@@ -630,7 +818,7 @@ export class OpRunner {
     let bestScore = 0;
     let tie = false;
     for (const o of this.d.ops(app)) {
-      if (o.kind !== "http") continue;
+      if (o.kind !== "http" || this.staleMark(app, o)) continue;
       const have = words(`${o.name.replace(/[_-]/g, " ")} ${o.description}`);
       let score = 0;
       for (const w of want) if (have.has(w)) score++;
@@ -652,6 +840,7 @@ export class OpRunner {
     }
     const args = r.args ?? {};
     const argsSha = sha(JSON.stringify(args));
+    const opSha = opSha256(op);
     const t0 = Date.now();
     const viaPane = op.auth !== "none";
     const pane = this.d.pane(r.app, r.agentId, r.paneId);
@@ -672,10 +861,28 @@ export class OpRunner {
       ...over,
     });
     const fail = async (code: OpErrorCode, message: string, over: Partial<OpStep> = {}): Promise<OpRunResult> => {
-      const s = step({ result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed", code, summary: `API ${op.name}: ${code}`, ...over });
+      const cls = classifyOpFailure(code, over.status);
+      let msg = message;
+      if (cls.stale) {
+        // the site changed under the op: stale until re-learned (a new version of the op has another hash), no silent self-heal
+        this.staleStore.set(r.app, op.name, { at: new Date().toISOString(), code, ...(over.status !== undefined ? { status: over.status } : {}), reason: message.slice(0, 300), op_sha256: opSha });
+        msg = `${message} The op ${op.name} is marked stale and will not be called again until it is re-learned. ${RELEARN_HINT}`;
+      } else if (code === "op_stale") msg = `${message} ${RELEARN_HINT}`;
+      const s = step({
+        result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed",
+        code,
+        summary: cls.fallback ? `API ${op.name} (failed) -> page` : `API ${op.name}: ${code}`,
+        ...(cls.fallback ? { fallback: "page" as const } : {}),
+        ...(cls.stale ? { stale: true } : {}),
+        ...over,
+      });
       await this.emit(s);
-      return { ok: false, code, message, step: s };
+      return { ok: false, code, message: msg, step: s, ...(cls.stale ? { stale: true } : {}), ...(cls.fallback ? { fallback: "page" as const } : {}) };
     };
+
+    // R75-5: an op that stopped working is not called again: no request, no approval card, no pacing, until it is re-learned
+    const mark = this.staleMark(r.app, op);
+    if (mark) return fail("op_stale", `${op.name} stopped working on ${mark.at.slice(0, 10)} (${mark.code}: ${mark.reason}). Use the page tools (pane_snapshot, pane_act) for this read.`);
 
     if (viaPane && !pane) return fail("op_no_pane", `${op.name} runs inside ${r.app}'s own page and there is no open pane for it. Open the app with pane_open, then call it again`);
 
@@ -697,7 +904,7 @@ export class OpRunner {
         ...(verdict.mode ? { mode: verdict.mode } : {}),
         summary: `Run learned op ${op.name} on ${host || r.app}: ${op.description}`,
       };
-      const a = this.d.approve ? await this.d.approve(q).catch((e: unknown) => ({ approved: false, message: (e as Error)?.message })) : { approved: false, message: "no approval handler" };
+      const a = this.d.approve ? await this.d.approve(q).catch((e: unknown) => ({ approved: false, message: (e as Error)?.message })) : { approved: false, message: "the owner has to approve this read and nothing here can ask; open the app with pane_open first so a card can be raised" };
       if (!a.approved) return fail("approval_denied", `The owner did not approve ${op.name}${a.message ? `: ${a.message}` : ""}`, { rule: verdict.rule });
     }
 

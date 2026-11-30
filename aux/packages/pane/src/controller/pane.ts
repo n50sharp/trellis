@@ -9,8 +9,10 @@
 import { performance } from "node:perf_hooks";
 import { CdpClient, type CdpSession } from "../driver/cdp.ts";
 import type { ModeGate, PaneActionRequest } from "../driver/actions.ts";
+import { MemoryOpStaleStore, OpRunner, type OpInfo, type OpRunResult, type OpStaleStore } from "../driver/op_call.ts";
 import type { LeaseReply, LeaseRequest, LeaseState } from "../index.ts";
 import { type ActOutcome, type OverlayItem, PaneActor, resolveNavigateUrl } from "./act.ts";
+import { type AppOpAnswer, type AppOpRequest, type LearnedOpsNode, appOrigin, nodeLearnedOps, recordOpEvents, sameApp } from "./app_ops.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, ulid } from "./core.ts";
 import { Lease, type LeaseChange } from "./lease.ts";
 import type { LocalDecisions } from "./local_decisions.ts";
@@ -91,6 +93,8 @@ export interface ControllerOptions {
   idleMs?: number;
   /** Proxy auth username; the core tunnel accepts the token as the password (or as the username). */
   proxyUser?: string;
+  /** R75-4: the node's learned ops (rung 0 of the driver ladder); default: the node's (setNodeLearnedOps). */
+  learnedOps?: LearnedOpsNode;
 }
 
 const PROXY_USER = "pane";
@@ -106,6 +110,10 @@ export class PaneController {
   private canvas: { main?: string; second?: string } = {};
   /** Owner denials per mission task: after one Deny the task's later gated actions are refused without a card. */
   private readonly denials = new OwnerDenials();
+  /** R75-5: which learned ops stopped working, for every pane of this node (the node's own store when it gave one). */
+  private readonly ownStale: OpStaleStore = new MemoryOpStaleStore();
+  private paneless: OpRunner | undefined;
+  private panelessFor: object | null | undefined;
 
   constructor(o: ControllerOptions) {
     this.o = o;
@@ -192,6 +200,7 @@ export class PaneController {
         ...(this.o.onApprovalNotice ? { onApprovalNotice: (n: ApprovalNotice) => this.o.onApprovalNotice?.(params.agentId, n) } : {}),
         ...(this.o.localDecisions ? { localDecisions: this.o.localDecisions } : {}),
         denials: this.denials,
+        ops: this.opsNode(),
         ...(this.o.minion ? { minion: this.o.minion } : {}),
         ...(this.modeGate ? { modeGate: this.modeGate } : {}),
         onOverlay: (item) => this.o.onOverlay?.(id, item),
@@ -330,11 +339,89 @@ export class PaneController {
 
   async act(paneId: string, agentId: string, request: PaneActionRequest, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ActOutcome> {
     const p = this.own(paneId, agentId);
+    this.syncGate(p);
+    return p.actor.act(request, opts);
+  }
+
+  /** An open pane takes the node's current trust-mode gate at its next act (spec 012). */
+  private syncGate(p: Pane): void {
     if ((p.modeGate ?? null) !== this.modeGate) {
       p.modeGate = this.modeGate ?? undefined;
       p.actor.setModeGate(this.modeGate);
     }
-    return p.actor.act(request, opts);
+  }
+
+  // ---------------------------------------------------------------------------------------------- R75-4: learned ops
+
+  /** The node's ops, with this controller's own stale store when the node gave none (so every pane agrees on what is stale). */
+  private opsNode(): LearnedOpsNode {
+    const n = this.o.learnedOps ?? nodeLearnedOps();
+    if (!n) return { ops: () => [], stale: this.ownStale };
+    if (n.stale) return n;
+    return {
+      ops: (app) => n.ops(app),
+      ...(n.refresh ? { refresh: () => n.refresh!() } : {}),
+      ...(n.egressFetch ? { egressFetch: n.egressFetch } : {}),
+      ...(n.pacer ? { pacer: n.pacer } : {}),
+      stale: this.ownStale,
+    };
+  }
+
+  /**
+   * Rung 0 for an agent: list the learned ops of an app, pick the one a plain-words read fits, or call one. A signed-in op runs
+   * inside the agent's open pane on the app (this controller finds it; `paneId` names it); a public op needs no pane. The
+   * request carries no function: the node's own egress path is used for public ops.
+   */
+  async appOp(req: AppOpRequest): Promise<OpInfo[] | { name: string } | null | AppOpAnswer> {
+    const node = this.opsNode();
+    await node.refresh?.().catch(() => {});
+    const app = appOrigin(req.app);
+    if (req.action === "list") return this.oplessRunner().list(app);
+    if (req.action === "match") {
+      const hit = req.text ? this.oplessRunner().match(app, req.text) : undefined;
+      return hit ? { name: hit.name } : null;
+    }
+    const opName = req.op ?? "";
+    const pane = this.opPane(req.agentId, app, req.paneId, opName);
+    if (pane) this.syncGate(pane);
+    const res: OpRunResult = pane
+      ? await pane.actor.callOp({ app, op: opName, args: req.args ?? {}, ...(req.fetch ? { fetch: req.fetch } : {}), ...(req.signal ? { signal: req.signal } : {}) })
+      : await this.oplessRunner().call({ agentId: req.agentId, app, op: opName, args: req.args ?? {}, ...(req.fetch ? { fetch: req.fetch } : {}), ...(req.signal ? { signal: req.signal } : {}) });
+    if (res.ok) return { ok: true, tagged: res.tagged, step: { tier: "API", ...(res.step.via ? { via: res.step.via } : {}), ms: res.step.ms, ...(res.step.event_id ? { event_id: res.step.event_id } : {}) } };
+    return { ok: false, code: res.code, message: res.message, step: { tier: "API", ...(res.step?.event_id ? { event_id: res.step.event_id } : {}) } };
+  }
+
+  /** The pane an op call runs in: the named one, else the agent's pane on the app, else (public op) any pane of the agent to raise a card from. */
+  private opPane(agentId: string, app: string, paneId: string | undefined, opName: string): Pane | undefined {
+    if (paneId && paneId !== "*") return this.own(paneId, agentId);
+    const mine = [...this.panes.values()].filter((p) => p.agentId === agentId && !p.closed);
+    const prefer = (ps: Pane[]): Pane | undefined => ps.find((p) => p.lease.state().state === "agent") ?? ps[0];
+    const onApp = prefer(mine.filter((p) => sameApp(p.app, app)));
+    if (onApp) return onApp;
+    const op = this.opsNode().ops(app).find((o) => o.name === opName);
+    return op && op.auth === "none" ? prefer(mine) : undefined;
+  }
+
+  /** A runner with no pane: lists and matches, and runs a public op for an agent that has no pane (no card can be raised there). */
+  private oplessRunner(): OpRunner {
+    const source = this.o.learnedOps ?? nodeLearnedOps();
+    if (!this.paneless || this.panelessFor !== source) {
+      this.panelessFor = source;
+      const node = () => this.opsNode();
+      this.paneless = new OpRunner({
+        ops: (app) => node().ops(app),
+        pane: () => undefined,
+        gate: (info) => (this.modeGate ? this.modeGate(info) : null),
+        record: async (s) => {
+          // no pane to stamp: the agent's own events only
+          await recordOpEvents(this.o.api, { agentId: s.agent_id }, s, { app: s.app });
+        },
+        ...(node().egressFetch ? { egressFetch: node().egressFetch! } : {}),
+        ...(node().pacer ? { pacer: node().pacer! } : {}),
+        stale: node().stale ?? this.ownStale,
+      });
+    }
+    return this.paneless;
   }
 
   /** Agent side of pane.lease: yield to paused only (architecture A10). */

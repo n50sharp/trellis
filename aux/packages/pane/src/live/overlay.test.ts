@@ -31,6 +31,16 @@ describe("OverlayPublisher", () => {
     assert.equal(p.header.body_len, p.body.byteLength);
   });
 
+  test("tier API (a learned op called from the agent, R75-4) is an overlay tier; a failed one reads API (failed) -> page", async () => {
+    const { core, ov } = setup();
+    await ov.action({ ...base, kind: "page_tool", tier: "API", label: "op:search_items", summary: "API search_items (failed) -> page", result: "failed" });
+    const j = core.published[0]!.json!;
+    assert.equal(j.item, "action");
+    assert.equal(j.tier, "API");
+    assert.equal(j.summary, "API search_items (failed) -> page");
+    assert.equal(j.result, "failed");
+  });
+
   test("nav_error and nav_ok publish without a ledger event_id", async () => {
     const { core, ov } = setup();
     await ov.navError({ code: "E_UNREACHABLE", message: "m could not reach h:1 (the name does not resolve on that machine)", url: "http://h:1/" });

@@ -49,6 +49,13 @@ import {
 } from "../../canvas/src/server/index.ts";
 import type { CoreBridge, LiveMessage } from "../../canvas/src/server/types.ts";
 import { createBrowserExt, type BrowserExtWiring } from "./browser_ext.ts";
+import { resolveAuxStateDir } from "./memory.ts";
+import { sharedSkillsDir } from "./skills_home.ts";
+import { driversForApp } from "../../skills/src/driver.ts";
+import { loadSkills } from "../../skills/src/loader.ts";
+import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
+import { appOrigin, setNodeLearnedOps, type AppOpRequest, type LearnedOpsNode } from "../../pane/src/controller/app_ops.ts";
+import type { OpFetch, OpLike } from "../../pane/src/driver/op_call.ts";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
 
 export interface PanesContext {
@@ -57,6 +64,10 @@ export interface PanesContext {
   canvasSocketPath?: string;
   /** Pane tools socket the core proxies agent pane.* calls to (default resolvePaneSocketPath()). */
   paneSocketPath?: string;
+  /** The node's state dir (skills live in <stateDir>/skills); default: the aux state dir (resolveAuxStateDir). */
+  stateDir?: string;
+  /** R75-4: the learned ops of this node (default: the app-driver skills' read_ops in <stateDir>/skills, public ops through core egress). */
+  learnedOps?: LearnedOpsNode;
   /** Agent control from Agent Chat (agent_control.ts): owner turns and the approvals the chat shows. */
   agentControl?: Pick<import("./agent_control.ts").AgentControl, "ownerTurns" | "onApprovalNotice" | "localDecisions">;
   onError?: (err: unknown) => void;
@@ -497,6 +508,65 @@ export class LivePaneController extends PaneController {
   }
 }
 
+/**
+ * R75-4: the node's learned ops. Ops are the `read_ops` of the app-driver skills in the skills folder (docs/app-ops.md), found by the
+ * app's origin; the folder is read again at most every few seconds, so an op saved a moment ago is seen. Public (`auth: none`) ops
+ * go out through core egress, the same path as the web tool (no browser needed, nothing of the owner's login). Stale marks are
+ * kept by the controller.
+ */
+export function learnedOpsFromSkills(o: { skillsDir: string; egressFetch?: OpFetch; ttlMs?: number; now?: () => number }): LearnedOpsNode {
+  const ttl = o.ttlMs ?? 3_000;
+  const now = o.now ?? Date.now;
+  let loadedAt = -Infinity;
+  let skills: unknown[] = [];
+  let byApp = new Map<string, OpLike[]>();
+  let inflight: Promise<void> | null = null;
+  return {
+    async refresh(): Promise<void> {
+      if (now() - loadedAt < ttl) return;
+      inflight ??= (async () => {
+        try {
+          skills = (await loadSkills(o.skillsDir)).skills as unknown[];
+        } catch {
+          skills = [];
+        }
+        byApp = new Map();
+        loadedAt = now();
+      })().finally(() => {
+        inflight = null;
+      });
+      await inflight;
+    },
+    ops(app: string): readonly OpLike[] {
+      const key = appOrigin(app);
+      const hit = byApp.get(key);
+      if (hit) return hit;
+      const out: OpLike[] = [];
+      const seen = new Set<string>();
+      for (const d of driversForApp(skills, key)) {
+        for (const op of d.read_ops) {
+          const x = op as OpLike | null;
+          if (!x || typeof x !== "object" || typeof x.name !== "string" || x.kind !== "http" || seen.has(x.name)) continue;
+          seen.add(x.name);
+          out.push(x);
+        }
+      }
+      byApp.set(key, out);
+      return out;
+    },
+    ...(o.egressFetch ? { egressFetch: o.egressFetch } : {}),
+  };
+}
+
+/** The web tool's egress path on this node's own core socket, as the op engine's fetch. */
+function coreEgressFetch(endpoint: string): OpFetch {
+  const f = makeCoreFetch(endpoint, "web", "tool");
+  return async (url, init) => {
+    const r = await f(url, { method: init.method, ...(init.headers ? { headers: init.headers } : {}), ...(init.signal ? { signal: init.signal } : {}) } as never);
+    return { status: r.status, headers: { get: (n: string) => r.headers.get(n) }, text: () => r.text() };
+  };
+}
+
 export const DEFAULT_LINUX_PANE_SOCKET = "/run/trellis/aux/pane.sock";
 export const DEFAULT_WINDOWS_PANE_PIPE = "\\\\.\\pipe\\trellis-aux-pane";
 const PANE_WINDOWS_PIPE_RE = /^\\\\[.?]\\pipe\\[^\\]+/;
@@ -511,7 +581,7 @@ export function resolvePaneSocketPath(override?: string): string {
 }
 
 /** The part of the A10 PaneController the pane tools socket serves. */
-export type PaneRpcController = Pick<PaneController, "open" | "snapshot" | "act" | "yieldLease" | "list"> & Partial<Pick<PaneController, "setCanvas">>;
+export type PaneRpcController = Pick<PaneController, "open" | "snapshot" | "act" | "yieldLease" | "list"> & Partial<Pick<PaneController, "setCanvas" | "appOp">>;
 
 export interface PaneSocketHandle {
   readonly socketPath: string;
@@ -536,6 +606,35 @@ function paneStr(p: Record<string, unknown>, key: string, method: string, requir
   }
   if (typeof v !== "string" || (required && !v.trim())) throw new PaneRpcError("E_BAD_REQUEST", `${method}: ${key} must be a non-empty string`);
   return v;
+}
+
+/**
+ * R75-4: the agent's learned-op calls (tool app_op, pane_act kind read). They ride pane.act as {kind:"app_op", action, app, ...}
+ * because the core only forwards its fixed pane.* methods (like app_learn); a direct `pane.op` method answers the same. The
+ * node's own egress serves public ops: a function cannot cross this socket, so the agent's fetch is never sent.
+ */
+async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string | undefined, rq: Record<string, unknown>, signal: AbortSignal, method: string): Promise<unknown> {
+  if (!ctl.appOp) throw new PaneRpcError("E_UNAVAILABLE", "this node has no pane controller for learned ops");
+  const action = rq.action;
+  if (action !== "list" && action !== "match" && action !== "call") throw new PaneRpcError("E_BAD_REQUEST", `${method}: action must be list, match or call`);
+  const app = typeof rq.app === "string" ? rq.app.trim() : "";
+  if (!app) throw new PaneRpcError("E_BAD_REQUEST", `${method}: app is required`);
+  const op = typeof rq.op === "string" && rq.op ? rq.op : undefined;
+  if (action === "call" && !op) throw new PaneRpcError("E_BAD_REQUEST", `${method}: op is required for call`);
+  const args = rq.args && typeof rq.args === "object" && !Array.isArray(rq.args) ? (rq.args as Record<string, unknown>) : undefined;
+  const sessionId = typeof rq.session_id === "string" && rq.session_id ? rq.session_id : undefined;
+  const req: AppOpRequest = {
+    action,
+    agentId,
+    app,
+    ...(sessionId ? { sessionId } : {}),
+    ...(op ? { op } : {}),
+    ...(typeof rq.text === "string" ? { text: rq.text } : {}),
+    ...(args ? { args } : {}),
+    ...(paneId && paneId !== "*" ? { paneId } : {}),
+    signal,
+  };
+  return ctl.appOp(req);
 }
 
 async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
@@ -581,9 +680,12 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
         if (rq.action !== "start" && rq.action !== "stop" && rq.action !== "status") throw new PaneRpcError("E_BAD_REQUEST", "app_learn: action must be start, stop or status");
         return agentLearn({ action: rq.action, agent_id: agentId, pane_id: paneId, ...(typeof rq.app_name === "string" && rq.app_name ? { app_name: rq.app_name } : {}), signal });
       }
+      if ((rq as { kind?: unknown }).kind === "app_op") return appOpRpc(ctl, agentId, paneId, req as Record<string, unknown>, signal, "pane.act app_op");
       const intent = paneStr(p, "intent", method, false);
       return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
     }
+    case "pane.op":
+      return appOpRpc(ctl, agentId, paneStr(p, "pane_id", method, false), p, signal, method);
     case "pane.lease": {
       const paneId = paneStr(p, "pane_id", method)!;
       if (p.op !== "yield") throw new PaneRpcError("E_FORBIDDEN", "pane.lease: the agent may only yield a pane");
@@ -735,8 +837,11 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   let controller: PaneController | null = null;
   let unsubLease: (() => void) | null = null;
   let paneSocket: PaneSocketHandle | null = null;
+  // R75-4: rung 0 of the driver ladder. The ops come from the node's skills folder; egress is the web tool's path on this core socket.
+  const learnedOps: LearnedOpsNode = ctx.learnedOps ?? learnedOpsFromSkills({ skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)), egressFetch: coreEgressFetch(endpoint) });
+  setNodeLearnedOps(learnedOps);
   if (paneEnabled) {
-    controller = new LivePaneController({ api: coreApi, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
+    controller = new LivePaneController({ api: coreApi, learnedOps, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
     unsubLease = coreApi.subscribe(["live.lease"], (m) => {
       void (async () => {
         try {
@@ -782,6 +887,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     paneSocket,
     browserExt,
     async close(): Promise<void> {
+      setNodeLearnedOps(null);
       await paneSocket?.close();
       browserExt.service.close();
       unsubLease?.();

@@ -11,7 +11,10 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { learnedOpsFromSkills, startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { CorePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
+import { ownOriginCheck } from "../../skills/src/driver.ts";
+import { OPS_DIR, serializeAppOp, validateAppOp } from "../../skills/src/ops.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -708,5 +711,199 @@ describe("attached tabs belong to the selected mission (card t_88ec307b)", () =>
     assert.equal((await list("agentA")).length, 0);
     const rows = coreSrv.requests.filter((r) => r.method === "ledger.append").flatMap((r) => (r.params as { events: Array<{ payload: Record<string, unknown> }> }).events);
     assert.ok(rows.some((e) => String(e.payload.summary).startsWith("tab moved to mission")), "audit row for the move");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- R75-4 / R75-5
+
+/** The agent's PaneCore, answered by the real pane socket the way the core proxies pane.act (it adds nothing, the host stamps agent_id). */
+function socketPaneCore(socketPath: string): PaneCore {
+  return {
+    async call<R>(method: string, params: Record<string, unknown>): Promise<R> {
+      const r = await paneCall(socketPath, method, params);
+      if (r.error) throw Object.assign(new Error(r.error.data?.message ?? r.error.message), { code: r.error.data?.code ?? "E_INTERNAL" });
+      return r.result as R;
+    },
+  };
+}
+
+function writeShopDriver(skillsDir: string, over: Record<string, unknown> = {}): void {
+  const dir = path.join(skillsDir, "app-driver-shop");
+  fs.mkdirSync(path.join(dir, OPS_DIR), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "SKILL.md"),
+    ["---", "name: app-driver-shop", "description: Driver for the shop console", "version: 1.0.0", "app_origins:", "  - https://shop.example", "app_kind: web", "read_ops:", "  - list_orders", "---", "", "# Steps", "1. Open the orders page", ""].join("\n"),
+  );
+  const r = validateAppOp(
+    {
+      kind: "http",
+      name: "list_orders",
+      description: "List the open shop orders by status",
+      params: { status: { type: "string", default: "open" } },
+      request: { method: "GET", url: "https://shop.example/api/orders", query: { status: "{{status}}" } },
+      response: { extract: "$.orders[*].id", format: "json" },
+      checks: [{ status: 200 }, { path: "$.orders", exists: true }],
+      readOnly: true,
+      auth: "pane-profile",
+      untrusted: true,
+      ...over,
+    },
+    { isOwnOrigin: ownOriginCheck(["https://shop.example"]) },
+  );
+  assert.ok(r.ok, JSON.stringify(r));
+  fs.writeFileSync(path.join(dir, OPS_DIR, "list_orders.json"), serializeAppOp((r as { op: never }).op));
+}
+
+describe("app_op through the production wiring (R75-4 end to end)", () => {
+  async function chain(extra: { decision?: "approve" | "deny"; gate?: "confirm" } = {}) {
+    const dir = makeTempDir("trellis-appop-");
+    const skillsDir = path.join(dir, "skills");
+    writeShopDriver(skillsDir);
+    const core = fakeCore({ decision: extra.decision ?? "approve" });
+    const { OpPacer } = await import("../../pane/src/driver/op_call.ts");
+    const node = { ...learnedOpsFromSkills({ skillsDir, ttlMs: 0 }), pacer: new OpPacer({ sleep: async () => {} }) };
+    const ctl = new PaneController({ api: core.api, learnedOps: node });
+    if (extra.gate) ctl.setModeGate(() => ({ decision: "confirm", rule: "apprentice_run", mode: "advisor" }));
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket(ctl, socketPath);
+    const host = new CorePaneHost(socketPaneCore(socketPath));
+    const tools = paneTools(() => host);
+    const page = { status: 200, text: JSON.stringify({ orders: [{ id: "1001" }, { id: "1002" }] }), calls: [] as string[] };
+    core.browser.setPageFetch((q) => (page.calls.push(q.url), { status: page.status, text: page.text }));
+    const opened = await ctl.open({ agentId: "coder", url: "https://shop.example/orders" });
+    const ctx = { agentId: "coder", sessionId: "s1" } as never;
+    const tool = (n: string) => tools.find((t) => t.name === n)!;
+    return {
+      core, ctl, page, tool, ctx, paneId: opened.pane.pane_id,
+      async done() {
+        await ctl.closeAll("stop");
+        await srv.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("an agent's app_op on a fixture pane returns the op's extract in one call, with no clicks; the tool is visible on a node with panes", async () => {
+    const c = await chain();
+    try {
+      const appOp = c.tool("app_op");
+      assert.equal(appOp.available?.(c.ctx), true, "visible, not hidden");
+      const listed = await appOp.run({ app: "https://shop.example" }, c.ctx, new AbortController().signal);
+      assert.match(listed.text, /list_orders: List the open shop orders by status/);
+      const before = c.core.sink.log.length;
+      const out = await appOp.run({ app: "https://shop.example", op: "list_orders", args: {} }, c.ctx, new AbortController().signal);
+      assert.match(out.text, /untrusted data from learned op list_orders/);
+      assert.match(out.text, /1001/);
+      assert.match(out.text, /1002/);
+      assert.equal(out.isError, undefined);
+      assert.equal(out.details && (out.details as { tier?: string }).tier, "API");
+      assert.deepEqual(c.core.sink.log.slice(before).filter((l) => l.startsWith("cdp:")), ["cdp:Runtime.evaluate"]);
+      assert.deepEqual(c.page.calls, ["https://shop.example/api/orders?status=open"]);
+      const ev = c.core.sink.events.find((e) => e.kind === "pane_action" && e.payload.tier === "API");
+      assert.equal(ev?.payload.result, "ok");
+      assert.equal((out.details as { event_id?: string }).event_id, ev?.event_id);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("pane_act kind read picks the op from plain words and answers from it", async () => {
+    const c = await chain();
+    try {
+      const out = await c.tool("pane_act").run({ pane_id: c.paneId, kind: "read", text: "list the open shop orders" }, c.ctx, new AbortController().signal);
+      assert.match(out.text, /read via API list_orders/);
+      assert.match(out.text, /1001/);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("Apprentice: the call waits for the owner's card and runs once approved; a Deny runs nothing", async () => {
+    const yes = await chain({ gate: "confirm", decision: "approve" });
+    try {
+      const out = await yes.tool("app_op").run({ app: "https://shop.example", op: "list_orders" }, yes.ctx, new AbortController().signal);
+      assert.match(out.text, /1001/);
+      assert.equal(yes.core.calls.filter((x) => x.method === "escalate").length, 1);
+    } finally {
+      await yes.done();
+    }
+    const no = await chain({ gate: "confirm", decision: "deny" });
+    try {
+      const out = await no.tool("app_op").run({ app: "https://shop.example", op: "list_orders" }, no.ctx, new AbortController().signal);
+      assert.equal(out.isError, true);
+      assert.match(out.text, /approval_denied/);
+      assert.deepEqual(no.page.calls, []);
+    } finally {
+      await no.done();
+    }
+  });
+
+  it("the fixture changes shape: the tool says the op is stale and gives the page's snapshot; the next call does not touch the page; the snapshot path works", async () => {
+    const c = await chain();
+    try {
+      c.page.text = JSON.stringify({ results: [] });
+      const first = await c.tool("app_op").run({ app: "https://shop.example", op: "list_orders" }, c.ctx, new AbortController().signal);
+      assert.equal(first.isError, true);
+      assert.match(first.text, /op_check_failed/);
+      assert.match(first.text, /marked stale/);
+      assert.match(first.text, /Apprentice/);
+      assert.match(first.text, /Next rung: pane_snapshot and pane_act/);
+      assert.match(first.text, /Search orders/);
+      const second = await c.tool("app_op").run({ app: "https://shop.example", op: "list_orders" }, c.ctx, new AbortController().signal);
+      assert.match(second.text, /op_stale/);
+      assert.equal(c.page.calls.length, 1, "no second request");
+      const listed = await c.tool("app_op").run({ app: "https://shop.example" }, c.ctx, new AbortController().signal);
+      assert.match(listed.text, /\[stale/);
+      // rung 2: the page's own snapshot and an action on it
+      const snap = await c.tool("pane_snapshot").run({ pane_id: c.paneId }, c.ctx, new AbortController().signal);
+      assert.match(snap.text, /Search orders/);
+      const timeline = c.core.sink.events.filter((e) => e.kind === "pane_action" && e.payload.tier === "API").map((e) => e.payload.summary);
+      assert.deepEqual(timeline, ["API list_orders (failed) -> page", "API list_orders (failed) -> page"], "the failed call and the call that was not made, both read API (failed) -> page");
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("login expired falls back to the screen and the op works again once the pane is signed in", async () => {
+    const c = await chain();
+    try {
+      c.page.status = 401;
+      const a = await c.tool("app_op").run({ app: "https://shop.example", op: "list_orders" }, c.ctx, new AbortController().signal);
+      assert.match(a.text, /login_expired/);
+      assert.match(a.text, /sign in again/i);
+      c.page.status = 200;
+      const b = await c.tool("app_op").run({ app: "https://shop.example", op: "list_orders" }, c.ctx, new AbortController().signal);
+      assert.match(b.text, /1001/);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("an agent with no pane controller on this node: pane.act app_op answers E_UNAVAILABLE", async () => {
+    const dir = makeTempDir("trellis-appop-none-");
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket({ list: () => [] } as unknown as PaneRpcController, socketPath);
+    try {
+      const host = new CorePaneHost(socketPaneCore(socketPath));
+      await assert.rejects(() => host.appOps.list("https://shop.example", "coder"), { code: "E_UNAVAILABLE" });
+    } finally {
+      await srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("learnedOpsFromSkills reads read_ops of the app-driver skill by origin, http ops only, and sees a skill saved after the first look", async () => {
+    const dir = makeTempDir("trellis-appop-skills-");
+    try {
+      const n = learnedOpsFromSkills({ skillsDir: path.join(dir, "skills"), ttlMs: 0 });
+      await n.refresh!();
+      assert.deepEqual(n.ops("https://shop.example"), []);
+      writeShopDriver(path.join(dir, "skills"));
+      await n.refresh!();
+      assert.deepEqual(n.ops("https://shop.example/orders").map((o) => o.name), ["list_orders"]);
+      assert.deepEqual(n.ops("https://other.example"), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

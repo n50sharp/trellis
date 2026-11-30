@@ -52,6 +52,13 @@ SOFTWARE.
     an argument by looking for its value inside the request (path, query, body; `learnOperation` in `src/learn.ts`) and of
     pacing requests to one host (about 1 s, +-30%, stop on a 429). The code is written for Trellis's own captured calls and
     runs only in the app's own pane; no code of `src/learn.ts` beyond the R75-2 noise filter above was copied.
+  - R75-5 drift and fallback (`aux/packages/pane/src/driver/op_call.ts`, rewritten from `src/checks.ts` `judgeCase` and
+    `src/execute.ts` `coolDown` / `markStale`): only a changed answer (failed check, missing extract, no longer JSON, a 4xx
+    that is not a login, refusal or rate limit) marks an op stale; a challenge page, a sign-in page, a 429, a refusal or a
+    failing server says nothing about the op ("inconclusive"); a 429 or a challenge cools the host down for its
+    `Retry-After` (kept between 5 s and 10 min) and nothing is sent until it is over. A challenge is never solved. Nothing
+    of its heal logic (re-recording an op by itself) is used: a stale op stays stale until it is re-learned. All network goes
+    through the pane's own fetch or core egress.
   - Its ready-made site specs (`sites/*.json`) are not used (Cheng, 30 Nov). Any other API-Anything code added later must
     be listed here with its pinned commit, and must never run its own browser, import browser cookies or call its registry.
 - License: MIT

@@ -6,6 +6,9 @@
 
 import { appLearnTools, paneTools, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
+// The app_op types are not in the @trellis/tools index (R75-4 left it alone); pane.ts re-exports them.
+import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../tools/src/pane.ts";
+
 type AgentCanvas = "main" | "canvas2";
 
 /** The core calls the pane host needs (CoreClient in production). */
@@ -32,10 +35,13 @@ export class CorePaneHost implements PaneToolHost {
   private readonly core: PaneCore;
   /** R75-2: the app_learn tool's host: the same pane socket, the request kind "app_learn" (aux-node panes.ts answers it). */
   readonly appLearn: AppLearnHost;
+  /** R75-4: the learned ops (rung 0): app_op, and pane_act kind read. The node's op runner answers; it uses its own egress. */
+  readonly appOps: AppOpHost;
 
   constructor(core: PaneCore) {
     this.core = core;
     this.appLearn = new CoreAppLearnHost(core);
+    this.appOps = new CoreAppOpHost(core);
   }
 
   open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }): Promise<{ pane: PaneView; snapshot?: string }> {
@@ -94,6 +100,40 @@ export class CoreAppLearnHost implements AppLearnHost {
 
   status(p: { agentId: string; pane_id?: string }): Promise<{ learning: boolean; sessions: AppLearnSessionView[] }> {
     return this.call(p.agentId, p.pane_id, { action: "status" });
+  }
+}
+
+/**
+ * app_op over the core (R75-4): pane.act with {kind:"app_op", action, app, ...}. The core forwards only its fixed pane.* methods,
+ * and pane.act is the one that carries a request of any kind (app_learn rides it too), so a `pane.op` method is not needed on the
+ * core. The node's op runner does the rest: it runs a signed-in op inside the agent's open pane on the app, sends a public op
+ * through its own core egress (the call's `fetch` is a function and stays here), asks the owner when the trust mode says so, and
+ * records one timeline step with tier "API". A call can wait for that approval, so it has the pane.act timeout.
+ */
+export class CoreAppOpHost implements AppOpHost {
+  private readonly core: PaneCore;
+
+  constructor(core: PaneCore) {
+    this.core = core;
+  }
+
+  private ask<R>(agentId: string, paneId: string | undefined, request: Record<string, unknown>, signal?: AbortSignal, timeoutMs: number = TIMEOUT_MS.act): Promise<R> {
+    // pane_id "*" = no pane named: the node finds the agent's pane on the app
+    return this.core.call<R>("pane.act", { agent_id: agentId, pane_id: paneId || "*", request: { kind: "app_op", ...request } }, { timeoutMs, ...(signal ? { signal } : {}) });
+  }
+
+  async list(app: string, agentId: string): Promise<AppOpInfoView[]> {
+    const r = await this.ask<AppOpInfoView[] | null>(agentId, undefined, { action: "list", app }, undefined, TIMEOUT_MS.list);
+    return Array.isArray(r) ? r : [];
+  }
+
+  async match(app: string, text: string, agentId: string): Promise<{ name: string } | undefined> {
+    const r = await this.ask<{ name?: unknown } | null>(agentId, undefined, { action: "match", app, text }, undefined, TIMEOUT_MS.list);
+    return r && typeof r.name === "string" ? { name: r.name } : undefined;
+  }
+
+  call(req: Parameters<AppOpHost["call"]>[0]): Promise<AppOpCallView> {
+    return this.ask<AppOpCallView>(req.agentId, req.paneId, { action: "call", app: req.app, op: req.op, args: req.args, ...(req.sessionId ? { session_id: req.sessionId } : {}) }, req.signal);
   }
 }
 

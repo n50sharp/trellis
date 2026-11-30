@@ -66,7 +66,7 @@ function text(r: { content: Array<{ type: string; text?: string }> }): string {
 
 const PANE = { pane_id: "p1", agent_id: "coder", app: "https://app.test", url: "https://app.test/", lease: { state: "agent", holder: "coder" } };
 
-test("node with panes: the five pane tools are registered and call the core with the agent id", async () => {
+test("node with panes: the pane tools and app_op are registered and call the core with the agent id", async () => {
   const core = await fakeCore((method) => {
     if (method === "pane.list") return { result: { panes: [PANE] } };
     if (method === "pane.open") return { result: { pane: PANE, snapshot: "[e1] button Go" } };
@@ -82,7 +82,7 @@ test("node with panes: the five pane tools are registered and call the core with
     const reg = new Registry();
     for (const t of agentPaneTools(host)) reg.register(t);
     const c = ctx();
-    assert.deepEqual((await reg.availability(c)).available.map((t) => t.name).sort(), ["canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
+    assert.deepEqual((await reg.availability(c)).available.map((t) => t.name).sort(), ["app_op", "canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
 
     const open = await reg.runTool("pane_open", { url: "https://app.test/" }, c);
     assert.match(text(open), /pane p1 open on https:\/\/app\.test/);
@@ -203,6 +203,75 @@ test("app_learn is offered with the core-backed host and reaches the node as pan
     const stopped = text(await reg.runTool("app_learn", { action: "stop" }, c));
     assert.match(stopped, /GET maps\.test\/api\/layers x3/);
     assert.match(stopped, /raw capture \(secrets removed\) is kept until 2026-12-07/);
+  } finally {
+    await core.close();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------- R75-4 app_op
+
+test("app_op is visible on a node with panes (it was hidden) and every call is a pane.act {kind:\"app_op\"} carrying the agent id, never a function", async () => {
+  const view = { ok: true, tagged: { trust: "untrusted", source: "app-op", op: "list_orders", kind: "http", data: ["1001", "1002"] }, step: { tier: "API", via: "pane", ms: 12, event_id: "ev-5" } };
+  const core = await fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [PANE] } };
+    if (method === "pane.act") {
+      const rq = params.request as { kind?: string; action?: string };
+      if (rq.kind !== "app_op") return { error: { code: "E_BAD_REQUEST", message: "unexpected request", retryable: false } };
+      if (rq.action === "list") return { result: [{ name: "list_orders", kind: "http", description: "List orders", auth: "pane-profile", params: {} }] };
+      if (rq.action === "match") return { result: { name: "list_orders" } };
+      return { result: view };
+    }
+    return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+  });
+  try {
+    const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+    assert.ok(host?.appOps, "the core-backed host has appOps");
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) reg.register(t);
+    const c = ctx();
+    assert.ok((await reg.availability(c)).available.some((t) => t.name === "app_op"), "app_op is listed");
+
+    const list = await reg.runTool("app_op", { app: "https://app.test" }, c);
+    assert.match(text(list), /list_orders: List orders/);
+    assert.deepEqual(core.calls.filter((x) => x.method === "pane.act")[0]!.params, { agent_id: "coder", pane_id: "*", request: { kind: "app_op", action: "list", app: "https://app.test" } });
+
+    const out = await reg.runTool("app_op", { app: "https://app.test", op: "list_orders", args: { status: "open" }, pane_id: "p1" }, c);
+    assert.match(text(out), /untrusted data from learned op list_orders/);
+    assert.match(text(out), /1001/);
+    const call = core.calls.filter((x) => x.method === "pane.act")[1]!.params;
+    assert.deepEqual(call, { agent_id: "coder", pane_id: "p1", request: { kind: "app_op", action: "call", app: "https://app.test", op: "list_orders", args: { status: "open" }, session_id: "s-1" } });
+    assert.ok(!JSON.stringify(call).includes("fetch"), "the egress fetch stays in the agent process");
+
+    const read = await reg.runTool("pane_act", { pane_id: "p1", kind: "read", text: "list the orders" }, c);
+    assert.match(text(read), /read via API list_orders/);
+    assert.match(text(read), /1002/);
+    const acts = core.calls.filter((x) => x.method === "pane.act").map((x) => (x.params.request as { action?: string }).action);
+    assert.deepEqual(acts, ["list", "call", "match", "call"]);
+  } finally {
+    await core.close();
+  }
+});
+
+test("app_op failure reaches the agent with the code, the stale note and the next rung; a core error keeps its code", async () => {
+  const core = await fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [PANE] } };
+    const rq = (params.request ?? {}) as { app?: string };
+    if (rq.app === "https://gone.test") return { error: { code: "E_NOT_FOUND", message: "no open pane p9", retryable: false } };
+    return { result: { ok: false, code: "op_check_failed", message: "list_orders: check failed ($.orders is missing). The op list_orders is marked stale and will not be called again until it is re-learned. Re-learn it in Apprentice mode.\n\n[page now, rung 2]\n[e1] button Go", step: { tier: "API", event_id: "ev-9" } } };
+  });
+  try {
+    const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) reg.register(t);
+    const r = await reg.runTool("app_op", { app: "https://app.test", op: "list_orders" }, ctx());
+    assert.equal(r.details.isError, true);
+    assert.match(text(r), /op_check_failed/);
+    assert.match(text(r), /marked stale/);
+    assert.match(text(r), /Next rung: pane_snapshot and pane_act/);
+    assert.match(text(r), /\[e1\] button Go/);
+    const gone = await reg.runTool("app_op", { app: "https://gone.test", op: "x" }, ctx());
+    assert.equal(gone.details.isError, true);
+    assert.match(text(gone), /E_NOT_FOUND|no open pane p9/);
   } finally {
     await core.close();
   }

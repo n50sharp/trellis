@@ -20,9 +20,11 @@ import {
   PaneDriver,
   type SingleActionResult,
 } from "../driver/actions.ts";
+import { OpRunner, type OpApprovalRequest, type OpRunResult, type OpStep, type OpSend } from "../driver/op_call.ts";
 import { actionDigest, validatePaneUrl } from "../driver/safety.ts";
 import type { Box } from "../index.ts";
 import type { Point, RefStore, SnapshotResult } from "../driver/snapshot.ts";
+import { FALLBACK_SNAPSHOT_CHARS, type LearnedOpsNode, nodeLearnedOps, recordOpEvents, sameApp } from "./app_ops.ts";
 import { type CoreApi, type EventCtx, PaneControlError, appendEvent, clip, errCode, putBlob, ulid } from "./core.ts";
 import type { Lease, LeaseChange } from "./lease.ts";
 import type { LocalDecisions } from "./local_decisions.ts";
@@ -126,6 +128,8 @@ export interface ActOutcome extends StepOutcome {
   url?: string;
 }
 
+type OpRunRequestFetch = NonNullable<Parameters<OpRunner["call"]>[0]["fetch"]>;
+
 export interface OverlayItem {
   item: "action" | "action_update";
   [k: string]: unknown;
@@ -160,12 +164,14 @@ export interface ActorOptions {
   localDecisions?: LocalDecisions;
   /** Owner denials of the mission task (shared by every pane of the controller): one Deny covers the task. */
   denials?: OwnerDenials;
+  /** R75-4: the node's learned ops (rung 0); defaults to the node's (setNodeLearnedOps). */
+  ops?: LearnedOpsNode;
 }
 
 interface StepCtx {
   step: number;
   kind: string;
-  tier: "ax" | "raw";
+  tier: "ax" | "raw" | "API";
   target_ref: string;
   point?: Point;
   box?: Box;
@@ -235,6 +241,8 @@ export function resolveNavigateUrl(
 
 export class PaneActor {
   readonly driver: PaneDriver;
+  /** R75-4: rung 0 of this pane, a learned op called straight from the agent (callOp). */
+  readonly opRunner: OpRunner;
   private readonly o: ActorOptions;
   private stepNo = 0;
   private busy = false;
@@ -266,6 +274,22 @@ export class PaneActor {
       onApproval: (req) => this.approve(req),
     });
     if (o.modeGate) this.setModeGate(o.modeGate);
+    const node = o.ops ?? nodeLearnedOps();
+    this.opRunner = new OpRunner({
+      ops: (app) => node?.ops(app) ?? [],
+      // the app's own open page: signed-in ops run inside it (Runtime.evaluate); a pane on another site is not this app's
+      pane: (app) => {
+        const url = this.driver.getState().currentUrl;
+        return sameApp(url, app) ? { paneId: o.paneId, url, send: ((m, p) => raw.send(m, p)) as OpSend } : undefined;
+      },
+      // the trust-mode probe: what a read of this app would be asked in the mission's mode
+      gate: (info) => this.driver.modeProbe(info),
+      approve: (q) => this.approveOp(q),
+      record: (s) => this.recordOp(s),
+      ...(node?.egressFetch ? { egressFetch: node.egressFetch } : {}),
+      ...(node?.pacer ? { pacer: node.pacer } : {}),
+      ...(node?.stale ? { stale: node.stale } : {}),
+    });
     // A lease change invalidates every agent ref and ends a running action or batch (design decision 7).
     o.lease.onChange((c: LeaseChange) => {
       this.driver.setLease(c.state, c.leaseId);
@@ -711,6 +735,86 @@ export class PaneActor {
     };
   }
 
+  // ---------------------------------------------------------------------------------------------- R75-4: learned ops
+
+  /**
+   * One learned op called straight from the agent (rung 0, tool app_op / pane_act kind read). The same discipline as an act: the
+   * agent must hold the lease, one thing runs at a time, the trust-mode gate decides (an Apprentice confirm raises one approval
+   * card), the ledger gets a pane_action with tier "API" (the timeline step) and the op_called event, and a lease change ends
+   * a wait for approval. When the op did not work (the site changed, the login ended, a 429, a challenge) the answer carries
+   * a fresh snapshot of the page, so the agent is already on rung 2 with refs it can act on.
+   */
+  async callOp(r: { app: string; op: string; args?: Record<string, unknown>; fetch?: OpRunRequestFetch; signal?: AbortSignal }): Promise<OpRunResult> {
+    const l = this.o.lease.state();
+    if (l.state !== "agent") {
+      throw new PaneControlError("E_FORBIDDEN", `pane ${this.o.paneId} is held by ${l.holder} (lease ${l.state}); the agent may act only after hand back`);
+    }
+    if (this.busy) throw new PaneControlError("controller_busy", "another pane.act is running on this pane");
+    this.busy = true;
+    const ac = new AbortController();
+    this.abort = ac;
+    const onOuter = () => ac.abort();
+    r.signal?.addEventListener("abort", onOuter, { once: true });
+    const step = ++this.stepNo;
+    const ctx: StepCtx = { step, kind: "page_tool", tier: "API", target_ref: "", label: clip(`op:${r.op}`, 120), summary: clip(`Learned op ${r.op}`, 160), secret: false, irreversible: false, before_hash: "" };
+    this.cur = ctx;
+    this.opCtx = ctx;
+    try {
+      const res = await this.opRunner.call({ agentId: this.o.ev.agentId, app: r.app, op: r.op, args: r.args ?? {}, paneId: this.o.paneId, ...(r.fetch ? { fetch: r.fetch } : {}), signal: ac.signal });
+      if (!res.ok && res.fallback === "page" && !ac.signal.aborted && this.o.lease.state().state === "agent") {
+        // rung 2 straight away: the look at the page the agent would have asked for next (page text is untrusted)
+        const snap = await this.freshSnapshot();
+        if (snap) {
+          await this.observed("snapshot", undefined, snap.element_count);
+          return { ...res, message: `${res.message}\n\n[page now, rung 2 (untrusted page text); act on it with pane_act]\n${clip(snap.text, FALLBACK_SNAPSHOT_CHARS)}` };
+        }
+      }
+      return res;
+    } finally {
+      r.signal?.removeEventListener("abort", onOuter);
+      this.abort = undefined;
+      this.cur = undefined;
+      this.opCtx = undefined;
+      this.busy = false;
+    }
+  }
+
+  private opCtx: StepCtx | undefined;
+
+  /** The op runner's approval hook: one card, bound to this exact op and its argument NAMES (never their values). */
+  private async approveOp(q: OpApprovalRequest): Promise<{ approved: boolean; message?: string }> {
+    const ctx = this.cur;
+    if (!ctx) return { approved: false, message: "no step in progress" };
+    ctx.modeConfirm = true;
+    if (q.mode) ctx.mode = q.mode;
+    ctx.modeRule = q.rule;
+    ctx.label = clip(`op:${q.op}`, 120);
+    ctx.summary = clip(q.summary, 160);
+    const st = this.driver.getState();
+    const digest = actionDigest({ pane_id: this.o.paneId, document_generation: st.documentGeneration, ref: "", kind: "page_tool", text: JSON.stringify({ app: q.app, op: q.op, args: q.arg_names }), origin: q.origin });
+    const r = await this.approve({ pane_id: this.o.paneId, document_generation: st.documentGeneration, ref: "", kind: "page_tool" as never, irreversible_class: "none" as never, digest, label: ctx.label, origin: q.origin });
+    ctx.irreversible = false; // a read; approve() marks every card irreversible
+    return r.approved ? { approved: true } : { approved: false, ...(r.message ? { message: r.message } : {}) };
+  }
+
+  /** The op runner's recorder: the timeline step (pane_action tier "API", overlay) and the op_called / op_stale events. */
+  private async recordOp(s: OpStep): Promise<void> {
+    const ctx = this.opCtx ?? this.cur;
+    if (!ctx) return;
+    ctx.summary = s.summary;
+    const result: StepResult = s.result;
+    try {
+      if (ctx.eventId || ctx.appended) {
+        await ctx.appended;
+        await this.appendUpdate(ctx, result, "");
+      } else await this.appendFirst(ctx, result === "ok" ? "ok" : result === "drafted" ? "drafted" : result === "denied" ? "denied" : "failed");
+    } catch {
+      // the timeline is a projection of the ledger; a failing append never turns a finished read into a failure
+    }
+    if (ctx.eventId) s.event_id = ctx.eventId;
+    await recordOpEvents(this.o.api, this.o.ev, s, { pane_id: this.o.paneId, app: s.app }, ctx.eventId);
+  }
+
   /** pane_observed: what the agent looked at (snapshot or screenshot); the stamp adds mission and task. */
   async observed(kind: "snapshot" | "screenshot", frameHash?: string, nodes?: number): Promise<void> {
     let origin = "";
@@ -920,7 +1024,7 @@ export class PaneActor {
   }
 
   /** The step's first pane_action, appended once, before any actuating CDP call. */
-  private appendFirst(ctx: StepCtx, result: "ok" | "waiting" | "drafted"): Promise<void> {
+  private appendFirst(ctx: StepCtx, result: "ok" | "waiting" | "drafted" | "failed" | "denied"): Promise<void> {
     if (!ctx.appended) {
       ctx.appended = (async () => {
         const t_ms = Math.max(0, Math.floor(this.o.clock()));

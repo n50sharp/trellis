@@ -30,6 +30,15 @@ const DOM: Record<number, { quad: number[]; tag: string; attrs: string[] }> = {
   104: { quad: quad(20, 130, 200, 30), tag: "INPUT", attrs: ["type", "password", "autocomplete", "current-password"] },
 };
 
+export interface PageAnswer {
+  status: number;
+  type?: string;
+  text: string;
+  headers?: Record<string, string>;
+  redirected?: boolean;
+  url?: string;
+}
+
 export function fakeBrowser(sink: Logged) {
   const toBrowser = new PassThrough();
   const fromBrowser = new PassThrough();
@@ -37,6 +46,8 @@ export function fakeBrowser(sink: Logged) {
   let held: Record<string, string> | null = null;
   let holdLoad = false; // the page's load event waits for releaseLoad() (a slow page)
   let navError: string | null = null; // net error Page.navigate answers with (e.g. net::ERR_NAME_NOT_RESOLVED)
+  // R75-4: what the page's own fetch answers (Runtime.evaluate of the learned-op expression). The login lives only here.
+  let pageFetch: ((req: { method: string; url: string; headers: Record<string, string>; body?: string }) => PageAnswer) | null = null;
   const gone = new Set<number>();
   const boxless = new Set<number>(); // node still there but DOM.getBoxModel carries no model (display:none)
   const send = (m: unknown) => fromBrowser.write(`${JSON.stringify(m)}\0`);
@@ -93,6 +104,21 @@ export function fakeBrowser(sink: Logged) {
             else send({ method: "Page.loadEventFired", params: { timestamp: 1 }, ...sid });
           });
           break;
+        case "Runtime.evaluate": {
+          const m = /const q = (\{[\s\S]*?\});\n/.exec(String(p.expression ?? ""));
+          if (!m || !pageFetch) {
+            result = { result: { value: { ok: false, error: "this fake page has no fetch" } } };
+            break;
+          }
+          const q = JSON.parse(m[1]!) as { method: string; url: string; headers: Record<string, string>; body?: string };
+          const a = pageFetch(q);
+          result = {
+            result: {
+              value: { ok: true, status: a.status, type: a.type ?? "application/json", retryAfter: a.headers?.["retry-after"] ?? "", mitigated: a.headers?.["cf-mitigated"] ?? "", url: a.url ?? q.url, redirected: a.redirected ?? false, truncated: false, text: a.text },
+            },
+          };
+          break;
+        }
         case "Page.captureScreenshot":
           result = { data: Buffer.from(`jpeg-${sink.log.length}`).toString("base64") };
           break;
@@ -106,6 +132,8 @@ export function fakeBrowser(sink: Logged) {
     holdLoad: (on: boolean) => { holdLoad = on; },
     releaseLoad: () => { if (held) send({ method: "Page.loadEventFired", params: { timestamp: 2 }, ...held }); held = null; },
     failNavigate: (errorText: string | null) => { navError = errorText; },
+    /** The answer of the page's own fetch (the learned-op expression); null makes it fail. */
+    setPageFetch: (f: typeof pageFetch) => { pageFetch = f; },
     removeNode: (id: number) => gone.add(id),
     hideBox: (id: number) => boxless.add(id),
     end: () => fromBrowser.end(),
