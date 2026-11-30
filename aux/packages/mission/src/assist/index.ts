@@ -4,3 +4,4 @@ export { createOperateContext, formatCanvasContext, normalizeCanvasContext } fro
 export * from "./approvals.ts";
 export { evidenceNote, checkedLine, asksForAction, claimsDone, NO_ACTION_NOTE, FAILED_STEP_NOTE } from "./evidence.ts";
 export { missionAgentPrompt, parseMissionAgentReply } from "./assist.ts";
+export { handleLearnReviewHttp, learnReviewMessages, type LearnReviews } from "./learn_review.ts";

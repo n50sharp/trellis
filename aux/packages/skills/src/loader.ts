@@ -42,8 +42,12 @@ export const ARCHIVE_DIR = ".archive";
 export const BACKUP_DIR = ".backup";
 export const PIN_FILE = ".pinned";
 export const VERSIONS_FILE = ".versions.json";
-/** Sub-directories of a skill that `write_file` may write (Hermes and Agent Skills layout). */
-export const SKILL_SUBDIRS = ["scripts", "references", "templates", "assets"] as const;
+/**
+ * Sub-directories of a skill that `write_file` may write (Hermes and Agent Skills layout). `ops` (R75-3) holds the learned
+ * app ops of an app-driver skill: ops/<op>.json. A file there is not trusted because it was written: loadAppOps (ops.ts)
+ * checks every op again when the skill is loaded (own host, no writes, no secrets, injection scan).
+ */
+export const SKILL_SUBDIRS = ["scripts", "references", "templates", "assets", "ops"] as const;
 /** Category directories (Hermes `skills/<category>/<name>/`) are followed this many levels deep. */
 const MAX_DEPTH = 2;
 

@@ -48,6 +48,10 @@ SOFTWARE.
   - R75-2 Learn API capture filter (`aux/packages/pane/src/driver/netcapture.ts`, ported from `src/learn.ts`): the asset
     extension list, the denied resource types and MIME types, the analytics address list and the rule that only scripted
     XHR / fetch calls are data calls. It runs on the pane's own CDP session (A10), not on a browser of its own.
+  - R75-3 op synthesis and check replay (`aux/packages/mission/src/learn/ops_synth.ts`, `ops_verify.ts`): the ideas of finding
+    an argument by looking for its value inside the request (path, query, body; `learnOperation` in `src/learn.ts`) and of
+    pacing requests to one host (about 1 s, +-30%, stop on a 429). The code is written for Trellis's own captured calls and
+    runs only in the app's own pane; no code of `src/learn.ts` beyond the R75-2 noise filter above was copied.
   - Its ready-made site specs (`sites/*.json`) are not used (Cheng, 30 Nov). Any other API-Anything code added later must
     be listed here with its pinned commit, and must never run its own browser, import browser cookies or call its registry.
 - License: MIT

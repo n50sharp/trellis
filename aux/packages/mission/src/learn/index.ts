@@ -14,6 +14,8 @@ export {
   NEEDS_APPRENTICE_MESSAGE,
   approvalText,
   type ApiCall,
+  type ApiStoppedEvent,
+  type ApiSynthesizer,
   type ApiCaptureHandle,
   type ApiCaptureSummary,
   type ApiEndpoint,
@@ -25,3 +27,7 @@ export {
   type ApiStepRef,
   type ApiStopReason,
 } from "./apilearn.ts";
+export { synthesizeOps, renameCandidate, isValueSegment, humanize, type OpCandidate, type SlotInfo, type SeenWrite, type RefusedCandidate, type SynthCall, type SynthStep, type SynthInput, type SynthResult } from "./ops_synth.ts";
+export { verifyAll, exampleArgs, outcomeOf, type VerifyOutcome, type VerifyState, type PageSession } from "./ops_verify.ts";
+export { LearnOpsService, reviewText, bumpPatch, type LearnOpsDeps, type LearnOpsPorts, type LearnReview, type LearnReviewMessage, type ReviewOp, type StoppedSession } from "./ops_review.ts";
+export { bindLearnOps, synthSummary, type LearnOpsWireDeps, type LearnOpsWiring } from "./ops_wire.ts";

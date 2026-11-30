@@ -106,6 +106,11 @@ const (
 	KindLearnAPIStarted = "learn_api_started"
 	KindLearnAPICapture = "learn_api_capture"
 	KindLearnAPIStopped = "learn_api_stopped"
+	// R75-3: the ops a Learn API session proposed, how each check replay went, and which ones the owner kept. Counts, names and
+	// hashes only: never an address, a value the owner typed, or an answer.
+	KindOpProposed = "op_proposed"
+	KindOpVerified = "op_verified"
+	KindOpSaved    = "op_saved"
 )
 
 // Unprefixed aliases for convenience.
@@ -288,6 +293,9 @@ var orderedKinds = []string{
 	KindLearnAPIStarted,
 	KindLearnAPICapture,
 	KindLearnAPIStopped,
+	KindOpProposed,
+	KindOpVerified,
+	KindOpSaved,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -388,6 +396,9 @@ var payloadFieldsByKind = map[string][]string{
 	KindLearnAPIStarted:           {"session_id", "pane_id", "app", "cap_s", "mode"},
 	KindLearnAPICapture:           {"session_id", "pane_id", "count", "total", "calls"},
 	KindLearnAPIStopped:           {"session_id", "pane_id", "app", "reason", "duration_ms", "seen", "calls", "writes", "dropped", "linked", "capture_ref", "capture_sha256", "expires_at", "error"},
+	KindOpProposed:                {"session_id", "review_id", "pane_id", "op", "endpoint_sha256", "slots", "calls"},
+	KindOpVerified:                {"session_id", "review_id", "op", "result", "status", "duration_ms"},
+	KindOpSaved:                   {"session_id", "review_id", "op", "skill", "version", "via", "proposal_id"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

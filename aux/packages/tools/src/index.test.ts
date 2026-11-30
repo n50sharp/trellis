@@ -32,3 +32,10 @@ test("one turn: write, read, edit, search through pi-agent-core tool objects; pa
     await h.done();
   }
 });
+
+test("R75-3: appLearnTools is exported from the package (the agent runtime registers it with a core-backed host); not part of the built-ins", async () => {
+  const mod = await import("./index.ts");
+  assert.equal(typeof mod.appLearnTools, "function");
+  assert.deepEqual(mod.appLearnTools(() => undefined).map((t) => t.name), ["app_learn"]);
+  assert.ok(!builtinTools().some((t) => t.name === "app_learn"), "only a node with a learn service offers it");
+});

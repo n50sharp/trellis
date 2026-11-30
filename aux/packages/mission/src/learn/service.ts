@@ -3,7 +3,7 @@
 
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
-import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, titleOf } from "./skillfile.ts";
+import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, stepWords, titleOf } from "./skillfile.ts";
 import {
   LearnError,
   type LearnedApp,
@@ -90,10 +90,17 @@ export class LearnService {
   }
 
   /** The steps of the Watch-me recording running on a pane, with the time each was recorded (R75-2 links captured calls by it). */
-  stepTimeline(paneId: string): Array<{ index: number; kind: string; at: number }> {
+  stepTimeline(paneId: string): Array<{ index: number; kind: string; at: number; text?: string; words: string }> {
     for (const l of this.live.values()) {
       if (l.info.state !== "recording" || l.info.pane_id !== paneId) continue;
-      return l.rec.steps.map((s, index) => ({ index, kind: s.kind, at: l.rec.times[index] ?? 0 }));
+      // R75-3: the typed text (never a secret one) finds an op's arguments; the words are saved with the learned ops
+      return l.rec.steps.map((s, index) => ({
+        index,
+        kind: s.kind,
+        at: l.rec.times[index] ?? 0,
+        words: stepWords(s),
+        ...(s.kind === "type" && !s.secret && typeof s.text === "string" ? { text: s.text } : {}),
+      }));
     }
     return [];
   }

@@ -125,3 +125,39 @@ test("pinned from frontmatter or the .pinned list; enabled filters; missing dir 
     rmrf(home);
   }
 });
+
+test("R75-3: write_file may write ops/ (a learned op lands in the app-driver skill); the op is re-checked when the skill loads", async () => {
+  const { SkillStore, skillTools } = await import("./skills.ts");
+  const { Registry } = await import("../../tools/src/registry.ts");
+  const { fakeLedger, fixedNow } = await import("./testutil.ts");
+  const { SKILL_SUBDIRS } = await import("./loader.ts");
+  const { loadAppOps, serializeAppOp, validateAppOp } = await import("./ops.ts");
+  assert.ok((SKILL_SUBDIRS as readonly string[]).includes("ops"));
+  const home = tempHome();
+  try {
+    const store = new SkillStore({ home, append: fakeLedger().append, now: fixedNow });
+    const reg = new Registry();
+    for (const t of skillTools(store)) reg.register(t);
+    let n = 0;
+    const call = async (args: unknown) => {
+      const r = await reg.runTool("skill_manage", args, { agentId: "a", sessionId: "s", workspace: path.join(home, "ws"), toolCallId: `tc-${++n}` });
+      return { text: r.content.map((c: any) => c.text).join(""), isError: r.isError === true };
+    };
+    const skill = "---\nname: app-driver-shop-example-test\ndescription: Driver skill for shop.example.test\napp_origins:\n  - https://shop.example.test\nread_ops: []\n---\n\n# app-driver-shop-example-test\n";
+    assert.equal((await call({ action: "create", name: "app-driver-shop-example-test", content: skill })).isError, false);
+    const op = { kind: "http", name: "search-items", description: "Search items (search text)", readOnly: true, auth: "pane-profile", params: { q: { type: "string" } }, request: { method: "GET", url: "/api/search", query: { q: "{{q}}" } }, checks: [] };
+    const own = { isOwnOrigin: (o: string) => o === "https://shop.example.test" };
+    const checked = validateAppOp(op, own);
+    assert.equal(checked.ok, true);
+    const text = serializeAppOp((checked as { op: Parameters<typeof serializeAppOp>[0] }).op);
+    const w = await call({ action: "write_file", name: "app-driver-shop-example-test", file_path: "ops/search-items.json", content: text });
+    assert.equal(w.isError, false, w.text);
+    const dir = path.join(home, "skills", "app-driver-shop-example-test");
+    assert.ok(fs.existsSync(path.join(dir, "ops", "search-items.json")));
+    assert.deepEqual(loadAppOps(dir, own).ops.map((o) => o.name), ["search-items"]);
+    // a folder that is not on the list is still refused
+    assert.equal((await call({ action: "write_file", name: "app-driver-shop-example-test", file_path: "other/x.json", content: "{}" })).isError, true);
+  } finally {
+    rmrf(home);
+  }
+});

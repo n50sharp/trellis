@@ -12,6 +12,10 @@ const RULES: Array<{ tier: Tier; re: RegExp; what: string }> = [
 ];
 const RANK: Record<Tier, number> = { T0: 0, T1: 1, T2: 2, T3: 3 };
 
+// A skill candidate may name its files relative to the skill folder (what the Learn API's saved app-driver version sends):
+// SKILL.md and the learned ops/<op>.json are skill files, T1 like skills/<name>/...; anything else relative stays unclassified.
+const SKILL_RELATIVE = /^(SKILL\.md|ops\/[A-Za-z0-9][A-Za-z0-9._-]*\.json)$/;
+
 export function classifyChange(input: { paths: string[]; kind?: string }): Classification {
   const paths = input.paths ?? [];
   if (paths.length === 0) return { tier: "unclassified", reason: "empty change" };
@@ -19,7 +23,7 @@ export function classifyChange(input: { paths: string[]; kind?: string }): Class
   let reason = "";
   for (const raw of paths) {
     const p = raw.replace(/^\.?\//, "");
-    const rule = RULES.find((r) => r.re.test(p));
+    const rule = input.kind === "skill" && SKILL_RELATIVE.test(p) ? { tier: "T1" as Tier, what: "skill file" } : RULES.find((r) => r.re.test(p));
     if (!rule) return { tier: "unclassified", reason: `${raw}: matches no known path` };
     if (top === null || RANK[rule.tier] > RANK[top]) {
       top = rule.tier;

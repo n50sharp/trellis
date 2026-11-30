@@ -56,6 +56,10 @@ export interface ApiStepRef {
   kind: string;
   /** Epoch ms when the owner's step was recorded. */
   at: number;
+  /** R75-3: what the owner typed in a "type" step (never a secret; a secret field has none). Only used to find the arguments of an op; not stored in the capture. */
+  text?: string;
+  /** R75-3: the step in plain words ("Click button \"Search\""), saved with the learned ops. */
+  words?: string;
 }
 
 export interface ApiLearnApproval {
@@ -85,6 +89,18 @@ export interface ApiLearnPorts {
   /** The owner's Watch-me steps on this pane so far (R72 recording), oldest first; [] when none. */
   steps?(paneId: string): ApiStepRef[];
 }
+
+/** What a stopped session hands to the op synthesis (R75-3). Calls carry their masked bodies; never sent to the agent or the ledger. */
+export interface ApiStoppedEvent {
+  session: ApiLearnSession;
+  reason: ApiStopReason;
+  calls: ApiCall[];
+  steps: ApiStepRef[];
+  capture: { ref: string; sha256: string; expires_at: string } | null;
+}
+
+/** The synthesis hook (set by the node wiring): answers one plain sentence for the owner, or nothing. */
+export type ApiSynthesizer = (e: ApiStoppedEvent) => Promise<{ message: string; review_id?: string } | void>;
 
 export interface ApiLearnDeps {
   ports: ApiLearnPorts;
@@ -131,6 +147,8 @@ export interface ApiLearnResult {
   capture: { ref: string; sha256: string; expires_at: string } | null;
   warning?: string;
   message: string;
+  /** R75-3: the review card the ops were put on (Agent Chat); absent when nothing was reviewed. */
+  review_id?: string;
 }
 
 interface Live {
@@ -141,11 +159,15 @@ interface Live {
   links: Map<number, { index: number; kind: string; at: number }>;
   flushed: number;
   batch: ApiCall[];
+  /** The last non-empty Watch-me timeline seen (the recording may already be over when the session stops). */
+  lastSteps: ApiStepRef[];
   ending?: Promise<ApiLearnResult>;
 }
 
 const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
 const BATCH = 20;
+/** How long a stop waits for the op check before it answers (the check goes on and the card still arrives). */
+const SYNTH_WAIT_MS = 45_000;
 
 function defaultTimer(fn: () => void, ms: number): () => void {
   const t = setTimeout(fn, ms);
@@ -163,9 +185,15 @@ export class ApiLearnService {
   private readonly starting = new Set<string>();
   private readonly deps: ApiLearnDeps;
   private seq = 0;
+  private synth: ApiSynthesizer | null = null;
 
   constructor(deps: ApiLearnDeps) {
     this.deps = deps;
+  }
+
+  /** R75-3: after a session ends (the owner, the cap or a closed app; not the node's Stop) the calls go to the op synthesis. */
+  setSynthesizer(fn: ApiSynthesizer | null): void {
+    this.synth = fn;
   }
 
   private now(): number {
@@ -221,7 +249,7 @@ export class ApiLearnService {
         throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${(e as Error).message}`);
       });
       const info: ApiLearnSession = { id, pane_id: paneId, app, state: "learning", started_at: new Date(startedMs).toISOString(), ends_at: new Date(startedMs + capMs).toISOString(), seen: 0, calls: 0, writes: 0, dropped: {} };
-      const live: Live = { info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [] };
+      const live: Live = { info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [], lastSteps: [] };
       rec.live = live;
       this.live.set(id, live);
       live.cancelTimer = (this.deps.timer ?? defaultTimer)(() => void this.endLive(live, "cap").catch(() => {}), capMs);
@@ -260,6 +288,7 @@ export class ApiLearnService {
     // link to the Watch-me step the owner took just before this call (the last step recorded at or before it)
     try {
       const steps = this.deps.ports.steps?.(l.info.pane_id) ?? [];
+      if (steps.length) l.lastSteps = steps;
       let hit: ApiStepRef | undefined;
       for (const s of steps) if (s.at <= c.t && (!hit || s.at >= hit.at)) hit = s;
       if (hit) l.links.set(c.n, { index: hit.index, kind: hit.kind, at: hit.at });
@@ -336,13 +365,15 @@ export class ApiLearnService {
     l.info.writes = writes;
     l.info.dropped = sum.dropped;
 
-    const steps = (() => {
+    const stepRefs = (() => {
       try {
-        return (this.deps.ports.steps?.(l.info.pane_id) ?? []).map((s) => ({ index: s.index, kind: s.kind, at: s.at }));
+        const now = this.deps.ports.steps?.(l.info.pane_id) ?? [];
+        return now.length ? now : l.lastSteps;
       } catch {
-        return [];
+        return l.lastSteps;
       }
     })();
+    const steps = stepRefs.map((s) => ({ index: s.index, kind: s.kind, at: s.at }));
     const doc = {
       v: 1,
       kind: "learn_api_capture",
@@ -390,7 +421,26 @@ export class ApiLearnService {
     }
     const why = reason === "cap" ? "the 10-minute limit was reached" : reason === "pane_closed" ? "the app was closed" : reason === "node_stop" ? "Stop was pressed" : "you stopped it";
     const message = `Stopped learning ${l.info.app.name}'s API (${why}): ${calls.length} data call${calls.length === 1 ? "" : "s"} captured${writes ? `, ${writes} that change something (seen, not saved)` : ""}, ${sum.seen - calls.length} other request${sum.seen - calls.length === 1 ? "" : "s"} dropped.`;
-    return { session: this.view2(l), reason, duration_ms: dur, endpoints: [...by.values()], linked: l.links.size, capture, ...(warning ? { warning } : {}), message };
+    const result: ApiLearnResult = { session: this.view2(l), reason, duration_ms: dur, endpoints: [...by.values()], linked: l.links.size, capture, ...(warning ? { warning } : {}), message };
+    // R75-3: candidate ops, one check each, one review card. A node Stop saves nothing (proposal 3.6: "nothing saved"); a
+    // failure here never fails the stop. The wait is bounded: a slow check goes on in the background and the card shows up.
+    if (this.synth && reason !== "node_stop" && calls.length > 0) {
+      const run = Promise.resolve(this.synth({ session: this.view2(l), reason, calls, steps: stepRefs, capture }));
+      const note = await Promise.race([
+        run.catch(() => undefined),
+        new Promise<"late">((resolve) => {
+          const t = setTimeout(() => resolve("late"), SYNTH_WAIT_MS);
+          t.unref?.();
+          void run.finally(() => clearTimeout(t)).catch(() => {});
+        }),
+      ]);
+      if (note === "late") result.message += " I am still trying out what I found; the card will show up in the chat when it is ready.";
+      else if (note) {
+        result.message += ` ${note.message}`;
+        if (note.review_id) result.review_id = note.review_id;
+      }
+    }
+    return result;
   }
 
   private view2(l: Live): ApiLearnSession {

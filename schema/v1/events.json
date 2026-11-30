@@ -205,7 +205,10 @@
         "terminal_result",
         "learn_api_started",
         "learn_api_capture",
-        "learn_api_stopped"
+        "learn_api_stopped",
+        "op_proposed",
+        "op_verified",
+        "op_saved"
       ]
     },
     "Point": {
@@ -346,7 +349,10 @@
     "terminal_result",
     "learn_api_started",
     "learn_api_capture",
-    "learn_api_stopped"
+    "learn_api_stopped",
+    "op_proposed",
+    "op_verified",
+    "op_saved"
   ],
   "kinds": {
     "user_msg": {
@@ -4304,6 +4310,62 @@
         "error": {
           "type": "string"
         }
+      }
+    },
+    "op_proposed": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R75-3",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "A Learn API session turned captured calls into a candidate op (a read-only data call, named in plain words). Counts, slot names and an address hash only.",
+      "required": ["session_id", "review_id", "op"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "review_id": {"type": "string"},
+        "pane_id": {"type": "string"},
+        "op": {"type": "string"},
+        "endpoint_sha256": {"type": "string"},
+        "slots": {"type": "array", "items": {"type": "string"}},
+        "calls": {"type": "integer"}
+      }
+    },
+    "op_verified": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R75-3",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "One check replay of a candidate op inside the app's own pane (the same Apprentice approval). result is works, failed or unchecked.",
+      "required": ["session_id", "review_id", "op", "result"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "review_id": {"type": "string"},
+        "op": {"type": "string"},
+        "result": {"type": "string", "enum": ["works", "failed", "unchecked"]},
+        "status": {"type": "integer"},
+        "duration_ms": {"type": "integer"}
+      }
+    },
+    "op_saved": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R75-3",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "The owner kept this op and pressed Save: it went into a new version of app-driver-<slug> through the change-proposal path.",
+      "required": ["session_id", "review_id", "op", "skill"],
+      "properties": {
+        "session_id": {"type": "string"},
+        "review_id": {"type": "string"},
+        "op": {"type": "string"},
+        "skill": {"type": "string"},
+        "version": {"type": "string"},
+        "via": {"type": "string"},
+        "proposal_id": {"type": "string"}
       }
     }
   }

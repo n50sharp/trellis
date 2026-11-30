@@ -1,0 +1,16 @@
+---
+title: "R75-3 Learn API: stop turns calls into ops, one check each (R75-4 callOp), review card, save as new app-driver version"
+author: Heng
+date: 2026-11-30
+branch: sf/trellis-harness/t_435ef9ac
+cost: { minutes: 1, tokens: 1654 }
+id: l-e7585b3f
+scope: repo
+status: active
+replaces: l-a7cc6d80
+src: agent
+touches:
+  - THIRD_PARTY_NOTICES.md
+---
+
+Decided: a stopped Learn API session (ApiLearnService.finish) hands its masked calls and the Watch-me step timeline to a synthesizer set with setSynthesizer (ops_wire.ts bindLearnOps), not to wire_learn (not in this card's owns). Flow: ops_synth.ts synthesizeOps groups calls by method+host+path(+GraphQL op), finds slots by repeat-diff and by owner-typed values, names them in plain words, runs validateAppOp so a candidate that save would refuse is listed as refused; writes are only listed as seen-not-saved. ops_verify.ts replays each op ONCE through R75-4's callOp (pane/src/driver/op_call.ts: in-page fetch over the pane's own CDP session, OpPacer ~1s per host), so what verified is what the agent will later run; a 429 leaves the rest unchecked; login_expired / wrong page = unchecked, not failed. ops_review.ts LearnOpsService holds the review (Keep/Drop/Rename; a failed one cannot be kept), save() builds app-driver-<slug> with proposeDriverChange (patch version bump, old ops and steps kept) and sends it through a propose port. wire_services.ts proposeThroughNode uses the node's change.propose bus method (the minion T1 path), else writes the new version with SkillStore (the overlord has no change.propose bus method, so there the owner's Keep+Save is the approval). assist/learn_review.ts is the chat route (GET /mission/api/assist/learn-reviews, POST /mission/api/assist/learn-review); the card UI itself is R75-9. SKILL_SUBDIRS in skills/loader.ts now allows ops/. Ledger kinds op_proposed/op_verified/op_saved added (events.go, events.json). Ruled out: porting API-Anything learn.ts (2294 lines on its own Step/Trigger types) - only the idea of finding an argument value inside the request is reused, noted in THIRD_PARTY_NOTICES.md; a second approval card for the verify replay (brief: inside the same Apprentice approval); my own in-page fetch, path reader and check runner (first draft, dropped when R75-4 landed: two replay paths drift apart); keeping typed text in the stored capture (it stays out of the blob and the ledger, in memory for synthesis only). Watch out: (1) generated ops use R75-4's formats: response paths are JSONPath ($.data.items[*].name), checks are {status: 200} and {path: "$...", exists: true}; change those in ops_synth.ts answerShape/buildCandidate together with op_call.ts evalChecks/extractPath. (2) netcapture CapturedCall.host has NO port, so decide 'own host' with new URL(call.url).host (apps on http://host:8080). (3) SkillStore append takes an ARRAY of events; the skills root is TRELLIS_SHARED_SKILLS_DIR when set (prepareSkillsHome sets it in-process; tests must clear it). (4) an extract field named token/password/auth trips the secret scan, so that op is refused on purpose. (5) aux-node and agent-runtime suites time out some tests when the host load is high (load 16 here); all pass with --test-concurrency=2.

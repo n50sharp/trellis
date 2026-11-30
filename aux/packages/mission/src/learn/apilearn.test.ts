@@ -243,3 +243,46 @@ test("a capture that cannot be stored is said so; a failing ledger does not end 
   await svc.start({ pane_id: "x" });
   assert.equal((await svc.stop()).session.state, "stopped");
 });
+
+test("R75-3: a stop hands the calls and the Watch-me steps (even after that recording ended) to the synthesis and says its answer; a node Stop saves nothing", async () => {
+  const { svc, st } = rig({ steps: [{ index: 0, kind: "type", at: 1050, text: "ua123", words: 'Type "ua123"' }] });
+  const got: Array<{ reason: string; calls: number; steps: ApiStepRef[]; ref: string | undefined }> = [];
+  svc.setSynthesizer(async (e) => {
+    got.push({ reason: e.reason, calls: e.calls.length, steps: e.steps, ref: e.capture?.ref });
+    return { message: "I found 1 thing I can look up. Check the card in the chat.", review_id: "rv9" };
+  });
+  await svc.start({ pane_id: "p1" });
+  st.onCall(call(1, 1100, "/api/orders"));
+  st.steps = []; // the Watch-me recording is over before the owner says stop learning
+  const out = await svc.stop();
+  assert.equal(got.length, 1);
+  assert.equal(got[0]!.calls, 1);
+  assert.equal(got[0]!.steps[0]!.text, "ua123", "the last timeline seen is kept");
+  assert.match(out.message, /I found 1 thing I can look up/);
+  assert.equal(out.review_id, "rv9");
+  assert.equal(JSON.stringify(st.saved[0]!.doc.steps).includes("ua123"), false, "the typed text is not in the stored capture");
+
+  const b = rig();
+  let called = 0;
+  b.svc.setSynthesizer(async () => void called++);
+  await b.svc.start({ pane_id: "p1" });
+  b.st.onCall(call(1, 1100, "/api/orders"));
+  await b.svc.stopAll("node_stop");
+  assert.equal(called, 0, "Stop (node or fleet): nothing is proposed");
+
+  const c = rig();
+  c.svc.setSynthesizer(async () => {
+    throw new Error("boom");
+  });
+  await c.svc.start({ pane_id: "p1" });
+  c.st.onCall(call(1, 1100, "/api/orders"));
+  const o3 = await c.svc.stop();
+  assert.equal(o3.session.state, "stopped", "a failing synthesis never fails the stop");
+
+  const d = rig();
+  let none = 0;
+  d.svc.setSynthesizer(async () => void none++);
+  await d.svc.start({ pane_id: "p1" });
+  await d.svc.stop();
+  assert.equal(none, 0, "no calls: nothing to look at");
+});

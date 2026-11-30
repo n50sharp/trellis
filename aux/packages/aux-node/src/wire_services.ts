@@ -16,8 +16,15 @@
 // (api.ts), passed from main.ts.
 
 import os from "node:os";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
 import type { CoreClient } from "@trellis/aux-sdk";
 import { SHARED_SKILLS_ENV } from "@trellis/skills";
+import { randomUUID } from "node:crypto";
+import { FleetMemoryStore } from "../../fleet/src/fleetmem/store.ts";
+import { createChanges, type ChangesService } from "../../fleet/src/changes/decide.ts";
+import { buildDiff } from "../../fleet/src/minion/change.ts";
 import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
 import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
@@ -27,6 +34,8 @@ import { prepareRulesHome } from "./rules_home.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
 import { prepareMcpHome } from "./mcp_home.ts";
 import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
+import { bindLearnOps } from "../../mission/src/learn/ops_wire.ts";
+import type { LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
 
 /** The slice of the A10 pane controller a mission task needs (panes.ts PaneController). */
 export interface PaneOpener {
@@ -137,6 +146,10 @@ export interface ServicesOptions {
   machine?: () => string;
   /** How often the node looks whether the node's / fleet's Stop is on, to end Learn API sessions (ms; default 2000). */
   stopPollMs?: number;
+  /** R75-3: the T1 change-proposal path for the ops the owner kept (default: this node's change.propose bus method; on the overlord its own change intake, the same gate and review). */
+  proposeChange?: LearnOpsPorts["propose"];
+  /** R75-3 (tests): no waiting between the one check replay of each op. */
+  learnSleep?: (ms: number) => Promise<void>;
 }
 
 export interface ServicesHandle {
@@ -144,6 +157,8 @@ export interface ServicesHandle {
   missions: MissionsHandle | void;
   /** Every handler the services offer (fleet.tasks.*, mission.*, plan and finding tools). */
   handlers: Record<string, Handler>;
+  /** R75-3: the Learn API review (candidate ops, Keep / Drop / Rename, Save); null on a node without a pane controller. */
+  learnOps: import("../../mission/src/learn/ops_wire.ts").LearnOpsWiring | null;
   /** Agent bus methods the services offer (change.propose on a minion); main.ts hands them to the agent manager. */
   busHandlers: Record<string, (agent: string, params: unknown) => Promise<unknown>>;
   close(): Promise<void>;
@@ -346,10 +361,43 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
       if (opts.core) await opts.core.ledgerAppend(events as never);
     },
   });
+  // R75-3: the overlord has no change.propose bus method; its own Save goes through the same intake and review the minions' proposals do
+  // (classify T1, gate re-run, change_proposed, then the owner approves in the change review). Opened on first use, same fleet.db.
+  let overlordChanges: { store: FleetMemoryStore; service: ChangesService } | null = null;
+  const overlordIntake = (): ChangesService["intake"] | null => {
+    if (!missions || missions.role !== "overlord" || !opts.core) return null;
+    if (!overlordChanges) {
+      const store = new FleetMemoryStore(opts.stateDir ? (fs.mkdirSync(opts.stateDir, { recursive: true }), path.join(opts.stateDir, "fleet.db")) : ":memory:");
+      const call = (method: string, params: unknown): Promise<never> =>
+        opts.missionsCore?.call ? (opts.missionsCore.call(method, params) as Promise<never>) : (invoke!.invoke!(method, params as Record<string, unknown>, { timeoutMs: 30_000 }) as Promise<never>);
+      const service = createChanges({
+        memory: store,
+        append: async (events) => void (await opts.core!.ledgerAppend(events as never)),
+        core: { gateRun: (kind, ref) => call("gate.run", { kind, candidate_ref: ref }), gateReport: (r) => call("gate.report", r) },
+      });
+      overlordChanges = { store, service };
+    }
+    return overlordChanges.service.intake;
+  };
+  // R75-3: the stopped session's calls become candidate ops, each checked once in the app's own pane, one review card in Agent Chat
+  const learnOps = learn
+    ? bindLearnOps({
+        api: learn.api,
+        page: (paneId) => (opts.paneController as unknown as LearnPaneController | null)?.get(paneId)?.page as never,
+        propose: opts.proposeChange ?? proposeThroughNode({ bus: () => fleet?.busHandlers?.["change.propose"], intake: overlordIntake }),
+        existing: (name) => readSkillFiles(path.join(skillsRoot(opts.stateDir!), name)),
+        append: async (events) => {
+          if (opts.core) await opts.core.ledgerAppend(events as never);
+        },
+        ...(opts.learnSleep ? { sleep: opts.learnSleep } : {}),
+      })
+    : null;
   const ext = learn || opts.browserExt?.http
     ? {
         handle: async (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): Promise<boolean> =>
-          (learn ? await learn.http.handle(req, res) : false) || (opts.browserExt?.http ? await opts.browserExt.http.handle(req, res) : false),
+          (learn ? await learn.http.handle(req, res) : false) ||
+          (learnOps ? await learnOps.http.handle(req, res) : false) ||
+          (opts.browserExt?.http ? await opts.browserExt.http.handle(req, res) : false),
       }
     : null;
   mountMissionHttp(opts.canvas, missions, ext);
@@ -357,12 +405,15 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   return {
     fleet,
     missions,
+    learnOps,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
     busHandlers: { ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}) },
     async close() {
       unbindTabs();
       await learn?.api.stopAll("node_stop").catch(() => 0);
+      learnOps?.close();
       learn?.close();
+      overlordChanges?.store.db.close();
       await fleet?.close();
       await missions?.close();
       if (turns) await (await turns.catch(() => null))?.close();
@@ -371,3 +422,60 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
 }
 
 export { createAuxTurns };
+
+/** Where the skills store keeps its skills: the shared folder when the node set one (prepareSkillsHome), else <state>/skills. */
+function skillsRoot(stateDir: string): string {
+  return process.env[SHARED_SKILLS_ENV] || path.join(stateDir, "skills");
+}
+
+/** The files of one skill folder (SKILL.md and ops/*.json), or null when there is no such skill yet. */
+export async function readSkillFiles(dir: string): Promise<{ files: { path: string; content: string }[] } | null> {
+  const out: { path: string; content: string }[] = [];
+  try {
+    out.push({ path: "SKILL.md", content: await fsp.readFile(path.join(dir, "SKILL.md"), "utf8") });
+  } catch {
+    return null;
+  }
+  try {
+    for (const n of (await fsp.readdir(path.join(dir, "ops"))).sort()) if (n.endsWith(".json")) out.push({ path: `ops/${n}`, content: await fsp.readFile(path.join(dir, "ops", n), "utf8") });
+  } catch {
+    // no ops yet
+  }
+  return { files: out };
+}
+
+/**
+ * R75-3: where the ops the owner kept go. Always the T1 change path, never straight into a skills folder:
+ * a minion sends its own change.propose bus method (classify, gate, change_proposed, the overlord's review);
+ * the overlord feeds its own change intake (same classify, gate re-run and change_proposed; the owner approves in the change review).
+ * The files keep their skill-relative paths (SKILL.md, ops/<op>.json): classifyChange takes those for a skill candidate and the
+ * approved item is adopted by writing them under skills/<name>/. The SKILL.md version is set once, by the review (ops_review.ts).
+ */
+export function proposeThroughNode(o: {
+  bus: () => ((agent: string, params: unknown) => Promise<unknown>) | undefined;
+  intake?: () => ChangesService["intake"] | null;
+  node?: string;
+}): LearnOpsPorts["propose"] {
+  return async (c) => {
+    const bus = o.bus();
+    if (bus) {
+      const r = (await bus("learn-api", { kind: c.kind, name: c.name, files: c.files, rationale: c.rationale })) as { ok?: boolean; proposal_id?: string; reason?: string };
+      if (r?.ok) return { ok: true, message: "It goes through the usual change check before agents use it.", ...(r.proposal_id ? { proposal_id: r.proposal_id } : {}), via: "change_proposal" };
+      return { ok: false, message: r?.reason ? `the change check said: ${r.reason}` : "the change check did not accept it", via: "change_proposal" };
+    }
+    const intake = o.intake?.();
+    if (!intake) return { ok: false, message: "this machine has no change check to send it to", via: "change_proposal" };
+    const proposal_id = randomUUID();
+    const node = o.node ?? os.hostname();
+    try {
+      const rec = await intake({ from: node, envelope: { kind: "change.propose", sender: node, payload: { proposal_id, kind: c.kind, name: c.name, files: c.files, rationale: c.rationale, diff: buildDiff(c.files) } } });
+      if (rec.gate.result !== "pass") {
+        const bad = rec.gate.checks.filter((k) => !k.ok).map((k) => `${k.name}: ${k.detail}`).join("; ");
+        return { ok: false, message: `the change check said: ${bad || "it did not pass"}`, via: "change_proposal", proposal_id };
+      }
+    } catch (e) {
+      return { ok: false, message: `the change check said: ${(e as Error).message.replace(/^E_[A-Z_]+:\s*/, "")}`, via: "change_proposal" };
+    }
+    return { ok: true, message: "It passed the change check and waits for your approval in Changes; agents use it once you approve.", proposal_id, via: "change_proposal" };
+  };
+}
