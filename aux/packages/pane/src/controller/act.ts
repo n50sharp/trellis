@@ -1,7 +1,7 @@
 // A10 ledger-first actions (spec 008 design decisions 7, 8, 9; scenarios 3, 5, 6, 7; docs/spec/05-design.md
 // section 3 row pane_action and 10.3 action/action_update). Per step: the driver classifies (BLOCKED returns an
 // error before any CDP call); SAFE appends pane_action {result: ok} before the first actuating CDP call; APPROVAL
-// escalates app.act, appends pane_action {result: waiting, approval_request_id}, waits at most 120 s, consumes the
+// escalates app.act, appends pane_action {result: waiting, approval_request_id}, waits at most 15 min (APPROVAL_WAIT_MS), consumes the
 // approval (single use, bound to the digest) and only then runs once. Before and after frames are
 // Page.captureScreenshot JPEG q60 stored with blob.put; their hashes ride in the events. A follow-up pane_action
 // with update_of carries the result, approval_state and after_hash. The agent may act only under an agent lease.
@@ -31,14 +31,20 @@ import type { LocalDecisions } from "./local_decisions.ts";
 import { OWNER_DENIED_EARLIER, OWNER_REFUSED_MESSAGE, type OwnerDenials } from "./denials.ts";
 import { type ActionReport, type ApprovalNotice, OWNER_CHAT_RULE, type OwnerTurns } from "./owner_turns.ts";
 
-/** How long the core keeps one approval request open (the core fixes app.act ttl at 120 s). */
-export const APPROVAL_WAIT_MS = 120_000;
 /**
- * D41: after the core request ran out the action does NOT give up: it keeps waiting for the owner's decision on this node
- * (LocalDecisions) for up to this long, and the owner's Stop ends it at once (stopApproval / stopAllApprovals).
+ * D42: how long the owner has to answer an approval, in total. One number for every wait: the core keeps the app.act request
+ * open this long (broker appActTTL, core/internal/broker/appact.go), the action waits this long on this machine, and the agent's
+ * call into the core waits at least this long (agent-runtime pane-host). Change it in one place and change appActTTL with it.
  */
 export const APPROVAL_HOLD_MS = 15 * 60_000;
-/** Shown on the card once the core request ran out: an Approve on the fleet page is refused from here on (backlog D42). */
+/** How long the core keeps one approval request open: the same 15 min as the hold, so a late Approve on the fleet page still counts. */
+export const APPROVAL_WAIT_MS = APPROVAL_HOLD_MS;
+/** One escalation.status call may wait at most this long (the core caps a single long poll at 120 s); the loop asks again until the request ends. */
+export const APPROVAL_POLL_MS = 120_000;
+/**
+ * Shown on the card only when the core request really ran out while the action still waits (a shorter core wait than the hold,
+ * set by a test or a node setting): an Approve on the fleet page is refused from here on.
+ */
 export const HELD_NOTE = "- too late to approve on the fleet page (the core closed this request); approve on this machine's own page, or ask the agent to try again";
 let holdMsDefault = APPROVAL_HOLD_MS;
 /** Sets (or, with null, restores) the node-wide hold for actors that have no approvalHoldMs of their own (the controller passes none). */
@@ -884,7 +890,7 @@ export class PaneActor {
         const left = deadline - Date.now();
         if (left <= 0) break;
         if (signal?.aborted) throw new CdpError("aborted", "lease changed");
-        const status = api.call<{ state: string }>("escalation.status", { escalation_id: t.escalation_id, wait_ms: Math.min(left, APPROVAL_WAIT_MS) }, { signal: stopPoll.signal });
+        const status = api.call<{ state: string }>("escalation.status", { escalation_id: t.escalation_id, wait_ms: Math.min(left, APPROVAL_POLL_MS) }, { signal: stopPoll.signal });
         const first = await Promise.race([status.then((s) => ({ s })), stopped.then(() => ({ x: true as const })), ...(watch ? [watch.done.then((d) => ({ d }))] : [])]);
         if ("x" in first) {
           status.catch(() => {});
@@ -922,7 +928,7 @@ export class PaneActor {
       const holdMs = this.o.approvalHoldMs ?? holdMsDefault;
       const holdEnd = Date.now() + (holdMs - waitMs);
       // the chat says how long the agent still waits (the card stays open as it is)
-      // D42 limit, said on the card itself: the core refuses a decision after its 120 s, so only this machine's own page can still answer
+      // said on the card itself: the core closed its request, so only this machine's own page can still answer
       this.notice(ctx, "pending", holdEnd - Date.now(), holdEnd, `${clip(ctx.summary, 80)} ${HELD_NOTE}`);
       let timer: ReturnType<typeof setTimeout> | undefined;
       let onHoldAbort: (() => void) | undefined;

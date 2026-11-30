@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModeGate } from "../driver/actions.ts";
-import { HELD_NOTE, setApprovalHoldMs, setSkillRunner, stopAllApprovals, stopApproval, type SkillRunner } from "./act.ts";
+import { APPROVAL_HOLD_MS, APPROVAL_POLL_MS, APPROVAL_WAIT_MS, HELD_NOTE, setApprovalHoldMs, setSkillRunner, stopAllApprovals, stopApproval, type SkillRunner } from "./act.ts";
 import { fakeCore } from "./fake.ts";
 import { LocalDecisions } from "./local_decisions.ts";
 import { type ApprovalNotice } from "./owner_turns.ts";
@@ -198,4 +198,43 @@ test("D41: recordOwnerStep ledgers the owner's replay step as pane_action (actor
   assert.equal(rows[1]!.payload.chars, 5);
   assert.equal(JSON.stringify(rows).includes("text_preview"), false);
   assert.equal(rows[0]!.payload.irreversible, false);
+});
+
+test("D42: the wait constants line up: core request, machine hold and the 15 min the owner has", () => {
+  assert.equal(APPROVAL_WAIT_MS, 15 * 60_000);
+  assert.equal(APPROVAL_WAIT_MS, APPROVAL_HOLD_MS, "the core request lives as long as the machine holds the action");
+  assert.ok(APPROVAL_POLL_MS <= 120_000, "one long poll stays under the core's 120 s cap on escalation.status");
+  assert.ok(APPROVAL_POLL_MS < APPROVAL_WAIT_MS);
+});
+
+test("D42: with the default wait the core is asked for 15 min and each status poll stays within 120 s", async () => {
+  const { ctl, id, ref, waitCard, core, localDecisions } = await (async () => {
+    setApprovalHoldMs(null);
+    const core = fakeCore({ decision: "never" });
+    const notices: ApprovalNotice[] = [];
+    const localDecisions = new LocalDecisions();
+    const ctl = new PaneController({ api: core.api, localDecisions, onApprovalNotice: (_a: string, n: ApprovalNotice) => notices.push(n) } as never);
+    ctl.setModeGate(gate);
+    const res = await ctl.open({ agentId: AGENT, sessionId: "s-1", url: "https://shop.example/orders" });
+    const id = res.pane.pane_id;
+    const ref = (await ctl.get(id)!.actor.driver.snapshot()).refs.find((x) => x.name === "View order")!.ref;
+    const waitCard = async () => {
+      for (let i = 0; i < 100 && notices.filter((x) => x.state === "pending").length < 1; i++) await sleep(10);
+      return notices.filter((x) => x.state === "pending")[0]!;
+    };
+    return { ctl, id, ref, waitCard, core, localDecisions };
+  })();
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const orig = core.api.call.bind(core.api);
+  (core.api as { call: unknown }).call = (method: string, params: Record<string, unknown>, o?: unknown) => {
+    calls.push({ method, params });
+    return (orig as (...a: unknown[]) => unknown)(method, params, o);
+  };
+  const act = ctl.act(id, AGENT, { kind: "click", ref });
+  const card = await waitCard();
+  localDecisions.decide(card.request_id, "deny");
+  await act;
+  const esc = calls.find((c) => c.method === "escalate")!;
+  assert.equal(esc.params.ttl_s, 900, "the core is asked to keep the request 15 min");
+  for (const c of calls.filter((x) => x.method === "escalation.status")) assert.ok(Number(c.params.wait_ms) <= 120_000, String(c.params.wait_ms));
 });

@@ -66,10 +66,10 @@ func TestAppActApproveConsumeOnceAndDoubleConsumeConflict(t *testing.T) {
 	if err != nil || tk.State != StatePending || tk.RequestID == "" {
 		t.Fatalf("escalate ask: tk=%+v err=%v", tk, err)
 	}
-	// Default TTL is 120s.
+	// Default TTL is 15 min (D42).
 	r, _ := e.svc.store.Get(tk.RequestID)
-	if got := r.Expires.Sub(r.Created); got != 120*time.Second {
-		t.Fatalf("ttl = %v, want 120s", got)
+	if got := r.Expires.Sub(r.Created); got != 15*time.Minute {
+		t.Fatalf("ttl = %v, want 15m", got)
 	}
 	// Approve does NOT invoke helper runner.
 	dt, err := e.svc.Decide(ctx(), "human:owner", tk.RequestID, true, "ok")
@@ -115,13 +115,13 @@ func TestAppActConsumeDigestMismatch(t *testing.T) {
 }
 
 func TestAppActExpiryAndDenyAndPermit(t *testing.T) {
-	// 1. Expiry (120s).
+	// 1. Expiry (appActTTL, 15 min).
 	e := realPolicyEnv(t)
 	tk, err := e.svc.Escalate(ctx(), "aux", appActEscParams("send", 0))
 	if err != nil || tk.State != StatePending {
 		t.Fatalf("escalate: %+v %v", tk, err)
 	}
-	e.clk.Add(120 * time.Second)
+	e.clk.Add(appActTTL)
 	_, err = e.svc.Decide(ctx(), "admin", tk.RequestID, true, "")
 	wantCode(t, err, errs.EExpired)
 	_, err = e.svc.Consume(ctx(), "aux", tk.RequestID, "sha256:"+strings.Repeat("a", 64))
@@ -135,7 +135,7 @@ func TestAppActExpiryAndDenyAndPermit(t *testing.T) {
 	if _, err := e.svc.Decide(ctx(), "admin", tk2.RequestID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	e.clk.Add(120 * time.Second)
+	e.clk.Add(appActTTL)
 	_, err = e.svc.Consume(ctx(), "aux", tk2.RequestID, "sha256:"+strings.Repeat("a", 64))
 	wantCode(t, err, errs.EExpired)
 
@@ -200,16 +200,16 @@ func TestAppActValidationAndGuards(t *testing.T) {
 	_, err = e.svc.Escalate(ctx(), "aux", p)
 	wantCode(t, err, errs.EForbidden)
 
-	// aux may escalate app.act only; ttl_s other than 120 is refused.
+	// aux may escalate app.act only; ttl_s other than 900 (15 min) is refused.
 	_, err = e.svc.Escalate(ctx(), "aux", pkgParams(0))
 	wantCode(t, err, errs.EForbidden)
 	p = appActEscParams("delete", 0)
 	p.TTLS = 86400
 	_, err = e.svc.Escalate(ctx(), "aux", p)
 	wantCode(t, err, errs.EBadRequest)
-	p.TTLS = 120
+	p.TTLS = int(appActTTL / time.Second)
 	if tk, err := e.svc.Escalate(ctx(), "aux", p); err != nil || tk.State != StatePending {
-		t.Fatalf("ttl_s 120: %+v %v", tk, err)
+		t.Fatalf("ttl_s 900: %+v %v", tk, err)
 	}
 }
 
@@ -282,4 +282,32 @@ func TestAppActModeConfirmParksEvenWhenPolicyPermits(t *testing.T) {
 	if !requested {
 		t.Fatal("mode confirm wrote no approval_requested")
 	}
+}
+
+// D42 (v0.11.1): the core keeps an app.act request as long as the machine holds the action for the owner (15 min), so an
+// Approve on the overlord page at 14 min is accepted and one at 16 min is refused as expired.
+func TestAppActLateDecision(t *testing.T) {
+	if appActTTL != 15*time.Minute {
+		t.Fatalf("appActTTL = %v, want 15m (the machine's approval hold)", appActTTL)
+	}
+	e := realPolicyEnv(t)
+	late, err := e.svc.Escalate(ctx(), "aux", appActEscParams("send", 0))
+	if err != nil || late.State != StatePending {
+		t.Fatalf("escalate: %+v %v", late, err)
+	}
+	e.clk.Add(14 * time.Minute)
+	if d, err := e.svc.Decide(ctx(), "admin", late.RequestID, true, ""); err != nil || d.State != StateApproved {
+		t.Fatalf("approve at 14 min: %+v %v", d, err)
+	}
+	if ct, err := e.svc.Consume(ctx(), "aux", late.RequestID, "sha256:"+strings.Repeat("a", 64)); err != nil || ct.State != StateDone {
+		t.Fatalf("consume after a 14 min approval: %+v %v", ct, err)
+	}
+
+	tooLate, err := e.svc.Escalate(ctx(), "aux", appActEscParams("send", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.clk.Add(16 * time.Minute)
+	_, err = e.svc.Decide(ctx(), "admin", tooLate.RequestID, true, "")
+	wantCode(t, err, errs.EExpired)
 }

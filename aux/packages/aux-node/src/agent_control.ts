@@ -21,6 +21,7 @@ export interface AgentControl {
   /**
    * D41: the owner's Stop. Closes every approval request still open in the chat (cancelled) AND ends every pane action that
    * waits on one, at once. Answers how many chat requests were closed. approvals.cancel / cancelAll do the same.
+   * D42: the minion server's POST /ops/stop (minion_pages.ts) calls this.
    */
   stopAll(): number;
 }

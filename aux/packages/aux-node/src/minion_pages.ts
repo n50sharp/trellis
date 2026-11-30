@@ -132,6 +132,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   themeDir?: string;
   /** Approve / Deny of Agent Chat: POST /mission/api/assist/approval (Host and Origin are checked above it). */
   approvals?: ChatApprovals;
+  /** D42: the owner's Stop (AgentControl.stopAll): closes every open approval request and ends every action waiting on one; answers how many it closed. */
+  stopAll?: () => number;
   /** D41: the learn-by-watching routes (/mission/api/learn/*) of this node; default: the node's own (wire_learn.ts nodeLearnHttp). */
   learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
@@ -367,16 +369,25 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const learn = opts.learn === undefined ? nodeLearnHttp() : opts.learn;
       if (learn && (await learn.handle(req, res))) return;
     }
-    // D41: a Stop that reached this node closes every approval request still open in the chat (and ends the actions that wait on them).
-    // KNOWN LIMIT (backlog D42): nothing on this server answers POST /ops/stop yet (restart.ts takes /ops/restart only), so this hook
-    // fires only once a route that answers 2xx exists; today the owner's Stop closes them through POST /mission/api/assist/approval {cancel}.
-    if (pathname === "/ops/stop" && method === "POST" && opts.approvals) {
+    // D41/D42: the owner's Stop on this machine closes every approval request still open in the chat and ends every action that waits
+    // on one (AgentControl.stopAll: a pane action ends with approval_stopped, a terminal OK watcher hears a Deny). `stopAll` is
+    // AgentControl.stopAll; without it the chat's own cancelAll does the same work. A route in `restart` may answer /ops/stop itself:
+    // the Stop then takes effect only when that answer is 2xx. Host and Origin were checked above, like for every route here.
+    const stopNow = (): number => (opts.stopAll ? opts.stopAll() : (opts.approvals?.cancelAll() ?? 0));
+    let stoppedByUs = false;
+    const stopsHere = pathname === "/ops/stop" && method === "POST" && Boolean(opts.stopAll || opts.approvals);
+    if (stopsHere) {
       res.once("finish", () => {
-        if (res.statusCode >= 200 && res.statusCode < 300) opts.approvals?.cancelAll();
+        if (res.statusCode >= 200 && res.statusCode < 300 && !stoppedByUs) stopNow();
       });
     }
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
     if (opts.restart && (await opts.restart(req, res))) return;
+    if (stopsHere) {
+      // D42: nothing else answered POST /ops/stop: answer it here, so the owner's Stop on this machine really closes the approvals.
+      stoppedByUs = true;
+      return sendJson(res, 200, { stopped: true, closed: stopNow() });
+    }
     if (await ui.handle(req, res)) return;
     if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
 

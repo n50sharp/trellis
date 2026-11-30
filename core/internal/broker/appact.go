@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	OpAppAct            Op = "app.act"
-	appActTTL              = 120 * time.Second
-	MaxAppActLabelChars    = 120
+	OpAppAct Op = "app.act"
+	// appActTTL is how long an app.act request stays open. It equals the machine's approval hold (pane controller
+	// APPROVAL_HOLD_MS, 15 min), so an Approve on the overlord page is still accepted for as long as the action waits (D42).
+	appActTTL           = 15 * time.Minute
+	MaxAppActLabelChars = 120
 )
 
 // AppActArgs are the arguments of app.act (spec 008 decision 8).

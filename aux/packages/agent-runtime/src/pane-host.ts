@@ -6,6 +6,9 @@
 
 import { appLearnTools, paneTools, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
+// The one approval-wait constant lives with the pane controller that holds the action (D42).
+import { APPROVAL_HOLD_MS } from "../../pane/src/controller/act.ts";
+
 // The app_op types are not in the @trellis/tools index (R75-4 left it alone); pane.ts re-exports them.
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../tools/src/pane.ts";
 
@@ -28,7 +31,10 @@ export function paneCoreFrom(client: unknown): PaneCore {
 }
 
 // Slightly above the tool timeouts in @trellis/tools pane.ts so the tool, not the transport, reports a timeout.
-const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: 185_000, lease: 15_000, list: 8_000, canvas: 15_000 } as const;
+// D42: the act call may wait for the owner's OK as long as the machine holds the action (APPROVAL_HOLD_MS, the one constant
+// for that wait in the pane controller) plus a margin for the round trips, so it never gives up before the machine does.
+const ACT_MARGIN_MS = 30_000;
+const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: APPROVAL_HOLD_MS + ACT_MARGIN_MS, lease: 15_000, list: 8_000, canvas: 15_000 } as const;
 
 /** PaneToolHost that reaches the A10 controller on this node through the core. */
 export class CorePaneHost implements PaneToolHost {
