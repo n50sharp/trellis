@@ -1,0 +1,130 @@
+// Run approvals of Apprentice mode (R73, Cheng 30 Nov): "every run needs the owner's approval". A task of an Apprentice
+// mission waits HERE, on the machine that will carry it out, until the owner decides:
+//  - on a minion: the owner approves on THAT minion's page (GET/POST /mission/api/minion/run-approvals); the overlord
+//    Agent Chat only says it is waiting (the runner sends a task.progress line);
+//  - on the overlord's own machine: Agent Chat shows the request with Approve / Deny (chat/api.ts merges `pending()`).
+// A request never times out (Cheng: never only a "Timed out" line): it ends when the owner decides or the task is
+// cancelled. The Operator and Supervisor modes never create one (see modeRules in modes.ts).
+// Prototype rule: open by default; this is the only approval step Apprentice adds, and it is the one Cheng asked for.
+
+export type RunDecision = "approve" | "deny";
+export type RunApprovalState = "pending" | "approved" | "denied" | "cancelled";
+
+export interface RunApproval {
+  /** `run:<n>`: the id the chat approval message and the minion page use. */
+  id: string;
+  mission_id: string;
+  task_id: string;
+  /** The machine that carries the task out (node id, or "overlord"/"main machine" when unknown). */
+  minion: string;
+  /** The step in plain words. */
+  what: string;
+  state: RunApprovalState;
+  requested_at: string;
+  decided_at?: string;
+  decided_by?: string;
+}
+
+export interface RunApprovalRequest {
+  mission_id: string;
+  task_id: string;
+  minion: string;
+  what: string;
+}
+
+export interface RunApprovals {
+  /** The task starts waiting; `decision` settles when the owner decides ("deny" also when the task is cancelled). */
+  request(p: RunApprovalRequest): { approval: RunApproval; decision: Promise<RunDecision> };
+  /** The owner's decision; false when no pending request has that id. */
+  decide(id: string, decision: RunDecision, by?: string): boolean;
+  /** Ends the pending request of a task that is gone (cancelled, redirected). */
+  cancelTask(task_id: string): void;
+  pending(mission_id?: string): RunApproval[];
+  /** Pending first, then the recently decided ones (newest last), kept to a short window. */
+  list(mission_id?: string): RunApproval[];
+  get(id: string): RunApproval | undefined;
+  /** The mission's mode as this node last learnt it (wire_trust_minion): the runner's fallback for tasks that carry none. */
+  setMissionMode(mission_id: string, mode: string): void;
+  modeOf(mission_id: string): string | undefined;
+  /** The mode of the newest mission this node knows (the minion page shows it; the overlord chooses it). */
+  currentMode(): { mission_id: string; mode: string } | undefined;
+  onChange(fn: () => void): () => void;
+}
+
+const KEEP_DECIDED = 50;
+
+export function createRunApprovals(now: () => Date = () => new Date()): RunApprovals {
+  const rows = new Map<string, RunApproval>();
+  const waiters = new Map<string, (d: RunDecision) => void>();
+  const modes = new Map<string, string>();
+  const listeners = new Set<() => void>();
+  let n = 0;
+  let latest: string | undefined;
+
+  const changed = (): void => {
+    for (const fn of [...listeners]) {
+      try {
+        fn();
+      } catch {
+        /* a listener must not break a decision */
+      }
+    }
+  };
+  const trim = (): void => {
+    const done = [...rows.values()].filter((r) => r.state !== "pending");
+    for (const r of done.slice(0, Math.max(0, done.length - KEEP_DECIDED))) rows.delete(r.id);
+  };
+  const finish = (id: string, state: RunApprovalState, decision: RunDecision, by?: string): boolean => {
+    const row = rows.get(id);
+    const w = waiters.get(id);
+    if (!row || row.state !== "pending" || !w) return false;
+    row.state = state;
+    row.decided_at = now().toISOString();
+    if (by) row.decided_by = by;
+    waiters.delete(id);
+    w(decision);
+    trim();
+    changed();
+    return true;
+  };
+
+  const self: RunApprovals = {
+    request(p) {
+      n += 1;
+      const id = `run:${n}`;
+      const approval: RunApproval = { id, mission_id: p.mission_id, task_id: p.task_id, minion: p.minion, what: p.what, state: "pending", requested_at: now().toISOString() };
+      rows.set(id, approval);
+      const decision = new Promise<RunDecision>((resolve) => waiters.set(id, resolve));
+      changed();
+      return { approval, decision };
+    },
+    decide: (id, decision, by) => finish(id, decision === "approve" ? "approved" : "denied", decision, by),
+    cancelTask(task_id) {
+      for (const r of [...rows.values()]) if (r.task_id === task_id && r.state === "pending") finish(r.id, "cancelled", "deny");
+    },
+    pending: (mission_id) => [...rows.values()].filter((r) => r.state === "pending" && (!mission_id || r.mission_id === mission_id)),
+    list(mission_id) {
+      const all = [...rows.values()].filter((r) => !mission_id || r.mission_id === mission_id);
+      return [...all.filter((r) => r.state === "pending"), ...all.filter((r) => r.state !== "pending")];
+    },
+    get: (id) => rows.get(id),
+    setMissionMode(mission_id, mode) {
+      modes.set(mission_id, mode);
+      latest = mission_id;
+      changed();
+    },
+    modeOf: (mission_id) => modes.get(mission_id),
+    currentMode() {
+      const mode = latest ? modes.get(latest) : undefined;
+      return latest && mode ? { mission_id: latest, mode } : undefined;
+    },
+    onChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+  return self;
+}
+
+/** The node's own run approvals: the runner, the wire and the pages of ONE node share it (like setTrustProjector). */
+export const runApprovals: RunApprovals = createRunApprovals();

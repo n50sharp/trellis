@@ -22,6 +22,8 @@
 import type { minion } from "@trellis/fleet";
 import { clip, progressLine, resultJson } from "./progress.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
+import { needsRunApproval } from "../trust/modes.ts";
+import { runApprovals } from "../trust/run_approvals.ts";
 import type { AgentStep, AppHost, MissionAgentPort, RunnerApp, Steer, TaskAssign, TaskSteer } from "./types.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
@@ -32,6 +34,8 @@ export const BLOCK_APP_UNAVAILABLE = "app_unavailable";
 export const BLOCK_APP_CRASH = "app_crash";
 export const BLOCK_AGENT_CRASH = "agent_crash";
 export const BLOCK_CAPABILITY_GAP = "capability_gap";
+/** R73: the owner said no to a run in Apprentice mode (on this machine's page, or in Agent Chat on the overlord). */
+export const BLOCK_OWNER_DENIED = "owner_denied";
 export const NOT_RUNNING_NOTE = "not running, note kept";
 /** D39: the longest answer text carried in task.result (generous: a full machine answer, not a clip). */
 const ANSWER_CAP = 60_000;
@@ -194,6 +198,13 @@ export class MissionRunner {
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
     const body = parseBody(task.body);
+    // R73 Apprentice: every run needs the owner's approval, given on THIS machine before the task is carried out.
+    // Operator and Supervisor never ask here (their tasks just run).
+    // The mode this node last LEARNT (a mission.mode push or an earlier task body) is the newest word; the task body's own
+    // `mode` (stamped at fan-out) is the fallback, so a queued task still follows an owner who switched to Apprentice meanwhile.
+    if (needsRunApproval(runApprovals.modeOf(mission_id) ?? str(body["mode"]))) {
+      if ((await this.#askOwner(task, mission_id, body)) === "deny") return { block: BLOCK_OWNER_DENIED };
+    }
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
     const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app
     const app = cleanup ? NO_APP : (appOf(task, body) ?? (chatWork ? NO_APP : undefined));
@@ -236,6 +247,24 @@ export class MissionRunner {
     this.#notes.delete(task.task_id);
     return { text: turnTextFor(run, body, notes) };
   };
+
+  /** R73: the task waits here for the owner; the overlord's Agent Chat is told (task.progress) and says where to approve. */
+  async #askOwner(task: TaskAssign, mission_id: string, body: Body): Promise<"approve" | "deny"> {
+    const node = this.#o.node ?? str(task["minion"]) ?? "this machine";
+    const what = clip(str(body["instruction"]) ?? str(body["text"]) ?? str(task["title"]) ?? task.task_id, 160);
+    const { decision } = runApprovals.request({ mission_id, task_id: task.task_id, minion: node, what });
+    const say = async (text: string): Promise<void> => {
+      try {
+        await this.#o.sender.send("task.progress", { task_id: task.task_id, run_id: task.run_id, mission_id, text: clip(text) });
+      } catch (err) {
+        this.#onError(err);
+      }
+    };
+    await say(`Waiting for the owner's approval on ${node} (Apprentice mode) before starting: ${what}`);
+    const d = await decision;
+    await say(d === "approve" ? `Owner approved on ${node}; starting.` : `Owner did not approve on ${node}; not started.`);
+    return d;
+  }
 
   /** Wraps the agents port: mission turns go through the MissionAgentPort, others pass through. */
   agents(inner: minion.AgentsPort): minion.AgentsPort {

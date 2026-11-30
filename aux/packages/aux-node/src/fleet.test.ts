@@ -147,7 +147,7 @@ test("overlord with panes + agents runs a step assigned to the main machine itse
   }
 });
 
-test("overlord installs the trust-mode gate on its pane controller; a step assigned to the main machine in Operator mode asks (live check 27 Nov: clicks ran unasked)", async () => {
+test("overlord installs the trust-mode gate on its pane controller; the mode of a step assigned to the main machine reaches it (R73: Operator never asks per act; it was confirm before)", async () => {
   const core = new FakeCore("overlord", { node_id: "ryzen", nodes: [], health: [] });
   const agents = {
     listAgents: async () => [{ agent: "overlord" }],
@@ -160,11 +160,12 @@ test("overlord installs the trust-mode gate on its pane controller; a step assig
   try {
     assert.ok(gate, "the overlord's pane controller got a mode gate");
     const act = { kind: "click", label: "Agents", origin: "http://app.test", irreversible: false, irreversible_class: "none", state_changing: true, mission_id: "m9" };
-    assert.notEqual(gate!(act).decision, "confirm", "no mode known yet: today's behaviour");
+    assert.equal((gate!(act) as { mode?: string }).mode, undefined, "no mode known yet: today's behaviour");
     await h.handlers["fleet.tasks.create"]!({ idempotency_key: "s9", title: "click", body: JSON.stringify({ mission_id: "m9", mode: "operator", sop_allow: [] }), mission_id: "m9", assignee: "minion:ryzen", app: { origin: "http://app.test" } });
     await h.tick();
     await settle();
-    assert.equal(gate!(act).decision, "confirm", "Operator mode of the step asks before the click on the main machine");
+    const d = gate!(act) as { decision: string; mode?: string };
+    assert.deepEqual([d.decision, d.mode], ["allow", "operator"], "Operator mode of the step reached the main machine, which carries it out without asking (R73)");
   } finally {
     await h.close();
   }

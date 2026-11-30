@@ -8,6 +8,55 @@ import type { MinionMode, ModeSop } from "../store/store.ts";
 
 export type Mode = "advisor" | "operator" | "supervisor";
 export const MODES: readonly Mode[] = ["advisor", "operator", "supervisor"];
+
+/**
+ * The three modes as Cheng defined them (R73, 30 Nov). The ledger and config keep the id "advisor"; the owner reads
+ * "Apprentice". The mode is chosen on the overlord; a minion only SHOWS it (no mode buttons there). There are no
+ * per-act confirmations in any mode (the pane gate allows every act, wire_trust_minion.ts): approval is per RUN.
+ */
+export interface ModeRules {
+  mode: Mode;
+  label: string;
+  /** Approvals the owner gives to start the mission itself (the Start press): exactly one in every mode. */
+  start_approvals: 1;
+  /** Apprentice: every task waits for the owner's OK on the machine that carries it out (run_approvals.ts). */
+  run_approval: boolean;
+  /** Operator: the owner also oversees approval requests the agents raise (they show in Agent Chat with Approve / Deny). */
+  oversees_requests: boolean;
+  overlord: string;
+  minion: string;
+}
+export const MODE_RULES: Readonly<Record<Mode, ModeRules>> = {
+  advisor: {
+    mode: "advisor",
+    label: "Apprentice",
+    start_approvals: 1,
+    run_approval: true,
+    oversees_requests: true,
+    overlord: "Every run needs your approval, in Agent Chat or the approval panel.",
+    minion: "A task from the overlord waits for your approval on this machine before it is carried out.",
+  },
+  operator: {
+    mode: "operator",
+    label: "Operator",
+    start_approvals: 1,
+    run_approval: false,
+    oversees_requests: true,
+    overlord: "You approve running the mission and oversee any approval requests.",
+    minion: "No approval here: this machine's agent carries out the overlord's commands.",
+  },
+  supervisor: {
+    mode: "supervisor",
+    label: "Supervisor",
+    start_approvals: 1,
+    run_approval: false,
+    oversees_requests: false,
+    overlord: "Fully automatic. You get feedback only, after one approval to start.",
+    minion: "Fully automatic: this machine only reports back to you.",
+  },
+};
+/** Does a task of a mission in this mode wait for the owner's approval before it is carried out? */
+export const needsRunApproval = (mode: string | null | undefined): boolean => mode === "advisor";
 export interface SopEntry {
   app_origins?: string[];
   kinds: string[];
@@ -125,11 +174,8 @@ export function createModes(deps: ModesDeps): Modes {
 
       const prev = scope === "minion" ? store.minionModes(p.mission_id).find((r) => r.minion === p.minion) : undefined;
       const from: Mode | null = scope === "minion" ? (prev?.mode ?? null) : m.mode;
-      let sopNames = p.sops;
-      if (sopNames === undefined && to === "supervisor") {
-        const base = scope === "minion" ? m.sops.map((s) => s.name) : [];
-        sopNames = base.length > 0 ? base : deps.defaults.default_sops;
-      }
+      // R73: Supervisor is fully automatic with one approval to start: no SOP allow-list is added unless the owner picks one.
+      const sopNames = p.sops;
       let sops: ResolvedSop[] = [];
       if (to !== null && sopNames && sopNames.length > 0) {
         sops = await deps.resolveSops(sopNames);

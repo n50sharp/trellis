@@ -35,6 +35,7 @@ import { createOps } from "../../mission/src/ops/index.ts";
 import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { wireTrustOverlord } from "./wire_trust_overlord.ts";
+import type { Modes } from "../../mission/src/trust/modes.ts";
 import { wireTailOverlord } from "./wire_tail_overlord.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { planningFleetStatus } from "./plan_self.ts";
@@ -414,8 +415,14 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
   // the planner may assign a step to the main machine (card t_9ecd4077): fleet.status plus the overlord's own row
+  // R73: the trust wiring (wireTrustOverlord, below) owns the modes; fan-out and chat work read them through this late binding
+  // so EVERY task body carries the mission's effective mode (the minion cannot learn a mode chosen before any task existed otherwise).
+  let trustModes: Modes | undefined;
   const planDeps = {
     missions: missions as never,
+    get modes() {
+      return trustModes;
+    },
     fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
     tasks: tasks as never,
     // D28/D32: a failed plan's reason goes into the mission's chat history, once
@@ -795,6 +802,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     memory: changes.memory as never,
     ...(ctx.runTurn ? { runTurn: (prompt: string) => ctx.runTurn!({ mission_id: "trust", prompt, attempt: 1 }).then((r) => r.text) } : {}),
   });
+  trustModes = unwireTrust.modes;
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),

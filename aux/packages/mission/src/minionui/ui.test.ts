@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { createMinionUi, type JoinInfo } from "./index.ts";
 import { createContextMeter } from "../web/context_meter.ts";
 import { createIsolationController } from "../welcome/index.ts";
+import { createRunApprovals } from "../trust/run_approvals.ts";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -429,6 +430,51 @@ test("R44: the minion canvas pane is kept on the machine; every screen reads it"
     assert.deepEqual((await s.call("POST", "/mission/api/minion/canvas", { key: "n1\0p2" })).body, { main: "n1\0p2" });
     assert.deepEqual((await s.call("GET", "/mission/api/minion/canvas")).body, { main: "n1\0p2" });
     assert.equal((await s.call("POST", "/mission/api/minion/canvas", { key: 5 })).status, 400);
+  } finally {
+    await s.close();
+  }
+});
+
+// R73: the minion page only SHOWS the mode (no way to set it here) and holds the Apprentice approvals of this machine.
+test("R73 minion page: the mode is shown read-only, per mode the rule for this machine", async () => {
+  const ra = createRunApprovals();
+  const s = await start(tmp(), { cur: { state: "joined", overlord: "o" } }, { runApprovals: ra });
+  try {
+    const none = (await s.call("GET", "/mission/api/minion/mode")).body;
+    assert.equal(none.mode, null);
+    const seen: Record<string, string> = {};
+    for (const [mode, label] of [["advisor", "Apprentice"], ["operator", "Operator"], ["supervisor", "Supervisor"]] as const) {
+      ra.setMissionMode(`m-${mode}`, mode);
+      const r = (await s.call("GET", "/mission/api/minion/mode")).body;
+      assert.equal(r.mode, mode);
+      assert.equal(r.label, label);
+      assert.equal(r.run_approval, mode === "advisor");
+      seen[mode] = r.rule;
+    }
+    assert.match(seen.advisor!, /waits for your approval on this machine/);
+    assert.match(seen.operator!, /No approval here/);
+    assert.match(seen.supervisor!, /Fully automatic/);
+    for (const m of ["POST", "PUT"]) assert.equal((await s.call(m, "/mission/api/minion/mode", { mode: "operator" })).status, 404, `${m} mode: the minion cannot set the mode`);
+  } finally {
+    await s.close();
+  }
+});
+
+test("R73 minion page: a waiting Apprentice task is listed and Approve / Deny decide it on this machine", async () => {
+  const ra = createRunApprovals();
+  const s = await start(tmp(), { cur: { state: "joined", overlord: "o" } }, { runApprovals: ra });
+  try {
+    const a = ra.request({ mission_id: "m1", task_id: "t1", minion: "effibit01", what: "open the layer" });
+    const b = ra.request({ mission_id: "m1", task_id: "t2", minion: "effibit01", what: "save it" });
+    let list = (await s.call("GET", "/mission/api/minion/run-approvals")).body.approvals;
+    assert.deepEqual(list.map((x: { id: string; state: string }) => [x.id, x.state]), [[a.approval.id, "pending"], [b.approval.id, "pending"]]);
+    assert.equal((await s.call("POST", `/mission/api/minion/run-approvals/${encodeURIComponent(a.approval.id)}`, { decision: "maybe" })).status, 400);
+    assert.equal((await s.call("POST", `/mission/api/minion/run-approvals/${encodeURIComponent(a.approval.id)}`, { decision: "approve" })).status, 200);
+    assert.equal((await s.call("POST", `/mission/api/minion/run-approvals/${encodeURIComponent(b.approval.id)}`, { decision: "deny" })).status, 200);
+    assert.deepEqual([await a.decision, await b.decision], ["approve", "deny"]);
+    assert.equal((await s.call("POST", `/mission/api/minion/run-approvals/${encodeURIComponent(a.approval.id)}`, { decision: "approve" })).status, 409, "already decided");
+    list = (await s.call("GET", "/mission/api/minion/run-approvals")).body.approvals;
+    assert.deepEqual(list.map((x: { state: string; decided_by?: string }) => [x.state, x.decided_by]), [["approved", "sam"], ["denied", "sam"]]);
   } finally {
     await s.close();
   }

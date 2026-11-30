@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { Alerts, memoryNotifications } from "./alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "./api.ts";
+import { runApprovals } from "../trust/run_approvals.ts";
 
 function fixture(opt: { main?: boolean; cap?: boolean; done?: boolean } = {}) {
   const local: Record<string, unknown>[] = [];
@@ -197,4 +198,30 @@ test("D21: agents lists main-machine and minion tasks in review and done state t
     ["t6", "main", "review", false],
     ["t7", "minion", "done", false],
   ]);
+});
+
+// R73: a task of Apprentice mode waiting for the owner on THIS machine shows in the mission chat with Approve / Deny, and never as a bare "timed out" line.
+test("R73 Agent Chat shows a waiting Apprentice run with Approve / Deny, and Approve lets it go", async () => {
+  const f = fixture({ main: true });
+  const { approval, decision } = runApprovals.request({ mission_id: "m1", task_id: "t3", minion: "overlord", what: "open the cloud layer" });
+  const msg = f.chat.list("m1").find((m) => m.msg_id === approval.id)!;
+  assert.equal(msg.type, "approval");
+  assert.deepEqual(msg.actions.map((a) => [a.action, a.done]), [["approve", undefined], ["deny", undefined]]);
+  assert.match(msg.text, /Waiting for your approval \(Apprentice\): open the cloud layer/);
+  assert.deepEqual(f.chat.list("m1", { minion: "m-a" }).filter((m) => m.msg_id === approval.id), [], "a minion's own view does not list the overlord machine's run");
+  const out = await f.chat.act("m1", approval.id, "approve", {}, "human:cheng");
+  assert.equal(await decision, "approve");
+  assert.deepEqual(out.msg.actions.map((a) => a.done), ["Approved", "Approved"]);
+  await assert.rejects(f.chat.act("m1", approval.id, "deny", {}, "human:cheng"), (e: { code: string }) => e.code === "E_CONFLICT");
+  assert.deepEqual(f.decided, [], "never sent to the core approvals.decide");
+});
+
+test("R73 Agent Chat: Deny ends the waiting run, and it never expires on its own", async () => {
+  const f = fixture({ main: true });
+  const { approval, decision } = runApprovals.request({ mission_id: "m1", task_id: "t3", minion: "overlord", what: "submit the form" });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(runApprovals.get(approval.id)?.state, "pending", "no timeout");
+  await f.chat.act("m1", approval.id, "deny", {}, "human:cheng");
+  assert.equal(await decision, "deny");
+  assert.equal(f.chat.list("m1").find((m) => m.msg_id === approval.id)!.actions[1]!.done, "Denied");
 });

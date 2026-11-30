@@ -18,6 +18,7 @@ import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis
 import type { AppendFn } from "../store/api.ts";
 import { ulid } from "../store/api.ts";
 import type { Alerts } from "./alerts.ts";
+import { runApprovals, type RunApproval } from "../trust/run_approvals.ts";
 import { isChatKind, projectChat, type ChatActionName, type ChatContext, type ChatEvent, type ChatMessage, type ChatTaskInfo } from "./project.ts";
 
 /** An E31 task as the chat needs it. */
@@ -132,7 +133,15 @@ export class MissionChat {
 
   /** GET /mission/api/<id>/chat */
   list(mission_id: string, q: { minion?: string; after?: string } = {}): ChatMessage[] {
-    return projectChat(this.events, this.context(), { mission_id, ...q });
+    const { after, ...rest } = q;
+    const base = projectChat(this.events, this.context(), { mission_id, ...rest });
+    // R73 Apprentice: a task of this machine waits for the owner's OK; it shows here with Approve / Deny and never times out.
+    const last = base.length > 0 ? base[base.length - 1]!.seq : 0;
+    const waiting = q.minion ? [] : runApprovals.list(mission_id).map((a, i) => runApprovalMessage(a, last + 1 + i));
+    const all = [...base, ...waiting];
+    if (!after) return all;
+    const i = all.findIndex((m) => m.msg_id === after);
+    return i >= 0 ? all.slice(i + 1) : all;
   }
 
   /** The task runs on this (main) machine: its claimed/assigned minion id is this node's own id. Real plans assign it as minion:<own node id>. */
@@ -241,6 +250,12 @@ export class MissionChat {
       if (!offered) throw fail("E_BAD_REQUEST", `${action} is not an action of a ${msg.type} message`);
       if (offered.done) throw fail("E_CONFLICT", `${action} on ${msg_id} is closed: ${offered.done}`);
       const note = typeof body.note === "string" && body.note.trim() !== "" ? body.note.trim() : undefined;
+      if (msg_id.startsWith("run:")) {
+        if (action !== "approve" && action !== "deny") throw fail("E_BAD_REQUEST", `${action} is not an action of a run approval`);
+        if (!runApprovals.decide(msg_id, action, by)) throw fail("E_CONFLICT", `${msg_id} is not waiting any more`);
+        await this.say(mission_id, by, `${action} ${msg_id}`);
+        return { ok: true as const, msg: this.list(mission_id).find((m) => m.msg_id === msg_id)! };
+      }
       const key = this.o.alerts.hit(this.eventOf(msg)!, mission_id)?.key;
       const task = msg.refs.task_id ? this.o.tasks.get(msg.refs.task_id) : null;
       let audit: string;
@@ -341,6 +356,27 @@ const AGENTS_RE = /^\/mission\/api\/([^/]+)\/chat\/agents$/;
 const CHAT_RE = /^\/mission\/api\/([^/]+)\/chat(?:\/([^/]+)\/([^/]+))?$/;
 
 /** Serve the chat routes; false when the path is not a chat route. Actor human:<login> from Trellis-Login. */
+const RUN_DONE: Record<string, string> = { approved: "Approved", denied: "Denied", cancelled: "Cancelled" };
+
+/** An Apprentice run approval as an approval message of the mission chat (msg_id = request_id = run:<n>). */
+export function runApprovalMessage(a: RunApproval, seq: number): ChatMessage {
+  const done = RUN_DONE[a.state];
+  return {
+    msg_id: a.id,
+    mission_id: a.mission_id,
+    from: a.minion === "overlord" ? "overlord" : `minion:${a.minion}`,
+    type: "approval",
+    refs: { request_id: a.id, task_id: a.task_id },
+    text: `Waiting for your approval (Apprentice): ${a.what}`,
+    actions: [
+      { action: "approve", label: "Approve", ...(done ? { done } : {}) },
+      { action: "deny", label: "Deny", ...(done ? { done } : {}) },
+    ],
+    seq,
+    at: a.requested_at,
+  };
+}
+
 export async function handleChatHttp(chat: MissionChat, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
   const am = req.method === "GET" ? AGENTS_RE.exec(url.pathname) : null;

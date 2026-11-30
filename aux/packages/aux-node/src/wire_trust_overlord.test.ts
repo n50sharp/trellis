@@ -287,7 +287,7 @@ test("a mode set for a step on the main machine goes to this node's own pane gat
     const set = await get("/mission/api/m7/mode", { method: "POST", body: JSON.stringify({ mode: "operator" }) });
     assert.equal(set.status, 200, JSON.stringify(set.body));
     const act = { kind: "click", label: "Agents", origin: "http://app.test", irreversible: false, irreversible_class: "none", state_changing: true, mission_id: "m7" };
-    assert.equal(gate!(act).decision, "confirm", "Operator mode reached the main machine's gate");
+    assert.deepEqual([gate!(act).decision, gate!(act).mode], ["allow", "operator"], "Operator mode reached the main machine's gate (R73: it records the mode, it never asks per act)");
     assert.ok(!core.sent.some((m) => m.kind === "mission.mode"), "no fleet message to itself");
   } finally {
     await off();

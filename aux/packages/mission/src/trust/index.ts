@@ -6,3 +6,4 @@ export * from "./orders.ts";
 export * from "./correlate.ts";
 export * from "./audit.ts";
 export { setTrustProjector, type TrustProjector } from "../chat/project.ts";
+export * from "./run_approvals.ts";

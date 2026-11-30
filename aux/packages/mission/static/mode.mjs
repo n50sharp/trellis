@@ -19,10 +19,18 @@ export const MODE_LABELS = {
   supervisor: "Supervisor",
 };
 
+// R73 (Cheng 30 Nov): the three modes. The mode is chosen on the overlord; a minion page only SHOWS it.
 export const MODE_DESCRIPTIONS = {
-  advisor: "Agents observe and draft; you execute every action",
-  operator: "Agents act after your one-tap confirmation",
-  supervisor: "Agents run the named SOPs; everything else asks you",
+  advisor: "Every run needs your approval, in Agent Chat or the approval panel. A task sent to a minion waits for your approval on that minion.",
+  operator: "You approve running the mission and oversee any approval requests. Minions need no approval: their agents carry out the overlord's commands.",
+  supervisor: "Fully automatic: the overlord and the minions only report back to you. One approval, to start.",
+};
+
+/** What the mode means on a minion (shown read-only on the minion page). */
+export const MINION_MODE_RULES = {
+  advisor: "A task from the overlord waits for your approval on this machine before it is carried out.",
+  operator: "No approval here: this machine's agent carries out the overlord's commands.",
+  supervisor: "Fully automatic: this machine only reports back to you.",
 };
 
 function node(doc, tag, cls, text) {
@@ -385,7 +393,7 @@ export function renderModeControl(slot, ctx = {}) {
 
   const sopPicker = node(doc, "div", "mode-sop-picker");
   sopPicker.hidden = true;
-  sopPicker.append(node(doc, "span", "mode-sop-heading", "Allowed SOPs (empty = ask on every act)"));
+  sopPicker.append(node(doc, "span", "mode-sop-heading", "Optional SOPs (the mode never asks per act)"));
   const sopListEl = node(doc, "div", "mode-sop-list");
   sopPicker.append(sopListEl);
 
@@ -440,7 +448,7 @@ export function renderModeControl(slot, ctx = {}) {
     sopPicker.hidden = !model.showSopPicker;
     if (model.showSopPicker) {
       if (model.availableSops.length === 0) {
-        sopListEl.replaceChildren(node(doc, "span", "mode-sop-desc", "No SOP skills found; everything asks you."));
+        sopListEl.replaceChildren(node(doc, "span", "mode-sop-desc", "No SOP skills found."));
       } else {
         const items = model.availableSops.map((s) => {
           const lbl = node(doc, "label", "mode-sop-item");

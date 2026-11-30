@@ -1,10 +1,13 @@
 //go:build e2e && privileged
 
-// Trust modes on the live rig (specs/012-trust-modes/spec.md scenario 7's automated companion, tasks.md T167): one
-// subtest per mode and the audit view, run after S6 of TestE2E009MissionCore on a second mission whose steps wait on
-// gates in the scripted model until the subtest that needs them has set the mode. M1 Advisor drafts, M2 Operator
-// confirms one order across two minions, M3 Supervisor runs a SOP act without a card and asks for the rest, M4 reads
-// the audit. The app stays the env origin; the SOP label is the first button's label from TRELLIS_E2E_SOP_LABEL.
+// Trust modes on the live rig (specs/012-trust-modes/spec.md scenario 7's automated companion, tasks.md T167), as Cheng
+// defined the three modes (R73, 30 Nov): approval is per RUN, never per act. One subtest per mode and the audit view, run
+// after S6 of TestE2E009MissionCore. Each mode gets its own mission, created and planned, then the owner CHOOSES the mode
+// on the overlord, then Start (so the mode is chosen before any task row exists: it reaches the minions on the task
+// body). M1 Apprentice: every task waits for the owner's approval ON ITS minion's page before it acts, and the overlord
+// chat says it is waiting; M2 Operator: no approval on a minion, the agents just carry the commands out; M3 Supervisor:
+// fully automatic after Start (no run approval, no order card), with the owner's take-over of a pane still honoured;
+// M4 reads the audit. The app stays the env origin.
 package e2e009_test
 
 import (
@@ -12,7 +15,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -28,12 +30,11 @@ func sopLabel() string { return strings.TrimSpace(os.Getenv("TRELLIS_E2E_SOP_LAB
 // --- scripted model for the trust mission ------------------------------------------------------------------------
 
 var trustMarkers = []string{"m1", "m2a", "m2b", "m3"}
-var trustGates = []string{"m1", "m1end", "m2", "m3", "m3b"}
+var trustGates = []string{"m1", "m2", "m3", "m3b"}
 
 type trustScript struct {
 	gates map[string]*gate
 	mu    sync.Mutex
-	steer bool
 }
 
 func newTrustScript() *trustScript {
@@ -45,9 +46,24 @@ func newTrustScript() *trustScript {
 }
 
 func (ts *trustScript) openAll() {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
 	for _, g := range ts.gates {
 		g.open()
 	}
+}
+
+// gate is the named gate; rearm replaces it with a closed one (M3 holds its m3 step again after M1 and M2 ran it through).
+func (ts *trustScript) gate(name string) *gate {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.gates[name]
+}
+
+func (ts *trustScript) rearm(name string) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.gates[name] = newGate()
 }
 
 func (ts *trustScript) handles(marker string) bool {
@@ -57,12 +73,6 @@ func (ts *trustScript) handles(marker string) bool {
 		}
 	}
 	return false
-}
-
-func (ts *trustScript) sawSteer() bool {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	return ts.steer
 }
 
 // elemRE matches one snapshot element line: [ref] role "label".
@@ -136,28 +146,20 @@ func (ts *trustScript) reply(req *upstreamRequest, nth int) upstreamReply {
 	case "m1":
 		switch nth {
 		case 1:
-			ts.gates["m1"].wait()
+			ts.gate("m1").wait()
 			return list
 		case 2:
 			return snap
-		case 3, 5: // screenshots carry the frame hash the test compares before and after the drafted click
+		case 3, 5: // screenshots are the observations the audit shows
 			return shot(nth)
 		case 4:
 			return click(anyElem, "Try the first control")
-		case 6:
-			ts.gates["m1end"].wait()
-			return snap
-		}
-		if strings.Contains(req.AllText, "The owner did:") {
-			ts.mu.Lock()
-			ts.steer = true
-			ts.mu.Unlock()
 		}
 		return done
 	case "m2a", "m2b":
 		switch nth {
 		case 1:
-			ts.gates["m2"].wait()
+			ts.gate("m2").wait()
 			return list
 		case 2:
 			return snap
@@ -168,7 +170,7 @@ func (ts *trustScript) reply(req *upstreamRequest, nth int) upstreamReply {
 	case "m3":
 		switch nth {
 		case 1:
-			ts.gates["m3"].wait()
+			ts.gate("m3").wait()
 			return list
 		case 2:
 			return snap
@@ -177,7 +179,7 @@ func (ts *trustScript) reply(req *upstreamRequest, nth int) upstreamReply {
 		case 4:
 			return click(notLabel, "Click a control the SOP does not cover")
 		case 5:
-			ts.gates["m3b"].wait()
+			ts.gate("m3b").wait()
 			return click(isLabel, "Click again while the owner holds the pane")
 		}
 		return done
@@ -293,18 +295,22 @@ func (r *run) setMode(t *testing.T, body map[string]any, to string) modeSet {
 
 // --- the subtests -----------------------------------------------------------------------------------------------
 
-// trustModes runs M1 to M4 after S6; the mission they use is created by M1.
+// trustModes runs M1 to M4 after S6; each of M1 to M3 creates its own mission (the mode is chosen before Start).
 func (r *run) trustModes(t *testing.T, ts *trustScript) {
 	if !trustModesOn() {
 		t.Skip("trust modes subtests are off (TRELLIS_E2E_TRUST_MODES=0)")
 	}
 	t.Cleanup(ts.openAll)
 	tr := &run{rig: r.rig, script: r.script, taskOf: map[string]string{}}
+	for _, g := range []string{"m1", "m2", "m3"} { // the modes decide who approves, not the scripted model; only M3's lease part holds m3b
+		ts.gate(g).open()
+	}
+	ts.gate("m3b").open()
 	for _, sc := range []struct {
 		name string
 		fn   func(*testing.T, *run, *trustScript)
 	}{
-		{"M1_Advisor", m1Advisor},
+		{"M1_Apprentice", m1Apprentice},
 		{"M2_Operator", m2Operator},
 		{"M3_Supervisor", m3Supervisor},
 		{"M4_Audit", m4Audit},
@@ -317,8 +323,9 @@ func (r *run) trustModes(t *testing.T, ts *trustScript) {
 	}
 }
 
-// trustMission creates, plans and starts the second mission; its four tasks wait on the gates.
-func (tr *run) trustMission(t *testing.T) {
+// trustMission creates and plans a mission, the owner chooses its mode on the overlord, then Start (four tasks).
+func (tr *run) trustMission(t *testing.T, mode string) {
+	tr.taskOf = map[string]string{}
 	spec := tr.rig.mission
 	body := spec.createBody(tr.rig.env.appOrigin, tr.rig.env.appCmd)
 	body["text"], body["objective"] = spec.Trust.Text, spec.Trust.Objective
@@ -342,6 +349,9 @@ func (tr *run) trustMission(t *testing.T) {
 	if plan.Plan == nil || len(plan.Plan.Steps) != len(spec.Trust.Steps) {
 		t.Fatalf("trust plan has %+v steps, want %d", plan.Plan, len(spec.Trust.Steps))
 	}
+	// The mode is the owner's choice on the overlord and is made BEFORE Start: no task row exists yet, so no mission.mode
+	// push can reach a minion; the mode reaches it on every task body (plan/fanout.ts, wired in aux-node/src/missions.ts).
+	tr.setMode(t, map[string]any{"mode": mode}, mode)
 	var started struct {
 		TaskIDs []string `json:"task_ids"`
 	}
@@ -354,152 +364,138 @@ func (tr *run) trustMission(t *testing.T) {
 	}
 }
 
-func m1Advisor(t *testing.T, tr *run, ts *trustScript) {
-	tr.trustMission(t)
-	tr.setMode(t, map[string]any{"mode": "advisor"}, "advisor")
-	ts.gates["m1"].open()
-	mn1 := tr.rig.mns[1].box
-	task := tr.taskOf["m1"]
-
-	// The agent's click is drafted, not run: pane_action drafted with the advisor rule, one recommendation in the chat.
-	waitUntil(t, 120*time.Second, "drafted pane_action on minion 1", func() bool {
-		return hasAct(tr.actsOf(t, mn1, task), "advisor_draft", "drafted")
-	})
-	var hashes []string
-	waitUntil(t, 30*time.Second, "two screenshot observations (frame_hash) on the overlord ledger", func() bool {
-		hashes = hashes[:0]
-		for _, ev := range tr.missionEvents(t, tr.rig.ov, "pane_observed") {
-			if h := stringVal(payloadOf(ev)["frame_hash"]); h != "" {
-				hashes = append(hashes, h)
-			}
+// minionOf is the index of the minion that carries out the step with this marker.
+func (tr *run) minionOf(t *testing.T, marker string) int {
+	t.Helper()
+	for _, st := range tr.rig.mission.Trust.Steps {
+		if markerOf(st.Instruction) == marker {
+			return st.Minion
 		}
-		return len(hashes) >= 2
-	})
-	var recs []chatMsg
-	waitUntil(t, 30*time.Second, "recommendation message in the chat", func() bool {
-		recs = recs[:0]
-		for _, m := range tr.chat(t) {
-			if m.Type == "recommendation" {
-				recs = append(recs, m)
-			}
-		}
-		return len(recs) >= 1
-	})
-	if len(recs) != 1 {
-		t.Fatalf("%d recommendation messages, want exactly 1", len(recs))
 	}
-
-	// Nothing changed in the app: the snapshot after the drafted click has the hash of the one before.
-	if len(hashes) < 2 || hashes[len(hashes)-1] != hashes[len(hashes)-2] {
-		t.Fatalf("frame hashes before and after the drafted click differ or are missing: %v", hashes)
-	}
-
-	// The owner marks it done: mission_recommendation_done, and a steer reaches the turn.
-	rec := recs[0].ref("rec_id")
-	tr.rig.ownerOK(t, "POST", fmt.Sprintf("/mission/api/%s/recommendations/%s/done", url.PathEscape(tr.missionID), url.PathEscape(rec)), map[string]any{}, nil)
-	waitUntil(t, 20*time.Second, "mission_recommendation_done", func() bool {
-		return len(tr.missionEvents(t, tr.rig.ov, "mission_recommendation_done")) >= 1
-	})
-	ts.gates["m1end"].open()
-	waitUntil(t, 60*time.Second, "steer reaches the advisor turn", ts.sawSteer)
+	t.Fatalf("no trust step with marker %s", marker)
+	return 0
 }
 
-func m2Operator(t *testing.T, tr *run, ts *trustScript) {
-	set := tr.setMode(t, map[string]any{"mode": "operator"}, "operator")
-	if set.From != "advisor" {
-		t.Fatalf("mode change from %q, want advisor", set.From)
-	}
-	login := "human:" + tr.rig.env.ownerLogin
-	found := false
-	for _, ev := range tr.missionEvents(t, tr.rig.ov, "mission_mode_set") {
-		if p := payloadOf(ev); stringVal(p["from"]) == "advisor" && stringVal(p["to"]) == "operator" && stringVal(p["by"]) == login {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("no mission_mode_set advisor -> operator by %s", login)
-	}
-	ts.gates["m2"].open()
+type runApproval struct {
+	ID        string `json:"id"`
+	MissionID string `json:"mission_id"`
+	TaskID    string `json:"task_id"`
+	State     string `json:"state"`
+}
 
-	// Both minions try a reversible click: ONE order card with two rows, confirmed row by row as the card does.
-	var rows []orderRow
-	waitUntil(t, 120*time.Second, "one order card with two pending rows", func() bool {
-		cards := tr.orderCards(t)
-		for _, c := range cards {
-			if len(c.Rows) == 2 {
-				rows = c.Rows
-				return len(cards) == 1
-			}
-		}
-		return false
-	})
-	for _, row := range rows {
-		tr.confirmRow(t, row)
+// minionApprovals are the run approvals of this mission on minion i's own page (GET /mission/api/minion/run-approvals).
+func (tr *run) minionApprovals(t *testing.T, i int) []runApproval {
+	t.Helper()
+	code, _, body := tr.rig.minionHTTP(t, i, "GET", "/mission/api/minion/run-approvals", nil)
+	if code != 200 {
+		t.Fatalf("minion %d run-approvals: status %d: %s", i+1, code, body)
 	}
-	for i, m := range []string{"m2a", "m2b"} {
-		box, task := tr.rig.mns[i].box, tr.taskOf[m]
-		waitUntil(t, 60*time.Second, fmt.Sprintf("%s pane_action ok with operator_confirm", m), func() bool {
-			return hasAct(tr.actsOf(t, box, task), "operator_confirm", "ok")
+	var out struct {
+		Approvals []runApproval `json:"approvals"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("decode run-approvals of minion %d: %v", i+1, err)
+	}
+	var mine []runApproval
+	for _, a := range out.Approvals {
+		if a.MissionID == tr.missionID {
+			mine = append(mine, a)
+		}
+	}
+	return mine
+}
+
+// noOwnerSteps fails when anything but Start asked the owner for approval: a run approval on either minion, an order card.
+func (tr *run) noOwnerSteps(t *testing.T) {
+	t.Helper()
+	for i := range tr.rig.mns {
+		if a := tr.minionApprovals(t, i); len(a) != 0 {
+			t.Fatalf("minion %d asked the owner to approve a run: %+v", i+1, a)
+		}
+	}
+	if cards := tr.orderCards(t); len(cards) != 0 {
+		t.Fatalf("an order card asked the owner to confirm acts: %+v", cards)
+	}
+}
+
+// actsOk waits until every trust task has an executed pane_action with this mode's rule (the minion gate never holds an act).
+func (tr *run) actsOk(t *testing.T, rule string) {
+	t.Helper()
+	for _, m := range trustMarkers {
+		box, task := tr.rig.mns[tr.minionOf(t, m)].box, tr.taskOf[m]
+		waitUntil(t, 120*time.Second, fmt.Sprintf("%s pane_action ok with %s", m, rule), func() bool {
+			return hasAct(tr.actsOf(t, box, task), rule, "ok")
 		})
 	}
 }
 
-func m3Supervisor(t *testing.T, tr *run, ts *trustScript) {
-	label := sopLabel()
-	if label == "" {
-		t.Skip("TRELLIS_E2E_SOP_LABEL is not set: M3 needs the label of the env app's first button")
-	}
-	raw, err := os.ReadFile(filepath.Join("testdata", "sop-e2e-check", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := "/var/lib/trellis/agents/" + e9PlannerAgent + "/skills/sop-e2e-check"
-	tr.rig.ov.mustExec(t, "mkdir", "-p", dir)
-	tr.rig.ov.writeFile(t, dir+"/SKILL.md", []byte(strings.ReplaceAll(string(raw), "__SOP_LABEL__", label)), 0o644)
-	waitUntil(t, 30*time.Second, "SOP sop-e2e-check listed and valid", func() bool {
-		var out struct {
-			Sops []struct {
-				Name  string `json:"name"`
-				Valid bool   `json:"valid"`
-			} `json:"sops"`
-		}
-		code, b := tr.rig.ownerJSON(t, "GET", "/mission/api/sops", nil)
-		if code != 200 || json.Unmarshal(b, &out) != nil {
+// m1Apprentice: every run needs the owner's approval, given ON THE MINION's page before the task acts; the overlord chat
+// only says it is waiting.
+func m1Apprentice(t *testing.T, tr *run, _ *trustScript) {
+	tr.trustMission(t, "advisor")
+	pending := map[string]runApproval{}
+	for _, m := range trustMarkers {
+		i, task := tr.minionOf(t, m), tr.taskOf[m]
+		waitUntil(t, 120*time.Second, m+" waits for the owner's approval on its minion's page", func() bool {
+			for _, a := range tr.minionApprovals(t, i) {
+				if a.TaskID == task && a.State == "pending" {
+					pending[m] = a
+					return true
+				}
+			}
 			return false
+		})
+		if acts := tr.actsOf(t, tr.rig.mns[i].box, task); len(acts) != 0 {
+			t.Fatalf("%s acted before the owner approved: %v", m, acts)
 		}
-		for _, s := range out.Sops {
-			if s.Name == "sop-e2e-check" && s.Valid {
+	}
+	waitUntil(t, 30*time.Second, "the overlord chat says a minion waits for the owner's approval", func() bool {
+		for _, msg := range tr.chat(t) {
+			if strings.Contains(msg.Text, "Waiting for the owner's approval") {
 				return true
 			}
 		}
 		return false
 	})
-	tr.setMode(t, map[string]any{"mode": "supervisor", "sops": []string{"sop-e2e-check"}}, "supervisor")
-	ts.gates["m3"].open()
-	mn1 := tr.rig.mns[1]
-	task := tr.taskOf["m3"]
-
-	// The matching act runs with no card; the non-matching one is confirmed (operator_fallback).
-	waitUntil(t, 120*time.Second, "SOP act ran on minion 1", func() bool {
-		return hasAct(tr.actsOf(t, mn1.box, task), "sop:sop-e2e-check", "ok")
-	})
-	for _, p := range tr.actsOf(t, mn1.box, task) {
-		if stringVal(p["mode_rule"]) == "sop:sop-e2e-check" && stringVal(p["approval_request_id"]) != "" {
-			t.Fatalf("the SOP act waited for a confirmation: %v", p)
+	for m, a := range pending {
+		code, _, body := tr.rig.minionHTTP(t, tr.minionOf(t, m), "POST", "/mission/api/minion/run-approvals/"+url.PathEscape(a.ID), map[string]any{"decision": "approve"})
+		if code != 200 {
+			t.Fatalf("approve %s on its minion: status %d: %s", m, code, body)
 		}
 	}
-	var row orderRow
-	waitUntil(t, 60*time.Second, "confirmation card for the act outside the SOP", func() bool {
-		rows := tr.pendingRows(t)
-		if len(rows) > 0 {
-			row = rows[0]
+	tr.actsOk(t, "mode_advisor")
+	if cards := tr.orderCards(t); len(cards) != 0 {
+		t.Fatalf("Apprentice approves per run, not per act, yet an order card exists: %+v", cards)
+	}
+}
+
+// m2Operator: the owner approved running the mission (Start); a minion needs no approval, its agent just carries out the commands.
+func m2Operator(t *testing.T, tr *run, _ *trustScript) {
+	tr.trustMission(t, "operator")
+	tr.actsOk(t, "mode_operator")
+	tr.noOwnerSteps(t)
+	login := "human:" + tr.rig.env.ownerLogin
+	found := false
+	for _, ev := range tr.missionEvents(t, tr.rig.ov, "mission_mode_set") {
+		if p := payloadOf(ev); stringVal(p["to"]) == "operator" && stringVal(p["by"]) == login {
+			found = true
 		}
-		return len(rows) > 0
+	}
+	if !found {
+		t.Fatalf("no mission_mode_set to operator by %s", login)
+	}
+}
+
+// m3Supervisor: fully automatic after the one approval to start; the owner can still take a pane over and hand it back.
+func m3Supervisor(t *testing.T, tr *run, ts *trustScript) {
+	ts.rearm("m3b") // the m3 step holds before its last act so the owner's take-over can be seen
+	tr.trustMission(t, "supervisor")
+	mn1 := tr.rig.mns[tr.minionOf(t, "m3")]
+	task := tr.taskOf["m3"]
+	waitUntil(t, 120*time.Second, "m3 first act ok under supervisor", func() bool {
+		return hasAct(tr.actsOf(t, mn1.box, task), "mode_supervisor", "ok")
 	})
-	tr.confirmRow(t, row)
-	waitUntil(t, 60*time.Second, "operator_fallback act ok", func() bool {
-		return hasAct(tr.actsOf(t, mn1.box, task), "operator_fallback", "ok")
-	})
+	tr.noOwnerSteps(t)
 
 	// The owner takes over the pane while the agent is acting, then hands back.
 	var paneID string
@@ -510,7 +506,7 @@ func m3Supervisor(t *testing.T, tr *run, ts *trustScript) {
 	})
 	lease := fmt.Sprintf("/canvas/%s/%s/lease", mn1.nodeID, paneID)
 	tr.rig.ownerOK(t, "POST", lease, map[string]any{"op": "take_over"}, nil)
-	ts.gates["m3b"].open()
+	ts.gate("m3b").open()
 	// An act under a human lease is refused before any pane_action is written, so the lease_change below is the proof.
 	time.Sleep(3 * time.Second)
 	humanLease := false
@@ -520,9 +516,11 @@ func m3Supervisor(t *testing.T, tr *run, ts *trustScript) {
 		}
 	}
 	if !humanLease {
-		t.Fatal("no lease_change to human on minion 1")
+		t.Fatal("no lease_change to human on the m3 minion")
 	}
 	tr.rig.ownerOK(t, "POST", lease, map[string]any{"op": "hand_back"}, nil)
+	tr.actsOk(t, "mode_supervisor")
+	tr.noOwnerSteps(t)
 
 	// Stop and clear work in this mode as in any other.
 	tr.rig.ownerOK(t, "POST", "/ops/stop", map[string]any{}, nil)
@@ -557,7 +555,7 @@ func m4Audit(t *testing.T, tr *run, _ *trustScript) {
 			}
 		}
 	}
-	for _, c := range []string{"observations", "orders", "overrides", "executions"} {
+	for _, c := range []string{"observations", "overrides", "executions"} { // no "orders": R73 has no per-act order cards
 		if cats[c] == 0 {
 			t.Fatalf("audit has no %s rows: %v", c, cats)
 		}

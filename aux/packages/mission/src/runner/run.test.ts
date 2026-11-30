@@ -7,11 +7,13 @@ import {
   BLOCK_AGENT_CRASH,
   BLOCK_CAPABILITY_GAP,
   BLOCK_ORIGIN_NOT_ALLOWED,
+  BLOCK_OWNER_DENIED,
   MISSION_TOOLS,
   NOT_RUNNING_NOTE,
   createMissionRunner,
 } from "./index.ts";
 import type { MissionAgentPort, MissionTurnRequest, TurnIO } from "./types.ts";
+import { runApprovals } from "../trust/run_approvals.ts";
 
 type Sent = { kind: string; payload: Record<string, unknown> };
 type Ledger = { kind: string; payload: Record<string, unknown> };
@@ -439,6 +441,87 @@ test("R69: a mission task's prompt carries the plain-reply rule and the result k
   assert.match(prompt, /Plain-reply rule: start with the outcome in one short plain line/);
   assert.match(prompt, /Leave out ids, file paths and error codes unless the owner asks/);
   assert.ok(h.sent.some((s) => s.kind === "task.result"));
+});
+
+// R73 (Cheng 30 Nov): Apprentice = every task waits for the owner's approval ON THIS machine before it is carried out;
+// Operator and Supervisor = no approval on a minion, the agent just carries out the overlord's commands.
+function modeTask(id: string, mode: string) {
+  const t = webTask(id);
+  return { ...t, mission_id: `mis-${mode}`, body: JSON.stringify({ ...JSON.parse(t.body), mission_id: `mis-${mode}`, mode }) };
+}
+
+test("R73 apprentice minion: the task waits for the owner's approval on this machine, then runs", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  await h.runner.assign(modeTask("a1", "advisor"));
+  await tick();
+  await tick();
+  assert.equal(h.opened.length, 0, "nothing is opened before the owner approves");
+  assert.equal(h.turns.length, 0);
+  const waiting = runApprovals.pending("mis-advisor");
+  assert.equal(waiting.length, 1);
+  assert.equal(waiting[0]!.task_id, "a1");
+  assert.equal(waiting[0]!.minion, "effibit01");
+  const said = h.sent.filter((s) => s.kind === "task.progress").map((s) => String(s.payload["text"]));
+  assert.ok(said.some((t) => /Waiting for the owner's approval on effibit01/.test(t)), `overlord chat is told it waits: ${said.join(" | ")}`);
+  assert.equal(runApprovals.decide(waiting[0]!.id, "approve", "owner"), true);
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 1);
+  assert.equal(h.turns.length, 1);
+  assert.ok(h.sent.some((s) => s.kind === "task.result"));
+});
+
+test("R73 apprentice minion: Deny ends the task as blocked, nothing runs", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+  await h.runner.assign(modeTask("a2", "advisor"));
+  await tick();
+  await tick();
+  const [w] = runApprovals.pending("mis-advisor");
+  assert.ok(w);
+  runApprovals.decide(w!.id, "deny");
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.turns.length, 0);
+  const blocked = h.sent.find((s) => s.kind === "task.blocked");
+  assert.equal(blocked?.payload["block_reason"], BLOCK_OWNER_DENIED);
+});
+
+for (const mode of ["operator", "supervisor"]) {
+  test(`R73 ${mode} minion: no approval, the agent just carries out the command`, async () => {
+    const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "effibit01" });
+    await h.runner.assign(modeTask(`o-${mode}`, mode));
+    await h.runner.idle();
+    await tick();
+    assert.equal(runApprovals.list(`mis-${mode}`).length, 0, "no approval was requested");
+    assert.equal(h.turns.length, 1);
+    assert.ok(h.sent.some((s) => s.kind === "task.result"));
+  });
+}
+
+test("R73 a task without a mode of its own takes the mode this node learnt for the mission", async () => {
+  runApprovals.setMissionMode("mis-learnt", "advisor");
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "m2" });
+  const t = webTask("a3");
+  await h.runner.assign({ ...t, mission_id: "mis-learnt", body: JSON.stringify({ ...JSON.parse(t.body), mission_id: "mis-learnt" }) });
+  await tick();
+  await tick();
+  const [w] = runApprovals.pending("mis-learnt");
+  assert.ok(w, "waits although the body names no mode");
+  runApprovals.decide(w!.id, "approve");
+  await h.runner.idle();
+});
+
+test("R73 the mode this node learnt later beats the stale mode stamped on a queued task", async () => {
+  runApprovals.setMissionMode("mis-switched", "advisor");
+  const h = await setup(async () => ({ stop_reason: "end", text: "done" }), { node: "m3" });
+  const t = webTask("a4");
+  await h.runner.assign({ ...t, mission_id: "mis-switched", body: JSON.stringify({ ...JSON.parse(t.body), mission_id: "mis-switched", mode: "operator" }) });
+  await tick();
+  await tick();
+  const [w] = runApprovals.pending("mis-switched");
+  assert.ok(w, "the owner switched to Apprentice after the task was stamped Operator: it waits");
+  runApprovals.decide(w!.id, "approve");
+  await h.runner.idle();
 });
 
 // R68 (v0.10.15): Cheng: "when I put a step to clean-up, not automatically". Only the owner's clean-up step closes the apps.

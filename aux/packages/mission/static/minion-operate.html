@@ -16,6 +16,16 @@
       #assist-panel .assist-header { padding-right: 52px; }
       .operate-shell.assist-maximized > .operate-left { display: none; }
       .operate-shell.assist-maximized > #assist-panel { grid-column: 1 / -1; grid-row: 1 / -1; }
+      /* R73: the mode is chosen on the overlord; this page only shows it (a pill, no buttons) and holds Apprentice approvals. */
+      .mode-pill { display: inline-flex; align-items: center; gap: 6px; }
+      .mode-pill[hidden], .run-approvals[hidden] { display: none; }
+      .run-approvals { margin: 0 24px 4px; padding: 14px 16px; border-color: var(--accent); background: var(--accent-soft, rgba(246, 188, 98, 0.14)); }
+      .run-approvals h2 { margin: 0 0 8px; font-size: 1rem; }
+      .run-approvals ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+      .run-approval { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
+      .run-approval .run-what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+      .run-approval .run-actions { display: inline-flex; gap: 8px; }
+      .run-approval .run-state { color: var(--text-dim, #cfb294); font-size: 0.85rem; }
     </style>
   </head>
   <body>
@@ -61,11 +71,17 @@
       <div id="flow-slot" class="steps-slot"></div>
       <div class="steps-notes">
         <span class="role-pill">Minion</span>
+        <span id="mode-pill" class="status-pill mode-pill" data-mode="" title="The mode is chosen on the overlord" hidden></span>
         <span id="link-state" class="status-pill state-none" data-state="none">Not joined</span>
       </div>
     </div>
 
     <p id="operate-feedback" class="feedback-line" aria-live="polite"></p>
+
+    <section id="run-approvals" class="card panel run-approvals" aria-label="Waiting for your approval" aria-live="polite" hidden>
+      <h2>Waiting for your approval</h2>
+      <ul id="run-approvals-list"></ul>
+    </section>
 
     <main id="operate-root" class="operate-shell">
       <div class="operate-left">

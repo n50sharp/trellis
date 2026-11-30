@@ -2,8 +2,12 @@
 // minion, seeded from the body of each claimed mission task (task.assign) and updated by the O2M mission.mode kind
 // (newest seq wins), and installs ONE ModeGate on the pane controller. A mode change applies to the next act.
 // The gate reads ActInfo.mission_id; an act without one (an unstamped pane) gets no mode (today's behaviour).
+// R73 (Cheng 30 Nov): approval is per RUN, not per act. Apprentice asks the owner before a task is carried out
+// (mission/src/runner/run.ts, run_approvals.ts); Operator and Supervisor never ask on a minion. So the gate allows every
+// act and only records the mode (and the SOP name of a hit) on the pane_action. The mode is shown, never chosen, here.
 import type { ActInfo, ModeDecision, ModeGate } from "../../pane/src/index.ts";
-import { modeDecision, type Mode, type SopEntry } from "../../pane/src/controller/trust.ts";
+import type { Mode, SopEntry } from "../../pane/src/controller/trust.ts";
+import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { sopMatch } from "../../skills/src/sop.ts";
 import type { FleetCorePort } from "./fleet.ts";
 
@@ -41,11 +45,13 @@ export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Di
     const cur = modes.get(missionId);
     if (cur && seq < cur.seq) return;
     modes.set(missionId, { mode, sop_allow: entries(sopAllow), seq });
+    runApprovals.setMissionMode(missionId, mode);
   };
 
   const gate: ModeGate = (act: ActInfo): ModeDecision => {
     const m = act.mission_id ? modes.get(act.mission_id) : undefined;
-    if (!m) return modeDecision({ mode: null, act, sop: { hit: false } });
+    if (!m) return { decision: "allow", rule: "no_mode" };
+    if (!act.state_changing) return { decision: "allow", rule: "read_only", mode: m.mode };
     // Entries carry their SOP's name (mission/src/trust/modes.ts tagged), so a hit is ruled "sop:<name>".
     const groups = new Map<string, SopEntry[]>();
     for (const e of m.sop_allow) {
@@ -53,7 +59,7 @@ export function wireTrustMinion(deps: TrustMinionDeps & { local?: boolean }): Di
       groups.set(name, [...(groups.get(name) ?? []), e]);
     }
     const sop = sopMatch([...groups].map(([name, allow]) => ({ name, allow })), act);
-    return modeDecision({ mode: m.mode, act, sop });
+    return { decision: "allow", rule: sop.hit && sop.sop ? `sop:${sop.sop}` : `mode_${m.mode}`, mode: m.mode };
   };
 
   const deliver = (kind: string, payload: unknown): void => {

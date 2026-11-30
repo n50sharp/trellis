@@ -36,9 +36,10 @@ export interface TakeWorkResult {
 }
 
 /** The task body the minion's runner reads (runner/run.ts turnTextFor): steps, watch and report_when ride along. */
-export function workTaskBody(p: TakeWorkParams, mission_id: string): string {
+export function workTaskBody(p: TakeWorkParams, mission_id: string, trust: Record<string, unknown> = {}): string {
   return JSON.stringify({
     mission_id,
+    ...trust,
     chat_work: true,
     ...(isCleanupStep(p.instruction) ? { cleanup: true } : {}),
     instruction: p.instruction,
@@ -71,7 +72,8 @@ export async function takeWork(deps: FanoutDeps, p: TakeWorkParams): Promise<Tak
   const res = await deps.tasks.create({
     idempotency_key: key,
     title,
-    body: workTaskBody(p, p.mission_id),
+    // R73: the mission's mode rides on the task (as fan-out does), so the machine knows Apprentice from its first task
+    body: workTaskBody(p, p.mission_id, deps.modes ? { mode: deps.modes.effective(p.mission_id, p.assignee.startsWith("minion:") ? p.assignee.slice("minion:".length) : undefined) } : {}),
     assignee: p.assignee,
     mission_id: p.mission_id,
   });

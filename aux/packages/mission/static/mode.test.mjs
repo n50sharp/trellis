@@ -7,6 +7,7 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import {
   MODE_DESCRIPTIONS,
   MODE_LABELS,
+  MINION_MODE_RULES,
   buildModeControlModel,
   confirmModeChange,
   effectiveModeForSurface,
@@ -372,4 +373,29 @@ test("confirmModeChange supports Esc and backdrop cancel, and renderModeControl 
   assert.equal(operatorBtn.getAttribute("aria-pressed"), "true");
 
   mounted.destroy();
+});
+
+// R73 (Cheng 30 Nov): the three modes in Cheng's words; nothing that contradicts them is left in the texts.
+test("R73 mode descriptions follow Cheng's definitions", () => {
+  assert.deepEqual(Object.values(MODE_LABELS), ["Apprentice", "Operator", "Supervisor"]);
+  assert.match(MODE_DESCRIPTIONS.advisor, /Every run needs your approval, in Agent Chat or the approval panel/);
+  assert.match(MODE_DESCRIPTIONS.advisor, /waits for your approval on that minion/);
+  assert.match(MODE_DESCRIPTIONS.operator, /approve running the mission and oversee any approval requests/);
+  assert.match(MODE_DESCRIPTIONS.operator, /Minions need no approval/);
+  assert.match(MODE_DESCRIPTIONS.supervisor, /Fully automatic/);
+  assert.match(MODE_DESCRIPTIONS.supervisor, /One approval, to start/);
+  for (const text of [...Object.values(MODE_DESCRIPTIONS), ...Object.values(MINION_MODE_RULES)]) {
+    assert.doesNotMatch(text, /draft|one-tap|execute every action|everything else asks/i, text);
+  }
+});
+
+test("R73 on a minion the mode only has a rule to read: Apprentice waits, Operator and Supervisor do not ask", () => {
+  assert.match(MINION_MODE_RULES.advisor, /waits for your approval on this machine before it is carried out/);
+  assert.match(MINION_MODE_RULES.operator, /No approval here/);
+  assert.match(MINION_MODE_RULES.supervisor, /only reports back/);
+});
+
+test("R73 the SOP picker no longer says every act asks", () => {
+  const src = readFileSync(new URL("./mode.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /ask on every act|everything asks you/);
 });

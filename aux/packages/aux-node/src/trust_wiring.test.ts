@@ -106,7 +106,7 @@ const noTurns = async () => {
   throw new Error("no agent turns in this test");
 };
 
-test("trust modes wired end to end: overlord mode route -> mission.mode -> minion pane act drafted", async () => {
+test("trust modes wired end to end: overlord mode route -> mission.mode -> minion knows the mode, the act is not drafted (R73)", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t168-"));
   const sock = path.join(dir, "canvas.sock");
   const canvas = await startCanvasServer({ core: bridge, socketPath: sock });
@@ -160,10 +160,9 @@ test("trust modes wired end to end: overlord mode route -> mission.mode -> minio
     assert.equal(pushes.length, 1, "one mission.mode pushed (wireTrustOverlord wired once)");
 
     const r = await ctl.act(id, "agent-a", { kind: "click", ref });
-    assert.equal(r.error?.code, "mode_drafted", JSON.stringify(r));
-    const rec = pane.sink.events.find((e) => e.kind === "mission_recommendation");
-    assert.ok(rec, "mission_recommendation appended on the minion ledger");
-    assert.equal(rec!.payload.mission_id, "m1");
+    // R73: Apprentice asks per RUN (the runner), never per act: the pane act is carried out, nothing is drafted.
+    assert.notEqual(r.error?.code, "mode_drafted", JSON.stringify(r));
+    assert.equal(pane.sink.events.find((e) => e.kind === "mission_recommendation"), undefined, "no draft, no recommendation");
 
     const view = await req(sock, "GET", "/mission/api/m1/mode");
     assert.equal(view.json.mode, "advisor");

@@ -10,6 +10,9 @@ import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { createRestartController } from "./restart.mjs";
 
+// R73: what the mode means on this machine (the same words as mode.mjs MINION_MODE_RULES; shown, never chosen here).
+const MODE_PILL = { advisor: "Apprentice", operator: "Operator", supervisor: "Supervisor" };
+
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
 
@@ -231,6 +234,9 @@ export function mountMinionOperate(opts = {}) {
     linkState: byId("link-state"),
     login: byId("owner-login"),
     feedback: byId("operate-feedback"),
+    modePill: byId("mode-pill"),
+    runBox: byId("run-approvals"),
+    runList: byId("run-approvals-list"),
     menuBtn: byId("menu-btn"),
     menu: byId("menu"),
     menuConnectBrowserBtn: byId("menu-connect-browser-btn"),
@@ -301,6 +307,79 @@ export function mountMinionOperate(opts = {}) {
       return li;
     });
     dom.list.replaceChildren(...items);
+  }
+
+  // R73: the mode of the mission running here, read-only; the owner changes it on the overlord.
+  async function loadMode() {
+    if (!doFetch || !dom.modePill) return;
+    try {
+      const res = await doFetch("/mission/api/minion/mode", { headers: { Accept: "application/json" } });
+      if (!res?.ok) return;
+      const data = await res.json();
+      const label = MODE_PILL[data?.mode];
+      dom.modePill.hidden = !label;
+      if (!label) return;
+      dom.modePill.textContent = `Mode: ${label}`;
+      dom.modePill.dataset.mode = data.mode;
+      dom.modePill.setAttribute("title", `${data.rule ?? ""} The mode is chosen on the overlord.`.trim());
+    } catch {
+      /* keep what is shown */
+    }
+  }
+
+  // R73 Apprentice: a task from the overlord waits here for the owner's approval before it is carried out.
+  let approvals = [];
+  function paintApprovals() {
+    if (!dom.runBox || !dom.runList) return;
+    const waiting = approvals.filter((a) => a.state === "pending");
+    const recent = approvals.filter((a) => a.state !== "pending").slice(-3);
+    dom.runBox.hidden = waiting.length === 0;
+    const rows = [...waiting, ...recent].map((a) => {
+      const li = node(doc, "li", "run-approval");
+      li.dataset.approvalId = a.id;
+      li.dataset.state = a.state;
+      li.append(node(doc, "span", "run-what", a.what || a.task_id));
+      if (a.state === "pending") {
+        const box = node(doc, "span", "run-actions");
+        for (const [decision, label, cls] of [["approve", "Approve", "btn btn-small btn-primary"], ["deny", "Deny", "btn btn-small"]]) {
+          const b = node(doc, "button", cls, label);
+          b.type = "button";
+          b.dataset.decision = decision;
+          b.addEventListener("click", () => void decideRun(a.id, decision));
+          box.append(b);
+        }
+        li.append(box);
+      } else {
+        li.append(node(doc, "span", "run-state", a.state === "approved" ? "Approved" : a.state === "denied" ? "Denied" : "Cancelled"));
+      }
+      return li;
+    });
+    dom.runList.replaceChildren(...rows);
+  }
+  async function loadApprovals() {
+    if (!doFetch) return;
+    try {
+      const res = await doFetch("/mission/api/minion/run-approvals", { headers: { Accept: "application/json" } });
+      if (!res?.ok) return;
+      const data = await res.json();
+      approvals = Array.isArray(data?.approvals) ? data.approvals : [];
+      paintApprovals();
+    } catch {
+      /* the next refresh tries again */
+    }
+  }
+  async function decideRun(id, decision) {
+    try {
+      const res = await doFetch(`/mission/api/minion/run-approvals/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      if (!res?.ok) feedback(dom.feedback, "That approval is not waiting any more.", "error");
+    } catch {
+      feedback(dom.feedback, "Could not send your decision. Try again.", "error");
+    }
+    await loadApprovals();
   }
 
   async function loadTasks() {
@@ -661,7 +740,7 @@ export function mountMinionOperate(opts = {}) {
   }
 
   paintTasks();
-  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes()])).then(() => {});
+  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), loadApprovals()])).then(() => {});
   const pollMs = opts.pollMs ?? 3000;
   let timer = null;
   if (pollMs > 0 && typeof setInterval === "function") {
@@ -669,6 +748,8 @@ export function mountMinionOperate(opts = {}) {
       void loadTasks();
       void loadFlow();
       void loadPanes();
+      void loadMode();
+      void loadApprovals();
     }, pollMs);
     timer.unref?.();
   }
@@ -686,9 +767,9 @@ export function mountMinionOperate(opts = {}) {
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), loadApprovals()]).then(() => {}),
     reset,
-    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
+    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, approvals: approvals.slice() }),
     close() {
       win?.removeEventListener?.("message", onMessage);
       if (timer) clearInterval(timer);

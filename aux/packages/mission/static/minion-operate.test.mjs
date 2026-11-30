@@ -47,7 +47,12 @@ function makeDom() {
     canvasEmpty: add("div", "canvas-empty"),
     openSlot: add("span", "open-app-slot"),
     appName: add("input", "open-app-name"),
+    modePill: add("span", "mode-pill"),
+    runBox: add("section", "run-approvals"),
+    runList: add("ul", "run-approvals-list"),
   };
+  d.modePill.hidden = true;
+  d.runBox.hidden = true;
   d.menu.hidden = true;
   d.dialog.hidden = true;
   d.browserBackdrop.hidden = true;
@@ -797,4 +802,81 @@ test("D35: minion-operate.html carries the maximize layout rules inline (the min
   assert.match(html, /\.operate-shell\.assist-maximized > \.operate-left\s*\{[^}]*display:\s*none/);
   assert.doesNotMatch(html, /start-bar\.css/, "start-bar.css is not on the minion page whitelist");
   assert.match(html, /id="assist-panel"/);
+});
+
+// R73 (Cheng 30 Nov): the mode is chosen on the overlord; the minion page only SHOWS it, and Apprentice tasks wait here.
+test("R73 the page shows the current mode read-only: a pill with no buttons and no mode request", async () => {
+  for (const [mode, label] of [["advisor", "Apprentice"], ["operator", "Operator"], ["supervisor", "Supervisor"]]) {
+    const d = makeDom();
+    const f = fakeFetch({
+      "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode, label, rule: `rule for ${mode}` } }),
+      "GET /mission/api/minion/run-approvals": () => ({ status: 200, body: { approvals: [] } }),
+    });
+    const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+    await page.ready;
+    assert.equal(d.modePill.hidden, false);
+    assert.equal(d.modePill.textContent, `Mode: ${label}`);
+    assert.equal(d.modePill.dataset.mode, mode);
+    assert.match(d.modePill.getAttribute("title"), /chosen on the overlord/);
+    assert.deepEqual(d.modePill.querySelectorAll("button"), [], "no mode buttons on the minion");
+    assert.deepEqual(f.calls.filter((c) => /\/mode$/.test(c.url) && c.method !== "GET"), [], "the page never sets the mode");
+    assert.equal(d.runBox.hidden, true, "nothing waits");
+    page.close();
+  }
+});
+
+test("R73 no mode yet: the pill stays hidden", async () => {
+  const d = makeDom();
+  const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: null, label: "" } }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  assert.equal(d.modePill.hidden, true);
+  page.close();
+});
+
+test("R73 Apprentice: a task waiting for the owner shows Approve / Deny on this page and the click decides it", async () => {
+  const d = makeDom();
+  let list = [{ id: "run:1", task_id: "t1", mission_id: "m1", minion: "eff", what: "open the cloud layer", state: "pending" }];
+  const f = fakeFetch({
+    "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", rule: "x" } }),
+    "GET /mission/api/minion/run-approvals": () => ({ status: 200, body: { approvals: list } }),
+    "POST /mission/api/minion/run-approvals/run%3A1": () => {
+      list = [{ ...list[0], state: "approved" }];
+      return { status: 200, body: { ok: true } };
+    },
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  assert.equal(d.runBox.hidden, false, "the approval box is shown");
+  const row = d.runList.querySelectorAll(".run-approval")[0];
+  assert.match(row.textContent, /open the cloud layer/);
+  const buttons = row.querySelectorAll("button");
+  assert.deepEqual(buttons.map((b) => b.textContent), ["Approve", "Deny"]);
+  buttons[0].click();
+  await new Promise((r) => setTimeout(r, 0));
+  await page.refresh();
+  assert.deepEqual(f.calls.filter((c) => c.method === "POST").map((c) => c.body), [{ decision: "approve" }]);
+  assert.equal(d.runBox.hidden, true, "decided: the box closes");
+  page.close();
+});
+
+test("R73 Apprentice: Deny is sent as deny", async () => {
+  const d = makeDom();
+  const f = fakeFetch({
+    "GET /mission/api/minion/run-approvals": () => ({ status: 200, body: { approvals: [{ id: "run:2", task_id: "t2", minion: "eff", what: "save it", state: "pending" }] } }),
+    "POST /mission/api/minion/run-approvals/run%3A2": () => ({ status: 200, body: { ok: true } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  d.runList.querySelectorAll("button")[1].click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(f.calls.filter((c) => c.method === "POST").map((c) => c.body), [{ decision: "deny" }]);
+  page.close();
+});
+
+test("R73 the minion page file carries the read-only mode pill and the approval box", () => {
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(html, /id="mode-pill"/);
+  assert.match(html, /id="run-approvals"/);
+  assert.doesNotMatch(html, /id="mode-(advisor|operator|supervisor)/, "no mode buttons on the minion");
 });

@@ -495,6 +495,41 @@ test("overlord: web.takeWork makes the task (kanban card with the machine) and s
   }
 });
 
+// R73 rework: a mission's mode must reach every task body through the PRODUCTION wiring (planDeps), also when it was
+// chosen before the mission started (no task row exists yet, so no mission.mode push can have reached a minion).
+test("overlord: every task body carries the mission's mode (fan-out at start and chat work), so Apprentice approval works from the first task (R73)", async () => {
+  const core = new FakeCore("overlord");
+  const configDir = tmp();
+  fs.writeFileSync(path.join(configDir, "aux.toml"), '[mission]\ndefault_mode = "advisor"\n');
+  const h = (await startMissions({ core: null, missionsCore: core, configDir, stateDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const created = (await web.createMission({ text: "Mode reaches the minion" }, "human:owner")) as { mission: { mission_id: string } };
+    const id = created.mission.mission_id;
+    // a planned mission with a 2-step plan on two machines, then Start: fan-out creates the task rows
+    await core.ledgerAppend([
+      { kind: "mission_planned", payload: { mission_id: id, revision: 1, by: "overlord", steps: [
+        { step_no: 1, instruction: "open the app on n1", assignee: "minion:n1", app_origin: "https://app.test", criterion_refs: [] },
+        { step_no: 2, instruction: "open the app on n2", assignee: "minion:n2", app_origin: "https://app.test", criterion_refs: [] },
+      ] } },
+      { kind: "mission_state_change", payload: { mission_id: id, from: "draft", to: "planned", by: "overlord" } },
+    ]);
+    await h.poll();
+    await web.startMission(id, "human:owner");
+    await h.poll();
+    const started = core.ledger.filter((e) => e.kind === "task_assigned" && e.payload.mission_id === id);
+    assert.equal(started.length, 2);
+    for (const t of started) assert.equal(JSON.parse(String(t.payload.body ?? "{}")).mode, "advisor", `step task ${t.payload.assignee} carries the mode`);
+    // chat work taken later carries it too
+    const r = await web.takeWork({ mission_id: id, node: "n1", machine_name: "effibit01", request: { instruction: "check the load" }, by: "human:owner" });
+    await h.poll();
+    const work = core.ledger.find((e) => e.kind === "task_assigned" && e.payload.task_id === r.task_id);
+    assert.equal(JSON.parse(String(work?.payload.body ?? "{}")).mode, "advisor", "chat work task carries the mode");
+  } finally {
+    await h.close();
+  }
+});
+
 // card t_05039a98 rework: a watch job keeps the mission running across several checks (progress, never a result), and judging
 // starts only when the watch ends (cancelWorkTask closes the task). Real FindingsConsumer + queue; fake fleet port only.
 test("overlord: a watch task stays running across checks (mission stays running, alert is a finding); ending the watch moves the mission to judging", async () => {

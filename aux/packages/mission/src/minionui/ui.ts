@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { CoreError } from "@trellis/aux-sdk";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
+import { MODE_RULES, type Mode } from "../trust/modes.ts";
+import { runApprovals as nodeRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";
 
 export type JoinStateName = "none" | "pending" | "joined";
 export interface JoinInfo {
@@ -99,6 +101,8 @@ export interface MinionUiDeps {
   };
   /** R33 card 5: node isolation status & switch persistence. */
   isolation?: IsolationController;
+  /** R73: the Apprentice approvals of this node and the mode it last learnt; default: the node's own (trust/run_approvals.ts). */
+  runApprovals?: RunApprovals;
 }
 
 export interface MinionUi {
@@ -361,6 +365,24 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
           minionCanvas.setMain(b.key);
         } else if (m !== "GET") throw err("E_BAD_REQUEST", "method not allowed");
         return json(res, 200, minionCanvas.get()), true;
+      }
+      // R73: the mode is chosen on the overlord; this page only SHOWS it (read-only, no POST), plus the Apprentice approvals.
+      if (p === "/mission/api/minion/mode" && m === "GET") {
+        const cur = (deps.runApprovals ?? nodeRunApprovals).currentMode();
+        const rules = cur ? MODE_RULES[cur.mode as Mode] : undefined;
+        return json(res, 200, rules ? { mode: cur!.mode, label: rules.label, mission_id: cur!.mission_id, rule: rules.minion, run_approval: rules.run_approval } : { mode: null, label: "", rule: "No mission has set a mode on this machine yet.", run_approval: false }), true;
+      }
+      if (p === "/mission/api/minion/run-approvals" && m === "GET") {
+        return json(res, 200, { approvals: (deps.runApprovals ?? nodeRunApprovals).list() }), true;
+      }
+      const runDecide = /^\/mission\/api\/minion\/run-approvals\/([^/]+)$/.exec(p);
+      if (runDecide && m === "POST") {
+        const decision = (await readBody(req)).decision;
+        if (decision !== "approve" && decision !== "deny") throw err("E_BAD_REQUEST", "decision must be approve or deny");
+        const id = decodeURIComponent(runDecide[1]!);
+        const ra = deps.runApprovals ?? nodeRunApprovals;
+        if (!ra.decide(id, decision, deps.login?.() ?? "owner")) throw err("E_CONFLICT", "That approval is not waiting any more.");
+        return json(res, 200, { ok: true, approval: ra.get(id) }), true;
       }
       if (p === "/mission/api/minion/tasks" && m === "GET") {
         return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;
