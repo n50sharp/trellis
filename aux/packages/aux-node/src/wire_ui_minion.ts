@@ -21,6 +21,7 @@ import type { LeaseRequest } from "../../pane/src/index.ts";
 import type { AuxTurns } from "./wire_turns.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
+import { cleanReply } from "../../agent-runtime/src/reply_clean.ts";
 import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
 import { createAgentTurnMinion } from "./minion_chat.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
@@ -232,7 +233,7 @@ export function createMinionChat(deps: {
       } finally {
         turn?.end();
       }
-      let say = out.text?.trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
+      let say = cleanReply(out.text ?? "").trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
       if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
       const did = turn ? reportLines(turn.reports) : [];
       if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;

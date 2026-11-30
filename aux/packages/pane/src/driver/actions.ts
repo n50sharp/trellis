@@ -1141,7 +1141,7 @@ export class PaneDriver {
           : null;
         loadPromise?.catch(() => {});
         try {
-          const navRes = await this.cdp.send<{ frameId?: string; errorText?: string }>(
+          const navRes = await this.cdp.send<{ frameId?: string; loaderId?: string; errorText?: string }>(
             "Page.navigate",
             { url: request.url },
             callOpts,
@@ -1153,7 +1153,10 @@ export class PaneDriver {
               summary: `Navigate failed: ${navRes.errorText}`,
             });
           }
-          if (loadPromise) {
+          // D48: Page.navigate answers without a loaderId for a same-document move (a hash-only change): no new document loads, so
+          // Page.loadEventFired never comes and waiting for it only ran into the 15 s timeout.
+          const sameDocument = !navRes?.loaderId;
+          if (loadPromise && !sameDocument) {
             await loadPromise.catch((err: unknown) => {
               if (
                 err instanceof CdpError &&

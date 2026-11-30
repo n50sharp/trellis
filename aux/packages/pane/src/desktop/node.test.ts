@@ -52,3 +52,72 @@ test("helperLayer starts the helper once, on first use, and again after a failed
   assert.equal(desktopSupported("linux"), false);
   assert.equal(helperMode({ USERNAME: "SERVER$" }), undefined);
 });
+
+// D46 (v0.11.1): a SYSTEM aux must not leave the one-use token in C:\Windows\Temp, where the signed-in user cannot read it.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+test("task mode with a named user: the token goes to a folder the user can read, and the user is granted read", async () => {
+  const pd = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-pd-"));
+  const scripts: string[] = [];
+  let tokenPath = "";
+  let tokenSeenBeforeStart = "";
+  const h = helperLayer({
+    mode: "task",
+    user: "EFFIBIT\\heng",
+    env: { ProgramData: pd },
+    exec: { powershell: async (s) => (scripts.push(s), { code: 0, stdout: "", stderr: "" }), spawnHelper: () => ({ kill() {} }) },
+    start: async (o) => {
+      tokenPath = await o.writeTokenFile("tok-123");
+      tokenSeenBeforeStart = fs.readFileSync(tokenPath, "utf8");
+      await o.exec.powershell("x");
+      throw new Error("stop here");
+    },
+  });
+  await h.layer();
+  assert.equal(tokenSeenBeforeStart, "tok-123");
+  assert.ok(tokenPath.startsWith(path.join(pd, "Trellis", "uiatmp")), tokenPath);
+  assert.ok(!tokenPath.startsWith(os.tmpdir() + path.sep) || pd.startsWith(os.tmpdir()), "not the machine temp folder");
+  const grant = scripts.find((s) => /icacls/i.test(s));
+  assert.ok(grant, "an access command ran");
+  assert.ok(grant!.includes("EFFIBIT\\heng"), "it names the user");
+  assert.ok(grant!.includes(tokenPath), "it names the token file");
+  assert.ok(!grant!.includes("tok-123"), "never the token itself");
+  fs.rmSync(pd, { recursive: true, force: true });
+});
+
+test("direct mode (a plain user-level aux) keeps writing to the temp folder, with no access command", async () => {
+  const scripts: string[] = [];
+  let tokenPath = "";
+  const h = helperLayer({
+    mode: "direct",
+    exec: { powershell: async (s) => (scripts.push(s), { code: 0, stdout: "", stderr: "" }), spawnHelper: () => ({ kill() {} }) },
+    start: async (o) => {
+      tokenPath = await o.writeTokenFile("tok-9");
+      throw new Error("stop here");
+    },
+    onError: () => undefined,
+  });
+  await h.layer();
+  assert.equal(path.dirname(tokenPath), os.tmpdir());
+  assert.deepEqual(scripts, []);
+  fs.rmSync(tokenPath, { force: true });
+});
+
+test("a failed helper start is logged once, with the reason and without the token", async () => {
+  const logged: string[] = [];
+  const h = helperLayer({
+    mode: "direct",
+    onError: (m) => void logged.push(m),
+    start: async (o) => {
+      void o;
+      throw new Error("could not start the helper in the owner's session: no console user");
+    },
+  });
+  assert.equal(await h.layer(), undefined);
+  assert.equal(await h.layer(), undefined);
+  assert.equal(logged.length, 1, "once, not on every call");
+  assert.match(logged[0]!, /no console user/);
+  assert.match(logged[0]!, /desktop/i);
+});

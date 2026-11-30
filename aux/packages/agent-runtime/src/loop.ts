@@ -69,6 +69,7 @@ import {
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 import { startMcp, type McpRuntimeHandle } from "./mcp_runtime.ts";
 import { makeLaneChat, makeLaneSummarize } from "./lane.ts";
+import { cleanReply } from "./reply_clean.ts";
 import { REVIEW_TOOL_NAMES, ReviewScheduler, assistantText, runReview, type ReviewResult, type ReviewTool, type TurnDigest } from "./review.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
 import { redactSecrets } from "./redact.ts";
@@ -2111,7 +2112,7 @@ export class AgentRuntime {
     return {
       stop_reason: stopReason,
       usage: turn.turnUsage,
-      ...(turn.unattended ? { text: turn.lastAssistantText ?? "" } : {}),
+      ...(turn.unattended ? { text: cleanReply(turn.lastAssistantText ?? "") } : {}), // D44: no leaked tool-call markup in the answer
     };
   }
 

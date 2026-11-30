@@ -57,9 +57,14 @@ export interface HelperLayerOptions {
   start?: (o: Parameters<typeof startHelper>[0]) => Promise<StartedHelper>;
   exec?: HelperExec;
   timeoutMs?: number;
+  /** D46: where a failed helper start is told (once, with the reason, never the token). Default: console.error. */
+  onError?: (message: string) => void;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+/** A PowerShell single-quoted string. */
+const psq = (s: string): string => `'${s.replace(/'/g, "''")}'`;
 
 function psExec(): HelperExec {
   return {
@@ -99,6 +104,18 @@ export function helperLayer(o: HelperLayerOptions = {}): { layer(): Promise<UiaL
   let hub: UiaHelperHub | undefined;
   let started: Promise<StartedHelper> | undefined;
   let helper: StartedHelper | undefined;
+  let told = false;
+  const exec = o.exec ?? psExec();
+  const tellOnce = (e: unknown) => {
+    if (told) return; // one line per outage, not one per desktop call
+    told = true;
+    const msg = `desktop helper did not start: ${e instanceof Error ? e.message : String(e)}`;
+    try {
+      (o.onError ?? ((m: string) => console.error(`[trellis] ${m}`)))(msg);
+    } catch {
+      /* a logging failure must not break the call */
+    }
+  };
   return {
     async layer() {
       if (helper?.client.alive) return helper.client;
@@ -109,23 +126,41 @@ export function helperLayer(o: HelperLayerOptions = {}): { layer(): Promise<UiaL
         const h = hub;
         started = (o.start ?? startHelper)({
           hub: h,
-          exec: o.exec ?? psExec(),
+          exec,
           mode: how.mode,
           scriptPath: o.scriptPath ?? path.join(here, "helper", "uia-helper.ps1"),
           ...(o.user ?? how.user ? { user: (o.user ?? how.user)! } : {}),
           ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
           async writeTokenFile(token) {
-            const f = path.join(os.tmpdir(), `trellis-uia-${crypto.randomBytes(6).toString("hex")}.tok`);
-            await fs.promises.writeFile(f, token, { mode: 0o600 }); // the helper reads it once and deletes it
+            const name = `trellis-uia-${crypto.randomBytes(6).toString("hex")}.tok`;
+            const named = how.mode === "task" ? (o.user ?? how.user) : undefined;
+            if (!named) {
+              const f = path.join(os.tmpdir(), name);
+              await fs.promises.writeFile(f, token, { mode: 0o600 }); // the helper reads it once and deletes it
+              return f;
+            }
+            // D46: a SYSTEM aux's temp folder (C:\Windows\Temp) is not readable by the signed-in user the helper runs as, so the
+            // one-use token goes to the folder the live workaround already uses, and that user is granted read on the file.
+            const dir = path.join((o.env ?? process.env).ProgramData || "C:\\ProgramData", "Trellis", "uiatmp");
+            await fs.promises.mkdir(dir, { recursive: true });
+            const f = path.join(dir, name);
+            await fs.promises.writeFile(f, token, { mode: 0o600 });
+            const r = await exec.powershell(`icacls ${psq(f)} /grant ${psq(`${named}:(R)`)}`);
+            if (r.code !== 0) {
+              await fs.promises.rm(f, { force: true });
+              throw new Error(`could not give ${named} read access to the helper token file: ${(r.stderr || r.stdout).trim().slice(0, 200) || `exit ${r.code}`}`);
+            }
             return f;
           },
         });
       }
       try {
         helper = await started;
+        told = false; // up again: a later failure is news again
         return helper.client;
-      } catch {
+      } catch (e) {
         started = undefined;
+        tellOnce(e);
         await hub?.close().catch(() => undefined);
         return undefined;
       }

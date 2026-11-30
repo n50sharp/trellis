@@ -9,7 +9,6 @@
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DesktopDriver, DesktopOpRunner } from "./driver.ts";
@@ -75,7 +74,9 @@ async function main(): Promise<void> {
   const hub = new UiaHelperHub();
   try {
     // 1. the helper, in the owner's session
-    const tokenFile = path.join(os.tmpdir(), `trellis-uia-token-${process.pid}`);
+    // D46: the one-use token goes where the named user can read it (not C:\Windows\Temp of a SYSTEM run), same folder as aux.
+    const tokenDir = path.join(process.env["ProgramData"] || "C:\\ProgramData", "Trellis", "uiatmp");
+    const tokenFile = path.join(tokenDir, `trellis-uia-token-${process.pid}`);
     const user = process.env["USERNAME"] ?? "";
     const helper = await startHelper({
       hub,
@@ -83,7 +84,13 @@ async function main(): Promise<void> {
       mode: "task",
       scriptPath: path.join(here, "helper", "uia-helper.ps1"),
       user,
-      writeTokenFile: async (t) => (fs.writeFileSync(tokenFile, t), tokenFile),
+      writeTokenFile: async (t) => {
+        fs.mkdirSync(tokenDir, { recursive: true });
+        fs.writeFileSync(tokenFile, t);
+        const g = await ps(`icacls '${tokenFile.replace(/'/g, "''")}' /grant '${user.replace(/'/g, "''")}:(R)'`);
+        if (g.code !== 0) throw new Error(`could not give ${user} read access to the token file: ${(g.stderr || g.stdout).trim().slice(0, 200)}`);
+        return tokenFile;
+      },
     });
     cleanups.push(() => helper.stop());
     const layer: UiaLayer = helper.client;
