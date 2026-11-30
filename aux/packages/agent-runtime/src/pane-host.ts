@@ -4,7 +4,7 @@
 // agent_id from this process's principal and proxies to the node-local aux pane socket; the controller enforces
 // per-agent pane ownership. The agent never holds CDP.
 
-import { appLearnTools, paneTools, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
+import { appLearnTools, paneTools, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
 // The app_op types are not in the @trellis/tools index (R75-4 left it alone); pane.ts re-exports them.
 import type { AppOpCallView, AppOpHost, AppOpInfoView } from "../../tools/src/pane.ts";
@@ -37,6 +37,11 @@ export class CorePaneHost implements PaneToolHost {
   readonly appLearn: AppLearnHost;
   /** R75-4: the learned ops (rung 0): app_op, and pane_act kind read. The node's op runner answers; it uses its own egress. */
   readonly appOps: AppOpHost;
+  /**
+   * R75-8b: the node's Windows desktop (desktop_snapshot, desktop_act). Set by probePaneHost only when the node answers that it has
+   * one (a Windows node); undefined on a Linux node, so the desktop tools are not offered there.
+   */
+  desktop?: DesktopToolHost;
 
   constructor(core: PaneCore) {
     this.core = core;
@@ -137,6 +142,40 @@ export class CoreAppOpHost implements AppOpHost {
   }
 }
 
+/**
+ * The desktop tools over the core (R75-8b): pane.act with {kind:"desktop", action}, answered by aux-node's desktop (panes.ts
+ * desktopRpc). `status` says whether this node has a Windows desktop; snapshot and act carry the window to look at and the control to
+ * act on. The owner's trust mode and approval card run on the node, so an act can wait for the owner (the pane.act timeout).
+ */
+export class CoreDesktopHost implements DesktopToolHost {
+  private readonly core: PaneCore;
+
+  constructor(core: PaneCore) {
+    this.core = core;
+  }
+
+  private ask<R>(agentId: string, request: Record<string, unknown>, timeoutMs: number): Promise<R> {
+    // pane_id "*": a desktop call names no pane
+    return this.core.call<R>("pane.act", { agent_id: agentId, pane_id: "*", request: { kind: "desktop", ...request } }, { timeoutMs });
+  }
+
+  async available(agentId: string): Promise<boolean> {
+    const r = await this.ask<{ available?: unknown } | null>(agentId, { action: "status" }, TIMEOUT_MS.list);
+    return r?.available === true;
+  }
+
+  async snapshot(window: DesktopWindowArg, o: { redact?: boolean; agentId?: string } = {}): Promise<{ text: string; nodes: number; truncated: boolean }> {
+    // redact is never sent: the node always hides the owner's titles and tabs from an agent
+    const r = await this.ask<{ ok: boolean; text?: string; nodes?: number; truncated?: boolean; code?: string; message?: string }>(o.agentId ?? "agent", { action: "snapshot", window }, TIMEOUT_MS.snapshot);
+    if (!r?.ok) throw Object.assign(new Error(r?.message ?? "desktop snapshot failed"), { code: r?.code ?? "uia_failed" });
+    return { text: r.text ?? "", nodes: r.nodes ?? 0, truncated: r.truncated === true };
+  }
+
+  act(req: { agentId: string; window: DesktopWindowArg; verb: DesktopActVerbArg; ref?: string; locator?: DesktopLocatorArg; value?: string }): ReturnType<DesktopToolHost["act"]> {
+    return this.ask(req.agentId, { action: "act", window: req.window, verb: req.verb, ...(req.ref ? { ref: req.ref } : {}), ...(req.locator ? { locator: req.locator } : {}), ...(req.value !== undefined ? { value: req.value } : {}) }, TIMEOUT_MS.act);
+  }
+}
+
 /** The app_learn tool when the node's pane host can learn an app's API (the core-backed host); none otherwise. */
 export function agentAppLearnTools(host: PaneToolHost | undefined): ToolSpec[] {
   const learn = (host as { appLearn?: AppLearnHost } | undefined)?.appLearn;
@@ -154,7 +193,11 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
   for (let i = 0; i < attempts; i++) {
     try {
       await core.call("pane.list", { agent_id: agentId }, { timeoutMs: TIMEOUT_MS.list });
-      return new CorePaneHost(core);
+      const host = new CorePaneHost(core);
+      // R75-8b: one more question, once: has this node a Windows desktop? Any failure (an older node, a Linux node) means no.
+      const desk = new CoreDesktopHost(core);
+      if (await desk.available(agentId).catch(() => false)) host.desktop = desk;
+      return host;
     } catch (e) {
       const err = e as { code?: unknown; retryable?: unknown };
       const retry = err?.code === "E_UNAVAILABLE" && err.retryable !== false;
@@ -168,7 +211,7 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
   return undefined;
 }
 
-/** The pane tools to register: all six when the node has panes, none otherwise. */
+/** The pane tools to register (with the desktop tools when the node has a Windows desktop): all of them when the node has panes, none otherwise. */
 export function agentPaneTools(host: PaneToolHost | undefined): ToolSpec[] {
   return host ? paneTools(() => host) : [];
 }

@@ -56,7 +56,7 @@ test("pane tools are offered only with a pane controller", async () => {
   const off = setup(false);
   const av = await off.reg.availability(off.ctx);
   assert.equal(av.available.length, 0);
-  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["app_op", "canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot", "run_skill"]);
+  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["app_op", "canvas_show", "desktop_act", "desktop_snapshot", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot", "run_skill"]);
   off.done();
   const on = setup();
   assert.equal((await on.reg.availability(on.ctx)).available.length, 6, "run_skill is not offered while no skill was taught, app_op not while the host has no learned ops");
@@ -235,4 +235,25 @@ test("pane_open with canvas passes the slot to the host; canvas_show swaps a slo
   const bad = await t.call("canvas_show", { pane_id: "p-1", canvas: "third" });
   assert.equal((bad as { isError?: boolean }).isError, true);
   t.done();
+});
+
+test("desktop tools (R75-8b): offered next to the pane tools when the host has a desktop, hidden when it has none", async () => {
+  const f = fakeHost();
+  const seen: unknown[] = [];
+  const withDesktop = { ...f.host, desktop: { async snapshot(w: unknown, o: unknown) { seen.push([w, o]); return { text: "[e1] Edit", nodes: 1, truncated: false }; }, async act() { return { ok: true as const }; } } };
+  const reg = new Registry();
+  for (const t of paneTools(() => withDesktop)) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws);
+  const names = (await reg.availability(ctx)).available.map((t) => t.name);
+  assert.ok(names.includes("desktop_snapshot") && names.includes("desktop_act"), names.join(","));
+  const r = await reg.runTool("desktop_snapshot", { window: { cls: "Notepad" } }, { ...ctx, toolCallId: "tc-d1" });
+  assert.match(text(r), /\[e1\] Edit/);
+  assert.deepEqual(seen, [[{ cls: "Notepad" }, { agentId: ctx.agentId }]]);
+  const off = setup();
+  const av = await off.reg.availability(off.ctx);
+  assert.ok(!av.available.some((t) => t.name.startsWith("desktop_")), "a host without desktop does not offer them");
+  assert.ok(av.hidden.some((t) => t.name === "desktop_act"));
+  off.done();
+  rmrf(ws);
 });

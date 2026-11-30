@@ -93,7 +93,48 @@ read-looking `operationName`).
 ```
 
 `uia.read` is `Name`, `Value` or `Text`. A pattern that acts on a control (`Invoke`, `Toggle`, `SetValue`,
-`SelectionItem`, `ExpandCollapse`, and the like) is refused as a write.
+`SelectionItem`, `ExpandCollapse`, and the like) is refused as a write in this older `path` + `read` form. The newer
+`steps` form (R75-8) is what a desktop learn session saves: `uia.window` (`name`, `cls` or `process`), a list of `steps`
+(verbs `invoke`, `toggle`, `select`, `expand`, `collapse`, `focus`, `setvalue`, `readname`, `readvalue`, `readtext`, `wait`,
+`close_created`), and, for an op that writes, `uia.scratch` with a step marked `creates: true` (the op may only write into,
+and close, an element it opened itself). See `docs/65-r75-8-desktop-uia.md` in the mission docs for the format and the real run.
+
+## Desktop apps (R75-8, wired in R75-8b)
+
+A Windows desktop app is named `desktop:<name>` (`desktop:notepad`, `desktop:calculator`); the name is the one in the skill's
+`app_origins`. It is called like any other app, through the same tools, on a **Windows node only**:
+
+| Tool | What it does |
+|---|---|
+| `app_op` with `app: "desktop:<name>"` | Rung 0. Lists or runs a learned `uia` op in one call, no clicks. The answer is untrusted data; the timeline step reads tier `UIA`. |
+| `desktop_snapshot` `{window}` | Rung 2. The window's UI Automation tree, one line per control with a ref (`e1`...), ControlType, Name, AutomationId and patterns. The owner's window titles, tab and list item names and the status bar are hidden. |
+| `desktop_act` `{window, verb, ref or locator, value?}` | Rung 1. `invoke`, `select`, `toggle`, `expand`, `collapse`, `focus` or `setvalue` through a UI Automation pattern: no mouse, no keyboard. Refs come from the last snapshot of that window and are spent by the act; a password field is never written. |
+
+`window` is `{name?, cls?, process?}` (the title contains `name`; `cls` is the window class; `process` the process name).
+
+**Where it runs.** The agent's tools call the core (`pane.act` with `{kind: "app_op"}` or `{kind: "desktop"}`), the core
+forwards to aux-node's pane socket, and aux-node (`panes.ts`) answers: `composeAppOpHosts(paneOps, DesktopOpRunner host)` routes
+`desktop:` apps to the desktop runner and every other app to the pane controller; `desktop_snapshot` and `desktop_act` go to
+`DesktopDriver`. The agent never holds UI Automation.
+
+**Which node offers them.** `probePaneHost` asks the node once (`{kind: "desktop", action: "status"}`) whether it has a desktop;
+only a Windows node answers yes, so on Linux and macOS `desktop_snapshot` and `desktop_act` are hidden and a `desktop:<name>`
+`app_op` answers `op_unavailable: no Windows desktop session on this node`. `PanesContext.desktop` replaces or switches it off.
+
+**The helper.** UI Automation sees only the desktop of the process that calls it, so a small PowerShell helper
+(`pane/src/desktop/helper/uia-helper.ps1`) runs in the owner's session and connects out to a loopback port of the node with a
+one-use token. It is started on the first desktop call, not at boot. An aux that runs as the owner starts it directly
+(`TRELLIS_UIA_MODE=direct`, the default for a normal user); an aux that runs as SYSTEM in session 0 starts it with a one-off
+`/IT` scheduled task for the user named in `TRELLIS_UIA_USER` (`DOMAIN\user`), and the task is removed when the helper ends. A
+SYSTEM node with no `TRELLIS_UIA_USER` has no desktop (calls answer `op_unavailable`). The script is unsigned (see the R75-8 notes).
+
+**The owner's gate.** Every run goes through the node's trust mode (the same gate as the pane tools): Apprentice asks for every
+op and every act with a card in Agent Chat (Approve / Deny; no answer in two minutes is a no), Operator and Supervisor let a read
+through and ask for a change, a drafted mode runs nothing. An app that runs as administrator cannot be driven at all (Windows
+UIPI): the call says so (`uia_elevated`). Each run is recorded best effort as one `op_called` step with hashes and counts, never window text.
+
+A failed desktop call names the next rung: `uia_stale`, `uia_no_window`, `uia_failed`, `uia_timeout` -> `desktop_snapshot` and
+`desktop_act` on the window.
 
 ### `cli`
 
@@ -137,7 +178,7 @@ Every `AppOp` carries `untrusted: true`, and whatever a call returns is wrapped 
 ## Not here
 
 The learn session and capture (R75-2), synthesis and the review card (R75-3), replay in the pane and the `app_op`
-tool (R75-4), drift handling (R75-5). There is no import of API-Anything's ready-made sites. The skill store's
+tool (R75-4), drift handling (R75-5), the desktop learn session (R75-8; it is not started from an agent tool yet). There is no import of API-Anything's ready-made sites. The skill store's
 `skill_manage write_file` still writes only under `scripts/ references/ templates/ assets/`
 (`SKILL_SUBDIRS` in `loader.ts`); the learn flow saves ops through `proposeDriverChange`, which returns the `ops/` files
 itself. If a tool-driven write into `ops/` is wanted later, `loader.ts` and `skills.ts` need `ops` added there.

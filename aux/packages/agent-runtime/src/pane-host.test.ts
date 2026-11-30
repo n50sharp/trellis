@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
 import { Registry, paneTools, type ToolContext } from "@trellis/tools";
+// R75-8b: the desktop tools are offered only when the node says it has a Windows desktop.
 
 import { agentAppLearnTools, agentPaneTools, paneCoreFrom, probePaneHost } from "./pane-host.ts";
 
@@ -64,6 +65,10 @@ function text(r: { content: Array<{ type: string; text?: string }> }): string {
   return r.content.map((c) => (c.type === "text" ? (c.text ?? "") : "")).join("");
 }
 
+/** The pane.act calls of the agent's tools: the one-time desktop probe (R75-8b) is left out. */
+const actCalls = (core: { calls: Array<{ method: string; params: Record<string, unknown> }> }) =>
+  core.calls.filter((x) => x.method === "pane.act" && (x.params.request as { kind?: string } | undefined)?.kind !== "desktop");
+
 const PANE = { pane_id: "p1", agent_id: "coder", app: "https://app.test", url: "https://app.test/", lease: { state: "agent", holder: "coder" } };
 
 test("node with panes: the pane tools and app_op are registered and call the core with the agent id", async () => {
@@ -90,7 +95,7 @@ test("node with panes: the pane tools and app_op are registered and call the cor
 
     const act = await reg.runTool("pane_act", { pane_id: "p1", kind: "click", ref: "e1", intent: "press go" }, c);
     assert.match(text(act), /stale_ref/);
-    assert.deepEqual(core.calls.find((x) => x.method === "pane.act")!.params, { agent_id: "coder", pane_id: "p1", request: { kind: "click", ref: "e1" }, intent: "press go" });
+    assert.deepEqual(actCalls(core)[0]!.params, { agent_id: "coder", pane_id: "p1", request: { kind: "click", ref: "e1" }, intent: "press go" });
 
     assert.match(text(await reg.runTool("pane_snapshot", { pane_id: "p1" }, c)), /Next/);
     assert.match(text(await reg.runTool("pane_lease", { pane_id: "p1", op: "yield", reason: "stuck" }, c)), /lease paused/);
@@ -143,7 +148,7 @@ test("probe retries while aux-node's pane socket is still starting", async () =>
   const core = await fakeCore((_m, _p, n) => (n < 3 ? { error: { code: "E_UNAVAILABLE", message: "aux pane controller unreachable", retryable: true } } : { result: { panes: [] } }));
   try {
     assert.ok(await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 }));
-    assert.equal(core.calls.length, 3);
+    assert.equal(core.calls.filter((x) => x.method === "pane.list").length, 3);
   } finally {
     await core.close();
   }
@@ -198,7 +203,7 @@ test("app_learn is offered with the core-backed host and reaches the node as pan
     assert.match(text(started), /learning World map's API on pane p1 \(session la-1\)/);
     assert.deepEqual(core.calls.filter((x) => x.method === "pane.act" && (x.params.request as { action: string }).action === "start").at(-1)!.params, { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "start", app_name: "World map" } });
     assert.match(text(await reg.runTool("app_learn", { action: "status" }, c)), /not learning/);
-    const status = core.calls.filter((x) => x.method === "pane.act").at(-1)!.params;
+    const status = actCalls(core).at(-1)!.params;
     assert.equal(status.pane_id, "*", "status without a pane asks for the agent's own session");
     const stopped = text(await reg.runTool("app_learn", { action: "stop" }, c));
     assert.match(stopped, /GET maps\.test\/api\/layers x3/);
@@ -233,19 +238,19 @@ test("app_op is visible on a node with panes (it was hidden) and every call is a
 
     const list = await reg.runTool("app_op", { app: "https://app.test" }, c);
     assert.match(text(list), /list_orders: List orders/);
-    assert.deepEqual(core.calls.filter((x) => x.method === "pane.act")[0]!.params, { agent_id: "coder", pane_id: "*", request: { kind: "app_op", action: "list", app: "https://app.test" } });
+    assert.deepEqual(actCalls(core)[0]!.params, { agent_id: "coder", pane_id: "*", request: { kind: "app_op", action: "list", app: "https://app.test" } });
 
     const out = await reg.runTool("app_op", { app: "https://app.test", op: "list_orders", args: { status: "open" }, pane_id: "p1" }, c);
     assert.match(text(out), /untrusted data from learned op list_orders/);
     assert.match(text(out), /1001/);
-    const call = core.calls.filter((x) => x.method === "pane.act")[1]!.params;
+    const call = actCalls(core)[1]!.params;
     assert.deepEqual(call, { agent_id: "coder", pane_id: "p1", request: { kind: "app_op", action: "call", app: "https://app.test", op: "list_orders", args: { status: "open" }, session_id: "s-1" } });
     assert.ok(!JSON.stringify(call).includes("fetch"), "the egress fetch stays in the agent process");
 
     const read = await reg.runTool("pane_act", { pane_id: "p1", kind: "read", text: "list the orders" }, c);
     assert.match(text(read), /read via API list_orders/);
     assert.match(text(read), /1002/);
-    const acts = core.calls.filter((x) => x.method === "pane.act").map((x) => (x.params.request as { action?: string }).action);
+    const acts = actCalls(core).map((x) => (x.params.request as { action?: string }).action);
     assert.deepEqual(acts, ["list", "call", "match", "call"]);
   } finally {
     await core.close();
@@ -274,5 +279,63 @@ test("app_op failure reaches the agent with the code, the stale note and the nex
     assert.match(text(gone), /E_NOT_FOUND|no open pane p9/);
   } finally {
     await core.close();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------- R75-8b desktop tools
+
+test("a node with a Windows desktop: desktop_snapshot and desktop_act are offered and reach it as pane.act {kind:\"desktop\"}", async () => {
+  const core = await fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [] } };
+    const rq = (params.request ?? {}) as { kind?: string; action?: string; verb?: string };
+    if (method === "pane.act" && rq.kind === "desktop") {
+      if (rq.action === "status") return { result: { available: true } };
+      if (rq.action === "snapshot") return { result: { ok: true, text: "[e1] Edit \"Text editor\"", nodes: 1, truncated: false } };
+      if (rq.action === "act") return { result: { ok: true, step: { tier: "UIA" } } };
+    }
+    return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+  });
+  try {
+    const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+    assert.ok(host?.desktop, "the node answered available: true");
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) reg.register(t);
+    const c = ctx();
+    const names = (await reg.availability(c)).available.map((t) => t.name);
+    assert.ok(names.includes("desktop_snapshot") && names.includes("desktop_act"), names.join(","));
+
+    const snap = await reg.runTool("desktop_snapshot", { window: { process: "notepad" } }, c);
+    assert.match(text(snap), /untrusted app content/);
+    assert.match(text(snap), /\[e1\] Edit/);
+    const act = await reg.runTool("desktop_act", { window: { process: "notepad" }, verb: "setvalue", ref: "e1", value: "hi" }, c);
+    assert.match(text(act), /setvalue done on e1/);
+    const sent = core.calls.filter((x) => x.method === "pane.act").map((x) => x.params);
+    assert.deepEqual(sent[1], { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "snapshot", window: { process: "notepad" } } });
+    assert.deepEqual(sent[2], { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "act", window: { process: "notepad" }, verb: "setvalue", ref: "e1", value: "hi" } });
+    assert.ok(!JSON.stringify(sent).includes("redact"), "an agent cannot ask for an unredacted snapshot");
+  } finally {
+    await core.close();
+  }
+});
+
+test("a node without a Windows desktop (Linux, or an older node): the desktop tools are not offered", async () => {
+  for (const answer of [{ result: { available: false } }, { error: { code: "E_BAD_REQUEST", message: "unexpected request", retryable: false } }]) {
+    const core = await fakeCore((method, params) => {
+      if (method === "pane.list") return { result: { panes: [] } };
+      if (method === "pane.act" && (params.request as { kind?: string }).kind === "desktop") return answer;
+      return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+    });
+    try {
+      const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+      assert.ok(host, "the node still has panes");
+      assert.equal(host.desktop, undefined);
+      const reg = new Registry();
+      for (const t of agentPaneTools(host)) reg.register(t);
+      const av = await reg.availability(ctx());
+      assert.ok(!av.available.some((t) => t.name.startsWith("desktop_")));
+      assert.ok(av.hidden.some((t) => t.name === "desktop_snapshot"));
+    } finally {
+      await core.close();
+    }
   }
 });

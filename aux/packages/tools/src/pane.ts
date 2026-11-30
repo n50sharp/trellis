@@ -7,9 +7,9 @@
 import { obj, str, int, num, bool, opt, oneOf, arr } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 import { runSkillTool } from "./run_skill.ts";
-import { appOpTool, formatOpAnswer, formatOpFailure, type AppOpHost } from "./app_op.ts";
+import { appOpTool, desktopTools, formatOpAnswer, formatOpFailure, type AppOpHost, type DesktopToolHost } from "./app_op.ts";
 
-export type { AppOpHost, AppOpInfoView, AppOpCallView, AppOpTagged } from "./app_op.ts";
+export type { AppOpHost, AppOpInfoView, AppOpCallView, AppOpTagged, DesktopToolHost } from "./app_op.ts";
 
 export type PaneSource = "owner_open_app" | "mission_task" | "browser_ext";
 export type PaneCanvasSlot = "main" | "second" | "none";
@@ -61,6 +61,8 @@ export interface PaneToolHost {
   list(agentId: string): PaneView[] | Promise<PaneView[]>;
   /** R75-4: learned ops of apps (rung 0). Absent on a node that cannot run them; app_op is then hidden. */
   appOps?: AppOpHost;
+  /** R75-8b: the Windows desktop (UI Automation) of this node. Absent on a node without one (not Windows): desktop_snapshot and desktop_act are then hidden. */
+  desktop?: DesktopToolHost;
 }
 
 export const PANE_INTENT_MAX = 120;
@@ -280,5 +282,5 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
   };
 
   const appOps = (ctx: ToolContext) => host(ctx)?.appOps;
-  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base), appOpTool(appOps, base)];
+  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base), appOpTool(appOps, base), ...desktopTools((ctx) => host(ctx)?.desktop, base)];
 }

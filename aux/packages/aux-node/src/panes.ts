@@ -54,9 +54,13 @@ import { sharedSkillsDir } from "./skills_home.ts";
 import { driversForApp } from "../../skills/src/driver.ts";
 import { loadSkills } from "../../skills/src/loader.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
-import { appOrigin, setNodeLearnedOps, type AppOpRequest, type LearnedOpsNode } from "../../pane/src/controller/app_ops.ts";
+import { appOrigin, recordOpEvents, setNodeLearnedOps, type AppOpRequest, type LearnedOpsNode } from "../../pane/src/controller/app_ops.ts";
 import type { OpFetch, OpLike } from "../../pane/src/driver/op_call.ts";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
+import { composeAppOpHosts, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
+import { askOwnerToRun, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
+import type { ModeGate } from "../../pane/src/index.ts";
+import { createNodeDesktop, desktopSupported, helperLayer, isDesktopApp, type NodeDesktop, type UiaOpLike, type DesktopOpRunnerDeps } from "../../pane/src/desktop/index.ts";
 
 export interface PanesContext {
   core: CoreClient | null;
@@ -68,6 +72,13 @@ export interface PanesContext {
   stateDir?: string;
   /** R75-4: the learned ops of this node (default: the app-driver skills' read_ops in <stateDir>/skills, public ops through core egress). */
   learnedOps?: LearnedOpsNode;
+  /**
+   * R75-8b: this node's Windows desktop (UI Automation): learned `desktop:<app>` ops and the desktop_snapshot / desktop_act tools.
+   * Default: on a Windows node, one over the user-session helper (started on first use) with the app-driver skills' `uia` ops, the
+   * node's trust-mode gate and the owner's approval card; on any other node none (the agent is then not offered the tools).
+   * null: none, even on Windows.
+   */
+  desktop?: NodeDesktop | null;
   /** Agent control from Agent Chat (agent_control.ts): owner turns and the approvals the chat shows. */
   agentControl?: Pick<import("./agent_control.ts").AgentControl, "ownerTurns" | "onApprovalNotice" | "localDecisions">;
   onError?: (err: unknown) => void;
@@ -359,6 +370,13 @@ export class LivePaneController extends PaneController {
   private readonly liveCore: SocketCoreApi;
   private readonly publisher: SerialPublisher;
   private readonly onError: ((err: unknown) => void) | undefined;
+  /** R75-8b: told the trust-mode gate whenever wireTrustMinion sets or clears it, so the desktop runs the same gate as the panes. */
+  onModeGate?: (gate: ModeGate | null) => void;
+
+  override setModeGate(gate: ModeGate | null): void {
+    super.setModeGate(gate);
+    this.onModeGate?.(gate);
+  }
 
   constructor(opts: ControllerOptions, liveCore: SocketCoreApi, publisher: SerialPublisher, onError?: (err: unknown) => void) {
     super({
@@ -558,6 +576,81 @@ export function learnedOpsFromSkills(o: { skillsDir: string; egressFetch?: OpFet
   };
 }
 
+/**
+ * R75-8b: the learned `uia` ops of a Windows desktop app: the `read_ops` of the app-driver skills whose app_origins name the app
+ * (`desktop:notepad`), kind "uia" only (the web side takes kind "http"). Same cache as learnedOpsFromSkills: the folder is read again
+ * at most every few seconds.
+ */
+export function desktopOpsFromSkills(o: { skillsDir: string; ttlMs?: number; now?: () => number }): { refresh(): Promise<void>; ops(app: string): readonly UiaOpLike[] } {
+  const ttl = o.ttlMs ?? 3_000;
+  const now = o.now ?? Date.now;
+  let loadedAt = -Infinity;
+  let skills: unknown[] = [];
+  let inflight: Promise<void> | null = null;
+  return {
+    async refresh(): Promise<void> {
+      if (now() - loadedAt < ttl) return;
+      inflight ??= (async () => {
+        try {
+          skills = (await loadSkills(o.skillsDir)).skills as unknown[];
+        } catch {
+          skills = [];
+        }
+        loadedAt = now();
+      })().finally(() => {
+        inflight = null;
+      });
+      await inflight;
+    },
+    ops(app: string): readonly UiaOpLike[] {
+      const out: UiaOpLike[] = [];
+      const seen = new Set<string>();
+      for (const d of driversForApp(skills, app.trim())) {
+        for (const op of d.read_ops) {
+          const x = op as (UiaOpLike & { kind?: unknown }) | null;
+          if (!x || typeof x !== "object" || typeof x.name !== "string" || x.kind !== "uia" || seen.has(x.name)) continue;
+          seen.add(x.name);
+          out.push(x);
+        }
+      }
+      return out;
+    },
+  };
+}
+
+/**
+ * R75-8b: this node's desktop, on a Windows node only. The UIA layer is the user-session helper (started on first use), the ops are
+ * the skills' `uia` ops, the gate is the node's trust-mode gate (what wireTrustMinion installs on the pane controller), the
+ * approval is the owner's card (the same wire as the terminal's and the pane's), and each run is one timeline step (tier UIA).
+ */
+function productionDesktop(o: { skillsDir: string; gate: () => ModeGate | null; coreApi: SocketCoreApi; agentControl: PanesContext["agentControl"]; onError?: (e: unknown) => void }): NodeDesktop {
+  const skills = desktopOpsFromSkills({ skillsDir: o.skillsDir });
+  const helper = helperLayer();
+  const deps: DesktopOpRunnerDeps = {
+    layer: () => helper.layer(),
+    ops: (app) => skills.ops(app),
+    gate: (info) => o.gate()?.(info) ?? null,
+    approve: (req) =>
+      askOwnerToRun(
+        {
+          call: (method, params, timeoutMs) => o.coreApi.call(method, params, { timeoutMs }),
+          ...(o.agentControl
+            ? {
+                notice: (n: OwnerAskNotice) => o.agentControl!.onApprovalNotice(req.agent_id, { ...n, pane_id: "desktop", kind: "desktop", summary: `Windows desktop: ${req.summary}`.slice(0, 160) } as never),
+                watch: (id: string) => o.agentControl!.localDecisions.watch(id),
+              }
+            : {}),
+        },
+        { command: req.summary, agentId: req.agent_id, workspace: "desktop" },
+      ),
+    record: async (step) => {
+      // best effort, never throws: the ledger's op_called event (hashes and counts only, no window content)
+      await recordOpEvents(o.coreApi, { agentId: step.agent_id }, step as never, { app: step.app });
+    },
+  };
+  return createNodeDesktop({ ...deps, refresh: () => skills.refresh(), close: () => helper.close() });
+}
+
 /** The web tool's egress path on this node's own core socket, as the op engine's fetch. */
 function coreEgressFetch(endpoint: string): OpFetch {
   const f = makeCoreFetch(endpoint, "web", "tool");
@@ -613,8 +706,7 @@ function paneStr(p: Record<string, unknown>, key: string, method: string, requir
  * because the core only forwards its fixed pane.* methods (like app_learn); a direct `pane.op` method answers the same. The
  * node's own egress serves public ops: a function cannot cross this socket, so the agent's fetch is never sent.
  */
-async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string | undefined, rq: Record<string, unknown>, signal: AbortSignal, method: string): Promise<unknown> {
-  if (!ctl.appOp) throw new PaneRpcError("E_UNAVAILABLE", "this node has no pane controller for learned ops");
+async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string | undefined, rq: Record<string, unknown>, signal: AbortSignal, method: string, desktop?: NodeDesktop | null): Promise<unknown> {
   const action = rq.action;
   if (action !== "list" && action !== "match" && action !== "call") throw new PaneRpcError("E_BAD_REQUEST", `${method}: action must be list, match or call`);
   const app = typeof rq.app === "string" ? rq.app.trim() : "";
@@ -623,21 +715,80 @@ async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string 
   if (action === "call" && !op) throw new PaneRpcError("E_BAD_REQUEST", `${method}: op is required for call`);
   const args = rq.args && typeof rq.args === "object" && !Array.isArray(rq.args) ? (rq.args as Record<string, unknown>) : undefined;
   const sessionId = typeof rq.session_id === "string" && rq.session_id ? rq.session_id : undefined;
-  const req: AppOpRequest = {
-    action,
-    agentId,
-    app,
-    ...(sessionId ? { sessionId } : {}),
-    ...(op ? { op } : {}),
-    ...(typeof rq.text === "string" ? { text: rq.text } : {}),
-    ...(args ? { args } : {}),
-    ...(paneId && paneId !== "*" ? { paneId } : {}),
-    signal,
-  };
-  return ctl.appOp(req);
+  // R75-8b: a Windows desktop app (desktop:<name>) is the desktop host's; everything else is the pane controller's (composeAppOpHosts).
+  const deskHost = desktop ? desktopOpHost(desktop) : undefined;
+  if (isDesktopApp(app) && !deskHost) {
+    if (action === "call") return { ok: false, code: "op_unavailable", message: NO_DESKTOP_MESSAGE, step: { tier: "UIA" } } satisfies AppOpCallView;
+    throw new PaneRpcError("E_UNAVAILABLE", NO_DESKTOP_MESSAGE);
+  }
+  if (!ctl.appOp && !deskHost?.handles?.(app)) throw new PaneRpcError("E_UNAVAILABLE", "this node has no pane controller for learned ops");
+  const host = composeAppOpHosts(webOpHost(ctl), deskHost)!;
+  if (action === "list") return host.list(app, agentId);
+  if (action === "match") return (typeof rq.text === "string" && host.match ? await host.match(app, rq.text, agentId) : undefined) ?? null;
+  return host.call({ agentId, ...(sessionId ? { sessionId } : {}), app, op: op!, args: args ?? {}, ...(paneId && paneId !== "*" ? { paneId } : {}), signal });
 }
 
-async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
+const NO_DESKTOP_MESSAGE = "no Windows desktop session on this node";
+
+/** The pane controller's learned ops as an AppOpHost (the web half of composeAppOpHosts). */
+function webOpHost(ctl: PaneRpcController): AppOpHost | undefined {
+  const appOp = ctl.appOp?.bind(ctl);
+  if (!appOp) return undefined;
+  return {
+    list: async (app, agentId) => (await appOp({ action: "list", agentId, app })) as AppOpInfoView[],
+    match: async (app, text, agentId) => ((await appOp({ action: "match", agentId, app, text })) as { name: string } | null) ?? undefined,
+    call: async (req) => (await appOp({ action: "call", agentId: req.agentId, app: req.app, op: req.op, args: req.args, ...(req.sessionId ? { sessionId: req.sessionId } : {}), ...(req.paneId ? { paneId: req.paneId } : {}), ...(req.signal ? { signal: req.signal } : {}) })) as AppOpCallView,
+  };
+}
+
+/** The desktop op runner as an AppOpHost; the node's skills folder is read again (cached a few seconds) before every list and call. */
+function desktopOpHost(d: NodeDesktop): AppOpHost {
+  const h = d.runner.asAppOpHost();
+  return {
+    handles: (app) => h.handles(app),
+    list: async (app, agentId) => (await d.refresh?.().catch(() => undefined), h.list(app, agentId)),
+    call: async (req) => (await d.refresh?.().catch(() => undefined), h.call(req)),
+  };
+}
+
+const DESKTOP_VERBS = new Set(["invoke", "select", "toggle", "expand", "collapse", "focus", "setvalue"]);
+const strField = (o: unknown, k: string): string | undefined => {
+  const v = o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined;
+  return typeof v === "string" && v ? v : undefined;
+};
+
+/**
+ * R75-8b: the desktop tools ride pane.act as {kind:"desktop", action: status | snapshot | act}, like app_learn and app_op. `status` says
+ * whether this node has a Windows desktop (the agent's host offers the tools only then); a UI Automation failure comes back as
+ * {ok:false, code, message} (uia_no_window, uia_elevated...) because the model reads those codes. The snapshot is always redacted
+ * (the owner's window titles and tabs stay hidden) and an act goes through the trust-mode gate and the owner's card on this node.
+ */
+async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: string, rq: Record<string, unknown>): Promise<unknown> {
+  const action = rq.action;
+  if (action === "status") return { available: Boolean(desktop) };
+  if (action !== "snapshot" && action !== "act") throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: action must be status, snapshot or act");
+  if (!desktop) throw new PaneRpcError("E_UNAVAILABLE", NO_DESKTOP_MESSAGE);
+  const w = rq.window && typeof rq.window === "object" && !Array.isArray(rq.window) ? rq.window : {};
+  const window = { ...(strField(w, "name") ? { name: strField(w, "name")! } : {}), ...(strField(w, "cls") ? { cls: strField(w, "cls")! } : {}), ...(strField(w, "process") ? { process: strField(w, "process")! } : {}) };
+  if (action === "snapshot") {
+    try {
+      const r = await desktop.driver.snapshot(window);
+      return { ok: true, text: r.text, nodes: r.nodes, truncated: r.truncated };
+    } catch (e) {
+      const code = (e as { code?: unknown })?.code;
+      return { ok: false, code: typeof code === "string" && code.startsWith("uia_") ? code : "uia_failed", message: (e as Error)?.message ?? String(e) };
+    }
+  }
+  const verb = rq.verb;
+  if (typeof verb !== "string" || !DESKTOP_VERBS.has(verb)) throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: verb must be invoke, select, toggle, expand, collapse, focus or setvalue");
+  const ref = strField(rq, "ref");
+  const l = rq.locator && typeof rq.locator === "object" && !Array.isArray(rq.locator) ? rq.locator : undefined;
+  const locator = l ? { ...(strField(l, "id") ? { id: strField(l, "id")! } : {}), ...(strField(l, "name") ? { name: strField(l, "name")! } : {}), ...(strField(l, "type") ? { type: strField(l, "type")! } : {}), ...(strField(l, "cls") ? { cls: strField(l, "cls")! } : {}) } : undefined;
+  const r = await desktop.driver.act({ agentId, window, verb: verb as never, ...(ref ? { ref } : {}), ...(locator ? { locator } : {}), ...(typeof rq.value === "string" ? { value: rq.value } : {}) });
+  return r.ok ? { ok: true, step: { tier: "UIA" } } : { ok: false, code: r.code, message: r.message, step: { tier: "UIA" } };
+}
+
+async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal, desktop?: NodeDesktop | null): Promise<unknown> {
   const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   // The core stamps agent_id from the caller's principal; the controller enforces pane ownership per agent.
   const agentId = paneStr(p, "agent_id", method)!;
@@ -680,12 +831,13 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
         if (rq.action !== "start" && rq.action !== "stop" && rq.action !== "status") throw new PaneRpcError("E_BAD_REQUEST", "app_learn: action must be start, stop or status");
         return agentLearn({ action: rq.action, agent_id: agentId, pane_id: paneId, ...(typeof rq.app_name === "string" && rq.app_name ? { app_name: rq.app_name } : {}), signal });
       }
-      if ((rq as { kind?: unknown }).kind === "app_op") return appOpRpc(ctl, agentId, paneId, req as Record<string, unknown>, signal, "pane.act app_op");
+      if ((rq as { kind?: unknown }).kind === "app_op") return appOpRpc(ctl, agentId, paneId, req as Record<string, unknown>, signal, "pane.act app_op", desktop);
+      if ((rq as { kind?: unknown }).kind === "desktop") return desktopRpc(desktop, agentId, req as Record<string, unknown>);
       const intent = paneStr(p, "intent", method, false);
       return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
     }
     case "pane.op":
-      return appOpRpc(ctl, agentId, paneStr(p, "pane_id", method, false), p, signal, method);
+      return appOpRpc(ctl, agentId, paneStr(p, "pane_id", method, false), p, signal, method, desktop);
     case "pane.lease": {
       const paneId = paneStr(p, "pane_id", method)!;
       if (p.op !== "yield") throw new PaneRpcError("E_FORBIDDEN", "pane.lease: the agent may only yield a pane");
@@ -706,7 +858,7 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
 }
 
 /** Serves pane.* (newline JSON-RPC 2.0, aux.v1 envelope) for the core's agent pane tools proxy. Mode 0600. */
-export async function startPaneSocket(ctl: PaneRpcController, socketPath: string): Promise<PaneSocketHandle> {
+export async function startPaneSocket(ctl: PaneRpcController, socketPath: string, opts: { desktop?: NodeDesktop | null } = {}): Promise<PaneSocketHandle> {
   const isPipe = PANE_WINDOWS_PIPE_RE.test(socketPath);
   if (!isPipe) {
     fs.mkdirSync(path.dirname(socketPath), { recursive: true });
@@ -745,7 +897,7 @@ export async function startPaneSocket(ctl: PaneRpcController, socketPath: string
         const method = typeof req.method === "string" ? req.method : "";
         const ac = new AbortController();
         inflight.add(ac);
-        void paneRpcCall(ctl, method, req.params, ac.signal).then(
+        void paneRpcCall(ctl, method, req.params, ac.signal, opts.desktop).then(
           (result) => {
             if (!sock.destroyed) sock.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: result ?? null })}\n`);
           },
@@ -834,14 +986,25 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     paneEnabled = err instanceof PaneControlError && err.code === "E_BAD_REQUEST";
   }
 
-  let controller: PaneController | null = null;
+  let controller: LivePaneController | null = null;
   let unsubLease: (() => void) | null = null;
   let paneSocket: PaneSocketHandle | null = null;
   // R75-4: rung 0 of the driver ladder. The ops come from the node's skills folder; egress is the web tool's path on this core socket.
   const learnedOps: LearnedOpsNode = ctx.learnedOps ?? learnedOpsFromSkills({ skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)), egressFetch: coreEgressFetch(endpoint) });
   setNodeLearnedOps(learnedOps);
+  // R75-8b: the Windows desktop (none on a node that is not Windows). The gate follows the pane controller's (wireTrustMinion sets it there).
+  let nodeGate: ModeGate | null = null;
+  const desktop: NodeDesktop | null =
+    ctx.desktop !== undefined
+      ? ctx.desktop
+      : desktopSupported()
+        ? productionDesktop({ skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)), gate: () => nodeGate, coreApi, agentControl: ctx.agentControl, ...(ctx.onError ? { onError: ctx.onError } : {}) })
+        : null;
   if (paneEnabled) {
     controller = new LivePaneController({ api: coreApi, learnedOps, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
+    controller.onModeGate = (g) => {
+      nodeGate = g;
+    };
     unsubLease = coreApi.subscribe(["live.lease"], (m) => {
       void (async () => {
         try {
@@ -859,7 +1022,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
     const explicit = Boolean(ctx.paneSocketPath?.trim() || process.env.TRELLIS_PANE_SOCKET?.trim());
     try {
-      paneSocket = await startPaneSocket(withTabs(controller!), sockPath);
+      paneSocket = await startPaneSocket(withTabs(controller!), sockPath, { desktop });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (explicit || !(code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT")) {
@@ -874,7 +1037,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     // No CDP on this node: the agent still reaches the owner's attached browser tabs through the pane tools.
     const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
     try {
-      paneSocket = await startPaneSocket(withTabs<PaneRpcController>(null), sockPath);
+      paneSocket = await startPaneSocket(withTabs<PaneRpcController>(null), sockPath, { desktop });
     } catch (err) {
       ctx.onError?.(err);
     }
@@ -889,6 +1052,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     async close(): Promise<void> {
       setNodeLearnedOps(null);
       await paneSocket?.close();
+      await desktop?.close().catch(() => undefined);
       browserExt.service.close();
       unsubLease?.();
       await controller?.closeAll("stop");

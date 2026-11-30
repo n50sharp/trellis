@@ -11,8 +11,11 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { learnedOpsFromSkills, startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
-import { CorePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
+import { desktopOpsFromSkills, learnedOpsFromSkills, startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
+import { FakeUia, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
+import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
+import { Registry } from "../../tools/src/registry.ts";
 import { ownOriginCheck } from "../../skills/src/driver.ts";
 import { OPS_DIR, serializeAppOp, validateAppOp } from "../../skills/src/ops.ts";
 
@@ -902,6 +905,180 @@ describe("app_op through the production wiring (R75-4 end to end)", () => {
       await n.refresh!();
       assert.deepEqual(n.ops("https://shop.example/orders").map((o) => o.name), ["list_orders"]);
       assert.deepEqual(n.ops("https://other.example"), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------- R75-8b desktop, wired end to end
+
+describe("desktop ops and tools through the production wiring (R75-8b)", () => {
+  const calcRead: UiaOpLike = { name: "read_display", description: "Read the calculator display", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "readname", id: "CalculatorResults" }] } };
+
+  async function chain(o: { desktop?: "off" | "on"; mode?: "allow" | "confirm"; approved?: boolean } = {}) {
+    const dir = makeTempDir("trellis-desktop-");
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const uia = new FakeUia();
+    uia.addWindow(fakeCalculator());
+    uia.addWindow(fakeNotepad());
+    const steps: DesktopStep[] = [];
+    const asked: string[] = [];
+    const desktop =
+      o.desktop === "off"
+        ? null
+        : createNodeDesktop({
+            layer: () => uia,
+            ops: (app) => (app === "desktop:calculator" ? [calcRead] : []),
+            gate: () => ({ decision: o.mode ?? "allow", rule: `mode-${o.mode ?? "allow"}`, mode: "operator" }),
+            approve: async (q) => (asked.push(q.summary), { approved: o.approved ?? true }),
+            record: (st) => void steps.push(st),
+            sleep: async () => undefined,
+          });
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket(ctl, socketPath, { desktop });
+    const host = await probePaneHost(socketPaneCore(socketPath), "coder", { attempts: 1 });
+    assert.ok(host, "the node has panes");
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) reg.register(t);
+    const ctx = { agentId: "coder", sessionId: "s1", workspace: dir, home: dir } as never;
+    let n = 0;
+    return {
+      uia, steps, asked, host, reg, ctx, socketPath,
+      run: (name: string, args: unknown) => reg.runTool(name, args, { ...(ctx as object), toolCallId: `tc-${++n}` } as never),
+      async done() {
+        await ctl.closeAll("stop");
+        await srv.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+  const out = (r: { content: Array<{ type: string; text?: string }>; details?: unknown }) => r.content.map((c) => c.text ?? "").join("");
+
+  it("an agent's app_op on desktop:calculator reaches DesktopOpRunner and returns the op's answer in one call, tier UIA", async () => {
+    const c = await chain();
+    try {
+      assert.ok(c.host?.desktop, "a node with a desktop says so");
+      assert.ok((await c.reg.availability(c.ctx)).available.some((t) => t.name === "desktop_snapshot"));
+      const listed = await c.run("app_op", { app: "desktop:calculator" });
+      assert.match(out(listed), /read_display: Read the calculator display/);
+      const r = await c.run("app_op", { app: "desktop:calculator", op: "read_display" });
+      assert.match(out(r), /untrusted data from learned op read_display/);
+      assert.match(out(r), /Display is 0/);
+      assert.equal((r.details as { data?: { tier?: string } }).data?.tier, "UIA");
+      assert.equal(c.steps.length, 1, "one timeline step for the call");
+      assert.equal(c.steps[0]!.tier, "UIA");
+      assert.equal(JSON.stringify(c.steps[0]).includes("Display is"), false, "hashes and counts only");
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("an op the app does not have names the ops it has; a web app still goes to the pane controller", async () => {
+    const c = await chain();
+    try {
+      const bad = await c.run("app_op", { app: "desktop:calculator", op: "nope" });
+      assert.match(out(bad), /op_not_found/);
+      assert.match(out(bad), /read_display/);
+      const web = await c.run("app_op", { app: "https://shop.example" });
+      assert.match(out(web), /no learned ops/);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("desktop_snapshot returns the redacted UIA tree with refs; desktop_act acts through a pattern and the display moves", async () => {
+    const c = await chain();
+    try {
+      const snap = await c.run("desktop_snapshot", { window: { name: "Calculator" } });
+      assert.match(out(snap), /untrusted app content/);
+      assert.match(out(snap), /num7Button/);
+      const ref = /\[?(e\d+)\]?[^\n]*num7Button/.exec(out(snap))?.[1];
+      assert.ok(ref, out(snap));
+      const act = await c.run("desktop_act", { window: { name: "Calculator" }, verb: "invoke", ref });
+      assert.match(out(act), /invoke done on/);
+      assert.ok(c.uia.calls.some((x) => x.startsWith("act invoke")), c.uia.calls.join("|"));
+      const read = await c.run("app_op", { app: "desktop:calculator", op: "read_display" });
+      assert.match(out(read), /Display is 7/);
+      // an owner's tab title stays hidden in the snapshot an agent gets
+      const pad = await c.run("desktop_snapshot", { window: { cls: "Notepad" } });
+      assert.equal(out(pad).includes("owner-notes.txt"), false);
+      assert.equal(out(pad).includes("private owner text"), false);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("failures keep their code: no window is uia_no_window; Apprentice asks the owner and a denial touches nothing", async () => {
+    const c = await chain();
+    try {
+      const none = await c.run("desktop_snapshot", { window: { name: "NoSuchApp" } });
+      assert.match(out(none), /uia_no_window/);
+    } finally {
+      await c.done();
+    }
+    const d = await chain({ mode: "confirm", approved: false });
+    try {
+      const r = await d.run("app_op", { app: "desktop:calculator", op: "read_display" });
+      assert.match(out(r), /approval_denied/);
+      const a = await d.run("desktop_snapshot", { window: { name: "Calculator" } });
+      const ref = /\[?(e\d+)\]?[^\n]*num7Button/.exec(out(a))?.[1]!;
+      const act = await d.run("desktop_act", { window: { name: "Calculator" }, verb: "invoke", ref });
+      assert.match(out(act), /approval_denied/);
+      assert.equal(d.asked.length, 2, "one card for the op and one for the act");
+      assert.deepEqual(d.uia.calls.filter((x) => x.startsWith("act")), [], "nothing was touched");
+    } finally {
+      await d.done();
+    }
+  });
+
+  it("a node without a desktop (Linux): the tools are not offered, and a desktop:<app> call refuses cleanly", async () => {
+    const c = await chain({ desktop: "off" });
+    try {
+      assert.equal(c.host?.desktop, undefined);
+      const av = await c.reg.availability(c.ctx);
+      assert.ok(!av.available.some((t) => t.name.startsWith("desktop_")));
+      assert.ok(av.hidden.some((t) => t.name === "desktop_snapshot"));
+      const r = await c.run("app_op", { app: "desktop:calculator", op: "read_display" });
+      assert.match(out(r), /op_unavailable/);
+      assert.match(out(r), /no Windows desktop session on this node/);
+      // a forged desktop request from outside the tools is refused too
+      const direct = await paneCall(c.socketPath, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "snapshot", window: { name: "Calculator" } } });
+      assert.equal(direct.error?.data?.code, "E_UNAVAILABLE");
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("only a Windows node has a desktop; a SYSTEM node needs a named user; a helper that never starts leaves the layer undefined", async () => {
+    assert.equal(desktopSupported("linux"), false);
+    assert.equal(desktopSupported("darwin"), false);
+    assert.equal(desktopSupported("win32"), true);
+    assert.deepEqual(helperMode({ USERNAME: "ngomc" }), { mode: "direct" });
+    assert.equal(helperMode({ USERNAME: "HOST$" }), undefined);
+    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\ngomc" }), { mode: "task", user: "HOST\\ngomc" });
+    const never = helperLayer({ mode: "direct", start: async () => { throw new Error("no console user"); } });
+    assert.equal(await never.layer(), undefined);
+    await never.close();
+  });
+
+  it("desktopOpsFromSkills reads the uia read_ops of the app-driver skill by app name, uia ops only", async () => {
+    const dir = makeTempDir("trellis-desktop-skills-");
+    try {
+      const skillsDir = path.join(dir, "skills");
+      const sk = path.join(skillsDir, "app-driver-calculator");
+      fs.mkdirSync(path.join(sk, OPS_DIR), { recursive: true });
+      fs.writeFileSync(path.join(sk, "SKILL.md"), ["---", "name: app-driver-calculator", "description: Driver for the calculator", "version: 1.0.0", "app_origins:", "  - desktop:calculator", "app_kind: desktop", "read_ops:", "  - read_display", "---", "", "# Steps", "1. Read it."].join("\n"));
+      const v = validateAppOp({ kind: "uia", name: "read_display", description: "Read the calculator display", uia: { window: { name: "Calculator" }, steps: [{ verb: "readname", id: "CalculatorResults" }] } }, { isOwnOrigin: () => false });
+      assert.ok(v.ok, JSON.stringify(v));
+      fs.writeFileSync(path.join(sk, OPS_DIR, "read_display.json"), serializeAppOp((v as { op: never }).op));
+      const n = desktopOpsFromSkills({ skillsDir, ttlMs: 0 });
+      await n.refresh();
+      assert.deepEqual(n.ops("desktop:calculator").map((o) => o.name), ["read_display"]);
+      assert.deepEqual(n.ops("desktop:notepad"), []);
+      assert.deepEqual(n.ops("https://shop.example"), []);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -6,7 +6,8 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./controller": "./src/controller/index.ts"
+    "./controller": "./src/controller/index.ts",
+    "./desktop": "./src/desktop/index.ts"
   },
   "scripts": {
     "test": "node --test \"src/**/*.test.ts\""
