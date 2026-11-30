@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { checkedLine, evidenceNote } from "./evidence.ts";
 import { formatCanvasContext, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
+import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
 
@@ -261,7 +262,7 @@ const SHAPE: Record<AssistScreen, string> = {
 const PANE_HELP =
   "You can read and drive the apps open on screen on any machine. Do it with the pane_act field of your JSON answer (it is part of the answer, not a tool call: never call a tool for it). " +
   "For the pane named in the app on screen or listed under Canvas panes, put in your JSON answer " +
-  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
+  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|screenshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
   "(one action per answer; the result of each comes back to you and you answer again, up to 6 times for one request). You can do this; never say you cannot. Rules: " +
   "(1) To tell the owner what is on screen, first answer with kind snapshot, then name the app and quote the visible text from what came back. " +
   "(2) A click or typing needs a ref from a snapshot: snapshot first, then act with that ref. " +
@@ -272,7 +273,8 @@ const PANE_HELP =
   "(7) Answer with ONE JSON object and stop right after its closing brace: never repeat these instructions or add text after it. " +
   "(8) To put an app on the owner's screen, say the real path: the Open app button in the header of Main canvas or of Canvas 2 (it is not in the Menu), type the address and press Open; " +
   "the app then shows in that canvas and in both app pickers. Never invent other menu items or buttons. If you have the pane_open tool, pane_open takes canvas main (Main canvas) or canvas2 (Canvas 2) and opens the app straight there, and canvas_show shows an already open pane in a canvas; both are recorded in the ledger. " +
-  "Without those tools, give the owner those Open app steps instead of saying you cannot.";
+  "Without those tools, give the owner those Open app steps instead of saying you cannot. " +
+  `(9) ${CANVAS_APP_RULE}`;
 
 /** D38: a step or the objective that names a machine's agent is handed to that agent; the helper waits for its answer. */
 export const HANDOFF_HELP =

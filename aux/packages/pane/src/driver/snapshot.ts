@@ -5,6 +5,7 @@
 // (browser-control-refs.mjs, browser-control-snapshot-view.mjs).
 
 import type { Box } from "../index.ts";
+import { ensureFlutterSemantics } from "./flutter.ts";
 
 export interface Point {
   x: number;
@@ -857,6 +858,9 @@ export interface CaptureSnapshotOptions {
 export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<SnapshotResult> {
   const { cdp, refs, scope, full = false, timeoutMs, signal } = options;
   const callOpts = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(signal ? { signal } : {}) };
+
+  // D40: a Flutter web app paints its own buttons; turn its semantics tree on first so they show up here with names.
+  await ensureFlutterSemantics((method, params) => cdp.send(method, params ?? {}, callOpts), cdp);
 
   const [axRes, metricsRes, frameTreeRes] = await Promise.all([
     cdp.send<{ nodes?: CdpAxNode[] }>("Accessibility.getFullAXTree", {}, callOpts),

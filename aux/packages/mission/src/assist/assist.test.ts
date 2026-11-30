@@ -92,6 +92,17 @@ test("prompt tells the agent about its pane tools and lists the canvas panes", a
   assert.match(s.prompts[0]!, /node n_min pane p1 app mc https:\/\/mc\.test\//);
 });
 
+// D40: apps that paint their own controls (Google Earth / Flutter) are found and checked on a screenshot.
+test("D40: the pane rules say to find a canvas control on a screenshot before the click and check one after it", async () => {
+  const s = scripted(['{"say":"ok","patch":null}']);
+  await createAssist({ runTurn: s.runTurn }).ask({ screen: "operate", text: "click 3D", canvas: [{ node: "n_min", pane_id: "p1", app: "earth", url: "https://earth.google.com/web/" }] });
+  assert.match(s.prompts[0]!, /draws its own controls/);
+  assert.match(s.prompts[0]!, /screenshot and find the target on it with vision BEFORE you click/);
+  assert.match(s.prompts[0]!, /screenshot AFTER the click/);
+  assert.match(s.prompts[0]!, /Never judge a canvas click only by the URL or the snapshot changing/);
+  assert.match(s.prompts[0]!, /"kind": "snapshot\|screenshot\|click/);
+});
+
 test("a pane_act in the answer is routed to paneAct with the validated op, and the outcome is told to the owner", async () => {
   const s = scripted([JSON.stringify({ say: "Clicking Missions.", patch: null, pane_act: { node: "n_min", pane_id: "p1", kind: "click", ref: "e12", evil: 1, intent: "open missions" } })]);
   const ops: unknown[] = [];

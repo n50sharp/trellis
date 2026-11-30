@@ -404,6 +404,11 @@ test("chat work task: no app is needed, the agent turn gets the steps, the watch
   assert.match(prompt, /1\. Open the VAOS apps/);
   assert.match(prompt, /2\. Watch the load/);
   assert.match(prompt, /re-checks every 5 minutes/);
+  // D40: canvas-drawn apps are found and checked on a screenshot, never judged by URL/snapshot alone.
+  assert.match(prompt, /draws its own controls/);
+  assert.match(prompt, /screenshot and find the target on it with vision BEFORE you click/);
+  assert.match(prompt, /screenshot AFTER the click/);
+  assert.match(prompt, /Never judge a canvas click only by the URL or the snapshot changing/);
   assert.match(prompt, /the load is above 8/);
   assert.deepEqual(h.closed, []);
   // a watch job's first look is progress, not the end: the mission stays running while the watch lives

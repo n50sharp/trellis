@@ -20,6 +20,7 @@
 // R68); nothing is retried here (the T101 breaker decides).
 
 import type { minion } from "@trellis/fleet";
+import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
@@ -160,6 +161,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[]): string {
     lines.push(`This is a watch job: do the first look now. After you, the machine's agent re-checks every ${every} minutes and tells the owner in Agent Chat${report ? ` when ${report}` : ""}. Say in your result what you saw.`);
   } else if (report) lines.push(`Tell the owner when: ${report}`);
   for (const n of notes) lines.push(`Owner note: ${n}`);
+  lines.push(CANVAS_APP_RULE); // D40
   lines.push(PLAIN_REPLY); // R69: the owner reads this answer in Agent Chat
   lines.push(
     `Use the tools ${MISSION_TOOLS.join(", ")}. Record anything you find with mission_finding. ` +

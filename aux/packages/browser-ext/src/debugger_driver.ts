@@ -12,6 +12,7 @@ import {
 import { compactText, isSensitiveTarget } from "./sensitive.ts";
 import {
   type BoundRef,
+  ensureFlutterSemantics,
   isInteractiveRole,
   isRefFormat,
   normalizeRef,
@@ -281,6 +282,9 @@ export class DebuggerTabDriver {
 
   async snapshot(tabId: number, budget?: number | SnapshotBudgetKind): Promise<RenderedSnapshot> {
     const tabInfo = this.assertAttached(tabId);
+
+    // D40: a Flutter web app paints its own buttons; turn its semantics tree on first so they appear with names.
+    await ensureFlutterSemantics((method, params) => this.send(tabId, method, params as Record<string, unknown> | undefined), tabInfo);
 
     const axRes = await this.send(tabId, "Accessibility.getFullAXTree");
     const rawNodes = Array.isArray(axRes.nodes) ? (axRes.nodes as AXNode[]) : [];
