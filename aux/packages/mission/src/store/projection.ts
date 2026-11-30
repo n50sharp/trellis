@@ -20,6 +20,7 @@ export const MISSION_EVENT_KINDS = [
   "mission_archived",
   "mission_unarchived",
   "mission_updated",
+  "mission_deleted",
 ] as const;
 export type MissionEventKind = (typeof MISSION_EVENT_KINDS)[number];
 
@@ -187,6 +188,9 @@ export class MissionProjection {
         case "mission_updated":
           this.update(mission_id, payload, at);
           break;
+        case "mission_deleted":
+          this.remove(mission_id);
+          break;
       }
       return { applied: true, mission_id };
     } catch (err) {
@@ -309,6 +313,14 @@ export class MissionProjection {
     if (!m) throw new Reject(`mission ${mission_id} not found`);
     if (m.archived) throw new Reject(`mission ${mission_id} is already archived`);
     this.store.setArchived(mission_id, true, str(p, "by") ?? null, at);
+  }
+
+  /** R71: a real Delete. A running mission must be stopped (archived) first; the ledger marker stays for the audit record. */
+  private remove(mission_id: string): void {
+    const m = this.store.get(mission_id);
+    if (!m) throw new Reject(`mission ${mission_id} not found`);
+    if (m.state === "running") throw new Reject(`cannot delete a running mission: archive it first, which stops it`);
+    this.store.deleteMission(mission_id);
   }
 
   private unarchive(mission_id: string, p: P, at: string): void {

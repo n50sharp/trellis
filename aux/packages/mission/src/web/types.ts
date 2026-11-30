@@ -112,6 +112,15 @@ export interface CleanupMissionsResult {
   mission_ids: string[];
 }
 
+export interface DeleteMissionResult {
+  mission_id: string;
+}
+
+export interface DeleteArchivedResult {
+  deleted: number;
+  mission_ids: string[];
+}
+
 export interface MissionWebService {
   listMissions(opts?: { includeArchived?: boolean }): Promise<MissionRecord[]> | MissionRecord[];
   createMission(
@@ -156,6 +165,13 @@ export interface MissionWebService {
     input: { keep?: string[] },
     actor?: string,
   ): Promise<CleanupMissionsResult> | CleanupMissionsResult;
+  /**
+   * R71: a real Delete (DELETE /mission/api/missions/<id>). The mission leaves every list for good; the audit ledger
+   * keeps a mission_deleted marker. A running mission is refused (E_CONFLICT).
+   */
+  deleteMission?(missionId: string, actor?: string): Promise<DeleteMissionResult> | DeleteMissionResult;
+  /** R71: "Delete all archived" (POST /mission/api/missions/delete-archived). */
+  deleteArchivedMissions?(actor?: string): Promise<DeleteArchivedResult> | DeleteArchivedResult;
 }
 
 export class MissionWebError extends Error {

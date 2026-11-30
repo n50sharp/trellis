@@ -187,6 +187,50 @@ function setStatePill(node, missionState) {
   node.className = `status-pill state-${missionState || "draft"}`;
 }
 
+/** R70: a mission's state in plain words (the Start bar and the pill say the same words). */
+export const STATE_WORDS = {
+  draft: "Draft",
+  planned: "Planned",
+  running: "Running",
+  blocked: "Blocked",
+  judging: "Checking result",
+  done: "Done",
+  failed: "Failed",
+};
+
+export function missionStateWord(state) {
+  return STATE_WORDS[state] ?? (state ? String(state) : "No mission");
+}
+
+/**
+ * R70: can the selected mission start, and if not, why in a sentence. A draft is planned first, then started.
+ * Returns { word, canStart, reason, hint }: `reason` explains a disabled Start, `hint` is a note beside an enabled one.
+ */
+export function startAvailability(mission, { sampleMode = false } = {}) {
+  if (!mission) return { word: "No mission", canStart: false, reason: "Pick or create a mission first.", hint: "" };
+  const word = missionStateWord(mission.state);
+  if (sampleMode) return { word, canStart: false, reason: "This is sample data. Connect to the node to start a real mission.", hint: "" };
+  if (mission.archived) return { word, canStart: false, reason: "This mission is archived. Restore it to start it.", hint: "" };
+  switch (mission.state) {
+    case "draft":
+      return { word, canStart: true, reason: "", hint: mission.plan_error ? "Planning failed last time; Start tries again." : "It is planned first, then started." };
+    case "planned":
+      return { word, canStart: true, reason: "", hint: "The plan is ready." };
+    case "running":
+      return { word, canStart: false, reason: "It is already running.", hint: "" };
+    case "blocked":
+      return { word, canStart: false, reason: "It is blocked and waiting for you. Open Plan & approvals.", hint: "" };
+    case "judging":
+      return { word, canStart: false, reason: "The result is being checked. It finishes by itself.", hint: "" };
+    case "done":
+      return { word, canStart: false, reason: "It is finished. Create a new mission to run it again.", hint: "" };
+    case "failed":
+      return { word, canStart: false, reason: "It failed and cannot be restarted. Create a new mission to try again.", hint: "" };
+    default:
+      return { word, canStart: false, reason: "This mission cannot start from its current state.", hint: "" };
+  }
+}
+
 function renderAlertsTab(el, ctx = {}) {
   const doc = el.ownerDocument;
   const base = ctx.apiBase ?? API_BASE;
@@ -251,6 +295,70 @@ async function loadOptionalModule(specifier, exportName) {
   }
 }
 
+/**
+ * D35: Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
+ * same is-maximized panel class as card-size.mjs; that module only knows the three canvas/terminal cards by id, so the
+ * Agent Chat's own two-state toggle lives here. The panel then spans the whole shell and the left column is hidden by
+ * CSS (display only, its iframes are never removed). The same helper is in minion-operate.mjs for the minion page.
+ */
+function assistIcon(doc, restore) {
+  const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
+  const svg = mk("svg");
+  for (const [k, v] of [["width", "14"], ["height", "14"], ["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) {
+    svg.setAttribute(k, v);
+  }
+  const rect = mk("rect");
+  const dims = restore ? [["x", "7"], ["y", "4"], ["width", "13"], ["height", "13"], ["rx", "2"]] : [["x", "4"], ["y", "4"], ["width", "16"], ["height", "16"], ["rx", "2"]];
+  for (const [k, v] of dims) rect.setAttribute(k, v);
+  svg.append(rect);
+  if (restore) {
+    const path = mk("path");
+    path.setAttribute("d", "M4 9v10a1 1 0 0 0 1 1h10");
+    svg.append(path);
+  }
+  return svg;
+}
+
+export function mountAssistMaximize(doc, panel, shell) {
+  if (!panel) return null;
+  const btn = doc.createElement("button");
+  btn.type = "button";
+  btn.className = "card-size-btn card-size-maximize assist-maximize-btn";
+  btn.dataset.cardId = "assist";
+  btn.dataset.cardAction = "maximize";
+  let on = false;
+  const sync = () => {
+    const label = on ? "Restore Agent Chat" : "Maximize Agent Chat";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    btn.title = label;
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.replaceChildren(assistIcon(doc, on));
+    for (const [node, cls] of [[panel, "is-maximized"], [shell, "assist-maximized"]]) {
+      if (!node?.classList) continue;
+      if (on) node.classList.add(cls);
+      else node.classList.remove(cls);
+    }
+  };
+  const onClick = () => {
+    on = !on;
+    sync();
+  };
+  btn.addEventListener("click", onClick);
+  sync();
+  panel.append(btn);
+  return {
+    isMaximized: () => on,
+    restore() {
+      on = false;
+      sync();
+    },
+    destroy() {
+      btn.removeEventListener?.("click", onClick);
+    },
+  };
+}
+
 export function mountOperate(rootOrDoc, opts = {}) {
   ensureHtmlCollectionSome();
   const doc = rootOrDoc?.ownerDocument ?? rootOrDoc ?? (typeof document !== "undefined" ? document : null);
@@ -297,6 +405,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
     operateMenu: getById("operate-menu"),
     menuArchiveBtn: getById("menu-archive-mission-btn"),
     menuCleanupBtn: getById("menu-cleanup-missions-btn"),
+    menuDeleteBtn: getById("menu-delete-mission-btn"),
+    menuDeleteArchivedBtn: getById("menu-delete-archived-btn"),
+    startBtn: getById("start-mission-btn"),
+    startState: getById("start-state"),
+    startReason: getById("start-reason"),
+    deleteDialogBackdrop: getById("delete-dialog-backdrop"),
+    deleteDialogTitle: getById("delete-dialog-title"),
+    deleteDialogMessage: getById("delete-dialog-message"),
+    deleteDialogError: getById("delete-dialog-error"),
+    deleteCancelBtn: getById("delete-cancel-btn"),
+    deleteConfirmBtn: getById("delete-confirm-btn"),
     menuResetBtn: getById("menu-reset-btn"),
     menuConnectBrowserBtn: getById("menu-connect-browser-btn"),
     archiveDialogBackdrop: getById("archive-dialog-backdrop"),
@@ -379,6 +498,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     archiving: false,
     cleanupOpen: false,
     cleaning: false,
+    starting: false,
+    /** R71: "one" (the selected mission) or "archived" (every archived mission) while the Delete dialog is open */
+    deleteMode: "",
+    deleteArchivedCount: 0,
+    deleting: false,
     restoring: false,
     resetOpen: false,
     resetting: false,
@@ -797,6 +921,214 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
+  // ---- R70: Start bar ----
+  function renderStartBar() {
+    const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode });
+    const stateNow = state.selectedMission?.state || "";
+    if (el.startState) {
+      el.startState.textContent = a.word;
+      el.startState.className = `start-state state-${stateNow || "draft"}`;
+    }
+    if (el.startBtn) {
+      el.startBtn.disabled = !a.canStart || state.starting;
+      if (state.starting) el.startBtn.textContent = state.startingWord || "Starting...";
+      else el.startBtn.textContent = "Start mission";
+      el.startBtn.setAttribute?.("title", a.canStart ? "Start this mission" : a.reason);
+    }
+    if (el.startReason && !state.starting) {
+      el.startReason.textContent = a.canStart ? a.hint : a.reason;
+      el.startReason.className = "start-reason";
+    }
+  }
+
+  function setStartNote(text, isError = false) {
+    if (!el.startReason) return;
+    el.startReason.textContent = text || "";
+    el.startReason.className = isError ? "start-reason is-error" : "start-reason";
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** A draft mission: send the existing edit path (same text) so the overlord plans it, then wait until it is planned. */
+  async function planDraft(mission) {
+    const text = String(mission.text || mission.objective || "").trim();
+    if (!text) throw new Error("This mission has no text to plan from. Open its setup and add one.");
+    const id = encodeURIComponent(mission.mission_id);
+    await apiJson(doFetch, `${apiBase}/missions/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const pollMs = opts.startPollMs ?? 1000;
+    const deadline = Date.now() + (opts.startTimeoutMs ?? 120000);
+    for (;;) {
+      const got = await apiJson(doFetch, `${apiBase}/missions/${id}`, { headers: { Accept: "application/json" } });
+      const m = got?.mission ?? got;
+      if (m?.state && m.state !== "draft") return m;
+      if (m?.plan_error) throw new Error(`Planning did not finish: ${m.plan_error}`);
+      if (Date.now() > deadline) throw new Error("Planning is taking long. Try Start again in a moment.");
+      await sleep(pollMs);
+    }
+  }
+
+  async function startSelectedMission() {
+    const mission = state.selectedMission;
+    if (!doFetch || !mission || state.starting || state.sampleMode) return false;
+    if (!startAvailability(mission).canStart) return false;
+    const missionId = mission.mission_id;
+    state.starting = true;
+    state.startingWord = mission.state === "draft" ? "Planning..." : "Starting...";
+    renderStartBar();
+    setStartNote(mission.state === "draft" ? "Planning the mission first..." : "Starting...");
+    try {
+      if (mission.state === "draft") {
+        await planDraft(mission);
+        state.startingWord = "Starting...";
+        renderStartBar();
+        setStartNote("Planned. Starting...");
+      }
+      await apiJson(doFetch, `${apiBase}/${encodeURIComponent(missionId)}/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      state.starting = false;
+      await refresh(missionId);
+      return true;
+    } catch (err) {
+      state.starting = false;
+      renderStartBar();
+      setStartNote(err?.rawMessage || (err instanceof Error ? err.message : String(err)), true);
+      return false;
+    } finally {
+      state.starting = false;
+      state.startingWord = "";
+    }
+  }
+
+  /** Keep the selected mission's state live (it moves while it runs): one small GET every few seconds. */
+  async function pollSelectedMission() {
+    if (!doFetch || !state.selectedId || state.sampleMode || state.starting) return;
+    const id = state.selectedId;
+    try {
+      const got = await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+      const m = got?.mission;
+      if (!m || state.selectedId !== id || !state.selectedMission) return;
+      if (m.state === state.selectedMission.state && Boolean(m.archived) === Boolean(state.selectedMission.archived)) return;
+      state.selectedMission = { ...state.selectedMission, ...m };
+      state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
+      setStatePill(el.missionState, state.selectedMission.state || "");
+      renderStartBar();
+      renderMissionPicker();
+    } catch {
+      /* the next tick tries again */
+    }
+  }
+  const statePollMs = opts.statePollMs ?? 4000;
+  const stateTimer = statePollMs > 0 && typeof setInterval === "function" ? setInterval(() => void pollSelectedMission(), statePollMs) : null;
+  stateTimer?.unref?.();
+
+  // ---- R71: a real Delete (one mission, or every archived one), always behind a confirm dialog ----
+  function setDeleteDialogError(text) {
+    if (!el.deleteDialogError) return;
+    el.deleteDialogError.textContent = text || "";
+    el.deleteDialogError.hidden = !text;
+  }
+
+  function canDeleteSelected() {
+    return Boolean(state.selectedId) && !state.sampleMode && state.selectedMission?.state !== "running";
+  }
+
+  function setDeleteDialogOpen(open, mode = "one") {
+    const wantOpen = Boolean(open);
+    state.deleteMode = wantOpen ? mode : "";
+    if (el.deleteDialogBackdrop) el.deleteDialogBackdrop.hidden = !wantOpen;
+    if (!wantOpen) {
+      setDeleteDialogError("");
+      return;
+    }
+    if (mode === "one") {
+      if (el.deleteDialogTitle) el.deleteDialogTitle.textContent = "Delete mission";
+      if (el.deleteDialogMessage) {
+        el.deleteDialogMessage.textContent = `Delete "${missionLabel(state.selectedMission)}" for good? It disappears from every list and cannot be restored. The audit record keeps a note that it was deleted.`;
+      }
+      if (el.deleteConfirmBtn) {
+        el.deleteConfirmBtn.disabled = false;
+        el.deleteConfirmBtn.textContent = "Delete";
+      }
+    } else {
+      if (el.deleteDialogTitle) el.deleteDialogTitle.textContent = "Delete all archived";
+      const n = state.deleteArchivedCount;
+      if (el.deleteDialogMessage) {
+        el.deleteDialogMessage.textContent =
+          n === 0
+            ? "There are no archived missions to delete."
+            : `Delete ${n} archived ${n === 1 ? "mission" : "missions"} for good? They disappear from every list and cannot be restored. The audit record keeps a note for each.`;
+      }
+      if (el.deleteConfirmBtn) {
+        el.deleteConfirmBtn.disabled = n === 0;
+        el.deleteConfirmBtn.textContent = n === 0 ? "Delete" : n === 1 ? "Delete 1 mission" : `Delete ${n} missions`;
+      }
+    }
+  }
+
+  /** How many archived missions "Delete all archived" will remove (the list API with include_archived=1; running ones stay). */
+  async function countArchived() {
+    if (!doFetch) return 0;
+    try {
+      const data = await apiJson(doFetch, `${apiBase}/missions?include_archived=1`, { headers: { Accept: "application/json" } });
+      return (Array.isArray(data?.missions) ? data.missions : []).filter((m) => m.archived && m.state !== "running").length;
+    } catch {
+      return 0;
+    }
+  }
+
+  async function openDeleteArchivedDialog() {
+    if (state.sampleMode) return;
+    state.deleteArchivedCount = await countArchived();
+    setDeleteDialogOpen(true, "archived");
+  }
+
+  async function submitDelete() {
+    if (!doFetch || state.deleting || state.sampleMode || !state.deleteMode) return false;
+    const mode = state.deleteMode;
+    if (mode === "one" && !state.selectedId) return false;
+    state.deleting = true;
+    setButtonLoading(el.deleteConfirmBtn, true);
+    if (el.deleteCancelBtn) el.deleteCancelBtn.disabled = true;
+    pageLoader.start();
+    setDeleteDialogError("");
+    try {
+      if (mode === "one") {
+        await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(state.selectedId)}`, {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        });
+      } else {
+        await apiJson(doFetch, `${apiBase}/missions/delete-archived`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+        });
+      }
+      setDeleteDialogOpen(false);
+      await refresh(mode === "one" ? "__newest__" : state.selectedId);
+      return true;
+    } catch (err) {
+      setDeleteDialogError(err?.rawMessage || (err instanceof Error ? err.message : String(err)));
+      return false;
+    } finally {
+      state.deleting = false;
+      pageLoader.stop();
+      setButtonLoading(el.deleteConfirmBtn, false);
+      if (el.deleteCancelBtn) el.deleteCancelBtn.disabled = false;
+    }
+  }
+
+  // ---- D35: Agent Chat maximize (no minimize), the same button look and is-maximized class as the other cards ----
+  const assistMaxHandle = mountAssistMaximize(doc, getById("assist-panel"), doc.querySelector?.(".operate-shell") ?? getById("operate-root"));
+
+
   async function submitReset() {
     if (!doFetch || state.resetting) return false;
     state.resetting = true;
@@ -1199,6 +1531,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
     const mountFlowFn = opts.mountFlowNav ?? (await loadOptionalModule("./flow-nav.mjs", "mountFlowNav"));
     if (el.flowSlot && mountFlowFn) {
+      // one step bar only: every mission switch mounts a new one, so the old one goes first (they used to pile up)
+      if (typeof el.flowSlot.replaceChildren === "function") el.flowSlot.replaceChildren();
       mountFlowFn(el.flowSlot, { current: "operate", missionId: state.selectedId, apiBase, fetch: slotFetch });
     }
   }
@@ -1255,6 +1589,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }).catch(() => null);
     }
     setStatePill(el.missionState, state.selectedMission?.state || "");
+    if (el.menuDeleteBtn) el.menuDeleteBtn.disabled = !canDeleteSelected();
+    if (el.menuDeleteArchivedBtn) el.menuDeleteArchivedBtn.disabled = state.sampleMode;
+    renderStartBar();
     renderMissionPicker();
 
     if (state.sampleMode) {
@@ -1501,6 +1838,27 @@ export function mountOperate(rootOrDoc, opts = {}) {
       setCleanupDialogOpen(false);
     }
   });
+  el.startBtn?.addEventListener("click", () => {
+    void startSelectedMission();
+  });
+  el.menuDeleteBtn?.addEventListener("click", () => {
+    if (!canDeleteSelected()) return;
+    setMenuOpen(false);
+    setDeleteDialogOpen(true, "one");
+  });
+  el.menuDeleteArchivedBtn?.addEventListener("click", () => {
+    setMenuOpen(false);
+    void openDeleteArchivedDialog();
+  });
+  el.deleteCancelBtn?.addEventListener("click", () => {
+    if (!state.deleting) setDeleteDialogOpen(false);
+  });
+  el.deleteConfirmBtn?.addEventListener("click", () => {
+    void submitDelete();
+  });
+  el.deleteDialogBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.deleteDialogBackdrop && !state.deleting) setDeleteDialogOpen(false);
+  });
   el.menuResetBtn?.addEventListener("click", () => {
     setMenuOpen(false);
     setResetDialogOpen(true);
@@ -1558,6 +1916,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (browserUi.open) setBrowserDialogOpen(false);
     else if (state.archiveOpen && !state.archiving) setArchiveDialogOpen(false);
     else if (state.cleanupOpen && !state.cleaning) setCleanupDialogOpen(false);
+    else if (state.deleteMode && !state.deleting) setDeleteDialogOpen(false);
     else if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
     else if (state.drawerOpen) setDrawerOpen(false);
@@ -1620,6 +1979,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     setCleanupDialogOpen,
     submitCleanup,
     restoreSelectedMission,
+    startSelectedMission,
+    setDeleteDialogOpen,
+    submitDelete,
+    assistMaximize: assistMaxHandle,
     setResetDialogOpen,
     submitReset,
     state: () => ({ ...state }),
@@ -1629,6 +1992,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
       keyTarget?.removeEventListener?.("click", onDocClick);
       win?.removeEventListener?.("message", onMessage);
+      if (stateTimer) clearInterval(stateTimer);
+      assistMaxHandle?.destroy?.();
       kanbanHandle?.close?.();
       modeHandle?.destroy?.();
       stopHandle?.close?.();

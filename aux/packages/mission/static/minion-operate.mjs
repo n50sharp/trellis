@@ -156,6 +156,71 @@ export function mountMinionCardSize(doc, byId) {
   return handle ? { ...handle, destroy() { for (const o of observers) o.disconnect?.(); destroy?.call(handle); } } : handle;
 }
 
+/**
+ * D35: Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
+ * same maximized panel class as card-size.mjs; that module only knows the three canvas/terminal cards by id, so the
+ * Agent Chat's own two-state toggle lives here. The panel then spans the whole shell and the left column is hidden by
+ * CSS (display only, its iframes are never removed). Same helper as in operate.mjs (that module mounts itself on import,
+ * so the minion page cannot import it).
+ */
+function assistIcon(doc, restore) {
+  const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
+  const svg = mk("svg");
+  for (const [k, v] of [["width", "14"], ["height", "14"], ["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) {
+    svg.setAttribute(k, v);
+  }
+  const rect = mk("rect");
+  const dims = restore ? [["x", "7"], ["y", "4"], ["width", "13"], ["height", "13"], ["rx", "2"]] : [["x", "4"], ["y", "4"], ["width", "16"], ["height", "16"], ["rx", "2"]];
+  for (const [k, v] of dims) rect.setAttribute(k, v);
+  svg.append(rect);
+  if (restore) {
+    const path = mk("path");
+    path.setAttribute("d", "M4 9v10a1 1 0 0 0 1 1h10");
+    svg.append(path);
+  }
+  return svg;
+}
+
+export function mountAssistMaximize(doc, panel, shell) {
+  if (!panel) return null;
+  const btn = doc.createElement("button");
+  btn.type = "button";
+  btn.className = "card-size-btn card-size-maximize assist-maximize-btn";
+  btn.dataset.cardId = "assist";
+  btn.dataset.cardAction = "maximize";
+  let on = false;
+  const sync = () => {
+    const label = on ? "Restore Agent Chat" : "Maximize Agent Chat";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    btn.title = label;
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.replaceChildren(assistIcon(doc, on));
+    for (const [node, cls] of [[panel, "is-maximized"], [shell, "assist-maximized"]]) {
+      if (!node?.classList) continue;
+      if (on) node.classList.add(cls);
+      else node.classList.remove(cls);
+    }
+  };
+  const onClick = () => {
+    on = !on;
+    sync();
+  };
+  btn.addEventListener("click", onClick);
+  sync();
+  panel.append(btn);
+  return {
+    isMaximized: () => on,
+    restore() {
+      on = false;
+      sync();
+    },
+    destroy() {
+      btn.removeEventListener?.("click", onClick);
+    },
+  };
+}
+
 /** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, pollMs }. pollMs 0 turns the refresh timer off. */
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
@@ -585,6 +650,8 @@ export function mountMinionOperate(opts = {}) {
   // overlord's three cards by id (main, terminal, second); the minion's bottom-right panel is Assigned tasks, so it is
   // mounted as the "second" card and its labels are renamed below.
   const cardSizeHandle = mountMinionCardSize(doc, byId);
+  // D35: Agent Chat gets a maximize button (no minimize); the panel then spans the whole shell.
+  const assistMaxHandle = mountAssistMaximize(doc, byId("assist-panel"), doc.querySelector?.(".operate-shell") ?? byId("operate-root"));
 
   // Agent Chat: the shared panel, a fixed box with its input at the bottom.
   let assistHandle = null;
@@ -630,8 +697,10 @@ export function mountMinionOperate(opts = {}) {
       openApp?.close?.();
       assistHandle?.close?.();
       cardSizeHandle?.destroy?.();
+      assistMaxHandle?.destroy?.();
     },
     cardSize: cardSizeHandle,
+    assistMaximize: assistMaxHandle,
   };
 }
 

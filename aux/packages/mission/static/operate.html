@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="./loading.css" />
     <link rel="stylesheet" href="./startup.css" />
     <link rel="stylesheet" href="./operate.css" />
+    <link rel="stylesheet" href="./start-bar.css" />
   </head>
   <body>
     <div id="flow-slot"></div>
@@ -65,6 +66,8 @@
             <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
             <button id="menu-archive-mission-btn" type="button" class="menu-item" role="menuitem">Archive this mission</button>
             <button id="menu-cleanup-missions-btn" type="button" class="menu-item" role="menuitem">Clean up old missions...</button>
+            <button id="menu-delete-mission-btn" type="button" class="menu-item menu-item-danger" role="menuitem">Delete this mission...</button>
+            <button id="menu-delete-archived-btn" type="button" class="menu-item menu-item-danger" role="menuitem">Delete all archived...</button>
             <div class="menu-divider" role="separator"></div>
             <div class="menu-group" role="group" aria-label="Settings">
               <div class="menu-group-label">Settings</div>
@@ -106,6 +109,13 @@
       <div class="stage-notes" aria-label="Status">
         <div id="stop-slot"></div>
       </div>
+    </div>
+
+    <!-- R70: the Start button for the selected mission, with its state in plain words next to it -->
+    <div id="start-bar" class="start-bar card" role="group" aria-label="Start the selected mission">
+      <button id="start-mission-btn" type="button" class="btn btn-primary" disabled>Start mission</button>
+      <span id="start-state" class="start-state state-draft" role="status" aria-live="polite">No mission</span>
+      <span id="start-reason" class="start-reason" aria-live="polite"></span>
     </div>
 
     <p id="operate-feedback" class="feedback-line" aria-live="polite" hidden></p>
@@ -213,6 +223,25 @@
         <div class="dialog-actions">
           <button id="cleanup-cancel-btn" type="button" class="btn btn-small">Cancel</button>
           <button id="cleanup-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="delete-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="delete-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-dialog-title"
+        aria-describedby="delete-dialog-message"
+      >
+        <h2 id="delete-dialog-title">Delete mission</h2>
+        <p id="delete-dialog-message">Delete this mission for good?</p>
+        <p id="delete-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="delete-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="delete-confirm-btn" type="button" class="btn btn-small btn-danger">Delete</button>
         </div>
       </section>
     </div>

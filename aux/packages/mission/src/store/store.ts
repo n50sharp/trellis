@@ -460,6 +460,13 @@ export class MissionStore {
     ).run(archived ? 1 : 0, archived ? at : null, archived ? by : null, at, missionId);
   }
 
+  /** R71: remove a mission and everything derived for it (plan steps, modes). The ledger keeps its events and a mission_deleted marker. */
+  deleteMission(missionId: string): void {
+    this.stmt("DELETE FROM mission_tasks WHERE mission_id = ?").run(missionId);
+    this.stmt("DELETE FROM mission_modes WHERE mission_id = ?").run(missionId);
+    this.stmt("DELETE FROM missions WHERE mission_id = ?").run(missionId);
+  }
+
   /** Replace the mission's planned steps with a new plan revision. */
   setPlan(missionId: string, revision: number, plannedBy: string | null, steps: Omit<MissionTask, "mission_id">[], at: string): void {
     this.stmt("UPDATE missions SET plan_revision = ?, planned_by = ?, updated_at = ? WHERE mission_id = ?").run(

@@ -1,7 +1,14 @@
 // Tests for /mission/ HTTP routes (spec 009 design decisions 5, 7; scenarios 1, 8; tasks.md T105).
 import assert from "node:assert/strict";
 import http from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import type { LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
+import { Missions } from "../store/api.ts";
+import { MissionStore } from "../store/store.ts";
+import type { MissionEvent } from "../store/projection.ts";
 
 import {
   MissionWebError,
@@ -325,4 +332,172 @@ test("GET /mission/api/changes serves the T149 shape; unknown /mission/api/* sta
   const body = (await r.json()) as { changes: { proposal_id: string }[] };
   assert.deepEqual(body.changes.map((c) => c.proposal_id), ["c", "a"]);
   assert.equal((await fetch(`${baseUrl}/mission/api/nope`)).status, 404);
+});
+
+// R70 / R71 (v0.10.15): the Operation page's Start button, real Delete, "Delete all archived", Archive for a judging mission.
+async function withMissionStoreServer(): Promise<{ baseUrl: string; api: Missions; events: MissionEvent[]; cleanup: () => void }> {
+  const dir = mkdtempSync(join(tmpdir(), "mission-routes-r70-"));
+  const events: MissionEvent[] = [];
+  let i = 0;
+  let t = Date.parse("2026-11-30T10:00:00Z");
+  const api = new Missions({
+    store: new MissionStore(join(dir, "fleet.db")),
+    append: async (input: LedgerAppendEventInput[]): Promise<LedgerAppendReceipt[]> =>
+      input.map((e) => {
+        const seq = events.length + 1;
+        const ts = new Date((t += 1000)).toISOString();
+        events.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts, payload: structuredClone(e.payload) });
+        return { seq, event_id: `ev-${seq}`, hash: `h${seq}`, ts };
+      }),
+    newId: () => `m-${String(++i).padStart(4, "0")}`,
+    now: () => new Date((t += 1000)),
+  });
+  const rec = (m: unknown) => m as MissionRecord;
+  const svc: MissionWebService = {
+    listMissions: (opts) => api.list(opts?.includeArchived ? { includeArchived: true } : {}).missions as unknown as MissionRecord[],
+    createMission: (input, actor) => api.create({ text: input.text, name: input.name, by: actor }) as unknown as Promise<{ mission: MissionRecord }>,
+    getPlan: (id) => {
+      try {
+        const { mission, tasks } = api.get({ mission_id: id });
+        return { mission: rec(mission), plan: mission.plan_revision > 0 ? ({ mission_id: id, revision: mission.plan_revision, steps: tasks } as unknown as MissionPlan) : null };
+      } catch {
+        return null;
+      }
+    },
+    editPlan: () => ({ revision: 1 }),
+    // like the overlord: only a planned mission starts
+    startMission: async (id, actor) => {
+      const m = api.get({ mission_id: id }).mission;
+      if (m.state !== "planned") throw new MissionWebError("E_CONFLICT", `mission ${id} is ${m.state}; only a planned mission can start`);
+      await api.transition({ mission_id: id, to: "running", by: actor });
+      return { mission_id: id, state: "running", task_ids: [] };
+    },
+    archiveMission: async (id, actor) => (await api.archive({ mission_id: id, by: actor })) as unknown as { mission: MissionRecord },
+    unarchiveMission: async (id, actor) => (await api.unarchive({ mission_id: id, by: actor })) as unknown as { mission: MissionRecord },
+    updateMission: async (id, input, actor) => {
+      // the overlord re-plans a draft after an edit; here the plan lands at once
+      const r = (await api.update({ mission_id: id, ...(input as object), by: actor } as never)) as unknown as { mission: MissionRecord };
+      await api.record("mission_planned", { mission_id: id, revision: r.mission.plan_revision + 1, steps: [{ step_no: 1, instruction: "go", assignee: "minion:n1", app_origin: "http://app.example.test:4173" }], by: "overlord" });
+      await api.transition({ mission_id: id, to: "planned", by: actor });
+      return { mission: rec(api.get({ mission_id: id }).mission) };
+    },
+    deleteMission: async (id, actor) => api.delete({ mission_id: id, by: actor }),
+    deleteArchivedMissions: async (actor) => api.deleteArchived({ by: actor }),
+  };
+  const server = http.createServer();
+  mountMissionRoutes(server, { service: svc });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  openServers.push(server);
+  return {
+    baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    api,
+    events,
+    cleanup: () => {
+      api.store.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+const jsonPost = (url: string, body: unknown = {}, method = "POST") =>
+  fetch(url, { method, headers: { "Content-Type": "application/json", "Trellis-Login": "cheng" }, body: method === "DELETE" ? undefined : JSON.stringify(body) });
+
+test("start route: a planned mission starts running; a draft is planned first (edit path) and then starts", async () => {
+  const ctx = await withMissionStoreServer();
+  try {
+    const planned = (await ctx.api.create({ text: "planned one" })).mission;
+    await ctx.api.record("mission_planned", { mission_id: planned.mission_id, revision: 1, steps: [{ step_no: 1, instruction: "go", assignee: "minion:n1", app_origin: "http://app.example.test:4173" }], by: "overlord" });
+    await ctx.api.transition({ mission_id: planned.mission_id, to: "planned" });
+    const ok = await jsonPost(`${ctx.baseUrl}/mission/api/${planned.mission_id}/start`);
+    assert.equal(ok.status, 200);
+    assert.equal(((await ok.json()) as StartMissionResult).state, "running");
+    assert.equal(ctx.api.get({ mission_id: planned.mission_id }).mission.state, "running");
+
+    const draft = (await ctx.api.create({ text: "draft one" })).mission;
+    const refused = await jsonPost(`${ctx.baseUrl}/mission/api/${draft.mission_id}/start`);
+    assert.equal(refused.status, 409, "a draft cannot start before it is planned");
+    const edit = await jsonPost(`${ctx.baseUrl}/mission/api/missions/${draft.mission_id}`, { text: "draft one" }, "PATCH");
+    assert.equal(edit.status, 200);
+    assert.equal(ctx.api.get({ mission_id: draft.mission_id }).mission.state, "planned");
+    const started = await jsonPost(`${ctx.baseUrl}/mission/api/${draft.mission_id}/start`);
+    assert.equal(started.status, 200);
+    assert.equal(ctx.api.get({ mission_id: draft.mission_id }).mission.state, "running");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("DELETE /missions/:id removes the mission from GET /missions and include_archived, and the ledger keeps mission_deleted", async () => {
+  const ctx = await withMissionStoreServer();
+  try {
+    const a = (await ctx.api.create({ text: "to delete" })).mission;
+    const b = (await ctx.api.create({ text: "to keep" })).mission;
+    await ctx.api.archive({ mission_id: a.mission_id });
+    const del = await fetch(`${ctx.baseUrl}/mission/api/missions/${a.mission_id}`, { method: "DELETE", headers: { "Trellis-Login": "cheng" } });
+    assert.equal(del.status, 200);
+    assert.equal(((await del.json()) as { mission_id: string }).mission_id, a.mission_id);
+    for (const q of ["", "?include_archived=1"]) {
+      const list = (await (await fetch(`${ctx.baseUrl}/mission/api/missions${q}`)).json()) as { missions: MissionRecord[] };
+      assert.deepEqual(list.missions.map((m) => m.mission_id), [b.mission_id], `list${q}`);
+    }
+    assert.equal((await fetch(`${ctx.baseUrl}/mission/api/missions/${a.mission_id}`)).status, 404);
+    const marker = ctx.events.find((e) => e.kind === "mission_deleted");
+    assert.ok(marker);
+    assert.equal((marker!.payload as Record<string, unknown>).by, "human:cheng");
+    assert.ok(ctx.events.some((e) => e.kind === "mission_created" && (e.payload as Record<string, unknown>).mission_id === a.mission_id));
+    // deleting it again is a plain 404; a running mission is refused with 409
+    assert.equal((await fetch(`${ctx.baseUrl}/mission/api/missions/${a.mission_id}`, { method: "DELETE" })).status, 404);
+    await ctx.api.record("mission_planned", { mission_id: b.mission_id, revision: 1, steps: [{ step_no: 1, instruction: "go", assignee: "minion:n1", app_origin: "http://app.example.test:4173" }], by: "overlord" });
+    await ctx.api.transition({ mission_id: b.mission_id, to: "planned" });
+    await ctx.api.transition({ mission_id: b.mission_id, to: "running" });
+    assert.equal((await fetch(`${ctx.baseUrl}/mission/api/missions/${b.mission_id}`, { method: "DELETE" })).status, 409);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("POST /missions/delete-archived deletes every archived mission and no other", async () => {
+  const ctx = await withMissionStoreServer();
+  try {
+    const ids: string[] = [];
+    for (const t of ["a", "b", "c"]) ids.push((await ctx.api.create({ text: `mission ${t}` })).mission.mission_id);
+    await ctx.api.archive({ mission_id: ids[0]! });
+    await ctx.api.archive({ mission_id: ids[1]! });
+    const res = await jsonPost(`${ctx.baseUrl}/mission/api/missions/delete-archived`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { deleted: number; mission_ids: string[] };
+    assert.equal(body.deleted, 2);
+    assert.deepEqual(body.mission_ids.sort(), [ids[0]!, ids[1]!]);
+    const list = (await (await fetch(`${ctx.baseUrl}/mission/api/missions?include_archived=1`)).json()) as { missions: MissionRecord[] };
+    assert.deepEqual(list.missions.map((m) => m.mission_id), [ids[2]!]);
+    assert.equal(ctx.events.filter((e) => e.kind === "mission_deleted").length, 2);
+    assert.equal((await fetch(`${ctx.baseUrl}/mission/api/missions/delete-archived`, { method: "GET" })).status, 405);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("POST /missions/:id/archive works for a mission stuck in judging", async () => {
+  const ctx = await withMissionStoreServer();
+  try {
+    const a = (await ctx.api.create({ text: "stuck in judging" })).mission;
+    for (const to of ["planned", "running", "judging"] as const) await ctx.api.transition({ mission_id: a.mission_id, to });
+    const res = await jsonPost(`${ctx.baseUrl}/mission/api/missions/${a.mission_id}/archive`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { mission: MissionRecord };
+    assert.equal(body.mission.archived, true);
+    assert.equal(body.mission.state, "failed");
+    const list = (await (await fetch(`${ctx.baseUrl}/mission/api/missions`)).json()) as { missions: MissionRecord[] };
+    assert.deepEqual(list.missions, []);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("delete routes answer 503 E_UNAVAILABLE when the service has no delete", async () => {
+  const { baseUrl } = await startTestServer(new FakeMissionService());
+  const one = await fetch(`${baseUrl}/mission/api/missions/m-1`, { method: "DELETE" });
+  assert.equal(one.status, 503);
+  const all = await fetch(`${baseUrl}/mission/api/missions/delete-archived`, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } });
+  assert.equal(all.status, 503);
 });

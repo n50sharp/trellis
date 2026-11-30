@@ -365,6 +365,15 @@ test("overlord: archiving a running mission cancels tasks, closes panes, transit
     assert.equal(cleaned.count, 2);
     assert.deepEqual((await h.web!.listMissions()).map((m) => m.mission_id), [keep.mission.mission_id]);
     assert.equal(closedLocal.length, 0);
+
+    // R71: the real Delete goes through the production web service (not a 503 stub gap).
+    assert.equal(typeof h.web!.deleteMission, "function");
+    assert.equal(typeof h.web!.deleteArchivedMissions, "function");
+    const gone = await h.web!.deleteArchivedMissions!("human:cheng");
+    assert.ok(gone.deleted >= 1);
+    await h.web!.deleteMission!(keep.mission.mission_id, "human:cheng");
+    assert.deepEqual((await h.web!.listMissions()).map((m) => m.mission_id), []);
+    assert.ok(core.ledger.some((e) => e.kind === "mission_deleted" && e.payload.mission_id === keep.mission.mission_id));
   } finally {
     await h.close();
   }

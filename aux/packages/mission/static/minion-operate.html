@@ -9,6 +9,14 @@
     <link rel="stylesheet" href="./assist-panel.css" />
     <link rel="stylesheet" href="./startup.css" />
     <link rel="stylesheet" href="./minion-operate.css" />
+    <!-- D35: Agent Chat maximize. Inline because the minion page server only serves its own whitelisted files (the overlord page has the same rules in its own stylesheet). -->
+    <style>
+      #assist-panel { position: relative; }
+      #assist-panel > .assist-maximize-btn { position: absolute; top: 15px; right: 12px; z-index: 3; }
+      #assist-panel .assist-header { padding-right: 52px; }
+      .operate-shell.assist-maximized > .operate-left { display: none; }
+      .operate-shell.assist-maximized > #assist-panel { grid-column: 1 / -1; grid-row: 1 / -1; }
+    </style>
   </head>
   <body>
     <header class="topbar card">

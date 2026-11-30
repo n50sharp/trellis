@@ -119,6 +119,12 @@
         <footer class="form-footer">
           <span id="setup-feedback" class="feedback-line" aria-live="polite"></span>
           <div class="footer-actions">
+            <button id="btn-delete-mission" type="button" class="btn danger" hidden>Delete mission</button>
+            <span id="delete-confirm-row" class="delete-confirm-row" role="group" aria-label="Confirm delete" hidden>
+              <span id="delete-confirm-text">Delete this mission for good? It cannot be restored.</span>
+              <button id="btn-delete-confirm" type="button" class="btn danger">Yes, delete</button>
+              <button id="btn-delete-cancel" type="button" class="btn">Cancel</button>
+            </span>
             <a id="btn-back-operate" href="./operate.html" class="btn next-btn" hidden>Back to Operation</a>
             <button id="btn-next" type="button" class="btn btn-primary next-btn">Next →</button>
           </div>

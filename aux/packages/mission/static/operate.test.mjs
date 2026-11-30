@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { EMPTY_PANE_TEXT, embedCanvasHref, mountOperate } from "./operate.mjs";
+import { EMPTY_PANE_TEXT, embedCanvasHref, missionStateWord, mountOperate, startAvailability } from "./operate.mjs";
 import { shotProblem } from "./canvas-view.mjs";
 import "./loading.test.mjs";
 import "./card-size.test.mjs";
@@ -59,6 +59,8 @@ function makeOperateDom() {
   menuNewMission.href = "./mission-setup.html?new=1";
   const menuArchiveBtn = make("button", "menu-archive-mission-btn", "menu-item");
   const menuCleanupBtn = make("button", "menu-cleanup-missions-btn", "menu-item");
+  const menuDeleteBtn = make("button", "menu-delete-mission-btn", "menu-item");
+  const menuDeleteArchivedBtn = make("button", "menu-delete-archived-btn", "menu-item");
   const menuSettingsOwner = make("a", "menu-settings-owner", "menu-item");
   menuSettingsOwner.href = "./welcome.html";
   const menuSettingsMissions = make("a", "menu-settings-missions", "menu-item");
@@ -71,6 +73,8 @@ function makeOperateDom() {
     menuNewMission,
     menuArchiveBtn,
     menuCleanupBtn,
+    menuDeleteBtn,
+    menuDeleteArchivedBtn,
     menuSettingsOwner,
     menuSettingsMissions,
     menuSettingsTeam,
@@ -93,6 +97,13 @@ function makeOperateDom() {
     menuWrap,
     stopSlot,
   );
+
+  const startBar = make("div", "start-bar", "start-bar card");
+  const startBtn = make("button", "start-mission-btn", "btn btn-primary");
+  startBtn.textContent = "Start mission";
+  const startState = make("span", "start-state", "start-state");
+  const startReason = make("span", "start-reason", "start-reason");
+  startBar.append(startBtn, startState, startReason);
 
   const feedback = make("p", "operate-feedback", "feedback-line");
   feedback.hidden = true;
@@ -197,7 +208,19 @@ function makeOperateDom() {
   cleanupDialog.append(cleanupDialogMessage, cleanupDialogError, cleanupCancelBtn, cleanupConfirmBtn);
   cleanupDialogBackdrop.append(cleanupDialog);
 
-  doc.body.append(flowSlot, header, feedback, main, opsDrawer, archiveDialogBackdrop, cleanupDialogBackdrop, resetDialogBackdrop, browserBackdrop);
+  const deleteDialogBackdrop = make("div", "delete-dialog-backdrop", "dialog-backdrop");
+  deleteDialogBackdrop.hidden = true;
+  const deleteDialog = make("section", "delete-dialog", "card confirm-dialog");
+  const deleteDialogTitle = make("h2", "delete-dialog-title");
+  const deleteDialogMessage = make("p", "delete-dialog-message");
+  const deleteDialogError = make("p", "delete-dialog-error", "feedback-line");
+  deleteDialogError.hidden = true;
+  const deleteCancelBtn = make("button", "delete-cancel-btn");
+  const deleteConfirmBtn = make("button", "delete-confirm-btn");
+  deleteDialog.append(deleteDialogTitle, deleteDialogMessage, deleteDialogError, deleteCancelBtn, deleteConfirmBtn);
+  deleteDialogBackdrop.append(deleteDialog);
+
+  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer, archiveDialogBackdrop, cleanupDialogBackdrop, deleteDialogBackdrop, resetDialogBackdrop, browserBackdrop);
   return doc;
 }
 
@@ -1605,7 +1628,9 @@ test("R43: mountOperate wires maximize/minimize per screen without touching canv
   await new Promise((r) => setTimeout(r, 20));
 
   assert.ok(receivedHeaderActions, "mountTerminal receives headerActions");
-  assert.equal(doc.getElementById("assist-panel").querySelectorAll(".card-size-btn").length, 0);
+  // D35: Agent Chat has a maximize button and no minimize
+  assert.equal(doc.getElementById("assist-panel").querySelectorAll(".card-size-maximize").length, 1);
+  assert.equal(doc.getElementById("assist-panel").querySelectorAll(".card-size-minimize").length, 0);
 
   const frameBefore = doc.getElementById("canvas-frame-main");
   const maxMain = doc.getElementById("canvas-main").querySelector(".card-size-maximize");
@@ -1958,4 +1983,319 @@ test("R67c: faint small text reaches WCAG AA (>= 4.5:1) on the glass", () => {
     const m = css.match(new RegExp(`${sel.replace(".", "\\.")}[^{]*\\{[^}]*color:\\s*var\\(--([\\w-]+)\\)`));
     assert.ok(m && ["text", "text-dim", "muted"].includes(m[1]), `${sel} uses an AA colour (${m?.[1]})`);
   }
+});
+
+// ---- R70 (v0.10.15): the Start button and the mission state in plain words ----
+const STUB = {
+  "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+  "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+};
+
+function mountWith(doc, routes, extra = {}) {
+  const { fetch, calls } = makeFakeFetch({ ...STUB, ...routes });
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+    startPollMs: 1,
+    statePollMs: 0,
+    ...extra,
+  });
+  return { op, calls };
+}
+
+const settle = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+
+test("R70: operate.html has the Start bar (button, state, reason) and links start-bar.css", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  for (const id of ["start-bar", "start-mission-btn", "start-state", "start-reason"]) assert.match(html, new RegExp(`id="${id}"`), id);
+  assert.match(html, /<link rel="stylesheet" href="\.\/start-bar\.css" \/>/);
+  assert.match(html, /id="start-mission-btn"[^>]*>\s*Start mission\s*</);
+  // the ids other scripts use stay
+  for (const id of ["mission-state", "stop-slot", "stage-bar", "mission-picker", "assist-panel", "menu-archive-mission-btn"]) assert.match(html, new RegExp(`id="${id}"`), id);
+});
+
+test("R70: the state words are plain and Start says why it is disabled", () => {
+  assert.deepEqual(
+    ["draft", "planned", "running", "blocked", "judging", "done", "failed"].map(missionStateWord),
+    ["Draft", "Planned", "Running", "Blocked", "Checking result", "Done", "Failed"],
+  );
+  assert.equal(startAvailability(null).canStart, false);
+  assert.match(startAvailability(null).reason, /Pick or create a mission/);
+  assert.equal(startAvailability({ state: "draft" }).canStart, true);
+  assert.equal(startAvailability({ state: "planned" }).canStart, true);
+  for (const st of ["running", "blocked", "judging", "done", "failed"]) {
+    const a = startAvailability({ state: st });
+    assert.equal(a.canStart, false, st);
+    assert.ok(a.reason.length > 10, `${st} has a plain reason`);
+  }
+  assert.match(startAvailability({ state: "draft", archived: true }).reason, /archived/);
+  assert.match(startAvailability({ state: "draft" }, { sampleMode: true }).reason, /sample data/i);
+});
+
+test("R70: Start bar shows the selected mission's state and a reason; it follows the picker", async () => {
+  const doc = makeOperateDom();
+  const missions = [
+    { mission_id: "m-1", text: "one", state: "planned", created_at: "2026-11-30T10:00:00Z" },
+    { mission_id: "m-2", text: "two", state: "judging", created_at: "2026-11-30T11:00:00Z" },
+    { mission_id: "m-3", text: "three", state: "blocked", created_at: "2026-11-30T12:00:00Z" },
+  ];
+  const { op } = mountWith(doc, { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions } }) });
+  await op.ready;
+  const btn = doc.getElementById("start-mission-btn");
+  const stateEl = doc.getElementById("start-state");
+  assert.equal(op.state().selectedId, "m-1");
+  assert.equal(stateEl.textContent, "Planned");
+  assert.equal(btn.disabled, false);
+  await op.selectMission("m-2");
+  assert.equal(stateEl.textContent, "Checking result");
+  assert.equal(btn.disabled, true);
+  assert.match(doc.getElementById("start-reason").textContent, /checked/);
+  await op.selectMission("m-3");
+  assert.equal(stateEl.textContent, "Blocked");
+  assert.equal(btn.disabled, true);
+  assert.match(doc.getElementById("start-reason").textContent, /Plan & approvals/);
+  op.close();
+});
+
+test("R70: Start on a planned mission posts /mission/api/<id>/start and shows Running", async () => {
+  const doc = makeOperateDom();
+  const m = { mission_id: "m-1", text: "go", state: "planned", created_at: "2026-11-30T10:00:00Z" };
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [m] } }),
+    "POST /mission/api/m-1/start": () => {
+      m.state = "running";
+      return { status: 200, body: { mission_id: "m-1", state: "running", task_ids: ["t1"] } };
+    },
+  });
+  await op.ready;
+  doc.getElementById("start-mission-btn").click();
+  await settle();
+  assert.ok(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-1/start"));
+  assert.equal(calls.some((c) => c.method === "PATCH"), false, "a planned mission is not planned again");
+  assert.equal(doc.getElementById("start-state").textContent, "Running");
+  assert.equal(doc.getElementById("start-mission-btn").disabled, true);
+  assert.match(doc.getElementById("start-reason").textContent, /already running/);
+  op.close();
+});
+
+test("R70: Start on a draft plans it first (the edit path, then waits for Planned), then starts it", async () => {
+  const doc = makeOperateDom();
+  const m = { mission_id: "m-1", text: "check the flights", state: "draft", created_at: "2026-11-30T10:00:00Z" };
+  let polls = 0;
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [m] } }),
+    "PATCH /mission/api/missions/m-1": () => ({ status: 200, body: { mission: m } }),
+    "GET /mission/api/missions/m-1": () => {
+      polls++;
+      if (polls >= 3) m.state = "planned";
+      return { status: 200, body: { mission: m } };
+    },
+    "POST /mission/api/m-1/start": () => {
+      m.state = "running";
+      return { status: 200, body: { mission_id: "m-1", state: "running", task_ids: [] } };
+    },
+  });
+  await op.ready;
+  assert.equal(doc.getElementById("start-state").textContent, "Draft");
+  doc.getElementById("start-mission-btn").click();
+  await settle();
+  assert.equal(doc.getElementById("start-mission-btn").disabled, true, "disabled while planning");
+  await settle(60);
+  const order = calls.filter((c) => c.url.includes("m-1") && c.method !== "GET" || (c.method === "GET" && c.url === "/mission/api/missions/m-1")).map((c) => `${c.method} ${c.url}`);
+  assert.equal(order[0], "PATCH /mission/api/missions/m-1");
+  assert.equal(order.at(-1), "POST /mission/api/m-1/start");
+  assert.ok(polls >= 3);
+  assert.deepEqual(calls.find((c) => c.method === "PATCH").body, { text: "check the flights" });
+  assert.equal(doc.getElementById("start-state").textContent, "Running");
+  op.close();
+});
+
+test("R70: a draft that cannot be planned says why and does not start", async () => {
+  const doc = makeOperateDom();
+  const m = { mission_id: "m-1", text: "x", state: "draft", created_at: "2026-11-30T10:00:00Z" };
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [m] } }),
+    "PATCH /mission/api/missions/m-1": () => ({ status: 200, body: { mission: m } }),
+    "GET /mission/api/missions/m-1": () => {
+      m.plan_error = "The planner is not ready yet.";
+      return { status: 200, body: { mission: m } };
+    },
+  });
+  await op.ready;
+  doc.getElementById("start-mission-btn").click();
+  await settle(60);
+  assert.match(doc.getElementById("start-reason").textContent, /Planning did not finish: The planner is not ready yet\./);
+  assert.equal(doc.getElementById("start-reason").className.includes("is-error"), true);
+  assert.equal(calls.some((c) => c.url === "/mission/api/m-1/start"), false);
+  assert.equal(doc.getElementById("start-mission-btn").disabled, false, "the owner can try again");
+  op.close();
+});
+
+test("R70: Start is disabled with a reason for sample data and for an archived mission", async () => {
+  const doc = makeOperateDom();
+  const { op } = mountWith(doc, {});
+  await op.ready;
+  assert.equal(doc.getElementById("start-mission-btn").disabled, true);
+  assert.match(doc.getElementById("start-reason").textContent, /sample data/i);
+  op.close();
+});
+
+// ---- R71 (v0.10.15): a real Delete ----
+test("R71: Menu -> Delete this mission... confirms, sends DELETE, and the mission leaves the picker for good", async () => {
+  const doc = makeOperateDom();
+  const store = [
+    { mission_id: "m-1", text: "old", state: "draft", created_at: "2026-11-25T10:00:00Z" },
+    { mission_id: "m-2", text: "newer", state: "done", created_at: "2026-11-26T10:00:00Z" },
+    { mission_id: "m-3", text: "busy", state: "running", created_at: "2026-11-27T10:00:00Z" },
+  ];
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store } }),
+    "DELETE /mission/api/missions/m-1": () => {
+      store.splice(0, 1);
+      return { status: 200, body: { mission_id: "m-1" } };
+    },
+  });
+  await op.ready;
+  assert.equal(op.state().selectedId, "m-1");
+  doc.getElementById("menu-toggle-btn").click();
+  assert.equal(doc.getElementById("menu-delete-mission-btn").disabled, false);
+  doc.getElementById("menu-delete-mission-btn").click();
+  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
+  assert.match(doc.getElementById("delete-dialog-message").textContent, /Delete "old" for good/);
+  assert.equal(calls.some((c) => c.method === "DELETE"), false, "nothing is deleted before the confirm");
+  doc.getElementById("delete-cancel-btn").click();
+  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
+  assert.equal(calls.some((c) => c.method === "DELETE"), false, "Cancel deletes nothing");
+  doc.getElementById("menu-toggle-btn").click();
+  doc.getElementById("menu-delete-mission-btn").click();
+  doc.getElementById("delete-confirm-btn").click();
+  await settle();
+  assert.ok(calls.some((c) => c.method === "DELETE" && c.url === "/mission/api/missions/m-1"));
+  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
+  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["m-2", "m-3"]);
+  assert.equal(op.state().selectedId, "m-3", "selects the newest remaining mission");
+  // a running mission cannot be deleted from the menu
+  assert.equal(doc.getElementById("menu-delete-mission-btn").disabled, true);
+  op.close();
+});
+
+test("R71: Menu -> Delete all archived... counts them, confirms, and posts delete-archived", async () => {
+  const doc = makeOperateDom();
+  const store = [
+    { mission_id: "m-1", text: "live", state: "draft", created_at: "2026-11-25T10:00:00Z" },
+    { mission_id: "m-2", text: "a", state: "done", archived: true, created_at: "2026-11-26T10:00:00Z" },
+    { mission_id: "m-3", text: "b", state: "failed", archived: true, created_at: "2026-11-27T10:00:00Z" },
+  ];
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store.filter((m) => !m.archived) } }),
+    "GET /mission/api/missions?include_archived=1": () => ({ status: 200, body: { login: "cheng", missions: store } }),
+    "POST /mission/api/missions/delete-archived": () => {
+      const ids = store.filter((m) => m.archived).map((m) => m.mission_id);
+      for (const id of ids) store.splice(store.findIndex((m) => m.mission_id === id), 1);
+      return { status: 200, body: { deleted: ids.length, mission_ids: ids } };
+    },
+  });
+  await op.ready;
+  doc.getElementById("menu-toggle-btn").click();
+  doc.getElementById("menu-delete-archived-btn").click();
+  await settle();
+  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
+  assert.match(doc.getElementById("delete-dialog-message").textContent, /Delete 2 archived missions for good/);
+  assert.match(doc.getElementById("delete-confirm-btn").textContent, /Delete 2 missions/);
+  doc.getElementById("delete-confirm-btn").click();
+  await settle();
+  assert.ok(calls.some((c) => c.method === "POST" && c.url === "/mission/api/missions/delete-archived"));
+  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, true);
+  assert.deepEqual(store.map((m) => m.mission_id), ["m-1"]);
+  // nothing archived left: the dialog says so and the confirm is off
+  doc.getElementById("menu-toggle-btn").click();
+  doc.getElementById("menu-delete-archived-btn").click();
+  await settle();
+  assert.match(doc.getElementById("delete-dialog-message").textContent, /no archived missions/);
+  assert.equal(doc.getElementById("delete-confirm-btn").disabled, true);
+  op.close();
+});
+
+test("R71: a delete the server refuses shows the reason in the dialog and keeps the mission", async () => {
+  const doc = makeOperateDom();
+  const store = [{ mission_id: "m-1", text: "x", state: "draft", created_at: "2026-11-25T10:00:00Z" }];
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: store } }),
+    "DELETE /mission/api/missions/m-1": () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: "cannot delete a running mission: archive it first, which stops it" } } }),
+  });
+  await op.ready;
+  doc.getElementById("menu-delete-mission-btn").click();
+  doc.getElementById("delete-confirm-btn").click();
+  await settle();
+  assert.equal(doc.getElementById("delete-dialog-backdrop").hidden, false);
+  assert.match(doc.getElementById("delete-dialog-error").textContent, /cannot delete a running mission/);
+  assert.deepEqual(doc.getElementById("mission-picker").children.map((o) => o.value), ["m-1"]);
+  op.close();
+});
+
+test("R71/R70: operate.html has the Delete menu items and confirm dialog", () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  for (const id of ["menu-delete-mission-btn", "menu-delete-archived-btn", "delete-dialog-backdrop", "delete-dialog-message", "delete-dialog-error", "delete-cancel-btn", "delete-confirm-btn"]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(html, /Delete this mission\.\.\./);
+  assert.match(html, /Delete all archived\.\.\./);
+});
+
+// ---- D35 (v0.10.15): Agent Chat maximize ----
+test("D35: the Agent Chat panel has one maximize button (no minimize) that toggles is-maximized on the panel and the shell", async () => {
+  const doc = makeOperateDom();
+  const { op } = mountWith(doc, { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [] } }) }, { mountAssist: () => ({ close() {} }) });
+  await op.ready;
+  const panel = doc.getElementById("assist-panel");
+  assert.equal(panel.querySelectorAll(".card-size-maximize").length, 1);
+  assert.equal(panel.querySelectorAll(".card-size-minimize").length, 0);
+  const btn = panel.querySelector(".card-size-maximize");
+  assert.equal(btn.getAttribute("aria-label"), "Maximize Agent Chat");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  const shell = doc.getElementById("operate-root");
+  btn.click();
+  assert.equal(panel.classList.contains("is-maximized"), true);
+  assert.equal(shell.classList.contains("assist-maximized"), true);
+  assert.equal(btn.getAttribute("aria-label"), "Restore Agent Chat");
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  btn.click();
+  assert.equal(panel.classList.contains("is-maximized"), false);
+  assert.equal(shell.classList.contains("assist-maximized"), false);
+  op.close();
+});
+
+test("D35: start-bar.css lays the maximized Agent Chat over every column and hides only the left column's display", () => {
+  const css = readFileSync(new URL("./start-bar.css", import.meta.url), "utf8");
+  assert.match(css, /\.operate-shell\.assist-maximized > #assist-panel\s*\{[^}]*grid-column:\s*1 \/ -1/);
+  assert.match(css, /\.operate-shell\.assist-maximized > \.operate-left\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\.start-bar\s*\{[^}]*height:\s*44px/);
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "ember tokens only, no hard-coded colours");
+});
+
+test("D35/R70: switching missions leaves one step bar in the flow slot (they used to pile up)", async () => {
+  const doc = makeOperateDom();
+  const missions = [
+    { mission_id: "m-1", text: "one", state: "planned", created_at: "2026-11-30T10:00:00Z" },
+    { mission_id: "m-2", text: "two", state: "draft", created_at: "2026-11-30T11:00:00Z" },
+  ];
+  const { op } = mountWith(
+    doc,
+    { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions } }) },
+    {
+      mountFlowNav: (slot) => {
+        const nav = doc.createElement("nav");
+        nav.className = "flow-nav";
+        slot.append(nav);
+        return { nav };
+      },
+    },
+  );
+  await op.ready;
+  await op.selectMission("m-2");
+  await op.selectMission("m-1");
+  assert.equal(doc.getElementById("flow-slot").children.length, 1);
+  op.close();
 });

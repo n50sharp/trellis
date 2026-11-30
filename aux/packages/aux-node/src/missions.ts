@@ -602,6 +602,21 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
         return webErr(err);
       }
     },
+    // R71: the real Delete (store drops the mission, the ledger keeps a mission_deleted marker)
+    async deleteMission(missionId, actor) {
+      try {
+        return (await missions.delete({ mission_id: missionId, by: actor || "overlord" })) as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    async deleteArchivedMissions(actor) {
+      try {
+        return (await missions.deleteArchived({ by: actor || "overlord" })) as never;
+      } catch (err) {
+        return webErr(err);
+      }
+    },
     async cleanupMissions(input, actor) {
       try {
         const by = actor || "overlord";

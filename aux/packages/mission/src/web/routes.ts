@@ -589,8 +589,22 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
+      if (pathname === "/mission/api/missions/delete-archived") {
+        if (method !== "POST") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        const svc = resolveService();
+        if (!svc.deleteArchivedMissions) {
+          throw new MissionWebError("E_UNAVAILABLE", "mission delete not supported", false);
+        }
+        await readJsonBody(req, true);
+        sendJson(res, 200, await svc.deleteArchivedMissions(actor));
+        return true;
+      }
+
       const oneMatch = /^\/mission\/api\/missions\/([^/]+)$/.exec(pathname);
-      if (oneMatch && oneMatch[1] !== "cleanup") {
+      if (oneMatch && oneMatch[1] !== "cleanup" && oneMatch[1] !== "delete-archived") {
         const missionId = decodeSegment(oneMatch[1]);
         const svc = resolveService();
         if (method === "GET") {
@@ -607,6 +621,11 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           const body = await readJsonBody(req);
           const result = await svc.updateMission(missionId, parseUpdateInput(body), actor);
           sendJson(res, 200, "mission" in result ? result : { mission: result });
+          return true;
+        }
+        if (method === "DELETE") {
+          if (!svc.deleteMission) throw new MissionWebError("E_UNAVAILABLE", "mission delete not supported", false);
+          sendJson(res, 200, await svc.deleteMission(missionId, actor));
           return true;
         }
         sendError(res, 405, "E_BAD_REQUEST", "method not allowed");

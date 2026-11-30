@@ -460,3 +460,27 @@ test("R56: GET /mission/static/img/startup.jpg, startup.mjs, and startup.css are
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("R70/D35: GET /mission/static/start-bar.css is served as CSS and operate.html links it", async () => {
+  const missionHandler = createMissionHandler({ service: null });
+  const server = http.createServer((req, res) => {
+    void missionHandler.handle(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const cssRes = await fetch(`${baseUrl}/mission/static/start-bar.css`);
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get("content-type"), "text/css; charset=utf-8");
+    assert.match(await cssRes.text(), /\.start-bar/);
+    const htmlRes = await fetch(`${baseUrl}/mission/static/operate.html`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /href="\.\/start-bar\.css"/);
+    assert.match(html, /id="start-mission-btn"/);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

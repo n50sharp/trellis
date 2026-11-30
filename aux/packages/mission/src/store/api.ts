@@ -237,14 +237,56 @@ export class Missions {
       const m = this.store.get(id);
       if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
       if (m.archived) return { mission: m };
-      const payload: Record<string, unknown> = {
-        mission_id: id,
-        by: typeof p.by === "string" && p.by !== "" ? p.by : "overlord",
-      };
+      const by = typeof p.by === "string" && p.by !== "" ? p.by : "overlord";
+      // R71: a mission stuck in judging cannot finish once archived (the store refuses moves of an archived mission), so it
+      // is closed as failed first, like a running one is.
+      if (m.state === "judging") {
+        await this.recordLocked("mission_state_change", { mission_id: id, from: "judging", to: "failed", reason: `archived by ${by}`, by });
+      }
+      const payload: Record<string, unknown> = { mission_id: id, by };
       if (typeof p.reason === "string" && p.reason !== "") payload.reason = p.reason;
       await this.recordLocked("mission_archived", payload);
       return { mission: this.store.get(id)! };
     });
+  }
+
+  /**
+   * R71: a real Delete. Appends mission_deleted {mission_id, by, at, name?} (the audit ledger stays append-only and keeps this
+   * marker) and drops the mission, its plan steps and modes from the store, so no list shows it again. A running mission
+   * is refused (archive stops it); an unknown one is E_NOT_FOUND.
+   */
+  delete(params: { mission_id: string; by?: string }): Promise<{ mission_id: string }> {
+    const p = obj(params);
+    const id = p.mission_id;
+    if (typeof id !== "string" || id === "") return Promise.reject(bad("mission_id is required"));
+    return this.serial(async () => {
+      await this.deleteLocked(id, typeof p.by === "string" && p.by !== "" ? p.by : "overlord");
+      return { mission_id: id };
+    });
+  }
+
+  /** R71: "Delete all archived": every archived mission that is not running is deleted, one mission_deleted marker each. */
+  deleteArchived(params: { by?: string } = {}): Promise<{ deleted: number; mission_ids: string[] }> {
+    const p = obj(params);
+    const by = typeof p.by === "string" && p.by !== "" ? p.by : "overlord";
+    return this.serial(async () => {
+      const ids: string[] = [];
+      for (const m of this.store.list({ includeArchived: true })) {
+        if (!m.archived || m.state === "running") continue;
+        await this.deleteLocked(m.mission_id, by);
+        ids.push(m.mission_id);
+      }
+      return { deleted: ids.length, mission_ids: ids };
+    });
+  }
+
+  private async deleteLocked(id: string, by: string): Promise<void> {
+    const m = this.store.get(id);
+    if (!m) throw new CoreError({ code: "E_NOT_FOUND", message: `mission ${id} not found` });
+    const payload: Record<string, unknown> = { mission_id: id, by };
+    const label = m.name ?? m.text;
+    if (label) payload.name = label.slice(0, 80);
+    await this.recordLocked("mission_deleted", payload);
   }
 
   /** Restore an archived mission: appends mission_unarchived {mission_id, by, at}; idempotent if not archived. */

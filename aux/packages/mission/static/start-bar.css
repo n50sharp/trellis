@@ -1,0 +1,108 @@
+/* R70 (v0.10.15): the Start bar on the Operation page (Start button + the mission state in plain words), and
+   D35: the Agent Chat maximize button on the overlord and minion Operation pages. Linked after operate.css /
+   minion-operate.css; ember tokens only. */
+
+/* ---- R70: Start bar, one 44px row under the step row ---- */
+.start-bar {
+  position: relative;
+  z-index: 15;
+  flex: 0 0 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 24px;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.start-bar .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.start-bar .btn:disabled {
+  cursor: not-allowed;
+}
+
+.start-state {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.start-state.state-running,
+.start-state.state-done {
+  color: var(--ok-text);
+  border-color: var(--ok);
+}
+
+.start-state.state-blocked,
+.start-state.state-failed {
+  color: var(--block-text);
+  border-color: var(--block);
+}
+
+.start-state.state-planned,
+.start-state.state-judging {
+  color: var(--attn-text);
+  border-color: var(--attn);
+}
+
+.start-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.start-reason.is-error {
+  color: var(--block-text);
+}
+
+@media (max-width: 899px) {
+  .start-bar {
+    padding: 0 16px;
+    overflow-x: auto;
+  }
+}
+
+/* ---- D35: Agent Chat maximize (no minimize). The button sits in the panel's header row; the panel then spans the
+   whole shell and the left column is hidden (display only: its iframes are never removed or reloaded). ---- */
+#assist-panel {
+  position: relative;
+}
+
+#assist-panel > .assist-maximize-btn {
+  position: absolute;
+  top: 15px;
+  right: 12px;
+  z-index: 3;
+}
+
+#assist-panel .assist-header {
+  padding-right: 52px;
+}
+
+.operate-shell.assist-maximized > .operate-left {
+  display: none;
+}
+
+.operate-shell.assist-maximized > #assist-panel {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+}

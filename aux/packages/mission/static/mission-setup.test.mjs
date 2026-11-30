@@ -68,6 +68,14 @@ function makeMissionSetupDom() {
   btnBackOperate.href = "./operate.html";
   btnBackOperate.hidden = true;
   const btnNext = make("button", "btn-next");
+  const btnDelete = make("button", "btn-delete-mission");
+  btnDelete.hidden = true;
+  const deleteRow = make("span", "delete-confirm-row");
+  deleteRow.hidden = true;
+  const deleteText = make("span", "delete-confirm-text");
+  const btnDeleteConfirm = make("button", "btn-delete-confirm");
+  const btnDeleteCancel = make("button", "btn-delete-cancel");
+  deleteRow.append(deleteText, btnDeleteConfirm, btnDeleteCancel);
   const assistSlot = make("aside", "assist-slot");
 
   doc.body.append(
@@ -84,6 +92,8 @@ function makeMissionSetupDom() {
     moreDetails,
     setupFeedback,
     btnBackOperate,
+    btnDelete,
+    deleteRow,
     btnNext,
     assistSlot,
   );
@@ -115,6 +125,7 @@ function makeFakeStorage() {
   return {
     getItem: (k) => map.get(k) ?? null,
     setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
     map,
   };
 }
@@ -675,4 +686,59 @@ test("D29: Menu > Missions (no ?mission=) opens the mission picked on Operation 
   await api.ready;
   assert.equal(doc.getElementById("field-objective").value, "Watch the harbour");
   assert.equal(doc.getElementById("btn-next").textContent, "Save changes");
+});
+
+// R71 (v0.10.15): delete the mission whose setup is open
+test("R71: an existing mission's setup has a Delete button with a confirm step; confirming sends DELETE and goes back to Operation", async () => {
+  const { doc } = makeMissionSetupDom();
+  const storage = makeFakeStorage();
+  storage.setItem(MISSION_ID_STORAGE_KEY, "m-planned");
+  const { fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
+    "DELETE /mission/api/missions/m-planned": () => ({ status: 200, body: { mission_id: "m-planned" } }),
+  });
+  let navigated = "";
+  const api = mountMissionSetup({ doc, fetchFn, storage, location: { search: "?mission=m-planned" }, navigate: (u) => { navigated = u; } });
+  await api.ready;
+  assert.equal(doc.getElementById("btn-delete-mission").hidden, false);
+  doc.getElementById("btn-delete-mission").click();
+  assert.equal(doc.getElementById("delete-confirm-row").hidden, false, "asks first");
+  assert.equal(doc.getElementById("btn-delete-mission").hidden, true);
+  doc.getElementById("btn-delete-cancel").click();
+  assert.equal(doc.getElementById("delete-confirm-row").hidden, true);
+  assert.equal(calls.some((c) => c.method === "DELETE"), false, "Cancel deletes nothing");
+  doc.getElementById("btn-delete-mission").click();
+  doc.getElementById("btn-delete-confirm").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(calls.some((c) => c.method === "DELETE" && c.url === "/mission/api/missions/m-planned"));
+  assert.equal(navigated, "./operate.html");
+  assert.equal(storage.getItem(MISSION_ID_STORAGE_KEY), null);
+});
+
+test("R71: a new mission's setup page has no Delete button", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({ "GET /mission/api/flow": () => ({ status: 200, body: { step: "mission", setup_complete: false } }) });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?new=1" } });
+  await api.ready;
+  assert.equal(doc.getElementById("btn-delete-mission").hidden, true);
+  const html = readFileSync(new URL("./mission-setup.html", import.meta.url), "utf8");
+  for (const id of ["btn-delete-mission", "delete-confirm-row", "btn-delete-confirm", "btn-delete-cancel"]) assert.match(html, new RegExp(`id="${id}"`), id);
+});
+
+test("R71: a delete the server refuses stays on the page with the message", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetchFn } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
+    "DELETE /mission/api/missions/m-planned": () => ({ status: 409, body: { error: { message: "cannot delete a running mission" } } }),
+  });
+  let navigated = "";
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-planned" }, navigate: (u) => { navigated = u; } });
+  await api.ready;
+  doc.getElementById("btn-delete-mission").click();
+  doc.getElementById("btn-delete-confirm").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(navigated, "");
+  assert.equal(doc.getElementById("setup-feedback").textContent, "cannot delete a running mission");
 });

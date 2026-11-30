@@ -672,7 +672,7 @@ function addPanels(d) {
   return { left, strip, main, mainSlot, bottom, term, termSlot, tasks, tasksSlot, chat };
 }
 
-test("R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize / maximize buttons (card-size.mjs); Agent Chat gets none", async () => {
+test("R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize / maximize buttons (card-size.mjs); Agent Chat gets only a maximize (D35)", async () => {
   const d = makeDom();
   const p = addPanels(d);
   const page = mountMinionOperate({ doc: d.doc, pollMs: 0, fetch: fakeFetch({}) });
@@ -680,7 +680,7 @@ test("R64: Main Canvas, Terminal and Assigned tasks get the overlord's minimize 
   const btns = (el) => el.querySelectorAll(".card-size-btn");
   assert.deepEqual(btns(p.main).map((b) => b.dataset.cardAction), ["minimize", "maximize"]);
   assert.deepEqual(btns(p.tasks).map((b) => b.dataset.cardAction), ["minimize", "maximize"]);
-  assert.equal(btns(p.chat).length, 0, "Agent Chat keeps no size buttons");
+  assert.deepEqual(btns(p.chat).map((b) => b.dataset.cardAction), ["maximize"], "Agent Chat has a maximize button and no minimize (D35)");
   // icon-only buttons carry a name for tooltips and screen readers, and the tasks card is called by its own name
   for (const b of [...btns(p.main), ...btns(p.tasks)]) {
     assert.ok(b.getAttribute("title") && b.getAttribute("aria-label"), "icon-only button needs title and aria-label");
@@ -725,7 +725,9 @@ test("R64: the minion page runs the overlord's code - it imports card-size.mjs a
   const js = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
   const css = readFileSync(new URL("./minion-operate.css", import.meta.url), "utf8");
   assert.match(js, /import \{ mountCardSize \} from "\.\/card-size\.mjs"/);
-  assert.doesNotMatch(js, /is-minimized|is-maximized|has-maximized/);
+  // D35: only the Agent Chat's own two-state toggle (mountAssistMaximize) names is-maximized here; the three cards' logic is card-size.mjs's
+  const rest = js.replace(/export function mountAssistMaximize[\s\S]*?\n}\n/, "");
+  assert.doesNotMatch(rest, /is-minimized|is-maximized|has-maximized/);
   for (const cls of [".card-size-actions", ".card-size-btn", ".card-size-chip", ".minimized-strip"]) assert.ok(css.includes(cls), `${cls} styled`);
 });
 
@@ -759,4 +761,40 @@ test("every module the minion page imports is on the minion page server whitelis
   const imports = [...src.matchAll(/^import\s[^;]*?from\s+"\.\/([^"]+)";/gms)].map((m) => m[1]);
   assert.ok(imports.includes("card-size.mjs"), "minion-operate.mjs imports card-size.mjs");
   for (const name of imports) assert.ok(served.has(name), `${name} is imported by minion-operate.mjs but not served by minion_pages.ts`);
+});
+
+// D35 (v0.10.15): Agent Chat gets a maximize button (no minimize) on the minion page too.
+test("D35: #assist-panel on the minion page has one maximize button (no minimize) that spans the shell and restores", async () => {
+  const d = makeDom();
+  const shell = d.doc.createElement("main");
+  shell.id = "operate-root";
+  shell.className = "operate-shell";
+  const panel = d.doc.createElement("aside");
+  panel.id = "assist-panel";
+  panel.className = "card panel assist-panel";
+  shell.append(panel);
+  d.doc.body.appendChild(shell);
+  const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, mountAssist: () => ({ close() {} }) });
+  await page.ready;
+  assert.equal(panel.querySelectorAll(".card-size-maximize").length, 1);
+  assert.equal(panel.querySelectorAll(".card-size-minimize").length, 0);
+  const btn = panel.querySelector(".card-size-maximize");
+  assert.equal(btn.getAttribute("aria-label"), "Maximize Agent Chat");
+  btn.click();
+  assert.equal(panel.classList.contains("is-maximized"), true);
+  assert.equal(shell.classList.contains("assist-maximized"), true);
+  assert.equal(btn.getAttribute("aria-label"), "Restore Agent Chat");
+  btn.click();
+  assert.equal(panel.classList.contains("is-maximized"), false);
+  assert.equal(shell.classList.contains("assist-maximized"), false);
+  page.close();
+});
+
+test("D35: minion-operate.html carries the maximize layout rules inline (the minion server only serves its own files)", () => {
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(html, /\.operate-shell\.assist-maximized > #assist-panel\s*\{[^}]*grid-column:\s*1 \/ -1/);
+  assert.match(html, /\.operate-shell\.assist-maximized > \.operate-left\s*\{[^}]*display:\s*none/);
+  assert.doesNotMatch(html, /start-bar\.css/, "start-bar.css is not on the minion page whitelist");
+  assert.match(html, /id="assist-panel"/);
 });

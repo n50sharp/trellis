@@ -272,3 +272,105 @@ test("opens a 0.9.21-shaped mission.db: columns migrated before the archived ind
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// R71 (v0.10.15): a real Delete. The mission leaves every list for good; the ledger keeps a mission_deleted marker.
+test("delete removes the mission from list and includeArchived, keeps a mission_deleted marker, and survives rebuild", async () => {
+  await withApi(async (api, core, dir) => {
+    const { mission: a } = await api.create({ text: "old draft", name: "old one" });
+    const { mission: b } = await api.create({ text: "keep me" });
+    await api.archive({ mission_id: a.mission_id, by: "human:cheng" });
+    const gone = await api.delete({ mission_id: a.mission_id, by: "human:cheng" });
+    assert.equal(gone.mission_id, a.mission_id);
+    assert.deepEqual(api.list().missions.map((m) => m.mission_id), [b.mission_id]);
+    assert.deepEqual(api.list({ includeArchived: true }).missions.map((m) => m.mission_id), [b.mission_id]);
+    assert.equal(api.store.get(a.mission_id), null);
+    assert.deepEqual(api.store.tasks(a.mission_id), []);
+    const marker = core.events.find((e) => e.kind === "mission_deleted");
+    assert.ok(marker, "the audit ledger keeps a mission_deleted marker");
+    assert.equal((marker!.payload as Record<string, unknown>).mission_id, a.mission_id);
+    assert.equal((marker!.payload as Record<string, unknown>).by, "human:cheng");
+    // the creation event is still in the ledger (append-only)
+    assert.ok(core.events.some((e) => e.kind === "mission_created" && (e.payload as Record<string, unknown>).mission_id === a.mission_id));
+    // a second delete says not found and appends nothing
+    const before = core.events.length;
+    await assert.rejects(api.delete({ mission_id: a.mission_id }), (e: unknown) => e instanceof CoreError && e.code === "E_NOT_FOUND");
+    assert.equal(core.events.length, before);
+    // replaying the whole ledger gives the same store
+    const live = api.store.dump();
+    const rebuilt = new MissionStore(join(dir, "rebuilt-del.db"));
+    try {
+      new MissionProjection(rebuilt).rebuild(core.events);
+      assert.deepEqual(rebuilt.dump(), live);
+    } finally {
+      rebuilt.close();
+    }
+  });
+});
+
+test("delete also removes the mission's plan steps and modes, and a running mission is refused", async () => {
+  await withApi(async (api) => {
+    const { mission: a } = await api.create({ text: "planned then deleted" });
+    await api.record("mission_planned", {
+      mission_id: a.mission_id,
+      revision: 1,
+      steps: [{ step_no: 1, instruction: "open the page", assignee: "minion:n1", app_origin: ORIGIN }],
+      by: "overlord",
+    });
+    await api.record("mission_mode_set", { mission_id: a.mission_id, scope: "minion", minion: "n1", to: "advisor", by: "human:o" });
+    assert.equal(api.store.tasks(a.mission_id).length, 1);
+    await api.delete({ mission_id: a.mission_id });
+    assert.deepEqual(api.store.tasks(a.mission_id), []);
+    assert.deepEqual(api.store.minionModes(a.mission_id), []);
+
+    const { mission: r } = await api.create({ text: "running one" });
+    await api.record("mission_planned", {
+      mission_id: r.mission_id,
+      revision: 1,
+      steps: [{ step_no: 1, instruction: "go", assignee: "minion:n1", app_origin: ORIGIN }],
+      by: "overlord",
+    });
+    await api.transition({ mission_id: r.mission_id, to: "planned" });
+    await api.transition({ mission_id: r.mission_id, to: "running" });
+    await assert.rejects(api.delete({ mission_id: r.mission_id }), (e: unknown) => e instanceof CoreError && e.code === "E_CONFLICT");
+    assert.ok(api.store.get(r.mission_id));
+  });
+});
+
+test("deleteArchived removes every archived mission (not running ones) and leaves the rest", async () => {
+  await withApi(async (api, core) => {
+    const ids: string[] = [];
+    for (const t of ["a", "b", "c", "d"]) ids.push((await api.create({ text: `mission ${t}` })).mission.mission_id);
+    await api.archive({ mission_id: ids[0]!, by: "human:cheng" });
+    await api.archive({ mission_id: ids[1]!, by: "human:cheng" });
+    const res = await api.deleteArchived({ by: "human:cheng" });
+    assert.equal(res.deleted, 2);
+    assert.deepEqual(res.mission_ids.sort(), [ids[0]!, ids[1]!].sort());
+    assert.deepEqual(api.list({ includeArchived: true }).missions.map((m) => m.mission_id), [ids[2]!, ids[3]!]);
+    assert.equal(core.events.filter((e) => e.kind === "mission_deleted").length, 2);
+    const again = await api.deleteArchived({});
+    assert.equal(again.deleted, 0);
+  });
+});
+
+// R71 (v0.10.15): a mission stuck in judging could not be archived.
+test("archive works for a mission stuck in judging: it moves to failed, then is archived", async () => {
+  await withApi(async (api, core, dir) => {
+    const { mission: a } = await api.create({ text: "stuck in judging" });
+    for (const to of ["planned", "running", "judging"] as const) await api.transition({ mission_id: a.mission_id, to });
+    assert.equal(api.store.get(a.mission_id)!.state, "judging");
+    const res = await api.archive({ mission_id: a.mission_id, by: "human:cheng" });
+    assert.equal(res.mission.archived, true);
+    assert.equal(res.mission.state, "failed");
+    const kinds = core.events.map((e) => e.kind);
+    assert.ok(kinds.lastIndexOf("mission_state_change") < kinds.lastIndexOf("mission_archived"));
+    assert.deepEqual(api.list().missions, []);
+    const live = api.store.dump();
+    const rebuilt = new MissionStore(join(dir, "rebuilt-judging.db"));
+    try {
+      new MissionProjection(rebuilt).rebuild(core.events);
+      assert.deepEqual(rebuilt.dump(), live);
+    } finally {
+      rebuilt.close();
+    }
+  });
+});

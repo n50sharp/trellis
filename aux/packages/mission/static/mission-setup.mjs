@@ -148,6 +148,11 @@ export function mountMissionSetup({
     setupFeedback: doc.getElementById("setup-feedback"),
     btnNext: doc.getElementById("btn-next"),
     btnBackOperate: doc.getElementById("btn-back-operate"),
+    btnDelete: doc.getElementById("btn-delete-mission"),
+    deleteRow: doc.getElementById("delete-confirm-row"),
+    deleteText: doc.getElementById("delete-confirm-text"),
+    btnDeleteConfirm: doc.getElementById("btn-delete-confirm"),
+    btnDeleteCancel: doc.getElementById("btn-delete-cancel"),
     assistSlot: doc.getElementById("assist-slot"),
     sampleDataTag: doc.getElementById("sample-data-tag"),
   };
@@ -165,7 +170,32 @@ export function mountMissionSetup({
   };
   const pageLoader = createPageLoader(doc);
 
+  /** R71: an existing mission (open by ?mission=<id>) can be deleted for good, after a plain confirm. */
+  function setDeleteConfirm(open) {
+    if (el.deleteRow) el.deleteRow.hidden = !open;
+    if (el.btnDelete) el.btnDelete.hidden = open || !state.editId;
+  }
+
+  async function deleteThisMission() {
+    const id = state.editId;
+    if (!id || !fetchFn) return false;
+    if (el.btnDeleteConfirm) el.btnDeleteConfirm.disabled = true;
+    try {
+      await apiJson(`${API_BASE}/missions/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Accept: "application/json" } });
+      if (storage?.getItem?.(MISSION_ID_STORAGE_KEY) === id) storage?.removeItem?.(MISSION_ID_STORAGE_KEY);
+      navigate("./operate.html");
+      return true;
+    } catch (err) {
+      setDeleteConfirm(false);
+      setFeedback(el.setupFeedback, err instanceof Error ? err.message : String(err), "error");
+      return false;
+    } finally {
+      if (el.btnDeleteConfirm) el.btnDeleteConfirm.disabled = false;
+    }
+  }
+
   function syncActionButtons() {
+    if (el.btnDelete) el.btnDelete.hidden = !state.editId || Boolean(el.deleteRow && !el.deleteRow.hidden);
     if (state.editId || state.locked) {
       if (el.btnNext) {
         el.btnNext.hidden = state.locked;
@@ -662,6 +692,11 @@ export function mountMissionSetup({
   el.btnNext?.addEventListener("click", () => {
     void handleNext();
   });
+  el.btnDelete?.addEventListener("click", () => setDeleteConfirm(true));
+  el.btnDeleteCancel?.addEventListener("click", () => setDeleteConfirm(false));
+  el.btnDeleteConfirm?.addEventListener("click", () => {
+    void deleteThisMission();
+  });
 
   if (el.assistSlot) {
     if (typeof mountAssist === "function") {
@@ -679,6 +714,7 @@ export function mountMissionSetup({
     buildCreatePayload,
     buildUpdatePayload,
     handleNext,
+    deleteThisMission,
     ready,
     addSubObjectiveRow,
     addRoleRow,
