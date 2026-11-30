@@ -32,6 +32,9 @@ export interface PaneOpener {
   close(paneId: string, reason: string): Promise<void>;
   /** Closes the open panes stamped with the task, except owner-opened ones; returns their ids. */
   closeForTask?(taskId: string, reason: string): Promise<string[]>;
+  /** R68: the open panes (the controller's list) and one pane's stamp and turn, to find the panes a mission opened. */
+  list?(): Array<{ pane_id: string }>;
+  get?(paneId: string): { ev?: { agentId?: string; sessionId?: string; stamp?: Record<string, string> } } | undefined;
   /** True while the pane is still open (a reused pane may have been closed by the owner or exited). */
   isOpen?(paneId: string): boolean;
   /** The action the owner refused in this task (one Deny covers the task), or undefined. */
@@ -42,12 +45,14 @@ export interface PaneOpener {
 
 /**
  * Mission AppHost on the A10 controller: a web task opens a pane on its origin for the task's agent. A task reuses its pane
- * for the same app (one pane per task and origin), and every pane the task opened is closed when the task ends (done,
- * blocked or stopped: the runner calls close). Owner-opened panes (stamp source owner_open_app) never close here.
+ * for the same app (one pane per task and origin). R68: a task's end closes nothing; only close(pane) (one task's panes) and
+ * closeMission (the owner's clean-up step: every pane THIS mission opened here) close panes. Owner-opened panes (stamp source
+ * owner_open_app) and panes open before the run (never stamped with this mission) are never closed here.
  */
 export function paneAppHost(panes: PaneOpener): AppHost {
   const byTask = new Map<string, Map<string, string>>(); // task_id -> origin -> pane_id
   const taskOf = new Map<string, string>(); // pane_id -> task_id
+  const byMission = new Map<string, Set<string>>(); // mission_id -> the panes this host opened for it
   const originOf = (url: string): string => {
     try {
       return new URL(url).origin;
@@ -68,7 +73,29 @@ export function paneAppHost(panes: PaneOpener): AppHost {
       if (!m) byTask.set(p.task_id, (m = new Map()));
       m.set(origin, id);
       taskOf.set(id, p.task_id);
+      const mine = byMission.get(p.mission_id) ?? new Set<string>();
+      mine.add(id);
+      byMission.set(p.mission_id, mine);
       return { pane_id: id };
+    },
+    async closeMission({ mission_id, sessions }) {
+      const ids = new Set<string>(byMission.get(mission_id) ?? []);
+      for (const info of panes.list?.() ?? []) {
+        const ev = panes.get?.(info.pane_id)?.ev;
+        const stamp = ev?.stamp ?? {};
+        if (stamp.source === "owner_open_app" || stamp.opened_by) continue; // the owner's own app stays
+        if (stamp.mission_id === mission_id) ids.add(info.pane_id);
+        // a pane an agent opened itself (pane_open) in a turn of this mission carries no stamp but the turn's session
+        else if (!stamp.mission_id && ev?.sessionId && sessions.some((s) => s.agent === ev.agentId && s.session_id === ev.sessionId)) ids.add(info.pane_id);
+      }
+      const closed: string[] = [];
+      for (const id of ids) {
+        if (panes.isOpen && !panes.isOpen(id)) continue;
+        await panes.close(id, "mission_cleanup");
+        closed.push(id);
+      }
+      byMission.delete(mission_id);
+      return closed;
     },
     async close(pane_id) {
       const task = taskOf.get(pane_id);

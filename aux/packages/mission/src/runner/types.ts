@@ -27,6 +27,12 @@ export interface AppHost {
     task_id: string;
   }): Promise<{ pane_id: string }>;
   close(pane_id: string): Promise<void>;
+  /**
+   * R68: a clean-up step the owner wrote closes every app THIS mission opened on this machine (the panes its tasks opened and
+   * the ones their agents opened in those turns, `sessions`); returns the closed pane ids. Panes that were open before the
+   * run (an owner-opened app, an attached tab) are never in the list. Nothing else ever closes a mission's apps.
+   */
+  closeMission?(p: { mission_id: string; sessions: Array<{ agent: string; session_id: string }> }): Promise<string[]>;
 }
 
 /** One agent step (a tool batch) as the agent loop reports it. */

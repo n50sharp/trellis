@@ -57,7 +57,7 @@ test("D28: every step names an app the mission lacks -> mission stays draft, the
 
     const line = chatOf(ledger, id).filter((m) => m.from === "overlord").at(-1)!;
     assert.match(line.text, /^I could not plan this mission: step 1 uses https:\/\/foreign\.example\.test which is not in the mission's apps\./);
-    assert.match(line.text, /Add it under Systems \/ Applications, or ask me to add it\./);
+    assert.ok(!line.text.includes("\n") && line.text.split(". ").length === 1, "R69: one short plain line");
     assert.equal(api.get({ mission_id: id }).mission.plan_error, line.text, "the mission view shows the same reason");
   });
 });
@@ -197,4 +197,23 @@ test("D32 rework: a planning turn that throws is said in the chat and leaves the
     assert.equal(said.length, 1);
     assert.match(said[0]!, /planner is not ready/);
   });
+});
+
+test("R69: every plan failure line is one short plain line: outcome first, no ids or codes", () => {
+  for (const reason of ["plan_invalid: step 2: app_origin http://x.test is not one of the mission's apps", "cap_reached: tool_calls cap (20) reached", "planner_unavailable: no overlord-plan agent", "plan_invalid: invalid JSON: nope",
+    "plan_invalid: step 2: minion:n_abc is not an online minion with the work scope: no minion with the work scope can do this step", "plan_invalid: step 1: app_origin is required",
+    "plan_invalid: steps must be a non-empty list", "plan_invalid: step 3: assignee must be minion:<id> or capability:<c>", "plan_invalid: step 1: instruction is required", "plan_invalid: step 4: criterion_refs must be integers"]) {
+    const line = plainPlanFailure(reason);
+    assert.match(line, /^I could not plan this mission: /, reason);
+    assert.ok(line.length <= 140, `${reason}: ${line.length}`);
+    assert.equal(line.split(/\. /).length, 1, reason);
+    assert.ok(!/plan_invalid|cap_reached|planner_unavailable|E_[A-Z]+|m-[0-9A-Z]{8}|n_abc|app_origin|assignee|criterion_refs|minion:/.test(line), line);
+  }
+});
+
+test("R69: the planner prompt carries the shared PLAIN_REPLY rule for what the owner reads (imported, not copied)", async () => {
+  const { planningPrompt } = await import("./turn.ts");
+  const { PLAIN_REPLY } = await import("../chat/plain_reply.ts");
+  const prompt = planningPrompt({ mission: { mission_id: "m1", objective: "o", success_criteria: [], constraints: [], plan_revision: 0 }, allowed_apps: [], minions: [] } as never);
+  assert.ok(prompt.includes(PLAIN_REPLY));
 });

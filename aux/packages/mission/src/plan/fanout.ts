@@ -4,8 +4,10 @@
 // creates one E31 task per step (idempotency key `<mission_id>/<step_no>`, body carries mission_id, app_origin and
 // instruction), records the step -> task links as a final plan revision and moves the mission to `running`.
 // No approval step beyond pressing start. Starting again returns the same task ids (the E31 key dedupes).
+// R68: a clean-up step the owner wrote is created last and for every machine (body.cleanup = true).
 
-import { appFor, missionPlan, type AppRecord, type PlanToolDeps } from "./parse.ts";
+import { isCleanupStep } from "./cleanup.ts";
+import { appFor, missionPlan, onlineMinions, type AppRecord, type MissionStepRow, type PlanToolDeps } from "./parse.ts";
 import { parsePlanReply, type PlanStep } from "./turn.ts";
 
 /** The E31 queue create call (`FleetTasks.create` from @trellis/fleet/queue fits). */
@@ -74,6 +76,20 @@ function appRecord(app: AppRecord | undefined, app_origin: string): Record<strin
   return { app_id: app_origin, source: "web", origin: app_origin };
 }
 
+/** The other machines a clean-up step also goes to (the step's own machine already has it). */
+async function cleanupMachines(deps: FanoutDeps, own: string, work: MissionStepRow[]): Promise<string[]> {
+  const out = new Set(work.map((r) => r.assignee).filter((a) => a.startsWith("minion:")));
+  if (own.startsWith("capability:") || work.some((r) => r.assignee.startsWith("capability:"))) {
+    try {
+      for (const m of onlineMinions(await deps.fleetStatus())) out.add(`minion:${m.node_id}`);
+    } catch {
+      /* the machines the plan names still get it */
+    }
+  }
+  out.delete(own);
+  return [...out];
+}
+
 /** mission.start: one E31 task per planned step, then the mission moves to running. */
 export async function missionStart(deps: FanoutDeps, params: StartParams): Promise<{ state: string; steps: StartedStep[] }> {
   const mission_id = params.mission_id;
@@ -83,22 +99,36 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
   }
   if (rows.length === 0) throw new Error(`mission ${mission_id} has no planned steps`);
   const started: StartedStep[] = [];
-  for (const row of [...rows].sort((a, b) => a.step_no - b.step_no)) {
+  const ordered = [...rows].sort((a, b) => a.step_no - b.step_no);
+  // R68: a clean-up step the owner wrote goes last and to every machine (the machines' queues are in order, so it runs after
+  // the machine's own steps). The other steps' machines come from the plan; a capability: step may land anywhere, so then
+  // every online machine gets it. Each machine closes only the apps THIS mission opened there.
+  const cleanup = ordered.filter((r) => isCleanupStep(r.instruction));
+  const work = ordered.filter((r) => !isCleanupStep(r.instruction));
+  const create = async (row: MissionStepRow, assignee: string, key: string): Promise<{ task: { task_id: string }; created: boolean }> => {
     const app_origin = row.app_origin ?? row.app_id ?? "";
-    const minion = row.assignee.startsWith("minion:") ? row.assignee.slice("minion:".length) : undefined;
+    const minion = assignee.startsWith("minion:") ? assignee.slice("minion:".length) : undefined;
     const trust = deps.modes
       ? { mode: deps.modes.effective(mission_id, minion), sop_allow: deps.modes.allow(mission_id, minion) }
       : {};
-    const res = await deps.tasks.create({
-      idempotency_key: stepKey(mission_id, row.step_no),
+    return deps.tasks.create({
+      idempotency_key: key,
       title: `${mission_id} step ${row.step_no}: ${row.instruction.slice(0, 80)}`,
-      body: JSON.stringify({ mission_id, app_origin, instruction: row.instruction, ...trust }),
-      assignee: row.assignee,
+      body: JSON.stringify({ mission_id, app_origin, instruction: row.instruction, ...(isCleanupStep(row.instruction) ? { cleanup: true } : {}), ...trust }),
+      assignee,
       mission_id,
       app: appRecord(appFor(mission.apps, app_origin), app_origin),
     });
+  };
+  for (const row of [...work, ...cleanup]) {
+    const res = await create(row, row.assignee, stepKey(mission_id, row.step_no));
     started.push({ step_no: row.step_no, task_id: res.task.task_id, created: res.created });
+    if (!isCleanupStep(row.instruction)) continue;
+    for (const assignee of await cleanupMachines(deps, row.assignee, work)) {
+      await create(row, assignee, `${stepKey(mission_id, row.step_no)}/${assignee}`);
+    }
   }
+  started.sort((a, b) => a.step_no - b.step_no);
   if (mission.state === "planned") {
     const ids = new Map(started.map((s) => [s.step_no, s.task_id]));
     await deps.missions.record("mission_planned", {

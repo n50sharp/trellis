@@ -13,8 +13,11 @@
 //                detail (capability_gap need in plain words).
 //   - steer()    applies an O2M `task.steer` {task_id, text, by}.
 //   - stampPaneAction(): pane_action payloads appended for a mission canvas carry mission_id and task_id.
-// Failures (agent crash, app crash, an expired approval, a capability gap) end in task.blocked with the canvas
-// closed; nothing is retried here (the T101 breaker decides).
+//   - clean-up   (R68): a task whose body says cleanup (the owner wrote a clean-up step) opens no app and runs no agent turn:
+//                it closes every app this mission opened on this machine (AppHost.closeMission) and ends done. Nothing else
+//                closes a mission's apps (a task's end does not), so an owner-opened app or attached tab always stays.
+// Failures (agent crash, app crash, an expired approval, a capability gap) end in task.blocked (the canvas stays open,
+// R68); nothing is retried here (the T101 breaker decides).
 
 import type { minion } from "@trellis/fleet";
 import { clip, progressLine, resultJson } from "./progress.ts";
@@ -57,6 +60,8 @@ export interface MissionRunnerOptions {
   onGap?: (ev: { task_id: string; mission_id: string; need: string; run_id?: string; minion?: string }) => unknown;
   /** This minion's node id (task.assign carries none); names the minion that hit a gap. */
   node?: string;
+  /** R68: how long a clean-up step waits for the mission's other tasks on this machine to end (default 10 minutes). */
+  cleanupWaitMs?: number;
 }
 
 interface Run {
@@ -70,6 +75,8 @@ interface Run {
   detail?: string;
   /** R50: a watch job from Agent Chat: the first look is progress, not the end (the mission keeps running while the watch lives). */
   watch?: boolean;
+  /** R68: the owner's clean-up step: closes the mission's apps on this machine, opens nothing, runs no agent turn. */
+  cleanup?: boolean;
   /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
   agent?: string;
   session_id?: string;
@@ -166,6 +173,8 @@ export class MissionRunner {
   readonly #notes = new Map<string, string[]>();
   /** D39: the final answer text per task, kept from storeResult until task.result goes out (the blob stays on this machine). */
   readonly #answers = new Map<string, string>();
+  /** R68: the agent turns (agent + session) each mission ran on this machine: the panes they opened are the mission's. */
+  readonly #sessions = new Map<string, Map<string, { agent: string; session_id: string }>>();
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
@@ -186,7 +195,8 @@ export class MissionRunner {
     if (!mission_id) return undefined;
     const body = parseBody(task.body);
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
-    const app = appOf(task, body) ?? (chatWork ? NO_APP : undefined);
+    const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app
+    const app = cleanup ? NO_APP : (appOf(task, body) ?? (chatWork ? NO_APP : undefined));
     if (!app) return { block: BLOCK_APP_UNAVAILABLE };
     let url: string | undefined;
     if (app === NO_APP) {
@@ -215,7 +225,10 @@ export class MissionRunner {
     }
     const prev = this.#byTask.get(task.task_id);
     if (prev) this.#forget(prev);
-    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}) };
+    const run: Run = { task, mission_id, app, pane_id, running: false, steps: 0, steers: [], ...(chatBodyOf(task).chat_work === true && chatBodyOf(task).watch ? { watch: true } : {}), ...(cleanup ? { cleanup: true } : {}) };
+    const mine = this.#sessions.get(mission_id) ?? new Map();
+    mine.set(`${ctx.agent}\0${ctx.session_id}`, { agent: ctx.agent, session_id: ctx.session_id });
+    this.#sessions.set(mission_id, mine);
     this.#bySession.set(ctx.session_id, run);
     this.#byTask.set(task.task_id, run);
     if (pane_id) this.#byPane.set(pane_id, run);
@@ -264,15 +277,13 @@ export class MissionRunner {
         // R50: a watch job's first look is only progress; the mission stays running until the watch ends (missions.ts endWatchTask).
         if (kind === "task.result" && run.watch) {
           const text = typeof p["text"] === "string" ? p["text"] : "First look done; watching.";
-          await this.#closeCanvas(run);
           this.#forget(run);
           return inner.send("task.progress", { task_id: p["task_id"], ...(p["run_id"] !== undefined ? { run_id: p["run_id"] } : {}), mission_id: run.mission_id, text: clip(`First look done; watching. ${text}`, 200) });
         }
         if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
         if (kind === "task.result" && answer && p["text"] === undefined) p["text"] = answer;
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
-        // Any end (done or blocked) closes the task's panes (host + agent-opened); owner panes are never closed by the host.
-        if (kind === "task.blocked" || kind === "task.result") await this.#closeCanvas(run);
+        // R68: a task's end closes nothing: the apps stay open until the owner's clean-up step (or the owner) closes them.
         if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
         const sent = await inner.send(kind, p);
         // After the send: the needs_change block must land after the minion's own capability_gap block.
@@ -354,6 +365,13 @@ export class MissionRunner {
     run.running = true;
     run.agent = req.agent;
     run.session_id = req.session_id;
+    if (run.cleanup) {
+      try {
+        return await this.#cleanup(run);
+      } finally {
+        run.running = false;
+      }
+    }
     const report = this.#reporter(run);
     const io = {
       step: async (s: AgentStep): Promise<Steer[]> => {
@@ -414,13 +432,26 @@ export class MissionRunner {
     };
   }
 
-  async #closeCanvas(run: Run): Promise<void> {
-    if (!run.pane_id) return;
+  /** R68: the clean-up step. Waits for the mission's other tasks here to end, then closes what this mission opened here. */
+  async #cleanup(run: Run): Promise<minion.TurnOutcome> {
+    const report = this.#reporter(run);
+    const until = Date.now() + (this.#o.cleanupWaitMs ?? 600_000);
+    const busy = (): boolean => [...this.#byTask.values()].some((r) => r !== run && r.mission_id === run.mission_id && !r.cleanup && r.running);
+    while (busy() && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    let closed: string[] = [];
     try {
-      await this.#o.host.close(run.pane_id);
+      const sessions = [...(this.#sessions.get(run.mission_id)?.values() ?? [])];
+      closed = (await this.#o.host.closeMission?.({ mission_id: run.mission_id, sessions })) ?? [];
     } catch (err) {
       this.#onError(err);
+      run.detail = clip(err instanceof Error ? err.message : String(err), 500);
+      return { stop_reason: BLOCK_APP_CRASH };
     }
+    this.#sessions.delete(run.mission_id);
+    const summary = closed.length === 0 ? "Nothing to close here: this mission opened no apps on this machine." : `Closed ${closed.length} app${closed.length === 1 ? "" : "s"} this mission opened.`;
+    await report(summary);
+    run.steps++;
+    return { stop_reason: "end", text: resultJson({ mission_id: run.mission_id, task_id: run.task.task_id, app_id: "", pane_id: "", steps: run.steps, summary, closed }) };
   }
 
   #forget(run: Run): void {

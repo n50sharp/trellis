@@ -21,6 +21,8 @@ function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Pr
   const ledger: Ledger[] = [];
   const opened: Array<Record<string, unknown>> = [];
   const closed: string[] = [];
+  const cleanups: Array<{ mission_id: string; sessions: Array<{ agent: string; session_id: string }> }> = [];
+  const mine = new Map<string, string[]>(); // mission_id -> panes it opened (the test adds the agent-opened ones)
   const turns: MissionTurnRequest[] = [];
   const sender: minion.FleetSender = {
     send: async (kind, payload) => {
@@ -39,10 +41,19 @@ function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Pr
     host: {
       open: async (p) => {
         opened.push({ ...p });
-        return { pane_id: `pane-${opened.length}` };
+        const id = `pane-${opened.length}`;
+        mine.set(p.mission_id, [...(mine.get(p.mission_id) ?? []), id]);
+        return { pane_id: id };
       },
       close: async (id) => {
         closed.push(id);
+      },
+      // R68: the clean-up step: closes what this mission opened here (a fake pane list stands in for the controller)
+      closeMission: async (p) => {
+        cleanups.push(p);
+        const ids = (mine.get(p.mission_id) ?? []).filter((id) => !closed.includes(id));
+        closed.push(...ids);
+        return ids;
       },
     },
     agent,
@@ -71,7 +82,7 @@ function setup(agentRun: (req: MissionTurnRequest, io: TurnIO, h: Harness) => Pr
     scheduleEvery: () => () => {},
   });
   mr.install(runner);
-  Object.assign(h, { sent, ledger, opened, closed, turns, mr, runner });
+  Object.assign(h, { sent, ledger, opened, closed, cleanups, mine, turns, mr, runner });
   return h;
 }
 
@@ -80,6 +91,8 @@ interface Harness {
   ledger: Ledger[];
   opened: Array<Record<string, unknown>>;
   closed: string[];
+  cleanups: Array<{ mission_id: string; sessions: Array<{ agent: string; session_id: string }> }>;
+  mine: Map<string, string[]>;
   turns: MissionTurnRequest[];
   mr: ReturnType<typeof createMissionRunner>;
   runner: minion.TaskRunner;
@@ -145,7 +158,7 @@ test("web task: pane opened on the origin, instruction + objective + interests +
   const ref = h.sent[3]!.payload["result_ref"] as string;
   assert.match(ref, /^sha256:/);
   assert.notEqual(ref, "sha256:plain");
-  assert.deepEqual(h.closed, ["pane-1"], "the task's panes close after a good end too");
+  assert.deepEqual(h.closed, [], "R68: a task's end closes nothing; only the owner's clean-up step does");
 });
 
 test("desktop task: virtual desktop opened on the launch command, no app name in code", async () => {
@@ -271,7 +284,7 @@ test("task.steer for a task that is not running: 'not running, note kept', text 
   assert.match(h.turns[0]!.text, /Owner note: also check delays/);
 });
 
-test("agent crash → task.blocked agent_crash, canvas closed", async () => {
+test("agent crash → task.blocked agent_crash, canvas stays open (R68)", async () => {
   const h = await setup(async () => {
     throw new Error("loop died");
   });
@@ -282,7 +295,7 @@ test("agent crash → task.blocked agent_crash, canvas closed", async () => {
   assert.equal(last.kind, "task.blocked");
   assert.equal(last.payload["block_reason"], BLOCK_AGENT_CRASH);
   assert.equal(last.payload["mission_id"], "mis-1");
-  assert.deepEqual(h.closed, ["pane-1"]);
+  assert.deepEqual(h.closed, []);
 });
 
 test("capability gap → task.blocked capability_gap with the need in plain words", async () => {
@@ -297,7 +310,7 @@ test("capability gap → task.blocked capability_gap with the need in plain word
   assert.equal(last.kind, "task.blocked");
   assert.equal(last.payload["block_reason"], BLOCK_CAPABILITY_GAP);
   assert.equal(last.payload["detail"], "a tool to read the camera's motion log");
-  assert.deepEqual(h.closed, ["pane-1"]);
+  assert.deepEqual(h.closed, []);
 });
 
 test("capability gap calls onGap once with the need (T148)", async () => {
@@ -365,7 +378,7 @@ test("attached browser tabs: the step agent lists and drives its mission's tab, 
   assert.deepEqual(current, { id: "mis-1", name: "mis-1" });
   assert.deepEqual(seen, ["x-1-aaaaaa"]);
   assert.deepEqual(acted, ["snap x-1-aaaaaa", "act x-1-aaaaaa"]);
-  assert.deepEqual(h.closed, ["pane-1"]); // only the pane the runner opened; the attached tab stays
+  assert.deepEqual(h.closed, []); // R68: nothing closes at task end; the attached tab is never the runner's to close
   assert.equal(h.mr.missionOfAgent("m1"), undefined); // the run is over
   assert.equal(h.mr.currentMission(), undefined);
 });
@@ -426,4 +439,76 @@ test("R69: a mission task's prompt carries the plain-reply rule and the result k
   assert.match(prompt, /Plain-reply rule: start with the outcome in one short plain line/);
   assert.match(prompt, /Leave out ids, file paths and error codes unless the owner asks/);
   assert.ok(h.sent.some((s) => s.kind === "task.result"));
+});
+
+// R68 (v0.10.15): Cheng: "when I put a step to clean-up, not automatically". Only the owner's clean-up step closes the apps.
+const cleanupTask = (id: string, mission = "mis-1") =>
+  ({ task_id: id, run_id: `run-${id}`, mission_id: mission, body: JSON.stringify({ mission_id: mission, cleanup: true, instruction: "Step 5: clean up" }) }) as never;
+
+test("R68: a run that opened apps and has no clean-up step closes nothing", async () => {
+  const h = await setup(async (req) => {
+    h.mine.set("mis-1", [...(h.mine.get("mis-1") ?? []), "agent-pane-1"]); // an app the agent opened itself in this turn
+    return { stop_reason: "end", text: "done" };
+  });
+  await h.runner.assign(webTask("t1"));
+  await h.runner.assign(webTask("t2"));
+  await h.runner.idle();
+  await tick();
+  assert.equal(h.opened.length, 2);
+  assert.deepEqual(h.closed, []);
+  assert.deepEqual(h.cleanups, []);
+});
+
+test("R68: the clean-up step closes exactly the panes this mission opened (the runner's and the agent's), opens nothing, runs no agent turn", async () => {
+  const h = await setup(async () => {
+    h.mine.set("mis-1", [...(h.mine.get("mis-1") ?? []), "agent-pane-1"]);
+    return { stop_reason: "end", text: "done" };
+  });
+  await h.runner.assign(webTask("t1")); // opens pane-1, the agent opens agent-pane-1
+  await h.runner.idle();
+  await tick();
+  h.mine.set("mis-2", ["other-mission-pane"]); // another mission's pane on this machine; a pre-existing pane is in no list at all
+  const turnsBefore = h.turns.length;
+  await h.runner.assign(cleanupTask("t-clean"));
+  await h.runner.idle();
+  await tick();
+  assert.deepEqual(h.closed, ["pane-1", "agent-pane-1"]);
+  assert.equal(h.opened.length, 1, "the clean-up step opens no app");
+  assert.equal(h.turns.length, turnsBefore, "and runs no agent turn");
+  assert.equal(h.cleanups.length, 1);
+  assert.equal(h.cleanups[0]!.mission_id, "mis-1");
+  assert.deepEqual(h.cleanups[0]!.sessions.map((x) => x.agent), ["m1", "m1"], "the mission's earlier turns name the panes agents opened");
+  const last = h.sent.at(-1)!;
+  assert.equal(last.kind, "task.result");
+  assert.equal(last.payload["outcome"], "done");
+  assert.ok(h.sent.some((s) => s.kind === "task.progress" && /Closed 2 apps this mission opened/.test(String(s.payload["text"]))));
+});
+
+test("R68: a clean-up step on a machine where the mission opened nothing says so and ends done", async () => {
+  const h = await setup(async () => ({ stop_reason: "end", text: "x" }));
+  await h.runner.assign(cleanupTask("t-clean"));
+  await h.runner.idle();
+  await tick();
+  assert.deepEqual(h.closed, []);
+  assert.equal(h.sent.at(-1)!.kind, "task.result");
+  assert.ok(h.sent.some((s) => s.kind === "task.progress" && /Nothing to close here/.test(String(s.payload["text"]))));
+});
+
+test("R68: the clean-up step runs after the mission's other task here has ended", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = await setup(async () => {
+    await gate;
+    return { stop_reason: "end", text: "done" };
+  });
+  const first = h.runner.assign(webTask("t1"));
+  await first;
+  await tick();
+  await h.runner.assign(cleanupTask("t-clean"));
+  await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual(h.closed, [], "still waiting: t1 is running");
+  release();
+  await h.runner.idle();
+  await tick();
+  assert.deepEqual(h.closed, ["pane-1"]);
 });

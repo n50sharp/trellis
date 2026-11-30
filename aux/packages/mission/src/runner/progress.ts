@@ -23,6 +23,8 @@ export interface ResultSummary {
   pane_id: string;
   steps: number;
   summary: string;
+  /** R68: the panes a clean-up step closed. */
+  closed?: string[];
 }
 
 /** The summary JSON stored as the task.result blob. */

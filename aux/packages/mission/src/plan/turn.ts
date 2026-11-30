@@ -9,6 +9,8 @@
 // A mission with no apps whose text holds an http(s) address gets that address as its app before planning (D28).
 // A valid plan is recorded as `mission_planned` (revision + 1) and the mission moves draft -> planned.
 
+import { PLAIN_REPLY } from "../chat/plain_reply.ts";
+import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appFor, missionPlan, originOf, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
 export interface PlanStep {
@@ -88,6 +90,9 @@ export function planningPrompt(ctx: PlanContext): string {
     '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
     "At least one step. A step no minion can do yet is still planned, assigned by the capability it needs.",
     "If the objective or sub-objectives name an online machine (by name), assign those steps to that machine (minion:<id>).",
+    'If the owner wrote a clean-up step (for example "clean up" or "close the apps"), plan it as the LAST step with "cleanup":true. It closes the apps this mission opened on every machine. Never add a clean-up step the owner did not write.',
+    // R69/R68: a gap's `need` is read by the owner, so it follows the same plain-reply rule as every other owner reply.
+    `A gap's "need" is read by the owner. ${PLAIN_REPLY}`,
   ];
   return lines.join("\n");
 }
@@ -161,12 +166,17 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     const s = (s0 ?? {}) as Record<string, unknown>;
     const n = i + 1;
     if (typeof s.instruction !== "string" || s.instruction.trim() === "") return { ok: false, error: `step ${n}: instruction is required` };
+    // R68: a step the planner marks cleanup:true reads as a clean-up step (the runner and fan-out recognise it by its text).
+    const cleanup = s.cleanup === true || isCleanupStep(s.instruction);
+    if (cleanup) s.instruction = asCleanupStep(s.instruction);
     if (typeof s.assignee !== "string" || !/^(minion|capability):.+$/.test(s.assignee)) {
       return { ok: false, error: `step ${n}: assignee must be minion:<id> or capability:<c>` };
     }
     if (s.assignee.startsWith("minion:") && !ctx.minions.some((m) => `minion:${m.node_id}` === s.assignee)) {
       return { ok: false, error: `step ${n}: ${s.assignee} is not an online minion with the work scope: no minion with the work scope can do this step` };
     }
+    // A clean-up step opens nothing, so it needs no app of its own: it takes the first one the mission has.
+    if (typeof s.app_origin !== "string" && cleanup && ctx.allowed_apps[0]) s.app_origin = ctx.allowed_apps[0];
     if (typeof s.app_origin !== "string") return { ok: false, error: `step ${n}: app_origin is required` };
     const app = appFor(ctx.mission.apps, s.app_origin);
     if (!app) return { ok: false, error: `step ${n}: app_origin ${s.app_origin} is not one of the mission's apps` };
@@ -265,20 +275,32 @@ async function turn(deps: PlanTurnDeps, req: TurnRequest): Promise<{ reply?: Tur
   }
 }
 
-/** The plan failure in plain words for the owner (no codes). */
+/** The plan failure for the owner: the outcome first in one short plain line, no ids or codes (R69: the same rule as PLAIN_REPLY in chat/plain_reply.ts, which the planning prompt hands the planner for its owner-facing text). */
 export function plainPlanFailure(reason: string): string {
   const app = /step (\d+): app_origin (\S+) is not one of the mission's apps/.exec(reason);
   if (app) {
-    return `I could not plan this mission: step ${app[1]} uses ${app[2]} which is not in the mission's apps. Add it under Systems / Applications, or ask me to add it.`;
+    return `I could not plan this mission: step ${app[1]} uses ${app[2]} which is not in the mission's apps.`;
   }
   if (reason.startsWith("cap_reached")) {
-    return "I could not plan this mission: I used up my turn limit while planning. Try again, or make the objective smaller.";
+    return "I could not plan this mission: I used up my turn limit.";
   }
   if (reason.startsWith("planner_unavailable")) {
-    return "I could not plan this mission: the planner is not ready. Restart Trellis so it can start, then save the mission to try again.";
+    return "I could not plan this mission: the planner is not ready, so restart Trellis.";
   }
-  const why = reason.replace(/^plan_invalid:\s*/, "").replace(/^step (\d+): /, "step $1: ");
-  return `I could not plan this mission: ${why}. Check the objective and apps, then save to try again.`;
+  if (/is not an online minion/.test(reason)) {
+    return "I could not plan this mission: a step needs a machine that is not online.";
+  }
+  if (/app_origin is required/.test(reason)) {
+    return "I could not plan this mission: a step does not say which app to use.";
+  }
+  if (/steps must be a non-empty list/.test(reason)) {
+    return "I could not plan this mission: the plan had no steps.";
+  }
+  // The planner's answer was not JSON: the detail ("no JSON object in the answer") is plain words, so it stays.
+  const bad = /^plan_invalid:\s*(invalid JSON: [^\n]{1,60})$/.exec(reason);
+  if (bad) return `I could not plan this mission: ${bad[1]}.`;
+  // Anything else (a step with no instruction, a bad assignee, bad criterion refs...) would show ids or field names: say it plainly.
+  return "I could not plan this mission: one of the steps was not usable.";
 }
 
 /** http(s) origins named in the text, in order, each once. */

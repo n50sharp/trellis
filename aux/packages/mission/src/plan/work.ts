@@ -1,7 +1,9 @@
 // Card t_05039a98 (R50): mission details come from Agent Chat. An agent that accepts a chat instruction as mission work
 // ends up here: ONE E31 task on the named machine under the selected mission (the same task_* ledger and kanban card a
 // started mission step uses). A draft or planned mission moves to running (the owner's chat instruction is the start).
+import { isCleanupStep } from "./cleanup.ts";
 import type { FanoutDeps } from "./fanout.ts";
+import { onlineMinions } from "./parse.ts";
 
 export interface WatchSpec {
   /** Minutes between two checks (default 5, at least 1). */
@@ -38,6 +40,7 @@ export function workTaskBody(p: TakeWorkParams, mission_id: string): string {
   return JSON.stringify({
     mission_id,
     chat_work: true,
+    ...(isCleanupStep(p.instruction) ? { cleanup: true } : {}),
     instruction: p.instruction,
     ...(p.steps?.length ? { steps: p.steps } : {}),
     ...(p.watch ? { watch: p.watch } : {}),
@@ -64,12 +67,25 @@ export async function takeWork(deps: FanoutDeps, p: TakeWorkParams): Promise<Tak
   if (was === "draft") await deps.missions.transition({ mission_id: p.mission_id, to: "planned", reason: "chat instruction", by });
   if (was === "draft" || was === "planned") await deps.missions.transition({ mission_id: p.mission_id, to: "running", reason: "started from Agent Chat", by });
   const title = `${p.machine_name ?? p.assignee}: ${instruction.slice(0, 80)}`;
+  const key = `${p.mission_id}/chat/${p.nonce ?? Date.now().toString(36)}`;
   const res = await deps.tasks.create({
-    idempotency_key: `${p.mission_id}/chat/${p.nonce ?? Date.now().toString(36)}`,
+    idempotency_key: key,
     title,
     body: workTaskBody(p, p.mission_id),
     assignee: p.assignee,
     mission_id: p.mission_id,
   });
+  // R68: an owner's clean-up instruction goes to every online machine; each closes only what this mission opened there.
+  if (isCleanupStep(instruction)) {
+    let others: Array<{ assignee: string; name: string }> = [];
+    try {
+      others = onlineMinions(await deps.fleetStatus()).map((m) => ({ assignee: `minion:${m.node_id}`, name: m.name ?? m.node_id })).filter((m) => m.assignee !== p.assignee);
+    } catch {
+      /* the machine named still gets it */
+    }
+    for (const { assignee, name } of others) {
+      await deps.tasks.create({ idempotency_key: `${key}/${assignee}`, title: `${name}: ${instruction.slice(0, 80)}`, body: workTaskBody(p, p.mission_id), assignee, mission_id: p.mission_id });
+    }
+  }
   return { task_id: res.task.task_id, created: res.created, was, state: "running" };
 }
