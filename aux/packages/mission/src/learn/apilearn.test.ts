@@ -1,0 +1,245 @@
+// R75-2 Learn API session: Apprentice only, one approval, capture on, 10-minute cap, Stop ends it, ledger events carry
+// counts and hashes only, the raw masked capture is stored, calls link to Watch-me steps by time.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  ApiLearnService,
+  LearnError,
+  NEEDS_APPRENTICE_MESSAGE,
+  type ApiCall,
+  type ApiCaptureHandle,
+  type ApiLearnApproval,
+  type ApiLearnPorts,
+  type ApiStepRef,
+} from "./index.ts";
+
+function call(n: number, t: number, path: string, o: Partial<ApiCall> = {}): ApiCall {
+  return {
+    n,
+    t,
+    method: "GET",
+    url: `https://app.test${path}`,
+    host: "app.test",
+    path,
+    write: false,
+    status: 200,
+    request: {},
+    response: { sha256: `res${n}`.padEnd(64, "0"), bytes: 10 },
+    ...o,
+  };
+}
+
+function rig(opts: { mode?: string | undefined; approve?: (r: ApiLearnApproval) => Promise<{ approved: boolean; message?: string }>; saveFails?: boolean; steps?: ApiStepRef[] } = {}) {
+  const st = {
+    mode: "mode" in opts ? opts.mode : "advisor",
+    approvals: [] as ApiLearnApproval[],
+    opened: 0,
+    stopped: 0,
+    audit: [] as Array<{ kind: string; payload: Record<string, unknown> }>,
+    saved: [] as Array<{ id: string; doc: { calls: Array<ApiCall & { step: unknown }>; steps: unknown[] } }>,
+    kept: [] as ApiCall[],
+    timerFn: undefined as (() => void) | undefined,
+    timerCancelled: false,
+    onCall: (_c: ApiCall) => {},
+    onClosed: () => {},
+    steps: opts.steps ?? ([] as ApiStepRef[]),
+  };
+  const handle: ApiCaptureHandle = {
+    async stop() {
+      st.stopped++;
+      return { origin: "https://app.test", started_at: 1000, stopped_at: 2000, seen: st.kept.length + 4, dropped: { asset: 3, analytics: 1 }, calls: st.kept };
+    },
+    counts: () => ({ seen: st.kept.length + 4, kept: st.kept.length, dropped: { asset: 3, analytics: 1 }, writes: st.kept.filter((c) => c.write).length }),
+  };
+  const ports: ApiLearnPorts = {
+    mode: () => st.mode,
+    machine: () => "effibit01",
+    app: (id) => (id === "p1" || id === "p2" ? { name: "Orders console", origin: "https://app.test" } : null),
+    approve: async (r) => {
+      st.approvals.push(r);
+      return opts.approve ? opts.approve(r) : { approved: true };
+    },
+    openCapture: async (p) => {
+      st.opened++;
+      st.onCall = (c) => {
+        st.kept.push(c);
+        p.onCall(c);
+      };
+      st.onClosed = p.onClosed;
+      return handle;
+    },
+    saveCapture: async (id, doc) => {
+      if (opts.saveFails) throw new Error("disk full");
+      st.saved.push({ id, doc: doc as never });
+      return { ref: `sha256:${"a".repeat(64)}`, sha256: "a".repeat(64), bytes: 100, expires_at: "2026-12-07T00:00:00.000Z" };
+    },
+    audit: (kind, payload) => void st.audit.push({ kind, payload }),
+    steps: () => st.steps,
+  };
+  const svc = new ApiLearnService({
+    ports,
+    now: () => 1500,
+    newId: () => "la-1",
+    timer: (fn) => {
+      st.timerFn = fn;
+      return () => void (st.timerCancelled = true);
+    },
+  });
+  return { svc, st };
+}
+
+test("refused outside Apprentice: no approval card, nothing captured, the answer says what to do", async () => {
+  for (const mode of ["operator", "supervisor", undefined]) {
+    const { svc, st } = rig({ mode });
+    await assert.rejects(svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_NEEDS_APPRENTICE" && e.message === NEEDS_APPRENTICE_MESSAGE);
+    assert.equal(st.approvals.length, 0);
+    assert.equal(st.opened, 0);
+    assert.equal(svc.status().learning, false);
+  }
+});
+
+test("Apprentice: one approval card with the plain-words text, then capture; 3 data calls; Stop ends it and stores the capture", async () => {
+  const { svc, st } = rig();
+  const s = await svc.start({ pane_id: "p1" });
+  assert.equal(st.approvals.length, 1);
+  assert.equal(st.approvals[0]!.what, "Record this app's data calls on Orders console, effibit01, for up to 10 minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.");
+  assert.equal(s.state, "learning");
+  assert.equal(s.ends_at, new Date(1500 + 600_000).toISOString());
+  assert.equal(st.opened, 1);
+  assert.equal(st.audit[0]!.kind, "learn_api_started");
+
+  st.onCall(call(1, 1100, "/api/orders", { url: "https://app.test/api/orders?status=open" }));
+  st.onCall(call(2, 1200, "/api/orders"));
+  st.onCall(call(3, 1300, "/api/customers", { method: "DELETE", write: true, request: { body_sha256: "b".repeat(64) } }));
+  assert.equal(svc.status().sessions[0]!.calls, 3);
+  assert.equal(svc.status("p1").learning, true);
+
+  const out = await svc.stop();
+  assert.equal(out.reason, "owner");
+  assert.equal(out.session.state, "stopped");
+  assert.equal(out.session.calls, 3);
+  assert.equal(out.session.writes, 1);
+  assert.deepEqual(out.endpoints.map((e) => `${e.method} ${e.path} x${e.count}${e.write ? " write" : ""}`), ["GET /api/orders x2", "DELETE /api/customers x1 write"]);
+  assert.match(out.message, /3 data calls captured, 1 that change something \(seen, not saved\), 4 other requests dropped/);
+  assert.equal(out.capture?.expires_at, "2026-12-07T00:00:00.000Z");
+  assert.equal(st.stopped, 1);
+  assert.equal(st.timerCancelled, true);
+  assert.equal(svc.status().learning, false);
+  assert.equal(st.saved.length, 1);
+  assert.equal(st.saved[0]!.doc.calls.length, 3);
+
+  const kinds = st.audit.map((a) => a.kind);
+  assert.deepEqual(kinds, ["learn_api_started", "learn_api_capture", "learn_api_stopped"]);
+  const stopped = st.audit[2]!.payload;
+  assert.equal(stopped["calls"], 3);
+  assert.equal(stopped["writes"], 1);
+  assert.equal(stopped["reason"], "owner");
+  assert.equal(stopped["capture_sha256"], "a".repeat(64));
+  // counts and hashes only: no address path, no body
+  const text = JSON.stringify(st.audit);
+  assert.ok(!text.includes("/api/orders"));
+  assert.ok(!text.includes("status=open"));
+  assert.match(String((st.audit[1]!.payload["calls"] as Array<{ endpoint_sha256: string }>)[0]!.endpoint_sha256), /^[0-9a-f]{64}$/);
+
+  // stopping again says so plainly
+  await assert.rejects(svc.stop(), (e: LearnError) => e.code === "E_NOT_FOUND");
+});
+
+test("a denied card records nothing; a second start while one runs, or while the card is open, is a conflict", async () => {
+  const denied = rig({ approve: async () => ({ approved: false, message: "the owner denied this" }) });
+  await assert.rejects(denied.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_DENIED" && /denied/.test(e.message));
+  assert.equal(denied.st.opened, 0);
+  assert.equal(denied.st.audit.length, 0);
+
+  let release: (v: { approved: boolean }) => void = () => {};
+  const slow = rig({ approve: () => new Promise((r) => (release = r)) });
+  const first = slow.svc.start({ pane_id: "p1" });
+  await assert.rejects(slow.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_CONFLICT");
+  release({ approved: true });
+  await first;
+  await assert.rejects(slow.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_CONFLICT");
+  await assert.rejects(slow.svc.start({ pane_id: "nope" }), (e: LearnError) => e.code === "E_NOT_FOUND");
+  await assert.rejects(slow.svc.start({ pane_id: "" }), (e: LearnError) => e.code === "E_BAD_REQUEST");
+});
+
+test("the owner leaving Apprentice while the card is open: nothing is captured", async () => {
+  const r = rig({
+    approve: async () => {
+      r.st.mode = "operator";
+      return { approved: true };
+    },
+  });
+  await assert.rejects(r.svc.start({ pane_id: "p1" }), (e: LearnError) => e.code === "E_NEEDS_APPRENTICE");
+  assert.equal(r.st.opened, 0);
+});
+
+test("the 10-minute cap ends the session by itself; so does a closed pane; Stop (node) ends all", async () => {
+  const a = rig();
+  await a.svc.start({ pane_id: "p1" });
+  a.st.onCall(call(1, 1100, "/api/x"));
+  a.st.timerFn!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(a.svc.status().learning, false);
+  const stopped = a.st.audit.find((x) => x.kind === "learn_api_stopped")!;
+  assert.equal(stopped.payload["reason"], "cap");
+  assert.equal(a.st.saved.length, 1);
+
+  const b = rig();
+  await b.svc.start({ pane_id: "p1" });
+  b.st.onClosed();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(b.svc.status().learning, false);
+  assert.equal(b.st.audit.find((x) => x.kind === "learn_api_stopped")!.payload["reason"], "pane_closed");
+
+  const c = rig();
+  await c.svc.start({ pane_id: "p1" });
+  assert.equal(await c.svc.stopAll(), 1);
+  assert.equal(c.svc.status().learning, false);
+  assert.equal(c.st.audit.find((x) => x.kind === "learn_api_stopped")!.payload["reason"], "node_stop");
+  assert.equal(await c.svc.stopAll(), 0);
+});
+
+test("calls link to the Watch-me step recorded just before them, by time", async () => {
+  const steps: ApiStepRef[] = [
+    { index: 0, kind: "click", at: 1050 },
+    { index: 1, kind: "type", at: 1150 },
+    { index: 2, kind: "key", at: 1250 },
+  ];
+  const { svc, st } = rig({ steps });
+  await svc.start({ pane_id: "p1" });
+  st.onCall(call(1, 1040, "/api/boot")); // before any step
+  st.onCall(call(2, 1100, "/api/orders")); // after the click
+  st.onCall(call(3, 1260, "/api/search")); // after the Enter key
+  const out = await svc.stop("p1");
+  assert.equal(out.linked, 2);
+  const byN = new Map(st.saved[0]!.doc.calls.map((c) => [c.n, c.step]));
+  assert.equal(byN.get(1), null);
+  assert.deepEqual(byN.get(2), { index: 0, kind: "click", at: 1050 });
+  assert.deepEqual(byN.get(3), { index: 2, kind: "key", at: 1250 });
+  assert.equal(out.endpoints.find((e) => e.path === "/api/search")?.step, 2);
+  assert.equal(st.saved[0]!.doc.steps.length, 3);
+});
+
+test("a capture that cannot be stored is said so; a failing ledger does not end the session", async () => {
+  const r = rig({ saveFails: true });
+  await r.svc.start({ pane_id: "p1" });
+  const out = await r.svc.stop();
+  assert.equal(out.capture, null);
+  assert.match(out.warning ?? "", /could not be stored \(disk full\)/);
+  assert.equal(r.st.audit.find((x) => x.kind === "learn_api_stopped")!.payload["capture_ref"], null);
+
+  const svc = new ApiLearnService({
+    ports: {
+      mode: () => "advisor",
+      app: () => ({ name: "A", origin: "https://a.test" }),
+      approve: async () => ({ approved: true }),
+      openCapture: async () => ({ stop: async () => ({ origin: "https://a.test", started_at: 0, stopped_at: 1, seen: 0, dropped: {}, calls: [] }), counts: () => ({ seen: 0, kept: 0, dropped: {}, writes: 0 }) }),
+      saveCapture: async () => ({ ref: "r", sha256: "s", bytes: 1, expires_at: "e" }),
+      audit: () => {
+        throw new Error("ledger down");
+      },
+    },
+  });
+  await svc.start({ pane_id: "x" });
+  assert.equal((await svc.stop()).session.state, "stopped");
+});

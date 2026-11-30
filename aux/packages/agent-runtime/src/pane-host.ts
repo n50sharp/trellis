@@ -4,7 +4,7 @@
 // agent_id from this process's principal and proxies to the node-local aux pane socket; the controller enforces
 // per-agent pane ownership. The agent never holds CDP.
 
-import { paneTools, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
+import { appLearnTools, paneTools, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
 
 type AgentCanvas = "main" | "canvas2";
 
@@ -30,9 +30,12 @@ const TIMEOUT_MS = { open: 65_000, snapshot: 35_000, act: 185_000, lease: 15_000
 /** PaneToolHost that reaches the A10 controller on this node through the core. */
 export class CorePaneHost implements PaneToolHost {
   private readonly core: PaneCore;
+  /** R75-2: the app_learn tool's host: the same pane socket, the request kind "app_learn" (aux-node panes.ts answers it). */
+  readonly appLearn: AppLearnHost;
 
   constructor(core: PaneCore) {
     this.core = core;
+    this.appLearn = new CoreAppLearnHost(core);
   }
 
   open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }): Promise<{ pane: PaneView; snapshot?: string }> {
@@ -63,6 +66,41 @@ export class CorePaneHost implements PaneToolHost {
     const r = await this.core.call<{ panes?: PaneView[] }>("pane.list", { agent_id: agentId }, { timeoutMs: TIMEOUT_MS.list });
     return Array.isArray(r?.panes) ? r.panes : [];
   }
+}
+
+/**
+ * app_learn over the core: pane.act with {kind:"app_learn", action}. The node answers from its learn service (Apprentice only, one
+ * approval card), so start waits for the owner's decision (up to the pane.act timeout) and a refusal arrives as E_NEEDS_APPRENTICE.
+ */
+export class CoreAppLearnHost implements AppLearnHost {
+  private readonly core: PaneCore;
+
+  constructor(core: PaneCore) {
+    this.core = core;
+  }
+
+  private call<R>(agentId: string, paneId: string | undefined, request: Record<string, unknown>, signal?: AbortSignal): Promise<R> {
+    // pane_id "*" = the agent's own session (stop / status without a pane)
+    return this.core.call<R>("pane.act", { agent_id: agentId, pane_id: paneId || "*", request: { kind: "app_learn", ...request } }, { timeoutMs: TIMEOUT_MS.act, ...(signal ? { signal } : {}) });
+  }
+
+  start(p: { agentId: string; pane_id: string; app_name?: string; signal?: AbortSignal }): Promise<AppLearnSessionView> {
+    return this.call(p.agentId, p.pane_id, { action: "start", ...(p.app_name ? { app_name: p.app_name } : {}) }, p.signal);
+  }
+
+  stop(p: { agentId: string; pane_id?: string }): Promise<AppLearnStopView> {
+    return this.call(p.agentId, p.pane_id, { action: "stop" });
+  }
+
+  status(p: { agentId: string; pane_id?: string }): Promise<{ learning: boolean; sessions: AppLearnSessionView[] }> {
+    return this.call(p.agentId, p.pane_id, { action: "status" });
+  }
+}
+
+/** The app_learn tool when the node's pane host can learn an app's API (the core-backed host); none otherwise. */
+export function agentAppLearnTools(host: PaneToolHost | undefined): ToolSpec[] {
+  const learn = (host as { appLearn?: AppLearnHost } | undefined)?.appLearn;
+  return learn ? appLearnTools(() => learn) : [];
 }
 
 /**

@@ -7,16 +7,28 @@
 //   - D41: an agent runs a learned skill by name with ONE tool call (run_skill -> pane.act kind run_skill -> the pane actor ->
 //     this file's skill runner); its steps go through the actor's own step path. The owner's replay is ledgered as pane_action
 //     (actor human:<login>) like the owner's other actions, step by step, never the typed text.
+// R75-2 Learn API (Apprentice only): the same wiring also holds the ApiLearnService. Its ports here: mode = the node's run-approvals
+// mode (R73), the one approval card = a run approval decided on THIS machine, capture = pane/src/driver/netcapture.ts on the pane's
+// existing CDP session, raw capture = the core blob store (blobPut) or, without one, <state>/learn-api/ (purged after 7 days),
+// ledger events learn_api_* (counts and hashes, no bodies) appended to the core ledger.
 // Routes: /mission/api/learn/* (mission/src/learn/http.ts), mounted next to the other mission routes by wire_services.ts.
 // Design: docs/learn-mode.md. Specification: PRD E16-S07 (app drivers as skills), E16-S20 (learned ops).
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type http from "node:http";
 import { SkillStore, SKILL_FILE } from "@trellis/skills";
 import {
+  ApiLearnService,
+  API_CAPTURE_KEEP_MS,
+  LearnError,
   LearnService,
   handleLearnHttp,
+  type ApiCall,
+  type ApiCaptureHandle,
+  type ApiLearnApproval,
+  type ApiLearnPorts,
   type ExecAction,
   type ExecNote,
   type ExecResult,
@@ -26,13 +38,16 @@ import {
   type ReplayAs,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
+import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
+import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
-  list(): Array<{ pane_id: string; title?: string }>;
+  /** All open panes, or (with an agent id) the panes that agent owns. */
+  list(agentId?: string): Array<{ pane_id: string; title?: string }>;
   get(paneId: string):
     | {
         app: string;
@@ -42,7 +57,7 @@ export interface LearnPaneController {
           /** D41: ledgers one step of the owner's replay as pane_action (PaneActor.recordOwnerStep). */
           recordOwnerStep?(rec: { actor: string; kind: string; summary: string; ok: boolean; label?: string; point?: { x: number; y: number }; chars?: number; extra?: Record<string, unknown> }): Promise<unknown>;
         };
-        page: { send(method: string, params?: Record<string, unknown>): Promise<unknown> };
+        page: { send(method: string, params?: Record<string, unknown>): Promise<unknown>; on?(method: string, handler: (params: Record<string, unknown>) => void): () => void };
       }
     | undefined;
 }
@@ -227,10 +242,32 @@ export function learnStorePort(o: LearnStoreOptions): LearnStorePort {
   };
 }
 
+/** One app_learn call from an agent (pane.act request kind "app_learn", panes.ts). The core stamped agent_id. */
+export interface AgentLearnCall {
+  action: "start" | "stop" | "status";
+  agent_id: string;
+  /** start: the pane to learn. stop / status: optional; absent or "*" means the agent's own session(s). */
+  pane_id?: string;
+  app_name?: string;
+  signal?: AbortSignal;
+}
+
+let agentLearnHandler: ((c: AgentLearnCall) => Promise<unknown>) | null = null;
+
+/** The node's agent entry for app_learn: panes.ts routes the agent's request here. E_UNAVAILABLE when this node has no learn wiring. */
+export async function agentLearn(c: AgentLearnCall): Promise<unknown> {
+  if (!agentLearnHandler) throw new LearnError("E_UNAVAILABLE", "this node cannot learn an app's API");
+  return agentLearnHandler(c);
+}
+
 export interface LearnWiring {
   service: LearnService;
+  /** R75-2: the Learn API session service (Apprentice only). */
+  api: ApiLearnService;
   /** Mounted on the mission routes (mountMissionHttp ext handler). */
   http: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> };
+  /** Stops a still-running poll and removes the node-stop hook; the sessions themselves end through api.stopAll. */
+  close(): void;
 }
 
 export interface LearnWiringOptions {
@@ -240,18 +277,163 @@ export interface LearnWiringOptions {
   stateDir: string | undefined;
   append: LearnStoreOptions["append"];
   settleMs?: number;
+  /** The node's mode id ("advisor" = Apprentice). Default: the newest mission mode this node knows (run approvals). */
+  mode?: () => string | undefined;
+  /** This machine's name for the approval card. */
+  machine?: () => string;
+  /** Where the one approval is decided. Default: this node's own run approvals (a minion approves on that minion). */
+  approvals?: RunApprovals;
+  /** The core blob store for the raw capture; without it the capture is a file under <stateDir>/learn-api. */
+  blobPut?: (bytes: Uint8Array, contentType: string) => Promise<string>;
+  /** Registers a callback for the node's / fleet's Stop (ends every Learn API session); returns the way to unregister. */
+  onStop?: (fn: () => void) => () => void;
+  now?: () => number;
+  capMs?: number;
+  /** How often the wiring looks whether the pane is still open (ms). */
+  closePollMs?: number;
+}
+
+const sha256 = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex");
+
+/** The one approval of a Learn API session: a run approval on THIS machine (Agent Chat on the overlord, the page on a minion). */
+export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mission: () => string | undefined }): ApiLearnPorts["approve"] {
+  let n = 0;
+  return async (req: ApiLearnApproval) => {
+    const task = `learn-api:${req.pane_id}:${++n}`;
+    const { decision } = approvals.request({ mission_id: o.mission() ?? "learn-api", task_id: task, minion: o.minion, what: req.what });
+    const aborted = new Promise<"abort">((resolve) => {
+      if (req.signal?.aborted) resolve("abort");
+      else req.signal?.addEventListener("abort", () => resolve("abort"), { once: true });
+    });
+    const d = await Promise.race([decision, aborted]);
+    if (d === "abort") {
+      approvals.cancelTask(task);
+      return { approved: false, message: "stopped waiting for the owner's approval; nothing was recorded" };
+    }
+    return d === "approve" ? { approved: true } : { approved: false, message: "the owner did not approve learning this app's API; nothing was recorded. Do not ask again for the same thing." };
+  };
+}
+
+/** Raw capture store: <stateDir>/learn-api/<session>.json (0600), purged after 7 days. */
+async function purgeCaptures(dir: string, now: number): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await fs.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    if (!n.endsWith(".json")) continue;
+    const f = path.join(dir, n);
+    try {
+      const st = await fs.stat(f);
+      if (now - st.mtimeMs > API_CAPTURE_KEEP_MS) await fs.rm(f, { force: true });
+    } catch {
+      // gone already
+    }
+  }
 }
 
 /** Null when this node has no pane controller or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   if (!o.controller || !o.stateDir) return null;
-  const panes = learnPanePort(o.controller, { ...(o.login ? { login: o.login } : {}) });
+  const ctl = o.controller;
+  const stateDir = o.stateDir;
+  const panes = learnPanePort(ctl, { ...(o.login ? { login: o.login } : {}) });
   const service = new LearnService({
     panes,
-    store: learnStorePort({ stateDir: o.stateDir, append: o.append }),
+    store: learnStorePort({ stateDir, append: o.append }),
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
   });
-  const wiring: LearnWiring = { service, http: { handle: (req, res) => handleLearnHttp(service, req, res) } };
+
+  const approvals = o.approvals ?? nodeRunApprovals;
+  const now = o.now ?? Date.now;
+  const dir = path.join(stateDir, "learn-api");
+  const polls = new Set<ReturnType<typeof setInterval>>();
+  void purgeCaptures(dir, now());
+
+  const ports: ApiLearnPorts = {
+    mode: o.mode ?? (() => approvals.currentMode()?.mode),
+    machine: o.machine ?? (() => "this machine"),
+    app: (paneId) => panes.app(paneId),
+    approve: apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id }),
+    async openCapture(p): Promise<ApiCaptureHandle> {
+      const pane = ctl.get(p.pane_id);
+      if (!pane) throw new Error("pane is closed");
+      if (typeof pane.page.on !== "function") throw new Error("this pane cannot be listened to");
+      const cap = new NetCapture(pane.page as NetSession, { origin: p.origin, now, onCall: (c) => p.onCall(c as unknown as ApiCall) });
+      await cap.start();
+      // the pane controller has no close event for a pane: look now and then, so a closed app ends the session
+      const poll = setInterval(() => {
+        if (!ctl.get(p.pane_id)) p.onClosed();
+      }, o.closePollMs ?? 5_000);
+      poll.unref?.();
+      polls.add(poll);
+      return {
+        async stop() {
+          clearInterval(poll);
+          polls.delete(poll);
+          return (await cap.stop()) as never;
+        },
+        counts: () => cap.counts(),
+      };
+    },
+    async saveCapture(id, doc) {
+      const stamp = now();
+      const expires = new Date(stamp + API_CAPTURE_KEEP_MS).toISOString();
+      const bytes = Buffer.from(JSON.stringify({ ...(doc as Record<string, unknown>), expires_at: expires }), "utf8");
+      const hash = sha256(bytes);
+      if (o.blobPut) {
+        try {
+          const ref = await o.blobPut(bytes, "application/json");
+          return { ref: ref.startsWith("sha256:") ? ref : `sha256:${ref}`, sha256: hash, bytes: bytes.length, expires_at: expires };
+        } catch {
+          // the blob store refused (too big, core down): keep it on this machine instead of losing the capture
+        }
+      }
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      const file = path.join(dir, `${id.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+      await fs.writeFile(file, bytes, { mode: 0o600 });
+      await purgeCaptures(dir, stamp);
+      return { ref: `file:learn-api/${path.basename(file)}`, sha256: hash, bytes: bytes.length, expires_at: expires };
+    },
+    async audit(kind, payload) {
+      // counts and hashes only (apilearn.ts): the core ledger knows the learn_api_* kinds (core/internal/events)
+      await o.append([{ kind, payload, sensitivity: "internal" } as never]);
+    },
+    steps: (paneId) => service.stepTimeline(paneId),
+  };
+  const api = new ApiLearnService({ ports, now, ...(o.capMs !== undefined ? { capMs: o.capMs } : {}) });
+  // The agent's tool (app_learn): the same service, but an agent only reaches its own panes and sessions.
+  const mine = (agent: string): Set<string> => new Set(ctl.list(agent).map((p) => p.pane_id));
+  const handler = async (c: AgentLearnCall): Promise<unknown> => {
+    const own = mine(c.agent_id);
+    const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
+    if (want && !own.has(want)) throw new LearnError("E_NOT_FOUND", `no open pane ${want}`);
+    if (c.action === "start") {
+      if (!want) throw new LearnError("E_BAD_REQUEST", "pane_id is required to start: call pane_list and pass the app's pane_id");
+      return api.start({ pane_id: want, ...(c.app_name ? { app_name: c.app_name } : {}), ...(c.signal ? { signal: c.signal } : {}) });
+    }
+    const sessions = api.status().sessions.filter((s) => own.has(s.pane_id) && (!want || s.pane_id === want));
+    if (c.action === "status") return { learning: sessions.length > 0, sessions };
+    if (sessions.length === 0) throw new LearnError("E_NOT_FOUND", "not learning any app's API on your panes");
+    if (sessions.length > 1) throw new LearnError("E_BAD_REQUEST", "several apps are being learned: pass the pane_id to stop");
+    return api.stop(sessions[0]!.id, "owner");
+  };
+  agentLearnHandler = handler;
+  const unStop = o.onStop?.(() => void api.stopAll("node_stop").catch(() => {}));
+  const wiring: LearnWiring = {
+    service,
+    api,
+    http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
+    close() {
+      if (agentLearnHandler === handler) agentLearnHandler = null;
+      if (nodeWiring === wiring) nodeWiring = null;
+      unStop?.();
+      for (const p of polls) clearInterval(p);
+      polls.clear();
+    },
+  };
   // D41: an agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
   setSkillRunner((io): Promise<SkillRunResult> => service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io)));
   nodeWiring = wiring;

@@ -56,6 +56,8 @@ export interface RecorderState {
 
 export class Recorder {
   readonly steps: LearnStep[] = [];
+  /** Epoch ms each kept step was recorded at (parallel to steps); the Learn API session links captured calls to steps by it (R75-2). */
+  readonly times: number[] = [];
   startUrl = "";
   private lastUrl = "";
   private chain: Promise<unknown> = Promise.resolve();
@@ -116,6 +118,7 @@ export class Recorder {
       return;
     }
     this.steps.push(step);
+    this.times.push(this.now());
   }
 
   private async one(ev: RecInputEvent): Promise<void> {

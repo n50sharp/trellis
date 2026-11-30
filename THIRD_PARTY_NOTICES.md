@@ -40,11 +40,16 @@ SOFTWARE.
 ## api-anything
 
 - Source: https://github.com/goodnight000/api-anything (MIT)
-- Used in: the op file format of learned app ops (`aux/packages/skills/src/ops.ts`, `docs/app-ops.md`): the key names
-  `name`, `description`, `params`, `request`, `slots`, `response`, `checks`, `readOnly`, `public`, `trigger`, `match`,
-  `minTier`, `volatile` and `learnedLoggedIn` come from its site spec. Its ready-made site specs are not used (Cheng,
-  30 Nov). Only the format is reused so far; no API-Anything code is copied. Any API-Anything code added later must be
-  listed here with its pinned commit, and must never run its own browser, import browser cookies or call its registry.
+- Pinned commit: 5787947 (all code below was read from this one commit).
+- Used in:
+  - the op file format of learned app ops (`aux/packages/skills/src/ops.ts`, `docs/app-ops.md`): the key names `name`,
+    `description`, `params`, `request`, `slots`, `response`, `checks`, `readOnly`, `public`, `trigger`, `match`, `minTier`,
+    `volatile` and `learnedLoggedIn` come from its site spec.
+  - R75-2 Learn API capture filter (`aux/packages/pane/src/driver/netcapture.ts`, ported from `src/learn.ts`): the asset
+    extension list, the denied resource types and MIME types, the analytics address list and the rule that only scripted
+    XHR / fetch calls are data calls. It runs on the pane's own CDP session (A10), not on a browser of its own.
+  - Its ready-made site specs (`sites/*.json`) are not used (Cheng, 30 Nov). Any other API-Anything code added later must
+    be listed here with its pinned commit, and must never run its own browser, import browser cookies or call its registry.
 - License: MIT
 
 ```

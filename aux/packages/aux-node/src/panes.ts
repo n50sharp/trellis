@@ -3,6 +3,7 @@
 // and starts the @trellis/canvas HTTP server on the overlord. Defect t_5ed8bddd: serves the agent pane tools
 // (pane.open, pane.snapshot, pane.act, pane.lease, pane.list) on the node-local pane socket the core proxies to.
 import { emitPaneCanvas, slotOf } from "./pane_canvas.ts";
+import { agentLearn } from "./wire_learn.ts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -573,6 +574,13 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       const paneId = paneStr(p, "pane_id", method)!;
       const req = p.request;
       if (!req || typeof req !== "object" || Array.isArray(req)) throw new PaneRpcError("E_BAD_REQUEST", "pane.act: request must be an object");
+      // R75-2: the agent's app_learn tool rides pane.act as {kind:"app_learn", action, app_name?}: the learn service (wire_learn.ts) answers
+      // it, not the pane actor (its one owner approval card is the gate). pane_id "*" means "my own session" for stop / status.
+      const rq = req as { kind?: unknown; action?: unknown; app_name?: unknown };
+      if (rq.kind === "app_learn") {
+        if (rq.action !== "start" && rq.action !== "stop" && rq.action !== "status") throw new PaneRpcError("E_BAD_REQUEST", "app_learn: action must be start, stop or status");
+        return agentLearn({ action: rq.action, agent_id: agentId, pane_id: paneId, ...(typeof rq.app_name === "string" && rq.app_name ? { app_name: rq.app_name } : {}), signal });
+      }
       const intent = paneStr(p, "intent", method, false);
       return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
     }

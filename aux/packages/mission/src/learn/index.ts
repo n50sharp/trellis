@@ -6,3 +6,22 @@ export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } fro
 export { buildSkillText, parseSkillText, renamePatches, skillId, slug, stepWords, titleOf, cleanName, LEARNED_PREFIX } from "./skillfile.ts";
 export { LearnService, type LearnServiceDeps, type LearnSession } from "./service.ts";
 export { handleLearnHttp } from "./http.ts";
+export {
+  ApiLearnService,
+  APPRENTICE_MODE,
+  API_LEARN_CAP_MS,
+  API_CAPTURE_KEEP_MS,
+  NEEDS_APPRENTICE_MESSAGE,
+  approvalText,
+  type ApiCall,
+  type ApiCaptureHandle,
+  type ApiCaptureSummary,
+  type ApiEndpoint,
+  type ApiLearnApproval,
+  type ApiLearnDeps,
+  type ApiLearnPorts,
+  type ApiLearnResult,
+  type ApiLearnSession,
+  type ApiStepRef,
+  type ApiStopReason,
+} from "./apilearn.ts";

@@ -15,6 +15,7 @@
 // handlers (fleet.tasks.*, mission.*, plan tools) are served on the aux API through AuxApiServerOptions.extraHandlers
 // (api.ts), passed from main.ts.
 
+import os from "node:os";
 import type { CoreClient } from "@trellis/aux-sdk";
 import { SHARED_SKILLS_ENV } from "@trellis/skills";
 import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
@@ -132,6 +133,10 @@ export interface ServicesOptions {
   missionsCore?: MissionsCorePort;
   tickMs?: number;
   pollMs?: number;
+  /** This machine's name for the Learn API approval card (default: the OS host name). */
+  machine?: () => string;
+  /** How often the node looks whether the node's / fleet's Stop is on, to end Learn API sessions (ms; default 2000). */
+  stopPollMs?: number;
 }
 
 export interface ServicesHandle {
@@ -295,9 +300,48 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   });
   const unbindTabs = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : () => {};
   // R72 (Apprentice mode): "Watch me" learning. Its routes answer first, then the browser extension's.
+  const invoke = opts.core ? (opts.core as unknown as { invoke?: (m: string, p: Record<string, unknown>, o: Record<string, unknown>) => Promise<unknown> }) : null;
+  // The node's / fleet's Stop (core stop.status: local or fleet) ends every Learn API session within one poll.
+  const stopFns = new Set<() => void>();
+  let stopTimer: ReturnType<typeof setInterval> | null = null;
+  const onLearnStop = (fn: () => void): (() => void) => {
+    stopFns.add(fn);
+    if (!stopTimer && invoke?.invoke) {
+      stopTimer = setInterval(() => {
+        void invoke
+          .invoke!("stop.status", {}, { timeoutMs: 2000 })
+          .then((st) => {
+            const s = st as { local?: unknown; fleet?: unknown } | null;
+            if (s?.local === true || s?.fleet === true) for (const f of stopFns) f();
+          })
+          .catch(() => {});
+      }, opts.stopPollMs ?? 2000);
+      stopTimer.unref?.();
+    }
+    return () => {
+      stopFns.delete(fn);
+      if (stopFns.size === 0 && stopTimer) {
+        clearInterval(stopTimer);
+        stopTimer = null;
+      }
+    };
+  };
   const learn = createLearnWiring({
     controller: opts.paneController as unknown as LearnPaneController | null,
     stateDir: opts.stateDir,
+    machine: opts.machine ?? (() => os.hostname()),
+    onStop: onLearnStop,
+    // the raw masked capture goes to the core blob store (blob.put takes 4 MiB a call; a bigger capture falls back to a 0600 file)
+    ...(invoke?.invoke
+      ? {
+          blobPut: async (bytes: Uint8Array, contentType: string): Promise<string> => {
+            if (bytes.length > 4 * 1024 * 1024) throw new Error("capture is larger than one blob.put");
+            const r = (await invoke.invoke!("blob.put", { content_type: contentType, encoding: "base64", data: Buffer.from(bytes).toString("base64") }, { timeoutMs: 15_000 })) as { sha256?: string } | null;
+            if (!r?.sha256) throw new Error("blob.put returned no hash");
+            return r.sha256;
+          },
+        }
+      : {}),
     append: async (events) => {
       if (opts.core) await opts.core.ledgerAppend(events as never);
     },
@@ -317,6 +361,8 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     busHandlers: { ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}) },
     async close() {
       unbindTabs();
+      await learn?.api.stopAll("node_stop").catch(() => 0);
+      learn?.close();
       await fleet?.close();
       await missions?.close();
       if (turns) await (await turns.catch(() => null))?.close();

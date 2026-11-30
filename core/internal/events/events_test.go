@@ -188,6 +188,9 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindTerminalRequested,
 		KindTerminalDecided,
 		KindTerminalResult,
+		KindLearnAPIStarted,
+		KindLearnAPICapture,
+		KindLearnAPIStopped,
 	}
 
 	goKinds := AllKinds()

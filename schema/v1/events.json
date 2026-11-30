@@ -202,7 +202,10 @@
         "restore_done",
         "terminal_requested",
         "terminal_decided",
-        "terminal_result"
+        "terminal_result",
+        "learn_api_started",
+        "learn_api_capture",
+        "learn_api_stopped"
       ]
     },
     "Point": {
@@ -340,7 +343,10 @@
     "restore_done",
     "terminal_requested",
     "terminal_decided",
-    "terminal_result"
+    "terminal_result",
+    "learn_api_started",
+    "learn_api_capture",
+    "learn_api_stopped"
   ],
   "kinds": {
     "user_msg": {
@@ -4135,6 +4141,167 @@
           "description": "human:<login>, overlord, or agent:<id>."
         },
         "at": {
+          "type": "string"
+        }
+      }
+    },
+    "learn_api_started": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R75-2",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "A Learn API session began on an open app pane (Apprentice mode only, after the owner approved once). No page content.",
+      "required": [
+        "session_id",
+        "pane_id",
+        "app",
+        "cap_s",
+        "mode"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "cap_s": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string"
+        }
+      }
+    },
+    "learn_api_capture": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R75-2",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "A batch of calls captured in a Learn API session: counts and hashes only, never a body, path or value.",
+      "required": [
+        "session_id",
+        "pane_id",
+        "count",
+        "total",
+        "calls"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "n",
+              "endpoint_sha256",
+              "status",
+              "write",
+              "res_sha256",
+              "bytes"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "endpoint_sha256": {
+                "type": "string"
+              },
+              "status": {
+                "type": "integer"
+              },
+              "write": {
+                "type": "boolean"
+              },
+              "req_sha256": {
+                "type": "string"
+              },
+              "res_sha256": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "learn_api_stopped": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R75-2",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "A Learn API session ended (owner Stop, agent stop, the 10-minute cap, a closed pane or a node stop). Counts and the blob ref of the masked raw capture (kept 7 days).",
+      "required": [
+        "session_id",
+        "pane_id",
+        "reason"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "seen": {
+          "type": "integer"
+        },
+        "calls": {
+          "type": "integer"
+        },
+        "writes": {
+          "type": "integer"
+        },
+        "dropped": {
+          "type": "object"
+        },
+        "linked": {
+          "type": "integer"
+        },
+        "capture_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "capture_sha256": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "error": {
           "type": "string"
         }
       }

@@ -5,7 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { SkillStore, driversForApp, parseSkillText } from "@trellis/skills";
-import { createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController } from "./wire_learn.ts";
+import http from "node:http";
+import net from "node:net";
+import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { startPaneSocket, type PaneRpcController } from "./panes.ts";
+import { startServices } from "./wire_services.ts";
+import { agentLearn, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController } from "./wire_learn.ts";
 import { PaneController } from "../../pane/src/index.ts";
 import { fakeCore } from "../../pane/src/controller/fake.ts";
 
@@ -135,6 +140,382 @@ test("an agent step the trust mode drafts is reported, not hidden", async () => 
   });
   const r = await port.exec("p1", { kind: "click", x: 1, y: 1 }, "agent");
   assert.deepEqual(r, { ok: false, error: "Apprentice mode drafted this step", drafted: true });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// R75-2 Learn API: the real NetCapture on a fake page that makes XHRs; a run approval decided on this machine; the raw
+// capture on disk (7 days); the ledger events; refused outside Apprentice; Stop ends it.
+
+type Handler = (p: Record<string, unknown>) => void;
+
+/** A pane whose page is a scripted browser: Network.* commands answered, events emitted by the "page". */
+function xhrPane() {
+  const handlers = new Map<string, Set<Handler>>();
+  const bodies = new Map<string, string>();
+  const sent: string[] = [];
+  let seq = 0;
+  let open = true;
+  const emit = (m: string, p: Record<string, unknown>): void => void handlers.get(m)?.forEach((h) => h(p));
+  const page = {
+    send: async (m: string, p: Record<string, unknown> = {}): Promise<unknown> => {
+      sent.push(m);
+      if (m === "Network.getResponseBody") return { body: bodies.get(String(p["requestId"])) ?? "", base64Encoded: false };
+      return {};
+    },
+    on: (m: string, h: Handler): (() => void) => {
+      if (!handlers.has(m)) handlers.set(m, new Set());
+      handlers.get(m)!.add(h);
+      return () => void handlers.get(m)?.delete(h);
+    },
+  };
+  const request = (o: { type: string; url: string; mime?: string; body: string; headers?: Record<string, string> }): void => {
+    const id = `r${++seq}`;
+    bodies.set(id, o.body);
+    emit("Network.requestWillBeSent", { requestId: id, type: o.type, request: { url: o.url, method: "GET", headers: o.headers ?? {} } });
+    emit("Network.responseReceived", { requestId: id, response: { status: 200, mimeType: o.mime ?? "application/json", headers: {} } });
+    emit("Network.loadingFinished", { requestId: id, encodedDataLength: o.body.length });
+  };
+  const ctl: LearnPaneController = {
+    list: () => (open ? [{ pane_id: "p1", title: "World map" }] : []),
+    get: (id) =>
+      id !== "p1" || !open
+        ? undefined
+        : {
+            app: "http://maps.test:8080",
+            actor: {
+              driver: { snapshot: async () => ({ url: "http://maps.test:8080/world", title: "World map", viewport: { w: 1280, h: 720 }, refs: ELS }) },
+              act: async () => ({ ok: true, result: "ok", summary: "done" }),
+            },
+            page,
+          },
+  };
+  return { ctl, request, sent, close: () => void (open = false), handlers };
+}
+
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 40));
+
+function apiSetup(o: { mode?: string | undefined; blob?: Array<{ bytes: Uint8Array; contentType: string }> } = {}) {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-api-"));
+  const ledger: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const pane = xhrPane();
+  const approvals = createRunApprovals();
+  let stopHook: (() => void) | undefined;
+  let mode: string | undefined = "mode" in o ? o.mode : "advisor";
+  // the agent "coder" owns pane p1 (list(agent) answers only that agent's panes)
+  const ctl: LearnPaneController = { ...pane.ctl, list: (agent) => (agent && agent !== "coder" ? [] : pane.ctl.list()) };
+  const w = createLearnWiring({
+    controller: ctl,
+    stateDir: state,
+    append: async (e) => void ledger.push(...e),
+    settleMs: 0,
+    ...(o.blob ? { blobPut: async (bytes: Uint8Array, contentType: string) => (o.blob!.push({ bytes, contentType }), "ab".repeat(32)) } : {}),
+    approvals,
+    mode: () => mode,
+    machine: () => "effibit01",
+    closePollMs: 20,
+    onStop: (fn) => {
+      stopHook = fn;
+      return () => void (stopHook = undefined);
+    },
+  })!;
+  return { state, ledger, pane, approvals, w, stop: () => stopHook?.(), setMode: (m: string) => void (mode = m) };
+}
+
+const decide = async (approvals: ReturnType<typeof createRunApprovals>, d: "approve" | "deny"): Promise<string> => {
+  for (let i = 0; i < 50 && approvals.pending().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  const p = approvals.pending()[0]!;
+  assert.ok(approvals.decide(p.id, d, "owner"));
+  return p.what;
+};
+
+test("Learn API: refused outside Apprentice (no card, no capture); in Apprentice one card, 3 XHR captured, assets dropped, Stop ends it", async () => {
+  const t = apiSetup({ mode: "operator" });
+  await assert.rejects(t.w.api.start({ pane_id: "p1" }), (e: { code?: string; message?: string }) => e.code === "E_NEEDS_APPRENTICE" && /Apprentice mode/.test(e.message ?? ""));
+  assert.equal(t.approvals.pending().length, 0);
+  assert.ok(!t.pane.sent.includes("Network.enable"));
+
+  t.setMode("advisor");
+  const starting = t.w.api.start({ pane_id: "p1" });
+  const what = await decide(t.approvals, "approve");
+  assert.equal(what, "Record this app's data calls on World map, effibit01, for up to 10 minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.");
+  const s = await starting;
+  assert.equal(s.state, "learning");
+  assert.ok(t.pane.sent.includes("Network.enable"));
+
+  const base = "http://maps.test:8080";
+  t.pane.request({ type: "Script", url: `${base}/app.js`, mime: "application/javascript", body: "var a" });
+  t.pane.request({ type: "Image", url: `${base}/tile.png`, mime: "image/png", body: "x" });
+  t.pane.request({ type: "XHR", url: "https://www.google-analytics.com/collect", mime: "image/gif", body: "" });
+  t.pane.request({ type: "XHR", url: `${base}/api/layers?kind=cloud`, headers: { Cookie: "sid=s3cret" }, body: JSON.stringify({ layers: [{ id: "cloud", on: true }] }) });
+  t.pane.request({ type: "Fetch", url: `${base}/api/layers?kind=traffic`, body: JSON.stringify({ layers: [{ id: "traffic", on: false }] }) });
+  t.pane.request({ type: "XHR", url: `${base}/api/places?q=oslo&access_token=abcd1234`, body: JSON.stringify({ places: [{ name: "Oslo", api_key: "sk_live_abcdefghijklmnop" }] }) });
+  await settle();
+  const st = t.w.api.status();
+  assert.equal(st.learning, true);
+  assert.equal(st.sessions[0]!.calls, 3);
+  assert.equal(st.sessions[0]!.dropped["asset"], 2);
+  assert.equal(st.sessions[0]!.dropped["analytics"], 1);
+
+  const out = await t.w.api.stop();
+  assert.equal(out.session.state, "stopped");
+  assert.equal(out.session.calls, 3);
+  assert.ok(t.pane.sent.includes("Network.disable"));
+  assert.equal(t.w.api.status().learning, false);
+
+  // the raw masked capture is on disk for 7 days, with no secret in it
+  assert.match(out.capture!.ref, /^file:learn-api\/la-.*\.json$/);
+  const file = path.join(t.state, "learn-api", path.basename(out.capture!.ref));
+  const raw = fs.readFileSync(file, "utf8");
+  const doc = JSON.parse(raw) as { calls: unknown[]; expires_at: string };
+  assert.equal(doc.calls.length, 3);
+  assert.ok(!raw.includes("s3cret") && !raw.includes("abcd1234") && !raw.includes("sk_live_abcdefghijklmnop"));
+  assert.ok(Date.parse(doc.expires_at) - Date.now() > 6.9 * 24 * 3600 * 1000);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+
+  // ledger events: counts and hashes, no bodies and no addresses
+  assert.deepEqual(t.ledger.map((e) => e.kind), ["learn_api_started", "learn_api_capture", "learn_api_stopped"]);
+  const text = JSON.stringify(t.ledger);
+  assert.ok(!text.includes("oslo") && !text.includes("layers") && !text.includes("Oslo"));
+  assert.equal(t.ledger[2]!.payload["calls"], 3);
+  assert.ok(!fs.existsSync(path.join(t.state, "learn-api", "events.jsonl")), "the ledger is the record: no local events mirror");
+
+  // after Stop nothing more is listened to
+  t.pane.request({ type: "XHR", url: `${base}/api/late`, body: "{}" });
+  await settle();
+  assert.equal(t.w.api.status().learning, false);
+  t.w.close();
+});
+
+test("Learn API: a denied card records nothing; the node Stop and a closed pane end a session; calls link to Watch-me steps", async () => {
+  const d = apiSetup();
+  const denied = d.w.api.start({ pane_id: "p1" });
+  await decide(d.approvals, "deny");
+  await assert.rejects(denied, (e: { code?: string }) => e.code === "E_DENIED");
+  assert.ok(!d.pane.sent.includes("Network.enable"));
+  assert.equal(d.ledger.length, 0);
+
+  const t = apiSetup();
+  // Watch me (R72) is recording on the same pane; its click is step 0
+  const watch = await t.w.service.start({ name: "show cloud layer", pane_id: "p1" });
+  await new Promise((r) => setTimeout(r, 5));
+  const starting = t.w.api.start({ pane_id: "p1" });
+  await decide(t.approvals, "approve");
+  await starting;
+  await new Promise((r) => setTimeout(r, 5));
+  await t.w.service.events(watch.id, [{ type: "down", x: 50, y: 35, button: "left", clicks: 1 }]);
+  await new Promise((r) => setTimeout(r, 5));
+  t.pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", body: "{\"layers\":[]}" });
+  await settle();
+  t.stop(); // the node's / fleet's Stop
+  await settle();
+  assert.equal(t.w.api.status().learning, false);
+  const stopped = t.ledger.find((e) => e.kind === "learn_api_stopped")!;
+  assert.equal(stopped.payload["reason"], "node_stop");
+  assert.equal(stopped.payload["linked"], 1);
+  const file = fs.readdirSync(path.join(t.state, "learn-api")).find((n) => n.endsWith(".json"))!;
+  const doc = JSON.parse(fs.readFileSync(path.join(t.state, "learn-api", file), "utf8")) as { calls: Array<{ step: { index: number; kind: string } | null }> };
+  assert.equal(doc.calls[0]!.step?.kind, "click");
+  assert.equal(doc.calls[0]!.step?.index, 0);
+  await t.w.service.stop(watch.id, false);
+
+  const c = apiSetup();
+  const go = c.w.api.start({ pane_id: "p1" });
+  await decide(c.approvals, "approve");
+  await go;
+  c.pane.close();
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(c.w.api.status().learning, false);
+  assert.equal(c.ledger.find((e) => e.kind === "learn_api_stopped")!.payload["reason"], "pane_closed");
+  for (const x of [d, t, c]) x.w.close();
+});
+
+test("Learn API over HTTP: 403 with the plain answer outside Apprentice; start / status / stop in Apprentice", async () => {
+  const t = apiSetup({ mode: "supervisor" });
+  const server = http.createServer((req, res) => {
+    void t.w.http.handle(req, res).then((handled) => {
+      if (!handled) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const call = async (method: string, p: string, body?: unknown): Promise<{ status: number; json: any }> => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+    return { status: r.status, json: await r.json() };
+  };
+  try {
+    const no = await call("POST", "/mission/api/learn/api/start", { pane_id: "p1" });
+    assert.equal(no.status, 403);
+    assert.equal(no.json.error.code, "E_NEEDS_APPRENTICE");
+    assert.equal(no.json.error.message, "Learning needs Apprentice mode. Switch to Apprentice on the overlord?");
+
+    t.setMode("advisor");
+    const pending = call("POST", "/mission/api/learn/api/start", { pane_id: "p1" });
+    await decide(t.approvals, "approve");
+    const ok = await pending;
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.session.state, "learning");
+    assert.equal((await call("GET", "/mission/api/learn/api/status")).json.learning, true);
+    const done = await call("POST", "/mission/api/learn/api/stop", {});
+    assert.equal(done.status, 200);
+    assert.equal(done.json.session.state, "stopped");
+    assert.equal((await call("GET", "/mission/api/learn/api/status")).json.learning, false);
+    assert.equal((await call("POST", "/mission/api/learn/api/stop", {})).status, 404);
+  } finally {
+    server.close();
+    t.w.close();
+  }
+});
+
+test("Learn API: the raw capture goes to the blob store (ref in the ledger), the card names this machine; a refusing blob store falls back to a file", async () => {
+  const blob: Array<{ bytes: Uint8Array; contentType: string }> = [];
+  const t = apiSetup({ blob });
+  const go = t.w.api.start({ pane_id: "p1" });
+  const what = await decide(t.approvals, "approve");
+  assert.match(what, /on World map, effibit01, for up to 10 minutes/);
+  await go;
+  t.pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", headers: { Authorization: "Bearer s3cret-token" }, body: JSON.stringify({ layers: [] }) });
+  await settle();
+  const out = await t.w.api.stop();
+  assert.equal(out.capture!.ref, `sha256:${"ab".repeat(32)}`);
+  assert.equal(blob.length, 1);
+  assert.equal(blob[0]!.contentType, "application/json");
+  assert.ok(!Buffer.from(blob[0]!.bytes).toString("utf8").includes("s3cret-token"));
+  assert.ok(!fs.existsSync(path.join(t.state, "learn-api")) || fs.readdirSync(path.join(t.state, "learn-api")).length === 0, "nothing written to disk when the blob store took it");
+  assert.equal((t.ledger.find((e) => e.kind === "learn_api_stopped")!.payload as Record<string, unknown>)["capture_ref"], out.capture!.ref);
+  t.w.close();
+
+  const f = apiSetup();
+  const failing = createLearnWiring({ controller: f.pane.ctl, stateDir: f.state, append: async () => {}, approvals: f.approvals, mode: () => "advisor", blobPut: async () => { throw new Error("too big"); }, settleMs: 0 })!;
+  const run = failing.api.start({ pane_id: "p1" });
+  await decide(f.approvals, "approve");
+  await run;
+  const res = await failing.api.stop();
+  assert.match(res.capture!.ref, /^file:learn-api\//);
+  failing.close();
+  f.w.close();
+});
+
+test("Learn API for an agent (app_learn): refused outside Apprentice, its own panes only, start / status / stop, gone after close", async () => {
+  const t = apiSetup({ mode: "operator" });
+  await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" }), (e: { code?: string; message?: string }) => e.code === "E_NEEDS_APPRENTICE" && /Apprentice mode/.test(e.message ?? ""));
+  assert.equal(t.approvals.pending().length, 0);
+  t.setMode("advisor");
+  await assert.rejects(agentLearn({ action: "start", agent_id: "other", pane_id: "p1" }), (e: { code?: string }) => e.code === "E_NOT_FOUND");
+  await assert.rejects(agentLearn({ action: "start", agent_id: "coder" }), (e: { code?: string }) => e.code === "E_BAD_REQUEST");
+  assert.equal(t.approvals.pending().length, 0);
+
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
+  await decide(t.approvals, "approve");
+  const s = (await go) as { state: string; pane_id: string };
+  assert.equal(s.state, "learning");
+  t.pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", body: "{\"layers\":[]}" });
+  await settle();
+  const st = (await agentLearn({ action: "status", agent_id: "coder", pane_id: "*" })) as { learning: boolean; sessions: Array<{ calls: number }> };
+  assert.equal(st.learning, true);
+  assert.equal(st.sessions[0]!.calls, 1);
+  assert.equal(((await agentLearn({ action: "status", agent_id: "other" })) as { learning: boolean }).learning, false);
+  await assert.rejects(agentLearn({ action: "stop", agent_id: "other" }), (e: { code?: string }) => e.code === "E_NOT_FOUND");
+  const out = (await agentLearn({ action: "stop", agent_id: "coder", pane_id: "*" })) as { session: { state: string; calls: number } };
+  assert.equal(out.session.state, "stopped");
+  assert.equal(out.session.calls, 1);
+  t.w.close();
+  await assert.rejects(agentLearn({ action: "status", agent_id: "coder" }), (e: { code?: string }) => e.code === "E_UNAVAILABLE");
+});
+
+/** One newline-JSON-RPC call on the pane socket (what the core's pane.act proxy sends). */
+function paneRpc(sock: string, method: string, params: unknown): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const c = net.createConnection(sock);
+    let buf = "";
+    c.setEncoding("utf8");
+    c.on("data", (d: string) => {
+      buf += d;
+      if (buf.includes("\n")) {
+        c.end();
+        resolve(JSON.parse(buf));
+      }
+    });
+    c.on("error", reject);
+    c.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`);
+  });
+}
+
+test("Learn API on the pane socket: pane.act {kind:'app_learn'} reaches the learn service, not the pane actor; the refusal keeps its code", async () => {
+  const t = apiSetup({ mode: "operator" });
+  const acts: unknown[] = [];
+  const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-sock-"));
+  const sock = path.join(sockDir, "pane.sock");
+  const handle = await startPaneSocket({ act: async (...a: unknown[]) => void acts.push(a) } as unknown as PaneRpcController, sock);
+  try {
+    const no = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "start" } });
+    assert.equal(no.error.data.code, "E_NEEDS_APPRENTICE");
+    assert.match(no.error.data.message, /Apprentice mode/);
+    const bad = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "dance" } });
+    assert.equal(bad.error.data.code, "E_BAD_REQUEST");
+    t.setMode("advisor");
+    const pending = paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "start" } });
+    await decide(t.approvals, "approve");
+    assert.equal((await pending).result.state, "learning");
+    const st = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "app_learn", action: "status" } });
+    assert.equal(st.result.learning, true);
+    const stop = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "app_learn", action: "stop" } });
+    assert.equal(stop.result.session.state, "stopped");
+    assert.deepEqual(acts, [], "the pane actor never saw an app_learn request");
+  } finally {
+    await handle.close();
+    t.w.close();
+  }
+});
+
+test("startServices binds the Learn API: capture in the core blob store, ledger events, machine name on the card, the node's Stop ends the session", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-svc-"));
+  const pane = xhrPane();
+  const { runApprovals } = await import("../../mission/src/trust/run_approvals.ts");
+  runApprovals.setMissionMode("m-learn", "advisor"); // the node's own run approvals carry the mode (R73)
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const ledger: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  let stopped = false;
+  const core = {
+    ledgerAppend: async (e: Array<{ kind: string; payload: Record<string, unknown> }>) => void ledger.push(...e),
+    invoke: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      if (method === "stop.status") return { local: stopped, fleet: false };
+      if (method === "blob.put") return { sha256: "cd".repeat(32), size: 1 };
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+  const { createAuxTurns } = await import("./wire_turns.ts");
+  const services = await startServices({
+    core: core as never,
+    stateDir: path.join(dir, "state"),
+    paneController: pane.ctl as never,
+    machine: () => "effibit01",
+    stopPollMs: 20,
+    connectTurns: () => createAuxTurns({ call: async () => ({}), onNotification: () => {} } as never),
+  });
+  try {
+    const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
+    const what = await decide(runApprovals, "approve");
+    assert.match(what, /on World map, effibit01, for up to 10 minutes/);
+    assert.equal(((await go) as { state: string }).state, "learning");
+    pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", body: "{\"layers\":[]}" });
+    await settle();
+    stopped = true; // the node's / fleet's Stop (core stop.status)
+    for (let i = 0; i < 100 && ((await agentLearn({ action: "status", agent_id: "coder" })) as { learning: boolean }).learning; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(((await agentLearn({ action: "status", agent_id: "coder" })) as { learning: boolean }).learning, false);
+    const stoppedEv = ledger.find((e) => e.kind === "learn_api_stopped")!;
+    assert.equal(stoppedEv.payload["reason"], "node_stop");
+    assert.equal(stoppedEv.payload["capture_ref"], `sha256:${"cd".repeat(32)}`);
+    assert.deepEqual(ledger.map((e) => e.kind), ["learn_api_started", "learn_api_capture", "learn_api_stopped"]);
+    assert.ok(calls.some((c) => c.method === "blob.put" && c.params["encoding"] === "base64" && c.params["content_type"] === "application/json"));
+    assert.ok(!fs.existsSync(path.join(dir, "state", "learn-api")), "the blob store took the capture: no file");
+  } finally {
+    await services.close();
+  }
+  await assert.rejects(agentLearn({ action: "status", agent_id: "coder" }), (e: { code?: string }) => e.code === "E_UNAVAILABLE");
 });
 
 test("D41: the owner's replay is ledgered as pane_action per step (human actor, skill and step, never the typed text); the agent's is not (the actor ledgers it)", async () => {

@@ -54,7 +54,7 @@ import { createDelegateTaskTool } from "../../tools/src/delegate.ts";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { runDelegatedChildren } from "./delegate.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
-import { agentPaneTools, paneCoreFrom } from "./pane-host.ts";
+import { agentAppLearnTools, agentPaneTools, paneCoreFrom } from "./pane-host.ts";
 import { CHANGES_TOOLSET, changeProposeTool } from "./change-tool.ts";
 import { brokerCoreFrom, ESCALATION_TOOLSET, escalationTools, type BrokerCore } from "./escalate.ts";
 import type { JsonRpcPeer } from "./bus.ts";
@@ -375,6 +375,7 @@ export class AgentRuntime {
         unattended: (sessionId) => this.sessions.get(sessionId)?.activeTurn?.unattended === true,
       }),
       ...agentPaneTools(opts.paneHost),
+      ...agentAppLearnTools(opts.paneHost),
       ...missionTools(() => opts.paneHost),
       changeProposeTool({ bus: this.bus, skillsDir: () => this.skills.dir }),
       createExecuteCodeTool({

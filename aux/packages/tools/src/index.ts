@@ -21,6 +21,7 @@ export { webFetch, webTools, htmlToText } from "./web.ts";
 export { todo, clarify, planningTools, isClarifyResult, CLARIFY_KIND, type ClarifyData } from "./planning.ts";
 export { missionTools, MISSION_TOOLSET } from "./mission.ts";
 export { paneTools, PANE_INTENT_MAX, type PaneToolHost, type PaneView, type PaneLeaseView, type PaneStepView, type PaneActView } from "./pane.ts";
+export { appLearnTools, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView } from "./app_learn.ts";
 export { visionTools, classifySource, sniffImage, VISION_TOOLSET, VISION_MAX_IMAGE_BYTES, type VisionBackend, type VisionImage } from "./vision.ts";
 export { createModelVisionBackend, pickVisionModel, acceptsImages, buildVisionRequest, parseVisionReply, type VisionModelEntry, type VisionFetch, type ModelVisionOptions } from "./vision_model.ts";
 export { connectMcpServers, McpClient, mcpToolName, scrubSecrets, MCP_TOOLSET, MCP_LAZY_THRESHOLD, type McpServerConfig, type McpConnection, type McpConnectOptions, type McpFetch, type McpToolInfo } from "./mcp.ts";

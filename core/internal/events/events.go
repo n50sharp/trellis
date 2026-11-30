@@ -102,6 +102,10 @@ const (
 	KindTerminalRequested  = "terminal_requested"
 	KindTerminalDecided    = "terminal_decided"
 	KindTerminalResult     = "terminal_result"
+	// R75-2 Learn API (Apprentice only): counts and hashes, never a request or response body.
+	KindLearnAPIStarted = "learn_api_started"
+	KindLearnAPICapture = "learn_api_capture"
+	KindLearnAPIStopped = "learn_api_stopped"
 )
 
 // Unprefixed aliases for convenience.
@@ -281,6 +285,9 @@ var orderedKinds = []string{
 	KindTerminalRequested,
 	KindTerminalDecided,
 	KindTerminalResult,
+	KindLearnAPIStarted,
+	KindLearnAPICapture,
+	KindLearnAPIStopped,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -378,6 +385,9 @@ var payloadFieldsByKind = map[string][]string{
 	KindTerminalRequested:         {"request_id", "node", "command", "by"},
 	KindTerminalDecided:           {"request_id", "decision", "by"},
 	KindTerminalResult:            {"request_id", "node", "exit_code", "duration_ms", "bytes", "truncated", "output_sha256", "decision", "error"},
+	KindLearnAPIStarted:           {"session_id", "pane_id", "app", "cap_s", "mode"},
+	KindLearnAPICapture:           {"session_id", "pane_id", "count", "total", "calls"},
+	KindLearnAPIStopped:           {"session_id", "pane_id", "app", "reason", "duration_ms", "seen", "calls", "writes", "dropped", "linked", "capture_ref", "capture_sha256", "expires_at", "error"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.

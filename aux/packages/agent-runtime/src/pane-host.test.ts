@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { CoreClient } from "@trellis/aux-sdk";
 import { Registry, paneTools, type ToolContext } from "@trellis/tools";
 
-import { agentPaneTools, paneCoreFrom, probePaneHost } from "./pane-host.ts";
+import { agentAppLearnTools, agentPaneTools, paneCoreFrom, probePaneHost } from "./pane-host.ts";
 
 type Answer = { result: unknown } | { error: { code: string; message: string; retryable?: boolean } };
 
@@ -164,4 +164,46 @@ test("a missing controller answers E_UNAVAILABLE (tools' own behaviour)", async 
   const r = await reg.runTool("pane_list", {}, c);
   assert.equal(r.details.isError, true);
   assert.match(text(r), /E_UNAVAILABLE|no pane controller/);
+});
+
+// R75-2: the agent can call app_learn. It rides pane.act as {kind:"app_learn"} (the node's learn service answers; Apprentice only).
+test("app_learn is offered with the core-backed host and reaches the node as pane.act {kind: app_learn}; a refusal keeps its code and words", async () => {
+  let apprentice = false;
+  const core = await fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [] } };
+    if (method !== "pane.act") return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+    const req = params.request as { kind: string; action: string };
+    if (!apprentice) return { error: { code: "E_NEEDS_APPRENTICE", message: "Learning an app's API works only in Apprentice mode. Ask the owner to switch to Apprentice mode.", retryable: false } };
+    if (req.action === "start") return { result: { id: "la-1", pane_id: "p1", app: { name: "World map", origin: "http://maps.test" }, state: "learning", started_at: "2026-11-30T10:00:00Z", ends_at: "2026-11-30T10:10:00Z", seen: 0, calls: 0, writes: 0 } };
+    if (req.action === "status") return { result: { learning: false, sessions: [] } };
+    return { result: { session: { id: "la-1", pane_id: "p1", app: { name: "World map", origin: "http://maps.test" }, state: "stopped", started_at: "x", ends_at: "y", seen: 4, calls: 3, writes: 0 }, reason: "owner", duration_ms: 1000, endpoints: [{ method: "GET", host: "maps.test", path: "/api/layers", count: 3, write: false }], linked: 0, capture: { ref: "sha256:" + "a".repeat(64), sha256: "a".repeat(64), expires_at: "2026-12-07T10:00:00Z" }, message: "Stopped learning World map: 3 calls." } };
+  });
+  try {
+    const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+    assert.ok(host);
+    assert.deepEqual(agentAppLearnTools(undefined), []);
+    assert.deepEqual(agentAppLearnTools({} as never), [], "a host without a learn service offers no app_learn");
+    const reg = new Registry();
+    for (const t of agentAppLearnTools(host)) reg.register(t);
+    const c = ctx();
+    assert.deepEqual((await reg.availability(c)).available.map((t) => t.name), ["app_learn"]);
+
+    const refused = await reg.runTool("app_learn", { action: "start", pane_id: "p1" }, c);
+    assert.equal(refused.details.isError, true);
+    assert.match(text(refused), /E_NEEDS_APPRENTICE/);
+    assert.match(text(refused), /Apprentice mode/);
+
+    apprentice = true;
+    const started = await reg.runTool("app_learn", { action: "start", pane_id: "p1", app_name: "World map" }, c);
+    assert.match(text(started), /learning World map's API on pane p1 \(session la-1\)/);
+    assert.deepEqual(core.calls.filter((x) => x.method === "pane.act" && (x.params.request as { action: string }).action === "start").at(-1)!.params, { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "start", app_name: "World map" } });
+    assert.match(text(await reg.runTool("app_learn", { action: "status" }, c)), /not learning/);
+    const status = core.calls.filter((x) => x.method === "pane.act").at(-1)!.params;
+    assert.equal(status.pane_id, "*", "status without a pane asks for the agent's own session");
+    const stopped = text(await reg.runTool("app_learn", { action: "stop" }, c));
+    assert.match(stopped, /GET maps\.test\/api\/layers x3/);
+    assert.match(stopped, /raw capture \(secrets removed\) is kept until 2026-12-07/);
+  } finally {
+    await core.close();
+  }
 });

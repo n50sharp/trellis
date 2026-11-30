@@ -7,11 +7,16 @@
 //   POST   /mission/api/learn/skills/<skill>/rename {name}
 //   DELETE /mission/api/learn/skills/<skill>
 //   POST   /mission/api/learn/run     {name, pane_id, as?}  run by name ("show cloud layer")
+// Learn API (R75-2, Apprentice only; the three below need the ApiLearnService):
+//   POST   /mission/api/learn/api/start  {pane_id, app_name?}  one approval card, then captures the app's data calls (10 min cap)
+//   GET    /mission/api/learn/api/status                      what is being learned
+//   POST   /mission/api/learn/api/stop   {pane_id?}           ends it
 import type http from "node:http";
 import { LearnError } from "./types.ts";
 import type { LearnService } from "./service.ts";
+import type { ApiLearnService } from "./apilearn.ts";
 
-const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E_CONFLICT: 409, E_FORBIDDEN: 403 };
+const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E_CONFLICT: 409, E_FORBIDDEN: 403, E_NEEDS_APPRENTICE: 403, E_DENIED: 403 };
 const MAX_BODY = 256 * 1024;
 
 async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -35,7 +40,7 @@ async function body(req: http.IncomingMessage): Promise<Record<string, unknown>>
 }
 
 /** Handles the learn routes; false when the request is not one of them. */
-export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessage, res: http.ServerResponse, api?: ApiLearnService): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
   const prefix = "/mission/api/learn";
   if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return false;
@@ -46,7 +51,18 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
   const parts = url.pathname.slice(prefix.length).split("/").filter(Boolean).map(decodeURIComponent);
   const m = req.method ?? "GET";
   try {
-    if (parts[0] === "skills") {
+    if (parts[0] === "api") {
+      if (!api) return send(404, { error: { code: "E_NOT_FOUND", message: "Learn API is not available on this node" } }), true;
+      if (parts[1] === "start" && parts.length === 2 && m === "POST") {
+        const b = await body(req);
+        return send(200, { session: await api.start({ pane_id: b.pane_id, app_name: b.app_name }) }), true;
+      }
+      if (parts[1] === "status" && parts.length === 2 && m === "GET") return send(200, api.status(url.searchParams.get("pane_id") ?? undefined)), true;
+      if (parts[1] === "stop" && parts.length === 2 && m === "POST") {
+        const b = await body(req);
+        return send(200, await api.stop(b.session_id ?? b.pane_id)), true;
+      }
+    } else if (parts[0] === "skills") {
       if (parts.length === 1 && m === "GET") return send(200, { skills: await svc.list() }), true;
       const id = parts[1];
       if (id && parts.length === 2 && m === "DELETE") return await svc.remove(id), send(200, { ok: true }), true;
@@ -63,7 +79,7 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
       const b = await body(req);
       const as = b.as === "agent" ? "agent" : "owner";
       return send(200, await svc.replay(String(b.name ?? ""), String(b.pane_id ?? ""), as)), true;
-    } else if (parts[0] && parts[0] !== "skills" && parts[0] !== "start" && parts[0] !== "run") {
+    } else if (parts[0] && parts[0] !== "skills" && parts[0] !== "start" && parts[0] !== "run" && parts[0] !== "api") {
       const id = parts[0];
       if (parts.length === 1 && m === "GET") return send(200, { session: svc.status(id) }), true;
       if (parts[1] === "events" && parts.length === 2 && m === "POST") return send(200, { session: await svc.events(id, (await body(req)).events) }), true;

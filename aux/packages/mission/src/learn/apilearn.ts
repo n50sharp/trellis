@@ -1,0 +1,399 @@
+// Learn API session (R75-2, docs/research/api-anything-proposal.md sections 3.2 and 3.3; Cheng 30 Nov: "Build with api-anything").
+// Inside Apprentice mode (R73) the owner asks Agent Chat "learn this app's API". This service runs that session on a pane:
+//   - refused outside Apprentice (the mode id is "advisor"); the answer says what to do;
+//   - ONE approval card ("Record this app's data calls on <app>, <machine>, for up to 10 minutes ..."), approved on the machine
+//     that carries it out (the run-approvals path of R73);
+//   - while the session is on, the pane's existing CDP pipe captures same-site XHR / fetch / GraphQL JSON calls (the capture
+//     itself is pane/src/driver/netcapture.ts, injected as a port so this module stays free of CDP);
+//   - the raw, masked capture goes to the blob store (kept 7 days); the ledger gets learn_api_started, learn_api_capture
+//     (counts and hashes, no bodies) and learn_api_stopped;
+//   - 10-minute cap; Stop ends it (the owner, the cap, a closed pane, or the node / fleet Stop through stopAll);
+//   - each captured call is linked to the R72 "Watch me" step the owner took just before it, by time.
+// Writes (POST / PUT / PATCH / DELETE that is not a GraphQL query) are captured and flagged; R75 never saves them as ops.
+
+import { createHash } from "node:crypto";
+import { LearnError, type LearnedApp } from "./types.ts";
+
+/** The mode id the ledger keeps for Apprentice (modes.ts: "advisor" is read "Apprentice"). */
+export const APPRENTICE_MODE = "advisor";
+export const API_LEARN_CAP_MS = 10 * 60 * 1000;
+/** The raw capture is kept this long (for audit and re-learn), then purged. */
+export const API_CAPTURE_KEEP_MS = 7 * 24 * 3600 * 1000;
+export const NEEDS_APPRENTICE_MESSAGE = "Learning needs Apprentice mode. Switch to Apprentice on the overlord?";
+
+/** A captured call as this module needs it (pane/src/driver/netcapture.ts CapturedCall, structurally). */
+export interface ApiCall {
+  n: number;
+  t: number;
+  method: string;
+  url: string;
+  host: string;
+  path: string;
+  write: boolean;
+  status: number;
+  graphql?: { operation?: string; query_kind?: string };
+  request: { body_sha256?: string };
+  response: { sha256: string; bytes: number };
+  [k: string]: unknown;
+}
+
+export interface ApiCaptureSummary {
+  origin: string;
+  started_at: number;
+  stopped_at: number;
+  seen: number;
+  dropped: Record<string, number>;
+  calls: ApiCall[];
+}
+
+export interface ApiCaptureHandle {
+  stop(): Promise<ApiCaptureSummary>;
+  counts(): { seen: number; kept: number; dropped: Record<string, number>; writes: number };
+}
+
+export interface ApiStepRef {
+  index: number;
+  kind: string;
+  /** Epoch ms when the owner's step was recorded. */
+  at: number;
+}
+
+export interface ApiLearnApproval {
+  pane_id: string;
+  app: LearnedApp;
+  /** The card text, in plain words. */
+  what: string;
+  minutes: number;
+  signal?: AbortSignal;
+}
+
+export interface ApiLearnPorts {
+  /** The mode of the mission this node serves; undefined when none is known. */
+  mode(): string | undefined;
+  /** Label of this machine for the card ("effibit01", "this machine"). */
+  machine?(): string;
+  /** Label and origin of the app in the pane, or null when no such pane. */
+  app(paneId: string): { name: string; origin: string } | null;
+  /** One approval, decided on this machine. Resolves when the owner decides; rejects/resolves approved:false on abort. */
+  approve(req: ApiLearnApproval): Promise<{ approved: boolean; message?: string }>;
+  /** Starts the Network capture on the pane's existing pipe. `onClosed` fires when the pane goes away. */
+  openCapture(p: { pane_id: string; origin: string; onCall: (c: ApiCall) => void; onClosed: () => void }): Promise<ApiCaptureHandle>;
+  /** Stores the raw masked capture (blob store); keeps it 7 days. */
+  saveCapture(id: string, doc: unknown): Promise<{ ref: string; sha256: string; bytes: number; expires_at: string }>;
+  /** Ledger events learn_api_started / _capture / _stopped. Best effort: a failure never ends the session. */
+  audit(kind: "learn_api_started" | "learn_api_capture" | "learn_api_stopped", payload: Record<string, unknown>): void | Promise<void>;
+  /** The owner's Watch-me steps on this pane so far (R72 recording), oldest first; [] when none. */
+  steps?(paneId: string): ApiStepRef[];
+}
+
+export interface ApiLearnDeps {
+  ports: ApiLearnPorts;
+  now?: () => number;
+  newId?: () => string;
+  capMs?: number;
+  /** Timer for the 10-minute cap; returns the way to cancel it. */
+  timer?: (fn: () => void, ms: number) => () => void;
+}
+
+export type ApiLearnState = "learning" | "stopped";
+export type ApiStopReason = "owner" | "cap" | "pane_closed" | "node_stop";
+
+export interface ApiLearnSession {
+  id: string;
+  pane_id: string;
+  app: LearnedApp;
+  state: ApiLearnState;
+  started_at: string;
+  /** When the 10-minute cap ends it. */
+  ends_at: string;
+  seen: number;
+  calls: number;
+  writes: number;
+  dropped: Record<string, number>;
+}
+
+export interface ApiEndpoint {
+  method: string;
+  host: string;
+  path: string;
+  count: number;
+  write: boolean;
+  /** Index of the Watch-me step the first call followed, when there is one. */
+  step?: number;
+}
+
+export interface ApiLearnResult {
+  session: ApiLearnSession;
+  reason: ApiStopReason;
+  duration_ms: number;
+  endpoints: ApiEndpoint[];
+  linked: number;
+  capture: { ref: string; sha256: string; expires_at: string } | null;
+  warning?: string;
+  message: string;
+}
+
+interface Live {
+  info: ApiLearnSession;
+  handle: ApiCaptureHandle;
+  cancelTimer: () => void;
+  startedMs: number;
+  links: Map<number, { index: number; kind: string; at: number }>;
+  flushed: number;
+  batch: ApiCall[];
+  ending?: Promise<ApiLearnResult>;
+}
+
+const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+const BATCH = 20;
+
+function defaultTimer(fn: () => void, ms: number): () => void {
+  const t = setTimeout(fn, ms);
+  t.unref?.();
+  return () => clearTimeout(t);
+}
+
+/** The card the owner approves (proposal 3.3 step 2). */
+export function approvalText(app: string, machine: string, minutes: number): string {
+  return `Record this app's data calls on ${app}, ${machine}, for up to ${minutes} minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.`;
+}
+
+export class ApiLearnService {
+  private readonly live = new Map<string, Live>();
+  private readonly starting = new Set<string>();
+  private readonly deps: ApiLearnDeps;
+  private seq = 0;
+
+  constructor(deps: ApiLearnDeps) {
+    this.deps = deps;
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Records one ledger event. Best effort: a failure (a ledger that is down) never ends or fails the session. */
+  private async audit(kind: Parameters<ApiLearnPorts["audit"]>[0], payload: Record<string, unknown>): Promise<void> {
+    try {
+      await this.deps.ports.audit(kind, payload);
+    } catch {
+      // the ledger is a record, not a gate
+    }
+  }
+
+  /** Starts a session on a pane. Apprentice only; one approval; capture on the pane's existing pipe. */
+  async start(p: { pane_id: unknown; app_name?: unknown; signal?: AbortSignal }): Promise<ApiLearnSession> {
+    const ports = this.deps.ports;
+    const paneId = typeof p.pane_id === "string" ? p.pane_id.trim() : "";
+    if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required: say which open app to learn");
+    if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+    const found = ports.app(paneId);
+    if (!found) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
+    if (this.liveForPane(paneId) || this.starting.has(paneId)) throw new LearnError("E_CONFLICT", "already learning this app's API; stop that one first");
+    const custom = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    let origin = found.origin;
+    try {
+      origin = new URL(found.origin).origin;
+    } catch {
+      // keep what the pane says
+    }
+    const app: LearnedApp = { name: custom || found.name || origin, origin };
+    const capMs = this.deps.capMs ?? API_LEARN_CAP_MS;
+    const minutes = Math.max(1, Math.round(capMs / 60_000));
+    this.starting.add(paneId);
+    try {
+      const machine = ports.machine?.() || "this machine";
+      const ans = await ports.approve({ pane_id: paneId, app, what: approvalText(app.name, machine, minutes), minutes, ...(p.signal ? { signal: p.signal } : {}) });
+      if (!ans.approved) throw new LearnError("E_DENIED", ans.message || "the owner did not approve learning this app's API; nothing was recorded");
+      if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE); // the owner switched mode while the card was open
+      const id = this.deps.newId?.() ?? `la-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
+      const startedMs = this.now();
+      const links = new Map<number, { index: number; kind: string; at: number }>();
+      const rec: { live?: Live } = {};
+      const handle = await ports.openCapture({
+        pane_id: paneId,
+        origin: app.origin,
+        onCall: (c) => this.onCall(rec.live, c),
+        onClosed: () => {
+          if (rec.live) void this.endLive(rec.live, "pane_closed").catch(() => {});
+        },
+      }).catch((e: unknown) => {
+        throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${(e as Error).message}`);
+      });
+      const info: ApiLearnSession = { id, pane_id: paneId, app, state: "learning", started_at: new Date(startedMs).toISOString(), ends_at: new Date(startedMs + capMs).toISOString(), seen: 0, calls: 0, writes: 0, dropped: {} };
+      const live: Live = { info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [] };
+      rec.live = live;
+      this.live.set(id, live);
+      live.cancelTimer = (this.deps.timer ?? defaultTimer)(() => void this.endLive(live, "cap").catch(() => {}), capMs);
+      await this.audit("learn_api_started", { session_id: id, pane_id: paneId, app: app.origin, cap_s: Math.round(capMs / 1000), mode: ports.mode() });
+      return this.view(live);
+    } finally {
+      this.starting.delete(paneId);
+    }
+  }
+
+  private liveForPane(paneId: string): Live | undefined {
+    for (const l of this.live.values()) if (l.info.pane_id === paneId && l.info.state === "learning") return l;
+    return undefined;
+  }
+
+  private resolve(idOrPane: unknown): Live {
+    const key = typeof idOrPane === "string" ? idOrPane.trim() : "";
+    if (key) {
+      const l = this.live.get(key) ?? this.liveForPane(key);
+      if (!l) throw new LearnError("E_NOT_FOUND", "no API learning is running there");
+      return l;
+    }
+    const all = [...this.live.values()].filter((l) => l.info.state === "learning");
+    if (all.length === 1) return all[0]!;
+    if (all.length === 0) throw new LearnError("E_NOT_FOUND", "no API learning is running");
+    throw new LearnError("E_BAD_REQUEST", `more than one app is being learned: name the pane (${all.map((l) => l.info.pane_id).join(", ")})`);
+  }
+
+  private view(l: Live): ApiLearnSession {
+    const c = l.handle.counts();
+    return { ...l.info, seen: c.seen, calls: c.kept, writes: c.writes, dropped: c.dropped };
+  }
+
+  private onCall(l: Live | undefined, c: ApiCall): void {
+    if (!l) return;
+    // link to the Watch-me step the owner took just before this call (the last step recorded at or before it)
+    try {
+      const steps = this.deps.ports.steps?.(l.info.pane_id) ?? [];
+      let hit: ApiStepRef | undefined;
+      for (const s of steps) if (s.at <= c.t && (!hit || s.at >= hit.at)) hit = s;
+      if (hit) l.links.set(c.n, { index: hit.index, kind: hit.kind, at: hit.at });
+    } catch {
+      // a recording that is gone links nothing
+    }
+    l.batch.push(c);
+    if (l.batch.length >= BATCH) void this.flush(l);
+  }
+
+  /** One learn_api_capture event: counts and hashes, never a body, an address path or a value. */
+  private flush(l: Live): Promise<void> {
+    if (l.batch.length === 0) return Promise.resolve();
+    const calls = l.batch.splice(0);
+    l.flushed += calls.length;
+    return this.audit("learn_api_capture", {
+      session_id: l.info.id,
+      pane_id: l.info.pane_id,
+      count: calls.length,
+      total: l.flushed,
+      calls: calls.map((c) => ({
+        n: c.n,
+        endpoint_sha256: sha(`${c.method} ${c.host}${c.path}`),
+        status: c.status,
+        write: c.write,
+        ...(c.request.body_sha256 ? { req_sha256: c.request.body_sha256 } : {}),
+        res_sha256: c.response.sha256,
+        bytes: c.response.bytes,
+      })),
+    });
+  }
+
+  status(idOrPane?: unknown): { learning: boolean; sessions: ApiLearnSession[] } {
+    const key = typeof idOrPane === "string" ? idOrPane.trim() : "";
+    const all = [...this.live.values()].filter((l) => l.info.state === "learning");
+    const pick = key ? all.filter((l) => l.info.id === key || l.info.pane_id === key) : all;
+    return { learning: pick.length > 0, sessions: pick.map((l) => this.view(l)) };
+  }
+
+  /** Stop: ends the capture, stores the raw masked capture, records learn_api_stopped. */
+  async stop(idOrPane?: unknown, reason: ApiStopReason = "owner"): Promise<ApiLearnResult> {
+    return this.endLive(this.resolve(idOrPane), reason);
+  }
+
+  /** The node's or the fleet's Stop: ends every running session (nothing is saved but the audit capture). */
+  async stopAll(reason: ApiStopReason = "node_stop"): Promise<number> {
+    const all = [...this.live.values()].filter((l) => l.info.state === "learning");
+    await Promise.allSettled(all.map((l) => this.endLive(l, reason)));
+    return all.length;
+  }
+
+  private endLive(l: Live, reason: ApiStopReason): Promise<ApiLearnResult> {
+    if (!l.ending) l.ending = this.finish(l, reason);
+    return l.ending;
+  }
+
+  private async finish(l: Live, reason: ApiStopReason): Promise<ApiLearnResult> {
+    l.cancelTimer();
+    l.info.state = "stopped";
+    let sum: ApiCaptureSummary;
+    try {
+      sum = await l.handle.stop();
+    } catch (e) {
+      sum = { origin: l.info.app.origin, started_at: l.startedMs, stopped_at: this.now(), seen: 0, dropped: {}, calls: [] };
+      await this.audit("learn_api_stopped", { session_id: l.info.id, pane_id: l.info.pane_id, reason, error: (e as Error).message });
+    }
+    this.live.delete(l.info.id);
+    await this.flush(l);
+    const calls = sum.calls;
+    const writes = calls.filter((c) => c.write).length;
+    const dur = Math.max(0, sum.stopped_at - l.startedMs);
+    l.info.seen = sum.seen;
+    l.info.calls = calls.length;
+    l.info.writes = writes;
+    l.info.dropped = sum.dropped;
+
+    const steps = (() => {
+      try {
+        return (this.deps.ports.steps?.(l.info.pane_id) ?? []).map((s) => ({ index: s.index, kind: s.kind, at: s.at }));
+      } catch {
+        return [];
+      }
+    })();
+    const doc = {
+      v: 1,
+      kind: "learn_api_capture",
+      session_id: l.info.id,
+      app: l.info.app,
+      reason,
+      started_at: sum.started_at,
+      stopped_at: sum.stopped_at,
+      seen: sum.seen,
+      dropped: sum.dropped,
+      steps,
+      calls: calls.map((c) => ({ ...c, step: l.links.get(c.n) ?? null })),
+    };
+    let capture: ApiLearnResult["capture"] = null;
+    let warning: string | undefined;
+    try {
+      const put = await this.deps.ports.saveCapture(l.info.id, doc);
+      capture = { ref: put.ref, sha256: put.sha256, expires_at: put.expires_at };
+    } catch (e) {
+      warning = `the capture could not be stored (${(e as Error).message}); only the counts were recorded`;
+    }
+    await this.audit("learn_api_stopped", {
+      session_id: l.info.id,
+      pane_id: l.info.pane_id,
+      app: l.info.app.origin,
+      reason,
+      duration_ms: dur,
+      seen: sum.seen,
+      calls: calls.length,
+      writes,
+      dropped: sum.dropped,
+      linked: l.links.size,
+      ...(capture ? { capture_ref: capture.ref, capture_sha256: capture.sha256, expires_at: capture.expires_at } : { capture_ref: null }),
+    });
+
+    const by = new Map<string, ApiEndpoint>();
+    for (const c of calls) {
+      const key = `${c.method} ${c.host}${c.path}`;
+      const e = by.get(key);
+      const link = l.links.get(c.n);
+      if (e) {
+        e.count++;
+        if (e.step === undefined && link) e.step = link.index;
+      } else by.set(key, { method: c.method, host: c.host, path: c.path, count: 1, write: c.write, ...(link ? { step: link.index } : {}) });
+    }
+    const why = reason === "cap" ? "the 10-minute limit was reached" : reason === "pane_closed" ? "the app was closed" : reason === "node_stop" ? "Stop was pressed" : "you stopped it";
+    const message = `Stopped learning ${l.info.app.name}'s API (${why}): ${calls.length} data call${calls.length === 1 ? "" : "s"} captured${writes ? `, ${writes} that change something (seen, not saved)` : ""}, ${sum.seen - calls.length} other request${sum.seen - calls.length === 1 ? "" : "s"} dropped.`;
+    return { session: this.view2(l), reason, duration_ms: dur, endpoints: [...by.values()], linked: l.links.size, capture, ...(warning ? { warning } : {}), message };
+  }
+
+  private view2(l: Live): ApiLearnSession {
+    return { ...l.info };
+  }
+}

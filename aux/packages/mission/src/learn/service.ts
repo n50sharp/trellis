@@ -89,6 +89,15 @@ export class LearnService {
     return { ...info };
   }
 
+  /** The steps of the Watch-me recording running on a pane, with the time each was recorded (R75-2 links captured calls by it). */
+  stepTimeline(paneId: string): Array<{ index: number; kind: string; at: number }> {
+    for (const l of this.live.values()) {
+      if (l.info.state !== "recording" || l.info.pane_id !== paneId) continue;
+      return l.rec.steps.map((s, index) => ({ index, kind: s.kind, at: l.rec.times[index] ?? 0 }));
+    }
+    return [];
+  }
+
   private session(id: string): Live {
     const l = this.live.get(id);
     if (!l) throw new LearnError("E_NOT_FOUND", "no such recording");
