@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { SkillStore, driversForApp, parseSkillText } from "@trellis/skills";
-import { createLearnWiring, learnPanePort, type LearnPaneController } from "./wire_learn.ts";
+import { createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController } from "./wire_learn.ts";
+import { PaneController } from "../../pane/src/index.ts";
+import { fakeCore } from "../../pane/src/controller/fake.ts";
 
 interface Box { x: number; y: number; w: number; h: number }
 interface El { ref: string; role: string; name: string; box: Box; sensitive?: boolean }
@@ -133,4 +135,87 @@ test("an agent step the trust mode drafts is reported, not hidden", async () => 
   });
   const r = await port.exec("p1", { kind: "click", x: 1, y: 1 }, "agent");
   assert.deepEqual(r, { ok: false, error: "Apprentice mode drafted this step", drafted: true });
+});
+
+test("D41: the owner's replay is ledgered as pane_action per step (human actor, skill and step, never the typed text); the agent's is not (the actor ledgers it)", async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-"));
+  const f = fakeController(ELS);
+  const owned: Array<Record<string, unknown>> = [];
+  const base = f.ctl.get("p1")!;
+  const ctl: LearnPaneController = {
+    list: f.ctl.list,
+    get: (id) => (id === "p1" ? { ...base, actor: { ...base.actor, recordOwnerStep: async (r) => void owned.push(r as never) } } : undefined),
+  };
+  const w = createLearnWiring({ controller: ctl, stateDir: state, append: async () => {}, settleMs: 0, login: () => "heng" })!;
+  const s = await w.service.start({ name: "open layers", pane_id: "p1" });
+  await w.service.events(s.id, [{ type: "down", x: 50, y: 35, button: "left", clicks: 1 }]);
+  await w.service.events(s.id, [{ type: "key_down", key: "r", code: "KeyR", text: "r" }, { type: "key_down", key: "Enter", code: "Enter" }]);
+  await w.service.stop(s.id);
+
+  const r = await w.service.replay("open layers", "p1", "owner");
+  assert.equal(r.status, "done", r.message);
+  assert.equal(owned.length, 3, "click, type, Enter");
+  assert.deepEqual(owned.map((x) => x.kind), ["click", "type", "key"]);
+  assert.ok(owned.every((x) => x.actor === "human:heng" && x.ok === true));
+  assert.match(String(owned[0]!.summary), /^Replayed World map: open layers \(step 1 of 3\): click Layers/);
+  assert.deepEqual(owned[0]!.point, { x: 60, y: 35 });
+  assert.equal(owned[1]!.chars, 1);
+  assert.equal(JSON.stringify(owned).includes('"r"'), false, "the typed text is never in the ledger record");
+  assert.deepEqual(owned[2]!.extra, { via: "learned_skill", skill: "learned-world-map-open-layers", skill_step: 3, skill_steps: 3 });
+
+  owned.length = 0;
+  await w.service.replay("open layers", "p1", "agent");
+  assert.equal(owned.length, 0, "an agent's steps are ledgered by the pane actor itself");
+});
+
+test("D41: a step that did not run is ledgered as failed", async () => {
+  const f = fakeController(ELS);
+  const owned: Array<Record<string, unknown>> = [];
+  const base = f.ctl.get("p1")!;
+  const port = learnPanePort({
+    list: f.ctl.list,
+    get: () => ({ ...base, page: { send: async () => { throw new Error("target closed"); } }, actor: { ...base.actor, recordOwnerStep: async (r) => void owned.push(r as never) } }),
+  });
+  const res = await port.exec("p1", { kind: "click", x: 5, y: 6, text: "Layers" }, "owner", { skill: "learned-x", title: "World map: x", step: 0, steps: 1 });
+  assert.equal(res.ok, false);
+  assert.equal(owned[0]!.ok, false);
+  assert.equal(owned[0]!.actor, "human:owner");
+  assert.match(String(owned[0]!.summary), /did not run \(target closed\)/);
+});
+
+test("D41: run_skill reaches the learn service through the pane actor: an agent runs a learned skill by name in ONE act, every step through the actor's own step path", async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-"));
+  const core = fakeCore({ decision: "approve" });
+  const real = new PaneController({ api: core.api } as never);
+  const open = await real.open({ agentId: "agent-a", sessionId: "s-1", url: "https://shop.example/orders" });
+  const paneId = open.pane.pane_id;
+  const actor = real.get(paneId)!.actor;
+  // a learned skill for the shop app, recorded by hand: click "View order"
+  const w = createLearnWiring({
+    controller: { list: () => [{ pane_id: paneId, title: "Shop" }], get: (id) => (id === paneId ? (real.get(id) as never) : undefined) },
+    stateDir: state,
+    append: async () => {},
+    settleMs: 0,
+  })!;
+  assert.ok(nodeLearnHttp(), "the node's learn routes are available to the minion page");
+  const view = await actor.driver.snapshot();
+  const el = view.refs.find((r) => r.name === "View order")!;
+  const c = el.point ?? { x: el.box!.x + el.box!.w / 2, y: el.box!.y + el.box!.h / 2 };
+  const s = await w.service.start({ name: "open order", pane_id: paneId });
+  await w.service.events(s.id, [{ type: "down", x: c.x, y: c.y, button: "left", clicks: 1 }]);
+  await w.service.stop(s.id);
+
+  const before = core.sink.events.filter((e) => e.kind === "pane_action").length;
+  const out = await real.act(paneId, "agent-a", { kind: "run_skill", name: "open order" } as never);
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.kind, "run_skill");
+  assert.equal(out.steps?.length, 1);
+  assert.match(out.summary, /Ran 1 step of Shop: open order/);
+  const actions = core.sink.events.filter((e) => e.kind === "pane_action").slice(before);
+  assert.ok(actions.length >= 1 && actions.every((e) => e.payload["actor"] === "agent"), "the agent's pane_action ledger rows, with trust mode and approvals on the same path as pane_act");
+  assert.ok(core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"));
+
+  const unknown = await real.act(paneId, "agent-a", { kind: "run_skill", name: "no such skill" } as never);
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.error?.code, "E_NOT_FOUND");
 });

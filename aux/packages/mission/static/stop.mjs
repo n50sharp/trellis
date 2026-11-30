@@ -7,6 +7,8 @@
 // Plain ES module, no build step. All DOM text goes through textContent; no HTML strings are constructed.
 
 export const STOP_ROUTE = "/ops/stop";
+/** D41: where the owner's Stop closes every approval request still open in Agent Chat ({decision: "cancel", all: true}). */
+export const APPROVALS_ROUTE = "/mission/api/assist/approval";
 export const POLL_INTERVAL_MS = 3000;
 
 function node(doc, tag, cls, text) {
@@ -94,6 +96,21 @@ export function createStopController(opts = {}) {
   const pollMs = typeof opts.pollMs === "number" && opts.pollMs > 0 ? opts.pollMs : POLL_INTERVAL_MS;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id));
+  // D41: after a Stop was accepted, close the approval requests that are still open in Agent Chat (on by default; approvalsRoute: null turns it off).
+  const approvalsRoute = opts.approvalsRoute === undefined ? APPROVALS_ROUTE : typeof opts.approvalsRoute === "string" ? opts.approvalsRoute : "";
+
+  async function closeOpenApprovals() {
+    if (!approvalsRoute || !doFetch) return;
+    try {
+      await doFetch(approvalsRoute, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ decision: "cancel", all: true }),
+      });
+    } catch {
+      // the Stop itself already went through; the chat keeps showing what it knew
+    }
+  }
 
   let destroyed = false;
   let pollId = null;
@@ -232,6 +249,7 @@ export function createStopController(opts = {}) {
       }
       const data = await parseJsonSafe(res);
       applyStatus(data ?? { stopped: true }, "idle");
+      await closeOpenApprovals();
     } catch (err) {
       applyError(err, "idle");
     }

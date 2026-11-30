@@ -13,6 +13,7 @@ import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
 import { parseTomlSubset } from "./config.ts";
+import { nodeLearnHttp } from "./wire_learn.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
 
 export const MINION_PAGES_HOST = "127.0.0.1";
@@ -40,10 +41,13 @@ const PAGES: Record<string, string> = {
   "assist-panel.mjs": "assist-panel.mjs",
   "card-size.mjs": "card-size.mjs", // R64: minion-operate.mjs imports it for the panel minimize / maximize buttons
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
+  "learn.mjs": "learn.mjs", // D41: "Watch me" (learn by watching) on the minion Operation page; minion-operate.mjs imports it
+  "learn.css": "learn.css", // its styles (learn.mjs loads them next to itself; a file missing here is a 404 on the page, lesson v0.10.14)
   "assist-panel.css": "assist-panel.css",
   "version-label.mjs": "version-label.mjs",
   "restart.mjs": "restart.mjs",
   "loading.mjs": "loading.mjs",
+  "loading.css": "loading.css", // loading.mjs loads it next to itself: it was a 404 on the minion page
   "startup.mjs": "startup.mjs",
   "startup.css": "startup.css",
   "background.css": "background.css",
@@ -128,6 +132,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   themeDir?: string;
   /** Approve / Deny of Agent Chat: POST /mission/api/assist/approval (Host and Origin are checked above it). */
   approvals?: ChatApprovals;
+  /** D41: the learn-by-watching routes (/mission/api/learn/*) of this node; default: the node's own (wire_learn.ts nodeLearnHttp). */
+  learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
   /** Release version resolver override for GET /mission/api/version (tests). */
@@ -354,6 +360,20 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
       const extPanes = (opts.browserExt.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
       return sendJson(res, 200, { node_id: nodeId, panes: extPanes });
+    }
+    // D41: "Watch me" on the minion page: record, list, replay and rename the owner's learned skills of THIS machine's panes.
+    // Host and Origin were checked above, like for every route here.
+    if (pathname === "/mission/api/learn" || pathname.startsWith("/mission/api/learn/")) {
+      const learn = opts.learn === undefined ? nodeLearnHttp() : opts.learn;
+      if (learn && (await learn.handle(req, res))) return;
+    }
+    // D41: a Stop that reached this node closes every approval request still open in the chat (and ends the actions that wait on them).
+    // KNOWN LIMIT (backlog D42): nothing on this server answers POST /ops/stop yet (restart.ts takes /ops/restart only), so this hook
+    // fires only once a route that answers 2xx exists; today the owner's Stop closes them through POST /mission/api/assist/approval {cancel}.
+    if (pathname === "/ops/stop" && method === "POST" && opts.approvals) {
+      res.once("finish", () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) opts.approvals?.cancelAll();
+      });
     }
     if (opts.approvals && (await handleChatApprovalHttp(opts.approvals, req, res))) return;
     if (opts.restart && (await opts.restart(req, res))) return;

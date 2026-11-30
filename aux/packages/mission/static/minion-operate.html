@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="./assist-panel.css" />
     <link rel="stylesheet" href="./startup.css" />
     <link rel="stylesheet" href="./minion-operate.css" />
+    <link rel="stylesheet" href="./learn.css" />
     <!-- D35: Agent Chat maximize. Inline because the minion page server only serves its own whitelisted files (the overlord page has the same rules in its own stylesheet). -->
     <style>
       #assist-panel { position: relative; }
@@ -16,6 +17,10 @@
       #assist-panel .assist-header { padding-right: 52px; }
       .operate-shell.assist-maximized > .operate-left { display: none; }
       .operate-shell.assist-maximized > #assist-panel { grid-column: 1 / -1; grid-row: 1 / -1; }
+      /* D41: Watch me joins the Main Canvas header; the pane picker gives way so the header stays one row. */
+      #canvas-main .canvas-bar h2 { white-space: nowrap; }
+      #canvas-main .canvas-controls #pane-picker { max-width: 170px; min-width: 0; text-overflow: ellipsis; }
+      #canvas-main .canvas-controls .open-app-name { width: 120px; min-width: 0; }
       /* R73: the mode is chosen on the overlord; this page only shows it (a pill, no buttons) and holds Apprentice approvals. */
       .mode-pill { display: inline-flex; align-items: center; gap: 6px; }
       .mode-pill[hidden], .run-approvals[hidden] { display: none; }
@@ -95,6 +100,7 @@
               </select>
               <input id="open-app-name" class="open-app-name" type="text" autocomplete="off" placeholder="Name (optional)" aria-label="Name of the app to open" />
               <span id="open-app-slot" class="open-app-slot"></span>
+              <span id="learn-slot-main" class="learn-slot" hidden></span>
               <span id="card-size-slot-main" class="card-size-actions"></span>
             </div>
           </div>

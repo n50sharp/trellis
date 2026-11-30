@@ -6,6 +6,7 @@
 
 import { obj, str, int, num, bool, opt, oneOf, arr } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
+import { runSkillTool } from "./run_skill.ts";
 
 export type PaneSource = "owner_open_app" | "mission_task" | "browser_ext";
 export type PaneCanvasSlot = "main" | "second" | "none";
@@ -101,7 +102,7 @@ function leaseLine(l: PaneLeaseView): string {
   return `lease ${l.state}, holder ${l.holder}`;
 }
 
-/** The six pane tools bound to a host resolver (aux-node passes its PaneController, T096). */
+/** The pane tools (run_skill shows only where the owner taught a skill) bound to a host resolver (aux-node passes its PaneController, T096). */
 export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined): ToolSpec[] {
   const available = (ctx: ToolContext) => (host(ctx) ? true : "no pane controller on this node");
   const need = (ctx: ToolContext): PaneToolHost => {
@@ -144,7 +145,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     ...base,
     name: "pane_act",
     description:
-      "Do one action in a pane: click, type, key, scroll, navigate, select, wait or screenshot, by ref (preferred), for a click by the element's visible text (text: \"Layers\", exact first, then contains; an ambiguous text lists the candidates), or by x/y in CSS px; or kind batch with up to 20 steps in actions. intent (at most 120 chars) names the step for the owner. Irreversible actions (delete, pay, send, accept terms, unknown form submit) wait for the owner's approval; typing into password, payment or one-time-code fields is refused. While a human holds the pane this returns E_FORBIDDEN.",
+      "Do one action in a pane: click, type, key, scroll, navigate, select, wait or screenshot, by ref (preferred), for a click by the element's visible text (text: \"Layers\", exact first, then contains; an ambiguous text lists the candidates), or by x/y in CSS px; or kind batch with up to 20 steps in actions. intent (at most 120 chars) names the step for the owner. Irreversible actions (delete, pay, send, accept terms, unknown form submit) wait for the owner's approval (the request stays open until the owner answers or stops the run, and an approval given late still lets the action run; if your call ends first, look at the page with pane_snapshot before you try again); typing into password, payment or one-time-code fields is refused. While a human holds the pane this returns E_FORBIDDEN.",
     schema: obj({
       pane_id: str({ minLength: 1, maxLength: 128 }),
       kind: oneOf([...KINDS, "batch"]),
@@ -152,7 +153,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
       ...actionFields,
       actions: opt(arr(obj({ kind: oneOf([...STEP_KINDS]), ...actionFields }), { maxItems: 20 })),
     }),
-    timeoutMs: 180_000, // an approval may take up to 120 s
+    timeoutMs: 180_000, // the call ends here; the action itself keeps waiting for the owner on the node (D41)
     maxResultBytes: 64_000,
     replay: "unsafe",
     async run(a, ctx, signal) {
@@ -251,5 +252,5 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     },
   };
 
-  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow];
+  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base)];
 }

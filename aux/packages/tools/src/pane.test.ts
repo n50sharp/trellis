@@ -56,10 +56,10 @@ test("pane tools are offered only with a pane controller", async () => {
   const off = setup(false);
   const av = await off.reg.availability(off.ctx);
   assert.equal(av.available.length, 0);
-  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot"]);
+  assert.deepEqual(av.hidden.map((h) => h.name).sort(), ["canvas_show", "pane_act", "pane_lease", "pane_list", "pane_open", "pane_snapshot", "run_skill"]);
   off.done();
   const on = setup();
-  assert.equal((await on.reg.availability(on.ctx)).available.length, 6);
+  assert.equal((await on.reg.availability(on.ctx)).available.length, 6, "run_skill is not offered while no skill was taught");
   on.done();
 });
 

@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import {
+  APPROVALS_ROUTE,
   POLL_INTERVAL_MS,
   createStopController,
   formatBannerHeadline,
@@ -47,6 +48,7 @@ test("state machine transitions idle -> confirm -> stopping -> stopped -> resume
   let delDef = null;
 
   const fetch = (url, init = {}) => {
+    if (url === APPROVALS_ROUTE) return Promise.resolve(jsonResponse(200, { cancelled: 0 })); // D41: has its own test below
     calls.push({ url, method: init.method ?? "GET", body: init.body ?? null });
     if (init.method === "POST") {
       postDef = deferred();
@@ -159,6 +161,7 @@ test("banner lists node errors, shows failed request error text, and polls every
   let failDelete = true;
   const fetch = async (url, init = {}) => {
     const method = init.method ?? "GET";
+    if (url === APPROVALS_ROUTE) return jsonResponse(200, { cancelled: 0 }); // D41: has its own test below
     assert.equal(url, "/ops/stop");
     if (method === "GET") {
       getCount++;
@@ -286,7 +289,8 @@ test("failed POST /ops/stop when idle shows its error text in the banner and for
   slot.id = "stop-slot";
   doc.body.append(slot);
 
-  const fetch = async (_url, init = {}) => {
+  const fetch = async (url, init = {}) => {
+    if (url === APPROVALS_ROUTE) throw new Error("a refused Stop must not close any approval request");
     if (init.method === "POST") {
       return jsonResponse(500, { ok: false, error: "E_UNAVAILABLE", message: "hub unreachable" });
     }
@@ -307,4 +311,53 @@ test("failed POST /ops/stop when idle shows its error text in the banner and for
   banner.querySelector(".stop-error-dismiss").click();
   assert.equal(banner.hidden, true);
   mounted.destroy();
+});
+
+test("D41: an accepted Stop closes every approval request still open in Agent Chat; a refused Stop or a failing chat call does not matter", async () => {
+  const calls = [];
+  let refuse = false;
+  let chatDown = false;
+  const fetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : null });
+    if (url === APPROVALS_ROUTE) {
+      if (chatDown) throw new Error("chat route unreachable");
+      return jsonResponse(200, { cancelled: 2 });
+    }
+    if (init.method === "POST") return refuse ? jsonResponse(500, { message: "hub unreachable" }) : jsonResponse(200, { stopped: true, by: "human:cheng", at: "2026-11-30T10:00:00Z", local: true, nodes: [] });
+    return jsonResponse(200, { stopped: false, nodes: [] });
+  };
+  assert.equal(APPROVALS_ROUTE, "/mission/api/assist/approval");
+
+  const ctrl = createStopController({ fetch });
+  ctrl.requestStop();
+  const st = await ctrl.confirmStop();
+  assert.equal(st.phase, "stopped");
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), ["POST /ops/stop", `POST ${APPROVALS_ROUTE}`], "the fleet stop first, then the close");
+  assert.deepEqual(calls[1].body, { decision: "cancel", all: true });
+
+  // the chat route failing never undoes or hides the Stop
+  chatDown = true;
+  calls.length = 0;
+  const c2 = createStopController({ fetch });
+  c2.requestStop();
+  const st2 = await c2.confirmStop();
+  assert.equal(st2.phase, "stopped");
+  assert.equal(st2.error, "");
+
+  // a Stop the hub refused closes nothing
+  refuse = true;
+  calls.length = 0;
+  const c3 = createStopController({ fetch });
+  c3.requestStop();
+  await c3.confirmStop();
+  assert.deepEqual(calls.map((c) => c.url), ["/ops/stop"]);
+
+  // approvalsRoute: null turns it off (a page without Agent Chat)
+  refuse = false;
+  chatDown = false;
+  calls.length = 0;
+  const c4 = createStopController({ fetch, approvalsRoute: null });
+  c4.requestStop();
+  await c4.confirmStop();
+  assert.deepEqual(calls.map((c) => c.url), ["/ops/stop"]);
 });

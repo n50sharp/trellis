@@ -9,6 +9,7 @@
 // PermAdmin only (core/internal/api/api.go MethodPermissions), so the core refuses it.
 import { LocalDecisions, OwnerTurns, type ApprovalNotice } from "../../pane/src/index.ts";
 import { createChatApprovals, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { stopAllApprovals, stopApproval } from "../../pane/src/controller/act.ts";
 
 export interface AgentControl {
   ownerTurns: OwnerTurns;
@@ -17,6 +18,11 @@ export interface AgentControl {
   localDecisions: LocalDecisions;
   /** PaneController onApprovalNotice. */
   onApprovalNotice(agentId: string, notice: ApprovalNotice): void;
+  /**
+   * D41: the owner's Stop. Closes every approval request still open in the chat (cancelled) AND ends every pane action that
+   * waits on one, at once. Answers how many chat requests were closed. approvals.cancel / cancelAll do the same.
+   */
+  stopAll(): number;
 }
 
 export function createAgentControl(deps: { now?: () => Date } = {}): AgentControl {
@@ -30,7 +36,28 @@ export function createAgentControl(deps: { now?: () => Date } = {}): AgentContro
     watch: (id) => localDecisions.watch(id),
     ...(deps.now ? { now: deps.now } : {}),
   });
-  return { ownerTurns: new OwnerTurns(), approvals, localDecisions, onApprovalNotice: (_agentId, n) => approvals.notice(n) };
+  // D41: closing a request in the chat (the owner's Stop: POST /mission/api/assist/approval {decision: cancel}) also wakes the
+  // pane action that waits on it, so nothing waits on a request that is closed.
+  // A pane action ends as "stopped"; a terminal OK watcher (exec_approval.watch) has no such wake-up, so it hears a Deny.
+  const release = (requestId: string): void => {
+    if (!stopApproval(requestId)) localDecisions.decide(requestId, "deny");
+  };
+  const closing: ChatApprovals = {
+    ...approvals,
+    cancel(requestId) {
+      const closed = approvals.cancel(requestId);
+      release(requestId);
+      return closed;
+    },
+    cancelAll() {
+      const open = approvals.messages().filter((m) => m.approval.state === "pending").map((m) => m.approval.request_id);
+      const n = approvals.cancelAll();
+      for (const id of open) release(id);
+      stopAllApprovals(); // actions that wait on a request the chat does not list
+      return n;
+    },
+  };
+  return { ownerTurns: new OwnerTurns(), approvals: closing, localDecisions, onApprovalNotice: (_agentId, n) => approvals.notice(n), stopAll: () => closing.cancelAll() };
 }
 
 /** What the agent did in an owner chat turn, as lines for the chat reply ("Clicked ...; the page now shows ..."). */

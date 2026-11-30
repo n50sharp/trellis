@@ -109,7 +109,7 @@ export async function replaySkill(
   try {
     const v = await port.view(paneId);
     if (skill.data.start_url && !sameLocation(v.url, skill.data.start_url) && !skill.data.steps.some((s) => s.kind === "navigate")) {
-      const r = await port.exec(paneId, { kind: "navigate", url: skill.data.start_url }, o.as);
+      const r = await port.exec(paneId, { kind: "navigate", url: skill.data.start_url }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: skill.data.steps.length });
       if (!r.ok) return done("failed", `Could not open the start page: ${r.error}`);
       await sleep(settle);
     }
@@ -138,7 +138,7 @@ export async function replaySkill(
     }
     const action = actionFor(step, found);
     if (!action) return fail(i, step, "", "step not understood");
-    const r = await port.exec(paneId, action, o.as);
+    const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: skill.data.steps.length });
     if (!r.ok) return fail(i, step, found?.via ?? "", r.error);
     results.push({ index: i, kind: step.kind, ok: true, via: found?.via ?? "", ...(found?.via === "coords" && t?.name ? { note: `"${t.name}" was not found, used where it was` } : {}) });
     if (i < skill.data.steps.length - 1) await sleep(settle);

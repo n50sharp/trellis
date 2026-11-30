@@ -208,3 +208,28 @@ test("HTTP: start, events, status, stop, list, rename, run, delete", async () =>
     srv.close();
   }
 });
+
+test("D41: every replay step tells the port which skill and step it is (the owner's replay is ledgered from that), and a custom port runs the steps", async () => {
+  const { svc } = await recordCloudLayer();
+  const pane = new FixturePane(LAYOUT_B);
+  const seen: Array<{ kind: string; note: unknown; as: string }> = [];
+  // an agent's run_skill goes through the actor that holds the lease: the service lets that port do the steps
+  const port = {
+    view: (id: string) => pane.view(id),
+    app: (id: string) => pane.app(id),
+    exec: async (id: string, a: Parameters<FixturePane["exec"]>[1], as: "owner" | "agent", note?: unknown) => {
+      seen.push({ kind: a.kind, note, as });
+      return pane.exec(id, a, as);
+    },
+  };
+  const own = new FixturePane(LAYOUT_B);
+  const r = await svc.replay("show cloud layer", "p1", "agent", undefined, port);
+  assert.equal(r.status, "done", r.message);
+  assert.equal(pane.cloud, true, "the custom port ran the steps");
+  assert.equal(own.cloud, false, "the service's own pane port was not used");
+  assert.deepEqual(seen.map((s) => s.as), ["agent", "agent"]);
+  assert.deepEqual(seen.map((s) => s.note), [
+    { skill: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", step: 0, steps: 2 },
+    { skill: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", step: 1, steps: 2 },
+  ]);
+});

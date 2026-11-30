@@ -187,7 +187,8 @@ export class LearnService {
     throw new LearnError("E_NOT_FOUND", near.length > 1 ? `which one: ${near.map((n) => n.info.title).join("; ")}` : `no learned skill called "${query}"`);
   }
 
-  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal): Promise<ReplayResult> {
+  /** `port` runs the steps instead of the service's own pane port (an agent's run_skill goes through the pane actor that holds the lease). */
+  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort): Promise<ReplayResult> {
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
     const app = this.deps.panes.app(paneId);
     if (!app) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
@@ -195,7 +196,7 @@ export class LearnService {
     if (s.info.app.origin !== originOf(app.origin)) {
       throw new LearnError("E_BAD_REQUEST", `"${s.info.title}" belongs to ${s.info.app.origin}; this pane shows ${originOf(app.origin)}`);
     }
-    const res = await replaySkill(this.deps.panes, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
+    const res = await replaySkill(port ?? this.deps.panes, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
       as,
       ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
       ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),

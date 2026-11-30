@@ -87,12 +87,20 @@ export type ExecResult = { ok: true } | { ok: false; error: string; drafted?: bo
 /** Who runs a replay: the owner's own hand (their take-over input), or an agent (through pane_act, trust mode applies). */
 export type ReplayAs = "owner" | "agent";
 
+/** Which learned skill and step an exec belongs to, so the owner's replay can be ledgered (D41). step -1 = the start page. */
+export interface ExecNote {
+  skill: string;
+  title: string;
+  step: number;
+  steps: number;
+}
+
 export interface LearnPanePort {
   /** Fresh look at the pane (the owner's click has not been delivered yet). Throws when the pane is gone. */
   view(paneId: string): Promise<PaneView>;
   /** Label and origin of the app in the pane, or null when no such pane. */
   app(paneId: string): { name: string; origin: string } | null;
-  exec(paneId: string, action: ExecAction, as: ReplayAs): Promise<ExecResult>;
+  exec(paneId: string, action: ExecAction, as: ReplayAs, note?: ExecNote): Promise<ExecResult>;
 }
 
 /** One skill file on disk, as the store port hands it over. */

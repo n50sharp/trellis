@@ -409,3 +409,108 @@ test("R56: minion_pages serves startup.mjs, startup.css, and img/startup.jpg wit
   assert.equal(bgRes.status, 200);
   assert.equal(bgRes.headers.get("content-type"), "text/css; charset=utf-8");
 });
+
+// D41: "Watch me" on the minion page. Lesson v0.10.14: a new static file the page needs must be on the whitelist, or the page loads half.
+async function operatePage() {
+  const r = await up();
+  await r.get("/mission/api/welcome", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Sam", provider: "nous", model: "hermes-4-70b" }) });
+  r.join.state = "joined";
+  await r.get("/mission/api/flow/finish", { method: "POST" });
+  return r;
+}
+
+test("D41: every file the minion Operation page loads (html, scripts, styles, modules they import) is served by the minion page server", async () => {
+  const { get } = await operatePage();
+  const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../mission/static");
+  const wanted = new Set<string>(["learn.mjs", "learn.css"]);
+  const html = fs.readFileSync(path.join(dir, "minion-operate.html"), "utf8");
+  for (const m of html.matchAll(/(?:src|href)="\.\/([^"#?]+)"/g)) wanted.add(m[1]!);
+  const queue = [...wanted].filter((f) => f.endsWith(".mjs"));
+  const seen = new Set<string>();
+  while (queue.length) {
+    const f = queue.pop()!;
+    if (seen.has(f)) continue;
+    seen.add(f);
+    let src: string;
+    try {
+      src = fs.readFileSync(path.join(dir, f), "utf8");
+    } catch {
+      continue; // served from elsewhere (flow-nav, theme)
+    }
+    for (const m of src.matchAll(/(?:from\s+|import\(\s*)["']\.\/([^"']+\.mjs)["']/g)) {
+      wanted.add(m[1]!);
+      queue.push(m[1]!);
+    }
+    // a module that loads its own stylesheet next to itself: new URL("./x.css", import.meta.url)
+    for (const m of src.matchAll(/new URL\(\s*["']\.\/([^"']+\.css)["']\s*,\s*import\.meta\.url/g)) wanted.add(m[1]!);
+  }
+  assert.ok(wanted.has("learn.mjs") && wanted.has("minion-operate.css"), [...wanted].join(","));
+  const missing: string[] = [];
+  for (const f of wanted) {
+    if (f === "version-label.mjs" && !fs.existsSync(path.join(dir, f))) continue;
+    const r = await get(`/mission/static/${f}`);
+    if (r.status !== 200) missing.push(`${f}: ${r.status}`);
+  }
+  assert.deepEqual(missing, [], "files the page needs are not served");
+  const js = await get("/mission/static/learn.mjs");
+  assert.equal(js.headers.get("content-type"), "text/javascript; charset=utf-8");
+  assert.equal((await get("/mission/static/learn.css")).headers.get("content-type"), "text/css; charset=utf-8");
+  const op = await (await get("/mission/static/operate.html")).text();
+  assert.match(op, /id="learn-slot-main"/, "the minion Operation page has the Watch me slot");
+});
+
+test("D41: /mission/api/learn/* is the node's learn service on the minion page (Host and Origin checked like every route)", async () => {
+  const calls: string[] = [];
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    learn: {
+      async handle(req, res) {
+        calls.push(`${req.method} ${req.url}`);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ skills: [{ id: "learned-x" }] }));
+        return true;
+      },
+    },
+  });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+  const ok = await fetch(`${base}/mission/api/learn/skills`);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { skills: [{ id: "learned-x" }] });
+  const foreign = await fetch(`${base}/mission/api/learn/start`, { method: "POST", headers: { Origin: "http://evil.example" }, body: "{}" });
+  assert.equal(foreign.status, 403);
+  assert.deepEqual(calls, ["GET /mission/api/learn/skills"], "a foreign page never reaches the learn service");
+  // no learn service on this node: the routes fall through to the normal not-found
+  const none = await startMinionPages({ stateDir: tmp(), port: 0, join: async () => ({ state: "joined" }), login: () => "sam", learn: null });
+  open.push(none);
+  assert.equal((await fetch(`http://127.0.0.1:${none.port}/mission/api/learn/skills`)).status, 404);
+});
+
+test("D41: a Stop that reaches this node closes every approval request still open in the chat", async () => {
+  const approvals = createChatApprovals({ decide: async () => true });
+  approvals.notice({ request_id: "r1", state: "pending", pane_id: "p", step: 1, kind: "click", label: "x", summary: "Click x", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    approvals,
+    restart: async (req, res) => {
+      if (new URL(req.url ?? "/", "http://x").pathname !== "/ops/stop") return false;
+      res.writeHead(req.method === "POST" && req.headers["x-fail"] ? 500 : 200, { "Content-Type": "application/json" });
+      res.end("{}");
+      return true;
+    },
+  });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+  await fetch(`${base}/ops/stop`, { method: "POST", headers: { "x-fail": "1" } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(approvals.messages()[0]!.approval.state, "pending", "a Stop that failed closes nothing");
+  assert.equal((await fetch(`${base}/ops/stop`, { method: "POST" })).status, 200);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(approvals.messages()[0]!.approval.state, "cancelled");
+});

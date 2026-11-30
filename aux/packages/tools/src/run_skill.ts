@@ -1,0 +1,74 @@
+// run_skill (D41, v0.11.0): one tool call runs a skill the owner taught by watching ("show cloud layer") in a pane, instead of
+// reading the skill and replaying its steps one by one with pane_act. The call goes through pane.act (request kind
+// run_skill), so the node's pane controller does the work: each step finds its target again by role and name in a fresh
+// look at the page, and every step passes the same trust mode, approvals, domain checks and ledger as a pane_act step.
+// Offered only while this agent can see at least one learned skill (frontmatter `learned: true` in the shared skills folder).
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { obj, str, opt } from "@earendil-works/pi-schema";
+import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
+import type { PaneActView, PaneStepView, PaneToolHost } from "./pane.ts";
+
+/** Same names as @trellis/skills SHARED_SKILLS_ENV / SHARED_MIRROR_DIR (tools does not depend on the skills package). */
+const SHARED_SKILLS_ENV = "TRELLIS_SHARED_SKILLS_DIR";
+const SHARED_MIRROR_DIR = "shared-skills";
+
+/** True when a skills folder this agent reads holds at least one skill the owner taught by watching. */
+export function hasLearnedSkills(ctx: Pick<ToolContext, "env" | "home">): boolean {
+  const env = ctx.env ?? process.env;
+  const home = ctx.home ?? os.homedir();
+  const roots = [env[SHARED_SKILLS_ENV], path.join(home, SHARED_MIRROR_DIR), path.join(home, "skills")].filter((r): r is string => typeof r === "string" && r !== "");
+  for (const root of new Set(roots)) {
+    let names: string[];
+    try {
+      names = fs.readdirSync(root);
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      try {
+        const head = fs.readFileSync(path.join(root, n, "SKILL.md"), "utf8").slice(0, 2000);
+        if (/^learned:\s*true\s*$/m.test(head)) return true;
+      } catch {
+        // not a skill folder
+      }
+    }
+  }
+  return false;
+}
+
+function stepLine(s: PaneStepView): string {
+  const extra = [s.result ? `result ${s.result}` : "", s.approval_state ? `approval ${s.approval_state}` : ""].filter(Boolean).join(", ");
+  return `step ${s.step} ${s.kind}: ${s.summary}${extra ? ` (${extra})` : ""}${s.error ? `\nerror ${s.error.code}: ${s.error.message}` : ""}`;
+}
+
+/** The run_skill tool, bound to the same host resolver as the pane tools. */
+export function runSkillTool(
+  need: (ctx: ToolContext) => PaneToolHost,
+  err: (e: unknown) => never,
+  base: Pick<ToolSpec, "toolset" | "policy" | "parallelSafe">,
+): ToolSpec<{ pane_id: string; name: string; intent?: string }> {
+  return {
+    ...base,
+    name: "run_skill",
+    description:
+      "Run a skill the owner taught by showing it once (for example run_skill \"show cloud layer\") in an open pane of that app, in ONE call. Each step finds its target again by role and name, so a moved button still works. Every step follows the same rules as pane_act: Irreversible actions wait for the owner's approval, and a step that types a password or other secret stops with needs_input (do that step by hand, then continue). Give the skill's spoken name, or \"<app>: <name>\" when two apps have the same one. The result lists each step.",
+    schema: obj({ pane_id: str({ minLength: 1, maxLength: 128 }), name: str({ minLength: 1, maxLength: 160 }), intent: opt(str({ maxLength: 120 })) }),
+    available: (ctx) => (hasLearnedSkills(ctx) ? true : "no learned skills on this machine yet"),
+    timeoutMs: 180_000,
+    maxResultBytes: 64_000,
+    replay: "unsafe",
+    async run(a, ctx, signal) {
+      const name = a.name.replace(/\s+/g, " ").trim();
+      if (name === "") throw new ToolError("E_BAD_REQUEST", "name the skill to run, for example: show cloud layer");
+      const r: PaneActView = await need(ctx)
+        .act(a.pane_id, ctx.agentId, { kind: "run_skill", name }, { ...(a.intent ? { intent: a.intent } : {}), signal })
+        .catch(err);
+      const lines = [r.summary, ...(r.steps ?? []).map(stepLine), ...(r.error && !(r.steps ?? []).some((s) => s.error?.code === r.error!.code) ? [`error ${r.error.code}: ${r.error.message}`] : [])];
+      if (r.snapshot) lines.push("", r.snapshot.text);
+      return { text: lines.join("\n"), isError: !r.ok, details: { ok: r.ok, step: r.step, ...(r.error ? { error: r.error } : {}) } };
+    },
+  };
+}

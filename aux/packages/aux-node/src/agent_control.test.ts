@@ -200,3 +200,50 @@ test("exec_approval bus: notice shows in the chat, Approve on this node ends the
   await h["exec_approval.unwatch"]!("missioner", { request_id: "t-3" });
   assert.deepEqual(await w3, { decision: null });
 });
+
+// D41: the owner's Stop closes every approval request still open, and the action that waits on one stops waiting with it.
+test("D41 minion page: Stop (cancel all) closes the open request in the chat and ends the waiting pane action at once; nothing runs", async () => {
+  const m = await minionPage();
+  try {
+    const run = m.ctl.act(m.id, "w", { kind: "click", ref: m.ref });
+    await m.pendingId();
+    const t0 = Date.now();
+    const r = await m.post({ decision: "cancel", all: true });
+    assert.deepEqual(await r.json(), { cancelled: 1 });
+    const out = await run;
+    assert.equal(out.ok, false);
+    assert.equal(out.error?.code, "approval_stopped", JSON.stringify(out));
+    assert.ok(Date.now() - t0 < 1_000, "the action did not wait for the 10 s approval wait");
+    assert.ok(!m.core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"), "the click never ran");
+    const shown = (await m.history()).find((x) => x.approval);
+    assert.equal(shown?.approval?.state, "cancelled", "the closing notice from the stopped action does not reopen the request");
+    assert.match(shown!.text, /Cancelled/);
+    assert.deepEqual(await (await m.post({ decision: "cancel", all: true })).json(), { cancelled: 0 });
+  } finally {
+    await m.close();
+  }
+});
+
+test("D41 minion page: cancelling one request by id ends that action; a late request left open (agent gone) is closed too", async () => {
+  const m = await minionPage();
+  try {
+    const run = m.ctl.act(m.id, "w", { kind: "click", ref: m.ref });
+    const rid = await m.pendingId();
+    assert.deepEqual(await (await m.post({ decision: "cancel", request_id: rid })).json(), { cancelled: 1 });
+    assert.equal((await run).error?.code, "approval_stopped");
+  } finally {
+    await m.close();
+  }
+});
+
+test("D41: stopAll() closes the chat requests, wakes a terminal OK watcher with a Deny and answers how many it closed", async () => {
+  const control = createAgentControl();
+  control.onApprovalNotice("w", notice());
+  const h = execApprovalBusHandlers(control.approvals);
+  await h["exec_approval.notice"]!("missioner", { request_id: "t-9", state: "pending", pane_id: "terminal", step: 1, kind: "terminal", label: "rm x", summary: "Run in the terminal: rm x", wait_ms: 120_000, deadline: Date.now() + 120_000 });
+  const waiting = h["exec_approval.watch"]!("missioner", { request_id: "t-9", wait_ms: 5_000 });
+  assert.equal(control.stopAll(), 2);
+  assert.deepEqual(await waiting, { decision: "deny" });
+  assert.deepEqual(control.approvals.messages().map((m) => m.approval.state), ["cancelled", "cancelled"]);
+  assert.equal(control.stopAll(), 0, "nothing left open");
+});

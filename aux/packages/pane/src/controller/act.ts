@@ -29,8 +29,62 @@ import type { LocalDecisions } from "./local_decisions.ts";
 import { OWNER_DENIED_EARLIER, OWNER_REFUSED_MESSAGE, type OwnerDenials } from "./denials.ts";
 import { type ActionReport, type ApprovalNotice, OWNER_CHAT_RULE, type OwnerTurns } from "./owner_turns.ts";
 
-/** Longest wait for an owner decision (design decision 8). */
+/** How long the core keeps one approval request open (the core fixes app.act ttl at 120 s). */
 export const APPROVAL_WAIT_MS = 120_000;
+/**
+ * D41: after the core request ran out the action does NOT give up: it keeps waiting for the owner's decision on this node
+ * (LocalDecisions) for up to this long, and the owner's Stop ends it at once (stopApproval / stopAllApprovals).
+ */
+export const APPROVAL_HOLD_MS = 15 * 60_000;
+/** Shown on the card once the core request ran out: an Approve on the fleet page is refused from here on (backlog D42). */
+export const HELD_NOTE = "- too late to approve on the fleet page (the core closed this request); approve on this machine's own page, or ask the agent to try again";
+let holdMsDefault = APPROVAL_HOLD_MS;
+/** Sets (or, with null, restores) the node-wide hold for actors that have no approvalHoldMs of their own (the controller passes none). */
+export function setApprovalHoldMs(ms: number | null): void {
+  holdMsDefault = ms === null ? APPROVAL_HOLD_MS : Math.max(0, ms);
+}
+
+/** Approval requests whose waiting action ends because the owner pressed Stop: request id -> wake the waiter. */
+const stopWake = new Map<string, () => void>();
+
+/** The owner's Stop closed this approval request: the action that waits on it ends now (false when none waits). */
+export function stopApproval(requestId: string): boolean {
+  const wake = stopWake.get(requestId);
+  if (!wake) return false;
+  wake();
+  return true;
+}
+
+/** The owner's Stop closed every open approval request: every waiting action on this node ends now; answers how many. */
+export function stopAllApprovals(): number {
+  const all = [...stopWake.values()];
+  for (const wake of all) wake();
+  return all.length;
+}
+
+/** What a learned-skill runner (run_skill) may use: the actor's own step path and a fresh look at the page. */
+export interface SkillRunIO {
+  pane_id: string;
+  name: string;
+  signal: AbortSignal;
+  /** One step through this actor (trust mode, approvals, ledger and domain checks all apply). */
+  step(action: Record<string, unknown>): Promise<StepOutcome>;
+  /** Fresh look at the page (the pane driver's snapshot). */
+  view(): Promise<SnapshotResult>;
+}
+export interface SkillRunResult {
+  status: "done" | "failed" | "needs_input";
+  title: string;
+  message: string;
+  steps: Array<{ index: number; kind: string; ok: boolean; via: string; error?: string; note?: string }>;
+}
+export type SkillRunner = (io: SkillRunIO) => Promise<SkillRunResult>;
+
+let nodeSkillRunner: SkillRunner | null = null;
+/** The node's learned-skill runner (aux-node wire_learn.ts sets it); null clears it. An actor's own `skillRunner` option wins. */
+export function setSkillRunner(r: SkillRunner | null): void {
+  nodeSkillRunner = r;
+}
 
 /** CDP methods that change the page: the SAFE pane_action is appended before the first of them. */
 const ACTUATING = new Set([
@@ -89,6 +143,10 @@ export interface ActorOptions {
   /** Pane clock: ms since pane_opened (design 10). */
   clock(): number;
   approvalWaitMs?: number;
+  /** D41: how long an action keeps waiting for the owner after the core request ran out (default APPROVAL_HOLD_MS). */
+  approvalHoldMs?: number;
+  /** D41: runs a learned skill by name (run_skill); defaults to the node's (setSkillRunner). */
+  skillRunner?: SkillRunner;
   /** The minion this pane belongs to (mission_recommendation.minion); defaults to the agent id. */
   minion?: string;
   onOverlay?(item: OverlayItem): void;
@@ -127,6 +185,22 @@ interface StepCtx {
   modeRule?: string;
   /** The trust-mode gate asked for a confirmation: the core parks it for a human even where policy permits. */
   modeConfirm?: boolean;
+}
+
+/** One step of the owner's own hand (a replay of a learned skill) for the ledger, as the owner's take-over actions are. */
+export interface OwnerStepRecord {
+  /** human:<login> */
+  actor: string;
+  kind: string;
+  summary: string;
+  ok: boolean;
+  label?: string;
+  point?: Point;
+  box?: Box;
+  /** typed characters, never the text */
+  chars?: number;
+  /** extra audit fields (skill, skill_step...) */
+  extra?: Record<string, unknown>;
 }
 
 /**
@@ -249,6 +323,7 @@ export class PaneActor {
     try {
       const intent = opts.intent ? clip(opts.intent, 120) : undefined;
       if (request?.kind === "batch") return await this.batch(request.actions, request.stopOnError !== false, intent, ac.signal);
+      if ((request?.kind as string) === "run_skill") return await this.runSkill(request as unknown as { name?: unknown }, intent, ac.signal);
       const out: ActOutcome = await this.step(request as BatchStepAction, intent, ac.signal);
       if (!ac.signal.aborted && (out.ok || out.error?.code === "stale_ref")) {
         const snap = await this.freshSnapshot();
@@ -263,6 +338,93 @@ export class PaneActor {
       this.batchOk = false;
       this.abort = undefined;
       this.busy = false;
+    }
+  }
+
+  /**
+   * D41: runs a learned skill by name in this pane, one call. Each step finds its target again by role and name in a fresh
+   * look at the page, then goes through the same step path as pane_act, so trust mode, approvals, domain checks and the
+   * ledger apply to every step.
+   */
+  private async runSkill(req: { name?: unknown }, intent: string | undefined, signal: AbortSignal): Promise<ActOutcome> {
+    const fail = (code: string, message: string): ActOutcome => ({ ok: false, step: 0, kind: "run_skill", summary: `run_skill failed (${code})`, error: { code, message } });
+    const name = typeof req.name === "string" ? req.name.replace(/\s+/g, " ").trim() : "";
+    if (name === "") return fail("invalid_skill", "name the skill to run, for example: show cloud layer");
+    const runner = this.o.skillRunner ?? nodeSkillRunner;
+    if (!runner) return fail("skills_unavailable", "this machine has no learned skills");
+    const steps: StepOutcome[] = [];
+    const say = intent ?? `skill: ${clip(name, 100)}`;
+    const io: SkillRunIO = {
+      pane_id: this.o.paneId,
+      name,
+      signal,
+      step: async (a) => {
+        const r = await this.step(a as BatchStepAction, say, signal);
+        steps.push(r);
+        return r;
+      },
+      view: () => this.driver.snapshot(),
+    };
+    let res: SkillRunResult;
+    try {
+      res = await runner(io);
+    } catch (err) {
+      return fail(errCode(err) || "E_INTERNAL", String((err as Error)?.message ?? err));
+    }
+    const ok = res.status === "done";
+    const last = steps[steps.length - 1];
+    const lastErr = [...steps].reverse().find((s) => !s.ok)?.error;
+    const out: ActOutcome = {
+      ok,
+      step: last?.step ?? 0,
+      kind: "run_skill",
+      summary: clip(res.message, 160),
+      steps,
+      ...(ok ? {} : { error: lastErr ?? { code: res.status === "needs_input" ? "needs_input" : "skill_failed", message: res.message } }),
+    };
+    if (!signal.aborted && out.error?.code !== "controller_paused" && out.error?.code !== "pane_closed") {
+      const snap = await this.freshSnapshot();
+      if (snap) {
+        out.snapshot = snap;
+        this.pageNow(snap);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * D41: the owner's own replay of a learned skill goes to the ledger like the owner's other actions: one pane_action per
+   * step, actor human:<login>, never the typed characters. Best effort: a failing ledger never stops the replay.
+   */
+  async recordOwnerStep(rec: OwnerStepRecord): Promise<string | undefined> {
+    const step = ++this.stepNo;
+    const t_ms = Math.max(0, Math.floor(this.o.clock()));
+    const payload = {
+      pane_id: this.o.paneId,
+      tier: "raw",
+      target_ref: "",
+      actor: rec.actor,
+      step,
+      kind: rec.kind,
+      point: rec.point,
+      box: rec.box,
+      label: rec.label,
+      chars: rec.chars,
+      summary: clip(rec.summary, 160),
+      secret: false,
+      irreversible: false,
+      before_hash: "",
+      after_hash: "",
+      t_ms,
+      result: rec.ok ? "ok" : "failed",
+      ...(rec.extra ?? {}),
+    };
+    try {
+      const id = await appendEvent(this.o.api, this.o.ev, "pane_action", payload);
+      this.overlay({ item: "action", event_id: id, ...payload });
+      return id;
+    } catch {
+      return undefined;
     }
   }
 
@@ -319,7 +481,7 @@ export class PaneActor {
     if (snap.title) this.lastReport.title = snap.title;
   }
 
-  private notice(ctx: StepCtx, state: ApprovalNotice["state"], waitMs: number, deadline: number): void {
+  private notice(ctx: StepCtx, state: ApprovalNotice["state"], waitMs: number, deadline: number, summary?: string): void {
     if (!ctx.approvalId) return;
     try {
       this.o.onApprovalNotice?.({
@@ -329,7 +491,7 @@ export class PaneActor {
         step: ctx.step,
         kind: ctx.kind,
         label: ctx.label ?? "",
-        summary: clip(ctx.summary, 160),
+        summary: summary ?? clip(ctx.summary, 160),
         wait_ms: waitMs,
         deadline,
       });
@@ -597,11 +759,19 @@ export class PaneActor {
     }
     ctx.approvalId = t.request_id || t.escalation_id;
     const watch = this.o.localDecisions?.watch(ctx.approvalId);
+    // D41: the owner's Stop closes the request and ends this wait at once.
+    let wakeStop!: () => void;
+    const stopped = new Promise<"stopped">((res) => {
+      wakeStop = () => res("stopped");
+    });
+    stopWake.set(ctx.approvalId, wakeStop);
     await this.appendFirst(ctx, "waiting");
     const deadline = Date.now() + waitMs;
     this.notice(ctx, "pending", waitMs, deadline);
     let state = t.state;
     let local: "approve" | "deny" | undefined;
+    let held = false;
+    let wasStopped = false;
     const stopPoll = new AbortController();
     const onAbort = (): void => stopPoll.abort();
     signal?.addEventListener("abort", onAbort);
@@ -611,7 +781,13 @@ export class PaneActor {
         if (left <= 0) break;
         if (signal?.aborted) throw new CdpError("aborted", "lease changed");
         const status = api.call<{ state: string }>("escalation.status", { escalation_id: t.escalation_id, wait_ms: Math.min(left, APPROVAL_WAIT_MS) }, { signal: stopPoll.signal });
-        const first = await Promise.race([status.then((s) => ({ s })), ...(watch ? [watch.done.then((d) => ({ d }))] : [])]);
+        const first = await Promise.race([status.then((s) => ({ s })), stopped.then(() => ({ x: true as const })), ...(watch ? [watch.done.then((d) => ({ d }))] : [])]);
+        if ("x" in first) {
+          status.catch(() => {});
+          stopPoll.abort();
+          wasStopped = true;
+          break;
+        }
         if ("d" in first) {
           // The owner decided on this node: no core round trip (the aux principal may not decide there).
           status.catch(() => {});
@@ -622,6 +798,9 @@ export class PaneActor {
         }
         state = first.s.state;
       }
+      // D41: the core request ran out with no decision: keep waiting on this node instead of giving up.
+      const holdMs = this.o.approvalHoldMs ?? holdMsDefault;
+      if (!wasStopped && (state === "pending" || state === "expired") && watch && holdMs > waitMs && !signal?.aborted) held = true;
     } catch (err) {
       if (signal?.aborted || (err instanceof CdpError && err.code === "aborted") || errCode(err) === "aborted") {
         ctx.approvalError = "controller_paused";
@@ -631,7 +810,46 @@ export class PaneActor {
       state = "pending";
     } finally {
       signal?.removeEventListener("abort", onAbort);
-      watch?.stop();
+      if (!held) watch?.stop();
+      if (!held) stopWake.delete(ctx.approvalId);
+    }
+    if (wasStopped) return this.approvalStopped(ctx, waitMs, deadline);
+    if (held) {
+      const holdMs = this.o.approvalHoldMs ?? holdMsDefault;
+      const holdEnd = Date.now() + (holdMs - waitMs);
+      // the chat says how long the agent still waits (the card stays open as it is)
+      // D42 limit, said on the card itself: the core refuses a decision after its 120 s, so only this machine's own page can still answer
+      this.notice(ctx, "pending", holdEnd - Date.now(), holdEnd, `${clip(ctx.summary, 80)} ${HELD_NOTE}`);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onHoldAbort: (() => void) | undefined;
+      const timedOut = new Promise<"timeout">((res) => {
+        timer = setTimeout(() => res("timeout"), Math.max(0, holdEnd - Date.now()));
+      });
+      const aborted = new Promise<"aborted">((res) => {
+        onHoldAbort = () => res("aborted");
+        if (signal?.aborted) res("aborted");
+        else signal?.addEventListener("abort", onHoldAbort, { once: true });
+      });
+      let h: { d: "approve" | "deny" } | "stopped" | "timeout" | "aborted";
+      try {
+        h = await Promise.race([watch!.done.then((d) => ({ d })), stopped, timedOut, aborted]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (onHoldAbort) signal?.removeEventListener("abort", onHoldAbort);
+        watch!.stop();
+        stopWake.delete(ctx.approvalId);
+      }
+      if (h === "stopped") return this.approvalStopped(ctx, waitMs, deadline);
+      if (h === "aborted") {
+        ctx.approvalError = "controller_paused";
+        this.notice(ctx, "denied", waitMs, deadline);
+        return { approved: false, reason: "denied", message: "lease changed while waiting for approval" };
+      }
+      if (typeof h === "object") {
+        local = h.d;
+        state = h.d === "approve" ? "approved" : "denied";
+      }
+      // "timeout": the hold ran out too; state stays pending / expired and the checks below give up as before
     }
     if (state === "pending") {
       ctx.approvalState = "expired";
@@ -670,6 +888,14 @@ export class PaneActor {
     ctx.approvalState = "approved";
     this.notice(ctx, "approved", waitMs, deadline);
     return { approved: true };
+  }
+
+  /** The owner pressed Stop while this action waited for an approval: the request is closed, nothing runs, no denial is recorded. */
+  private approvalStopped(ctx: StepCtx, waitMs: number, deadline: number): ApprovalResponse {
+    ctx.approvalState = "denied";
+    ctx.approvalError = "approval_stopped";
+    this.notice(ctx, "denied", waitMs, deadline);
+    return { approved: false, reason: "denied", message: "the owner stopped the run, so this was not done" };
   }
 
   private fields(ctx: StepCtx): Record<string, unknown> {

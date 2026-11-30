@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { FLOW_STEPS, mountFlowNav } from "../src/minionui/flow-nav.mjs";
+import { mountLearn } from "./learn.mjs";
 import { embedHref, localOpenAppFetch, mountMinionOperate, paneKey, paneLabel, taskStateLabel } from "./minion-operate.mjs";
 
 function makeDom() {
@@ -46,6 +47,7 @@ function makeDom() {
     frame: add("iframe", "canvas-frame"),
     canvasEmpty: add("div", "canvas-empty"),
     openSlot: add("span", "open-app-slot"),
+    learnSlot: add("span", "learn-slot-main"),
     appName: add("input", "open-app-name"),
     modePill: add("span", "mode-pill"),
     runBox: add("section", "run-approvals"),
@@ -879,4 +881,87 @@ test("R73 the minion page file carries the read-only mode pill and the approval 
   assert.match(html, /id="mode-pill"/);
   assert.match(html, /id="run-approvals"/);
   assert.doesNotMatch(html, /id="mode-(advisor|operator|supervisor)/, "no mode buttons on the minion");
+});
+
+// ---- D41: "Watch me" on the minion page ---------------------------------------------------------------------------
+
+test("D41 minion-operate.html: the Watch me slot sits in the Main Canvas header and learn.css is linked", () => {
+  const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.match(html, /<span id="learn-slot-main" class="learn-slot" hidden><\/span>/);
+  assert.match(html, /href="\.\/learn\.css"/);
+  assert.ok(html.indexOf('id="learn-slot-main"') > html.indexOf('id="open-app-slot"') && html.indexOf('id="learn-slot-main"') < html.indexOf('id="canvas-view-main"'), "in the canvas header, after Open app...");
+  assert.match(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /import\("\.\/learn\.mjs"\)/);
+});
+
+test("D41: Watch me mounts on the minion page with this machine's mode, and watches the pane shown in the canvas (an attached Chrome tab cannot be watched)", async () => {
+  const d = makeDom();
+  const state = { panes: [...PANES, { pane_id: "x1", node_id: "n-1", title: "My Chrome tab", url: "https://a.test/", source: "browser_ext", lease: { state: "agent", holder: "agent" } }] };
+  const f = canvasFetch(state);
+  let mounted;
+  let destroyed = 0;
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    mountLearn: (doc, slot, o) => {
+      mounted = { slot, o };
+      return { refresh: async () => {}, destroy: () => destroyed++ };
+    },
+  });
+  await page.ready;
+  assert.equal(mounted.slot, d.learnSlot);
+  assert.equal(mounted.o.apiBase, "/mission/api");
+  assert.equal(mounted.o.missionId(), "minion", "mountLearn reads GET /mission/api/minion/mode, the mode of the mission on this machine");
+  assert.equal(mounted.o.fetch, f);
+  // the newest pane is shown first (p3): that is the one that is watched
+  assert.deepEqual({ ...mounted.o.getPane(), frame: undefined }, { pane_id: "p3", label: "My app", frame: undefined });
+  assert.equal(mounted.o.getPane().frame, d.frame, "the canvas frame is told the session (postMessage)");
+  d.picker.value = "n-1\0x1";
+  d.picker.dispatch("change");
+  assert.equal(mounted.o.getPane(), null, "a tab attached from the owner's Chrome has no pane controller behind it");
+  d.picker.value = "";
+  d.picker.dispatch("change");
+  assert.equal(mounted.o.getPane(), null, "no pane shown, nothing to watch");
+  page.close();
+  assert.equal(destroyed, 1);
+});
+
+test("D41: with the real learn.mjs the control shows in Apprentice mode only and starts a recording on the pane in the canvas", async () => {
+  const d = makeDom();
+  let mode = { mode: "advisor", label: "Apprentice", mission_id: "m-1", rule: "r", run_approval: true };
+  const state = { panes: PANES };
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: state.panes } }),
+    "GET /mission/api/minion/mode": () => ({ status: 200, body: mode }),
+    "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [{ id: "learned-my-app-open", title: "My app: open", name: "open", app: { name: "My app" }, steps: 2 }] } }),
+    "POST /mission/api/learn/start": () => ({ status: 200, body: { session: { id: "lr-1", name: "show cloud layer", steps: 0, secrets: 0 } } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }) });
+  await page.ready;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(d.learnSlot.hidden, false, "Apprentice mode: Watch me is there");
+  const toggle = d.learnSlot.querySelector(".learn-toggle");
+  assert.equal(toggle.textContent, "Watch me");
+  toggle.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(d.learnSlot.querySelector(".learn-app").textContent, /App: My app/);
+  assert.equal(d.learnSlot.querySelectorAll(".learn-item").length, 1, "the learned skills of this machine are listed");
+  d.learnSlot.querySelector(".learn-name").value = "show cloud layer";
+  d.learnSlot.querySelector(".learn-start-btn").click();
+  await new Promise((r) => setTimeout(r, 0));
+  const start = f.calls.find((c) => c.url === "/mission/api/learn/start");
+  assert.deepEqual(start.body, { name: "show cloud layer", pane_id: "p3" });
+  assert.match(d.learnSlot.querySelector(".learn-rec-status").textContent, /Watching: show cloud layer/);
+  page.close();
+
+  // another mode: the control is not there
+  const d2 = makeDom();
+  mode = { mode: "operator", label: "Operator", mission_id: "m-1", rule: "r", run_approval: false };
+  const page2 = mountMinionOperate({ doc: d2.doc, fetch: f, pollMs: 0, mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }) });
+  await page2.ready;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(d2.learnSlot.hidden, true);
+  page2.close();
 });

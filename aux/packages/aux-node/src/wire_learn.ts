@@ -4,6 +4,9 @@
 //     agent (PaneActor.act, the pane_act path: trust mode, approvals, ledger and domain checks all apply).
 //   - store: the existing skills store (@trellis/skills SkillStore over <state>/skills, the node's shared skills folder), so a
 //     learned skill is an app driver skill (app_origins) any agent already lists and views.
+//   - D41: an agent runs a learned skill by name with ONE tool call (run_skill -> pane.act kind run_skill -> the pane actor ->
+//     this file's skill runner); its steps go through the actor's own step path. The owner's replay is ledgered as pane_action
+//     (actor human:<login>) like the owner's other actions, step by step, never the typed text.
 // Routes: /mission/api/learn/* (mission/src/learn/http.ts), mounted next to the other mission routes by wire_services.ts.
 // Design: docs/learn-mode.md. Specification: PRD E16-S07 (app drivers as skills), E16-S20 (learned ops).
 
@@ -15,6 +18,7 @@ import {
   LearnService,
   handleLearnHttp,
   type ExecAction,
+  type ExecNote,
   type ExecResult,
   type LearnPanePort,
   type LearnStorePort,
@@ -23,6 +27,7 @@ import {
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
 import { toCdp } from "../../pane/src/live/input.ts";
+import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
@@ -34,6 +39,8 @@ export interface LearnPaneController {
         actor: {
           driver: { snapshot(): Promise<{ url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> }> };
           act(request: unknown, opts?: { intent?: string }): Promise<{ ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }>;
+          /** D41: ledgers one step of the owner's replay as pane_action (PaneActor.recordOwnerStep). */
+          recordOwnerStep?(rec: { actor: string; kind: string; summary: string; ok: boolean; label?: string; point?: { x: number; y: number }; chars?: number; extra?: Record<string, unknown> }): Promise<unknown>;
         };
         page: { send(method: string, params?: Record<string, unknown>): Promise<unknown> };
       }
@@ -84,14 +91,49 @@ async function execAsOwner(page: { send(m: string, p?: Record<string, unknown>):
   }
 }
 
-/** The pane controller as the learn service sees a pane. */
-export function learnPanePort(ctl: LearnPaneController): LearnPanePort {
+type RawSnapshot = { url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
+
+function toView(s: RawSnapshot): PaneView {
+  return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}) })) };
+}
+
+/** What one agent step answered, as the learn service reads it. */
+function agentResult(out: { ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }): ExecResult {
+  if (out.ok) return { ok: true };
+  const drafted = out.result === "drafted" || out.result === "waiting";
+  return { ok: false, error: out.error?.message || out.summary || `step ${out.result ?? "failed"}`, ...(drafted ? { drafted: true } : {}) };
+}
+
+function ownerWords(a: ExecAction): { kind: string; what: string; label?: string; chars?: number } {
+  switch (a.kind) {
+    case "click":
+      return { kind: "click", what: `click${a.text ? ` ${a.text}` : ""}`, ...(a.text ? { label: a.text } : {}) };
+    case "type":
+      return { kind: "type", what: `type ${a.text.length} character${a.text.length === 1 ? "" : "s"}`, chars: a.text.length };
+    case "key":
+      return { kind: "key", what: `press ${a.key}` };
+    case "scroll":
+      return { kind: "scroll", what: "scroll" };
+    case "navigate": {
+      let where = a.url;
+      try {
+        const u = new URL(a.url);
+        where = u.origin + u.pathname; // never a query string: it may carry a token
+      } catch {
+        // keep as given
+      }
+      return { kind: "navigate", what: `open ${where}` };
+    }
+  }
+}
+
+/** The pane controller as the learn service sees a pane. `login` names the owner in the ledger (human:<login>). */
+export function learnPanePort(ctl: LearnPaneController, o: { login?: () => string } = {}): LearnPanePort {
   return {
     async view(paneId): Promise<PaneView> {
       const p = ctl.get(paneId);
       if (!p) throw new Error("pane is closed");
-      const s = await p.actor.driver.snapshot();
-      return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}) })) };
+      return toView(await p.actor.driver.snapshot());
     },
     app(paneId) {
       const p = ctl.get(paneId);
@@ -99,16 +141,45 @@ export function learnPanePort(ctl: LearnPaneController): LearnPanePort {
       const title = ctl.list().find((i) => i.pane_id === paneId)?.title ?? "";
       return { name: title, origin: p.app };
     },
-    async exec(paneId, action, as: ReplayAs): Promise<ExecResult> {
+    async exec(paneId, action, as: ReplayAs, note?: ExecNote): Promise<ExecResult> {
       const p = ctl.get(paneId);
       if (!p) return { ok: false, error: "pane is closed" };
-      if (as === "owner") return execAsOwner(p.page, action);
+      if (as === "owner") {
+        const res = await execAsOwner(p.page, action);
+        // D41: the owner's replay is audited like the owner's other actions (one pane_action per step; never the typed text)
+        if (note && p.actor.recordOwnerStep) {
+          const w = ownerWords(action);
+          const point = "x" in action && action.x !== undefined && "y" in action && action.y !== undefined ? { x: action.x, y: action.y } : undefined;
+          await p.actor
+            .recordOwnerStep({
+              actor: `human:${(o.login?.() || "owner").replace(/\s+/g, "_")}`,
+              kind: w.kind,
+              summary: `Replayed ${note.title}${note.step >= 0 ? ` (step ${note.step + 1} of ${note.steps})` : " (start page)"}: ${w.what}${res.ok ? "" : ` did not run (${res.error})`}`,
+              ok: res.ok,
+              ...(w.label ? { label: w.label } : {}),
+              ...(point ? { point } : {}),
+              ...(w.chars !== undefined ? { chars: w.chars } : {}),
+              extra: { via: "learned_skill", skill: note.skill, skill_step: note.step + 1, skill_steps: note.steps },
+            })
+            .catch(() => undefined);
+        }
+        return res;
+      }
       // an agent runs it through the pane_act path: refs and text name the target, x/y only when nothing else does
       const req = action.kind === "click" || action.kind === "type" ? agentRequest(action) : action;
-      const out = await p.actor.act(req, { intent: "run learned skill" });
-      if (out.ok) return { ok: true };
-      const drafted = out.result === "drafted" || out.result === "waiting";
-      return { ok: false, error: out.error?.message || out.summary || `step ${out.result ?? "failed"}`, ...(drafted ? { drafted: true } : {}) };
+      return agentResult(await p.actor.act(req, { intent: "run learned skill" }));
+    },
+  };
+}
+
+/** D41: the pane actor's own steps as a pane port, for run_skill (the actor is busy with the run_skill act itself, so it cannot be re-entered). */
+export function actorPanePort(base: LearnPanePort, io: SkillRunIO): LearnPanePort {
+  return {
+    view: async (): Promise<PaneView> => toView((await io.view()) as unknown as RawSnapshot),
+    app: (paneId) => base.app(paneId),
+    exec: async (_paneId, action): Promise<ExecResult> => {
+      const req = action.kind === "click" || action.kind === "type" ? agentRequest(action) : action;
+      return agentResult(await io.step(req as Record<string, unknown>));
     },
   };
 }
@@ -163,6 +234,8 @@ export interface LearnWiring {
 }
 
 export interface LearnWiringOptions {
+  /** The owner's login for the ledger (human:<login>); default "owner". */
+  login?: () => string;
   controller: LearnPaneController | null | undefined;
   stateDir: string | undefined;
   append: LearnStoreOptions["append"];
@@ -172,10 +245,22 @@ export interface LearnWiringOptions {
 /** Null when this node has no pane controller or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   if (!o.controller || !o.stateDir) return null;
+  const panes = learnPanePort(o.controller, { ...(o.login ? { login: o.login } : {}) });
   const service = new LearnService({
-    panes: learnPanePort(o.controller),
+    panes,
     store: learnStorePort({ stateDir: o.stateDir, append: o.append }),
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),
   });
-  return { service, http: { handle: (req, res) => handleLearnHttp(service, req, res) } };
+  const wiring: LearnWiring = { service, http: { handle: (req, res) => handleLearnHttp(service, req, res) } };
+  // D41: an agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
+  setSkillRunner((io): Promise<SkillRunResult> => service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io)));
+  nodeWiring = wiring;
+  return wiring;
+}
+
+let nodeWiring: LearnWiring | null = null;
+
+/** The learn routes of this node's wiring (the minion page mounts them next to its own routes); null when the node has none. */
+export function nodeLearnHttp(): LearnWiring["http"] | null {
+  return nodeWiring?.http ?? null;
 }

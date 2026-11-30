@@ -224,7 +224,7 @@ export function mountAssistMaximize(doc, panel, shell) {
   };
 }
 
-/** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, pollMs }. pollMs 0 turns the refresh timer off. */
+/** opts = { doc, fetch, navigate, mountAssist, mountOpenApp, mountLearn, pollMs }. pollMs 0 turns the refresh timer off. */
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
@@ -271,6 +271,7 @@ export function mountMinionOperate(opts = {}) {
     frame: byId("canvas-frame"),
     canvasEmpty: byId("canvas-empty"),
     openSlot: byId("open-app-slot"),
+    learnSlot: byId("learn-slot-main"),
     appName: byId("open-app-name"),
   };
   let panes = [];
@@ -524,6 +525,24 @@ export function mountMinionOperate(opts = {}) {
     });
   }
 
+  // D41: "Watch me" (learn by watching) on this machine's page too, shown in Apprentice mode only (the control hides itself in other
+  // modes). The mode here is the one the overlord set for the mission running on this machine (GET /mission/api/minion/mode, which
+  // mountLearn reads as the mode of mission "minion"). Only an app opened on THIS machine can be watched: a tab the owner attached from
+  // his own Chrome has no pane controller behind it.
+  let learnHandle = null;
+  if (dom.learnSlot && opts.mountLearn && doFetch) {
+    learnHandle = opts.mountLearn(doc, dom.learnSlot, {
+      apiBase: "/mission/api",
+      fetch: doFetch,
+      missionId: () => "minion",
+      getPane: () => {
+        const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
+        if (!p || p.source === "browser_ext") return null;
+        return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, frame: dom.frame };
+      },
+    });
+  }
+
   async function loadFlow() {
     if (!doFetch) return;
     try {
@@ -767,7 +786,7 @@ export function mountMinionOperate(opts = {}) {
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), loadApprovals()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), loadApprovals(), learnHandle?.refresh?.()]).then(() => {}),
     reset,
     state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, approvals: approvals.slice() }),
     close() {
@@ -776,6 +795,7 @@ export function mountMinionOperate(opts = {}) {
       if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
       openApp?.close?.();
+      learnHandle?.destroy?.();
       assistHandle?.close?.();
       cardSizeHandle?.destroy?.();
       assistMaxHandle?.destroy?.();
@@ -795,7 +815,7 @@ if (typeof document !== "undefined" && document.getElementById("operate-root")) 
       });
     })
     .catch(() => {});
-  Promise.all([import("./assist-panel.mjs").catch(() => null), import("./open-app.mjs").catch(() => null)]).then(([assist, app]) =>
-    mountMinionOperate({ ...(assist ? { mountAssist: assist.mountAssist } : {}), ...(app ? { mountOpenApp: app.mountOpenApp } : {}) }),
+  Promise.all([import("./assist-panel.mjs").catch(() => null), import("./open-app.mjs").catch(() => null), import("./learn.mjs").catch(() => null)]).then(([assist, app, learn]) =>
+    mountMinionOperate({ ...(assist ? { mountAssist: assist.mountAssist } : {}), ...(app ? { mountOpenApp: app.mountOpenApp } : {}), ...(learn ? { mountLearn: learn.mountLearn } : {}) }),
   );
 }
