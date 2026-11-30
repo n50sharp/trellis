@@ -5,13 +5,23 @@
 // All matching is data-driven: no app name or origin appears in code.
 
 import { parseSkillText, SKILL_FILE, type Skill, type YamlValue } from "./loader.ts";
+import { loadAppOps, opFilePath, OPS_DIR, validateAppOp, serializeAppOp, type AppOp, type OpProblem } from "./ops.ts";
+
+// Learned ops (R75-1, docs/app-ops.md): the format and the save-time refusals live in ops.ts.
+export * from "./ops.ts";
 
 export type AppKind = "web" | "desktop";
 
 export interface DriverSkill extends Skill {
   app_origins: string[];
   app_kind?: AppKind;
+  /**
+   * The app's read ops. Inline objects of an older skill stay as written; the names listed in the frontmatter
+   * `read_ops` (and any other file in ops/) are replaced by the parsed, re-checked AppOp from ops/<name>.json.
+   */
   read_ops: unknown[];
+  /** ops/ files that failed the save-time rules on load (left out of read_ops). */
+  op_problems?: OpProblem[];
 }
 
 export interface ProposeDriverChangeInput {
@@ -19,6 +29,8 @@ export interface ProposeDriverChangeInput {
   app_origin: string;
   steps: string | string[];
   read_ops?: unknown[];
+  /** Learned ops (raw objects). Each one passes validateAppOp for this app's origin or the proposal is refused. */
+  ops?: unknown[];
   app_kind?: AppKind;
   description?: string;
 }
@@ -67,6 +79,35 @@ function extractReadOps(fm: Record<string, YamlValue>): unknown[] {
   return [];
 }
 
+/** True for an origin (scheme://host[:port]) that one of the app's own origin patterns matches. */
+export function ownOriginCheck(appOrigins: readonly string[]): (origin: string) => boolean {
+  return (origin: string) => appOrigins.some((p) => matchOrigin(p, origin));
+}
+
+/** The read_ops of a skill directory: frontmatter order first, then any other ops file; bad files are reported. */
+function resolveOps(listed: unknown[], dir: string, origins: string[]): { read_ops: unknown[]; op_problems: OpProblem[] } {
+  const loaded = loadAppOps(dir, { isOwnOrigin: ownOriginCheck(origins) });
+  const byName = new Map(loaded.ops.map((o) => [o.name, o]));
+  const problems = [...loaded.problems];
+  const out: unknown[] = [];
+  const used = new Set<string>();
+  for (const e of listed) {
+    if (typeof e !== "string") {
+      out.push(e);
+      continue;
+    }
+    const op = byName.get(e);
+    if (op) {
+      out.push(op);
+      used.add(e);
+    } else if (!problems.some((p) => p.file === opFilePath(e))) {
+      problems.push({ file: opFilePath(e), code: "E_OP_FORMAT", reason: "listed in read_ops but the ops file is missing" });
+    }
+  }
+  for (const op of loaded.ops) if (!used.has(op.name)) out.push(op);
+  return { read_ops: out, op_problems: problems };
+}
+
 /** Parses a skill or SKILL.md text into a DriverSkill record. */
 export function parseDriverSkill(skill: unknown): DriverSkill {
   if (typeof skill === "string") {
@@ -95,19 +136,28 @@ export function parseDriverSkill(skill: unknown): DriverSkill {
     const fm = (s.frontmatter ?? {}) as Record<string, YamlValue>;
     const origins = s.app_origins ?? extractOrigins(fm);
     const kind = s.app_kind ?? extractKind(fm);
-    const readOps = s.read_ops ?? extractReadOps(fm);
-    return {
+    let readOps: unknown[] = s.read_ops ?? extractReadOps(fm);
+    let opProblems: OpProblem[] | undefined = (s as Partial<DriverSkill>).op_problems;
+    const files = s.files ?? [SKILL_FILE];
+    if (s.read_ops === undefined && s.path && files.some((f) => f.startsWith(OPS_DIR + "/"))) {
+      const r = resolveOps(readOps, s.path, origins);
+      readOps = r.read_ops;
+      opProblems = r.op_problems;
+    }
+    const driver: DriverSkill = {
       name: s.name ?? (typeof fm["name"] === "string" ? fm["name"] : ""),
       description: s.description ?? (typeof fm["description"] === "string" ? fm["description"] : ""),
       version: s.version ?? fmVersion(fm),
       pinned: s.pinned ?? (fm["pinned"] === true),
       path: s.path ?? "",
-      files: s.files ?? [SKILL_FILE],
+      files,
       frontmatter: fm,
       app_origins: origins,
       app_kind: kind,
       read_ops: readOps,
     };
+    if (opProblems) driver.op_problems = opProblems;
+    return driver;
   }
 
   throw new Error("invalid skill: expected string or object");
@@ -271,7 +321,21 @@ export async function proposeDriverChange(input: ProposeDriverChangeInput): Prom
     ? input.description.trim()
     : `Driver skill for ${hostSlug}`;
   const appKind: AppKind = input.app_kind === "desktop" ? "desktop" : "web";
-  const readOps = Array.isArray(input.read_ops) ? input.read_ops : [];
+  const legacyReadOps = Array.isArray(input.read_ops) ? input.read_ops : [];
+
+  // learned ops: each one passes the save-time rules for this app's origin or nothing is proposed (E16-S20)
+  const own = { isOwnOrigin: ownOriginCheck([input.app_origin.trim()]) };
+  const opFiles: { path: string; content: string }[] = [];
+  const opNames: string[] = [];
+  (Array.isArray(input.ops) ? input.ops : []).forEach((raw, i) => {
+    const r = validateAppOp(raw, own);
+    const label = (raw as { name?: unknown } | null)?.name;
+    if (!r.ok) throw new Error(`E_POLICY_FORBID: op ${typeof label === "string" ? label : "#" + (i + 1)}: ${r.code}: ${r.reason}`);
+    if (opNames.includes(r.op.name)) throw new Error(`E_BAD_REQUEST: duplicate op name ${r.op.name}`);
+    opNames.push(r.op.name);
+    opFiles.push({ path: opFilePath(r.op.name), content: serializeAppOp(r.op) });
+  });
+  const readOps: unknown[] = [...opNames, ...legacyReadOps];
 
   let stepsBody: string;
   if (Array.isArray(input.steps)) {
@@ -313,6 +377,7 @@ export async function proposeDriverChange(input: ProposeDriverChangeInput): Prom
         path: SKILL_FILE,
         content: skillMd,
       },
+      ...opFiles,
     ],
     skillMd,
   };
