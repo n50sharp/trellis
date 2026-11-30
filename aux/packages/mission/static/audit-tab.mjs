@@ -194,6 +194,23 @@ function terminalModel(r) {
   return { machine, command, decision, exit, line: [machine, command, decision, exit].filter(Boolean).join(" ") };
 }
 
+/**
+ * D45/D48 plain words for the goal check rows, whatever the server summary says: the owner's Confirm, the owner's
+ * change, or the overlord finishing by itself. Other rows keep the server summary.
+ */
+export function goalRowWords(r) {
+  const kind = String(r.kind ?? "");
+  if (kind === "mission_goal_confirmed") {
+    const who = String(r.actor ?? "");
+    const summary = String(r.summary ?? "");
+    if (/^human:/.test(who) || /^Owner confirmed/.test(summary)) return summary.startsWith("Owner confirmed") ? summary : "Owner confirmed the goals";
+    return /^No goals set/.test(summary) ? summary : "Goals met - finished by itself";
+  }
+  if (kind === "mission_goal_overridden") return /^Owner changed/.test(String(r.summary ?? "")) ? String(r.summary) : "Owner changed the goal result";
+  if (kind === "mission_goal_judgement") return /^Goals checked/.test(String(r.summary ?? "")) ? String(r.summary) : "Goals checked";
+  return String(r.summary ?? "");
+}
+
 /** Build the newest-first table view model from a GET /mission/api/<id>/audit response. */
 export function buildAuditTableModel(payload, filters = {}) {
   const filtered = filterAuditRows(payload, filters);
@@ -208,7 +225,7 @@ export function buildAuditTableModel(payload, filters = {}) {
       imported: Boolean(r.imported),
       actor: String(r.actor ?? ""),
       kind: String(r.kind ?? ""),
-      what: String(r.summary ?? ""),
+      what: String(r.kind ?? "").startsWith("mission_goal_") ? goalRowWords(r) : String(r.summary ?? ""),
       mode: r.mode ? String(r.mode) : "",
       modeRule: r.mode_rule ? String(r.mode_rule) : "",
       shortHash: h.short,

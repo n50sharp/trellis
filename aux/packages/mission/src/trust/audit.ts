@@ -44,8 +44,9 @@ const CATEGORY_KINDS: Record<AuditCategory, string[]> = {
   orders: [
     "mission_created", "mission_planned", "mission_state_change", "mission_msg", "task_assigned",
     "approval_decided", "mission_recommendation", "mission_recommendation_done",
+    "mission_goal_judgement", "mission_goal_confirmed",
   ],
-  overrides: ["mission_mode_set", "lease_change", "steer", "stop_set", "stop_cleared", "approval_decided", "approval_expired"],
+  overrides: ["mission_mode_set", "lease_change", "steer", "stop_set", "stop_cleared", "approval_decided", "approval_expired", "mission_goal_overridden"],
   executions: ["pane_action", "terminal_requested", "terminal_decided", "terminal_result"],
 };
 const TERMINAL_KINDS = ["terminal_requested", "terminal_decided", "terminal_result"];
@@ -77,7 +78,9 @@ function classify(e: Ev, wanted: AuditCategory | undefined): AuditCategory | und
     case "pane_observed": case "pane_opened": case "pane_closed": cat = "observations"; break;
     case "pane_action": cat = "executions"; break;
     case "mission_created": case "mission_planned": case "task_assigned":
+    case "mission_goal_judgement": case "mission_goal_confirmed":
     case "mission_recommendation": case "mission_recommendation_done": cat = "orders"; break;
+    case "mission_goal_overridden": cat = "overrides"; break;
     case "mission_state_change": case "mission_msg": cat = isHuman(e) ? "orders" : undefined; break;
     case "approval_decided":
       cat = decision(p) === "deny" ? "overrides" : isHuman(e) ? "orders" : undefined; break;
@@ -87,8 +90,31 @@ function classify(e: Ev, wanted: AuditCategory | undefined): AuditCategory | und
   return cat && fits(cat) ? cat : undefined;
 }
 
+/** D45/D48: plain words for the goal check rows (who and when are the actor and time columns). */
+function goalSummary(e: Ev): string | undefined {
+  const p = e.payload ?? {};
+  if (e.kind === "mission_goal_confirmed") {
+    if (str(p.by).startsWith("human:") || isHuman(e)) {
+      return p.outcome === "failed" ? "Owner confirmed the goals (not all met, mission failed)" : "Owner confirmed the goals";
+    }
+    return p.note === "no success goals" ? "No goals set - finished by itself" : "Goals met - finished by itself";
+  }
+  if (e.kind === "mission_goal_overridden") {
+    const what = p.criterion === undefined ? "all goals" : `goal ${str(p.criterion)}`;
+    return `Owner changed the goal result: ${what} set to ${str(p.verdict) || "a new result"}`;
+  }
+  if (e.kind === "mission_goal_judgement") {
+    const rows = Array.isArray(p.criteria) ? (p.criteria as { verdict?: unknown }[]) : [];
+    if (rows.length === 0) return "Goals checked: no goals set";
+    return `Goals checked: ${rows.filter((r) => r.verdict === "met").length} of ${rows.length} met`;
+  }
+  return undefined;
+}
+
 function summarize(e: Ev): string {
   const p = e.payload ?? {};
+  const goal = goalSummary(e);
+  if (goal) return goal;
   const bits = ["mission_id", "task_id", "pane_id", "action", "result", "mode", "to", "decision", "text", "note"]
     .filter((k) => p[k] != null && typeof p[k] !== "object")
     .map((k) => `${k.replace("_", " ")} ${str(p[k])}`);
@@ -201,7 +227,7 @@ export async function handleAudit(deps: AuditDeps, req: http.IncomingMessage, re
     if (!category) continue;
     rows.push({
       category, ts: e.ts, seq: e.seq, node_id: str(e.node_id), imported: (e.imported ?? 0) > 0,
-      actor: str(e.principal), kind: e.kind, summary: summarize(e),
+      actor: (e.kind.startsWith("mission_goal_") ? str(p.by) : "") || str(e.principal), kind: e.kind, summary: summarize(e),
       ...(p.mode != null ? { mode: str(p.mode) } : {}), ...(p.mode_rule != null ? { mode_rule: str(p.mode_rule) } : {}),
       hash: str(e.hash),
     });

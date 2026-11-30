@@ -10,6 +10,7 @@ import {
   buildAuditQuery,
   buildAuditTableModel,
   formatVerifiedLine,
+  goalRowWords,
   registerAuditTab,
   renderAudit,
   shortHash,
@@ -305,4 +306,19 @@ test("terminal row renders as one line and filters by kind terminal", async () =
   assert.equal(host.querySelector("tbody").querySelectorAll("tr").length, 1);
   assert.match(host.querySelector(".audit-col-what").textContent, /`ls -l` done exit 0/);
   void doc;
+});
+
+test("goal check rows read in plain words (D45/D48): owner confirmed, finished by itself, no goals", () => {
+  const raw = (kind, actor, summary = "mission goal confirmed: mission_id m1") => ({ category: "orders", ts: "2026-11-30T10:00:00Z", seq: 1, kind, actor, summary, hash: "h" });
+  assert.equal(goalRowWords(raw("mission_goal_confirmed", "human:cheng")), "Owner confirmed the goals");
+  assert.equal(goalRowWords(raw("mission_goal_confirmed", "overlord")), "Goals met - finished by itself");
+  assert.equal(goalRowWords(raw("mission_goal_confirmed", "overlord", "No goals set - finished by itself")), "No goals set - finished by itself");
+  assert.equal(goalRowWords(raw("mission_goal_overridden", "human:cheng")), "Owner changed the goal result");
+  const model = buildAuditTableModel({
+    mission_id: "m1",
+    verified: { ok: true, head_seq: 1 },
+    rows: [raw("mission_goal_confirmed", "overlord"), { ...raw("pane_action", "agent:x", "pane action"), category: "executions", seq: 2 }],
+  });
+  assert.deepEqual(model.rows.map((r) => r.what).sort(), ["Goals met - finished by itself", "pane action"]);
+  assert.equal(model.rows.find((r) => r.kind === "mission_goal_confirmed").actor, "overlord");
 });

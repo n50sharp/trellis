@@ -1,4 +1,5 @@
-// T112 step 1: the overlord goal judgement turn (E36-S06).
+// T112 step 1: the overlord goal judgement turn (E36-S06). v0.11.1 (D45/D48, Cheng 30 Nov): a mission with no
+// success goals, or whose every goal is judged met, ends done by itself (actor overlord); see finishByItself.
 // Specification references:
 // - specs/009-missions/spec.md scenario 7 (goal judgement and report), design decisions 3 (mission_goal_judgement is
 //   a new ledger kind appended like any event), 6 (the chat shows it as a judgement message) and 10 (`done` requires
@@ -8,8 +9,9 @@
 // When a mission is `judging`, one overlord agent turn gets the success criteria and the findings (text plus
 // evidence refs) and answers with JSON rows {criterion, verdict met|unmet|unknown, evidence_refs[], reason}. An
 // invalid reply gets one repair turn. A valid reply is appended as `mission_goal_judgement`; the mission stays
-// `judging` until the owner confirms or overrides (confirm.ts). The E20 caps apply: a cap hit (or a reply still
-// invalid after the repair) leaves the mission `judging` with an alert, nothing is auto-decided.
+// `judging` when a goal is unmet or unclear, until the owner confirms or overrides (confirm.ts). When there are no
+// goals (no model turn at all) or every row is met, the mission ends done at once with no Confirm. The E20 caps apply:
+// a cap hit (or a reply still invalid after the repair) leaves the mission `judging` with an alert, nothing is auto-decided.
 
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 
@@ -59,6 +61,8 @@ export interface JudgeTurnDeps {
 
 export type JudgeOutcome =
   | { state: "judged"; judgement_id: string; event_id: string; rows: JudgementRow[] }
+  /** No goals or every goal met: the mission ended done by itself. */
+  | { state: "done"; judgement_id: string; event_id: string; rows: JudgementRow[] }
   | { state: "judging"; alert: string };
 
 export function judgingPrompt(m: { mission_id: string; objective: string; success_criteria: string[] }, findings: JudgeFinding[]): string {
@@ -134,12 +138,33 @@ export function judgementText(rows: JudgementRow[]): string {
   return `goal judgement: ${met}/${rows.length} criteria met. ` + rows.map((r) => `${r.criterion}. ${r.verdict}: ${r.text}`).join("; ");
 }
 
-async function appendOne(deps: JudgeTurnDeps, kind: string, payload: Record<string, unknown>): Promise<{ event_id: string; seq: number }> {
+async function appendOne(deps: Pick<JudgeTurnDeps, "append" | "onEvent">, kind: string, payload: Record<string, unknown>): Promise<{ event_id: string; seq: number }> {
   const ev: LedgerAppendEventInput = { kind: kind as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" };
   const [r] = await deps.append([ev]);
   if (!r) throw new Error(`ledger.append returned no receipt for ${kind}`);
   deps.onEvent?.({ kind, event_id: r.event_id, seq: r.seq, payload });
   return { event_id: r.event_id, seq: r.seq };
+}
+
+/** True when there is nothing to wait for: no rows, or every row met. */
+export function allGoalsMet(rows: readonly { verdict: string }[]): boolean {
+  return rows.every((r) => r.verdict === "met");
+}
+
+/**
+ * Ends a judging mission done with no owner Confirm (D45/D48): appends mission_goal_confirmed by `overlord`, then moves
+ * judging -> done. Internal path only: GoalJudge.confirm/override still need a human actor.
+ */
+export async function finishByItself(
+  deps: Pick<JudgeTurnDeps, "missions" | "append" | "onEvent" | "now">,
+  mission_id: string,
+  judgement_id: string,
+  rows: readonly { verdict: string }[],
+): Promise<void> {
+  const note = rows.length === 0 ? "no success goals" : "all goals met";
+  const at = (deps.now ?? (() => new Date()))().toISOString();
+  await appendOne(deps, "mission_goal_confirmed", { mission_id, judgement_id, note, outcome: "done", by: "overlord", at });
+  await deps.missions.transition({ mission_id, to: "done", reason: `goal check: ${note}, finished by itself`, by: "overlord" });
 }
 
 async function alert(deps: JudgeTurnDeps, mission_id: string, reason: string, at: string): Promise<JudgeOutcome> {
@@ -159,6 +184,22 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
   }
   if (m.state !== "judging") throw new Error(`mission ${mission_id} is ${m.state}, not judging`);
   const criteria = m.success_criteria ?? [];
+  if (criteria.length === 0) {
+    // D45: nothing to check, so no model turn and no Confirm
+    const judgement_id = deps.newId?.() ?? `j-${ulid(now().getTime())}`;
+    const payload = {
+      mission_id,
+      judgement_id,
+      criteria: [],
+      text: "goal judgement: no success goals, nothing to check. The mission finishes by itself.",
+      actions: [],
+      by: "overlord",
+      at: now().toISOString(),
+    };
+    const { event_id } = await appendOne(deps, "mission_goal_judgement", payload);
+    await finishByItself(deps, mission_id, judgement_id, []);
+    return { state: "done", judgement_id, event_id, rows: [] };
+  }
   let prompt = judgingPrompt({ mission_id, objective: m.objective ?? m.text ?? "", success_criteria: criteria }, deps.findings(mission_id));
   let error = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -180,11 +221,15 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
         judgement_id,
         criteria: parsed.rows,
         text: judgementText(parsed.rows),
-        actions: ["confirm", "override"],
+        actions: allGoalsMet(parsed.rows) ? [] : ["confirm", "override"],
         by: "overlord",
         at: now().toISOString(),
       };
       const { event_id } = await appendOne(deps, "mission_goal_judgement", payload);
+      if (allGoalsMet(parsed.rows)) {
+        await finishByItself(deps, mission_id, judgement_id, parsed.rows);
+        return { state: "done", judgement_id, event_id, rows: parsed.rows };
+      }
       return { state: "judged", judgement_id, event_id, rows: parsed.rows };
     }
     error = parsed.error;

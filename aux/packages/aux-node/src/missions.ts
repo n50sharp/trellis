@@ -762,8 +762,19 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (batch.length < READ_BATCH) return;
     }
   };
+  // D45/D48: a mission left in judging with every goal met (or no goals) ends done. Runs once, after the first read of the
+  // ledger has filled the judgement book; later judgements end themselves in judgeMission.
+  let stuckSwept = false;
+  const sweepStuckJudging = async () => {
+    if (stuckSwept) return;
+    stuckSwept = true;
+    for (const m of missions.list({}).missions) {
+      if (m.state === "judging") await judge.finishByItself(m.mission_id).catch(onError);
+    }
+  };
   const poll = (): Promise<void> => {
     polling ??= pollOnce()
+      .then(sweepStuckJudging)
       .catch(onError)
       .finally(() => {
         polling = null;

@@ -6,16 +6,19 @@
 // - specs/009-missions/tasks.md T112: POST /mission/api/<id>/confirm and /override {criterion?, verdict, note}
 //
 // The book is a replayable projection of the three judgement kinds: the latest judgement per mission with the
-// owner's overrides applied. Only an owner action ends a mission:
-// - confirm appends mission_goal_confirmed and moves judging -> done when every row is met, else -> failed;
+// owner's overrides applied. v0.11.1 (D45/D48, Cheng 30 Nov): a mission with no goals, or whose goals are all met,
+// ends done by itself (actor overlord; turn.ts finishByItself, GoalJudge.finishByItself). It waits for the owner only
+// when a goal is unmet or unclear:
+// - confirm appends mission_goal_confirmed and moves judging -> done when every row is met (or there are none), else -> failed;
 // - override {criterion, verdict} flips one row (the mission stays judging until confirm);
 // - override {verdict} without a criterion sets every row and ends the mission like confirm.
+// - GET /mission/api/<id>/judgement shows the rows, the outcome and whether the owner has to act.
 
 import type http from "node:http";
 import { CoreError, type ErrorCode, type LedgerAppendEventInput } from "@trellis/aux-sdk";
 
 import type { AppendFn } from "../store/api.ts";
-import { VERDICTS, type JudgeMissionsPort, type JudgementRow, type Verdict } from "./turn.ts";
+import { VERDICTS, allGoalsMet, finishByItself, type JudgeMissionsPort, type JudgementRow, type Verdict } from "./turn.ts";
 
 export const JUDGE_EVENT_KINDS = ["mission_goal_judgement", "mission_goal_confirmed", "mission_goal_overridden"] as const;
 
@@ -93,8 +96,16 @@ export interface OwnerResult {
   state: "judging" | "done" | "failed";
 }
 
+export interface JudgementView {
+  judgement_id: string;
+  rows: { criterion: number; text: string; verdict: Verdict }[];
+  outcome: "done" | "failed" | null;
+  state: string;
+  waiting_for_owner: boolean;
+}
+
 export function outcomeOf(rows: JudgementRow[]): "done" | "failed" {
-  return rows.length > 0 && rows.every((r) => r.verdict === "met") ? "done" : "failed";
+  return allGoalsMet(rows) ? "done" : "failed"; // no rows (no goals set) is done too
 }
 
 export class GoalJudge {
@@ -115,6 +126,40 @@ export class GoalJudge {
     if (!j) throw fail("E_NOT_FOUND", `mission ${mission_id} has no goal judgement`);
     if (mission.state !== "judging" || j.outcome) throw fail("E_CONFLICT", `mission ${mission_id} is ${mission.state}, not judging`);
     return j;
+  }
+
+  /**
+   * D45/D48: ends a judging mission by itself when its latest judgement has no rows or every row met (no owner needed).
+   * "done" it ended; "waiting" a goal is unmet or unclear; "none" nothing open (not judging, no judgement, or already ended).
+   */
+  finishByItself(mission_id: string): Promise<"done" | "waiting" | "none"> {
+    return this.serial(async () => {
+      const j = this.book.get(mission_id);
+      if (!j || j.outcome) return "none";
+      if (this.o.missions.get({ mission_id }).mission.state !== "judging") return "none";
+      if (!allGoalsMet(j.rows)) return "waiting";
+      await finishByItself(
+        { missions: this.o.missions, append: this.o.append, onEvent: (ev) => void this.book.apply(ev), ...(this.o.now ? { now: this.o.now } : {}) },
+        mission_id,
+        j.judgement_id,
+        j.rows,
+      );
+      return "done";
+    });
+  }
+
+  /** GET /mission/api/<id>/judgement: the latest judgement as the Operation page shows it. */
+  view(mission_id: string): JudgementView {
+    const j = this.book.get(mission_id);
+    if (!j) throw fail("E_NOT_FOUND", `mission ${mission_id} has no goal judgement`);
+    const state = this.o.missions.get({ mission_id }).mission.state;
+    return {
+      judgement_id: j.judgement_id,
+      rows: j.rows.map((r) => ({ criterion: r.criterion, text: r.text, verdict: r.verdict })),
+      outcome: j.outcome ?? null,
+      state,
+      waiting_for_owner: state === "judging" && !j.outcome && !allGoalsMet(j.rows),
+    };
   }
 
   /** POST /mission/api/<id>/confirm {note?}: the owner accepts the judgement; done when every row is met. */
@@ -190,13 +235,18 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
   return v as Record<string, unknown>;
 }
 
-const JUDGE_RE = /^\/mission\/api\/([^/]+)\/(confirm|override)$/;
+const JUDGE_RE = /^\/mission\/api\/([^/]+)\/(confirm|override|judgement)$/;
 
-/** Serve POST /mission/api/<id>/confirm and /override; false when the path is not one. Actor human:<login> from Trellis-Login. */
+/** Serve GET /mission/api/<id>/judgement and POST .../confirm and /override; false when the path is not one. Actor human:<login> from Trellis-Login. */
 export async function handleJudgeHttp(judge: GoalJudge, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const m = JUDGE_RE.exec(new URL(req.url || "/", "http://mission.local").pathname);
   if (!m) return false;
   try {
+    if (m[2] === "judgement") {
+      if (req.method !== "GET") throw fail("E_BAD_REQUEST", "method not allowed");
+      json(res, 200, judge.view(decodeURIComponent(m[1]!)));
+      return true;
+    }
     if (req.method !== "POST") throw fail("E_BAD_REQUEST", "method not allowed");
     const login = req.headers["trellis-login"];
     if (typeof login !== "string" || login.trim() === "") throw fail("E_UNAUTHENTICATED", "no owner login");
