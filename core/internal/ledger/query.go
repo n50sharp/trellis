@@ -742,3 +742,111 @@ func scanEventRows(rows *sql.Rows) ([]Event, error) {
 	}
 	return out, nil
 }
+
+// IndexedRead is one chunk of ReadIndexed: the events matching the filter in
+// ascending seq order, and whether more matching events follow in the index.
+type IndexedRead struct {
+	Events  []Event
+	HasMore bool
+}
+
+// ReadIndexed returns up to limit events with seq >= fromSeq that match f, found through the
+// sidecar filter index instead of scanning every row (R82 finding 9, docs/v0111-plan.md).
+// f uses the same fields as Query (Types, AgentIDs, SessionID, ...). Unlike Query it never
+// rebuilds or catches up the index: ok is false when there is no index, when its head is not
+// the ledger head, or when f has no equality field to look up, and the caller then scans
+// pages with Read. The index lookup and the row fetch share one lock hold, so a result is
+// always consistent with the head it was checked against.
+func (w *Writer) ReadIndexed(ctx context.Context, f QueryFilter, fromSeq int64, limit int) (res IndexedRead, ok bool, err error) {
+	nf, err := normalizeQueryFilter(f)
+	if err != nil {
+		return IndexedRead{}, false, err
+	}
+	if len(nf.Types) == 0 && nf.AgentID == "" && len(nf.AgentIDs) == 0 && nf.SessionID == "" {
+		return IndexedRead{}, false, nil
+	}
+	if limit <= 0 || limit > DefaultMaxQueryLimit {
+		limit = DefaultMaxQueryLimit
+	}
+	if fromSeq < 1 {
+		fromSeq = 1
+	}
+	nf.AfterSeq = fromSeq - 1
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.db == nil {
+		return IndexedRead{}, false, errors.New("ledger: writer is closed")
+	}
+	if !w.indexInSyncLocked() {
+		return IndexedRead{}, false, nil
+	}
+
+	whereSQL, indexedBy, args := buildIndexWhere(nf)
+	querySQL := fmt.Sprintf("SELECT seq FROM event_index %s %s ORDER BY seq ASC LIMIT ?", indexedBy, whereSQL)
+	args = append(args, limit+1)
+	rows, err := w.idxDB.QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		// A broken index is not a failed read: the page scan still answers.
+		return IndexedRead{}, false, nil
+	}
+	defer rows.Close()
+	seqs := make([]int64, 0, limit+1)
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return IndexedRead{}, false, nil
+		}
+		seqs = append(seqs, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return IndexedRead{}, false, nil
+	}
+	_ = rows.Close()
+
+	hasMore := len(seqs) > limit
+	if hasMore {
+		seqs = seqs[:limit]
+	}
+	if len(seqs) == 0 {
+		return IndexedRead{Events: []Event{}}, true, nil
+	}
+	evs, err := w.fetchEventsBySeqLocked(ctx, seqs)
+	if err != nil {
+		return IndexedRead{}, false, err
+	}
+	if len(evs) != len(seqs) {
+		// The index names a row the ledger does not have: do not trust it.
+		return IndexedRead{}, false, nil
+	}
+	return IndexedRead{Events: evs, HasMore: hasMore}, true, nil
+}
+
+// indexInSyncLocked reports whether the sidecar index exists and its head is exactly the
+// ledger head. It opens an existing index file that this process has not opened yet (cheap,
+// so appends keep it current) but never rebuilds or catches up.
+func (w *Writer) indexInSyncLocked() bool {
+	if w.idxPath == "" {
+		return false
+	}
+	if w.idxDB == nil {
+		if w.idxPath == ":memory:" {
+			return false
+		}
+		if _, err := os.Stat(w.idxPath); err != nil {
+			return false
+		}
+		db, err := openIndexDB(w.idxPath)
+		if err != nil {
+			return false
+		}
+		w.idxDB = db
+	}
+	var metaNode, metaHash string
+	var metaSeq int64
+	err := w.idxDB.QueryRow(`SELECT node_id, head_seq, head_hash FROM index_meta WHERE id = 1`).Scan(&metaNode, &metaSeq, &metaHash)
+	if err != nil {
+		return false
+	}
+	return metaNode == w.nodeID && metaSeq == w.headSeq && metaHash == w.headHash
+}

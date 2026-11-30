@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"trellis.dev/core/internal/blob"
@@ -1299,6 +1300,22 @@ type LedgerReadResult struct {
 	Events []EventRecord `json:"events"`
 }
 
+// ledgerReadObserver, when set, is told about each ledger fetch made by ledger.read ("index" or
+// "scan" and the row count). It is a test seam for the R82-C2 page counts; nil in production.
+var ledgerReadObserver atomic.Pointer[func(source string, rows int)]
+
+// SetLedgerReadObserver installs the ledger.read fetch observer and returns a function that removes it.
+func SetLedgerReadObserver(fn func(source string, rows int)) (restore func()) {
+	ledgerReadObserver.Store(&fn)
+	return func() { ledgerReadObserver.Store(nil) }
+}
+
+func observeLedgerRead(source string, rows int) {
+	if fn := ledgerReadObserver.Load(); fn != nil {
+		(*fn)(source, rows)
+	}
+}
+
 func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (any, int, *errs.Error) {
 	if s.Ledger == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "ledger writer is not configured")
@@ -1365,11 +1382,45 @@ func (s *Server) handleLedgerRead(principal string, rawParams json.RawMessage) (
 	// reader's from_seq cursor never mixes another node's seq space into the local one: filter.node_id reads
 	// one origin by its own seq, filter.imported reads every origin in arrival order (from_seq = import_seq).
 	local := !params.Filter.Imported && (params.Filter.NodeID == "" || params.Filter.NodeID == s.Ledger.NodeID())
+	// R82-C2: when kinds, agent_id or session_id is set, look the matching rows up in the event index
+	// (ledger.ReadIndexed) instead of paging through every event. The index is used only while its head
+	// is the ledger head; otherwise, or with no indexed field, this is the page scan below. matches()
+	// still runs on every row, so the agent-principal rule and the results are the same either way.
+	qf := ledger.QueryFilter{Types: params.Filter.Kinds, SessionID: params.Filter.SessionID}
+	if a := strings.TrimPrefix(params.Filter.AgentID, "agent:"); a != "" {
+		qf.AgentIDs = []string{a, "agent:" + a}
+	}
+	useIndex := local
 	for local && len(out) < limit {
+		if useIndex {
+			chunk := limit - len(out)
+			if callerClass == PermAgent {
+				chunk = MaxReadLimit // the agent rule may drop rows, so fetch a full chunk
+			}
+			res, ok, err := s.Ledger.ReadIndexed(context.Background(), qf, cursor, chunk)
+			if err != nil {
+				return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
+			}
+			if ok {
+				observeLedgerRead("index", len(res.Events))
+				for _, ev := range res.Events {
+					if len(out) < limit && matches(ev) {
+						out = append(out, toEventRecord(ev))
+					}
+				}
+				if !res.HasMore || len(res.Events) == 0 {
+					break
+				}
+				cursor = res.Events[len(res.Events)-1].Seq + 1
+				continue
+			}
+			useIndex = false // index missing, behind, or no indexed field: scan from the cursor
+		}
 		page, err := s.Ledger.Read(cursor, MaxReadLimit)
 		if err != nil {
 			return nil, rpcCodeInternalError, errs.New(errs.E_INTERNAL, err.Error())
 		}
+		observeLedgerRead("scan", len(page))
 		for _, ev := range page {
 			if len(out) >= limit {
 				break
