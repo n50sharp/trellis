@@ -160,6 +160,11 @@ Beta releases start at **v0.10.0** (git tag `v0.10.0`). Before that, the machine
 ones: 0.9.21-ui on ryzen and the Linux minion, 0.9.19-ui on effibit01 with 0.9.21-ui copied there but not
 installed).
 
+### v0.11.0 (includes v0.10.15; Cheng 30 Nov "install all all machine when finished"; approved to install on ryzen, the Linux minion and effibit01 once the last card R75-8b is merged)
+- v0.10.15: R68 clean-up step, R70 Start button, R71 real Delete, R72 learn by watching, R73 the three modes, D35-D39 look and hand-off fixes.
+- v0.11.0: D40 canvas-drawn apps (Google Earth), D41 learn-by-watching leftovers, R75 Learn API (R75-1 op format, R75-2 capture, R75-3 named ops + keep/drop, R75-4 direct calls, R75-5 stale fallback, R75-7 desktop spike report, R75-8 Windows desktop UI Automation, R75-8b agent wiring, R75-9 canvas controls).
+- Install note: Windows aux runs as SYSTEM, so desktop control needs TRELLIS_UIA_USER (the logged-in Windows user) in the aux launcher on ryzen and effibit01.
+
 ### v0.10.9 (Cheng 29 Nov "Add to the list v0.10.9 ... don't build till i say so"; "Go" 29 Nov; released 29 Nov on ryzen + Linux minion + effibit01, tag v0.10.9 = b638f20)
 - D27 no terminal approvals during mission setup; R48 machine picker per plan step; D28 failed plan shows its reason; D29 reopen and edit a mission's setup
 - R49 talk to agents on other machines; R50 mission details given through Agent Chat; R51 overlord sees minion canvases; R52 minion pages on Tailscale; R53 Team page links to minion pages; R54 New chat confirms with agent + model; R55 talk to the mission agent; R56 startup page (design A)
