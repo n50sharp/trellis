@@ -55,6 +55,7 @@ export interface LearnedSkillInfo {
   app: LearnedApp;
   steps: number;
   updated_at?: string;
+  read_ops?: unknown[];
 }
 
 export interface PaneRef {

@@ -944,6 +944,7 @@ test("D41: with the real learn.mjs the control shows in Apprentice mode only and
   assert.equal(d.learnSlot.hidden, false, "Apprentice mode: Watch me is there");
   const toggle = d.learnSlot.querySelector(".learn-toggle");
   assert.equal(toggle.textContent, "Watch me");
+  assert.equal(d.learnSlot.querySelector(".learn-api-toggle").textContent, "Learn API");
   toggle.click();
   await new Promise((r) => setTimeout(r, 0));
   assert.match(d.learnSlot.querySelector(".learn-app").textContent, /App: My app/);

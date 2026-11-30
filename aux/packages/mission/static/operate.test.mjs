@@ -2313,7 +2313,7 @@ test("R72: operate.html has a Watch me slot in each canvas header and links lear
 });
 
 test("R72: mountOperate mounts Watch me on each canvas; it shows in Apprentice mode only and starts on the pane the canvas shows", async () => {
-  for (const [mode, hidden] of [["advisor", false], ["operator", true]]) {
+  for (const [mode, hidden] of [["advisor", false], ["operator", true], ["supervisor", true]]) {
     const doc = makeOperateDom();
     const { op, calls } = mountWith(doc, {
       "GET /mission/api/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m-1", name: "Maps", state: "running" }] } }),
@@ -2325,6 +2325,7 @@ test("R72: mountOperate mounts Watch me on each canvas; it shows in Apprentice m
     const main = doc.getElementById("learn-slot-main");
     const second = doc.getElementById("learn-slot-second");
     assert.ok(main.querySelector(".learn-toggle") && second.querySelector(".learn-toggle"), "a Watch me button in each canvas header");
+    assert.ok(main.querySelector(".learn-api-toggle") && second.querySelector(".learn-api-toggle"), "a Learn API toggle beside Watch me");
     assert.equal(main.hidden, hidden, `${mode}: main`);
     assert.equal(second.hidden, hidden, `${mode}: second`);
     assert.ok(calls.some((c) => c.url === "/mission/api/m-1/mode"));

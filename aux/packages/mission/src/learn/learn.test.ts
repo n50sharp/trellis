@@ -233,3 +233,29 @@ test("D41: every replay step tells the port which skill and step it is (the owne
     { skill: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", step: 1, steps: 2 },
   ]);
 });
+
+test("parseSkillText and GET /mission/api/learn/skills include read_ops from frontmatter", async () => {
+  const store = new MemStore();
+  const svc = new LearnService({ panes: new FixturePane(LAYOUT_A), store, ...settle });
+  const { buildSkillText } = await import("./skillfile.ts");
+  const baseText = buildSkillText({
+    v: 1,
+    app: { name: "World map", origin: "http://maps.test:8080" },
+    name: "find layer",
+    start_url: "http://maps.test:8080/world",
+    steps: [],
+  });
+  store.files.set("learned-world-map-find-layer", baseText.replace('read_ops: []', 'read_ops: ["search_layers", {"name":"list_layers","method":"GET","path":"/api/layers"}]'));
+  const srv = http.createServer((req, res) => void handleLearnHttp(svc, req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mission/api/learn`;
+  try {
+    const r = await fetch(`${base}/skills`);
+    assert.equal(r.status, 200);
+    const body = (await r.json()) as { skills: Array<{ read_ops?: unknown[] }> };
+    assert.equal(body.skills.length, 1);
+    assert.deepEqual(body.skills[0]!.read_ops, ["search_layers", { name: "list_layers", method: "GET", path: "/api/layers" }]);
+  } finally {
+    srv.close();
+  }
+});

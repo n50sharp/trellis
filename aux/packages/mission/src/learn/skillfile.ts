@@ -107,6 +107,40 @@ function skillIdOf(d: LearnedSkillData): string {
   return skillId(d.app, d.name);
 }
 
+function extractReadOps(fm: string): unknown[] {
+  const lines = fm.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^read_ops:\s*(.*)$/.exec(lines[i]!);
+    if (!m) continue;
+    const inline = m[1]!.trim();
+    if (inline.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(inline);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // fall through to simple comma split
+      }
+      const inner = inline.slice(1, inline.endsWith("]") ? -1 : inline.length).trim();
+      if (!inner) return [];
+      return inner.split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+    }
+    if (inline !== "") return [];
+    const out: unknown[] = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const item = /^\s+-\s+(.+)$/.exec(lines[j]!);
+      if (!item) break;
+      const val = item[1]!.trim();
+      try {
+        out.push(JSON.parse(val));
+      } catch {
+        out.push(val.replace(/^["']|["']$/g, ""));
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
 /** Reads a learned skill file; null when the text is not one (no `learned: true` or no JSON block). */
 export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: LearnedSkillData } | null {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
@@ -129,6 +163,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     name: data.name,
     app: data.app,
     steps: data.steps.length,
+    read_ops: extractReadOps(m[1]!),
     ...(s.updated_at ? { updated_at: s.updated_at } : {}),
   };
   return { info, data };
