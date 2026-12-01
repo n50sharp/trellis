@@ -221,7 +221,7 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
     case "running":
       return { word, canStart: false, reason: "It is already running.", hint: "" };
     case "blocked":
-      return { word, canStart: false, reason: "It is blocked and waiting for you. Open Plan & approvals.", hint: "" };
+      return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "" };
     case "judging":
       // R78/D45: a mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
       if (judgement?.waiting_for_owner) return { word, canStart: false, reason: "Waiting for you: check the goals and press Complete.", hint: "" };

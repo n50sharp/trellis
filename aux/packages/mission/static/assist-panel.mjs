@@ -60,6 +60,25 @@ function clock(at) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** R80: who answered, in plain words (the owner themselves, or the login the server recorded). */
+function whoWords(by) {
+  const v = String(by ?? "").trim();
+  return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
+}
+
+/** R80: the line under an approval message: the choice with who and when, or that the request ran out of time (same message). */
+function approvalNote(a, nowMs) {
+  if (a.state === "approved" || a.state === "denied") {
+    const t = clock(a.decided_at);
+    return t ? `${a.state === "approved" ? "Approved" : "Denied"} by ${whoWords(a.decided_by)} at ${t}` : "";
+  }
+  if (a.state === "pending" && !a.late && a.expires_at) {
+    const ms = Date.parse(a.expires_at);
+    if (Number.isFinite(ms) && nowMs >= ms) return "This request ran out of time. You can still answer it; I will be told.";
+  }
+  return "";
+}
+
 function buildAssistUrl(base, screen, missionId) {
   const qs = new URLSearchParams();
   qs.set("screen", screen || "mission");
@@ -320,6 +339,8 @@ export function mountAssist(el, opts = {}) {
     if (role === "agent" && msg.approval && typeof msg.approval === "object") {
       item.classList.add("assist-msg-approval");
       item.dataset.approval = String(msg.approval.state ?? "");
+      const note = approvalNote(msg.approval, Date.now());
+      if (note) item.append(node(doc, "p", "assist-approval-note", note));
       if (msg.approval.state === "pending") {
         const row = node(doc, "div", "assist-approval-actions");
         const busy = deciding.has(msg.approval.request_id);
@@ -403,14 +424,16 @@ export function mountAssist(el, opts = {}) {
       const state = decision === "approve" ? "approved" : "denied";
       const body = { decision };
       if (msg.approval.node) body.node = msg.approval.node;
-      const canvas = await doFetch(`/canvas/approvals/${encodeURIComponent(id)}`, {
+      // R80: run:<n> (an Apprentice task, a Learn API session) is this node's own approval, not a core one: the node route decides it.
+      const nodeOwn = String(id).startsWith("run:");
+      const canvas = nodeOwn ? { ok: false, status: 404 } : await doFetch(`/canvas/approvals/${encodeURIComponent(id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       if (canvas.ok) {
-        msg.approval = { ...msg.approval, state };
-        if (String(msg.msg_id).startsWith("ord-")) msg.text = orderText(state, msg.approval.summary);
+        msg.approval = { ...msg.approval, state, decided_at: new Date().toISOString() };
+        msg.text = decidedText(msg, state);
       } else if (canvas.status !== 404 && canvas.status !== 405 && canvas.status !== 501) {
         const errBody = await canvas.json().catch(() => null);
         errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${canvas.status}`;
@@ -425,7 +448,9 @@ export function mountAssist(el, opts = {}) {
           errorLine.textContent = errBody?.error?.message ?? `HTTP ${res.status}`;
         } else {
           const data = await res.json().catch(() => null);
-          msg.approval = { ...msg.approval, state: data?.state ?? state };
+          const done = data?.state ?? state;
+          msg.approval = { ...msg.approval, state: done, decided_at: data?.decided_at ?? new Date().toISOString(), ...(data?.decided_by ? { decided_by: data.decided_by } : {}) };
+          msg.text = decidedText(msg, done);
         }
       }
     } catch (err) {
@@ -469,7 +494,7 @@ export function mountAssist(el, opts = {}) {
         if (i < 0) {
           messages.push(m);
           changed = true;
-        } else if (messages[i].approval?.state !== m.approval.state || messages[i].text !== m.text) {
+        } else if (messages[i].approval?.state !== m.approval.state || messages[i].text !== m.text || (m.approval.state !== "pending" && messages[i].approval?.decided_by !== m.approval.decided_by)) {
           // the owner just decided here: a poll that still reads the old pending row must not bring the buttons back
           if (m.approval.state === "pending" && messages[i].approval?.state && messages[i].approval.state !== "pending") continue;
           messages[i] = m;
@@ -494,6 +519,12 @@ export function mountAssist(el, opts = {}) {
       void pollApprovals();
     }, waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs);
     pollTimer.unref?.();
+  }
+
+  /** The message text right after the owner's click (the next poll brings the server's own wording). */
+  function decidedText(msg, state) {
+    if (msg.approval?.late) return msg.text;
+    return orderText(state, msg.approval?.summary || msg.approval?.label || "this");
   }
 
   function orderText(state, what) {

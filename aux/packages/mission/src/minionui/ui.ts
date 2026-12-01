@@ -15,6 +15,7 @@ import { createWelcome, type IsolationController, type Welcome } from "../welcom
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";
+import { runApprovalMessage } from "../assist/approvals.ts";
 
 export type JoinStateName = "none" | "pending" | "joined";
 export interface JoinInfo {
@@ -64,6 +65,8 @@ export interface ChatMessage {
   role: "owner" | "agent";
   text: string;
   at: string;
+  /** R80: an approval message (assist/approvals.ts ChatApproval): the page draws Approve / Deny inside it. */
+  approval?: object;
 }
 
 export interface MinionChat {
@@ -398,7 +401,26 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");
         return json(res, 200, await deps.toolFeed.decide(decodeURIComponent(callDecide[1]!), (await readBody(req)).decision as "approve" | "deny")), true;
       }
-      if (p === "/mission/api/assist" && m === "GET") return json(res, 200, { messages: deps.chat?.history() ?? [] }), true;
+      // R80: the Apprentice run approvals and the Learn API approval are Agent Chat messages (Approve / Deny inside), not a panel.
+      // Ones the chat history already lists (it merges the node's ChatApprovals) are not listed twice.
+      if (p === "/mission/api/assist" && m === "GET") {
+        const have = deps.chat?.history() ?? [];
+        const seen = new Set(have.map((x) => x.msg_id));
+        const runs = (deps.runApprovals ?? nodeRunApprovals).list().map(runApprovalMessage).filter((x) => !seen.has(x.msg_id));
+        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)) }), true;
+      }
+      // R80: Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
+      if (p === "/mission/api/assist/approval" && m === "POST") {
+        const b = await readBody(req);
+        const id = typeof b.request_id === "string" ? b.request_id : "";
+        if (b.decision !== "approve" && b.decision !== "deny") throw err("E_BAD_REQUEST", "decision must be approve or deny");
+        const ra = deps.runApprovals ?? nodeRunApprovals;
+        const row = ra.get(id);
+        if (!row) throw err("E_NOT_FOUND", "no such approval in this chat");
+        if (row.state !== "pending" || !ra.decide(id, b.decision, login())) throw err("E_CONFLICT", `this approval is already ${row.state}`);
+        const done = ra.get(id)!;
+        return json(res, 200, { request_id: id, state: done.state, ...(done.decided_by ? { decided_by: done.decided_by } : {}), ...(done.decided_at ? { decided_at: done.decided_at } : {}) }), true;
+      }
       if (p === "/mission/api/assist/new" && m === "POST") {
         if (!deps.chat?.reset) throw err("E_NOT_FOUND", "New chat is not supported on this page.");
         return json(res, 200, { session_id: deps.chat.reset() }), true;

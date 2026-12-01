@@ -1,8 +1,9 @@
 // Run approvals of Apprentice mode (R73, Cheng 30 Nov): "every run needs the owner's approval". A task of an Apprentice
 // mission waits HERE, on the machine that will carry it out, until the owner decides:
-//  - on a minion: the owner approves on THAT minion's page (GET/POST /mission/api/minion/run-approvals); the overlord
-//    Agent Chat only says it is waiting (the runner sends a task.progress line);
-//  - on the overlord's own machine: Agent Chat shows the request with Approve / Deny (chat/api.ts merges `pending()`).
+// R80 (v0.11.1): a request is an Agent Chat message with Approve / Deny inside, on the minion page and on the overlord alike
+// (assist/approvals.ts lists `list()` as chat messages and decides `run:<n>` ids; the minion page has no panel of its own).
+// GET/POST /mission/api/minion/run-approvals stay as a plain list/decide API. Learn API and Watch me sessions use the same
+// path (task ids `learn-api:` / `learn-rec:` make the message kind "learn_api").
 // A request never times out (Cheng: never only a "Timed out" line): it ends when the owner decides or the task is
 // cancelled. The Operator and Supervisor modes never create one (see modeRules in modes.ts).
 // Prototype rule: open by default; this is the only approval step Apprentice adds, and it is the one Cheng asked for.

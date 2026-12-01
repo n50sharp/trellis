@@ -2060,7 +2060,8 @@ test("R70: Start bar shows the selected mission's state and a reason; it follows
   await op.selectMission("m-3");
   assert.equal(stateEl.textContent, "Blocked");
   assert.equal(btn.disabled, true);
-  assert.match(doc.getElementById("start-reason").textContent, /Plan & approvals/);
+  assert.match(doc.getElementById("start-reason").textContent, /Approve or deny it in Agent Chat/, "R80: approvals are Agent Chat messages, not a drawer to open");
+  assert.doesNotMatch(doc.getElementById("start-reason").textContent, /Plan & approvals/);
   op.close();
 });
 
@@ -2436,4 +2437,11 @@ test("R78: Override with a note posts to /override from the Operation page", asy
   assert.deepEqual(calls.find((c) => c.url === "/mission/api/m-1/override").body, { verdict: "met", note: "checked by hand" });
   assert.equal(doc.getElementById("start-state").textContent, "Done");
   op.close();
+});
+
+// R80 (v0.11.1): nothing sits over the Operation page for an approval; the Agent Chat panel holds it.
+test("R80: the Operation page mounts the Agent Chat panel, which polls while idle so a new approval message appears by itself", () => {
+  const src = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
+  assert.match(src, /idlePollMs: 2000/);
+  assert.doesNotMatch(src, /showModal\([^)]*\).*approv/i);
 });

@@ -7,7 +7,13 @@
 // R73 (v0.10.15): a request never ends as a "Timed out" line. When the pane controller gives up waiting (timeout, expired) the
 // message stays open with Approve / Deny (`late`): the owner's answer is still recorded and passed to onLate, so the agent can be
 // told to retry. It closes when the owner answers, or when the run is stopped (cancel / cancelAll).
+// R80 (v0.11.1): EVERY approval of the node is one of these messages, nothing sits over the page. Besides the pane and terminal
+// requests above, the node's Apprentice run approvals and Learn API approvals (trust/run_approvals.ts) are listed here with
+// kind "run" / "learn_api" and decided here (request ids `run:<n>`). Each message carries state, decided_by, decided_at and
+// expires_at (absent for a run approval: it never times out), so the page can say who answered and when, or that it ran late.
 import type http from "node:http";
+
+import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals } from "../trust/run_approvals.ts";
 
 export type ChatApprovalState = "pending" | "approved" | "denied" | "expired" | "timeout" | "cancelled";
 
@@ -40,6 +46,11 @@ export interface ChatApproval {
   node?: string;
   /** The agent stopped waiting (its wait ran out); the request stays open until the owner answers or the run is stopped. */
   late?: boolean;
+  /** R80: who answered (the owner's login) and when (ISO time); set once the owner decided. */
+  decided_by?: string;
+  decided_at?: string;
+  /** R80: ISO time the agent stops waiting; absent for a run / Learn API approval (it waits until the owner answers). */
+  expires_at?: string;
 }
 
 /** A chat message that carries an approval; the Agent Chat panel draws Approve / Deny on a pending one. */
@@ -67,7 +78,7 @@ export interface ChatApprovals {
   /** One message per approval, oldest first. */
   messages(): ChatApprovalMessage[];
   /** Approve or deny a pending approval: asks the core, answers the new state. */
-  decide(requestId: string, decision: "approve" | "deny"): Promise<{ request_id: string; state: ChatApprovalState }>;
+  decide(requestId: string, decision: "approve" | "deny", by?: string): Promise<{ request_id: string; state: ChatApprovalState }>;
   /** A waiting action on this node asks to hear the owner's decision made here (terminal OK, D14); absent when the node has none. */
   watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
   /** Closes one open request because the run was stopped; false when it is not open. */
@@ -77,6 +88,8 @@ export interface ChatApprovals {
 }
 
 export interface ChatApprovalsDeps {
+  /** R80: the node's run approvals listed (and decided) here as messages. Default: the node's own; null = none. */
+  runApprovals?: RunApprovals | null;
   /** Records the owner's decision where the waiting action can see it (a minion page: the pane controller, LocalDecisions). */
   decide: (requestId: string, decision: "approve" | "deny") => Promise<unknown>;
   watch?: (requestId: string) => { done: Promise<"approve" | "deny">; stop(): void };
@@ -96,6 +109,7 @@ export function approvalText(a: ChatApproval): string {
   switch (a.state) {
     case "pending":
       if (a.late) return `I still need your approval to do this: ${what}. I stopped waiting, so nothing has run. This stays open until you answer or the run is stopped.`;
+      if (a.kind === "run" || a.kind === "learn_api") return `I need your approval to do this: ${what}. It waits until you answer.`;
       return `I need your approval to do this: ${what}. I will wait ${a.wait_s} s.`;
     case "approved":
       return a.late ? `Approved: ${what}. I had stopped waiting, so it has not run yet. Ask me to try again.` : `Approved: ${what}.`;
@@ -110,13 +124,36 @@ export function approvalText(a: ChatApproval): string {
   }
 }
 
+/** run (an Apprentice task) or learn_api (Learn API / Watch me): told apart by the task id the request was made for. */
+export function runApprovalKind(taskId: string): "run" | "learn_api" {
+  return /^learn-(api|rec):/.test(taskId) ? "learn_api" : "run";
+}
+
+/** One run approval of this node as a chat message (the same shape a pane approval has). */
+export function runApprovalMessage(r: RunApproval): ChatApprovalMessage {
+  const a: ChatApproval = {
+    request_id: r.id,
+    state: r.state,
+    label: "",
+    summary: r.what,
+    kind: runApprovalKind(r.task_id),
+    wait_s: 0,
+    deadline: 0,
+    ...(r.decided_by ? { decided_by: r.decided_by } : {}),
+    ...(r.decided_at ? { decided_at: r.decided_at } : {}),
+  };
+  return { msg_id: `ap-${r.id}`, role: "agent", text: approvalText(a), at: r.requested_at, approval: a };
+}
+
 export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
+  const runs = deps.runApprovals === null ? undefined : (deps.runApprovals ?? nodeRunApprovals);
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 50;
   const items = new Map<string, { at: string; a: ChatApproval }>();
   const subs = new Set<(n: ApprovalNoticeIn) => void>();
 
   const message = (id: string, e: { at: string; a: ChatApproval }): ChatApprovalMessage => ({ msg_id: `ap-${id}`, role: "agent", text: approvalText(e.a), at: e.at, approval: { ...e.a } });
+  const decidedNow = (by?: string): { decided_at: string; decided_by?: string } => ({ decided_at: now().toISOString(), ...(by ? { decided_by: by } : {}) });
 
   return {
     ...(deps.watch ? { watch: deps.watch } : {}),
@@ -135,7 +172,10 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
         kind: n.kind ?? "",
         wait_s: Math.max(1, Math.round((n.wait_ms || 0) / 1000)),
         deadline: n.deadline,
+        ...(Number.isFinite(n.deadline) && n.deadline > 0 ? { expires_at: new Date(n.deadline).toISOString() } : {}),
         ...(typeof n.node === "string" && n.node ? { node: n.node } : {}),
+        ...(cur?.a.decided_at ? { decided_at: cur.a.decided_at } : {}),
+        ...(cur?.a.decided_by ? { decided_by: cur.a.decided_by } : {}),
       };
       // A decision the owner already gave in the chat stays (the notice that follows says the same).
       if (cur && cur.a.state === "cancelled") return; // the run was stopped: a notice that follows does not reopen it
@@ -154,10 +194,19 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       return () => void subs.delete(fn);
     },
     messages() {
-      return [...items].map(([id, e]) => message(id, e));
+      const own = [...items].map(([id, e]) => message(id, e));
+      if (!runs) return own;
+      const rows = runs.list().filter((r) => !items.has(r.id));
+      return rows.length === 0 ? own : [...own, ...rows.map(runApprovalMessage)].sort((x, y) => x.at.localeCompare(y.at));
     },
     cancel(requestId) {
       const e = items.get(requestId);
+      if (!e && runs) {
+        const row = runs.get(requestId);
+        if (row?.state !== "pending") return false;
+        runs.cancelTask(row.task_id);
+        return true;
+      }
       if (!e || e.a.state !== "pending") return false;
       e.a = { ...e.a, state: "cancelled" };
       return true;
@@ -171,16 +220,23 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       }
       return n;
     },
-    async decide(requestId, decision) {
+    async decide(requestId, decision, by) {
       if (decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
       const e = items.get(requestId);
+      const run = !e && runs ? runs.get(requestId) : undefined;
+      if (run && runs) {
+        // a run / Learn API approval of this node: deciding releases the task that waits on it
+        if (run.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${run.state}`);
+        if (!runs.decide(requestId, decision, by)) throw new ChatApprovalError("E_CONFLICT", "this approval is not waiting any more");
+        return { request_id: requestId, state: runs.get(requestId)!.state };
+      }
       if (!e) throw new ChatApprovalError("E_NOT_FOUND", "no such approval in this chat");
       if (e.a.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${e.a.state}`);
       if (e.a.late) {
         // the waiting action is gone, so there is nothing to release: record the answer and tell the agent
         await Promise.resolve(deps.decide(requestId, decision)).catch(() => undefined);
         const cur = items.get(requestId)!;
-        cur.a = { ...cur.a, state: decision === "approve" ? "approved" : "denied" };
+        cur.a = { ...cur.a, state: decision === "approve" ? "approved" : "denied", ...decidedNow(by) };
         try {
           await deps.onLate?.({ ...cur.a }, decision);
         } catch {
@@ -191,7 +247,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       await deps.decide(requestId, decision);
       // The agent's own notice follows; show the decision now so the buttons go away.
       const cur = items.get(requestId);
-      if (cur && cur.a.state === "pending") cur.a = { ...cur.a, state: decision === "approve" ? "approved" : "denied" };
+      if (cur && cur.a.state === "pending") cur.a = { ...cur.a, state: decision === "approve" ? "approved" : "denied", ...decidedNow(by) };
       return { request_id: requestId, state: items.get(requestId)!.a.state };
     },
   };
@@ -203,7 +259,7 @@ const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E
  * POST /mission/api/assist/approval {request_id, decision: "approve"|"deny"}. False when the request is not this route.
  * {decision: "cancel", request_id} or {decision: "cancel", all: true} closes open requests because the run was stopped.
  */
-export async function handleChatApprovalHttp(approvals: ChatApprovals, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+export async function handleChatApprovalHttp(approvals: ChatApprovals, req: http.IncomingMessage, res: http.ServerResponse, by?: () => string | undefined): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
   if (url.pathname !== "/mission/api/assist/approval" || req.method !== "POST") return false;
   const send = (status: number, body: unknown): void => {
@@ -226,7 +282,7 @@ export async function handleChatApprovalHttp(approvals: ChatApprovals, req: http
       return send(200, { cancelled: approvals.cancel(body.request_id) ? 1 : 0 }), true;
     }
     if (typeof body.request_id !== "string" || !body.request_id) throw new ChatApprovalError("E_BAD_REQUEST", "request_id is required");
-    send(200, await approvals.decide(body.request_id, body.decision as "approve" | "deny"));
+    send(200, await approvals.decide(body.request_id, body.decision as "approve" | "deny", by?.()));
   } catch (e) {
     const code = (e as { code?: string }).code ?? "E_INTERNAL";
     send(STATUS[code] ?? 502, { error: { code, message: (e as Error).message } });

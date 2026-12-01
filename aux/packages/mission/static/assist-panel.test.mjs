@@ -1561,3 +1561,132 @@ test("R78: chat.mjs pins the open judgement first while the mission is judging; 
   assert.deepEqual(messageActions(msgs[0], "judging").map((a) => a.action), ["confirm", "override"]);
   assert.ok(MSG_TYPES.includes("judgement"));
 });
+
+// ---- R80 (v0.11.1): approvals are Agent Chat messages with Approve / Deny inside ----
+
+const hhmm = (iso) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const runMsg = (over = {}, text = "I need your approval to do this: open the price list. It waits until you answer.") => ({
+  msg_id: "ap-run:1",
+  role: "agent",
+  text,
+  at: "2026-11-30T10:00:00Z",
+  approval: { request_id: "run:1", state: "pending", label: "", summary: "open the price list", kind: "run", wait_s: 0, deadline: 0, ...over },
+});
+
+test("R80 Approve and Deny sit inside the approval message itself (no overlay, no separate row)", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [runMsg()] } }) });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.ok(msg, "the approval is a chat message");
+  assert.match(msg.querySelector(".assist-msg-text").textContent, /open the price list/);
+  assert.deepEqual(msg.querySelectorAll("button").map((b) => b.textContent), ["Approve", "Deny"], "both buttons are inside the message");
+  assert.equal(host.querySelectorAll(".assist-approve").length, 1);
+  assert.equal(msg.dataset.approval, "pending");
+});
+
+test("R80 a run approval is decided through the node route only, and the message then shows the choice, who and when", async () => {
+  const { doc, host } = makeHost();
+  let server = runMsg();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [server] } }),
+    "POST /mission/api/assist/approval": (body) => {
+      const decided_at = "2026-11-30T10:05:00Z";
+      server = runMsg({ state: "approved", decided_by: "sam", decided_at }, "Approved: open the price list.");
+      return { status: 200, body: { request_id: body.request_id, state: "approved", decided_by: "sam", decided_at } };
+    },
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  host.querySelector(".assist-approve").click();
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => [c.url, c.body]), [["/mission/api/assist/approval", { request_id: "run:1", decision: "approve" }]], "run:<n> is not a core approval: no canvas route");
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.equal(host.querySelector(".assist-approve"), null, "the buttons are gone");
+  assert.equal(msg.dataset.approval, "approved");
+  assert.match(msg.textContent, /Approved/);
+  assert.match(msg.querySelector(".assist-approval-note").textContent, new RegExp(`Approved by sam at ${hhmm("2026-11-30T10:05:00Z")}`));
+  assert.equal(host.querySelectorAll(".assist-msg-approval").length, 1, "one message, no separate line");
+});
+
+test("R80 right after the click the message already says Denied by you with the time, before the server answers again", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [runMsg()] } }),
+    "POST /mission/api/assist/approval": (body) => ({ status: 200, body: { request_id: body.request_id, state: "denied" } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  host.querySelector(".assist-deny").click();
+  await settle();
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.match(msg.querySelector(".assist-msg-text").textContent, /^Denied: open the price list/);
+  assert.match(msg.querySelector(".assist-approval-note").textContent, /^Denied by you at \d\d:\d\d$/);
+});
+
+test("R80 a decided message from the server shows who and when", async () => {
+  const { doc, host } = makeHost();
+  const m = runMsg({ state: "denied", decided_by: "alex", decided_at: "2026-11-30T11:20:00Z", kind: "learn_api" }, "Denied: open the price list. I did not run it.");
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }) });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelector(".assist-approve"), null);
+  assert.equal(host.querySelector(".assist-approval-note").textContent, `Denied by alex at ${hhmm("2026-11-30T11:20:00Z")}`);
+});
+
+test("R80 an expired request says so in the same message, with no buttons and no separate line", async () => {
+  const { doc, host } = makeHost();
+  const m = { ...approvalMsg("expired", "The approval expired before it was used, so I did not run: Clicked link."), msg_id: "ap-req-x" };
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }) });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelector(".assist-approve"), null);
+  assert.match(host.querySelector(".assist-msg-approval").querySelector(".assist-msg-text").textContent, /expired before it was used/);
+  assert.doesNotMatch(host.textContent, /Timed out/);
+  assert.equal(host.querySelectorAll(".assist-msg-approval").length, 1);
+  assert.equal(host.querySelectorAll(".assist-msg").length, 1);
+});
+
+test("R80 a request whose time ran out while the page was open says it is late in the same message and can still be answered", async () => {
+  const { doc, host } = makeHost();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const m = { ...approvalMsg("pending", "I need your approval to do this: Clicked link. I will wait 120 s."), msg_id: "ap-req-late" };
+  m.approval = { ...m.approval, expires_at: past };
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }) });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.match(msg.querySelector(".assist-approval-note").textContent, /ran out of time/i);
+  assert.ok(msg.querySelector(".assist-approve"), "the owner can still answer");
+  assert.equal(host.querySelectorAll(".assist-msg").length, 1);
+});
+
+test("R80 a request still inside its time shows no late note", async () => {
+  const { doc, host } = makeHost();
+  const m = approvalMsg("pending", "I need your approval to do this.");
+  m.approval = { ...m.approval, expires_at: new Date(Date.now() + 60_000).toISOString() };
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }) });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  assert.equal(host.querySelector(".assist-approval-note"), null);
+});
+
+test("R80 a terminal command approval is a chat message with the same inline buttons", async () => {
+  const { doc, host } = makeHost();
+  const m = { msg_id: "ap-term-1", role: "agent", text: "I need your approval to do this: Run in the terminal: ls. I will wait 120 s.", at: "2026-11-30T10:00:00Z", approval: { request_id: "term-1", state: "pending", label: "", summary: "Run in the terminal: ls", kind: "terminal", wait_s: 120, deadline: 0 } };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [m] } }),
+    "POST /canvas/approvals/term-1": () => ({ status: 200, body: { ok: true } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  const msg = host.querySelector(".assist-msg-approval");
+  assert.deepEqual(msg.querySelectorAll("button").map((b) => b.textContent), ["Approve", "Deny"]);
+  host.querySelector(".assist-approve").click();
+  await settle();
+  assert.equal(calls.find((c) => c.method === "POST").url, "/canvas/approvals/term-1", "terminal approvals are core approvals: the canvas route first");
+});

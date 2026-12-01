@@ -50,11 +50,8 @@ function makeDom() {
     learnSlot: add("span", "learn-slot-main"),
     appName: add("input", "open-app-name"),
     modePill: add("span", "mode-pill"),
-    runBox: add("section", "run-approvals"),
-    runList: add("ul", "run-approvals-list"),
   };
   d.modePill.hidden = true;
-  d.runBox.hidden = true;
   d.menu.hidden = true;
   d.dialog.hidden = true;
   d.browserBackdrop.hidden = true;
@@ -812,7 +809,6 @@ test("R73 the page shows the current mode read-only: a pill with no buttons and 
     const d = makeDom();
     const f = fakeFetch({
       "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode, label, rule: `rule for ${mode}` } }),
-      "GET /mission/api/minion/run-approvals": () => ({ status: 200, body: { approvals: [] } }),
     });
     const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
     await page.ready;
@@ -822,7 +818,6 @@ test("R73 the page shows the current mode read-only: a pill with no buttons and 
     assert.match(d.modePill.getAttribute("title"), /chosen on the overlord/);
     assert.deepEqual(d.modePill.querySelectorAll("button"), [], "no mode buttons on the minion");
     assert.deepEqual(f.calls.filter((c) => /\/mode$/.test(c.url) && c.method !== "GET"), [], "the page never sets the mode");
-    assert.equal(d.runBox.hidden, true, "nothing waits");
     page.close();
   }
 });
@@ -836,51 +831,36 @@ test("R73 no mode yet: the pill stays hidden", async () => {
   page.close();
 });
 
-test("R73 Apprentice: a task waiting for the owner shows Approve / Deny on this page and the click decides it", async () => {
-  const d = makeDom();
-  let list = [{ id: "run:1", task_id: "t1", mission_id: "m1", minion: "eff", what: "open the cloud layer", state: "pending" }];
-  const f = fakeFetch({
-    "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", rule: "x" } }),
-    "GET /mission/api/minion/run-approvals": () => ({ status: 200, body: { approvals: list } }),
-    "POST /mission/api/minion/run-approvals/run%3A1": () => {
-      list = [{ ...list[0], state: "approved" }];
-      return { status: 200, body: { ok: true } };
-    },
-  });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
-  await page.ready;
-  assert.equal(d.runBox.hidden, false, "the approval box is shown");
-  const row = d.runList.querySelectorAll(".run-approval")[0];
-  assert.match(row.textContent, /open the cloud layer/);
-  const buttons = row.querySelectorAll("button");
-  assert.deepEqual(buttons.map((b) => b.textContent), ["Approve", "Deny"]);
-  buttons[0].click();
-  await new Promise((r) => setTimeout(r, 0));
-  await page.refresh();
-  assert.deepEqual(f.calls.filter((c) => c.method === "POST").map((c) => c.body), [{ decision: "approve" }]);
-  assert.equal(d.runBox.hidden, true, "decided: the box closes");
-  page.close();
-});
-
-test("R73 Apprentice: Deny is sent as deny", async () => {
-  const d = makeDom();
-  const f = fakeFetch({
-    "GET /mission/api/minion/run-approvals": () => ({ status: 200, body: { approvals: [{ id: "run:2", task_id: "t2", minion: "eff", what: "save it", state: "pending" }] } }),
-    "POST /mission/api/minion/run-approvals/run%3A2": () => ({ status: 200, body: { ok: true } }),
-  });
-  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
-  await page.ready;
-  d.runList.querySelectorAll("button")[1].click();
-  await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(f.calls.filter((c) => c.method === "POST").map((c) => c.body), [{ decision: "deny" }]);
-  page.close();
-});
-
-test("R73 the minion page file carries the read-only mode pill and the approval box", () => {
+// R80 (v0.11.1): an Apprentice approval is an Agent Chat message with Approve / Deny inside; the page has no panel of its own.
+test("R80 the minion page has no run-approvals panel and never asks for one", async () => {
   const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /id="run-approvals/, "no separate approvals panel");
+  assert.doesNotMatch(html, /Waiting for your approval/);
   assert.match(html, /id="mode-pill"/);
-  assert.match(html, /id="run-approvals"/);
+  assert.match(html, /id="assist-panel"/, "the Agent Chat holds the approvals");
   assert.doesNotMatch(html, /id="mode-(advisor|operator|supervisor)/, "no mode buttons on the minion");
+  const src = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /run-approvals/, "the page code does not read or decide run approvals itself");
+  const d = makeDom();
+  const f = fakeFetch({ "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", rule: "x" } }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  assert.deepEqual(f.calls.filter((c) => /run-approvals/.test(c.url)), []);
+  assert.equal(d.doc.getElementById("run-approvals"), null);
+  assert.equal("approvals" in page.state(), false);
+  page.close();
+});
+
+test("R80 the Agent Chat on the minion page keeps polling while idle, so a new approval message shows up by itself", async () => {
+  const d = makeDom();
+  const seen = [];
+  const f = fakeFetch({});
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 60_000, mountAssist: (slot, o) => { seen.push(o); return { close() {} }; } });
+  await page.ready;
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].screen, "operate");
+  assert.equal(seen[0].idlePollMs, 2000);
+  page.close();
 });
 
 // ---- D41: "Watch me" on the minion page ---------------------------------------------------------------------------

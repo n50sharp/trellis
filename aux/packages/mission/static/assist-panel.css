@@ -290,6 +290,12 @@
   border-color: var(--border);
 }
 
+.assist-approval-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
 .assist-approval-actions {
   display: flex;
   gap: 8px;

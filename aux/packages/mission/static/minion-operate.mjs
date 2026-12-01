@@ -235,8 +235,6 @@ export function mountMinionOperate(opts = {}) {
     login: byId("owner-login"),
     feedback: byId("operate-feedback"),
     modePill: byId("mode-pill"),
-    runBox: byId("run-approvals"),
-    runList: byId("run-approvals-list"),
     menuBtn: byId("menu-btn"),
     menu: byId("menu"),
     menuConnectBrowserBtn: byId("menu-connect-browser-btn"),
@@ -328,60 +326,8 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  // R73 Apprentice: a task from the overlord waits here for the owner's approval before it is carried out.
-  let approvals = [];
-  function paintApprovals() {
-    if (!dom.runBox || !dom.runList) return;
-    const waiting = approvals.filter((a) => a.state === "pending");
-    const recent = approvals.filter((a) => a.state !== "pending").slice(-3);
-    dom.runBox.hidden = waiting.length === 0;
-    const rows = [...waiting, ...recent].map((a) => {
-      const li = node(doc, "li", "run-approval");
-      li.dataset.approvalId = a.id;
-      li.dataset.state = a.state;
-      li.append(node(doc, "span", "run-what", a.what || a.task_id));
-      if (a.state === "pending") {
-        const box = node(doc, "span", "run-actions");
-        for (const [decision, label, cls] of [["approve", "Approve", "btn btn-small btn-primary"], ["deny", "Deny", "btn btn-small"]]) {
-          const b = node(doc, "button", cls, label);
-          b.type = "button";
-          b.dataset.decision = decision;
-          b.addEventListener("click", () => void decideRun(a.id, decision));
-          box.append(b);
-        }
-        li.append(box);
-      } else {
-        li.append(node(doc, "span", "run-state", a.state === "approved" ? "Approved" : a.state === "denied" ? "Denied" : "Cancelled"));
-      }
-      return li;
-    });
-    dom.runList.replaceChildren(...rows);
-  }
-  async function loadApprovals() {
-    if (!doFetch) return;
-    try {
-      const res = await doFetch("/mission/api/minion/run-approvals", { headers: { Accept: "application/json" } });
-      if (!res?.ok) return;
-      const data = await res.json();
-      approvals = Array.isArray(data?.approvals) ? data.approvals : [];
-      paintApprovals();
-    } catch {
-      /* the next refresh tries again */
-    }
-  }
-  async function decideRun(id, decision) {
-    try {
-      const res = await doFetch(`/mission/api/minion/run-approvals/${encodeURIComponent(id)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ decision }),
-      });
-      if (!res?.ok) feedback(dom.feedback, "That approval is not waiting any more.", "error");
-    } catch {
-      feedback(dom.feedback, "Could not send your decision. Try again.", "error");
-    }
-    await loadApprovals();
-  }
+  // R80 (v0.11.1): an Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
+  // (assist-panel.mjs, history from GET /mission/api/assist). This page has no panel of its own for it any more.
 
   async function loadTasks() {
     if (!doFetch) return;
@@ -759,7 +705,7 @@ export function mountMinionOperate(opts = {}) {
   }
 
   paintTasks();
-  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), loadApprovals()])).then(() => {});
+  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode()])).then(() => {});
   const pollMs = opts.pollMs ?? 3000;
   let timer = null;
   if (pollMs > 0 && typeof setInterval === "function") {
@@ -768,7 +714,6 @@ export function mountMinionOperate(opts = {}) {
       void loadFlow();
       void loadPanes();
       void loadMode();
-      void loadApprovals();
     }, pollMs);
     timer.unref?.();
   }
@@ -786,9 +731,9 @@ export function mountMinionOperate(opts = {}) {
 
   return {
     ready,
-    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), loadApprovals(), learnHandle?.refresh?.()]).then(() => {}),
+    refresh: () => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), learnHandle?.refresh?.()]).then(() => {}),
     reset,
-    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected, approvals: approvals.slice() }),
+    state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
     close() {
       win?.removeEventListener?.("message", onMessage);
       if (timer) clearInterval(timer);
