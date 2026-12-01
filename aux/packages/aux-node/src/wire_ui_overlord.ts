@@ -9,7 +9,7 @@ import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, typ
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
 import { ChatWork, fileWorkStore, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
-import { createCanvasState, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
+import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas } from "./pane_canvas.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
 import type { OpenAppPanes } from "../../mission/src/openapp/minion.ts";
@@ -572,7 +572,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         const ctl = localPanes() as unknown as { list?: () => Array<Record<string, unknown>> } | null | undefined;
         if (!ctl?.list) return [];
         const node = (await resolveSelf()) || "overlord";
-        return ctl.list().flatMap((p) => {
+        return dedupePanesById(ctl.list().flatMap((p) => {
           const pane_id = typeof p.pane_id === "string" ? p.pane_id : "";
           if (!pane_id) return [];
           const app = typeof p.app === "string" ? p.app : "";
@@ -582,9 +582,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
             source: typeof p.source === "string" ? p.source : "mission_task",
             ...(typeof p.agent_id === "string" ? { agent_id: p.agent_id } : {}),
             ...(typeof p.opened_by === "string" && p.opened_by ? { opened_by: p.opened_by } : {}),
+            ...(typeof p.opened_at === "string" && p.opened_at ? { opened_at: p.opened_at } : {}),
+            ...(typeof p.active_at === "string" && p.active_at ? { active_at: p.active_at } : {}),
+            ...(typeof p.mission_id === "string" && p.mission_id ? { mission_id: p.mission_id } : {}),
+            ...(typeof p.mission_name === "string" && p.mission_name ? { mission_name: p.mission_name } : {}),
             ...(p.nav_error ? { nav_error: p.nav_error } : {}),
           } as CanvasPaneRow];
-        });
+        }));
       },
     });
     disposers.push(onPaneCanvas((e) => {

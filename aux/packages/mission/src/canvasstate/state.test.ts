@@ -47,3 +47,18 @@ test("D20: an attached browser tab shows in agent_panes and drops out (changing 
   assert.deepEqual(after.agent_panes, []);
   assert.notEqual(after.rev, before.rev, "every screen's next poll sees the change");
 });
+
+test("D49: duplicate pane_id in livePanes is listed once, keeping the browser_ext entry", async () => {
+  const s = createCanvasState({
+    livePanes: () => [
+      { pane_id: "x-1-a", node_id: "n1", title: "Tab", source: "mission_task" },
+      { pane_id: "x-1-a", node_id: "n1", title: "Tab", source: "browser_ext", opened_by: "owner" },
+      { pane_id: "p2", node_id: "n1", title: "Console", source: "mission_task" },
+    ],
+  });
+  const v = await s.view("m1");
+  assert.deepEqual(v.agent_panes.map((p) => [p.pane_id, p.source]), [
+    ["x-1-a", "browser_ext"],
+    ["p2", "mission_task"],
+  ]);
+});

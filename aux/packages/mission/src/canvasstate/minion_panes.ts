@@ -7,7 +7,7 @@
 // The source is registered by aux-node's createPaneRouter (the same in-process pattern as pane_canvas.ts), so the route
 // is the one Agent Chat already uses. One request in flight per machine/pane: screens asking at once share it.
 import type http from "node:http";
-import { cleanRow, type CanvasPaneRow } from "./state.ts";
+import { cleanRow, dedupePanesById, type CanvasPaneRow } from "./state.ts";
 
 export type MinionPaneRun = (op: { node: string; pane_id: string; kind: "list" | "screenshot" }) => Promise<string>;
 
@@ -62,13 +62,13 @@ export async function listMinionPanes(node: string, now: () => number = Date.now
       const text = await run({ node, pane_id: "", kind: "list" });
       const rows = JSON.parse(text) as unknown;
       if (!Array.isArray(rows)) return [];
-      return rows.flatMap((r) => {
+      return dedupePanesById(rows.flatMap((r) => {
         const row = cleanRow({ ...(r as object), node_id: node });
         // D34: when the pane came up (cleanRow keeps known fields only), so the page can show the freshest one first
         const at = (r as { active_at?: unknown })?.active_at;
         if (row && typeof at === "string" && at) (row as { active_at?: string }).active_at = at.slice(0, 40);
         return row ? [row] : [];
-      });
+      }));
     }, now);
   } catch (err) {
     throw plain(err, node);

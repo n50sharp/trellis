@@ -20,6 +20,10 @@ export interface CanvasPaneRow {
   url?: string;
   source?: string;
   opened_by?: string;
+  opened_at?: string;
+  active_at?: string;
+  mission_id?: string;
+  mission_name?: string;
   agent_id?: string;
   nav_error?: unknown;
 }
@@ -38,6 +42,17 @@ interface MissionRec {
 
 export const paneKey = (p: { node_id?: string; pane_id?: string }): string => `${p.node_id ?? ""}\0${p.pane_id ?? ""}`;
 
+/** D49: Remove duplicate pane rows by pane_id, keeping the browser_ext entry when both exist. */
+export function dedupePanesById<T extends { pane_id?: string; source?: unknown }>(rows: readonly T[]): T[] {
+  const byId = new Map<string, T>();
+  for (const p of rows) {
+    if (!p.pane_id) continue;
+    const prev = byId.get(p.pane_id);
+    if (!prev || (prev.source !== "browser_ext" && p.source === "browser_ext")) byId.set(p.pane_id, p);
+  }
+  return [...byId.values()];
+}
+
 const str = (v: unknown, max = 600): string | undefined => (typeof v === "string" && v ? v.slice(0, max) : undefined);
 
 /** Takes only the known fields, so a screen cannot stash arbitrary data in the shared state. */
@@ -48,7 +63,7 @@ export function cleanRow(raw: unknown): CanvasPaneRow | null {
   const node_id = str(r.node_id, 128);
   if (!pane_id || !node_id) return null;
   const out: CanvasPaneRow = { pane_id, node_id };
-  for (const k of ["node_name", "title", "origin", "app", "url", "source", "opened_by", "agent_id"] as const) {
+  for (const k of ["node_name", "title", "origin", "app", "url", "source", "opened_by", "opened_at", "active_at", "mission_id", "mission_name", "agent_id"] as const) {
     const v = str(r[k], 2048);
     if (v) out[k] = v;
   }
@@ -89,7 +104,7 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
     async view(missionId) {
       const r = rec(missionId);
       const owned = new Set(r.owner_panes.map(paneKey));
-      const live = (await Promise.resolve(d.livePanes?.() ?? [])) ?? [];
+      const live = dedupePanesById((await Promise.resolve(d.livePanes?.() ?? [])) ?? []);
       const agent_panes = live.filter((p) => !owned.has(paneKey(p)));
       const liveKeys = new Set(live.map(paneKey));
       const slots: CanvasView["slots"] = {};

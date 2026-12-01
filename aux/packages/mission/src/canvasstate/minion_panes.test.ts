@@ -15,3 +15,18 @@ test("a list row keeps active_at; a tab with no first picture is waiting, not cl
     await assert.rejects(minionPaneFrame("n_eff", "x-1-a"), (e: { code: string; status: number; message: string }) => e.code === "E_UNAVAILABLE" && e.status === 409 && /first picture/.test(e.message));
   } finally { setMinionPaneSource(null); }
 });
+
+test("D49: listMinionPanes deduplicates by pane_id, keeping the browser_ext entry", async () => {
+  setMinionPaneSource(async () => JSON.stringify([
+    { pane_id: "x-1-a", title: "Tab", source: "mission_task" },
+    { pane_id: "x-1-a", title: "Tab", source: "browser_ext", opened_by: "owner" },
+    { pane_id: "p2", title: "Console", source: "mission_task" },
+  ]));
+  try {
+    const rows = await listMinionPanes("n_eff");
+    assert.deepEqual(rows.map((r) => [r.pane_id, r.source]), [
+      ["x-1-a", "browser_ext"],
+      ["p2", "mission_task"],
+    ]);
+  } finally { setMinionPaneSource(null); }
+});

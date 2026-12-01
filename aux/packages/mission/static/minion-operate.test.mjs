@@ -236,8 +236,8 @@ test("the picker lists every pane on this machine with who opened it, and the ne
   await page.ready;
   const opts = d.picker.querySelectorAll("option");
   assert.deepEqual(opts.map((o) => o.value), ["", "n-1\0p3", "n-1\0p2", "n-1\0p1"]);
-  assert.match(opts[1].textContent, /My app · http:\/\/127\.0\.0\.1:5000\/ · by owner/);
-  assert.match(opts[2].textContent, /by overlord/);
+  assert.match(opts[1].textContent, /My app · you/);
+  assert.match(opts[2].textContent, /overlord/);
   assert.match(opts[3].textContent, /by mission/);
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00p3&embed=1");
   assert.equal(d.frame.hidden, false);
@@ -318,7 +318,7 @@ test("helpers: pane key, embed href, label and the local open-app fetch passes o
   assert.equal(paneKey({ node_id: "n", pane_id: "p" }), "n\0p");
   assert.equal(paneKey({}), "");
   assert.equal(embedHref(""), "");
-  assert.equal(paneLabel({ pane_id: "p", title: "T", url: "http://a/", opened_by: "overlord" }), "T · http://a/ · by overlord");
+  assert.equal(paneLabel({ pane_id: "p", title: "T", url: "http://a/", opened_by: "overlord" }), "T · overlord");
   const seen = [];
   const f = localOpenAppFetch(async (u) => (seen.push(u), { ok: true }), () => "n", () => "");
   await f("/mission/api/other");
@@ -416,7 +416,7 @@ test("existing Main Canvas picker shows attached browser_ext panes from /mission
   assert.equal(opts.length, 2);
   assert.equal(opts[0].value, "");
   assert.equal(opts[1].value, "n-1\0x-42-112233");
-  assert.match(opts[1].textContent, /Inbox · https:\/\/mail\.example\/ · browser_ext/);
+  assert.match(opts[1].textContent, /Inbox · extension/);
   assert.equal(d.picker.value, "n-1\0x-42-112233");
   assert.equal(closable, false);
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00x-42-112233&embed=1");

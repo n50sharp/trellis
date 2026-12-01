@@ -8,6 +8,7 @@
 
 import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
+import { paneLabel } from "./pane-label.mjs";
 import { createRestartController } from "./restart.mjs";
 
 // R73: what the mode means on this machine (the same words as mode.mjs MINION_MODE_RULES; shown, never chosen here).
@@ -33,8 +34,6 @@ function defaultNavigate(url) {
   else globalThis.location.href = url;
 }
 
-const OPENED_BY_LABEL = { owner: "owner", overlord: "overlord", mission: "mission" };
-
 export function paneKey(pane) {
   return pane?.pane_id ? `${pane.node_id || ""}\0${pane.pane_id}` : "";
 }
@@ -44,12 +43,7 @@ export function embedHref(key) {
   return key ? `/canvas/?pane=${encodeURIComponent(key)}&embed=1` : "";
 }
 
-/** "Title · address · by owner|overlord|mission" (or "browser_ext" for attached extension tabs) */
-export function paneLabel(pane) {
-  const by = pane.source === "browser_ext" ? "browser_ext" : `by ${OPENED_BY_LABEL[pane.opened_by] ?? "mission"}`;
-  const title = pane.title || pane.url || pane.pane_id;
-  return [title, pane.url && pane.url !== title ? pane.url : "", by].filter(Boolean).join(" · ");
-}
+export { paneLabel };
 
 /**
  * Open-app.mjs speaks the overlord's mission API. On a minion the same widget gets a fetch that answers it from this

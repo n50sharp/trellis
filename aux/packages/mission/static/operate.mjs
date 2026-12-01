@@ -19,6 +19,7 @@ import { createRestartController } from "./restart.mjs";
 import { renderApprovals } from "./tabs-approvals.mjs";
 import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
+import { paneLabel } from "./pane-label.mjs";
 import { createTabRegistry } from "./tabs.mjs";
 
 const API_BASE = "/mission/api";
@@ -128,10 +129,27 @@ export function embedCanvasHref(paneKey, navError = "") {
   return `/canvas/?pane=${encodeURIComponent(paneKey)}&embed=1${navError ? `&nav_error=${encodeURIComponent(navError)}` : ""}`;
 }
 
-export function formatPaneLabel(pane) {
-  const nodeLabel = pane.node_name || pane.node_id || pane.minion || "node";
-  const appLabel = pane.title || pane.app || pane.origin || pane.pane_id;
-  return `${nodeLabel} · ${appLabel}`;
+export function formatPaneLabel(pane, opts = {}) {
+  return paneLabel(pane, opts);
+}
+
+/**
+ * D49: True only for panes opened by a mission that is no longer running.
+ * Owner-opened panes and attached browser_ext tabs are never stale/closable from here.
+ */
+export function isStaleMissionPane(pane, { missions = [], ownerPanes = [] } = {}) {
+  if (!pane?.pane_id) return false;
+  if (pane.source === "browser_ext") return false;
+  if (pane.source === "owner_open_app" || pane.opened_by === "owner" || pane.opened_by === "overlord") return false;
+  const key = paneOptionKey(pane);
+  if (ownerPanes.some((o) => paneOptionKey(o) === key)) return false;
+  const byMission = pane.source === "mission_task" || pane.opened_by === "mission" || Boolean(pane.mission_id) || Boolean(pane.mission_name);
+  if (!byMission) return false;
+  if (pane.mission_id) {
+    const m = missions.find((x) => x.mission_id === pane.mission_id);
+    return !m || m.state !== "running";
+  }
+  return !missions.some((x) => x.state === "running");
 }
 
 async function apiJson(doFetch, url, init = {}) {
@@ -1366,6 +1384,81 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
+  let staleWrap = null;
+  function ensureStaleWrap() {
+    if (staleWrap) return staleWrap;
+    if (!el.panePickerMain?.parentNode) return null;
+    staleWrap = doc.createElement("div");
+    staleWrap.className = "stale-panes";
+    staleWrap.hidden = true;
+    el.panePickerMain.parentNode.appendChild(staleWrap);
+    return staleWrap;
+  }
+
+  async function closeStalePane(pane) {
+    const key = paneOptionKey(pane);
+    if (!key) return;
+    if (doFetch && !state.sampleMode && state.selectedId) {
+      try {
+        await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
+      } catch (err) {
+        setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
+      }
+    }
+    state.panes = state.panes.filter((p) => paneOptionKey(p) !== key);
+    state.agentPanes = state.agentPanes.filter((p) => paneOptionKey(p) !== key);
+    state.minionPanes = state.minionPanes.filter((p) => paneOptionKey(p) !== key);
+    for (const sl of ["main", "second"]) {
+      if (state.serverSlots[sl] === key) {
+        if (!(await postCanvas({ op: "slot", slot: sl, key: "" }))) {
+          writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
+        } else {
+          state.serverSlots = { ...state.serverSlots, [sl]: "" };
+        }
+      }
+    }
+    await renderPanePickers();
+  }
+
+  function renderStalePanes(allPanes, labelOpts) {
+    const wrap = ensureStaleWrap();
+    if (!wrap) return;
+    const seen = new Set();
+    const stale = [];
+    for (const p of allPanes) {
+      const k = paneOptionKey(p);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      if (isStaleMissionPane(p, { missions: state.missions, ownerPanes: state.ownerPanes })) stale.push(p);
+    }
+    if (!stale.length) {
+      wrap.hidden = true;
+      wrap.replaceChildren();
+      return;
+    }
+    wrap.hidden = false;
+    wrap.replaceChildren(...stale.map((pane) => {
+      const row = doc.createElement("div");
+      row.className = "stale-pane-row";
+      const label = doc.createElement("span");
+      label.className = "stale-pane-label";
+      const text = formatPaneLabel(pane, labelOpts);
+      label.textContent = text;
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-small stale-pane-close";
+      btn.textContent = "Close";
+      btn.title = "Close stale pane";
+      btn.setAttribute("aria-label", `Close ${text}`);
+      btn.addEventListener("click", () => {
+        btn.disabled = true;
+        void closeStalePane(pane);
+      });
+      row.append(label, btn);
+      return row;
+    }));
+  }
+
   async function renderPanePickers({ keep = false } = {}) {
     const boardPanes = filterPanelPanes({
       board: state.board,
@@ -1393,6 +1486,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     const minionName = (node) => state.minionNodes[node]?.name || minionGroups.get(node)?.[0]?.node_name || node;
 
+    const labelOpts = { missionName: (id) => state.missions.find((m) => m.mission_id === id)?.objective || "" };
     const populate = (picker) => {
       if (!picker) return;
       picker.textContent = "";
@@ -1403,7 +1497,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       for (const pane of livePanes) {
         const opt = doc.createElement("option");
         opt.value = paneOptionKey(pane);
-        opt.textContent = formatPaneLabel(pane);
+        opt.textContent = formatPaneLabel(pane, labelOpts);
         picker.appendChild(opt);
       }
       for (const [node, rows] of minionGroups) {
@@ -1413,7 +1507,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         for (const pane of rows) {
           const opt = doc.createElement("option");
           opt.value = paneOptionKey(pane);
-          opt.textContent = `${name} - ${pane.title || pane.app || pane.pane_id}`;
+          opt.textContent = formatPaneLabel(pane, labelOpts);
           group.appendChild(opt);
         }
         picker.appendChild(group);
@@ -1422,6 +1516,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
     populate(el.panePickerMain);
     populate(el.panePickerSecond);
+
+    renderStalePanes([...livePanes, ...[...minionGroups.values()].flat()], labelOpts);
 
     const keys = livePanes.map(paneOptionKey);
     const minionKeys = [...minionGroups.values()].flat().map(paneOptionKey);

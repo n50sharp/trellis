@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { EMPTY_PANE_TEXT, embedCanvasHref, missionStateWord, mountOperate, startAvailability } from "./operate.mjs";
+import { EMPTY_PANE_TEXT, embedCanvasHref, isStaleMissionPane, missionStateWord, mountOperate, startAvailability } from "./operate.mjs";
 import { shotProblem } from "./canvas-view.mjs";
 import "./loading.test.mjs";
 import "./card-size.test.mjs";
@@ -1771,7 +1771,7 @@ test("R51: the pickers list a minion's panes under its name; picking one shows a
   const picker = doc.getElementById("pane-picker-main");
   const group = picker.querySelectorAll("optgroup")[0];
   assert.equal(group.label, "effibit01");
-  assert.deepEqual(group.querySelectorAll("option").map((o) => o.textContent), ["effibit01 - Orders console", "effibit01 - CRM"]);
+  assert.deepEqual(group.querySelectorAll("option").map((o) => o.textContent), ["Orders console · by mission", "CRM"]);
 
   // picking one shows the live view, not the canvas frame; the choice is shared (posted to the canvas state)
   picker.value = "n-eff\0pa";
@@ -1853,7 +1853,7 @@ test("D34: with no pane chosen the overlord shows the most recently active minio
   // nothing was picked: the newest pane (the owner's attached tab) is on screen, named by machine and tab title
   const picker = doc.getElementById("pane-picker-main");
   assert.equal(picker.value, "n-eff\0x-1-ab");
-  assert.equal(picker.querySelectorAll("optgroup")[0].querySelectorAll("option").map((o) => o.textContent)[1], "effibit01 - God's Eye View");
+  assert.match(picker.querySelectorAll("optgroup")[0].querySelectorAll("option").map((o) => o.textContent)[1], /^God's Eye View · extension · \d{2}:\d{2}$/);
   assert.equal(doc.getElementById("canvas-shot-main").hidden, false);
   assert.match(doc.getElementById("canvas-shot-main").src, /^data:image\/jpeg;base64,S\d+$/);
   assert.equal(doc.getElementById("canvas-frame-main").hidden, true);
@@ -2444,4 +2444,45 @@ test("R80: the Operation page mounts the Agent Chat panel, which polls while idl
   const src = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
   assert.match(src, /idlePollMs: 2000/);
   assert.doesNotMatch(src, /showModal\([^)]*\).*approv/i);
+});
+
+test("D49: stale mission panes get a close control in the picker that calls postCloseApp; owner and extension panes never do", async () => {
+  const missions = [
+    { mission_id: "m-1", objective: "Current run", state: "running" },
+    { mission_id: "m-old", objective: "Old run", state: "done" },
+  ];
+  assert.equal(isStaleMissionPane({ pane_id: "p-stale", node_id: "n1", source: "mission_task", mission_id: "m-old" }, { missions, ownerPanes: [] }), true);
+  assert.equal(isStaleMissionPane({ pane_id: "p-live", node_id: "n1", source: "mission_task", mission_id: "m-1" }, { missions, ownerPanes: [] }), false);
+  assert.equal(isStaleMissionPane({ pane_id: "p-own", node_id: "n1", source: "owner_open_app", opened_by: "alice" }, { missions, ownerPanes: [] }), false);
+  assert.equal(isStaleMissionPane({ pane_id: "x-tab", node_id: "n1", source: "browser_ext", opened_by: "owner" }, { missions, ownerPanes: [] }), false);
+
+  const doc = makeOperateDom();
+  let agentPanes = [
+    { pane_id: "p-stale", node_id: "n1", title: "Old console", source: "mission_task", mission_id: "m-old", opened_at: "2026-11-30T08:00:00.000Z" },
+    { pane_id: "p-live", node_id: "n1", title: "Live console", source: "mission_task", mission_id: "m-1", opened_at: "2026-11-30T09:00:00.000Z" },
+    { pane_id: "x-tab", node_id: "n1", title: "God's Eye View", source: "browser_ext", opened_by: "owner", opened_at: "2026-11-30T09:05:00.000Z" },
+  ];
+  const ownerPanes = [{ pane_id: "p-own", node_id: "n1", title: "My app", source: "owner_open_app", opened_by: "alice" }];
+  const closed = [];
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions } }),
+    "GET /mission/api/missions/m-1/canvas-state": () => ({ status: 200, body: { rev: `r-${agentPanes.length}`, slots: {}, owner_panes: ownerPanes, agent_panes: agentPanes } }),
+    "POST /mission/api/missions/m-1/close-app": (body) => {
+      closed.push(body);
+      agentPanes = agentPanes.filter((p) => p.pane_id !== body.pane_id);
+      return { status: 200, body: { pane_id: body.pane_id, node_id: body.node_id } };
+    },
+  });
+  await op.ready;
+  const rows = doc.body.querySelectorAll(".stale-pane-row");
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /Old console/);
+  const btn = rows[0].querySelector(".stale-pane-close");
+  assert.ok(btn, "stale row has a close button");
+  btn.click();
+  await settle(60);
+  assert.deepEqual(closed, [{ node_id: "n1", pane_id: "p-stale" }]);
+  assert.equal(doc.body.querySelectorAll(".stale-pane-row").length, 0);
+  assert.ok(!doc.getElementById("pane-picker-main").querySelectorAll("option").some((o) => o.value === "n1\0p-stale"));
+  op.close();
 });

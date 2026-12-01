@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
+import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
@@ -40,6 +41,7 @@ const PAGES: Record<string, string> = {
   "flow-nav.css": "flow-nav.css",
   "assist-panel.mjs": "assist-panel.mjs",
   "card-size.mjs": "card-size.mjs", // R64: minion-operate.mjs imports it for the panel minimize / maximize buttons
+  "pane-label.mjs": "pane-label.mjs", // D49: shared pane picker labels
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter
   "learn.mjs": "learn.mjs", // D41: "Watch me" (learn by watching) on the minion Operation page; minion-operate.mjs imports it
   "learn.css": "learn.css", // its styles (learn.mjs loads them next to itself; a file missing here is a 404 on the page, lesson v0.10.14)
@@ -273,7 +275,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const nodeId = await node();
       const localPanes = host.list().map((p) => ({ ...p, node_id: nodeId }));
       const extPanes = (opts.browserExt?.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));
-      sendJson(res, 200, { node_id: nodeId, panes: [...extPanes, ...localPanes] });
+      sendJson(res, 200, { node_id: nodeId, panes: dedupePanesById([...extPanes, ...localPanes]) });
       return true;
     }
     if (pathname === "/mission/api/minion/open-app" && method === "POST") {
@@ -322,16 +324,16 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       // The local controller is the source of truth: a pane shows here even before its first frame reached the cache.
       const nodeId = await node();
       const known = new Map(opts.canvas!.cache.listPanes().map((p) => [p.pane_id, p]));
-      const panes = [
+      const panes = dedupePanesById([
         ...(opts.browserExt?.list?.() ?? []).map((r) => {
           const c = known.get(r.pane_id);
-          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, source: r.source, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown>;
+          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, source: r.source, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown> & { pane_id: string; source?: unknown };
         }),
         ...host.list().map((r) => {
           const c = known.get(r.pane_id);
-          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown>;
+          return { ...(c ?? { step: 0, pending_approval: null, updated_at: r.opened_at || new Date().toISOString() }), node_id: nodeId, node_name: "This machine", pane_id: r.pane_id, lease: r.lease, title: r.title, origin: r.url } as Record<string, unknown> & { pane_id: string; source?: unknown };
         }),
-      ];
+      ]);
       sendJson(res, 200, { login: "owner", panes });
       return true;
     }
