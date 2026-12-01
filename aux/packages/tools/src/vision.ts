@@ -12,6 +12,13 @@ import { resolveInWorkspace } from "./workspace.ts";
 export const VISION_TOOLSET = "vision";
 export const VISION_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const NO_VISION_MODEL_MESSAGE = "no model that can read images is set up - add one on the Welcome page / models list";
+/** R87: the first "no image model" answer in a turn: clear and final, so the agent stops looking at the same screen. */
+export const NO_VISION_FIRST_MESSAGE =
+  "No model on this machine can read images. Do not take more screenshots or look at the screen again in this task; use the page text tools, or tell the owner once that an image model is needed.";
+/** R87: every later "no image model" answer in the same turn: short, and no screenshot or model call is made. */
+export const NO_VISION_AGAIN_MESSAGE = "still no image model - stop looking";
+/** Marks a no-model answer in the result details; the agent loop counts these per turn (agent-runtime loop.ts). */
+export const NO_VISION_DETAILS_KEY = "no_vision_model";
 
 export interface VisionImage {
   mediaType: string;
@@ -54,6 +61,16 @@ function toImage(bytes: Uint8Array, what: string): VisionImage {
 
 /** The vision tool bound to a backend resolver; hidden when the resolver gives none. */
 export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undefined): ToolSpec[] {
+  // R87: how many no-model answers each turn has had (key: session + turn). Bounded: the oldest turns fall out.
+  const noModelSeen = new Map<string, number>();
+  const noModelAnswer = (ctx: ToolContext) => {
+    const key = `${ctx.sessionId}\u0000${ctx.turnId ?? ""}`;
+    const n = noModelSeen.get(key) ?? 0;
+    noModelSeen.delete(key);
+    noModelSeen.set(key, n + 1);
+    if (noModelSeen.size > 64) noModelSeen.delete(noModelSeen.keys().next().value as string);
+    return { text: n === 0 ? NO_VISION_FIRST_MESSAGE : NO_VISION_AGAIN_MESSAGE, details: { [NO_VISION_DETAILS_KEY]: true } };
+  };
   const spec: ToolSpec<{ image: string; question?: string }> = {
     name: "vision_analyze",
     toolset: VISION_TOOLSET,
@@ -76,7 +93,7 @@ export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undef
     },
     async run(args, ctx, signal) {
       const b = backend(ctx);
-      if (!b || (b.hasModel && !b.hasModel(ctx.agentId))) return { text: NO_VISION_MODEL_MESSAGE };
+      if (!b || (b.hasModel && !b.hasModel(ctx.agentId))) return noModelAnswer(ctx);
       const src = classifySource(args.image);
       let image: VisionImage;
       if (src.kind === "url") {

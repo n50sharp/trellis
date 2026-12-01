@@ -52,6 +52,7 @@ import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolE
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
 import { createDelegateTaskTool } from "../../tools/src/delegate.ts";
+import { NO_VISION_DETAILS_KEY } from "../../tools/src/vision.ts";
 import { busCall, busTools, type RecallHitWire } from "./bus-tools.ts";
 import { runDelegatedChildren } from "./delegate.ts";
 import { checkpointedRegistry, sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
@@ -172,6 +173,11 @@ interface ActiveTurnState {
   /** T078: consecutive policy denials in this turn; when it trips, `denialBreakerDetail` is set and the turn ends. */
   denials: DenialBreaker;
   denialBreakerDetail?: string;
+  /** R87: "no image model" answers vision_analyze gave in this turn; after VISION_NO_MODEL_LIMIT further vision calls are blocked. */
+  noVisionAnswers: number;
+  /** R87: vision calls blocked at the gate in this turn; the 2nd one ends the turn (`visionStopDetail`). */
+  visionBlocked: number;
+  visionStopDetail?: string;
   toolReceipts: Map<string, { event_id: string; seq: number; toolName: string; content: unknown; isError: boolean; details?: unknown }>;
   /** B2: what the post-turn review sees: the owner text, each tool call's outcome, steers received during the turn. */
   userText: string;
@@ -179,6 +185,13 @@ interface ActiveTurnState {
   steers: string[];
   childAborts: Set<() => void>;
 }
+
+/** R87: after this many "no image model" answers in one turn, further vision_analyze calls are blocked at the gate. */
+const VISION_NO_MODEL_LIMIT = 3;
+const VISION_BLOCKED_REASON =
+  "E_CAP_REACHED No model on this machine can read images, and vision_analyze already said so. Do not look at the screen again in this task; use the page text tools, or tell the owner once that an image model is needed.";
+/** R87: the one line the owner gets when the agent kept looking after the block. */
+const VISION_STOP_TEXT = "No model on this machine can read images, so I stopped looking at the screen. Add an image model (Welcome page / models list) if you want me to look at pages.";
 
 /** R82-C1: where the time of one turn goes; one aux log line per turn (pre, each model call, tools, ledger). */
 interface TurnTiming {
@@ -623,6 +636,15 @@ export class AgentRuntime {
     return { ...r, content: [...r.content, { type: "text", text: DENIAL_BREAKER_TEXT }], terminate: true };
   }
 
+  /** R87: counts the vision tool's "no image model" answers in this turn (the tool marks them in `details.data`). */
+  private countNoVision<R extends { details?: unknown }>(session: SessionEntry, toolName: string, r: R): R {
+    const turn = session.activeTurn;
+    if (!turn || toolName !== "vision_analyze") return r;
+    const data = (r.details as { data?: Record<string, unknown> } | undefined)?.data;
+    if (data && data[NO_VISION_DETAILS_KEY] === true) turn.noVisionAnswers++;
+    return r;
+  }
+
   /** The session's untrusted-source table (filled by the fence wrapper at ingest). */
   private provenanceTable(sessionId: string): ProvenanceTable {
     let t = this.provenanceTables.get(sessionId);
@@ -876,7 +898,7 @@ export class AgentRuntime {
     // T078: every tool result passes the denial breaker (entry is assigned below, before any tool runs).
     const tools: AgentTool[] = (await this.registry.toAgentTools(toolCtx, toolsets)).map((t) => ({
       ...t,
-      execute: async (...a: Parameters<typeof t.execute>) => this.applyDenialBreaker(entry, t.name, await t.execute(...a)),
+      execute: async (...a: Parameters<typeof t.execute>) => this.countNoVision(entry, t.name, this.applyDenialBreaker(entry, t.name, await t.execute(...a))),
     }));
     const toolDeclarations = tools.map(toToolDeclaration);
 
@@ -986,6 +1008,15 @@ export class AgentRuntime {
             terminate: true,
           };
         }
+        // R87: the 3rd "no image model" answer has been given; looking again is blocked (not counted as a tool call).
+        if (toolCall.name === "vision_analyze" && turn.noVisionAnswers >= VISION_NO_MODEL_LIMIT) {
+          turn.visionBlocked++;
+          if (turn.visionBlocked >= 2) {
+            turn.visionStopDetail = `vision_analyze called ${turn.noVisionAnswers + turn.visionBlocked} times with no image model`;
+            return { block: true, reason: VISION_BLOCKED_REASON, terminate: true };
+          }
+          return { block: true, reason: VISION_BLOCKED_REASON };
+        }
         turn.toolCallsStarted++;
         if (turn.unattended && toolCall.name === "clarify") {
           return { block: true, reason: CRON_CLARIFY_REFUSAL };
@@ -995,7 +1026,7 @@ export class AgentRuntime {
       finishTurn: async (turnCtx) => {
         const turn = entry.activeTurn;
         if (!turn) return undefined;
-        if (turn.capHit || turn.clarifyText !== undefined || turn.denialBreakerDetail !== undefined) {
+        if (turn.capHit || turn.clarifyText !== undefined || turn.denialBreakerDetail !== undefined || turn.visionStopDetail !== undefined) {
           return { action: "end" };
         }
         const caps = this.profile.caps;
@@ -1522,6 +1553,8 @@ export class AgentRuntime {
       childAborts: new Set(),
       unattended,
       denials: new DenialBreaker(this.resolved.context.denial_breaker),
+      noVisionAnswers: 0,
+      visionBlocked: 0,
     };
 
     session.activeTurn = turn;
@@ -2242,6 +2275,9 @@ export class AgentRuntime {
     } else if (turn.denialBreakerDetail !== undefined) {
       stopReason = "end";
       await this.emitSyntheticAssistantMessage(session, turn, denialBreakerMessage(turn.denials.limit));
+    } else if (turn.visionStopDetail !== undefined) {
+      stopReason = "end";
+      await this.emitSyntheticAssistantMessage(session, turn, VISION_STOP_TEXT);
     } else if (turn.errorResult) {
       stopReason = "error";
       this.emitBusEvent(turn.sessionId, turn.turnId, "error", turn.errorResult);

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { Registry } from "./registry.ts";
-import { visionTools, classifySource, sniffImage, type VisionBackend, type VisionImage } from "./vision.ts";
+import { visionTools, classifySource, sniffImage, NO_VISION_FIRST_MESSAGE, type VisionBackend, type VisionImage } from "./vision.ts";
 import { createModelVisionBackend, pickVisionModel, type VisionModelEntry } from "./vision_model.ts";
 import { makeCtx, permitCore, tempDir, rmrf, text } from "./testutil.ts";
 
@@ -181,7 +181,8 @@ test("model backend: no image-capable model and upstream errors give short error
     fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
     const res = await t.call({ image: "s.png", question: "q" });
     assert.notEqual(res.isError, true);
-    assert.equal(text(res), "no model that can read images is set up - add one on the Welcome page / models list");
+    // R87: the first answer in a turn is the clear, final one (later ones in the same turn are short).
+    assert.equal(text(res), NO_VISION_FIRST_MESSAGE);
   } finally {
     t.done();
   }

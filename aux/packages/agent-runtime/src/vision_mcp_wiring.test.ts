@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { CoreClient } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
+import { NO_VISION_FIRST_MESSAGE } from "../../tools/src/vision.ts";
 import { startFakeCoreAndUpstream } from "./test-harness.ts";
 import type { AgentProfile, CatalogModel } from "./types.ts";
 
@@ -162,7 +163,8 @@ test("D25: AgentRuntime vision_analyze without an image-capable model answers on
     const tr = toolResultTurn?.messages?.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === "tool_result");
     assert.ok(tr, "expected tool_result in follow-up turn");
     assert.notEqual(tr.is_error, true);
-    assert.equal(String(tr.content), "no model that can read images is set up - add one on the Welcome page / models list");
+    // R87: the first answer in a turn is the clear, final one.
+    assert.equal(String(tr.content), NO_VISION_FIRST_MESSAGE);
   } finally {
     await runtime.close();
     bus.close();
