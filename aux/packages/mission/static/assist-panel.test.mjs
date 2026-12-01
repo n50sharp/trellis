@@ -929,7 +929,7 @@ test("R59: the Talk to Agent pull-down lists the chat helper first and every tas
   const { host } = await mountAt(AGENTS);
   const opts = optText(agentSel(host));
   assert.equal(opts.length, 4);
-  assert.match(opts[0], /Chat helper/);
+  assert.match(opts[0], /Chat agent/);
   assert.match(opts[1], /a1.*running/);
   assert.match(opts[2], /main machine.*running/);
   assert.match(opts[3], /b1.*ready/);
@@ -1034,7 +1034,7 @@ test("R45/R57 minion page: no mission passed, Talk to is the one selected helper
   // R57 / R58 section 5: even with task agents the minion page's Talk to is the one selected helper pill
   const chips = host.querySelectorAll(".assist-talk-chip");
   assert.equal(chips.length, 1);
-  assert.equal(chips[0].textContent.trim(), "Chat helper ✓");
+  assert.equal(chips[0].textContent.trim(), "Chat agent ✓");
   assert.equal(host.querySelectorAll("select").length, 0);
   assert.equal(host.querySelector(".assist-talk").hidden, false);
 });
@@ -1174,7 +1174,7 @@ const TALK = {
 test("R49/R55/R59: the Agent pull-down lists the helper, Mission agent (recommended) and Machine agent; machines are in the Machine pull-down", async () => {
   const { host } = await mountAt({ ...AGENTS, ...TALK });
   const t = optText(agentSel(host));
-  assert.match(t[0], /Chat helper/);
+  assert.match(t[0], /Chat agent/);
   assert.match(t[1], /Mission agent \(recommended\)/);
   assert.equal(t[2], "Machine agent");
   chooseAgent(host, "machine");
@@ -1362,7 +1362,7 @@ test("R57: @ offers friendly machine names, inserts a name handle and sends to t
   assert.equal(posts.length, 1);
 });
 
-test("R57: the minion page (operate, no mission) shows one selected pill 'Chat helper ✓'", async () => {
+test("R57: the minion page (operate, no mission) shows one selected pill 'Chat agent ✓'", async () => {
   const { doc, host } = makeHost();
   const { fetch } = makeFakeFetch({
     "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
@@ -1373,7 +1373,7 @@ test("R57: the minion page (operate, no mission) shows one selected pill 'Chat h
   await panel.ready;
   const pills = host.querySelectorAll(".at-opt");
   assert.equal(pills.length, 1);
-  assert.equal(pills[0].textContent, "Chat helper ✓");
+  assert.equal(pills[0].textContent, "Chat agent ✓");
   assert.equal(host.querySelectorAll("select").length, 0);
 });
 

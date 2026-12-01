@@ -311,7 +311,7 @@ export function mountAssist(el, opts = {}) {
     if (!name) {
       const text = String(msg.text ?? "");
       const hit = [...assistTargets, ...offlineTargets].find((t) => text.startsWith(`${targetLabel(t)}:`) || (t.node && text.startsWith(`${t.node}:`)));
-      name = hit ? targetLabel(hit) : "Chat helper";
+      name = hit ? targetLabel(hit) : "Chat agent";
       raw = hit?.node ?? "";
     } else {
       raw = [...assistTargets, ...offlineTargets].find((t) => targetLabel(t) === name)?.node ?? "";
@@ -664,8 +664,8 @@ export function mountAssist(el, opts = {}) {
     const hasMachines = online.length + offlineTargets.length > 0 || !!keptMachine;
     if (!missionId && !hasMachines && mission.length === 0) {
       // the minion page: only this machine's helper, one selected pill
-      const pill = node(doc, "span", "btn assist-talk-chip at-opt sel assist-talk-on", "Chat helper ✓");
-      pill.setAttribute("aria-label", "Talking to Chat helper");
+      const pill = node(doc, "span", "btn assist-talk-chip at-opt sel assist-talk-on", "Chat agent ✓");
+      pill.setAttribute("aria-label", "Talking to Chat agent");
       talkRow.replaceChildren(pill);
       if (talkRow.dataset) talkRow.dataset.sig = "";
     } else {
@@ -680,7 +680,7 @@ export function mountAssist(el, opts = {}) {
       const agentKey = isMachine || machineMode ? "machine" : talkTo?.assist && talkTo.kind === "mission" ? "mission" : talkTo ? `task:${talkTo.to}` : "helper";
       const agentSel = node(doc, "select", "at-select at-agent");
       agentSel.setAttribute("aria-label", "Agent");
-      const aOpts = [opt("helper", "Chat helper")];
+      const aOpts = [opt("helper", "Chat agent")];
       for (const t of mission) aOpts.push(opt("mission", t.recommended ? `${targetLabel(t)} (recommended)` : targetLabel(t)));
       if (hasMachines) aOpts.push(opt("machine", "Machine agent"));
       agentSel.append(...aOpts);
