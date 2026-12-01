@@ -17,6 +17,7 @@ import { sendStaticFile } from "../../mission/src/web/static_send.ts";
 import { parseTomlSubset } from "./config.ts";
 import { nodeLearnHttp } from "./wire_learn.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
+import { createVoiceServer } from "../../mission/src/voice/server.ts";
 
 export const MINION_PAGES_HOST = "127.0.0.1";
 export const DEFAULT_MINION_PAGES_PORT = 4480;
@@ -142,6 +143,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
+  /** R77: this machine's voice route (/mission/api/voice: socket, status, browser files); default: one on the node's voice pack folder. */
+  voice?: import("../../mission/src/voice/server.ts").VoiceServer;
   /** Release version resolver override for GET /mission/api/version (tests). */
   version?: VersionResolverOptions | (() => Promise<VersionInfo> | VersionInfo);
   /** Override path to trellis-browser-ext.zip for tests. */
@@ -229,7 +232,8 @@ function isChromeExtensionOrigin(origin: string | undefined): boolean {
 }
 
 export async function startMinionPages(opts: MinionPagesOptions): Promise<MinionPagesHandle> {
-  const ui = createMinionUi(opts);
+  const voice = opts.voice ?? createVoiceServer({ ...(opts.onError ? { onError: opts.onError } : {}) });
+  const ui = createMinionUi({ ...opts, voice });
   const staticDir = opts.staticDir ?? MISSION_STATIC_DIR;
   const themeDir = opts.themeDir ?? THEME_DIR;
   const extZipPath = opts.extZipPath ?? EXT_ZIP_FILE;
@@ -413,7 +417,8 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     // The extension dials 127.0.0.1 from the owner's own Chrome on this machine; Host and chrome-extension Origin are checked.
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
     void (async () => {
-      if ((await hostOk(req)) && originOk(req, pathname) && opts.browserExt?.upgrade(req, socket, head)) return;
+      // Host and Origin first, then the browser extension, then voice (R77: the page's own socket, same Origin rule)
+      if ((await hostOk(req)) && originOk(req, pathname) && (opts.browserExt?.upgrade(req, socket, head) || voice.upgrade(req, socket, head))) return;
       socket.destroy();
     })();
   });
@@ -435,7 +440,11 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections?.();
-        server.close(() => resolve());
+        server.close(() => {
+          // R77: a voice route handed in by the caller is the caller's to close; the one made here ends with the page server
+          if (opts.voice) resolve();
+          else void voice.close().finally(resolve);
+        });
       }),
   };
 }

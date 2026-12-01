@@ -17,6 +17,7 @@ import { sendStaticFile, sendStaticText } from "../web/static_send.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";
 import { runApprovalMessage } from "../assist/approvals.ts";
+import { createVoiceServer, type VoiceServer } from "../voice/server.ts";
 
 export type JoinStateName = "none" | "pending" | "joined";
 export interface JoinInfo {
@@ -111,6 +112,8 @@ export interface MinionUiDeps {
   staticDir?: string;
   /** R73: the Apprentice approvals of this node and the mode it last learnt; default: the node's own (trust/run_approvals.ts). */
   runApprovals?: RunApprovals;
+  /** R77: this machine's voice route (status and browser files here; the socket upgrade is minion_pages.ts); default: a new one on the node's voice pack folder. */
+  voice?: VoiceServer;
 }
 
 export interface MinionUi {
@@ -188,6 +191,7 @@ export function minionOperateHtml(html: string): string {
 
 export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const staticDir = deps.staticDir ?? STATIC_DIR;
+  const voice = deps.voice ?? createVoiceServer();
   const now = deps.now ?? (() => new Date());
   const login = deps.login ?? (() => {
     try {
@@ -346,6 +350,8 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (!sent) json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
     }
+    // R77: GET /mission/api/voice/status and /mission/api/voice/assets/<name> (the page's Host and Origin were checked by minion_pages.ts)
+    if (p === "/mission/api/voice/status" || p.startsWith("/mission/api/voice/assets/")) return voice.http(req, res);
     if (!p.startsWith("/mission/api/") && p !== "/ops/setup/provider") return false;
     try {
       const by = `human:${login()}`;

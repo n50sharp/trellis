@@ -41,6 +41,7 @@ import { wireTailOverlord } from "./wire_tail_overlord.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
+import { wireVoiceOverlord } from "./wire_voice.ts";
 import { planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
@@ -832,6 +833,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
     ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
+  const unwireVoice = wireVoiceOverlord({ onError }); // R77: /mission/api/voice/{status,assets}; the socket upgrades in panes.ts
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);
   timer.unref?.();
@@ -848,6 +850,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     async http(req, res) {
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
+      if (await unwireVoice.http(req, res)) return true;
       if (await unwireUi.http(req, res)) return true;
       if (kanban.handle(req, res)) return true;
       if (await handleChatHttp(chat, req, res)) return true;
@@ -865,6 +868,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       await unwireTail();
       await unwireUi();
       await unwireNotify();
+      await unwireVoice();
       kanban.close();
       missionStore.db.close();
       taskStore.db.close();

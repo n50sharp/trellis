@@ -57,6 +57,7 @@ import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { appOrigin, recordOpEvents, setNodeLearnedOps, type AppOpRequest, type LearnedOpsNode } from "../../pane/src/controller/app_ops.ts";
 import type { OpFetch, OpLike } from "../../pane/src/driver/op_call.ts";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
+import { overlordVoiceUpgrade } from "./wire_voice.ts";
 import { composeAppOpHosts, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
 import { askOwnerToRun, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
 import type { ModeGate } from "../../pane/src/index.ts";
@@ -988,7 +989,8 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const withTabs = <T extends object>(base: T | null): T =>
     scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id) });
   // The extension session upgrades on the overlord canvas server (a minion mounts it on its loopback page server).
-  canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head));
+  // R77: the voice socket (/mission/api/voice) shares the one upgrade handler: the browser extension first, then voice.
+  canvas?.mountUpgrade((req, socket, head) => browserExt.http.upgrade(req, socket, head) || overlordVoiceUpgrade(req, socket, head));
   let paneEnabled = false;
   try {
     await coreApi.call("pane.cdp", {});
