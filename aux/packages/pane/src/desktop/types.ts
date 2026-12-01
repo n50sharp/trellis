@@ -103,6 +103,21 @@ export class UiaError extends Error {
   }
 }
 
+/** One program of the Start menu (Get-StartApps): what the owner would click to start it. */
+export interface UiaStartApp {
+  name: string;
+  /** The Start menu AppID: a package id such as Microsoft.WindowsCalculator_8wekyb3d8bbwe!App, or a {folder guid}\\program.exe path. */
+  appId: string;
+}
+
+/** R81: what to start. Exactly one of `exe` (a built-in, by bare file name) or `appId` (an installed app). */
+export interface UiaLaunchRequest {
+  exe?: string;
+  appId?: string;
+  /** The app's name as its window title shows it; the helper matches the new window by it as well as by process id. */
+  title?: string;
+}
+
 /** What the desktop source needs of Windows UI Automation. Every call can throw a UiaError. */
 export interface UiaLayer {
   windows(): Promise<UiaWindow[]>;
@@ -114,6 +129,10 @@ export interface UiaLayer {
   closeCreated(win: UiaWindow, runtimeId: string): Promise<void>;
   /** The window's process token is elevated; undefined when the helper cannot tell. */
   isElevated?(win: UiaWindow): Promise<boolean | undefined>;
+  /** R81: the Start menu apps, for picking an installed program by name. Absent on a layer that cannot list them. */
+  apps?(): Promise<UiaStartApp[]>;
+  /** R81: starts an app in the signed-in user's session and returns its new window (uia_no_window when none appeared). */
+  launch?(req: UiaLaunchRequest): Promise<UiaWindow>;
   /** Starts the event recording (Invoke, Value, Selection, Toggle, ExpandCollapse, TextChanged, Focus, Name). */
   record(win: UiaWindow, onEvent: (e: UiaEvent) => void): Promise<{ stop(): Promise<void> }>;
 }

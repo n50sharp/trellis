@@ -139,3 +139,62 @@ test("a helper that never connects fails plainly and the task is removed", async
   assert.deepEqual(calls, ["register", "unregister"]);
   await hub.close();
 });
+
+// R81 (v0.11.2): start an app by name through the helper. Request shapes over the socket, and the fixed helper script's rules.
+import fs from "node:fs";
+
+test("apps and launch: the request shapes, the answers read back, and a no-window error keeps its code", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: { m: string; p: Record<string, unknown> }[] = [];
+  const win = { handle: "77", title: "Untitled - Notepad", className: "Notepad", pid: "812", process: "Notepad" };
+  const s = standIn(port, "t", (m, p) => {
+    seen.push({ m, p });
+    if (m === "apps") return [{ name: "Slack", appId: "com.squirrel.slack.slack" }, { name: "Word", appId: "{1}\\WINWORD.EXE" }];
+    if (m === "launch" && p["exe"] === "calc.exe") throw new UiaError("uia_no_window", "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)");
+    if (m === "launch") return win;
+    return null;
+  });
+  const c = await hub.helper(2000);
+  assert.deepEqual(await c.apps(), [{ name: "Slack", appId: "com.squirrel.slack.slack" }, { name: "Word", appId: "{1}\\WINWORD.EXE" }]);
+  const w = await c.launch({ exe: "notepad.exe", title: "Notepad" });
+  assert.deepEqual([w.handle, w.pid, w.title], ["77", 812, "Untitled - Notepad"], "pid is a number, handle text");
+  await c.launch({ appId: "com.squirrel.slack.slack", title: "Slack" });
+  await assert.rejects(c.launch({ exe: "calc.exe", title: "Calculator" }), (e: UiaError) => e.code === "uia_no_window" && /no window appeared in 15 s/.test(e.message));
+  assert.deepEqual(seen.map((x) => x.m), ["apps", "launch", "launch", "launch"]);
+  assert.deepEqual(seen[1]!.p, { exe: "notepad.exe", title: "Notepad" });
+  assert.deepEqual(seen[2]!.p, { appId: "com.squirrel.slack.slack", title: "Slack" });
+  s.destroy();
+  await hub.close();
+});
+
+test("apps: one app, or none, is still a list", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  let n = 0;
+  const s = standIn(port, "t", () => (n++ === 0 ? { name: "Only", appId: "only.app" } : null));
+  const c = await hub.helper(2000);
+  assert.deepEqual(await c.apps(), [{ name: "Only", appId: "only.app" }], "PowerShell unrolls a one-item array into the item itself");
+  assert.deepEqual(await c.apps(), []);
+  s.destroy();
+  await hub.close();
+});
+
+test("a launch asks for neither run-as nor an argument list: the fixed helper script says so in text", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const start = ps.indexOf("function LaunchApp");
+  assert.ok(start > 0, "the script has a LaunchApp function");
+  const end = ps.indexOf("\nfunction ", start + 10);
+  const body = ps.slice(start, end > 0 ? end : undefined);
+  assert.doesNotMatch(body, /RunAs/i, "never elevated");
+  assert.doesNotMatch(body, /-ArgumentList/i, "never an argument list");
+  assert.doesNotMatch(body, /-Credential|-Verb/i);
+  assert.doesNotMatch(body, /Invoke-Expression|iex\b|-EncodedCommand|powershell/i, "no generated script text");
+  assert.match(body, /Start-Process/);
+  assert.match(body, /shell:AppsFolder/);
+  assert.match(body, /explorer\.exe/);
+  assert.match(body, /SystemRoot/);
+  assert.match(body, /no window appeared in 15 s \(it may be asking for administrator rights on the screen\)/);
+  assert.match(ps, /'apps'\s*\{[^}]*Get-StartApps/);
+  assert.match(ps, /'launch'\s*\{[^}]*LaunchApp/);
+});

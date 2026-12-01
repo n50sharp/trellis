@@ -6,10 +6,12 @@ import {
   UiaError,
   type UiaActVerb,
   type UiaEvent,
+  type UiaLaunchRequest,
   type UiaLayer,
   type UiaNode,
   type UiaReadWhat,
   type UiaSnapshot,
+  type UiaStartApp,
   type UiaWindow,
 } from "./types.ts";
 
@@ -66,6 +68,11 @@ export class FakeUia implements UiaLayer {
   private sinks: ((e: UiaEvent) => void)[] = [];
   /** true: the helper reports the token; undefined: it cannot tell. */
   tokenKnown = true;
+
+  /** R81: the Start menu list `apps()` answers. */
+  startApps: UiaStartApp[] = [];
+  /** R81: what a launch opens, by built-in file name (lower case, `notepad.exe`) or by AppID; the window appears on launch. A launch with no entry opens nothing. */
+  launchable: Record<string, () => FakeWindowState> = {};
 
   addWindow(w: FakeWindowState): FakeWindowState {
     this.wins.push(w);
@@ -148,6 +155,19 @@ export class FakeUia implements UiaLayer {
     const w = this.state(win);
     w.remove(runtimeId);
     w.onClose?.(w, runtimeId);
+  }
+
+  async apps(): Promise<UiaStartApp[]> {
+    this.calls.push("apps");
+    return this.startApps.map((a) => ({ ...a }));
+  }
+
+  async launch(req: UiaLaunchRequest): Promise<UiaWindow> {
+    this.calls.push(`launch ${req.exe ? `exe=${req.exe}` : `appId=${req.appId ?? ""}`}`);
+    const make = this.launchable[req.exe ? req.exe.toLowerCase() : (req.appId ?? "")];
+    if (!make) throw new UiaError("uia_no_window", "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)");
+    const w = this.addWindow(make());
+    return { ...w.win };
   }
 
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {

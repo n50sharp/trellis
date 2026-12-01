@@ -17,9 +17,11 @@ import {
   type UiaActVerb,
   type UiaErrorCode,
   type UiaEvent,
+  type UiaLaunchRequest,
   type UiaLayer,
   type UiaReadWhat,
   type UiaSnapshot,
+  type UiaStartApp,
   type UiaWindow,
 } from "./types.ts";
 
@@ -145,6 +147,17 @@ export class UiaHelperClient implements UiaLayer {
   }
   async closeCreated(win: UiaWindow, runtimeId: string): Promise<void> {
     await this.request("closeCreated", { handle: win.handle, runtimeId }, 30_000);
+  }
+  /** R81: the Start menu apps. A one-item answer arrives as the item itself (PowerShell unrolls arrays), so both shapes are read. */
+  async apps(): Promise<UiaStartApp[]> {
+    const r = await this.request<UiaStartApp[] | UiaStartApp | null>("apps", {}, 30_000);
+    const list = Array.isArray(r) ? r : r ? [r] : [];
+    return list.filter((a) => a && a.name && a.appId).map((a) => ({ name: String(a.name), appId: String(a.appId) }));
+  }
+  /** R81: starts an app in the owner's session and waits (the helper waits up to 15 s) for its new window. */
+  async launch(req: UiaLaunchRequest): Promise<UiaWindow> {
+    const w = await this.request<UiaWindow>("launch", { ...(req.exe ? { exe: req.exe } : {}), ...(req.appId ? { appId: req.appId } : {}), ...(req.title ? { title: req.title } : {}) }, 40_000);
+    return { ...w, pid: Number(w.pid), handle: String(w.handle) };
   }
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {
     const r = await this.request<boolean | null>("isElevated", { handle: win.handle });

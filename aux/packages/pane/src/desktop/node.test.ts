@@ -121,3 +121,30 @@ test("a failed helper start is logged once, with the reason and without the toke
   assert.match(logged[0]!, /no console user/);
   assert.match(logged[0]!, /desktop/i);
 });
+
+// R81 (v0.11.2): a Windows node can start an app by name; any other node has no launch.
+import { fakeNotepad } from "./fake.ts";
+
+test("a Windows node desktop starts an app through the layer; the driver then finds its window", async () => {
+  const uia = new FakeUia();
+  uia.launchable["notepad.exe"] = () => fakeNotepad();
+  const d = createNodeDesktop({ platform: "win32", layer: () => uia, ops: () => [], sleep: async () => undefined });
+  assert.equal(typeof d.launch, "function");
+  const r = await d.launch!("notepad");
+  assert.equal(r.app, "Notepad");
+  const s = await d.driver.snapshot({ name: r.window.title });
+  assert.equal(s.window.handle, r.window.handle);
+  await assert.rejects(d.launch!("cmd"), /shells and system tools are not allowed/);
+});
+
+test("a node that is not Windows has no launch; a Windows node with no helper says why", async () => {
+  const uia = new FakeUia();
+  for (const platform of ["linux", "darwin"]) assert.equal(createNodeDesktop({ platform, layer: () => uia, ops: () => [] }).launch, undefined, platform);
+  const none = createNodeDesktop({ platform: "win32", layer: () => undefined, ops: () => [] });
+  await assert.rejects(none.launch!("notepad"), (e: Error & { code?: string }) => e.code === "uia_unavailable" && /no Windows desktop session/.test(e.message));
+});
+
+test("@trellis/pane/desktop exports the launch helpers", async () => {
+  const m = await import("@trellis/pane/desktop");
+  for (const k of ["launchDesktopApp", "resolveDesktopApp"]) assert.equal(typeof (m as Record<string, unknown>)[k], "function", k);
+});

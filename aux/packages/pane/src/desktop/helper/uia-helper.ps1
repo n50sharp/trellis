@@ -143,12 +143,58 @@ function CloseCreated($win, $el) {
   }
 }
 
+# R81 (v0.11.2): start an app in THIS session (the owner's) and find its new window. Fixed text, no generated script. Never
+# -Verb RunAs, never an argument list: a built-in is one bare .exe name from the Windows folder, an installed app is one Start
+# menu AppID handed to explorer.exe (shell:AppsFolder\<AppID>). Trellis (launch.ts) has already refused shells and system tools;
+# the same names are refused here again so a bad request cannot get around it.
+$script:launchRefused = @('cmd', 'powershell', 'pwsh', 'wt', 'wscript', 'cscript', 'mshta', 'regedit', 'reg', 'rundll32', 'msiexec', 'mmc', 'taskmgr', 'control', 'powershell_ise', 'conhost', 'bash', 'wsl')
+function LaunchRefused([string]$leaf) {
+  $b = ([System.IO.Path]::GetFileNameWithoutExtension($leaf)).ToLowerInvariant()
+  ($script:launchRefused -contains $b) -or ($leaf -match '(?i)\.(bat|cmd|ps1|vbs|js|msi)$')
+}
+function WindowSet { $h = @{}; foreach ($w in (TopWindows)) { try { if ($w.Current.Name) { $h[[string]$w.Current.NativeWindowHandle] = $w } } catch { } }; $h }
+function LaunchApp($p) {
+  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''
+  $before = WindowSet
+  if ($exe) {
+    if ($exe -notmatch '^[A-Za-z0-9_.-]{1,40}\.exe$') { UiaErr 'uia_not_supported' 'a built-in app is started by its plain file name' }
+    if (LaunchRefused $exe) { UiaErr 'uia_not_supported' "Trellis does not start ${exe}: shells and system tools are not allowed" }
+    $path = Join-Path (Join-Path $env:SystemRoot 'System32') $exe
+    if (-not (Test-Path -LiteralPath $path)) { $path = Join-Path $env:SystemRoot $exe }
+    if (-not (Test-Path -LiteralPath $path)) { UiaErr 'uia_failed' "$exe is not on this machine" }
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
+    $proc = Start-Process -FilePath $path -PassThru
+  } elseif ($appId) {
+    if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Trellis does not pass on' }
+    if (LaunchRefused ($appId -replace '^.*[\\/!]', '')) { UiaErr 'uia_not_supported' 'Trellis does not start that app: shells and system tools are not allowed' }
+    & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\' + $appId)
+  } else { UiaErr 'uia_failed' 'launch needs an exe or an appId' }
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 300
+    $now = WindowSet; $best = $null; $rank = 99
+    foreach ($k in $now.Keys) {
+      if ($before.ContainsKey($k)) { continue }
+      $c = $now[$k].Current; $r = 9
+      # a UWP app (Calculator) is shown by ApplicationFrameHost, so its pid is not the started one: the title decides
+      if ($proc -and $c.ProcessId -eq $proc.Id) { $r = 0 }
+      elseif ($hint -and $c.Name.ToLowerInvariant().Contains($hint)) { $r = 1 }
+      elseif ($base) { $pn = ''; try { $pn = (Get-Process -Id $c.ProcessId -ErrorAction Stop).ProcessName.ToLowerInvariant() } catch { }; if ($pn -eq $base) { $r = 2 } elseif ($base -eq 'explorer' -and $c.ClassName -eq 'CabinetWClass') { $r = 2 } }
+      if ($r -lt $rank) { $rank = $r; $best = $now[$k] }
+    }
+    if ($best) { return (WinInfo $best) }
+  }
+  UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
+}
+
 function Handle($req) {
   $p = $req.p
   switch ($req.m) {
     'ping' { return [ordered]@{ pid = $PID; session = (Get-Process -Id $PID).SessionId; user = $env:USERNAME; elevated = ([TrellisUiaNative]::Elevated($PID) -eq 1); version = 1 } }
     'windows' { return @(foreach ($w in (TopWindows)) { if ($w.Current.Name -or $w.Current.ClassName) { WinInfo $w } }) }
     'snapshot' { $w = FindWin ([string]$p.handle); return Snap $w ([int]($(if ($p.maxNodes) { $p.maxNodes } else { 500 }))) ([int]($(if ($p.maxDepth) { $p.maxDepth } else { 24 }))) }
+    'apps' { return ,@(Get-StartApps | Sort-Object Name | ForEach-Object { [ordered]@{ name = [string]$_.Name; appId = [string]$_.AppID } }) }
+    'launch' { return (LaunchApp $p) }
     'isElevated' { $w = FindWin ([string]$p.handle); $e = [TrellisUiaNative]::Elevated([int]$w.Current.ProcessId); if ($e -eq -1) { return $null } else { return ($e -eq 1) } }
     'act' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); Act $el ([string]$p.verb) $p.value; return $null }
     'read' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); return [string](ReadOf $el ([string]$p.what)) }

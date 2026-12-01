@@ -11,7 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DesktopDriver, DesktopOpRunner, type DesktopOpRunnerDeps } from "./driver.ts";
 import { UiaHelperHub, startHelper, type HelperExec, type StartedHelper } from "./helper.ts";
-import type { UiaLayer } from "./types.ts";
+import { launchDesktopApp } from "./launch.ts";
+import { UiaError, type UiaLayer, type UiaWindow } from "./types.ts";
 
 /** Only a Windows node has a desktop to drive (UI Automation); a Linux or macOS node refuses cleanly. */
 export function desktopSupported(platform: string = process.platform): boolean {
@@ -22,22 +23,37 @@ export function desktopSupported(platform: string = process.platform): boolean {
 export interface NodeDesktop {
   runner: DesktopOpRunner;
   driver: DesktopDriver;
+  /**
+   * R81: starts a desktop app by plain name (notepad, calc, an installed program) in the signed-in user's session and returns
+   * its new window. Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
+   */
+  launch?(name: string): Promise<{ app: string; window: UiaWindow }>;
   /** Refreshes the node's learned ops (its skills folder), called before an op list or call. */
   refresh?(): Promise<void>;
   close(): Promise<void>;
 }
 
 export interface NodeDesktopOptions extends DesktopOpRunnerDeps {
+  /** Default: process.platform. A node where desktopSupported(platform) is false gets no `launch`. */
+  platform?: string;
   refresh?: () => Promise<void>;
   close?: () => Promise<void>;
 }
 
 /** One runner and one driver over the same layer, gate, approval and recorder. */
 export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
-  const { refresh, close, ...deps } = o;
+  const { refresh, close, platform, ...deps } = o;
+  const launch = desktopSupported(platform)
+    ? async (name: string) => {
+        const layer = await deps.layer();
+        if (!layer) throw new UiaError("uia_unavailable", "this node has no Windows desktop session to start an app in (the UI Automation helper is not running in the owner's session)");
+        return launchDesktopApp(layer, name);
+      }
+    : undefined;
   return {
     runner: new DesktopOpRunner(deps),
     driver: new DesktopDriver(deps),
+    ...(launch ? { launch } : {}),
     ...(refresh ? { refresh } : {}),
     async close() {
       await close?.();
