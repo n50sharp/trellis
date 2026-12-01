@@ -1,8 +1,8 @@
-// R77 (v0.11.2): the voice route of ONE node: the /mission/api/voice WebSocket (speech to text, text to speech) and the
+// R77 (v0.11.2): the voice route of ONE node: the /mission/api/voice WebSocket (speech to text only since R90) and the
 // two HTTP routes next to it (status, the browser files of the voice pack). Speech stays on the node whose page the owner
 // opened; only text crosses the fleet. Specification references:
 // - CHANGELOG.md R77 (owner: speech in and voice out in Agent Chat, conversational, free and CPU-only)
-// - protocol.ts (the frames), assets.ts (the voice pack folder), engine.ts (SenseVoice + Kokoro behind VoiceEngine)
+// - protocol.ts (the frames), assets.ts (the voice pack folder), engine.ts (SenseVoice behind VoiceEngine)
 //
 // The node that serves the page mounts this once: the overlord canvas server (aux-node/src/wire_voice.ts) with an
 // `authorize` that wants the front door's trellis-login header, a minion page server (aux-node/src/minion_pages.ts)
@@ -18,10 +18,8 @@ import { VOICE_FILES, resolveVoiceDir, voiceStatus, type VoiceStatus } from "./a
 import { createVoiceEngine, type VoiceEngine } from "./engine.ts";
 import {
   ENGINE_IDLE_MS,
-  MAX_SAY_CHARS,
   MAX_UTT_SAMPLES,
   MAX_VOICE_CONNECTIONS,
-  TTS_RATE,
   VOICE_ASSETS_PREFIX,
   VOICE_LANGS,
   VOICE_MESSAGES,
@@ -30,7 +28,6 @@ import {
   VOICE_WS_PATH,
   parsePageFrame,
   pcmFromBase64,
-  pcmToBase64,
   type NodeFrame,
   type VoiceErrorCode,
   type VoiceId,
@@ -91,19 +88,9 @@ function sendError(res: http.ServerResponse, status: number, code: string, messa
   sendJson(res, status, { error: { code, message } });
 }
 
-interface SayJob {
-  id: VoiceId;
-  text: string;
-  lang?: VoiceLang;
-  cancelled: boolean;
-}
-
 interface Conn {
   ws: WsConn;
   helloed: boolean;
-  queue: SayJob[];
-  current: SayJob | null;
-  pumping: boolean;
   utts: number;
 }
 
@@ -134,6 +121,7 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
 
   const status = (): { available: boolean; stt: boolean; tts: boolean; langs: VoiceLang[]; reason?: string } => {
     const s = packStatus(dir);
+    // s.tts is false on every real pack since R90 (listen-only); it is passed through so a test pack can say otherwise.
     const base = { available: s.available, stt: s.engine && s.stt, tts: s.engine && s.tts, langs: [...VOICE_LANGS] };
     return s.available ? base : { ...base, reason: `voice pack not installed on ${machine()}` };
   };
@@ -164,41 +152,6 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
     send(c, { t: "error", code, message: VOICE_MESSAGES[code], ...(id !== undefined ? { id } : {}) });
   };
 
-  const pump = async (c: Conn): Promise<void> => {
-    if (c.pumping) return;
-    c.pumping = true;
-    try {
-      while (c.queue.length > 0 && !c.ws.closed) {
-        const job = c.queue.shift()!;
-        c.current = job;
-        const t0 = Date.now();
-        try {
-          const engine = await getEngine();
-          let seq = 0;
-          let lastSent = false;
-          await engine.tts(job.text, {
-            ...(job.lang ? { lang: job.lang } : {}),
-            onChunk: (pcm, last) => {
-              if (job.cancelled || c.ws.closed) return;
-              if (last) lastSent = true;
-              send(c, { t: "pcm", id: job.id, seq: seq++, rate: TTS_RATE, pcm16: pcmToBase64(pcm), last });
-            },
-          });
-          if (job.cancelled) continue;
-          if (!lastSent) send(c, { t: "pcm", id: job.id, seq: seq++, rate: TTS_RATE, pcm16: "", last: true });
-          send(c, { t: "said", id: job.id, ms: Date.now() - t0 });
-        } catch (err) {
-          onError(err);
-          if (!job.cancelled) fail(c, "E_ENGINE", job.id);
-        } finally {
-          c.current = null;
-        }
-      }
-    } finally {
-      c.pumping = false;
-    }
-  };
-
   const transcribe = (c: Conn, id: VoiceId, pcm: Int16Array): void => {
     c.utts++;
     const run = sttTail.then(async () => (await getEngine()).stt(pcm));
@@ -212,12 +165,6 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
     ).finally(() => {
       c.utts--;
     });
-  };
-
-  const interrupt = (c: Conn): void => {
-    for (const j of c.queue) j.cancelled = true;
-    c.queue.length = 0;
-    if (c.current) c.current.cancelled = true;
   };
 
   const onMessage = async (c: Conn, text: string): Promise<void> => {
@@ -248,8 +195,7 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
         c.ws.close(1000, "bye");
         return;
       case "interrupt":
-        interrupt(c);
-        return;
+        return; // R90: the node never speaks, so there is nothing to stop
       case "utt": {
         if (!c.helloed) return fail(c, "E_BAD_FRAME", f.id);
         if (f.pcm16.length > MAX_UTT_B64) return fail(c, "E_TOO_LONG", f.id);
@@ -260,21 +206,16 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
         transcribe(c, f.id, pcm);
         return;
       }
-      case "say": {
-        if (!c.helloed) return fail(c, "E_BAD_FRAME", f.id);
-        if (Array.from(f.text).length > MAX_SAY_CHARS) return fail(c, "E_TOO_LONG", f.id);
-        if (f.text.trim() === "") return fail(c, "E_BAD_FRAME", f.id);
-        c.queue.push({ id: f.id, text: f.text, ...(f.lang ? { lang: f.lang } : {}), cancelled: false });
-        void pump(c);
-        return;
-      }
+      case "say":
+        // R90: spoken replies use the browser voice; say it plainly and keep the socket open for listening.
+        return fail(c, "E_UNAVAILABLE", f.id);
     }
   };
 
   const accept = (req: http.IncomingMessage, socket: Duplex): void => {
     const ws = acceptWebSocket(req, socket, VOICE_SUBPROTOCOL);
     if (!ws) return;
-    const c: Conn = { ws, helloed: false, queue: [], current: null, pumping: false, utts: 0 };
+    const c: Conn = { ws, helloed: false, utts: 0 };
     const refuse = (code: VoiceErrorCode, close: number): void => {
       fail(c, code);
       ws.close(close, code);
@@ -296,7 +237,6 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
       });
     });
     ws.onClose(() => {
-      interrupt(c);
       conns.delete(c);
       if (conns.size === 0 && engineP && !idleTimer) {
         idleTimer = setTimeout(closeEngineIfIdle, idleMs);

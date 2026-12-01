@@ -3,7 +3,7 @@
 // a `manifest` command line mode read by scripts/fetch-voice.sh).
 // Specification references:
 // - CHANGELOG.md R77 (owner: speech in and voice out in Agent Chat, free and CPU-only, English and Chinese)
-// - docs/research/voice-chat-options.md (stack: Silero VAD in the browser, SenseVoiceSmall + Kokoro by sherpa-onnx on the node)
+// - docs/research/voice-chat-options.md (stack: Silero VAD in the browser, SenseVoiceSmall by sherpa-onnx on the node; R90 dropped the Kokoro speaker)
 //
 // No npm dependency: nothing here (or anywhere) imports sherpa-onnx, vad-web or onnxruntime-web by package name and no
 // package.json lists them. They are FILES in the machine's voice folder, loaded from that folder at run time by later cards.
@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type VoiceGroup = "engine" | "stt" | "tts" | "web";
+export type VoiceGroup = "engine" | "stt" | "web";
 
 export interface VoiceArchive {
   kind: "tgz" | "tar.bz2";
@@ -43,7 +43,8 @@ const GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 export const VOICE_FILES: readonly VoiceFileSpec[] = Object.freeze([
   {
     // sherpa-onnx WebAssembly build for Node. 2.0.3 is the newest version whose Node API has both
-    // SenseVoice offline recognition (sherpa-onnx-asr.js) and Kokoro offline TTS (sherpa-onnx-tts.js).
+    // SenseVoice offline recognition (sherpa-onnx-asr.js). The pinned file is unchanged since R77, so its other
+    // modules stay in the kept list (R90 dropped only the Kokoro speaking model).
     group: "engine",
     relPath: "engine/sherpa-onnx-2.0.3",
     url: "https://registry.npmjs.org/sherpa-onnx/-/sherpa-onnx-2.0.3.tgz",
@@ -79,32 +80,6 @@ export const VOICE_FILES: readonly VoiceFileSpec[] = Object.freeze([
     sha256: "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
     licence: "FunASR Model License v1.1 (commercial use allowed with attribution)",
     archive: { kind: "tar.bz2", keep: ["model.int8.onnx", "tokens.txt", "LICENSE"] },
-  },
-  {
-    // Kokoro multi-lang v1.0 int8: Chinese and English voices.
-    group: "tts",
-    relPath: "tts/kokoro-int8-multi-lang-v1_0",
-    url: `${GH}/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2`,
-    size: 132353410,
-    sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
-    licence: "Apache-2.0",
-    archive: {
-      kind: "tar.bz2",
-      keep: [
-        "model.int8.onnx",
-        "voices.bin",
-        "tokens.txt",
-        "lexicon-us-en.txt",
-        "lexicon-gb-en.txt",
-        "lexicon-zh.txt",
-        "phone-zh.fst",
-        "date-zh.fst",
-        "number-zh.fst",
-        "LICENSE",
-        "espeak-ng-data/",
-        "dict/",
-      ],
-    },
   },
   {
     // Browser voice detection: vad-web bundle, its worklet and the Silero VAD v5 model.
@@ -172,6 +147,7 @@ export interface VoiceStatus {
   available: boolean;
   engine: boolean;
   stt: boolean;
+  /** Always false since R90: the pack has no speaking model; spoken replies use the browser voice. */
   tts: boolean;
   web: boolean;
   /** Pinned entries (or kept files inside an archive folder) that are absent or the wrong size. */
@@ -233,8 +209,8 @@ export function voiceStatus(dir: string, files: readonly VoiceFileSpec[] = VOICE
     }
   }
   const has = (g: VoiceGroup) => files.some((f) => f.group === g) && !bad.has(g);
-  const s = { engine: has("engine"), stt: has("stt"), tts: has("tts"), web: has("web") };
-  return { available: s.engine && s.stt && s.tts && s.web, ...s, missing };
+  const s = { engine: has("engine"), stt: has("stt"), web: has("web") };
+  return { available: s.engine && s.stt && s.web, ...s, tts: false, missing };
 }
 
 export interface VoiceVerifyResult {

@@ -165,12 +165,6 @@ The voice pack files are downloaded at install time by `scripts/fetch-voice.sh` 
 - Attribution: SenseVoiceSmall by FunASR/FunAudioLLM
 - License: FunASR Model License v1.1 (commercial use allowed with attribution; `LICENSE` is kept inside the unpacked model folder)
 
-### Kokoro-82M
-
-- Version: `v1.0` (`tts/kokoro-int8-multi-lang-v1_0`, int8 multi-lang)
-- Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2
-- License: Apache-2.0 (`LICENSE` is kept inside the unpacked model folder)
-
 ### vad-web
 
 - Version: `0.0.31` (`web/vad-web-0.0.31`, `@ricky0123/vad-web`)

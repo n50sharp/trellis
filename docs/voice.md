@@ -76,4 +76,4 @@ The orchestrator builds a single archive of the pinned voice files (verified by 
    tar -xzf voice-pack.tar.gz -C <voice-folder>
    ```
 
-The pack includes the browser voice-detection files (`vad-web`, `Silero VAD`, `onnxruntime-web`), the local speech-to-text model (`SenseVoiceSmall`), and the `sherpa-onnx` runtime (plus the unused `Kokoro-82M` TTS model, since spoken replies use your browser's built-in voice).
+The pack includes the browser voice-detection files (`vad-web`, `Silero VAD`, `onnxruntime-web`), the local speech-to-text model (`SenseVoiceSmall`), and the `sherpa-onnx` runtime; spoken replies use your browser's built-in voice, so the pack carries no speaking model.

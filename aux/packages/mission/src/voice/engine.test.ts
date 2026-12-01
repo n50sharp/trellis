@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { VOICE_FILES } from "./assets.ts";
-import { judge, resample24kTo16k, TARGETS } from "../../../../../scripts/voice-bench.mjs";
-import { chooseVoice, createVoiceEngine, splitSentences, VOICE_OFF_MESSAGE, type VoiceEngine } from "./engine.ts";
+import { judge, speechLikeClip, TARGETS } from "../../../../../scripts/voice-bench.mjs";
+import { createVoiceEngine, VOICE_OFF_MESSAGE, type VoiceEngine } from "./engine.ts";
 import { FakeVoiceEngine } from "./fake_engine.ts";
 
 const tmp: string[] = [];
@@ -20,7 +20,7 @@ afterEach(() => {
   for (const d of tmp.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-/** A pack folder with every engine/stt/tts file present (empty files): enough for the "is it installed" check. */
+/** A pack folder with every engine and stt file present (empty files): enough for the "is it installed" check. */
 function fakePack(): string {
   const dir = mk();
   for (const f of VOICE_FILES) {
@@ -62,11 +62,6 @@ const ECHO = `
     await sleep(60);
     port.postMessage({ type: "stt_result", id: msg.id, text: "len " + msg.pcm.length, lang: "en", ms: Date.now() - t0, at: Date.now() });
   }
-  if (msg.type === "tts") {
-    port.postMessage({ type: "tts_chunk", id: msg.id, pcm: new Int16Array([1, 2, 3]), last: false });
-    port.postMessage({ type: "tts_chunk", id: msg.id, pcm: new Int16Array([4, 5]), last: true });
-    port.postMessage({ type: "tts_done", id: msg.id, first_audio_ms: 7, ms: 11 });
-  }
 `;
 
 describe("createVoiceEngine", () => {
@@ -82,7 +77,7 @@ describe("createVoiceEngine", () => {
   it("rejects with E_VOICE_OFF when the folder does not exist, and when only part of the pack is there", async () => {
     await assert.rejects(createVoiceEngine(path.join(mk(), "nope"), { workerUrl: fakeWorker(ECHO) }), { code: "E_VOICE_OFF" });
     const dir = fakePack();
-    fs.rmSync(path.join(dir, "tts"), { recursive: true, force: true });
+    fs.rmSync(path.join(dir, "stt"), { recursive: true, force: true });
     await assert.rejects(createVoiceEngine(dir, { workerUrl: fakeWorker(ECHO) }), { code: "E_VOICE_OFF" });
   });
 
@@ -150,34 +145,6 @@ describe("createVoiceEngine", () => {
     }
   });
 
-  it("tts streams each chunk to onChunk in order, with last only on the final one, and resolves with the timings", async () => {
-    const eng = await createVoiceEngine(fakePack(), { workerUrl: fakeWorker(ECHO) });
-    try {
-      const got: Array<{ pcm: number[]; last: boolean }> = [];
-      const r = await eng.tts("Hello there.", { lang: "en", onChunk: (pcm, last) => got.push({ pcm: Array.from(pcm), last }) });
-      assert.deepEqual(got, [
-        { pcm: [1, 2, 3], last: false },
-        { pcm: [4, 5], last: true },
-      ]);
-      assert.deepEqual(r, { first_audio_ms: 7, ms: 11 });
-    } finally {
-      await eng.close();
-    }
-  });
-
-  it("a tts waits behind a running stt (one job at a time) and keeps its order", async () => {
-    const eng = await createVoiceEngine(fakePack(), { workerUrl: fakeWorker(ECHO) });
-    try {
-      const order: string[] = [];
-      const s = eng.stt(new Int16Array(3)).then(() => order.push("stt"));
-      const t = eng.tts("Hi.", { onChunk: () => {} }).then(() => order.push("tts"));
-      await Promise.all([s, t]);
-      assert.deepEqual(order, ["stt", "tts"]);
-    } finally {
-      await eng.close();
-    }
-  });
-
   it("an error from the worker rejects only that call; the engine keeps working", async () => {
     const w = fakeWorker(`
       if (msg.type === "stt" && msg.pcm.length === 1) port.postMessage({ type: "error", id: msg.id, message: "bad audio" });
@@ -212,7 +179,6 @@ describe("createVoiceEngine", () => {
     await hung;
     await queued;
     await assert.rejects(eng.stt(new Int16Array(1)), /closed/);
-    await assert.rejects(eng.tts("x", { onChunk: () => {} }), /closed/);
     await eng.close();
   });
 
@@ -267,30 +233,6 @@ parentPort.on("message", (msg) => { if (msg.type === "init") parentPort.postMess
   return new URL(`file://${file}`);
 }
 
-describe("splitSentences", () => {
-  it("splits English on . ! ? and keeps the punctuation", () => {
-    assert.deepEqual(splitSentences("Hello there. How are you? Fine!"), ["Hello there.", "How are you?", "Fine!"]);
-  });
-  it("splits Chinese on 。！？； and newlines", () => {
-    assert.deepEqual(splitSentences("你好。今天天气很好！我们走吧？"), ["你好。", "今天天气很好！", "我们走吧？"]);
-    assert.deepEqual(splitSentences("第一行\n第二行"), ["第一行", "第二行"]);
-  });
-  it("does not split inside a number or an abbreviation-like dot between letters", () => {
-    assert.deepEqual(splitSentences("It costs 3.50 dollars. Ok."), ["It costs 3.50 dollars.", "Ok."]);
-  });
-  it("keeps mixed Chinese and English in one sentence, and drops blanks", () => {
-    assert.deepEqual(splitSentences("  我喜欢 Trellis 这个应用。  "), ["我喜欢 Trellis 这个应用。"]);
-    assert.deepEqual(splitSentences("   \n  "), []);
-  });
-  it("a long run with no punctuation is cut at a comma or space near 200 characters, never mid-word", () => {
-    const text = ("word ".repeat(80)).trim();
-    const parts = splitSentences(text);
-    assert.ok(parts.length >= 2);
-    for (const p of parts) assert.ok(p.length <= 220);
-    assert.equal(parts.join(" "), text);
-  });
-});
-
 describe("FakeVoiceEngine", () => {
   it("gives the same fixed text for the same audio length and different text for another length", async () => {
     const f: VoiceEngine = new FakeVoiceEngine();
@@ -301,15 +243,10 @@ describe("FakeVoiceEngine", () => {
     assert.notEqual(a.text, c.text);
     assert.equal(a.lang, "en");
   });
-  it("can be told what to say per length, and tts makes a short 24 kHz tone in one chunk per sentence", async () => {
+  it("can be told what to hear per length, and has no speaking call (R90)", async () => {
     const f = new FakeVoiceEngine({ texts: { 100: "what is the plan" } });
     assert.equal((await f.stt(new Int16Array(100))).text, "what is the plan");
-    const chunks: Array<{ n: number; last: boolean }> = [];
-    const r = await f.tts("One. Two.", { onChunk: (pcm, last) => chunks.push({ n: pcm.length, last }) });
-    assert.equal(chunks.length, 2);
-    assert.deepEqual(chunks.map((c) => c.last), [false, true]);
-    assert.ok(chunks.every((c) => c.n > 0 && c.n <= 24000));
-    assert.ok(r.ms >= 0 && r.first_audio_ms >= 0);
+    assert.equal("tts" in f, false);
   });
   it("close() makes later calls fail", async () => {
     const f = new FakeVoiceEngine();
@@ -329,30 +266,17 @@ describe("the real worker module", () => {
   });
 });
 
-describe("chooseVoice", () => {
-  it("picks by language, else by whether the text has a Chinese character", () => {
-    assert.equal(chooseVoice("Hello there."), "en");
-    assert.equal(chooseVoice("你好"), "zh");
-    assert.equal(chooseVoice("我喜欢 Trellis"), "zh");
-    assert.equal(chooseVoice("Hello", "zh"), "zh");
-    assert.equal(chooseVoice("你好", "en"), "en");
-  });
-});
-
 describe("voice-bench helpers", () => {
-  it("resamples 24 kHz to 16 kHz keeping a steady tone's length ratio and level", () => {
-    const n = 24000;
-    const pcm = new Int16Array(n);
-    for (let i = 0; i < n; i++) pcm[i] = Math.round(Math.sin((2 * Math.PI * 300 * i) / 24000) * 10000);
-    const out = resample24kTo16k(pcm);
-    assert.equal(out.length, 16000);
-    assert.ok(Math.max(...out) > 9000 && Math.max(...out) <= 10000);
+  it("makes a 5 s speech-like clip at 16 kHz that is not silent and stays inside 16-bit range", () => {
+    const pcm = speechLikeClip(5);
+    assert.equal(pcm.length, 80000);
+    assert.ok(Math.max(...pcm) > 3000 && Math.max(...pcm) < 32767);
   });
-  it("judges against the card's targets", () => {
-    const good = { stt_worst_ms_per_5s: 500, tts_worst_first_audio_ms: 400, avg_cores: 0.9 };
+  it("judges against the targets: speech-to-text speed and cores (R90: no speaking target)", () => {
+    const good = { stt_worst_ms_per_5s: 500, avg_cores: 0.9 };
     assert.deepEqual(judge(good), []);
+    assert.equal("tts_first_audio_ms" in TARGETS, false);
     assert.equal(judge({ ...good, stt_worst_ms_per_5s: TARGETS.stt_ms_per_5s + 1 }).length, 1);
-    assert.equal(judge({ ...good, tts_worst_first_audio_ms: 501 }).length, 1);
-    assert.equal(judge({ stt_worst_ms_per_5s: 9999, tts_worst_first_audio_ms: 9999, avg_cores: 3 }).length, 3);
+    assert.equal(judge({ stt_worst_ms_per_5s: 9999, avg_cores: 3 }).length, 2);
   });
 });

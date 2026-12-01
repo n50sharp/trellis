@@ -1,16 +1,14 @@
 // R77 (v0.11.2): the voice WebSocket protocol, exactly as written in cards vserve, vclient and vchat.
 // Path /mission/api/voice, subprotocol trellis-voice.v1, JSON text frames only. Audio travels as base64 of little-endian
-// mono Int16: the page sends 16 kHz, the node answers 24 kHz.
+// mono Int16: the page sends 16 kHz. The node sends no audio back (R90).
 //
 //   page -> node  {t:'hello', lang:'auto'|'en'|'zh'}
 //                 {t:'utt', id, rate:16000, pcm16}      one utterance, at most 30 s
-//                 {t:'say', id, text, lang?}            one sentence, at most 400 characters; spoken in arrival order
-//                 {t:'interrupt'}                       drop every queued say and stop the running one
+//                 {t:'say', id, text, lang?}            R90: the node does not speak; it answers E_UNAVAILABLE (the page uses the browser voice)
+//                 {t:'interrupt'}                       kept for older pages; nothing is running to stop
 //                 {t:'bye'}
-//   node -> page  {t:'ready', stt, tts, langs}
+//   node -> page  {t:'ready', stt, tts, langs}            R90: tts is false on every node (listen-only)
 //                 {t:'text', id, text, lang, ms}
-//                 {t:'pcm', id, seq, rate:24000, pcm16, last}
-//                 {t:'said', id, ms}
 //                 {t:'error', code, message, id?}       message is one plain line, never engine text
 
 export const VOICE_WS_PATH = "/mission/api/voice";
@@ -23,18 +21,15 @@ export type VoiceLang = (typeof VOICE_LANGS)[number];
 export type HelloLang = "auto" | VoiceLang;
 
 export const STT_RATE = 16000;
-export const TTS_RATE = 24000;
 /** Longest utterance the page may send, in seconds. */
 export const MAX_UTT_SECONDS = 30;
 export const MAX_UTT_SAMPLES = STT_RATE * MAX_UTT_SECONDS;
-/** Longest sentence the page may ask the node to speak, in characters. */
-export const MAX_SAY_CHARS = 400;
 /** Open voice connections one node allows at once. */
 export const MAX_VOICE_CONNECTIONS = 2;
 /** The engine is closed this long after the last voice connection ended. */
 export const ENGINE_IDLE_MS = 10 * 60 * 1000;
 
-export const VOICE_ERROR_CODES = ["E_VOICE_OFF", "E_TOO_LONG", "E_BAD_FRAME", "E_BUSY", "E_ENGINE", "E_UNAUTHENTICATED"] as const;
+export const VOICE_ERROR_CODES = ["E_VOICE_OFF", "E_TOO_LONG", "E_BAD_FRAME", "E_BUSY", "E_ENGINE", "E_UNAUTHENTICATED", "E_UNAVAILABLE"] as const;
 export type VoiceErrorCode = (typeof VOICE_ERROR_CODES)[number];
 
 export type VoiceId = string | number;
@@ -49,8 +44,6 @@ export type PageFrame =
 export type NodeFrame =
   | { t: "ready"; stt: boolean; tts: boolean; langs: VoiceLang[] }
   | { t: "text"; id: VoiceId; text: string; lang: string; ms: number }
-  | { t: "pcm"; id: VoiceId; seq: number; rate: 24000; pcm16: string; last: boolean }
-  | { t: "said"; id: VoiceId; ms: number }
   | { t: "error"; code: VoiceErrorCode; message: string; id?: VoiceId };
 
 /** Plain-words messages, one line each. Engine text never reaches the page. */
@@ -61,6 +54,7 @@ export const VOICE_MESSAGES: Record<VoiceErrorCode, string> = {
   E_BUSY: "Voice is busy right now. Try again in a moment.",
   E_ENGINE: "The voice engine could not do that. Try again.",
   E_UNAUTHENTICATED: "Sign in to use voice.",
+  E_UNAVAILABLE: "Spoken replies use the browser voice.",
 };
 
 export type ParsedFrame = { ok: true; frame: PageFrame } | { ok: false; id?: VoiceId; message?: string };

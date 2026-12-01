@@ -1,5 +1,5 @@
 // R77 (v0.11.2): the voice route of one node (/mission/api/voice). Real http server, real WebSocket handshake (the global
-// client), FakeVoiceEngine for speech. No model, no network beyond loopback.
+// client), FakeVoiceEngine for listening (R90: the node no longer speaks). No model, no network beyond loopback.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -7,9 +7,9 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import type { SttResult, TtsOptions, TtsResult, VoiceEngine } from "./engine.ts";
+import type { VoiceEngine } from "./engine.ts";
 import { FakeVoiceEngine } from "./fake_engine.ts";
-import { pcmFromBase64, pcmToBase64, VOICE_SUBPROTOCOL } from "./protocol.ts";
+import { pcmToBase64, VOICE_SUBPROTOCOL } from "./protocol.ts";
 import { createVoiceServer, type VoiceServer, type VoiceServerOptions } from "./server.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -65,9 +65,6 @@ class Client {
   frame(t: string, id?: string): Promise<Frame> {
     return this.until(() => this.frames.find((f) => f.t === t && (id === undefined || f.id === id)));
   }
-  pcm(id: string): Frame[] {
-    return this.frames.filter((f) => f.t === "pcm" && f.id === id);
-  }
   waitClosed(): Promise<void> {
     return this.until(() => (this.closed ? true : undefined)).then(() => undefined);
   }
@@ -83,7 +80,7 @@ interface Rig {
 }
 
 const NOPE = { engine: false, stt: false, tts: false, web: false, available: false, missing: ["x"] };
-const FULL = { engine: true, stt: true, tts: true, web: true, available: true, missing: [] };
+const FULL = { engine: true, stt: true, tts: false, web: true, available: true, missing: [] };
 
 /** A node page server: the front door adds trellis-login when the URL has ?login=1 (the overlord's way). */
 async function boot(
@@ -111,7 +108,6 @@ async function boot(
       created++;
       return {
         stt: (p) => engine.stt(p),
-        tts: (t, x) => engine.tts(t, x),
         close: async () => {
           closedEngines++;
         },
@@ -167,35 +163,13 @@ function raw(r: Rig, p: string): Promise<{ status: number; headers: http.Incomin
   });
 }
 
-/** An engine that speaks one chunk, then waits for `release()` before the rest: for interrupt tests. */
-class GatedEngine implements VoiceEngine {
-  readonly spoken: string[] = [];
-  private gate!: () => void;
-  private readonly open = new Promise<void>((r) => (this.gate = r));
-  release(): void {
-    this.gate();
-  }
-  async stt(): Promise<SttResult> {
-    return { text: "x", lang: "en", ms: 1 };
-  }
-  async tts(text: string, o: TtsOptions): Promise<TtsResult> {
-    this.spoken.push(text);
-    o.onChunk(new Int16Array(240).fill(5), false);
-    await this.open;
-    o.onChunk(new Int16Array(240).fill(6), false);
-    o.onChunk(new Int16Array(240).fill(7), true);
-    return { first_audio_ms: 1, ms: 5 };
-  }
-  async close(): Promise<void> {}
-}
-
 test("hello answers ready with what this node can do", async () => {
   const r = await boot();
   const c = await connect(r);
   assert.equal(r.created(), 0, "the engine waits for the first hello");
   c.send({ t: "hello", lang: "auto" });
   const ready = await c.frame("ready");
-  assert.deepEqual(ready, { t: "ready", stt: true, tts: true, langs: ["en", "zh"] });
+  assert.deepEqual(ready, { t: "ready", stt: true, tts: false, langs: ["en", "zh"] });
   assert.equal(r.created(), 1);
 });
 
@@ -212,57 +186,6 @@ test("utt gives the heard text with its language and time", async () => {
   assert.deepEqual((r.engine as FakeVoiceEngine).sttCalls, [1600]);
 });
 
-test("say streams pcm frames in order, the last one marked, then said", async () => {
-  const r = await boot();
-  const c = await connect(r);
-  c.send({ t: "hello", lang: "auto" });
-  await c.frame("ready");
-  c.send({ t: "say", id: "s1", text: "One. Two." });
-  const said = await c.frame("said", "s1");
-  assert.equal(typeof said.ms, "number");
-  const frames = c.pcm("s1");
-  assert.deepEqual(frames.map((f) => f.seq), [0, 1]);
-  assert.deepEqual(frames.map((f) => f.last), [false, true]);
-  assert.ok(frames.every((f) => f.rate === 24000));
-  assert.equal(pcmFromBase64(frames[0]!.pcm16)!.length, 2400);
-  const idx = c.frames.findIndex((f) => f.t === "said");
-  assert.ok(c.frames.slice(0, idx).filter((f) => f.t === "pcm").length === 2, "pcm comes before said");
-});
-
-test("says are spoken in arrival order", async () => {
-  const r = await boot();
-  const c = await connect(r);
-  c.send({ t: "hello", lang: "auto" });
-  await c.frame("ready");
-  for (const id of ["a", "b", "c"]) c.send({ t: "say", id, text: `Sentence ${id}.` });
-  await c.frame("said", "c");
-  assert.deepEqual(c.frames.filter((f) => f.t === "said").map((f) => f.id), ["a", "b", "c"]);
-  assert.deepEqual((r.engine as FakeVoiceEngine).ttsCalls, ["Sentence a.", "Sentence b.", "Sentence c."]);
-});
-
-test("interrupt mid-say sends no more pcm for that id and drops the queued says", async () => {
-  const gated = new GatedEngine();
-  const r = await boot({ engine: gated });
-  const c = await connect(r);
-  c.send({ t: "hello", lang: "auto" });
-  await c.frame("ready");
-  c.send({ t: "say", id: "first", text: "Long one." });
-  c.send({ t: "say", id: "second", text: "Never spoken." });
-  await c.until(() => (c.pcm("first").length === 1 ? true : undefined));
-  c.send({ t: "interrupt" });
-  await new Promise((x) => setTimeout(x, 60));
-  gated.release();
-  await new Promise((x) => setTimeout(x, 100));
-  assert.equal(c.pcm("first").length, 1, "nothing after the interrupt");
-  assert.equal(c.pcm("second").length, 0);
-  assert.deepEqual(gated.spoken, ["Long one."], "the queued say was dropped, not spoken");
-  assert.equal(c.frames.some((f) => f.t === "said"), false);
-  // the connection still works afterwards
-  c.send({ t: "say", id: "third", text: "Again." });
-  await c.frame("said", "third");
-  assert.ok(c.pcm("third").length >= 1);
-});
-
 test("a 31 second utterance is E_TOO_LONG; 30 seconds is fine", async () => {
   const r = await boot();
   const c = await connect(r);
@@ -276,17 +199,6 @@ test("a 31 second utterance is E_TOO_LONG; 30 seconds is fine", async () => {
   c.send({ t: "utt", id: "ok", rate: 16000, pcm16: pcmB64(16000 * 30) });
   await c.frame("text", "ok");
   assert.deepEqual((r.engine as FakeVoiceEngine).sttCalls, [480000]);
-});
-
-test("a say over 400 characters is E_TOO_LONG", async () => {
-  const r = await boot();
-  const c = await connect(r);
-  c.send({ t: "hello", lang: "auto" });
-  await c.frame("ready");
-  c.send({ t: "say", id: "long", text: "a".repeat(401) });
-  assert.equal((await c.frame("error", "long")).code, "E_TOO_LONG");
-  c.send({ t: "say", id: "edge", text: "a".repeat(400) });
-  await c.frame("said", "edge");
 });
 
 test("bad JSON, unknown frames and sending before hello are E_BAD_FRAME; the socket stays open", async () => {
@@ -360,7 +272,7 @@ test("without the pack the status says why and the socket answers E_VOICE_OFF an
 test("status with the pack in place", async () => {
   const r = await boot();
   const st = JSON.parse((await raw(r, "/mission/api/voice/status")).body.toString());
-  assert.deepEqual(st, { available: true, stt: true, tts: true, langs: ["en", "zh"] });
+  assert.deepEqual(st, { available: true, stt: true, tts: false, langs: ["en", "zh"] });
 });
 
 test("a socket that does not offer trellis-voice.v1 is refused", async () => {
@@ -439,9 +351,6 @@ test("speech to text runs one at a time on the node", async () => {
       running--;
       return { text: "t", lang: "en", ms: 30 };
     },
-    async tts() {
-      return { first_audio_ms: 0, ms: 0 };
-    },
     async close() {},
   };
   const r = await boot({ engine });
@@ -464,9 +373,6 @@ test("engine failures reach the page as one plain line, never the engine's own t
     async stt() {
       throw new Error("onnx runtime exploded at /var/lib/secret/model.onnx");
     },
-    async tts() {
-      throw new Error("kokoro: bad lexicon at /var/lib/x");
-    },
     async close() {},
   };
   const r = await boot({ engine });
@@ -474,11 +380,7 @@ test("engine failures reach the page as one plain line, never the engine's own t
   c.send({ t: "hello", lang: "auto" });
   await c.frame("ready");
   c.send({ t: "utt", id: "u", rate: 16000, pcm16: pcmB64(160) });
-  c.send({ t: "say", id: "s", text: "Hi." });
-  const e1 = await c.frame("error", "u");
-  const e2 = await c.frame("error", "s");
-  for (const e of [e1, e2]) {
-    assert.equal(e.code, "E_ENGINE");
-    assert.doesNotMatch(e.message, /onnx|kokoro|secret|\/var/i);
-  }
+  const e = await c.frame("error", "u");
+  assert.equal(e.code, "E_ENGINE");
+  assert.doesNotMatch(e.message, /onnx|secret|\/var/i);
 });

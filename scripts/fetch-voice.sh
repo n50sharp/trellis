@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# R77 (v0.11.2): fetch the pinned voice pack (sherpa-onnx engine, SenseVoice, Kokoro, vad-web, onnxruntime-web) into <dest>.
+# R77 (v0.11.2): fetch the pinned voice pack (sherpa-onnx engine, SenseVoice, vad-web, onnxruntime-web; R90: no Kokoro speaking model) into <dest>.
 #   scripts/fetch-voice.sh <dest-dir> [base-url]
 # The pins (group, relative path, size, sha256, url, archive kind, kept files) come from
 # aux/packages/mission/src/voice/assets.ts (`manifest`). Like fetch-model.sh: every download is checked for size and

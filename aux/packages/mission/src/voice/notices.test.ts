@@ -32,7 +32,7 @@ test("THIRD_PARTY_NOTICES.md covers every licence named in VOICE_FILES", () => {
   // Exact versions from VOICE_FILES in assets.ts
   assert.ok(notices.includes("2.0.3"), "sherpa-onnx version 2.0.3 must appear");
   assert.ok(notices.includes("2024-07-17"), "SenseVoiceSmall version 2024-07-17 must appear");
-  assert.ok(notices.includes("v1.0") || notices.includes("v1_0"), "Kokoro-82M version v1.0 must appear");
+  assert.equal(/kokoro/i.test(notices), false, "R90: Kokoro is no longer shipped, so it must not be in the notices");
   assert.ok(notices.includes("0.0.31"), "vad-web version 0.0.31 must appear");
   assert.ok(notices.includes("1.22.0"), "onnxruntime-web version 1.22.0 must appear");
 });
@@ -44,7 +44,6 @@ test("THIRD_PARTY_NOTICES.md includes all voice pack components and required att
     "sherpa-onnx",
     "SenseVoiceSmall",
     "SenseVoiceSmall by FunASR/FunAudioLLM",
-    "Kokoro-82M",
     "Silero VAD",
     "vad-web",
     "onnxruntime-web",

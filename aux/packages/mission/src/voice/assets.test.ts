@@ -45,9 +45,9 @@ function lay(dir: string, files: readonly VoiceFileSpec[], skip: string[] = []):
 }
 
 test("pins: every entry has a group, https url, size, 64-hex sha256 and licence; no guessed hash", () => {
-  assert.ok(VOICE_FILES.length >= 5);
+  assert.ok(VOICE_FILES.length >= 4);
   for (const f of VOICE_FILES) {
-    assert.match(f.group, /^(engine|stt|tts|web)$/);
+    assert.match(f.group, /^(engine|stt|web)$/);
     assert.match(f.url, /^https:\/\//);
     assert.ok(f.size > 0);
     assert.match(f.sha256, /^[0-9a-f]{64}$/);
@@ -55,7 +55,7 @@ test("pins: every entry has a group, https url, size, 64-hex sha256 and licence;
     assert.ok(f.archive, `${f.relPath} is an archive pin`);
     assert.ok(f.archive.keep.length > 0);
   }
-  for (const g of ["engine", "stt", "tts", "web"]) assert.ok(VOICE_FILES.some((f) => f.group === g), `group ${g}`);
+  for (const g of ["engine", "stt", "web"]) assert.ok(VOICE_FILES.some((f) => f.group === g), `group ${g}`);
   const rels = VOICE_FILES.map((f) => f.relPath);
   assert.equal(new Set(rels).size, rels.length, "relPaths are unique");
 });
@@ -111,7 +111,7 @@ test("voiceStatus: complete folder is available", () => {
   const d = tmp();
   lay(d, VOICE_FILES);
   const s = voiceStatus(d);
-  assert.deepEqual(s, { available: true, engine: true, stt: true, tts: true, web: true, missing: [] });
+  assert.deepEqual(s, { available: true, engine: true, stt: true, tts: false, web: true, missing: [] });
 });
 
 test("voiceStatus: empty or missing folder reports everything missing", () => {
@@ -123,15 +123,15 @@ test("voiceStatus: empty or missing folder reports everything missing", () => {
 
 test("voiceStatus: one file missing turns off only its group and names it", () => {
   const d = tmp();
-  const tts = VOICE_FILES.find((f) => f.group === "tts")!;
-  const key = tts.archive!.keep.find((k) => !k.endsWith("/"))!;
-  lay(d, VOICE_FILES, [`${tts.relPath}/${key}`]);
+  const stt = VOICE_FILES.find((f) => f.group === "stt")!;
+  const key = stt.archive!.keep.find((k) => !k.endsWith("/"))!;
+  lay(d, VOICE_FILES, [`${stt.relPath}/${key}`]);
   const s = voiceStatus(d);
   assert.equal(s.available, false);
-  assert.equal(s.tts, false);
-  assert.equal(s.stt, true);
+  assert.equal(s.stt, false);
+  assert.equal(s.engine, true);
   assert.equal(s.web, true);
-  assert.deepEqual(s.missing, [`${tts.relPath}/${key}`]);
+  assert.deepEqual(s.missing, [`${stt.relPath}/${key}`]);
 });
 
 test("voiceStatus: wrong size (marker or plain file) counts as missing", () => {
