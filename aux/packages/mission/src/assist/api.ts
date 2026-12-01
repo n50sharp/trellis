@@ -53,11 +53,14 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
   const res = (swapped ? c : b) as http.ServerResponse;
   const url = new URL(req.url || "/", "http://mission.local");
   if (deps.approvals && url.pathname === "/mission/api/assist/approval") {
-    if (!deps.owner(req)) {
+    const who = deps.owner(req);
+    if (!who) {
       send(res, 401, { error: { code: "E_UNAUTHENTICATED", message: "login required" } });
       return true;
     }
-    return handleChatApprovalHttp(deps.approvals, req, res);
+    // D52a: record the signed-in login (without the "human:" actor prefix) so the message reads "Approved by <login> at HH:MM".
+    const login = who.replace(/^human:/, "");
+    return handleChatApprovalHttp(deps.approvals, req, res, () => login);
   }
   if (url.pathname === "/mission/api/assist/new" && req.method === "POST") {
     try {
