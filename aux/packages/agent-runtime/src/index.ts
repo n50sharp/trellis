@@ -66,3 +66,37 @@ export type {
   TurnStopReason,
   TurnUsageSummary,
 } from "./types.ts";
+
+// R76 (v0.11.2) JEV fast decisions (docs/fast-decisions.md).
+export {
+  createFastDecider,
+  createFastSettingsReader,
+  DEFAULT_FAST_SETTINGS,
+  FAST_DEFAULT_FLOOR,
+  FAST_FLOORS,
+  FAST_MIN_MARGIN,
+  FAST_SETTINGS_FILE,
+  FAST_SETTINGS_TTL_MS,
+  FAST_TODAY_FILE,
+  FAST_USD_PER_MTOK,
+  readFastToday,
+} from "./fast.ts";
+export type {
+  FastChooseInput,
+  FastChoice,
+  FastDecider,
+  FastDeciderDeps,
+  FastFallback,
+  FastIds,
+  FastMode,
+  FastOption,
+  FastProvider,
+  FastSettings,
+  FastSettingsReaderOptions,
+  FastToday,
+  FastUse,
+  FastYesNo,
+  FastYesNoInput,
+} from "./fast.ts";
+export { gateStrings, isSensitive, luhn, redact } from "./fast_privacy.ts";
+export type { GateResult } from "./fast_privacy.ts";

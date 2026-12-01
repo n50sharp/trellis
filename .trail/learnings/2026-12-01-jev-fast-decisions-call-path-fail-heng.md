@@ -1,0 +1,13 @@
+---
+title: "JEV fast decisions: call path, fail-closed rules, no non-model profile"
+author: Heng
+date: 2026-12-01
+branch: sf/trellis-harness/t_16ac4def
+cost: { minutes: 1, tokens: 2463 }
+id: l-8806bc23
+scope: repo
+status: active
+src: agent
+---
+
+DECIDED: fast.ts calls the vendored classify() from pi-ai/api/typesafe-system-one through makeCoreFetch(sock,'jev','model') with PLACEHOLDER_API_KEY. The catalog model's baseUrl is overridden to https://jev.trellis.invalid/ so egressPath yields /egress/jev/systemone; the core joins that to the profile base (egress.go builds base + '/' + rest), so the jev profile base must be the provider base WITH /v1 (https://api.typesafe.ai/v1). Keeping the catalog baseUrl would give /v1/systemone and hit /v1/v1/systemone. The reply's model version is read by wrapping fetch and cloning the response body (classify() drops it); the floor table FAST_FLOORS is keyed by that exact version and an unlisted version falls back 'unknown_model' (fail closed, so a new JEV version is checked before it is trusted). A classify error with an HTTP 2xx status is 'malformed' (parse failure); 429/5xx/401/403 map from the status the fetch wrapper saw, because the error text is not reliable. The privacy gate (fast_privacy.ts, port of hermes-jev privacy.py) runs on every string: option ids, descriptions, state keys and values, question; any sensitive string means no call; option ids that redaction would change are refused. The audit payload hashes the REDACTED state (sha256) and never holds text. The unknown-kind probe is copied from pane app_ops: refuse once, skip afterwards. RULED OUT: adding the jev profile without model=true through any existing path: SetupProvider, POST /ops/setup/provider and provider.setup all end in serve_egress.go providerBackend Upsert, which hardcodes Model:true (budget-gated, and eligible as the Show('') default). Only a hand-written egress.toml block with model=false plus 'trellisd ctl secret put provider.jev' avoids it; the core was not touched (outside the card). Also ruled out retries (maxRetries 0, a retry would blow the 1.5 s budget) and a floor on yesno (the caller sets its own threshold). WATCH OUT: the daily counters and cap are in memory plus an optional todayFile; two processes sharing one file overwrite each other (last writer wins), so the cap is per process unless callers share one decider. The event 'decided' for yesno is 'rule', and the field names of fast_decision come from the card text for jevkind: re-check the payload built in fast.ts finish() against core events.go (kind fast_decision) when both exist. The timeout test in fast.test.ts really waits about 4.5 s.
