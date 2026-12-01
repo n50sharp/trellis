@@ -112,3 +112,99 @@ test("D36: an extension that says it can shot but does not answer in time: error
     await assert.rejects(capturePane({ extShot: (id) => r.ext.shot(id) }, paneId), /too large/);
   } finally { await r.close(); }
 });
+
+// ---- R99a (v0.11.4): openTab on the node: the machine's real browser is started through the desktop launcher ----
+import { nodeBrowserExt, setNodeBrowserExt, startRealBrowser } from "./browser_ext.ts";
+
+const uiaErr = (code: string, message: string) => Object.assign(new Error(message), { name: "UiaError", code });
+
+test("R99a: startRealBrowser tries Microsoft Edge, then Google Chrome; a started browser with a slow window counts", async () => {
+  const asked: string[] = [];
+  await startRealBrowser({ launch: async (n: string) => { asked.push(n); if (n === "Microsoft Edge") throw uiaErr("uia_failed", "No app called Microsoft Edge"); return {}; } });
+  assert.deepEqual(asked, ["Microsoft Edge", "Google Chrome"]);
+
+  const one: string[] = [];
+  await startRealBrowser({ launch: async (n: string) => { one.push(n); return {}; } });
+  assert.deepEqual(one, ["Microsoft Edge"], "Edge started: Chrome is not touched");
+
+  const slow: string[] = [];
+  await startRealBrowser({ launch: async (n: string) => { slow.push(n); throw uiaErr("uia_no_window", "started but no window showed"); } });
+  assert.deepEqual(slow, ["Microsoft Edge"], "started, window slow: not a failure and not a second browser");
+});
+
+test("R99a: no desktop on this machine (a Linux minion container) or no browser found: 'No desktop browser on this machine'", async () => {
+  await assert.rejects(startRealBrowser(null), /^Error: No desktop browser on this machine/);
+  await assert.rejects(startRealBrowser({}), /^Error: No desktop browser on this machine/);
+  await assert.rejects(
+    startRealBrowser({ launch: async () => { throw uiaErr("uia_failed", "No app called that"); } }),
+    /^Error: No desktop browser on this machine/,
+  );
+  // another reason (no signed-in desktop session) keeps the launcher's own plain message
+  await assert.rejects(
+    startRealBrowser({ launch: async () => { throw uiaErr("uia_unavailable", "this node has no Windows desktop session to start an app in"); } }),
+    /no Windows desktop session/,
+  );
+});
+
+test("R99a: wiring.openTab starts the browser through the desktop, waits for the add-on, and returns the x-<tab>-<session> pane", async () => {
+  const published: Array<{ kind: string }> = [];
+  const publisher = { publish: async (h: { kind: string }) => (published.push(h), {}) };
+  const launched: string[] = [];
+  const ext = createBrowserExt({
+    nodeId: () => "ryzen",
+    core: { call: async () => [{ event_id: "e1" }] as never },
+    publisher: publisher as never,
+    requestTimeoutMs: 2000,
+    desktop: () => ({ launch: async (n: string) => { launched.push(n); setTimeout(() => connect(), 30); return {}; } }),
+    openTabWaitMs: 3000,
+  });
+  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
+  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = async (path: string, body?: unknown) => (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const opened: string[] = [];
+  let ws: WebSocket | undefined;
+  const connect = (): void => {
+    void (async () => {
+      const t = await post("/mission/api/browser/ticket");
+      const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+      ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+      ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "0.11.4", browser: "Chrome 140", caps: ["open_tab"] }));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(String(e.data));
+        if (m.type !== "open_tab") return;
+        opened.push(m.url);
+        const tab = { tab_id: 77, title: "Sign in", url: m.url };
+        ws!.send(JSON.stringify({ type: "tab_attached", tab }));
+        ws!.send(JSON.stringify({ type: "open_tab_result", req_id: m.req_id, ok: true, tab }));
+      };
+    })();
+  };
+  try {
+    setNodeBrowserExt(ext);
+    assert.equal(nodeBrowserExt(), ext, "the same wiring object is what both page servers read (overlord and minion)");
+    const pane = await nodeBrowserExt()!.openTab("https://accounts.google.com/");
+    assert.deepEqual(launched, ["Microsoft Edge"]);
+    assert.deepEqual(opened, ["https://accounts.google.com/"]);
+    assert.match(pane.pane_id, /^x-77-[0-9a-f]{6}$/);
+    assert.ok(ext.service.list().some((p) => p.pane_id === pane.pane_id), "it shows with the other attached tabs");
+    // the nav item reached the canvas like any attached tab
+    assert.ok(published.some((p) => p.kind === "live.overlay"));
+  } finally {
+    setNodeBrowserExt(null);
+    ws?.close();
+    ext.service.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("R99a: wiring.openTab on a machine with no desktop says so plainly and does not wait", async () => {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null, openTabWaitMs: 5000 });
+  const t0 = Date.now();
+  await assert.rejects(ext.openTab("https://accounts.google.com/"), /No desktop browser on this machine/);
+  assert.ok(Date.now() - t0 < 1000);
+  await assert.rejects(ext.openTab("ftp://x.example.com/"), /http/);
+  ext.service.close();
+});

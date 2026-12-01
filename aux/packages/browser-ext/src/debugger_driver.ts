@@ -150,7 +150,9 @@ export interface ChromeDebuggerLike {
 }
 
 export interface ChromeTabsLike {
-  get(tabId: number): Promise<{ id?: number; title?: string; url?: string }>;
+  get(tabId: number): Promise<{ id?: number; title?: string; url?: string; status?: string }>;
+  /** R99a: opens a normal tab in the owner's browser (optional so older fakes still fit). */
+  create?(props: { url: string; active?: boolean }): Promise<{ id?: number; title?: string; url?: string; status?: string }>;
   onRemoved?: { addListener(fn: (tabId: number) => void): void };
   onUpdated?: { addListener(fn: (tabId: number, changeInfo: { title?: string; url?: string }) => void): void };
 }

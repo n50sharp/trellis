@@ -304,7 +304,7 @@ test("R25: click by text and click at x,y are passed on and recorded; a screensh
   }
 });
 
-test("detach removes the pane; a closed browser removes them all and ends the session", async () => {
+test("detach removes the pane; a closed browser removes them all; its saved pairing connects again (R99a)", async () => {
   const r = await rig();
   try {
     const x = await fakeExt(r);
@@ -319,9 +319,11 @@ test("detach removes the pane; a closed browser removes them all and ends the se
     x.ws.close();
     await x.until(() => r.svc.list().length === 0);
     assert.ok(r.events.some((e) => e.type === "detached" && e.pane_id === b!.pane_id));
-    // the session is over: its token does not open a second one
+    // R99a: the pairing outlives the socket: the same saved token opens a new session (no ticket again), with no tabs yet
     const ws2 = new WebSocket(`ws://${r.base}/mission/api/browser/session`, [`trellis-ext.${x.session.session_token}`]);
-    assert.ok(await new Promise<boolean>((res) => { ws2.onopen = () => res(false); ws2.onerror = () => res(true); }));
+    assert.ok(await new Promise<boolean>((res) => { ws2.onopen = () => res(true); ws2.onerror = () => res(false); }));
+    assert.equal(r.svc.list().length, 0);
+    ws2.close();
   } finally {
     await r.close();
   }

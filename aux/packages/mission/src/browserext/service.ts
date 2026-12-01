@@ -10,6 +10,10 @@ import type { WsConn } from "./ws.ts";
 export const TICKET_TTL_MS = 30_000;
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30_000;
+/** R99a: how long openTab waits for the extension of a just-started browser to connect. */
+export const OPEN_TAB_WAIT_MS = 45_000;
+export const OPEN_TAB_NOT_CONNECTED = "Started your browser, but the Trellis browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
+export const OPEN_TAB_TOO_OLD = "Update the Trellis browser add-on (reload it) to use Open in my real browser.";
 export const SNAPSHOT_BUDGET = 6000;
 /** At most 2 frames a second reach the canvas (the extension caps itself; the node enforces it too). */
 const FRAME_MIN_GAP_MS = 500;
@@ -193,6 +197,8 @@ export class BrowserExtService {
   private canvas: { main: string | null; second: string | null } = { main: null, second: null };
   private now: () => number;
   private learn: BrowserExtLearnHandler | null = null;
+  /** R99a: openTab calls waiting for an extension session with open_tab to say hello. */
+  private readonly waiters = new Set<() => void>();
 
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
@@ -227,6 +233,7 @@ export class BrowserExtService {
       this.failures.push(t);
       throw new BrowserExtError("E_UNAUTHENTICATED", "the ticket is wrong, used or older than 30 seconds; show a new one");
     }
+    this.pruneExpired();
     const token = randomBytes(24).toString("base64url");
     const expiresAt = t + SESSION_TTL_MS;
     this.sessions.set(token, { id: randomUUID().replace(/-/g, "").slice(0, 6), token, expiresAt, tabs: new Map(), pending: new Map(), netCaptures: new Map(), watchMe: new Map() });
@@ -247,8 +254,14 @@ export class BrowserExtService {
       return;
     }
     s.ws = ws;
-    ws.onMessage((text) => this.onMessage(s, text));
-    ws.onClose(() => this.endSession(s, "disconnected"));
+    ws.onMessage((text) => {
+      if (s.ws === ws) this.onMessage(s, text);
+    });
+    // R99a: a closed socket ends the tabs but not the pairing: the extension reconnects with the same saved token (a browser
+    // restart, a network blip) until the token's own expiry, so "pair once" holds and Open in my real browser can wait for it.
+    ws.onClose(() => {
+      if (s.ws === ws) this.endSession(s, "disconnected", true);
+    });
   }
 
   private paneId(s: Session, tabId: string): string {
@@ -287,6 +300,7 @@ export class BrowserExtService {
         s.browser = str(m.browser, 80);
         s.extVersion = str(m.ext_version, 40);
         s.caps = new Set(Array.isArray(m.caps) ? m.caps.slice(0, 20).map((c) => str(c, 40)) : []);
+        for (const w of [...this.waiters]) w();
         return;
       case "tab_attached": {
         const tab = (m.tab ?? {}) as Record<string, unknown>;
@@ -315,6 +329,7 @@ export class BrowserExtService {
       case "snapshot_result":
       case "act_result":
       case "shot_result":
+      case "open_tab_result":
       case "learn_api_start_result":
       case "learn_api_stop_result":
       case "learn_rec_start_result":
@@ -404,16 +419,32 @@ export class BrowserExtService {
     this.o.onPane?.({ type: "detached", pane_id: pid, reason });
   }
 
-  private endSession(s: Session, reason: string): void {
+  /** Ends a session's tabs and requests. `resumable`: the socket is gone but the pairing stays (until its expiry) for a reconnect. */
+  private endSession(s: Session, reason: string, resumable = false): void {
     if (this.sessions.get(s.token) !== s) return;
-    this.sessions.delete(s.token);
+    if (!resumable) this.sessions.delete(s.token);
     for (const id of [...s.tabs.keys()]) this.dropTab(s, id, reason);
+    for (const id of [...s.netCaptures.keys()]) s.netCaptures.delete(id);
+    for (const id of [...s.watchMe.keys()]) s.watchMe.delete(id);
     for (const p of s.pending.values()) {
       clearTimeout(p.timer);
       p.reject(new BrowserExtError("detached", "the browser disconnected"));
     }
     s.pending.clear();
-    if (s.ws && !s.ws.closed) s.ws.close(1000, reason);
+    const ws = s.ws;
+    if (resumable) {
+      s.ws = undefined;
+      delete s.caps;
+      delete s.browser;
+      delete s.extVersion;
+    }
+    if (ws && !ws.closed) ws.close(1000, reason);
+  }
+
+  /** Forgets pairings past their expiry (a resumable one that was never used again). */
+  private pruneExpired(): void {
+    const t = this.now();
+    for (const s of [...this.sessions.values()]) if (s.expiresAt <= t && !s.ws) this.sessions.delete(s.token);
   }
 
   list(): ExtPaneView[] {
@@ -558,6 +589,77 @@ export class BrowserExtService {
     const jpeg = Buffer.from(b64, "base64");
     if (jpeg.length === 0) throw new BrowserExtError("E_INTERNAL", "the browser sent an empty picture");
     return { jpeg, w: Number(r.w) || 0, h: Number(r.h) || 0 };
+  }
+
+  /** The newest connected session whose extension said it can open a tab on request. */
+  private openSession(): Session | undefined {
+    let found: Session | undefined;
+    for (const s of this.sessions.values()) if (s.ws && !s.ws.closed && s.caps?.has("open_tab")) found = s;
+    return found;
+  }
+
+  /** True when a connected extension has said hello without open_tab (an older one that needs a reload). */
+  private hasOldExtension(): boolean {
+    for (const s of this.sessions.values()) if (s.ws && !s.ws.closed && s.caps && !s.caps.has("open_tab")) return true;
+    return false;
+  }
+
+  private waitForOpenSession(ms: number): Promise<Session | undefined> {
+    const now = this.openSession();
+    if (now) return Promise.resolve(now);
+    return new Promise((resolve) => {
+      const done = (s: Session | undefined): void => {
+        clearTimeout(timer);
+        this.waiters.delete(check);
+        resolve(s);
+      };
+      const check = (): void => {
+        const s = this.openSession();
+        if (s) done(s);
+      };
+      const timer = setTimeout(() => done(undefined), ms);
+      timer.unref?.();
+      this.waiters.add(check);
+    });
+  }
+
+  /**
+   * R99a: opens `rawUrl` in a normal tab of the owner's real browser and attaches it; returns the new pane. A connected
+   * extension with the open_tab capability is asked at once. With none, `launchBrowser` starts the machine's browser and
+   * this waits (waitMs, 45 s) for the extension to connect. Only http and https are opened.
+   */
+  async openTab(rawUrl: string, opts: { launchBrowser?: () => Promise<void>; waitMs?: number } = {}): Promise<ExtPaneView> {
+    let url: string;
+    try {
+      const u = new URL(String(rawUrl ?? "").trim());
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("protocol");
+      url = u.toString();
+    } catch {
+      throw new BrowserExtError("E_BAD_REQUEST", "Only web addresses that start with http:// or https:// can be opened in your browser.");
+    }
+    this.pruneExpired();
+    let s = this.openSession();
+    if (!s) {
+      if (this.hasOldExtension()) throw new BrowserExtError("E_UNAVAILABLE", OPEN_TAB_TOO_OLD);
+      if (opts.launchBrowser) {
+        try {
+          await opts.launchBrowser();
+        } catch (e) {
+          if (e instanceof BrowserExtError) throw e;
+          throw new BrowserExtError("E_UNAVAILABLE", e instanceof Error && e.message ? e.message : "Could not start the browser on this machine.");
+        }
+      }
+      s = await this.waitForOpenSession(opts.waitMs ?? OPEN_TAB_WAIT_MS);
+      if (!s) throw new BrowserExtError("E_UNAVAILABLE", this.hasOldExtension() ? OPEN_TAB_TOO_OLD : OPEN_TAB_NOT_CONNECTED);
+    }
+    const m = await this.request(s, "", { type: "open_tab", url });
+    const tab = (m.tab ?? {}) as Record<string, unknown>;
+    const id = tab.tab_id === undefined || tab.tab_id === null ? "" : String(tab.tab_id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
+    if (!id) throw new BrowserExtError("E_INTERNAL", "the browser opened the tab but did not say which one");
+    // the extension reports tab_attached before the result; a missing one is filled from the result itself
+    if (!s.tabs.has(id)) this.onMessage(s, JSON.stringify({ type: "tab_attached", tab }));
+    if (!s.tabs.has(id)) throw new BrowserExtError("detached", "the browser closed the tab before it could be used");
+    return this.view(s, id);
   }
 
   /** R79: starts CDP Network capture on an attached tab for Learn API. */

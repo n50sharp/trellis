@@ -1,6 +1,7 @@
 // Chrome MV3 service worker: pairing, WebSocket session, and chrome.debugger tab driver.
 
 import { type ChromeApiLike, DebuggerTabDriver } from "./debugger_driver.ts";
+import { openRealTab } from "./open_tab.ts";
 import { type AttachedTabInfo } from "./protocol.ts";
 import { BrowserSessionClient, pairWithNode, type SessionStatus } from "./session_client.ts";
 
@@ -93,6 +94,7 @@ function startSession(cfg: StoredSession): void {
     onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
     onAct: (req) => driver.act(req.tab_id, req.action),
     onShot: (req) => driver.shot(req.tab_id, req.quality),
+    onOpenTab: (req) => openRealTab(chrome, driver, req.url),
     onLearnApiStart: (req) => driver.startNetCapture(req.tab_id, req.origin),
     onLearnApiStop: (req) => driver.stopNetCapture(req.tab_id),
     onLearnRecStart: (req) => driver.startWatchMe(req.tab_id),

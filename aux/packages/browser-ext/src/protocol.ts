@@ -137,6 +137,13 @@ export interface LearnRecStopMsg {
   tab_id: number;
 }
 
+/** R99a: open this address in a normal tab of the owner's real browser and attach it (answered with open_tab_result). */
+export interface OpenTabMsg {
+  type: "open_tab";
+  req_id: string;
+  url: string;
+}
+
 export type NodeToExtMsg =
   | SnapshotRequestMsg
   | ActRequestMsg
@@ -144,16 +151,18 @@ export type NodeToExtMsg =
   | LearnApiStartMsg
   | LearnApiStopMsg
   | LearnRecStartMsg
-  | LearnRecStopMsg;
+  | LearnRecStopMsg
+  | OpenTabMsg;
 
 export type ExtToNodeMsg =
-  /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request, "learn" = R79). An older one sends none. */
+  /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request, "learn" = R79, "open_tab" = R99a open and attach a tab on request). An older one sends none. */
   | { type: "hello"; ext_version: string; browser: string; caps?: string[] }
   | { type: "tab_attached"; tab: AttachedTabInfo }
   | { type: "tab_detached"; tab_id: number }
   | { type: "snapshot_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
   | { type: "act_result"; req_id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } }
   | { type: "shot_result"; req_id: string; ok: boolean; result?: { jpeg_b64: string; w: number; h: number }; error?: { code: string; message: string } }
+  | { type: "open_tab_result"; req_id: string; ok: boolean; tab?: AttachedTabInfo; error?: { code: string; message: string } }
   | { type: "learn_api_start_result"; req_id: string; ok: boolean; error?: { code: string; message: string } }
   | { type: "learn_api_stop_result"; req_id: string; ok: boolean; result?: ExtApiCaptureSummary; error?: { code: string; message: string } }
   | { type: "learn_api_call"; tab_id: number; call: ExtApiCall }

@@ -7,6 +7,7 @@ import {
   createBrowserExtHttp,
   type BrowserExtHttp,
   type ExtPaneEvent,
+  type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
@@ -26,6 +27,46 @@ export interface BrowserExtWiring {
   /** D34/D36: a picture of an attached tab that fits the fleet limit, asked of the extension at stepped quality (40/25/12)
    * like a CDP pane; "waiting" = attached but no picture yet; undefined = no such tab. */
   shot(paneId: string): Promise<{ jpeg: Uint8Array } | "waiting" | undefined>;
+  /**
+   * R99a: opens the address in a normal tab of this machine's real browser and attaches it through the Trellis browser add-on.
+   * With no add-on connected the browser is started first (Edge, then Chrome, in the owner's desktop session) and the add-on is
+   * waited for. Throws a BrowserExtError with a plain message. The overlord's own node and a minion share this one object
+   * (nodeBrowserExt()), so the Open app routes of both reach it.
+   */
+  openTab(url: string): Promise<ExtPaneView>;
+}
+
+/** What startRealBrowser needs of the node's desktop (pane NodeDesktop.launch). */
+export interface BrowserLauncherDesktop {
+  launch?(name: string): Promise<unknown>;
+}
+
+const NO_DESKTOP_BROWSER = "No desktop browser on this machine";
+const REAL_BROWSERS = ["Microsoft Edge", "Google Chrome"] as const;
+
+/**
+ * R99a: starts this machine's real browser in the owner's desktop session through the desktop launcher (R81/R98): the
+ * Start-menu name "Microsoft Edge", else "Google Chrome". A machine with no desktop (the Linux minion container) or with
+ * neither browser answers "No desktop browser on this machine"; any other launcher failure keeps its own plain message.
+ * A browser that started but showed no window in time counts as started (the add-on connects on its own).
+ */
+export async function startRealBrowser(desktop: BrowserLauncherDesktop | null | undefined): Promise<void> {
+  const launch = desktop?.launch;
+  if (!launch) throw new Error(NO_DESKTOP_BROWSER);
+  const errors: Array<Error & { code?: string }> = [];
+  for (const name of REAL_BROWSERS) {
+    try {
+      await launch.call(desktop, name);
+      return;
+    } catch (err) {
+      const e = (err instanceof Error ? err : new Error(String(err))) as Error & { code?: string };
+      if (e.code === "uia_no_window") return;
+      errors.push(e);
+    }
+  }
+  if (errors.every((e) => e.code === "uia_failed")) throw new Error(NO_DESKTOP_BROWSER);
+  const real = errors.find((e) => e.code !== "uia_failed") ?? errors[errors.length - 1]!;
+  throw new Error(real.message || NO_DESKTOP_BROWSER);
 }
 
 /** The node's browser extension, for the fleet pane_op path (list + screenshot work with no CDP pane controller). Set by main.ts. */
@@ -43,6 +84,10 @@ export interface BrowserExtWiringOptions {
   publisher: SerialPublisher;
   onError?: (err: unknown) => void;
   requestTimeoutMs?: number;
+  /** R99a: this node's desktop, to start the real browser (default: panes.ts nodeDesktop; tests pass a fake). */
+  desktop?: () => BrowserLauncherDesktop | null | undefined;
+  /** R99a: how long openTab waits for the add-on of a just-started browser to connect (default 45 s). */
+  openTabWaitMs?: number;
 }
 
 function originOf(url: string): string {
@@ -133,6 +178,16 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   return {
     service,
     http: createBrowserExtHttp(service),
+    openTab(url) {
+      return service.openTab(url, {
+        launchBrowser: async () => {
+          // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
+          const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
+          await startRealBrowser(desktop);
+        },
+        ...(o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
+      });
+    },
     async shot(paneId) {
       if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
       // D36: the live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask

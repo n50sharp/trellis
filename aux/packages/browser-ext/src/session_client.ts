@@ -15,6 +15,7 @@ import {
   type LearnRecStopMsg,
   normalizeNodeOrigin,
   type NodeToExtMsg,
+  type OpenTabMsg,
   type PairResult,
   type ShotRequestMsg,
   type SnapshotRequestMsg,
@@ -86,6 +87,8 @@ export interface BrowserSessionClientOptions {
   onAct: (req: ActRequestMsg) => Promise<unknown>;
   /** D36: a one-off picture at a given quality for the overlord; an extension without it answers E_BAD_REQUEST. */
   onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
+  /** R99a: opens the address in a normal tab of this browser and attaches it; an extension without it answers E_BAD_REQUEST. */
+  onOpenTab?: (req: OpenTabMsg) => Promise<AttachedTabInfo>;
   onLearnApiStart?: (req: LearnApiStartMsg) => Promise<void>;
   onLearnApiStop?: (req: LearnApiStopMsg) => Promise<ExtApiCaptureSummary>;
   onLearnRecStart?: (req: LearnRecStartMsg) => Promise<void>;
@@ -169,6 +172,7 @@ export class BrowserSessionClient {
       const caps = [
         ...(this.opts.onShot ? ["shot"] : []),
         ...(this.opts.onLearnApiStart ? ["learn"] : []),
+        ...(this.opts.onOpenTab ? ["open_tab"] : []),
       ];
       this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome", ...(caps.length ? { caps } : {}) });
       for (const tab of this.opts.getAttachedTabs()) {
@@ -256,6 +260,22 @@ export class BrowserSessionClient {
       } catch (err) {
         this.send({
           type: "act_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "open_tab") {
+      try {
+        if (!this.opts.onOpenTab) throw new ExtError("E_BAD_REQUEST", "this extension cannot open a tab on request");
+        const tab = await this.opts.onOpenTab(msg);
+        this.send({ type: "open_tab_result", req_id: msg.req_id, ok: true, tab });
+      } catch (err) {
+        this.send({
+          type: "open_tab_result",
           req_id: msg.req_id,
           ok: false,
           error: {

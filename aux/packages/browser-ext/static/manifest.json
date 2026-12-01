@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Trellis Browser Extension Beta",
   "short_name": "Trellis beta",
-  "version": "0.1.0",
+  "version": "0.11.4",
   "description": "Attach tabs in your browser so your Trellis beta agent can inspect and act on them with you.",
   "minimum_chrome_version": "116",
   "icons": {
