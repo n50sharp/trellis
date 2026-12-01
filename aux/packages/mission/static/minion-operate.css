@@ -194,6 +194,8 @@ body {
   flex-direction: column;
   border-radius: 10px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  /* R93: 95% solid (5% see-through): the panel colour at alpha 0.95, not opacity, so the text stays fully solid. (the blur from the shared theme .card is not visible behind a 95% solid fill) */
+  background: rgba(46, 29, 20, 0.95);
 }
 
 .menu-group {
@@ -295,6 +297,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  align-self: start;
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--rad);
@@ -328,6 +331,8 @@ body {
 .operate-left.has-maximized.all-minimized,
 .operate-left.has-minimized.all-minimized {
   grid-template-rows: auto;
+  /* R92: with every panel minimized the bar keeps its one-row height at the top; the page background shows below it */
+  align-content: start;
 }
 
 .panel.is-minimized,
@@ -625,6 +630,22 @@ body {
   display: none;
 }
 
+/* D56: a picture of a pane (same rule as the overlord page): letterboxed 16:9, so it never makes or removes a scrollbar */
+.canvas-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
+  object-fit: contain;
+  background: rgb(11, 6, 3);
+  pointer-events: none;
+}
+
+.canvas-shot[hidden] {
+  display: none;
+}
+
 /* R67 empty state: 44px icon ring + the hint line; --text-dim keeps it above WCAG AA on the glass */
 .canvas-empty {
   position: absolute;
@@ -743,11 +764,11 @@ body {
 }
 
 /* Connect my browser (browser extension, card t_67ea0d28) */
-.browser-dialog { max-width: 34rem; }
+.browser-dialog { max-width: min(34rem, calc(100vw - 32px)); }
 .browser-steps { margin: 0.5rem 0 0.75rem 1.1rem; padding: 0; display: grid; gap: 0.4rem; }
 .browser-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0 0 0.5rem; }
 .browser-facts dt { color: var(--muted); }
-.browser-facts dd { margin: 0; }
+.browser-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .browser-ticket { font-size: 1.5rem; letter-spacing: 0.12em; font-weight: 600; }
 .browser-timer { margin-left: 0.5rem; color: var(--muted); font-size: 0.85rem; }
 .browser-status { margin: 0.25rem 0; }

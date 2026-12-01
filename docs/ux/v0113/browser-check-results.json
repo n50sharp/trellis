@@ -1,0 +1,76 @@
+{
+ "overlord-canvas-1440x900": {
+  "scrollbar": false,
+  "viewH": 197,
+  "scrollH": 197,
+  "shotW": 918,
+  "shotH": 197,
+  "viewW": 918,
+  "fit": "contain",
+  "ratio": "16 / 9"
+ },
+ "overlord-menu-1440x900": {
+  "bg": "rgba(46, 29, 20, 0.95)",
+  "opacity": "1",
+  "blur": "blur(14px) saturate(1.18)"
+ },
+ "overlord-minimized-1440x900": {
+  "leftH": 545,
+  "stripH": 43,
+  "stripTop": 0
+ },
+ "minion-dialog-1440x900": {
+  "addrLen": 70,
+  "dialogRight": 930,
+  "addrRight": 876,
+  "overflows": false,
+  "addrLines": 3
+ },
+ "minion-menu-1440x900": {
+  "bg": "rgba(46, 29, 20, 0.95)",
+  "opacity": "1",
+  "blur": "blur(14px) saturate(1.18)"
+ },
+ "minion-minimized-1440x900": {
+  "leftH": 748,
+  "stripH": 43,
+  "stripTop": 0
+ },
+ "overlord-canvas-390x844": {
+  "scrollbar": false,
+  "viewH": 200,
+  "scrollH": 200,
+  "shotW": 356,
+  "shotH": 200,
+  "viewW": 356,
+  "fit": "contain",
+  "ratio": "16 / 9"
+ },
+ "overlord-menu-390x844": {
+  "bg": "rgba(46, 29, 20, 0.95)",
+  "opacity": "1",
+  "blur": "blur(14px) saturate(1.18)"
+ },
+ "overlord-minimized-390x844": {
+  "leftH": 43,
+  "stripH": 43,
+  "stripTop": 0
+ },
+ "minion-dialog-390x844": {
+  "addrLen": 70,
+  "dialogRight": 374,
+  "addrRight": 349,
+  "overflows": false,
+  "addrLines": 3
+ },
+ "minion-menu-390x844": {
+  "bg": "rgba(46, 29, 20, 0.95)",
+  "opacity": "1",
+  "blur": "blur(14px) saturate(1.18)"
+ },
+ "minion-minimized-390x844": {
+  "leftH": 43,
+  "stripH": 43,
+  "stripTop": 0
+ }
+}
