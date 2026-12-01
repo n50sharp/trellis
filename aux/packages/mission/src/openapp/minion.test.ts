@@ -105,3 +105,38 @@ test("an unreachable address keeps the pane: the answer carries the controller's
   assert.deepEqual(r.sent[0]!.payload.open_app_result, { error: { code: "E_UNREACHABLE", message: msg, pane_id: "p-kept" } });
   assertSchema(r.sent[0]!.payload);
 });
+
+test("R99b: open_app with real_browser true calls openTab (without needing panes) and returns its pane", async () => {
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const tabs: string[] = [];
+  const m = createOpenAppMinion({
+    panes: () => null,
+    openTab: async (url) => {
+      tabs.push(url);
+      return { pane_id: "x-9-s1", url, title: "Sign in", source: "browser_ext", opened_by: "alice" };
+    },
+    agent: async () => "ag1",
+    send: async (kind, payload) => { sent.push({ kind, payload }); },
+    onError: (e) => { throw e; },
+  });
+  await m.handle({ request_id: "r10", open_app: { mission_id: "mis1", url: "https://accounts.google.com/", by: "alice", real_browser: true } });
+  assert.deepEqual(tabs, ["https://accounts.google.com/"]);
+  assertSchema(sent[0]!.payload);
+  assert.deepEqual(sent[0]!.payload.open_app_result, {
+    pane_id: "x-9-s1",
+    url: "https://accounts.google.com/",
+    title: "Sign in",
+    source: "browser_ext",
+    opened_by: "alice",
+  });
+
+  const mErr = createOpenAppMinion({
+    panes: () => null,
+    openTab: async () => { throw Object.assign(new Error("No desktop browser on this machine"), { code: "E_UNAVAILABLE" }); },
+    agent: async () => "ag1",
+    send: async (kind, payload) => { sent.push({ kind, payload }); },
+    onError: (e) => { throw e; },
+  });
+  await mErr.handle({ request_id: "r11", open_app: { url: "https://accounts.google.com/", real_browser: true } });
+  assert.deepEqual(sent[1]!.payload.open_app_result, { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
+});

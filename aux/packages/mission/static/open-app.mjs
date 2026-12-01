@@ -95,7 +95,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const apiBase = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const canvas = opts.canvas || "main";
-  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, error: "", errorCode: "", started: "" };
+  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: false, error: "", errorCode: "", started: "" };
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
@@ -132,6 +132,16 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const knownRow = row("Known apps", knownSel, id("known"));
   knownRow.hidden = true;
 
+  const realRow = el(doc, "label", "open-app-allow open-app-real");
+  realRow.setAttribute("for", id("real"));
+  realRow.hidden = true;
+  const realBox = el(doc, "input", "open-app-real-box");
+  realBox.id = id("real");
+  realBox.type = "checkbox";
+  realBox.checked = false;
+  const realText = el(doc, "span", "open-app-real-text", "Open in my real browser");
+  realRow.append(realBox, realText);
+
   const allowRow = el(doc, "label", "open-app-allow");
   allowRow.setAttribute("for", id("allow"));
   allowRow.hidden = true;
@@ -154,7 +164,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const cancelBtn = el(doc, "button", "btn btn-small open-app-cancel", "Cancel");
   cancelBtn.type = "button";
   actions.append(openBtn, cancelBtn);
-  form.append(row("Machine", machineSel, id("machine")), knownRow, row("App", urlIn, id("url")), hintEl, allowRow, startedEl, errorEl, actions);
+  form.append(row("Machine", machineSel, id("machine")), knownRow, row("App", urlIn, id("url")), hintEl, realRow, allowRow, startedEl, errorEl, actions);
   root.append(toggle, closeBtn, form);
   slot.appendChild(root);
 
@@ -164,6 +174,12 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const allowNeeded = () => needsAllow(url(), s.known, s.proto);
 
   function refreshState() {
+    const showReal = isWebAddress(url());
+    realRow.hidden = !showReal;
+    if (!showReal) {
+      realBox.checked = false;
+      s.realBrowser = false;
+    }
     const need = allowNeeded();
     allowRow.hidden = !need;
     if (!need) {
@@ -268,17 +284,18 @@ export function mountOpenApp(doc, slot, opts = {}) {
     s.busy = true;
     s.error = "";
     s.errorCode = "";
-    s.started = "";
+    s.started = web && s.realBrowser ? "Opening in your browser..." : "";
     refreshState();
     try {
       const payload = web
-        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}) }
+        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), ...(s.realBrowser ? { real_browser: true } : {}) }
         : { node_id: node(), desktop_app: val, canvas };
       const out = await postOpenApp(doFetch, apiBase, mission, payload);
       // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked
       const m = s.machines.find((x) => x.node_id === out.node_id) || s.machines.find((x) => x.node_id === node());
       const mName = m ? machineName(m) : out.node_id || node();
       s.busy = false;
+      s.started = "";
       urlIn.value = "";
       const isDesktop = !web || String(out?.pane_id || "").startsWith("desktop:") || Boolean(out?.desktop_app);
       if (isDesktop) {
@@ -303,6 +320,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
       opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: mName, url: out.url, title: out.title || out.url, origin: out.url, ...(out.source ? { source: out.source } : {}), ...(out.opened_by ? { opened_by: out.opened_by } : {}), canvas });
     } catch (err) {
       s.busy = false;
+      s.started = "";
       s.errorCode = err?.code || "";
       s.error = err?.message || String(err);
       // the machine kept the pane although the address was unreachable: hand it over so the canvas says why, not a blank frame
@@ -332,6 +350,10 @@ export function mountOpenApp(doc, slot, opts = {}) {
     s.error = "";
     s.errorCode = "";
     s.started = "";
+    refreshState();
+  });
+  realBox.addEventListener("change", () => {
+    s.realBrowser = realBox.checked === true;
     refreshState();
   });
   allowBox.addEventListener("change", () => {
@@ -364,7 +386,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
     setClosable(on) {
       closeBtn.hidden = !on;
     },
-    state: () => ({ ...s, openDisabled: openBtn.disabled, allowVisible: !allowRow.hidden, allowLabel: allowText.textContent }),
+    state: () => ({ ...s, openDisabled: openBtn.disabled, allowVisible: !allowRow.hidden, allowLabel: allowText.textContent, realBrowserVisible: !realRow.hidden }),
     /** "Try again" on a failed pane: fill the machine and address and submit once more (the old pane is closed first). */
     async retry({ node_id, url: again }) {
       if (!s.open) await open();

@@ -388,3 +388,87 @@ test("R94: Open app button is plain at mount, highlighted while dialog is open, 
   assert.equal(hasHighlight(), false, "plain after clicking outside");
   assert.equal(btn.getAttribute("aria-expanded"), "false");
 });
+
+test("R99b: real-browser checkbox is hidden for desktop names, shown for web addresses, posts real_browser true, shows waiting and error text", async () => {
+  let resolvePost;
+  const r = rig({
+    post: () => new Promise((res) => { resolvePost = res; }),
+  });
+  // Override fetch to support async post
+  const calls = [];
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const opened = [];
+  const h = mountOpenApp(doc, slot, {
+    canvas: "main",
+    getMissionId: () => "mis1",
+    machines: async () => MACHINES,
+    onOpened: (p) => opened.push(p),
+    fetch: async (url, init = {}) => {
+      calls.push({ url, init });
+      if (init.method === "POST") {
+        const out = await new Promise((res) => { resolvePost = res; });
+        return { ok: out.status < 300, status: out.status, json: async () => out.body };
+      }
+      return { ok: true, status: 200, json: async () => ({ apps: KNOWN, open: true }) };
+    },
+  });
+  const q = (cls) => slot.querySelector(`.${cls}`);
+  const type = (v) => { q("open-app-url").value = v; q("open-app-url").dispatch("input"); };
+
+  await h.open();
+  const realRow = q("open-app-real");
+  const realBox = q("open-app-real-box");
+  assert.ok(realRow && realBox, "real-browser checkbox exists");
+  assert.equal(realBox.checked, false, "off by default");
+  assert.equal(realRow.hidden, true, "hidden when address is empty");
+  assert.equal(q("open-app-real-text").textContent, "Open in my real browser");
+
+  type("notepad");
+  assert.equal(realRow.hidden, true, "hidden for desktop app names");
+
+  type("https://accounts.google.com/");
+  assert.equal(realRow.hidden, false, "shown for web addresses");
+
+  realBox.checked = true;
+  realBox.dispatch("change");
+  assert.equal(h.state().realBrowser, true);
+
+  // Switching back to a desktop app hides and resets the checkbox
+  type("calc");
+  assert.equal(realRow.hidden, true);
+  assert.equal(realBox.checked, false);
+
+  type("https://accounts.google.com/");
+  realBox.checked = true;
+  realBox.dispatch("change");
+  q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+
+  assert.equal(q("open-app-started").hidden, false, "waiting text shown while request is in flight");
+  assert.equal(q("open-app-started").textContent, "Opening in your browser...");
+  const sentBody = JSON.parse(calls.find((c) => c.init?.method === "POST").init.body);
+  assert.equal(sentBody.real_browser, true);
+  assert.equal(sentBody.url, "https://accounts.google.com/");
+
+  resolvePost({ status: 200, body: { pane_id: "x-7-s1", node_id: "m1", url: "https://accounts.google.com/", title: "Sign in", source: "browser_ext" } });
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(q("open-app-form").hidden, true, "closes form on success");
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].pane_id, "x-7-s1");
+
+  // Error path: shows server's message and clears waiting text
+  await h.open();
+  type("https://accounts.google.com/");
+  q("open-app-real-box").checked = true;
+  q("open-app-real-box").dispatch("change");
+  q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(q("open-app-started").textContent, "Opening in your browser...");
+  resolvePost({ status: 502, body: { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } } });
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(q("open-app-started").hidden, true, "waiting text cleared on error");
+  assert.equal(q("open-app-error").hidden, false);
+  assert.equal(q("open-app-error").textContent, "No desktop browser on this machine");
+});

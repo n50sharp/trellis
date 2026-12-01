@@ -77,6 +77,8 @@ export interface OpenAppDeps {
   askLocal?: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
   /** R81: starts a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
   askLocalDesktop?: (requestId: string, msg: { open_app?: unknown }) => Promise<MinionAnswer>;
+  /** R99b: opens a web address in this overlord's own real browser via BrowserExtService.openTab. */
+  openLocalTab?: (url: string) => Promise<MinionAnswer>;
   append: (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity?: string }>) => Promise<unknown>;
   permits: PermitStore;
   /** The mission's own web apps (setup systems -> apps); null when the mission does not exist. */
@@ -95,7 +97,7 @@ export interface OpenAppResult {
   url: string;
   /** What the pane is labelled with (the minion's stamp title, else the address). */
   title: string;
-  source: "owner_open_app";
+  source: "owner_open_app" | "browser_ext";
   opened_by: string;
 }
 
@@ -119,7 +121,7 @@ export interface KnownApp {
 }
 
 export interface OpenAppService {
-  open(i: { mission_id: string; node_id: string; url?: unknown; desktop_app?: unknown; allow?: unknown; canvas?: unknown; by: string }): Promise<OpenAppResult | OpenDesktopResult>;
+  open(i: { mission_id: string; node_id: string; url?: unknown; desktop_app?: unknown; allow?: unknown; canvas?: unknown; real_browser?: unknown; by: string }): Promise<OpenAppResult | OpenDesktopResult>;
   close(i: { mission_id: string; node_id: string; pane_id: unknown; by: string }): Promise<{ pane_id: string; node_id: string }>;
   /** Apps already allowed for this machine in this mission, for the form's picker. */
   known(i: { mission_id: string; node_id: string }): Promise<KnownApp[]>;
@@ -147,11 +149,11 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
     if (apps === null) throw new OpenAppError("E_NOT_FOUND", 404, `mission ${id} not found`);
     return apps;
   }
-  async function online(nodeId: unknown): Promise<MachineInfo> {
+  async function online(nodeId: unknown, needLocalPanes = true): Promise<MachineInfo> {
     if (typeof nodeId !== "string" || nodeId.trim() === "") throw new OpenAppError("E_BAD_REQUEST", 400, "node_id is required");
     const m = await d.machine(nodeId);
     if (!m) throw new OpenAppError("E_NOT_FOUND", 404, `machine ${nodeId} is not in this fleet`);
-    if (m.overlord && !d.askLocal) {
+    if (needLocalPanes && m.overlord && !d.askLocal) {
       throw new OpenAppError("E_PANE_UNAVAILABLE", 409, `${m.name} (the main machine) has no browser pane configured; enable [pane] in its core config (enabled = true, browser = <path>) and restart it`);
     }
     if (!m.online) throw new OpenAppError("E_CONFLICT", 409, `${m.name} is offline; try again when it is back`);
@@ -217,8 +219,9 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       const v = validateAppUrl(i.url);
       if (!v.ok) throw new OpenAppError("E_BAD_REQUEST", 400, v.message);
       const app = v.value;
+      const realBrowser = i.real_browser === true;
       const apps = await mission(i.mission_id);
-      const m = await online(i.node_id);
+      const m = await online(i.node_id, !realBrowser);
       const allowedByMission = hostsOf(apps).has(app.key);
       const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);
       const ticked = i.allow === true;
@@ -226,26 +229,45 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
         throw new OpenAppError("E_APPROVAL_REQUIRED", 403, `${app.host} is not allowed on ${m.name} for this mission yet; tick the allow box to open it`);
       }
       let answer: MinionAnswer;
-      try {
-        answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}) } });
-      } catch (err) {
-        throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
+      if (realBrowser && m.overlord) {
+        try {
+          if (d.openLocalTab) {
+            answer = await d.openLocalTab(app.url);
+          } else {
+            const mod = await import("../../../aux-node/src/browser_ext.ts");
+            const ext = mod.nodeBrowserExt();
+            if (!ext) throw new OpenAppError("E_UNAVAILABLE", 503, "this machine has no browser extension service");
+            const p = await ext.openTab(app.url);
+            answer = { pane_id: p.pane_id, url: p.url, title: p.title, source: p.source, opened_by: p.opened_by };
+          }
+        } catch (err) {
+          if (err instanceof OpenAppError) throw err;
+          const code = err && typeof err === "object" && typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "E_OPEN_FAILED";
+          throw new OpenAppError(code, code === "E_BAD_REQUEST" ? 400 : 502, err instanceof Error ? err.message : String(err));
+        }
+      } else {
+        try {
+          answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), ...(realBrowser ? { real_browser: true } : {}) } });
+        } catch (err) {
+          throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
+        }
       }
       if (answer.error || !answer.pane_id) throw failure(m, answer);
       const at = now().toISOString();
       const grant = !proto && ticked && !allowedByMission && !allowedByPermit;
       if (grant) d.permits.add({ mission_id: i.mission_id, node_id: m.node_id, host: app.key, by: i.by, at });
+      const source = answer.source === "browser_ext" ? "browser_ext" : "owner_open_app";
       await d.append([{
         kind: "pane_opened",
         sensitivity: "internal",
         payload: {
-          mission_id: i.mission_id, pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source: "owner_open_app",
+          mission_id: i.mission_id, pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source,
           ...(grant ? { allowed_host: app.key } : {}),
           note: `${i.by} opened ${app.url} on ${m.name}${grant ? `; allowed ${app.key} for this mission` : ""}`,
         },
       }]);
       const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : app.url;
-      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url, title, source: "owner_open_app", opened_by: typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by };
+      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url, title, source, opened_by: typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by };
     },
 
     async close(i) {

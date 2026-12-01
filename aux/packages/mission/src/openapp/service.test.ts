@@ -256,3 +256,39 @@ test("the minion's title, source and opened_by come back in the open-app answer"
     assert.equal(r.events[0].payload.title, "Wiki");
   } finally { await s.close(); }
 });
+
+test("R99b: real_browser on the overlord calls openLocalTab locally (even with askLocal absent) and for a minion forwards real_browser", async () => {
+  const localTabs: string[] = [];
+  const asked: Array<{ node: string; msg: any }> = [];
+  const events: any[] = [];
+  const openApp = createOpenApp({
+    machine: async (id) => (id === "m1.test" ? { node_id: id, name: "build-box", online: true } : id === "ov.test" ? { node_id: id, name: "main-box", online: true, overlord: true } : null),
+    ask: async (node, _rid, msg) => {
+      asked.push({ node, msg });
+      return { pane_id: "x-2-s2", url: msg.open_app.url, title: "Minion Tab", source: "browser_ext", opened_by: "alice" };
+    },
+    openLocalTab: async (url) => {
+      localTabs.push(url);
+      return { pane_id: "x-1-s1", url, title: "Google", source: "browser_ext", opened_by: "alice" };
+    },
+    append: async (e) => { events.push(...e); },
+    permits: createPermitStore(),
+    missionApps: async (id) => (id === "mis1" ? ["https://accounts.google.com"] : null),
+    now: () => new Date("2026-12-01T10:00:00Z"),
+  });
+  const s = await serve({ openApp, asked, local: [], events, permits: createPermitStore() });
+  try {
+    const ov = await s.post("/open-app", { node_id: "ov.test", url: "https://accounts.google.com/", real_browser: true });
+    assert.equal(ov.status, 200, JSON.stringify(ov.body));
+    assert.deepEqual(localTabs, ["https://accounts.google.com/"]);
+    assert.equal(asked.length, 0);
+    assert.deepEqual(ov.body, { pane_id: "x-1-s1", node_id: "ov.test", url: "https://accounts.google.com/", title: "Google", source: "browser_ext", opened_by: "alice" });
+
+    const mn = await s.post("/open-app", { node_id: "m1.test", url: "https://accounts.google.com/", real_browser: true });
+    assert.equal(mn.status, 200, JSON.stringify(mn.body));
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.msg.open_app.real_browser, true);
+    assert.deepEqual(mn.body, { pane_id: "x-2-s2", node_id: "m1.test", url: "https://accounts.google.com/", title: "Minion Tab", source: "browser_ext", opened_by: "alice" });
+    assert.equal(events.length, 2);
+  } finally { await s.close(); }
+});

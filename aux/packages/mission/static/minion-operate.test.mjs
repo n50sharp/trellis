@@ -1129,3 +1129,20 @@ test("R83: Clear finished posts to /tasks/clear, then the list holds only the ru
   assert.equal(d.clearBtn.disabled, true, "nothing finished is left to clear");
   assert.equal(d.older.hidden, true);
 });
+
+test("R99b: localOpenAppFetch forwards real_browser true to /mission/api/minion/open-app when ticked", async () => {
+  const posts = [];
+  const f = localOpenAppFetch(
+    async (u, init) => {
+      posts.push({ url: u, body: JSON.parse(init?.body || "{}") });
+      return { ok: true, status: 200, json: async () => ({ pane_id: "x-1-s1" }) };
+    },
+    () => "n1",
+    () => "Mail",
+  );
+  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/", real_browser: true }) });
+  assert.deepEqual(posts[0], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail", real_browser: true } });
+
+  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/" }) });
+  assert.deepEqual(posts[1], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail" } });
+});

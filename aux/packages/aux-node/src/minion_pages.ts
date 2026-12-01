@@ -146,6 +146,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
+  /** R99b: open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
+  openTab?: (url: string) => Promise<{ pane_id: string; url: string; title: string; source?: string; opened_by?: string }>;
   /** R77: this machine's voice route (/mission/api/voice: socket, status, browser files); default: one on the node's voice pack folder. */
   voice?: import("../../mission/src/voice/server.ts").VoiceServer;
   /** Release version resolver override for GET /mission/api/version (tests). */
@@ -262,6 +264,28 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   };
 
   /** Pane list, Open app / Close app, and the canvas (page, frames, lease, input) of this machine's own panes. */
+  const openRealTab = async (body: Record<string, unknown>, res: http.ServerResponse): Promise<void> => {
+    const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
+    const opener = opts.openTab ?? (await import("./browser_ext.ts").then((m) => {
+      const ext = m.nodeBrowserExt();
+      return ext ? (u: string) => ext.openTab(u) : null;
+    }).catch(() => null));
+    if (!opener) {
+      sendJson(res, 503, { error: { code: "E_UNAVAILABLE", message: "this machine has no browser extension service" } });
+      return;
+    }
+    const out = await opener(String(body.url ?? ""));
+    const title = typeof out.title === "string" && out.title.trim() ? out.title.trim() : typeof body.title === "string" && body.title.trim() ? body.title.trim() : out.url;
+    sendJson(res, 200, {
+      pane_id: out.pane_id,
+      url: out.url,
+      title,
+      node_id: nodeId,
+      source: out.source || "browser_ext",
+      opened_by: out.opened_by || opts.login?.() || "owner",
+    });
+  };
+
   const canvasRoute = async (req: http.IncomingMessage, res: http.ServerResponse, method: string, pathname: string): Promise<boolean> => {
     const host = opts.panesHost!;
     const node = async (): Promise<string> => (await opts.nodeId?.().catch(() => "")) || "local";
@@ -281,6 +305,10 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const body = await readJson(req);
       if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body"), true;
       try {
+        if (body.real_browser === true) {
+          await openRealTab(body, res);
+          return true;
+        }
         const out = body.desktop_app !== undefined && body.desktop_app !== null
           ? await host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" }) // R81: a desktop app, by name
           : await host.open({ url: String(body.url ?? ""), ...(typeof body.title === "string" ? { title: body.title } : {}) });
@@ -361,6 +389,19 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     }
     if (opts.browserExt && (await opts.browserExt.handle(req, res))) return;
     if (opts.panesHost && opts.canvas && (await canvasRoute(req, res, method, pathname))) return;
+    if (pathname === "/mission/api/minion/open-app" && method === "POST") {
+      const body = await readJson(req);
+      if (body && body.real_browser === true) {
+        try {
+          await openRealTab(body, res);
+        } catch (err) {
+          const o = err as { code?: unknown; message?: unknown };
+          const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
+          sendJson(res, code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err) } });
+        }
+        return;
+      }
+    }
     if (pathname === "/mission/api/minion/panes" && method === "GET" && opts.browserExt) {
       const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
       const extPanes = (opts.browserExt.list?.() ?? []).map((p) => ({ ...p, node_id: nodeId }));

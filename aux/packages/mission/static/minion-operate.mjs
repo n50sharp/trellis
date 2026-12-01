@@ -66,7 +66,7 @@ export function localOpenAppFetch(doFetch, getNode, getName) {
       const name = String(getName?.() || "").trim();
       const payload = body.desktop_app !== undefined
         ? { desktop_app: body.desktop_app }
-        : { url: body.url, ...(name ? { title: name } : {}) };
+        : { url: body.url, ...(name ? { title: name } : {}), ...(body.real_browser === true ? { real_browser: true } : {}) };
       return doFetch("/mission/api/minion/open-app", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },

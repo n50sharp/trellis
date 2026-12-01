@@ -63,6 +63,8 @@ export interface OpenAppMinionDeps {
   panes: () => OpenAppPanes | null | undefined;
   /** R81: this node's desktop (Windows only); a getter because it starts with the pane service. */
   desktop?: () => OpenAppDesktop | null | undefined;
+  /** R99b: opens a web address in this machine's real browser via BrowserExtService.openTab. */
+  openTab?: (url: string) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>;
   agent: () => Promise<string | undefined>;
   send: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
   onError: (err: unknown) => void;
@@ -108,6 +110,26 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
         // R81: a desktop app has no address and needs no browser pane controller
         if (open0 && open0.desktop_app !== undefined) {
           return void (await reply({ ...(await startDesktopApp(d.desktop?.(), open0.desktop_app)) }));
+        }
+        // R99b: open in the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller)
+        if (open0 && open0.real_browser === true) {
+          const v = validateAppUrl(open0.url);
+          if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
+          const tabOpener = d.openTab ?? (await import("../../../aux-node/src/browser_ext.ts").then((m) => {
+            const ext = m.nodeBrowserExt();
+            return ext ? (u: string) => ext.openTab(u) : null;
+          }).catch(() => null));
+          if (!tabOpener) return void (await fail("E_UNAVAILABLE", "this machine has no browser extension service"));
+          const opened = await tabOpener(v.value.url);
+          const fallbackTitle = typeof open0.title === "string" && open0.title.trim() ? open0.title.trim() : v.value.host;
+          const finalTitle = typeof opened.title === "string" && opened.title.trim() ? opened.title.trim() : fallbackTitle;
+          return void (await reply({
+            pane_id: opened.pane_id,
+            url: opened.url || v.value.url,
+            title: finalTitle,
+            source: opened.source || "browser_ext",
+            ...(typeof open0.by === "string" ? { opened_by: open0.by } : opened.opened_by ? { opened_by: opened.opened_by } : {}),
+          }));
         }
         const close0 = obj(p.close_app);
         if (close0 && isDesktopPaneId(close0.pane_id)) return void (await fail("E_NOT_SUPPORTED", DESKTOP_CLOSE_MESSAGE));

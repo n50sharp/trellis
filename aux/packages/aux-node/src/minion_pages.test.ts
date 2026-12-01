@@ -517,3 +517,44 @@ test("D41: a Stop that reaches this node closes every approval request still ope
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(approvals.messages()[0]!.approval.state, "cancelled");
 });
+
+test("R99b: POST /mission/api/minion/open-app with real_browser true calls openTab and returns its pane", async () => {
+  const opened: string[] = [];
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    nodeId: async () => "minion-9",
+    openTab: async (url) => {
+      opened.push(url);
+      if (url.includes("fail")) throw Object.assign(new Error("No desktop browser on this machine"), { code: "E_UNAVAILABLE" });
+      return { pane_id: "x-4-s1", url, title: "Google", source: "browser_ext", opened_by: "sam" };
+    },
+  });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+  const ok = await fetch(`${base}/mission/api/minion/open-app`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: "https://accounts.google.com/", real_browser: true }),
+  });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(opened, ["https://accounts.google.com/"]);
+  assert.deepEqual(await ok.json(), {
+    pane_id: "x-4-s1",
+    url: "https://accounts.google.com/",
+    title: "Google",
+    node_id: "minion-9",
+    source: "browser_ext",
+    opened_by: "sam",
+  });
+
+  const bad = await fetch(`${base}/mission/api/minion/open-app`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: "https://fail.example/", real_browser: true }),
+  });
+  assert.equal(bad.status, 502);
+  assert.deepEqual(await bad.json(), { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
+});

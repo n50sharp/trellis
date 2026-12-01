@@ -45,7 +45,7 @@ export async function handleOpenApp(deps: OpenAppApiDeps, req: http.IncomingMess
     if (req.method !== "POST") throw new OpenAppError("E_BAD_REQUEST", 405, "method not allowed");
     const b = await readBody(req);
     if (m[2] === "open-app") {
-      json(res, 200, await deps.openApp.open({ mission_id, node_id: b.node_id as string, url: b.url, desktop_app: b.desktop_app, allow: b.allow, canvas: b.canvas, by: login }));
+      json(res, 200, await deps.openApp.open({ mission_id, node_id: b.node_id as string, url: b.url, desktop_app: b.desktop_app, allow: b.allow, canvas: b.canvas, real_browser: b.real_browser, by: login }));
     } else {
       json(res, 200, await deps.openApp.close({ mission_id, node_id: b.node_id as string, pane_id: b.pane_id, by: login }));
     }
