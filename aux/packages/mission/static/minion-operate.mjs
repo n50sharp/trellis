@@ -395,7 +395,8 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  const owned = (key) => panes.some((p) => paneKey(p) === key && p.opened_by === "owner" && p.source !== "browser_ext");
+  // R96: any pane opened on this machine (by owner, overlord or mission) is closable; attached Chrome tabs stay non-closable.
+  const closable = (key) => panes.some((p) => paneKey(p) === key && p.source !== "browser_ext");
 
   function paintCanvas() {
     if (!dom.picker) return;
@@ -414,7 +415,7 @@ export function mountMinionOperate(opts = {}) {
       }));
       dom.picker.value = selected;
     }
-    openApp?.setClosable(Boolean(selected) && owned(selected));
+    openApp?.setClosable(Boolean(selected) && closable(selected));
     const href = embedHref(selected);
     if (dom.frame) {
       if (href && dom.frame.getAttribute("src") !== href) dom.frame.setAttribute("src", href);
@@ -495,7 +496,7 @@ export function mountMinionOperate(opts = {}) {
 
   async function closeSelected() {
     const id = selected.split("\0")[1];
-    if (!id || !doFetch || !owned(selected)) return;
+    if (!id || !doFetch || !closable(selected)) return;
     try {
       await doFetch("/mission/api/minion/close-app", {
         method: "POST",
@@ -529,16 +530,15 @@ export function mountMinionOperate(opts = {}) {
     });
   }
 
-  // D41: "Watch me" (learn by watching) on this machine's page too, shown in Apprentice mode only (the control hides itself in other
-  // modes). The mode here is the one the overlord set for the mission running on this machine (GET /mission/api/minion/mode, which
-  // mountLearn reads as the mode of mission "minion"). Only an app opened on THIS machine can be watched: a tab the owner attached from
-  // his own Chrome has no pane controller behind it.
+  // R97: Watch/Learn is always shown on the minion page (even when no mission is running or in Operator/Supervisor mode).
+  // Only an app opened on THIS machine can be watched: a tab the owner attached from his own Chrome has no pane controller behind it.
   let learnHandle = null;
   if (dom.learnSlot && opts.mountLearn && doFetch) {
     learnHandle = opts.mountLearn(doc, dom.learnSlot, {
       apiBase: "/mission/api",
       fetch: doFetch,
       missionId: () => "minion",
+      alwaysShow: true,
       getPane: () => {
         const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
         if (!p || p.source === "browser_ext") return null;

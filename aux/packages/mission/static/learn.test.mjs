@@ -10,7 +10,7 @@ import { learnVisible, mountLearn, stepsText } from "./learn.mjs";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
-function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false, setInterval, clearInterval } = {}) {
+function fixture({ mode = "advisor", alwaysShow = false, pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false, setInterval, clearInterval } = {}) {
   const doc = new FakeDocument();
   const slot = doc.createElement("span");
   doc.body.append(slot);
@@ -126,7 +126,7 @@ function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" 
     }
     return json(404, { error: { message: "nope" } });
   };
-  const handle = mountLearn(doc, slot, { fetch, missionId: () => "m1", getPane: () => (pane ? { ...pane, frame } : null), pollMs: 0, setInterval, clearInterval, win: { location: { origin: "http://ui" } } });
+  const handle = mountLearn(doc, slot, { fetch, alwaysShow, missionId: () => "m1", getPane: () => (pane ? { ...pane, frame } : null), pollMs: 0, setInterval, clearInterval, win: { location: { origin: "http://ui" } } });
   return { doc, slot, calls, told, server, handle };
 }
 
@@ -588,4 +588,42 @@ test("R94: step-recording poll clears highlight when state !== 'recording' or GE
   assert.deepEqual(f2.told.at(-1), { m: { type: "trellis-learn", session: "lr-1", on: false }, origin: "http://ui" });
   assert.equal(t2.classList.contains("btn-primary"), false, "plain after state !== 'recording'");
   assert.equal(t2.getAttribute("aria-pressed"), "false");
+});
+
+test("R97: with alwaysShow the slot is visible in every mode and can start/stop; without it only in advisor mode", async () => {
+  for (const mode of ["", "operator", "supervisor", "advisor"]) {
+    const fHidden = fixture({ mode, alwaysShow: false });
+    await flush();
+    assert.equal(fHidden.slot.hidden, mode !== "advisor", `without alwaysShow, mode=${mode || "(empty)"}`);
+
+    const fShown = fixture({ mode, alwaysShow: true });
+    await flush();
+    assert.equal(fShown.slot.hidden, false, `with alwaysShow, mode=${mode || "(empty)"} is visible`);
+  }
+
+  // Starts and stops a Watch/Learn session even when mode is empty or operator
+  const f = fixture({ mode: "", alwaysShow: true });
+  await flush();
+  const toggle = q(f.slot, ".learn-toggle");
+  toggle.click();
+  await flush();
+  await flush();
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/start")), "starts step recording in empty mode");
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/api/start")), "starts data-call capture in empty mode");
+  q(f.slot, ".learn-stop").click();
+  await flush();
+  await flush();
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/lr-1/stop")), "stops step recording in empty mode");
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/api/stop")), "stops data-call capture in empty mode");
+
+  // With nothing to watch, button stays visible and says why when clicked
+  const fNoPane = fixture({ mode: "operator", alwaysShow: true, pane: null });
+  await flush();
+  assert.equal(fNoPane.slot.hidden, false);
+  q(fNoPane.slot, ".learn-toggle").click();
+  await flush();
+  assert.equal(fNoPane.slot.hidden, false);
+  assert.equal(q(fNoPane.slot, ".learn-panel").hidden, false);
+  assert.match(q(fNoPane.slot, ".learn-app").textContent, /Open an app on this machine in the canvas first/);
+  assert.equal(q(fNoPane.slot, ".learn-start-btn").disabled, true);
 });

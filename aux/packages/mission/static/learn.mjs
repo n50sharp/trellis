@@ -63,6 +63,8 @@ export function mountLearn(doc, slot, ctx = {}) {
   const startTimer = ctx.setInterval ?? (typeof setInterval === "function" ? setInterval.bind(globalThis) : null);
   const stopTimer = ctx.clearInterval ?? (typeof clearInterval === "function" ? clearInterval.bind(globalThis) : null);
   const pollMs = ctx.pollMs ?? 8000;
+  const alwaysShow = Boolean(ctx.alwaysShow);
+  const isVisible = (mode = st.mode) => alwaysShow || learnVisible(mode);
 
   const st = {
     mode: "",
@@ -82,6 +84,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     msgTone: "",
   };
   let destroyed = false;
+  let loadedOnce = false;
   let recTimer = null;
   let apiTimer = null;
   let unsubMode = null;
@@ -455,7 +458,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   function render() {
-    const visible = learnVisible(st.mode);
+    const visible = isVisible();
     const live = Boolean(st.rec || st.apiRec);
     slot.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(st.open && visible));
@@ -486,15 +489,15 @@ export function mountLearn(doc, slot, ctx = {}) {
 
   async function applyModeData(data) {
     const next = typeof data?.mode === "string" ? data.mode : "";
-    if (next !== st.mode) {
-      st.mode = next;
-      // leaving Apprentice mode ends any active recording without saving it
-      if (!learnVisible(next) && (st.rec || st.apiRec)) await cancel(true);
-      if (learnVisible(next)) {
+    const changed = next !== st.mode;
+    st.mode = next;
+    // leaving Apprentice mode ends any active recording without saving it (unless alwaysShow keeps it open)
+    if (!isVisible(next) && (st.rec || st.apiRec)) await cancel(true);
+    if (isVisible(next)) {
+      if (changed || !loadedOnce) {
+        loadedOnce = true;
         await refreshSkills();
-        await refreshApiStatus();
       }
-    } else if (learnVisible(next)) {
       await refreshApiStatus();
     }
     if (!destroyed) render();
@@ -543,7 +546,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   async function refreshApiStatus() {
-    if (!doFetch || destroyed || !learnVisible(st.mode)) return;
+    if (!doFetch || destroyed || !isVisible()) return;
     const pane = paneNow();
     try {
       const qs = pane?.pane_id ? `?pane_id=${encodeURIComponent(pane.pane_id)}` : "";

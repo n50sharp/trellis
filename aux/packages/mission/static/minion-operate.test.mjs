@@ -301,14 +301,16 @@ test("Open app... mounts open-app.mjs on a local adapter: this machine only, the
   assert.equal(out.ok, true);
   const post = f.calls.find((c) => c.method === "POST" && c.url === "/mission/api/minion/open-app");
   assert.deepEqual(post.body, { url: "http://127.0.0.1:9/", title: "Nine" });
-  // opened: the new pane is selected at once; owner panes are closable, the overlord's are not
+  // opened: the new pane is selected at once; R96: any pane on this machine (owner, overlord, mission) is closable
   state.panes = [{ pane_id: "p9", node_id: "n-1", title: "Nine", url: "http://127.0.0.1:9/", opened_by: "owner" }, ...PANES];
   await mounted.o.onOpened({ pane_id: "p9", node_id: "n-1" });
   assert.equal(page.state().selected, "n-1\0p9");
   assert.equal(mounted.closable, true);
-  d.picker.value = "n-1\0p2"; // the overlord's pane: no Close app
+  d.picker.value = "n-1\0p2"; // the overlord's pane: R96 shows Close app and posts close-app with p2
   d.picker.dispatch("change");
-  assert.equal(mounted.closable, false);
+  assert.equal(mounted.closable, true);
+  await mounted.o.onClose();
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/minion/close-app" && c.body.pane_id === "p2"));
   d.picker.value = "n-1\0p3";
   d.picker.dispatch("change");
   assert.equal(mounted.closable, true);
@@ -987,11 +989,17 @@ test("R80 the Agent Chat on the minion page keeps polling while idle, so a new a
 
 // ---- D41: "Watch me" on the minion page ---------------------------------------------------------------------------
 
-test("D41 minion-operate.html: the Watch me slot sits in the Main Canvas header and learn.css is linked", () => {
+test("R96/R97 minion-operate.html: Main Canvas header follows the overlord's order (picker, Watch/Learn, name, Open app, size) and links learn.css", () => {
   const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
   assert.match(html, /<span id="learn-slot-main" class="learn-slot" hidden><\/span>/);
   assert.match(html, /href="\.\/learn\.css"/);
-  assert.ok(html.indexOf('id="learn-slot-main"') > html.indexOf('id="open-app-slot"') && html.indexOf('id="learn-slot-main"') < html.indexOf('id="canvas-view-main"'), "in the canvas header, after Open app...");
+  const pickerIdx = html.indexOf('id="pane-picker"');
+  const learnIdx = html.indexOf('id="learn-slot-main"');
+  const nameIdx = html.indexOf('id="open-app-name"');
+  const openIdx = html.indexOf('id="open-app-slot"');
+  const sizeIdx = html.indexOf('id="card-size-slot-main"');
+  const viewIdx = html.indexOf('id="canvas-view-main"');
+  assert.ok(pickerIdx > 0 && pickerIdx < learnIdx && learnIdx < nameIdx && nameIdx < openIdx && openIdx < sizeIdx && sizeIdx < viewIdx, "header order: picker, learn-slot, name, open-app-slot, size");
   assert.match(readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8"), /import\("\.\/learn\.mjs"\)/);
 });
 
@@ -1056,13 +1064,20 @@ test("D41: with the real learn.mjs the control shows in Apprentice mode only and
   assert.match(d.learnSlot.querySelector(".learn-rec-status").textContent, /Watching: /);
   page.close();
 
-  // another mode: the control is not there
+  // R97: another mode (or empty mode): the control stays visible and can watch
   const d2 = makeDom();
   mode = { mode: "operator", label: "Operator", mission_id: "m-1", rule: "r", run_approval: false };
   const page2 = mountMinionOperate({ doc: d2.doc, fetch: f, pollMs: 0, mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }) });
   await page2.ready;
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(d2.learnSlot.hidden, true);
+  assert.equal(d2.learnSlot.hidden, false, "R97: Watch/Learn is visible in Operator mode too");
+  // No pane selected: clicking Watch/Learn keeps it visible and says why
+  d2.picker.value = "";
+  d2.picker.dispatch("change");
+  d2.learnSlot.querySelector(".learn-toggle").click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(d2.learnSlot.hidden, false);
+  assert.match(d2.learnSlot.querySelector(".learn-app").textContent, /Open an app on this machine in the canvas first/);
   page2.close();
 });
 
