@@ -338,7 +338,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       if (!sendStaticFile(req, res, path.join(staticDir, "context-meter.mjs"), "text/javascript; charset=utf-8")) json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
     }
-    if ((m === "GET" || m === "HEAD") && /^\/mission\/static\/(terminal\.mjs|terminal\.css|minion-terminal\.mjs|operate\.html|minion-operate\.html)$/.test(p)) {
+    if ((m === "GET" || m === "HEAD") && /^\/mission\/static\/(terminal\.mjs|terminal\.css|minion-terminal\.mjs|operate\.html|minion-operate\.html|voice\.mjs|voice-player\.mjs|voice\.css)$/.test(p)) {
       const name = p.slice("/mission/static/".length);
       // the Operation page stays behind setup: before setup_complete the page server redirects to the current step
       if (name.endsWith(".html") && !(await flow()).setup_complete) return false;

@@ -42,6 +42,9 @@ const PAGES: Record<string, string> = {
   "flow-nav.mjs": "flow-nav.mjs", // replaced by the minion bar (MINION_UI_FILES): Welcome, Join, Operation
   "flow-nav.css": "flow-nav.css",
   "assist-panel.mjs": "assist-panel.mjs",
+  "voice.mjs": "voice.mjs", // R77: Agent Chat Talk button (browser VAD + voice socket)
+  "voice-player.mjs": "voice-player.mjs", // R77: imported by voice.mjs
+  "voice.css": "voice.css", // R77: voice button & status styles
   "card-size.mjs": "card-size.mjs", // R64: minion-operate.mjs imports it for the panel minimize / maximize buttons
   "pane-label.mjs": "pane-label.mjs", // D49: shared pane picker labels
   "open-app.mjs": "open-app.mjs", // the Open app... widget of the overlord Operation page, on a local adapter

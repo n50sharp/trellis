@@ -5,7 +5,36 @@
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
+import { createVoice, splitSentences } from "./voice.mjs";
+
 const API_BASE = "/mission/api";
+
+function ensureVoiceCss(doc) {
+  if (!doc?.head || typeof doc.createElement !== "function") return;
+  if (doc.querySelector?.('link[data-trellis-voice-css="1"]')) return;
+  const href = import.meta?.url ? new URL("./voice.css", import.meta.url).href : "/mission/static/voice.css";
+  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
+  const link = doc.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  link.setAttribute("data-trellis-voice-css", "1");
+  doc.head.append(link);
+}
+
+function detectReplyLang(text) {
+  return /[\u4e00-\u9fff]/.test(String(text || "")) ? "zh" : "en";
+}
+
+function pickBrowserVoice(voices, lang) {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+  const prefix = lang === "zh" ? "zh" : "en";
+  const matching = voices.filter((v) => String(v?.lang || "").toLowerCase().startsWith(prefix));
+  if (matching.length === 0) return null;
+  if (lang === "zh") {
+    return matching.find((v) => String(v.lang).toLowerCase() === "zh-cn") || matching[0];
+  }
+  return matching.find((v) => v.default) || matching.find((v) => String(v.lang).toLowerCase() === "en-us") || matching[0];
+}
 
 const SAMPLE_MESSAGES = {
   mission: [
@@ -98,6 +127,10 @@ function buildAssistUrl(base, screen, missionId) {
  */
 export function mountAssist(el, opts = {}) {
   const doc = opts.doc ?? el.ownerDocument;
+  ensureVoiceCss(doc);
+  const win = opts.win ?? doc?.defaultView ?? globalThis.window ?? globalThis;
+  const synth = opts.speechSynthesis ?? win?.speechSynthesis ?? null;
+  const UtteranceCtor = opts.SpeechSynthesisUtterance ?? win?.SpeechSynthesisUtterance ?? globalThis.SpeechSynthesisUtterance ?? null;
   const base = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   let screen = opts.screen ?? "mission";
@@ -205,15 +238,30 @@ export function mountAssist(el, opts = {}) {
   sendBtn.setAttribute("title", "Send message (Enter)");
   sendBtn.type = "submit";
   sendBtn.disabled = true; // R58: nothing to send yet
+  const talkBtn = node(doc, "button", "btn voice-btn assist-voice-talk", "Talk");
+  talkBtn.type = "button";
+  talkBtn.setAttribute("aria-pressed", "false");
+  talkBtn.hidden = true;
+  const muteBtn = node(doc, "button", "btn voice-btn assist-voice-mute", "Mute mic");
+  muteBtn.type = "button";
+  muteBtn.setAttribute("aria-pressed", "false");
+  muteBtn.hidden = true;
+  const voiceStatus = node(doc, "span", "voice-status assist-voice-status");
+  voiceStatus.setAttribute("aria-live", "polite");
+  voiceStatus.hidden = true;
+  const voiceRow = node(doc, "div", "assist-voice-row voice-bar");
+  voiceRow.hidden = true;
+  voiceRow.append(muteBtn, voiceStatus);
+
   const mentionHint = node(doc, "p", "assist-mention-hint");
   mentionHint.hidden = true;
   const mentionList = node(doc, "ul", "assist-mention-list");
   mentionList.setAttribute("role", "listbox");
   mentionList.setAttribute("aria-label", "Agents");
   mentionList.hidden = true;
-  form.append(mentionList, input, sendBtn);
+  form.append(mentionList, input, sendBtn, talkBtn);
 
-  el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form, mentionHint);
+  el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
   el.dataset.assistMounted = "1";
 
   // R58: Send is off while the input is empty or a send is in flight
@@ -330,6 +378,13 @@ export function mountAssist(el, opts = {}) {
     if (msg.unavailable) item.classList.add("assist-msg-unavailable");
 
     if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg));
+    if (role === "owner" && msg.spoken) {
+      item.classList.add("assist-msg-spoken");
+      const mic = node(doc, "span", "assist-msg-mic", "🎙");
+      mic.setAttribute("title", "Spoken");
+      mic.setAttribute("aria-label", "Spoken");
+      item.append(mic);
+    }
     const textEl = node(doc, "p", "assist-msg-text", role === "agent" ? friendlyText(msg.text ?? "") : (msg.text ?? ""));
     if (msg.unavailable) {
       textEl.append(" ");
@@ -464,6 +519,257 @@ export function mountAssist(el, opts = {}) {
     await pollApprovals();
   }
 
+  // ---- R77: Voice (browser Silero VAD + SenseVoice STT, browser speechSynthesis TTS) ----
+  let talking = false;
+  let voiceMuted = false;
+  let voiceCtrl = null;
+  let pendingSpokenReply = false;
+  let speakToken = 0;
+  let speakingCount = 0;
+  const warnedNoVoiceLangs = new Set();
+  let lastAgentBusy = false;
+  let lastToolStatus = null;
+
+  const voiceHooks = {
+    beforeSend: opts.voiceHooks?.beforeSend ?? opts.beforeSend ?? null,
+    onReply: opts.voiceHooks?.onReply ?? opts.onReply ?? null,
+    onAgentBusy: opts.voiceHooks?.onAgentBusy ?? opts.onAgentBusy ?? null,
+    onToolStatus: opts.voiceHooks?.onToolStatus ?? opts.onToolStatus ?? null,
+    onAnnouncement: opts.voiceHooks?.onAnnouncement ?? opts.onAnnouncement ?? null,
+  };
+
+  function emitAgentBusy(busy) {
+    const next = Boolean(busy);
+    if (next === lastAgentBusy) return;
+    lastAgentBusy = next;
+    try { voiceHooks.onAgentBusy?.(next); } catch {}
+    try { voiceCtrl?.onAgentBusy?.(next); } catch {}
+  }
+
+  function emitToolStatus(name) {
+    const next = name ? String(name) : null;
+    if (next === lastToolStatus) return;
+    lastToolStatus = next;
+    try { voiceHooks.onToolStatus?.(next); } catch {}
+    try { voiceCtrl?.onToolStatus?.(next); } catch {}
+  }
+
+  function emitReply(text) {
+    if (!text) return;
+    try { voiceHooks.onReply?.(text); } catch {}
+    try { voiceCtrl?.onReply?.(text); } catch {}
+  }
+
+  function emitAnnouncement(text) {
+    if (!text) return;
+    try { voiceHooks.onAnnouncement?.(text); } catch {}
+    try { voiceCtrl?.onAnnouncement?.(text); } catch {}
+  }
+
+  function applyBeforeSend(text) {
+    let out = text;
+    if (typeof voiceHooks.beforeSend === "function") {
+      try { out = voiceHooks.beforeSend(out); } catch {}
+    }
+    if (typeof voiceCtrl?.beforeSend === "function") {
+      try { out = voiceCtrl.beforeSend(out); } catch {}
+    }
+    return out;
+  }
+
+  function setVoiceUi(nextState, reason) {
+    const labels = {
+      listening: "Listening",
+      "hearing you": "Listening",
+      thinking: "Thinking",
+      speaking: "Speaking",
+      muted: "Muted",
+    };
+    const isError = nextState === "error";
+    const text = isError ? String(reason || "Voice error") : (labels[nextState] ?? "");
+    voiceStatus.dataset.voiceState = nextState || "off";
+    voiceStatus.textContent = text;
+    if (talking) {
+      voiceRow.hidden = false;
+      voiceStatus.hidden = !text;
+      muteBtn.hidden = false;
+    } else if (isError) {
+      voiceRow.hidden = false;
+      voiceStatus.hidden = false;
+      muteBtn.hidden = true;
+    } else {
+      voiceRow.hidden = true;
+      voiceStatus.hidden = true;
+      muteBtn.hidden = true;
+    }
+  }
+
+  function cancelSpeech() {
+    speakToken += 1;
+    speakingCount = 0;
+    if (synth && typeof synth.cancel === "function") {
+      try { synth.cancel(); } catch {}
+    }
+  }
+
+  function speakReply(text) {
+    const sentences = splitSentences(text);
+    if (sentences.length === 0) {
+      if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
+      return;
+    }
+    const replyLang = detectReplyLang(text);
+    const voices = synth && typeof synth.getVoices === "function" ? synth.getVoices() : [];
+    const chosenVoice = pickBrowserVoice(voices, replyLang);
+    if (!synth || typeof synth.speak !== "function" || !UtteranceCtor || !chosenVoice) {
+      if (!warnedNoVoiceLangs.has(replyLang)) {
+        warnedNoVoiceLangs.add(replyLang);
+        const langLabel = replyLang === "zh" ? "Chinese" : "English";
+        setVoiceUi("error", `No browser voice for ${langLabel} — showing text only`);
+      } else if (talking) {
+        setVoiceUi(voiceMuted ? "muted" : "listening");
+      }
+      return;
+    }
+
+    const token = ++speakToken;
+    speakingCount = sentences.length;
+    setVoiceUi("speaking");
+    for (const sentence of sentences) {
+      const u = new UtteranceCtor(sentence);
+      u.lang = chosenVoice.lang || (replyLang === "zh" ? "zh-CN" : "en-US");
+      u.voice = chosenVoice;
+      const done = () => {
+        if (token !== speakToken) return;
+        speakingCount = Math.max(0, speakingCount - 1);
+        if (speakingCount === 0 && talking) {
+          setVoiceUi(voiceMuted ? "muted" : "listening");
+        }
+      };
+      u.onend = done;
+      u.onerror = done;
+      synth.speak(u);
+    }
+  }
+
+  function stopTalking() {
+    talking = false;
+    voiceMuted = false;
+    pendingSpokenReply = false;
+    cancelSpeech();
+    talkBtn.textContent = "Talk";
+    talkBtn.setAttribute("aria-pressed", "false");
+    muteBtn.textContent = "Mute mic";
+    muteBtn.setAttribute("aria-pressed", "false");
+    try { voiceCtrl?.stop?.(); } catch {}
+    setVoiceUi("off");
+  }
+
+  async function startTalking() {
+    if (talking || closed) return;
+    talking = true;
+    voiceMuted = false;
+    talkBtn.textContent = "Stop talking";
+    talkBtn.setAttribute("aria-pressed", "true");
+    muteBtn.textContent = "Mute mic";
+    muteBtn.setAttribute("aria-pressed", "false");
+    setVoiceUi("listening");
+
+    if (!voiceCtrl) {
+      const loc = win?.location;
+      const proto = loc?.protocol === "https:" ? "wss:" : "ws:";
+      const host = loc?.host || "127.0.0.1";
+      const wsUrl = opts.voiceWsUrl ?? `${proto}//${host}${base}/voice`;
+      const assetsBase = opts.voiceAssetsBase ?? `${base}/voice/assets`;
+      const makeVoice = opts.createVoice ?? createVoice;
+      voiceCtrl = makeVoice({
+        doc,
+        win,
+        wsUrl,
+        assetsBase,
+        lang: "auto",
+        onState: (nextState, reason) => {
+          if (nextState === "error") {
+            talking = false;
+            voiceMuted = false;
+            pendingSpokenReply = false;
+            cancelSpeech();
+            talkBtn.textContent = "Talk";
+            talkBtn.setAttribute("aria-pressed", "false");
+            setVoiceUi("error", reason);
+            return;
+          }
+          if (!talking) return;
+          if (nextState === "off") {
+            stopTalking();
+            return;
+          }
+          if (speakingCount > 0 && (nextState === "listening" || nextState === "muted")) return;
+          setVoiceUi(nextState, reason);
+        },
+        onTranscript: (text) => {
+          if (!talking || closed) return;
+          const raw = String(text ?? "").trim();
+          if (!raw) {
+            setVoiceUi(voiceMuted ? "muted" : "listening");
+            return;
+          }
+          const filtered = applyBeforeSend(raw);
+          const finalText = String(filtered ?? "").trim();
+          if (!finalText) {
+            setVoiceUi(voiceMuted ? "muted" : "listening");
+            return;
+          }
+          void submitPrompt(finalText, { spoken: true });
+        },
+      });
+    }
+    await voiceCtrl.start();
+  }
+
+  talkBtn.addEventListener("click", (ev) => {
+    ev.preventDefault?.();
+    if (talking) stopTalking();
+    else void startTalking();
+  });
+
+  muteBtn.addEventListener("click", (ev) => {
+    ev.preventDefault?.();
+    if (!talking || !voiceCtrl) return;
+    voiceMuted = !voiceMuted;
+    muteBtn.textContent = voiceMuted ? "Unmute mic" : "Mute mic";
+    muteBtn.setAttribute("aria-pressed", voiceMuted ? "true" : "false");
+    voiceCtrl.mute(voiceMuted);
+  });
+
+  async function loadVoiceStatus() {
+    if (!doFetch) {
+      talkBtn.hidden = true;
+      talkBtn.setAttribute("title", "Voice is not available");
+      return;
+    }
+    try {
+      const res = await doFetch(`${base}/voice/status`, { headers: { Accept: "application/json" } });
+      if (!res.ok) {
+        talkBtn.hidden = true;
+        talkBtn.setAttribute("title", "Voice is not available");
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (data?.available) {
+        talkBtn.hidden = false;
+        talkBtn.title = "";
+        talkBtn.removeAttribute?.("title");
+      } else {
+        talkBtn.hidden = true;
+        talkBtn.setAttribute("title", String(data?.reason || "Voice is not available"));
+      }
+    } catch {
+      talkBtn.hidden = true;
+      talkBtn.setAttribute("title", "Voice is not available");
+    }
+  }
+
   /** Takes the approval messages of the server history into the log (new ones added, known ones updated). */
   async function applyAssistPoll(data) {
     if (closed) return;
@@ -477,6 +783,8 @@ export function mountAssist(el, opts = {}) {
         remoteWorking = rw;
         changed = true;
       }
+      emitAgentBusy(waiting || remoteWorking);
+      if (data && "tool" in data) emitToolStatus(data.tool);
       // R44: lines another screen (or the agent) added show here without a reload; ours keep their place
       const rest = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.msg_id && !m.approval) : [];
       for (const m of rest) {
@@ -488,6 +796,15 @@ export function mountAssist(el, opts = {}) {
         }
         messages.push(m);
         changed = true;
+        if (m.kind === "announcement" || m.announcement) {
+          emitAnnouncement(m.text);
+        } else if (m.role === "agent" && m.text) {
+          emitReply(m.text);
+          if (talking && pendingSpokenReply) {
+            pendingSpokenReply = false;
+            speakReply(m.text);
+          }
+        }
       }
       if (changed) messages.sort((x, y) => String(x.at ?? "").localeCompare(String(y.at ?? "")));
       for (const m of fresh) {
@@ -822,6 +1139,11 @@ export function mountAssist(el, opts = {}) {
         if (messages.some((x) => x.msg_id === id)) continue;
         messages.push({ msg_id: id, role: "agent", agentName: talkTo.name, text: m.text, at: m.at ?? "" });
         changed = true;
+        emitReply(m.text);
+        if (talking && pendingSpokenReply) {
+          pendingSpokenReply = false;
+          speakReply(m.text);
+        }
       }
       return changed;
     } catch {
@@ -829,12 +1151,12 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
-  async function sendToTask(text, resume) {
+  async function sendToTask(text, resume, spoken = false) {
     const agent = talkTo;
     errorLine.textContent = "";
     resumeRow.hidden = true;
     offerResume = null;
-    if (!resume) messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
+    if (!resume) messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), at: new Date().toISOString() });
     draw();
     try {
       const res = await (missionId
@@ -875,8 +1197,10 @@ export function mountAssist(el, opts = {}) {
         }
         setStatus("error");
       } else {
-        input.value = "";
-        resizeInput();
+        if (!spoken) {
+          input.value = "";
+          resizeInput();
+        }
         setStatus("ok");
         messages.push({ msg_id: `sent-${Date.now()}`, role: "agent", agentName: agent.name, text: resume ? `started again and sent to ${agent.name}` : `sent to ${agent.name}`, at: new Date().toISOString() });
         void loadAgents(true);
@@ -1038,9 +1362,9 @@ export function mountAssist(el, opts = {}) {
     return known ? { id: m[1], rest: m[2].trim() } : null;
   }
 
-  async function sendToAgent(text, target) {
+  async function sendToAgent(text, target, spoken = false) {
     errorLine.textContent = "";
-    messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
+    messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), at: new Date().toISOString() });
     draw();
     try {
       const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, {
@@ -1054,8 +1378,10 @@ export function mountAssist(el, opts = {}) {
         errorLine.textContent = errBody?.error?.message ?? errBody?.message ?? `HTTP ${res.status}`;
         setStatus("error");
       } else {
-        input.value = "";
-        resizeInput();
+        if (!spoken) {
+          input.value = "";
+          resizeInput();
+        }
         setStatus("ok");
         messages.push({ msg_id: `sent-${Date.now()}`, role: "agent", text: `sent to @${target.id}`, at: new Date().toISOString() });
       }
@@ -1067,16 +1393,17 @@ export function mountAssist(el, opts = {}) {
     draw();
   }
 
-  async function submitPrompt() {
-    const text = input.value?.trim?.() ?? "";
+  async function submitPrompt(overrideText, { spoken = false } = {}) {
+    const text = typeof overrideText === "string" ? overrideText.trim() : (input.value?.trim?.() ?? "");
     if (!text || sending || !doFetch) return;
-    closeMentions();
+    if (!spoken) closeMentions();
 
+    pendingSpokenReply = Boolean(spoken);
     sending = true;
     const machineByHandle = (h) => assistTargets.find((t) => t.kind === "machine" && (t.node === h || t.name === h || t.name === `${h} agent` || handleOf(targetLabel(t)) === h.toLowerCase()));
     if (text.startsWith("@") && missionId && !machineByHandle(/^@([^\s@]*)/.exec(text)?.[1] ?? "")) {
       const target = await agentTarget(text);
-      if (target) return sendToAgent(text, target);
+      if (target) return sendToAgent(text, target, spoken);
     }
     // "@effibit01 text" reaches that machine's own agent; the picker's choice does the same for every message
     let toAssist = talkTo?.assist ? talkTo : null;
@@ -1089,11 +1416,12 @@ export function mountAssist(el, opts = {}) {
         sendText = at[2].trim();
       }
     }
-    if (!toAssist && talkTo && !talkTo.assist && (missionId || minionAgents)) return sendToTask(text, false);
+    if (!toAssist && talkTo && !talkTo.assist && (missionId || minionAgents)) return sendToTask(text, false, spoken);
 
     waiting = true;
+    emitAgentBusy(true);
     errorLine.textContent = "";
-    messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, at: new Date().toISOString() });
+    messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), at: new Date().toISOString() });
     setStatus("wait");
     draw();
     schedulePoll();
@@ -1125,6 +1453,9 @@ export function mountAssist(el, opts = {}) {
         const msg = errBody?.error?.message ?? `HTTP ${res.status}`;
         waiting = false;
         sending = false;
+        pendingSpokenReply = false;
+        emitAgentBusy(remoteWorking);
+        if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
         setStatus("error");
         if (code === "E_UNAVAILABLE") {
           messages.push({
@@ -1144,26 +1475,46 @@ export function mountAssist(el, opts = {}) {
       const data = await res.json();
       waiting = false;
       sending = false;
-      input.value = "";
-      resizeInput();
+      emitAgentBusy(remoteWorking);
+      if (data && "tool" in data) emitToolStatus(data.tool);
+      if (!spoken) {
+        input.value = "";
+        resizeInput();
+      }
       sampleTag.hidden = true;
       setStatus("ok");
       const replyId = data?.msg_id ?? `agent-${Date.now()}`;
+      const replyText = data?.say ?? "";
       // a poll may have brought this reply in already (another screen's poll or ours)
       if (!messages.some((m) => m.msg_id === replyId)) {
         messages.push({
           msg_id: replyId,
           role: "agent",
           ...(toAssist ? { agentName: targetLabel(toAssist) } : {}),
-          text: data?.say ?? "",
+          text: replyText,
           patch: data?.patch ?? null,
           at: new Date().toISOString(),
         });
+        if (replyText) {
+          emitReply(replyText);
+          if (talking && pendingSpokenReply) {
+            pendingSpokenReply = false;
+            speakReply(replyText);
+          } else if (talking) {
+            setVoiceUi(voiceMuted ? "muted" : "listening");
+          }
+        } else if (talking) {
+          pendingSpokenReply = false;
+          setVoiceUi(voiceMuted ? "muted" : "listening");
+        }
       }
       draw();
     } catch (err) {
       waiting = false;
       sending = false;
+      pendingSpokenReply = false;
+      emitAgentBusy(remoteWorking);
+      if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
       setStatus("error");
       errorLine.textContent = err?.message ?? String(err);
       draw();
@@ -1279,7 +1630,7 @@ export function mountAssist(el, opts = {}) {
     pinBox.replaceChildren(node(doc, "span", "assist-pin-text", "Waiting for you: check the goals and press Complete."), open);
   }
 
-  const ready = Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
+  const ready = Promise.all([refresh(), loadAgents(false), loadVoiceStatus()]).then(() => undefined);
 
   return {
     ready,
@@ -1305,6 +1656,7 @@ export function mountAssist(el, opts = {}) {
     },
     close() {
       closed = true;
+      stopTalking();
       if (pollTimer !== null) {
         clearTimeout(pollTimer);
         pollTimer = null;

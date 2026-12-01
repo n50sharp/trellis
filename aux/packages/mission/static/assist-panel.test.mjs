@@ -70,7 +70,7 @@ test("history render loads GET /mission/api/assist and sets status dot green", a
   });
   await panel.ready;
 
-  const assistCalls = calls.filter((c) => !c.url.endsWith("/chat/agents") && !c.url.includes("/assist/talk"));
+  const assistCalls = calls.filter((c) => !c.url.endsWith("/chat/agents") && !c.url.includes("/assist/talk") && !c.url.includes("/voice/status"));
   assert.equal(assistCalls.length, 1);
   assert.equal(assistCalls[0].method, "GET");
   const msgs = host.querySelectorAll(".assist-msg");
@@ -1689,4 +1689,268 @@ test("R80 a terminal command approval is a chat message with the same inline but
   host.querySelector(".assist-approve").click();
   await settle();
   assert.equal(calls.find((c) => c.method === "POST").url, "/canvas/approvals/term-1", "terminal approvals are core approvals: the canvas route first");
+});
+
+function makeFakeVoiceHarness(voices = [{ lang: "en-US", name: "English", default: true }, { lang: "zh-CN", name: "Chinese" }]) {
+  const spoken = [];
+  let cancelled = 0;
+  const speechSynthesis = {
+    getVoices: () => voices,
+    speak: (u) => {
+      spoken.push(u);
+    },
+    cancel: () => {
+      cancelled += 1;
+    },
+  };
+  class FakeUtterance {
+    constructor(text) {
+      this.text = text;
+      this.lang = "";
+      this.voice = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+  const voiceInstances = [];
+  const createVoice = (vOpts) => {
+    const inst = {
+      opts: vOpts,
+      started: false,
+      stopped: false,
+      muted: false,
+      sayCalls: [],
+      interrupted: 0,
+      state: "off",
+      start: async () => {
+        inst.started = true;
+        inst.state = "listening";
+        vOpts.onState?.("listening");
+      },
+      stop: () => {
+        inst.stopped = true;
+        inst.state = "off";
+        vOpts.onState?.("off");
+      },
+      mute: (on) => {
+        inst.muted = Boolean(on);
+        inst.state = inst.muted ? "muted" : "listening";
+        vOpts.onState?.(inst.state);
+      },
+      say: (...args) => {
+        inst.sayCalls.push(args);
+        return [];
+      },
+      interrupt: () => {
+        inst.interrupted += 1;
+      },
+      emitTranscript: (text, lang = "en") => {
+        vOpts.onState?.("thinking");
+        vOpts.onTranscript?.(text, lang, { t: "text", text, lang });
+      },
+      emitError: (reason) => {
+        vOpts.onState?.("error", reason);
+      },
+    };
+    voiceInstances.push(inst);
+    return inst;
+  };
+  return {
+    speechSynthesis,
+    SpeechSynthesisUtterance: FakeUtterance,
+    createVoice,
+    spoken,
+    get cancelled() { return cancelled; },
+    voiceInstances,
+  };
+}
+
+test("R77 Talk button is hidden with reason tooltip when voice/status says unavailable", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: false, stt: false, tts: false, langs: [], reason: "Voice pack is not installed" },
+    }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  await panel.ready;
+  const talkBtn = host.querySelector(".assist-voice-talk");
+  assert.ok(talkBtn, "Talk button exists in DOM");
+  assert.equal(talkBtn.hidden, true);
+  assert.equal(talkBtn.getAttribute("title"), "Voice pack is not installed");
+});
+
+test("R77 Talk button toggles state, Mute mic, and sends spoken transcript through same send path with mic mark", async () => {
+  const { doc, host } = makeHost();
+  const harness = makeFakeVoiceHarness();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: true, stt: true, tts: false, langs: ["en", "zh"] },
+    }),
+    "GET /mission/api/assist/talk?mission_id=m-1": () => ({
+      status: 200,
+      body: {
+        targets: [
+          { kind: "mission", to: "mission", name: "Mission agent" },
+          { kind: "machine", to: "node:n_abc12345", node: "n_abc12345", name: "ryzen" },
+        ],
+      },
+    }),
+    "POST /mission/api/assist": (body) => ({
+      status: 200,
+      body: { msg_id: `r-${calls.length}`, say: `Reply to: ${body.text}` },
+    }),
+  });
+  const win = { location: { protocol: "https:", host: "overlord.local:8443" } };
+  const panel = mountAssist(host, {
+    screen: "operate",
+    missionId: "m-1",
+    fetch,
+    doc,
+    win,
+    pollMs: 0,
+    createVoice: harness.createVoice,
+    speechSynthesis: harness.speechSynthesis,
+    SpeechSynthesisUtterance: harness.SpeechSynthesisUtterance,
+  });
+  await panel.ready;
+
+  const talkBtn = host.querySelector(".assist-voice-talk");
+  const muteBtn = host.querySelector(".assist-voice-mute");
+  const statusEl = host.querySelector(".assist-voice-status");
+  assert.equal(talkBtn.hidden, false);
+  assert.equal(talkBtn.textContent, "Talk");
+  assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(muteBtn.hidden, true);
+
+  // Pick machine target "ryzen"
+  const agentSelEl = host.querySelector(".at-agent");
+  assert.ok(agentSelEl, "agent select exists");
+  agentSelEl.value = "machine";
+  agentSelEl.dispatch("change");
+  const machineSelEl = host.querySelector(".at-machine");
+  assert.ok(machineSelEl, "machine select exists");
+  machineSelEl.value = "node:n_abc12345";
+  machineSelEl.dispatch("change");
+
+  talkBtn.click();
+  await settle();
+  assert.equal(talkBtn.textContent, "Stop talking");
+  assert.equal(talkBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(muteBtn.hidden, false);
+  assert.equal(statusEl.hidden, false);
+  assert.equal(statusEl.textContent, "Listening");
+  assert.equal(harness.voiceInstances[0].opts.wsUrl, "wss://overlord.local:8443/mission/api/voice");
+  assert.equal(harness.voiceInstances[0].opts.assetsBase, "/mission/api/voice/assets");
+
+  // Mute / unmute
+  muteBtn.click();
+  assert.equal(muteBtn.textContent, "Unmute mic");
+  assert.equal(statusEl.textContent, "Muted");
+  muteBtn.click();
+  assert.equal(muteBtn.textContent, "Mute mic");
+  assert.equal(statusEl.textContent, "Listening");
+
+  // Spoken transcript goes through same POST /mission/api/assist with same `to`
+  harness.voiceInstances[0].emitTranscript("Check disk space.", "en");
+  await settle();
+  const postCall = calls.find((c) => c.method === "POST" && c.url === "/mission/api/assist");
+  assert.ok(postCall);
+  assert.equal(postCall.body.text, "Check disk space.");
+  assert.equal(postCall.body.to, "node:n_abc12345");
+
+  // History shows owner message with mic mark
+  const ownerMsg = host.querySelector(".assist-msg-owner");
+  assert.ok(ownerMsg.querySelector(".assist-msg-mic"), "spoken owner message has mic mark");
+
+  // Spoken reply uses browser speechSynthesis, NOT server voice.say
+  assert.equal(harness.voiceInstances[0].sayCalls.length, 0, "server Kokoro say() must not be called");
+  assert.equal(harness.spoken.length, 1);
+  assert.equal(harness.spoken[0].text, "Reply to: Check disk space.");
+  assert.equal(harness.spoken[0].voice.lang, "en-US");
+  assert.equal(statusEl.textContent, "Speaking");
+  harness.spoken[0].onend();
+  assert.equal(statusEl.textContent, "Listening");
+
+  // Typed question while Talk is on does NOT trigger speechSynthesis
+  const input = host.querySelector(".assist-input");
+  input.value = "Typed question";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle();
+  assert.equal(harness.spoken.length, 1, "reply to typed question must not be spoken");
+
+  // Stop talking cancels speechSynthesis and stops voice
+  talkBtn.click();
+  assert.equal(talkBtn.textContent, "Talk");
+  assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(muteBtn.hidden, true);
+  assert.ok(harness.cancelled >= 1);
+  assert.equal(harness.voiceInstances[0].stopped, true);
+});
+
+test("R77 browser speechSynthesis picks Chinese voice, warns once when missing, and fires all voice hooks", async () => {
+  const { doc, host } = makeHost();
+  const harness = makeFakeVoiceHarness([{ lang: "en-US", name: "English", default: true }]); // no zh voice!
+  const hookEvents = { replies: [], busy: [], tools: [], announcements: [], beforeSend: [] };
+  let n = 0;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({ status: 200, body: { available: true, stt: true, tts: false, langs: ["en", "zh"] } }),
+    "POST /mission/api/assist": (body) => {
+      n += 1;
+      if (n === 1) return { status: 200, body: { msg_id: "r1", say: "你好，世界。" } };
+      return { status: 200, body: { msg_id: "r2", say: "再见。" } };
+    },
+  });
+
+  const panel = mountAssist(host, {
+    screen: "operate",
+    fetch,
+    doc,
+    pollMs: 0,
+    createVoice: harness.createVoice,
+    speechSynthesis: harness.speechSynthesis,
+    SpeechSynthesisUtterance: harness.SpeechSynthesisUtterance,
+    voiceHooks: {
+      beforeSend: (t) => {
+        hookEvents.beforeSend.push(t);
+        return t.replace(/^um\s+/i, "");
+      },
+      onReply: (t) => hookEvents.replies.push(t),
+      onAgentBusy: (b) => hookEvents.busy.push(b),
+      onToolStatus: (tool) => hookEvents.tools.push(tool),
+      onAnnouncement: (a) => hookEvents.announcements.push(a),
+    },
+  });
+  await panel.ready;
+
+  host.querySelector(".assist-voice-talk").click();
+  await settle();
+
+  // Spoken message triggers beforeSend, onAgentBusy(true/false), onReply
+  harness.voiceInstances[0].emitTranscript("um 你好", "zh");
+  await settle();
+  assert.deepEqual(hookEvents.beforeSend, ["um 你好"]);
+  assert.equal(harness.spoken.length, 0, "no Chinese voice -> text only");
+  const statusEl = host.querySelector(".assist-voice-status");
+  assert.match(statusEl.textContent, /no browser voice/i);
+  const firstNotice = statusEl.textContent;
+
+  // Second Chinese reply does NOT repeat the missing-voice notice
+  harness.voiceInstances[0].emitTranscript("再见", "zh");
+  await settle();
+  assert.notEqual(statusEl.textContent, firstNotice, "missing-voice notice is shown only once");
+  assert.deepEqual(hookEvents.replies, ["你好，世界。", "再见。"]);
+  assert.deepEqual(hookEvents.busy, [true, false, true, false]);
+
+  // Typed message does NOT trigger beforeSend
+  const input = host.querySelector(".assist-input");
+  input.value = "um typed";
+  host.querySelector(".assist-form").dispatch("submit");
+  await settle();
+  assert.deepEqual(hookEvents.beforeSend, ["um 你好", "再见"]);
 });

@@ -379,6 +379,15 @@ test("R38 rework: the minion page itself carries the Terminal panel and loads te
     const css = await fetch(`${base}/terminal.css`);
     assert.equal(css.status, 200);
     assert.match(css.headers.get("content-type") ?? "", /css/);
+    for (const [f, ct] of [
+      ["voice.mjs", /javascript/],
+      ["voice-player.mjs", /javascript/],
+      ["voice.css", /css/],
+    ] as const) {
+      const r = await fetch(`${base}/${f}`);
+      assert.equal(r.status, 200, f);
+      assert.match(r.headers.get("content-type") ?? "", ct, f);
+    }
   } finally {
     await new Promise<void>((r) => server.close(() => r()));
   }

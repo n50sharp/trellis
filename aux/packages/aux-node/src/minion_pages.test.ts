@@ -102,6 +102,9 @@ test("pages are served with the right types; operate.html is the minion view", a
     "/mission/static/operate.mjs": "text/javascript; charset=utf-8",
     "/mission/static/assist-panel.css": "text/css; charset=utf-8",
     "/mission/static/assist-panel.mjs": "text/javascript; charset=utf-8",
+    "/mission/static/voice.mjs": "text/javascript; charset=utf-8",
+    "/mission/static/voice-player.mjs": "text/javascript; charset=utf-8",
+    "/mission/static/voice.css": "text/css; charset=utf-8",
     "/mission/static/flow-nav.mjs": "text/javascript; charset=utf-8",
     "/mission/static/theme/ember.css": "text/css; charset=utf-8",
   };
