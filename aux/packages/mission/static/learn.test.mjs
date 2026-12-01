@@ -1,4 +1,5 @@
-// R72 "Watch me" control: only in Apprentice mode; start -> canvas told -> stop saves; list, replay, rename, delete.
+// R84 (v0.11.2) "Watch/Learn" control: one button in Apprentice mode starts both steps (/learn/start) and data calls
+// (/learn/api/start) on the same pane; Stop stops both and opens ONE review card with Steps + Data calls and one Save.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -9,7 +10,7 @@ import { learnVisible, mountLearn, stepsText } from "./learn.mjs";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
-function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" } } = {}) {
+function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false } = {}) {
   const doc = new FakeDocument();
   const slot = doc.createElement("span");
   doc.body.append(slot);
@@ -22,6 +23,7 @@ function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" 
     ops: [],
     nextSteps: 3,
     apiSession: null,
+    stepSession: null,
     review: {
       id: "rev-1",
       session_id: "la-1",
@@ -54,6 +56,7 @@ function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" 
     if (url.endsWith("/mode")) return json(200, { mode: server.mode });
     if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: server.skills, ops: server.ops });
     if (url.endsWith("/learn/api/start") && method === "POST") {
+      if (failApiStart) return json(404, { error: { code: "E_NOT_FOUND", message: "no data-call capture for that app" } });
       server.apiSession = {
         id: "la-1",
         pane_id: body.pane_id,
@@ -97,11 +100,13 @@ function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" 
       return json(200, { review: r });
     }
     if (url.endsWith("/learn/start")) {
-      if (body.name === "clash") return json(409, { error: { code: "E_CONFLICT", message: "already watching you in this app" } });
-      return json(200, { session: { id: "lr-1", name: body.name, steps: 0, secrets: 0 } });
+      if (failStepStart || body.name === "clash") return json(409, { error: { code: "E_CONFLICT", message: "already watching you in this app" } });
+      server.stepSession = { id: "lr-1", name: body.name, steps: 0, secrets: 0 };
+      return json(200, { session: server.stepSession });
     }
     if (url.endsWith("/learn/lr-1") && method === "GET") return json(200, { session: { id: "lr-1", steps: server.nextSteps, secrets: 1 } });
     if (url.endsWith("/learn/lr-1/stop")) {
+      server.stepSession = null;
       if (body.save === false) return json(200, { session: { state: "discarded" } });
       const skill = { id: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", name: "show cloud layer", app: { name: "World map", origin: "http://m" }, steps: 3 };
       server.skills = [skill];
@@ -156,111 +161,212 @@ test("the control shows in Apprentice mode and is hidden in Operator and Supervi
   assert.equal(f.slot.hidden, true, "switching mode hides it");
 });
 
-test("Start needs a name; then the canvas is told the session; Stop and save names the skill tied to the app", async () => {
-  const f = fixture();
+test("R84: one 'Watch/Learn' button only (no 'Watch me' / 'Learn API' labels left)", async () => {
+  const f = fixture({ mode: "advisor" });
   await flush();
+  const root = q(f.slot, ".learn");
+  const toggle = q(f.slot, ".learn-toggle");
+  assert.ok(toggle, "the single Watch/Learn button exists");
+  assert.equal(toggle.textContent, "Watch/Learn");
+  assert.equal(q(f.slot, ".learn-api-toggle"), null, "no separate Learn API button");
+  // No child button directly under .learn besides .learn-toggle
+  const directButtons = root.children.filter((c) => c.tagName === "BUTTON");
+  assert.equal(directButtons.length, 1);
+  assert.equal(directButtons[0].textContent, "Watch/Learn");
+
+  const src = readFileSync(new URL("./learn.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /"Watch me"|"Learn API"/, "no old button labels left in learn.mjs");
+});
+
+test("R84: clicking Watch/Learn posts both start calls with the same pane_id; Stop posts both stops and opens ONE review card with Steps and Data calls and one Save", async () => {
+  const f = fixture({ mode: "advisor" });
+  await flush();
+
+  // Click the single Watch/Learn button
   q(f.slot, ".learn-toggle").click();
-  const panel = q(f.slot, ".learn-panel");
-  assert.equal(panel.hidden, false);
-  assert.equal(q(f.slot, ".learn-app").textContent, "App: World map");
-
-  q(f.slot, ".learn-start-btn").click();
   await flush();
-  assert.equal(f.calls.some((c) => c.url.endsWith("/learn/start")), false, "no name, no start");
-  assert.match(q(f.slot, ".learn-msg").textContent, /Give the skill a name/);
-
-  q(f.slot, ".learn-name").value = "  show cloud layer ";
-  q(f.slot, ".learn-start-btn").click();
   await flush();
-  const start = f.calls.find((c) => c.url.endsWith("/learn/start"));
-  assert.deepEqual(start.body, { name: "show cloud layer", pane_id: "p1" });
+
+  const stepStart = f.calls.find((c) => c.url.endsWith("/learn/start"));
+  const apiStart = f.calls.find((c) => c.url.endsWith("/learn/api/start"));
+  assert.ok(stepStart, "posted /learn/start");
+  assert.ok(apiStart, "posted /learn/api/start");
+  assert.equal(stepStart.body.pane_id, "p1");
+  assert.equal(apiStart.body.pane_id, "p1");
   assert.deepEqual(f.told[0], { m: { type: "trellis-learn", session: "lr-1", on: true }, origin: "http://ui" });
+  assert.equal(q(f.slot, ".learn-panel").hidden, false);
   assert.equal(q(f.slot, ".learn-rec").hidden, false);
-  assert.equal(q(f.slot, ".learn-start").hidden, true);
-  assert.equal(q(f.slot, ".learn-toggle").textContent, "Watching…");
   assert.match(q(f.slot, ".learn-toggle").className, /learn-live/);
-  assert.match(q(f.slot, ".learn-rec-status").textContent, /^Watching: show cloud layer · 0 steps/);
 
+  // Stop posts both stops
   q(f.slot, ".learn-stop").click();
   await flush();
   await flush();
+  await flush();
+
+  const stepStop = f.calls.find((c) => c.url.endsWith("/learn/lr-1/stop"));
+  const apiStop = f.calls.find((c) => c.url.endsWith("/learn/api/stop"));
+  assert.ok(stepStop, "posted /learn/lr-1/stop");
+  assert.ok(apiStop, "posted /learn/api/stop");
+  assert.deepEqual(apiStop.body, { session_id: "la-1", pane_id: "p1" });
   assert.deepEqual(f.told.at(-1), { m: { type: "trellis-learn", session: "lr-1", on: false }, origin: "http://ui" });
-  assert.match(q(f.slot, ".learn-msg").textContent, /Saved: World map: show cloud layer \(3 steps\)/);
-  assert.equal(q(f.slot, ".learn-rec").hidden, true);
-  assert.equal(q(f.slot, ".learn-title").textContent, "World map: show cloud layer");
-  assert.equal(q(f.slot, ".learn-toggle").textContent, "Watch me");
-  // found in the real browser: the new row was drawn while the save was still busy, so Replay stayed disabled
-  assert.equal(q(f.slot, ".learn-replay").disabled, false, "Replay is usable right after saving");
+  assert.equal(q(f.slot, ".learn-toggle").textContent, "Watch/Learn");
+
+  // ONE review card with two parts: Steps and Data calls, and one Save
+  const card = q(f.slot, ".learn-review-card");
+  assert.equal(card.hidden, false);
+  const headings = [...card.querySelectorAll(".learn-review-section-title")].map((h) => h.textContent);
+  assert.deepEqual(headings, ["Steps", "Data calls"]);
+  assert.match(q(card, ".learn-review-step-title").textContent, /World map: show cloud layer/);
+  assert.equal(card.querySelectorAll(".learn-review-item").length, 2);
+
+  // Rename the recorded step skill, keep an op, then click the ONE Save
+  q(card, ".learn-step-rename").click();
+  q(card, ".learn-step-rename-input").value = "clouds on";
+  q(card, ".learn-step-rename-save").click();
+  await flush();
+  assert.deepEqual(f.calls.find((c) => c.url.endsWith("/rename")).body, { name: "clouds on" });
+  assert.match(q(card, ".learn-review-step-title").textContent, /World map: clouds on/);
+
+  q(card, ".learn-review-item").querySelector(".learn-op-keep").click();
+  await flush();
+  await flush();
+
+  const saveBtns = card.querySelectorAll(".learn-review-save");
+  assert.equal(saveBtns.length, 1, "one Save button on the review card");
+  saveBtns[0].click();
+  await flush();
+  await flush();
+
+  const saveCall = f.calls.find((c) => c.url.endsWith("/assist/learn-review") && c.body?.action === "save");
+  assert.deepEqual(saveCall.body, { review_id: "rev-1", action: "save" });
+  assert.equal(card.hidden, true);
 });
 
-test("a refused start says why and records nothing; Cancel discards", async () => {
+test("R84: a failed data-call start keeps the step recording running and shows a plain note", async () => {
+  const f = fixture({ mode: "advisor", failApiStart: true });
+  await flush();
+
+  q(f.slot, ".learn-toggle").click();
+  await flush();
+  await flush();
+
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/start")));
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/api/start")));
+  assert.ok(f.handle.state().recording, "step recording stays active");
+  assert.equal(f.handle.state().apiRecording, null, "data-call recording is null");
+  assert.equal(q(f.slot, ".learn-rec").hidden, false);
+  assert.match(q(f.slot, ".learn-msg").textContent, /no data-call capture for that app/);
+
+  // Stopping still saves/reviews the steps part
+  q(f.slot, ".learn-stop").click();
+  await flush();
+  await flush();
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/lr-1/stop")));
+  const card = q(f.slot, ".learn-review-card");
+  assert.equal(card.hidden, false);
+  assert.ok(q(card, ".learn-review-step-title"), "Steps section shown in review card");
+  q(card, ".learn-review-save").click();
+  await flush();
+  assert.equal(card.hidden, true);
+});
+
+test("R84: dropping steps and keeping an op deletes the skill on Save and saves the op", async () => {
+  const f = fixture({ mode: "advisor" });
+  await flush();
+  q(f.slot, ".learn-toggle").click();
+  await flush();
+  await flush();
+  q(f.slot, ".learn-stop").click();
+  await flush();
+  await flush();
+
+  const card = q(f.slot, ".learn-review-card");
+  q(card, ".learn-step-drop").click();
+  q(card, ".learn-review-item").querySelector(".learn-op-keep").click();
+  await flush();
+  await flush();
+  q(card, ".learn-review-save").click();
+  await flush();
+  await flush();
+
+  assert.equal(f.calls.filter((c) => c.method === "DELETE").length, 1, "dropped skill was deleted on Save");
+  assert.ok(f.calls.some((c) => c.url.endsWith("/assist/learn-review") && c.body?.action === "save"));
+  assert.equal(card.hidden, true);
+});
+
+test("Cancel discards both step recording and data-call recording without saving", async () => {
   const f = fixture();
   await flush();
   q(f.slot, ".learn-toggle").click();
-  q(f.slot, ".learn-name").value = "clash";
-  q(f.slot, ".learn-start-btn").click();
   await flush();
-  assert.match(q(f.slot, ".learn-msg").textContent, /Could not start: already watching you/);
-  assert.equal(f.told.length, 0);
-
-  q(f.slot, ".learn-name").value = "try";
-  q(f.slot, ".learn-start-btn").click();
   await flush();
   q(f.slot, ".learn-cancel").click();
   await flush();
-  assert.deepEqual(f.calls.filter((c) => c.url.endsWith("/stop")).map((c) => c.body), [{ save: false }]);
+  await flush();
+  assert.deepEqual(f.calls.filter((c) => c.url.endsWith("/lr-1/stop")).map((c) => c.body), [{ save: false }]);
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/api/stop")));
   assert.equal(f.told.at(-1).m.on, false);
   assert.equal(q(f.slot, ".learn-rec").hidden, true);
+  assert.equal(q(f.slot, ".learn-review-card").hidden, true);
   assert.match(q(f.slot, ".learn-msg").textContent, /Nothing was saved/);
 });
 
-test("leaving Apprentice mode while recording ends the recording without saving", async () => {
+test("leaving Apprentice mode while recording ends both recordings without saving", async () => {
   const f = fixture();
   await flush();
   q(f.slot, ".learn-toggle").click();
-  q(f.slot, ".learn-name").value = "try";
-  q(f.slot, ".learn-start-btn").click();
+  await flush();
   await flush();
   f.server.mode = "operator";
   await f.handle.refresh();
-  assert.deepEqual(f.calls.filter((c) => c.url.endsWith("/stop")).map((c) => c.body), [{ save: false }]);
+  assert.deepEqual(f.calls.filter((c) => c.url.endsWith("/lr-1/stop")).map((c) => c.body), [{ save: false }]);
+  assert.ok(f.calls.some((c) => c.url.endsWith("/learn/api/stop")));
   assert.equal(f.slot.hidden, true);
 });
 
 test("list rows: Replay runs it in this pane, Rename sends the new name, Delete asks twice", async () => {
-  const f = fixture();
+  const f = fixture({ pane: null });
   f.server.skills = [{ id: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", name: "show cloud layer", app: { name: "World map", origin: "http://m" }, steps: 3 }];
   await flush();
+  // Open panel when no pane is open, then attach pane for Replay
   q(f.slot, ".learn-toggle").click();
   await flush();
   assert.equal(q(f.slot, ".learn-title").textContent, "World map: show cloud layer");
   assert.equal(q(f.slot, ".learn-meta").textContent, "3 steps");
 
-  q(f.slot, ".learn-replay").click();
+  // Re-mount with a pane and skills already present via refreshSkills
+  f.handle.destroy();
+  const f2 = fixture();
+  f2.server.skills = [{ id: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", name: "show cloud layer", app: { name: "World map", origin: "http://m" }, steps: 3 }];
   await flush();
-  await flush();
-  const replay = f.calls.find((c) => c.url.endsWith("/replay"));
-  assert.deepEqual(replay.body, { pane_id: "p1" });
-  assert.match(q(f.slot, ".learn-msg").textContent, /Ran 3 steps.*"Layers" was not found, used where it was/);
+  await f2.handle.refreshSkills();
 
-  q(f.slot, ".learn-rename").click();
-  const input = q(f.slot, ".learn-rename-input");
+  q(f2.slot, ".learn-replay").click();
+  await flush();
+  await flush();
+  const replay = f2.calls.find((c) => c.url.endsWith("/replay"));
+  assert.deepEqual(replay.body, { pane_id: "p1" });
+  assert.match(q(f2.slot, ".learn-msg").textContent, /Ran 3 steps.*"Layers" was not found, used where it was/);
+
+  q(f2.slot, ".learn-rename").click();
+  const input = q(f2.slot, ".learn-rename-input");
   assert.equal(input.value, "show cloud layer");
   input.value = "clouds on";
-  q(f.slot, ".learn-rename-save").click();
+  q(f2.slot, ".learn-rename-save").click();
   await flush();
   await flush();
-  assert.deepEqual(f.calls.find((c) => c.url.endsWith("/rename")).body, { name: "clouds on" });
-  assert.equal(q(f.slot, ".learn-title").textContent, "World map: clouds on");
+  assert.deepEqual(f2.calls.find((c) => c.url.endsWith("/rename")).body, { name: "clouds on" });
+  assert.equal(q(f2.slot, ".learn-title").textContent, "World map: clouds on");
 
-  q(f.slot, ".learn-delete").click();
-  assert.equal(q(f.slot, ".learn-delete").textContent, "Really delete?");
-  assert.equal(f.calls.some((c) => c.method === "DELETE"), false);
-  q(f.slot, ".learn-delete").click();
+  q(f2.slot, ".learn-delete").click();
+  assert.equal(q(f2.slot, ".learn-delete").textContent, "Really delete?");
+  assert.equal(f2.calls.some((c) => c.method === "DELETE"), false);
+  q(f2.slot, ".learn-delete").click();
   await flush();
   await flush();
-  assert.equal(f.calls.filter((c) => c.method === "DELETE").length, 1);
-  assert.equal(q(f.slot, ".learn-empty").textContent, "Nothing learned yet.");
+  assert.equal(f2.calls.filter((c) => c.method === "DELETE").length, 1);
+  assert.equal(q(f2.slot, ".learn-empty").textContent, "Nothing learned yet.");
 });
 
 test("no pane in the canvas: Start is disabled and says to open an app", async () => {
@@ -271,81 +377,8 @@ test("no pane in the canvas: Start is disabled and says to open an app", async (
   assert.match(q(f.slot, ".learn-app").textContent, /Open an app/);
 });
 
-test("R75-9: Learn API toggle sits beside Watch me (Apprentice only), shows red Learning API badge while on, and opens review card on stop", async () => {
-  const f = fixture({ mode: "advisor" });
-  await flush();
-
-  const watchBtn = q(f.slot, ".learn-toggle");
-  const apiBtn = q(f.slot, ".learn-api-toggle");
-  const badge = q(f.slot, ".learn-api-badge");
-  assert.ok(watchBtn && apiBtn, "both Watch me and Learn API toggles exist");
-  assert.equal(apiBtn.textContent, "Learn API");
-  assert.equal(apiBtn.getAttribute("aria-pressed"), "false");
-  assert.equal(badge.hidden, true);
-  assert.equal(badge.textContent, "Learning API");
-
-  // Start Learn API
-  apiBtn.click();
-  await flush();
-  const startCall = f.calls.find((c) => c.url.endsWith("/learn/api/start"));
-  assert.deepEqual(startCall.body, { pane_id: "p1", app_name: "World map" });
-  assert.equal(badge.hidden, false);
-  assert.equal(apiBtn.getAttribute("aria-pressed"), "true");
-  assert.match(apiBtn.className, /learn-api-live/);
-
-  // Stop Learn API -> badge hides, review card opens with works/failed + Keep/Drop/Rename + Seen not saved
-  apiBtn.click();
-  await flush();
-  await flush();
-  const stopCall = f.calls.find((c) => c.url.endsWith("/learn/api/stop"));
-  assert.deepEqual(stopCall.body, { session_id: "la-1", pane_id: "p1" });
-  assert.equal(badge.hidden, true);
-  assert.equal(apiBtn.getAttribute("aria-pressed"), "false");
-
-  const card = q(f.slot, ".learn-review-card");
-  assert.equal(card.hidden, false);
-  const items = card.querySelectorAll(".learn-review-item");
-  assert.equal(items.length, 2);
-  assert.equal(items[0].querySelector(".learn-op-status").textContent, "works");
-  assert.equal(items[1].querySelector(".learn-op-status").textContent, "failed");
-  assert.equal(items[0].querySelector(".learn-op-keep").getAttribute("aria-pressed"), "false");
-  assert.equal(items[1].querySelector(".learn-op-keep").getAttribute("aria-pressed"), "false");
-  assert.match(card.querySelector(".learn-review-writes").textContent, /Save layers/);
-
-  // Rename first op, keep first op, drop second op, then save via /assist/learn-review
-  items[0].querySelector(".learn-op-rename").click();
-  const renInput = q(card, ".learn-op-rename-input");
-  renInput.value = "Fetch cloud layers";
-  q(card, ".learn-op-rename-save").click();
-  await flush();
-  await flush();
-  assert.equal(q(card, ".learn-review-item").querySelector(".learn-review-name").textContent, "Fetch cloud layers");
-
-  q(card, ".learn-review-item").querySelector(".learn-op-keep").click();
-  await flush();
-  await flush();
-  assert.equal(q(card, ".learn-review-item").querySelector(".learn-op-keep").getAttribute("aria-pressed"), "true");
-  card.querySelectorAll(".learn-review-item")[1].querySelector(".learn-op-drop").click();
-  await flush();
-  await flush();
-  assert.equal(card.querySelectorAll(".learn-review-item")[1].querySelector(".learn-op-drop").getAttribute("aria-pressed"), "true");
-
-  q(card, ".learn-review-save").click();
-  await flush();
-  await flush();
-  const saveCall = f.calls.find((c) => c.url.endsWith("/assist/learn-review") && c.body?.action === "save");
-  assert.deepEqual(saveCall.body, { review_id: "rev-1", action: "save" });
-  assert.equal(f.calls.some((c) => c.url.endsWith("/learn/api/save")), false);
-  assert.equal(card.hidden, true);
-
-  // Learned ops list shows saved op from learn-reviews
-  const opsItems = f.slot.querySelectorAll(".learn-op-item");
-  assert.equal(opsItems.length, 1);
-  assert.equal(opsItems[0].querySelector(".learn-op-name").textContent, "Fetch cloud layers");
-});
-
 test("R75-9: Learned ops list also reads skill.read_ops (strings and objects) and shows empty state", async () => {
-  const f = fixture({ mode: "advisor" });
+  const f = fixture({ mode: "advisor", pane: null });
   f.server.skills = [
     {
       id: "s1",
@@ -394,10 +427,11 @@ function contrastRatio(fgHex, bgHex) {
 test("D43: Save sits outside the scrolling list and footer is sticky", async () => {
   const f = fixture({ mode: "advisor" });
   await flush();
-  const apiBtn = q(f.slot, ".learn-api-toggle");
-  apiBtn.click();
+  q(f.slot, ".learn-toggle").click();
   await flush();
-  apiBtn.click();
+  await flush();
+  q(f.slot, ".learn-stop").click();
+  await flush();
   await flush();
   await flush();
 

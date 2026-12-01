@@ -981,18 +981,15 @@ test("D41: with the real learn.mjs the control shows in Apprentice mode only and
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(d.learnSlot.hidden, false, "Apprentice mode: Watch me is there");
   const toggle = d.learnSlot.querySelector(".learn-toggle");
-  assert.equal(toggle.textContent, "Watch me");
-  assert.equal(d.learnSlot.querySelector(".learn-api-toggle").textContent, "Learn API");
+  assert.equal(toggle.textContent, "Watch/Learn", "R84: one Watch/Learn button");
+  assert.equal(d.learnSlot.querySelector(".learn-api-toggle"), null, "R84: no separate Learn API button");
+  // R84: one Watch/Learn press with an app in the canvas starts both captures at once, named after the app (renamed in the review card).
   toggle.click();
   await new Promise((r) => setTimeout(r, 0));
-  assert.match(d.learnSlot.querySelector(".learn-app").textContent, /App: My app/);
-  assert.equal(d.learnSlot.querySelectorAll(".learn-item").length, 1, "the learned skills of this machine are listed");
-  d.learnSlot.querySelector(".learn-name").value = "show cloud layer";
-  d.learnSlot.querySelector(".learn-start-btn").click();
-  await new Promise((r) => setTimeout(r, 0));
   const start = f.calls.find((c) => c.url === "/mission/api/learn/start");
-  assert.deepEqual(start.body, { name: "show cloud layer", pane_id: "p3" });
-  assert.match(d.learnSlot.querySelector(".learn-rec-status").textContent, /Watching: show cloud layer/);
+  assert.deepEqual(start.body, { name: "My app task", pane_id: "p3" });
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/learn/api/start"), "the data-call capture starts with the same press");
+  assert.match(d.learnSlot.querySelector(".learn-rec-status").textContent, /Watching: /);
   page.close();
 
   // another mode: the control is not there

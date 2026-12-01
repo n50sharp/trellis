@@ -1,9 +1,5 @@
-// "Watch me" (R72): learn by watching, part of Apprentice mode (Cheng 30 Nov: "The mode to learn is part of the apprentice
-// mode"). On each Operation canvas header, in Apprentice mode only: the owner names a skill ("show cloud layer"), presses
-// Start, takes over the app and does the task by hand; Stop saves a skill tied to that app ("<app name>: show cloud layer").
-// The owner can list, replay, rename and delete the learned skills. Server: /mission/api/learn/* (mission/src/learn/http.ts).
-// While recording, this page tells the embedded canvas the session id (postMessage trellis-learn); the canvas then shows each
-// input batch to the learn service before the app receives it (canvas/static/lib/learn-tap.mjs).
+// R84 (v0.11.2) "Watch/Learn": one button on the Operation & minion pages starts both step recording (R72) and data-call
+// capture (R75) on the same pane; Stop stops both and shows ONE review card with Steps and Data calls and one Save.
 // Plain ES module, no build step. All text goes in through textContent; nothing writes HTML.
 
 const API_BASE = "/mission/api";
@@ -75,7 +71,8 @@ export function mountLearn(doc, slot, ctx = {}) {
     apiBusy: false,
     rec: null, // {id, name, steps, secrets, pane_id}
     apiRec: null, // {id, pane_id, app, state, seen, calls, writes}
-    review: null, // {session_id, app, ops: [], writes: []}
+    review: null, // {review_id, session_id, app, step, stepNote, ops: [], writes: []}
+    editingStep: false,
     editingOp: "", // review op id being renamed
     skills: [],
     ops: [],
@@ -90,32 +87,25 @@ export function mountLearn(doc, slot, ctx = {}) {
   let unsubMode = null;
 
   const root = el(doc, "span", "learn");
-  const toggle = el(doc, "button", "btn sm learn-toggle", "Watch me");
+  const toggle = el(doc, "button", "btn sm learn-toggle", "Watch/Learn");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
-  toggle.title = "Teach Trellis a task by doing it once";
-  const apiToggle = el(doc, "button", "btn sm learn-api-toggle", "Learn API");
-  apiToggle.type = "button";
-  apiToggle.setAttribute("aria-pressed", "false");
-  apiToggle.title = "Learn this app's read-only API calls in Apprentice mode";
-  const apiBadge = el(doc, "span", "learn-api-badge", "Learning API");
-  apiBadge.setAttribute("role", "status");
-  apiBadge.hidden = true;
+  toggle.title = "Watch steps and learn data calls together";
   const panel = el(doc, "div", "learn-panel");
   panel.hidden = true;
   panel.setAttribute("role", "group");
-  panel.setAttribute("aria-label", "Learn by watching");
+  panel.setAttribute("aria-label", "Watch and learn");
 
-  const intro = el(doc, "p", "learn-intro", "Show me once: name it, press Start, take over the app and do it by hand. I keep it as a skill for this app. Passwords are never saved.");
+  const intro = el(doc, "p", "learn-intro", "Press Watch/Learn to record your steps and this app's data calls together. Passwords are never saved.");
   const startBox = el(doc, "div", "learn-start");
-  const nameLabel = el(doc, "label", "learn-label", "Name of the skill");
+  const nameLabel = el(doc, "label", "learn-label", "Name of the skill (optional)");
   const nameInput = el(doc, "input", "learn-name");
   nameInput.type = "text";
   nameInput.setAttribute("placeholder", "for example: show cloud layer");
   nameInput.setAttribute("maxlength", "80");
   nameInput.setAttribute("aria-label", "Name of the skill");
   const appLine = el(doc, "p", "learn-app");
-  const startBtn = el(doc, "button", "btn sm btn-primary learn-start-btn", "Start watching");
+  const startBtn = el(doc, "button", "btn sm btn-primary learn-start-btn", "Start");
   startBtn.type = "button";
   startBox.append(nameLabel, nameInput, appLine, startBtn);
 
@@ -123,9 +113,9 @@ export function mountLearn(doc, slot, ctx = {}) {
   recBox.hidden = true;
   const recStatus = el(doc, "p", "learn-rec-status");
   recStatus.setAttribute("role", "status");
-  const recHint = el(doc, "p", "learn-hint", "Press Take over in the app, then do the task. Every click, key and scroll becomes a step.");
+  const recHint = el(doc, "p", "learn-hint", "Press Take over in the app, then do the task. Every click, key, scroll and data call is watched.");
   const recActions = el(doc, "div", "learn-actions");
-  const stopBtn = el(doc, "button", "btn sm btn-primary learn-stop", "Stop and save");
+  const stopBtn = el(doc, "button", "btn sm btn-primary learn-stop", "Stop");
   stopBtn.type = "button";
   const cancelBtn = el(doc, "button", "btn sm learn-cancel", "Cancel");
   cancelBtn.type = "button";
@@ -137,7 +127,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   msg.hidden = true;
 
   const reviewCard = el(doc, "section", "learn-review-card");
-  reviewCard.setAttribute("aria-label", "Review learned API ops");
+  reviewCard.setAttribute("aria-label", "Review recorded steps and data calls");
   reviewCard.hidden = true;
 
   const listHead = el(doc, "h3", "learn-list-head", "Learned skills");
@@ -145,7 +135,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   const opsHead = el(doc, "h3", "learn-ops-head", "Learned ops");
   const opsList = el(doc, "ul", "learn-ops-list");
   panel.append(reviewCard, msg, intro, startBox, recBox, listHead, list, opsHead, opsList);
-  root.append(toggle, apiToggle, apiBadge, panel);
+  root.append(toggle, panel);
   slot.replaceChildren(root);
   slot.dataset.learnMounted = "1";
 
@@ -297,16 +287,86 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
     reviewCard.hidden = false;
     const head = el(doc, "div", "learn-review-head");
-    const title = el(doc, "h3", "learn-review-title", st.review.app ? `Review learned ops · ${st.review.app}` : "Review learned ops");
+    const title = el(doc, "h3", "learn-review-title", st.review.app ? `Review · ${st.review.app}` : "Review");
     const dismiss = el(doc, "button", "btn sm learn-review-dismiss", "Close");
     dismiss.type = "button";
     dismiss.addEventListener("click", () => {
       st.review = null;
+      st.editingStep = false;
       st.editingOp = "";
       renderReview();
     });
     head.append(title, dismiss);
 
+    const body = el(doc, "div", "learn-review-body");
+
+    // Part 1: Steps (recorded skill, keep/drop/rename)
+    const stepSection = el(doc, "div", "learn-review-section");
+    stepSection.append(el(doc, "h4", "learn-review-section-title", "Steps"));
+    if (st.review.step) {
+      const s = st.review.step;
+      const stepCard = el(doc, "div", `learn-review-step${s.keep ? " is-kept" : " is-dropped"}`);
+      const sTop = el(doc, "div", "learn-review-row");
+      const sTitle = el(doc, "span", "learn-review-step-title learn-review-name", `${s.title} (${stepsText(s.steps)})`);
+      sTop.append(sTitle);
+      if (st.editingStep) {
+        const editRow = el(doc, "div", "learn-review-edit");
+        const input = el(doc, "input", "learn-step-rename-input learn-op-rename-input");
+        input.type = "text";
+        input.value = s.name;
+        input.setAttribute("aria-label", `Rename ${s.title}`);
+        const save = el(doc, "button", "btn sm btn-primary learn-step-rename-save", "Save");
+        save.type = "button";
+        const cancelRen = el(doc, "button", "btn sm learn-step-rename-cancel", "Cancel");
+        cancelRen.type = "button";
+        save.addEventListener("click", () => {
+          const next = (input.value || "").replace(/\s+/g, " ").trim();
+          if (!next) return;
+          void renameReviewStep(next);
+        });
+        cancelRen.addEventListener("click", () => {
+          st.editingStep = false;
+          renderReview();
+        });
+        editRow.append(input, save, cancelRen);
+        stepCard.append(sTop, editRow);
+      } else {
+        const acts = el(doc, "div", "learn-review-actions");
+        const keepBtn = el(doc, "button", `btn sm learn-step-keep${s.keep ? " is-active" : ""}`, "Keep");
+        keepBtn.type = "button";
+        keepBtn.setAttribute("aria-pressed", String(Boolean(s.keep)));
+        keepBtn.disabled = st.busy || st.apiBusy;
+        keepBtn.addEventListener("click", () => {
+          s.keep = true;
+          renderReview();
+        });
+        const dropBtn = el(doc, "button", `btn sm learn-step-drop${!s.keep ? " is-active" : ""}`, "Drop");
+        dropBtn.type = "button";
+        dropBtn.setAttribute("aria-pressed", String(!s.keep));
+        dropBtn.disabled = st.busy || st.apiBusy;
+        dropBtn.addEventListener("click", () => {
+          s.keep = false;
+          renderReview();
+        });
+        const renBtn = el(doc, "button", "btn sm learn-step-rename", "Rename");
+        renBtn.type = "button";
+        renBtn.disabled = st.busy || st.apiBusy;
+        renBtn.addEventListener("click", () => {
+          st.editingStep = true;
+          renderReview();
+        });
+        acts.append(keepBtn, dropBtn, renBtn);
+        stepCard.append(sTop, acts);
+      }
+      stepSection.append(stepCard);
+    } else {
+      stepSection.append(el(doc, "p", "learn-review-meta", st.review.stepNote || "No steps recorded."));
+    }
+    body.append(stepSection);
+
+    // Part 2: Data calls (learned ops, Keep/Drop/Rename)
+    const opsSection = el(doc, "div", "learn-review-section");
+    opsSection.append(el(doc, "h4", "learn-review-section-title", "Data calls"));
     const ul = el(doc, "ul", "learn-review-list");
     for (const op of st.review.ops) {
       const li = el(doc, "li", `learn-review-item${op.keep ? " is-kept" : " is-dropped"}`);
@@ -366,24 +426,28 @@ export function mountLearn(doc, slot, ctx = {}) {
       }
       ul.append(li);
     }
-
-    const body = el(doc, "div", "learn-review-body");
-    body.append(ul);
+    if (st.review.ops.length === 0) {
+      opsSection.append(el(doc, "p", "learn-review-meta", "No data calls captured."));
+    }
+    opsSection.append(ul);
     if (st.review.writes.length > 0) {
-      body.append(el(doc, "p", "learn-review-writes-head", "Seen, not saved (changes stay on the screen path)"));
+      opsSection.append(el(doc, "p", "learn-review-writes-head", "Seen, not saved (changes stay on the screen path)"));
       const wUl = el(doc, "ul", "learn-review-writes");
       for (const w of st.review.writes) {
         const text = w.label ? `${w.label}${w.count > 1 ? ` (${w.count})` : ""}` : `${w.method || "POST"} ${w.path || ""}`.trim();
         wUl.append(el(doc, "li", "learn-review-write", text));
       }
-      body.append(wUl);
+      opsSection.append(wUl);
     }
+    body.append(opsSection);
 
-    const keptCount = st.review.ops.filter((o) => o.keep).length;
+    const keptStep = Boolean(st.review.step?.keep);
+    const keptOps = st.review.ops.filter((o) => o.keep).length;
+    const anythingKept = keptStep || keptOps > 0;
     const footer = el(doc, "div", "learn-review-footer");
-    const saveBtn = el(doc, "button", "btn sm btn-primary learn-review-save", keptCount > 0 ? `Save ${keptCount} kept op${keptCount === 1 ? "" : "s"}` : "Save kept ops");
+    const saveBtn = el(doc, "button", "btn sm btn-primary learn-review-save", "Save");
     saveBtn.type = "button";
-    saveBtn.disabled = st.busy || st.apiBusy || keptCount === 0;
+    saveBtn.disabled = st.busy || st.apiBusy || !anythingKept;
     saveBtn.addEventListener("click", () => void saveReview());
     footer.append(saveBtn);
     reviewCard.replaceChildren(head, body, footer);
@@ -391,27 +455,28 @@ export function mountLearn(doc, slot, ctx = {}) {
 
   function render() {
     const visible = learnVisible(st.mode);
+    const live = Boolean(st.rec || st.apiRec);
     slot.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(st.open && visible));
     panel.hidden = !(st.open && visible);
-    toggle.className = `btn sm learn-toggle${st.rec ? " learn-live" : ""}`;
-    toggle.textContent = st.rec ? "Watching…" : "Watch me";
-    apiToggle.className = `btn sm learn-api-toggle${st.apiRec ? " learn-api-live" : ""}`;
-    apiToggle.setAttribute("aria-pressed", String(Boolean(st.apiRec)));
-    apiToggle.disabled = st.apiBusy;
-    apiBadge.hidden = !(visible && st.apiRec);
+    toggle.className = `btn sm learn-toggle${live ? " learn-live" : ""}`;
+    toggle.textContent = live ? "Watching/Learning…" : "Watch/Learn";
+    toggle.disabled = st.busy || st.apiBusy;
     const pane = paneNow();
     appLine.textContent = pane ? `App: ${pane.label || pane.pane_id}` : "Open an app on this machine in the canvas first.";
-    startBtn.disabled = st.busy || !pane || Boolean(st.rec);
-    startBox.hidden = Boolean(st.rec);
-    recBox.hidden = !st.rec;
-    if (st.rec) {
-      recStatus.textContent = `Watching: ${st.rec.name} · ${stepsText(st.rec.steps)}${st.rec.secrets ? ` · ${st.rec.secrets} secret${st.rec.secrets === 1 ? "" : "s"} not kept` : ""}`;
+    startBtn.disabled = st.busy || st.apiBusy || !pane || live;
+    startBox.hidden = live;
+    recBox.hidden = !live;
+    if (live) {
+      const parts = [];
+      if (st.rec) parts.push(`Watching: ${st.rec.name} · ${stepsText(st.rec.steps)}${st.rec.secrets ? ` · ${st.rec.secrets} secret${st.rec.secrets === 1 ? "" : "s"} not kept` : ""}`);
+      if (st.apiRec) parts.push("Learning data calls");
+      recStatus.textContent = parts.join(" · ");
     }
-    stopBtn.disabled = st.busy;
-    cancelBtn.disabled = st.busy;
+    stopBtn.disabled = st.busy || st.apiBusy;
+    cancelBtn.disabled = st.busy || st.apiBusy;
     renderMsg();
-    if (!st.editingOp) renderReview();
+    if (!st.editingOp && !st.editingStep) renderReview();
     // the Replay buttons follow busy and the pane; a rename in progress is left alone
     if (!st.editing) renderList();
     renderOps();
@@ -421,9 +486,8 @@ export function mountLearn(doc, slot, ctx = {}) {
     const next = typeof data?.mode === "string" ? data.mode : "";
     if (next !== st.mode) {
       st.mode = next;
-      // leaving Apprentice mode ends a recording without saving it
-      if (!learnVisible(next) && st.rec) await cancel(true);
-      if (!learnVisible(next) && st.apiRec) await stopApi(true);
+      // leaving Apprentice mode ends any active recording without saving it
+      if (!learnVisible(next) && (st.rec || st.apiRec)) await cancel(true);
       if (learnVisible(next)) {
         await refreshSkills();
         await refreshApiStatus();
@@ -576,76 +640,6 @@ export function mountLearn(doc, slot, ctx = {}) {
     };
   }
 
-  async function toggleApi() {
-    if (st.apiBusy || !doFetch) return;
-    if (st.apiRec) {
-      await stopApi(false);
-      return;
-    }
-    const pane = paneNow();
-    if (!pane) {
-      st.open = true;
-      setMsg("Open an app on this machine in the canvas first.", "bad");
-      render();
-      return;
-    }
-    st.apiBusy = true;
-    render();
-    try {
-      const body = { pane_id: pane.pane_id, ...(pane.label ? { app_name: pane.label } : {}) };
-      const data = await api(doFetch, `${apiBase}/learn/api/start`, { method: "POST", body: JSON.stringify(body) });
-      st.apiRec = data.session;
-      setMsg("", "");
-      if (startTimer && pollMs > 0 && apiTimer === null) {
-        apiTimer = startTimer(() => void refreshApiStatus().then(() => { if (!destroyed) render(); }), Math.min(pollMs, 2000));
-        if (typeof apiTimer === "object") apiTimer?.unref?.();
-      }
-    } catch (e) {
-      st.open = true;
-      setMsg(`Could not start Learn API: ${e.message}`, "bad");
-    }
-    st.apiBusy = false;
-    render();
-  }
-
-  async function stopApi(quiet = false) {
-    if (!st.apiRec) return;
-    const rec = st.apiRec;
-    st.apiBusy = true;
-    render();
-    try {
-      const data = await api(doFetch, `${apiBase}/learn/api/stop`, { method: "POST", body: JSON.stringify({ session_id: rec.id, pane_id: rec.pane_id }) });
-      st.apiRec = null;
-      endApiTimer();
-      if (!quiet) {
-        let rev = null;
-        if (data?.review_id || (Array.isArray(data?.endpoints) && data.endpoints.length > 0)) {
-          const msgs = await fetchReviews();
-          const match = msgs.find((m) => m?.review && (m.review.id === data?.review_id || m.review.session_id === rec.id));
-          if (match?.review) rev = fromLearnReview(match.review);
-        }
-        if (!rev) rev = normalizeReview(data, rec.app?.name || "");
-        if (rev) {
-          st.review = rev;
-          st.editingOp = "";
-          st.open = true;
-        }
-        setMsg(data?.message || "Stopped Learn API.", "ok");
-        await refreshSkills();
-      }
-    } catch (e) {
-      if (quiet) {
-        st.apiRec = null;
-        endApiTimer();
-      } else {
-        st.open = true;
-        setMsg(e.message, "bad");
-      }
-    }
-    st.apiBusy = false;
-    render();
-  }
-
   async function decideOp(op, action, name) {
     if (!st.review) return;
     if (!st.review.review_id || !doFetch) {
@@ -661,7 +655,13 @@ export function mountLearn(doc, slot, ctx = {}) {
     try {
       const body = { review_id: st.review.review_id, action, op_id: op.id, ...(name !== undefined ? { name } : {}) };
       const data = await api(doFetch, `${apiBase}/assist/learn-review`, { method: "POST", body: JSON.stringify(body) });
-      if (data?.review) st.review = fromLearnReview(data.review);
+      if (data?.review) {
+        const nextRev = fromLearnReview(data.review);
+        if (nextRev) {
+          st.review.ops = nextRev.ops;
+          st.review.writes = nextRev.writes;
+        }
+      }
       st.editingOp = "";
       setMsg("", "");
     } catch (e) {
@@ -671,29 +671,71 @@ export function mountLearn(doc, slot, ctx = {}) {
     render();
   }
 
+  async function renameReviewStep(next) {
+    if (!st.review?.step || !doFetch) return;
+    const s = st.review.step;
+    st.busy = true;
+    renderReview();
+    try {
+      const data = await api(doFetch, `${apiBase}/learn/skills/${encodeURIComponent(s.id)}/rename`, {
+        method: "POST",
+        body: JSON.stringify({ name: next }),
+      });
+      if (data?.skill) {
+        s.name = data.skill.name ?? next;
+        s.title = data.skill.title ?? (s.appName ? `${s.appName}: ${next}` : next);
+      } else {
+        s.name = next;
+        s.title = s.appName ? `${s.appName}: ${next}` : next;
+      }
+      st.editingStep = false;
+      setMsg("", "");
+    } catch (e) {
+      setMsg(e.message, "bad");
+    }
+    st.busy = false;
+    render();
+  }
+
   async function saveReview() {
     if (!st.review || !doFetch) return;
-    const kept = st.review.ops.filter((o) => o.keep);
-    if (kept.length === 0) return;
-    if (!st.review.review_id) {
-      setMsg("Open the review card in Agent Chat to save these ops.", "bad");
-      return;
-    }
+    const step = st.review.step;
+    const keptStep = Boolean(step?.keep);
+    const keptOps = st.review.ops.filter((o) => o.keep);
+    if (!keptStep && keptOps.length === 0) return;
+    st.busy = true;
     st.apiBusy = true;
     render();
     try {
-      const data = await api(doFetch, `${apiBase}/assist/learn-review`, {
-        method: "POST",
-        body: JSON.stringify({ review_id: st.review.review_id, action: "save" }),
-      });
-      const savedMsg = data?.review?.saved?.message || data?.message;
+      const notes = [];
+      if (step && !step.keep) {
+        await api(doFetch, `${apiBase}/learn/skills/${encodeURIComponent(step.id)}`, { method: "DELETE" });
+      } else if (step && step.keep) {
+        notes.push(step.title);
+      }
+      if (keptOps.length > 0) {
+        if (!st.review.review_id) {
+          setMsg("Open the review card in Agent Chat to save these data calls.", "bad");
+          st.busy = false;
+          st.apiBusy = false;
+          render();
+          return;
+        }
+        const data = await api(doFetch, `${apiBase}/assist/learn-review`, {
+          method: "POST",
+          body: JSON.stringify({ review_id: st.review.review_id, action: "save" }),
+        });
+        notes.push(data?.review?.saved?.message || data?.message || `${keptOps.length} data call${keptOps.length === 1 ? "" : "s"}`);
+      }
       st.review = null;
+      st.editingStep = false;
       st.editingOp = "";
-      setMsg(savedMsg || `Saved ${kept.length} learned op${kept.length === 1 ? "" : "s"}.`, "ok");
+      setMsg(notes.length ? `Saved: ${notes.join(" · ")}.` : "Saved.", "ok");
       await refreshSkills();
     } catch (e) {
       setMsg(e.message, "bad");
     }
+    st.busy = false;
     st.apiBusy = false;
     render();
   }
@@ -719,69 +761,169 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   async function start() {
+    if (st.busy || st.apiBusy || !doFetch) return;
     const pane = paneNow();
-    const name = (nameInput.value || "").replace(/\s+/g, " ").trim();
-    if (!pane) return setMsg("Open an app on this machine in the canvas first.", "bad");
-    if (name === "") {
-      setMsg("Give the skill a name first, for example: show cloud layer", "bad");
-      nameInput.focus?.();
+    if (!pane) {
+      st.open = true;
+      setMsg("Open an app on this machine in the canvas first.", "bad");
+      render();
       return;
     }
+    const typed = (nameInput.value || "").replace(/\s+/g, " ").trim();
+    const name = typed || (pane.label ? `${pane.label} task` : "Learned task");
     st.busy = true;
+    st.apiBusy = true;
+    st.open = true;
+    st.review = null;
+    st.editingStep = false;
+    st.editingOp = "";
     render();
-    try {
-      const data = await api(doFetch, `${apiBase}/learn/start`, { method: "POST", body: JSON.stringify({ name, pane_id: pane.pane_id }) });
-      const s = data.session;
+
+    const apiBody = { pane_id: pane.pane_id, ...(pane.label ? { app_name: pane.label } : {}) };
+    const [stepRes, apiRes] = await Promise.allSettled([
+      api(doFetch, `${apiBase}/learn/start`, { method: "POST", body: JSON.stringify({ name, pane_id: pane.pane_id }) }),
+      api(doFetch, `${apiBase}/learn/api/start`, { method: "POST", body: JSON.stringify(apiBody) }),
+    ]);
+
+    if (stepRes.status === "fulfilled") {
+      const s = stepRes.value.session;
       st.rec = { id: s.id, name: s.name, steps: 0, secrets: 0, pane_id: pane.pane_id, frame: pane.frame };
       tellCanvas(s.id, true);
       if (startTimer) {
         recTimer = startTimer(() => void pollRec(), 1000);
         if (typeof recTimer === "object") recTimer?.unref?.();
       }
-      setMsg("", "");
-    } catch (e) {
-      setMsg(`Could not start: ${e.message}`, "bad");
     }
+    if (apiRes.status === "fulfilled") {
+      st.apiRec = apiRes.value.session;
+      if (startTimer && pollMs > 0 && apiTimer === null) {
+        apiTimer = startTimer(() => void refreshApiStatus().then(() => { if (!destroyed) render(); }), Math.min(pollMs, 2000));
+        if (typeof apiTimer === "object") apiTimer?.unref?.();
+      }
+    }
+
+    if (stepRes.status === "fulfilled" && apiRes.status === "fulfilled") {
+      setMsg("", "");
+    } else if (stepRes.status === "fulfilled" && apiRes.status === "rejected") {
+      setMsg(`Data calls could not start (${apiRes.reason?.message || "unavailable"}); still watching steps.`, "");
+    } else if (stepRes.status === "rejected" && apiRes.status === "fulfilled") {
+      setMsg(`Steps could not start (${stepRes.reason?.message || "unavailable"}); still learning data calls.`, "");
+    } else {
+      setMsg(`Could not start: ${stepRes.reason?.message || apiRes.reason?.message || "unavailable"}`, "bad");
+    }
+
     st.busy = false;
+    st.apiBusy = false;
     render();
   }
 
   async function stop() {
-    if (!st.rec) return;
+    if (!st.rec && !st.apiRec) return;
     st.busy = true;
+    st.apiBusy = true;
     render();
     const rec = st.rec;
-    try {
-      await pollRec();
-      const data = await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: true }) });
+    const apiRec = st.apiRec;
+    let stepSkill = null;
+    let stepErr = null;
+    let apiRev = null;
+    let apiErr = null;
+
+    if (rec) {
+      try {
+        await pollRec();
+        const data = await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: true }) });
+        stepSkill = data?.skill || null;
+      } catch (e) {
+        stepErr = e;
+      }
       tellCanvas(rec.id, false);
       endRecTimer();
       st.rec = null;
       nameInput.value = "";
-      setMsg(`Saved: ${data.skill.title} (${stepsText(data.skill.steps)}). Ask any agent to "${data.skill.name}" in this app.`, "ok");
-      await refreshSkills();
-    } catch (e) {
-      // nothing recorded or a name clash: the recording stays open so the owner can go on or cancel
-      setMsg(e.message, "bad");
     }
+
+    if (apiRec) {
+      try {
+        const data = await api(doFetch, `${apiBase}/learn/api/stop`, {
+          method: "POST",
+          body: JSON.stringify({ session_id: apiRec.id, pane_id: apiRec.pane_id }),
+        });
+        if (data?.review_id || (Array.isArray(data?.endpoints) && data.endpoints.length > 0)) {
+          const msgs = await fetchReviews();
+          const match = msgs.find((m) => m?.review && (m.review.id === data?.review_id || m.review.session_id === apiRec.id));
+          if (match?.review) apiRev = fromLearnReview(match.review);
+        }
+        if (!apiRev) apiRev = normalizeReview(data, apiRec.app?.name || "");
+      } catch (e) {
+        apiErr = e;
+      }
+      endApiTimer();
+      st.apiRec = null;
+    }
+
+    if (stepSkill || apiRev) {
+      st.review = {
+        review_id: apiRev?.review_id || "",
+        session_id: apiRev?.session_id || "",
+        app: apiRev?.app || stepSkill?.app?.name || paneNow()?.label || "",
+        step: stepSkill ? {
+          id: stepSkill.id,
+          title: stepSkill.title,
+          name: stepSkill.name,
+          steps: stepSkill.steps ?? 0,
+          keep: true,
+          appName: stepSkill.app?.name || "",
+        } : null,
+        stepNote: stepErr ? stepErr.message : "",
+        ops: apiRev?.ops || [],
+        writes: apiRev?.writes || [],
+      };
+      st.editingStep = false;
+      st.editingOp = "";
+      st.open = true;
+      setMsg("", "");
+    } else if (stepErr || apiErr) {
+      setMsg((stepErr || apiErr).message, "bad");
+    }
+
+    await refreshSkills();
     st.busy = false;
+    st.apiBusy = false;
     render();
   }
 
   async function cancel(quiet = false) {
-    if (!st.rec) return;
+    if (!st.rec && !st.apiRec) return;
     const rec = st.rec;
+    const apiRec = st.apiRec;
     st.busy = true;
+    st.apiBusy = true;
     render();
-    try {
-      await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: false }) });
-    } catch {
-      // already gone on the server: fine
+    if (rec) {
+      try {
+        await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: false }) });
+      } catch {
+        // already gone on the server: fine
+      }
+      tellCanvas(rec.id, false);
+      endRecTimer();
+      st.rec = null;
     }
-    tellCanvas(rec.id, false);
-    endRecTimer();
-    st.rec = null;
+    if (apiRec) {
+      try {
+        await api(doFetch, `${apiBase}/learn/api/stop`, {
+          method: "POST",
+          body: JSON.stringify({ session_id: apiRec.id, pane_id: apiRec.pane_id }),
+        });
+      } catch {
+        // already gone on the server: fine
+      }
+      endApiTimer();
+      st.apiRec = null;
+    }
     st.busy = false;
+    st.apiBusy = false;
     if (!quiet) setMsg("Stopped. Nothing was saved.", "");
     render();
   }
@@ -833,11 +975,26 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   toggle.addEventListener("click", () => {
-    st.open = !st.open;
+    if (st.busy || st.apiBusy) return;
+    if (st.rec || st.apiRec || st.review) {
+      st.open = !st.open;
+      render();
+      if (st.open) void refreshSkills();
+      return;
+    }
+    if (st.open) {
+      st.open = false;
+      render();
+      return;
+    }
+    if (paneNow()) {
+      void start();
+      return;
+    }
+    st.open = true;
     render();
-    if (st.open) void refreshSkills();
+    void refreshSkills();
   });
-  apiToggle.addEventListener("click", () => void toggleApi());
   startBtn.addEventListener("click", () => void start());
   stopBtn.addEventListener("click", () => void stop());
   cancelBtn.addEventListener("click", () => void cancel());
