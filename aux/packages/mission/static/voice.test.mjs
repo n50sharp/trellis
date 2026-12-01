@@ -198,8 +198,9 @@ test("voice: lifecycle, utt frame shape, say(), interrupt(), and state transitio
   // vad-web loaded from assetsBase classic script tag, never CDN
   assert.equal(env.scriptTags.length, 1);
   assert.equal(env.scriptTags[0].src, "/mission/api/voice/assets/bundle.min.js");
-  assert.equal(env.getVadOpts().baseAssetPath, "/mission/api/voice/assets");
-  assert.equal(env.getVadOpts().onnxWASMBasePath, "/mission/api/voice/assets");
+  assert.equal(env.getVadOpts().baseAssetPath, "/mission/api/voice/assets/");
+  assert.equal(env.getVadOpts().onnxWASMBasePath, "/mission/api/voice/assets/");
+  assert.equal(env.getVadOpts().model, "v5");
 
   // WebSocket opened with trellis-voice.v1
   const ws = env.sockets[0];

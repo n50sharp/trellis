@@ -866,8 +866,11 @@ export function createVoice({
 
       vad = await MicVAD.new({
         stream,
-        baseAssetPath: assetsBase,
-        onnxWASMBasePath: assetsBase,
+        // vad-web and onnxruntime-web join these with a bare file name, so the folder needs its trailing slash
+        baseAssetPath: `${String(assetsBase || "").replace(/\/+$/, "")}/`,
+        onnxWASMBasePath: `${String(assetsBase || "").replace(/\/+$/, "")}/`,
+        // The voice pack ships only silero_vad_v5.onnx (32 ms frames, see VAD_FRAME_MS); vad-web 0.0.31 defaults to "legacy"
+        model: "v5",
         ...vadOptionsForLang(lang),
         onFrameProcessed: (probs) => {
           // Barge-in needs 250 ms of loud speech while Trellis talks, with or without setOptions: vad-web 0.0.31 fires
