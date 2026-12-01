@@ -186,6 +186,60 @@ function closed(actions: ChatAction[], state: string, by?: string): ChatAction[]
   return actions.map((a) => ({ ...a, done: label }));
 }
 
+const REQUEST_MAX = 140;
+const FENCE = /```[\s\S]*?(```|$)/g;
+
+/** A runner step trace ("step 2: ... (pane_act)"), pane-fenced text, or the kept-note line: not for Agent Chat. */
+function isTraceLine(text: string): boolean {
+  const t = text.trim();
+  return /^step \d+:/i.test(t) || t.includes("```") || t === "not running, note kept";
+}
+
+/** The plain answer: a stored summary JSON gives its summary; fenced pane text and step lines are cut out. */
+function plainAnswer(raw: string | undefined): string {
+  if (!raw) return "";
+  let t = raw.trim();
+  try {
+    const j = JSON.parse(t) as { summary?: unknown } | null;
+    if (j && typeof j === "object" && typeof j.summary === "string") t = j.summary.trim();
+  } catch { /* plain text */ }
+  return t
+    .replace(FENCE, "")
+    .split("\n")
+    .filter((l) => !/^step \d+:/i.test(l.trim()))
+    .join("\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
+/** The machine a task is for: the name before ": " in the task title (a machine name has no spaces), else its minion id. */
+function machineName(p: P, t: ChatTaskInfo | null): string {
+  const m = /^([\w.-]+): /.exec(s(p, "title") ?? "");
+  if (m) return m[1]!;
+  const id = t?.minion ?? t?.assignee ?? s(p, "assignee") ?? "";
+  return id.replace(/^(minion|capability):/, "") || "the machine";
+}
+
+/** "Asked <machine>: <the owner's step words>", short. Steps joined; else the instruction. */
+function requestLine(p: P, t: ChatTaskInfo | null, task_id: string | undefined): string {
+  let steps: string[] = [];
+  let instruction = first(p, "instruction", "text");
+  const body = p["body"];
+  let b: unknown = body;
+  if (typeof body === "string") {
+    try { b = JSON.parse(body); } catch { b = undefined; }
+  }
+  if (b && typeof b === "object") {
+    const o = b as P;
+    if (Array.isArray(o["steps"])) steps = (o["steps"] as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim());
+    instruction = instruction ?? first(o, "instruction", "text");
+  }
+  const title = s(p, "title");
+  const words = (steps.length > 0 ? steps.join("; ") : (instruction ?? t?.instruction ?? title?.replace(/^[\w.-]+: /, ""))) ?? "";
+  const line = `Asked ${machineName(p, t)}: ${words.replace(/\s+/g, " ").trim() || `task ${task_id ?? ""}`}`;
+  return line.length <= REQUEST_MAX ? line : line.slice(0, REQUEST_MAX - 1).trimEnd() + "…";
+}
+
 /** One message for one event, or null when the event is not part of this mission's chat. */
 function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
   if (!isChatKind(ev.kind)) return null;
@@ -207,19 +261,21 @@ function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
       return { ...base, from: s(p, "by") ?? "overlord", ...(to ? { to } : {}), type: "instruction", refs, text: s(p, "text") ?? "" };
     }
     case "task_assigned": {
+      // R78/D45/D48: one short request line, not the whole instruction text.
       const to = t?.assignee;
-      const text = first(p, "instruction", "text") ?? t?.instruction ?? `task ${task_id} assigned`;
+      const text = requestLine(p, t, task_id);
       return { ...base, from: "overlord", ...(to ? { to } : {}), type: "instruction", refs, text };
     }
-    case "task_progress":
-    case "task_result":
-      return {
-        ...base,
-        from: minionOf(ev, p, t),
-        type: "report",
-        refs,
-        text: first(p, "text", "step", "summary", "progress", "result") ?? (ev.kind === "task_result" ? `task ${task_id} finished` : `task ${task_id} progress`),
-      };
+    case "task_progress": {
+      // Step traces ("step 3: ... (pane_act)", pane-fenced text, kept-note lines) stay in Terminal / Steps.
+      const line = first(p, "text", "step", "summary", "progress");
+      if (!line || isTraceLine(line)) return null;
+      return { ...base, from: minionOf(ev, p, t), type: "report", refs, text: line };
+    }
+    case "task_result": {
+      const answer = plainAnswer(first(p, "text", "summary", "result"));
+      return { ...base, from: minionOf(ev, p, t), type: "report", refs, text: answer || `${machineName(p, t)} finished` };
+    }
     case "task_blocked": {
       const reason = s(p, "block_reason") ?? "blocked";
       const need = first(p, "text", "need", "detail");

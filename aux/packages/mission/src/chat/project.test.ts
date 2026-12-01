@@ -54,7 +54,7 @@ test("projection: one message per listed kind, oldest first, typed", () => {
   const seen = new Set(EVENTS.slice(0, 12).map((e) => e.kind));
   assert.deepEqual([...seen].sort(), CHAT_KINDS.filter((k) => !k.startsWith("change_")).sort());
   const by = Object.fromEntries(msgs.map((m) => [m.msg_id, m]));
-  assert.equal(by["ev:e2"]!.text, "watch the flight");
+  assert.equal(by["ev:e2"]!.text, "Asked m-a: watch the flight"); // R78: one short request line
   assert.equal(by["ev:e2"]!.to, "minion:m-a");
   assert.deepEqual(by["ev:e6"]!.refs, { task_id: "t1", finding_id: "f1" });
   assert.match(by["ev:e7"]!.text, /capability_gap/);

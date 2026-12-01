@@ -35,6 +35,8 @@ function makeOperateDom() {
   const sampleTag = make("span", "sample-tag", "sample-tag");
   sampleTag.hidden = true;
   const missionPicker = make("select", "mission-picker");
+  const goalCheckSlot = make("div", "goal-check-slot", "goal-check");
+  goalCheckSlot.hidden = true;
   const showArchivedToggle = make("input", "show-archived-toggle");
   showArchivedToggle.type = "checkbox";
   showArchivedToggle.checked = false;
@@ -89,6 +91,7 @@ function makeOperateDom() {
     stageBar,
     modeSlot,
     missionPicker,
+    goalCheckSlot,
     showArchivedToggle,
     restoreMissionBtn,
     refreshBtn,
@@ -2053,7 +2056,7 @@ test("R70: Start bar shows the selected mission's state and a reason; it follows
   await op.selectMission("m-2");
   assert.equal(stateEl.textContent, "Checking result");
   assert.equal(btn.disabled, true);
-  assert.match(doc.getElementById("start-reason").textContent, /checked/);
+  assert.match(doc.getElementById("start-reason").textContent, /Checking result/, "no judgement yet: the judge turn runs");
   await op.selectMission("m-3");
   assert.equal(stateEl.textContent, "Blocked");
   assert.equal(btn.disabled, true);
@@ -2331,4 +2334,106 @@ test("R72: mountOperate mounts Watch me on each canvas; it shows in Apprentice m
     assert.ok(calls.some((c) => c.url === "/mission/api/m-1/mode"));
     op.close();
   }
+});
+
+// ---- R78 (v0.11.1): the Start bar text while the mission waits for the owner, and the goal check beside the picker ----
+const JUDGING = () => ({ mission_id: "m-1", text: "check", state: "judging", created_at: "2026-11-30T10:00:00Z" });
+const WAITING = (extra = {}) => ({
+  judgement_id: "j-1",
+  rows: [{ criterion: 1, text: "The title is shown", verdict: "unmet" }],
+  outcome: null,
+  state: "judging",
+  waiting_for_owner: true,
+  ...extra,
+});
+
+test("R78: startAvailability says Waiting for you when the judgement waits for the owner, Checking result otherwise", () => {
+  assert.equal(startAvailability({ state: "judging" }, { judgement: WAITING() }).reason, "Waiting for you: check the goals and press Complete.");
+  assert.equal(startAvailability({ state: "judging" }, { judgement: WAITING({ waiting_for_owner: false }) }).reason, "Checking result...");
+  assert.equal(startAvailability({ state: "judging" }).reason, "Checking result...");
+  assert.doesNotMatch(startAvailability({ state: "judging" }, { judgement: WAITING() }).reason, /finishes by itself/);
+});
+
+test("R78: a judging mission that waits for the owner shows the goal check and the Waiting for you text on the Start bar", async () => {
+  const doc = makeOperateDom();
+  const m = JUDGING();
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [{ ...m }] } }),
+    "GET /mission/api/m-1/judgement": () => ({ status: 200, body: WAITING() }),
+  });
+  await op.ready;
+  assert.equal(doc.getElementById("start-state").textContent, "Checking result");
+  assert.match(doc.getElementById("start-reason").textContent, /^Waiting for you: check the goals and press Complete\.$/);
+  const slot = doc.getElementById("goal-check-slot");
+  assert.equal(slot.hidden, false);
+  assert.match(slot.textContent, /The title is shown/);
+  assert.match(doc.getElementById("start-state").className, /is-clickable/);
+  const pin = doc.getElementById("assist-slot").querySelector(".assist-pin");
+  assert.ok(pin && pin.hidden === false, "Agent Chat pins the waiting judgement");
+  assert.match(pin.textContent, /Waiting for you: check the goals and press Complete\./);
+  // the pill opens and closes the goal check
+  const body = slot.querySelector(".goal-body");
+  assert.equal(body.hidden, false);
+  doc.getElementById("start-state").click();
+  assert.equal(slot.querySelector(".goal-body").hidden, true);
+  doc.getElementById("start-state").click();
+  assert.equal(slot.querySelector(".goal-body").hidden, false);
+  op.close();
+});
+
+test("R78: while the judge turn runs (no judgement yet) the Start bar says Checking result and the goal check is hidden", async () => {
+  const doc = makeOperateDom();
+  const m = JUDGING();
+  const { op } = mountWith(doc, { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [{ ...m }] } }) });
+  await op.ready;
+  assert.equal(doc.getElementById("start-reason").textContent, "Checking result...");
+  assert.equal(doc.getElementById("goal-check-slot").hidden, true);
+  op.close();
+});
+
+test("R78: Complete re-reads the mission at once: the Start bar shows Done without a reload or the 4 s tick", async () => {
+  const doc = makeOperateDom();
+  const m = JUDGING();
+  let confirmed = false;
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [{ ...m }] } }),
+    "GET /mission/api/missions/m-1": () => ({ status: 200, body: { mission: { ...m } } }),
+    "GET /mission/api/m-1/judgement": () => ({ status: 200, body: confirmed ? WAITING({ state: "done", outcome: "done", waiting_for_owner: false, rows: [{ criterion: 1, text: "The title is shown", verdict: "met" }] }) : WAITING() }),
+    "POST /mission/api/m-1/confirm": () => {
+      confirmed = true;
+      m.state = "done";
+      return { status: 200, body: { mission_id: "m-1", state: "done", rows: [] } };
+    },
+  });
+  await op.ready;
+  doc.getElementById("goal-complete-btn").click();
+  await settle(60);
+  assert.ok(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-1/confirm"));
+  assert.equal(doc.getElementById("start-state").textContent, "Done");
+  assert.match(doc.getElementById("goal-check-slot").textContent, /Done/);
+  assert.equal(doc.getElementById("goal-complete-btn"), null);
+  op.close();
+});
+
+test("R78: Override with a note posts to /override from the Operation page", async () => {
+  const doc = makeOperateDom();
+  const m = JUDGING();
+  const { op, calls } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions: [{ ...m }] } }),
+    "GET /mission/api/missions/m-1": () => ({ status: 200, body: { mission: { ...m } } }),
+    "GET /mission/api/m-1/judgement": () => ({ status: 200, body: WAITING() }),
+    "POST /mission/api/m-1/override": () => {
+      m.state = "done";
+      return { status: 200, body: { mission_id: "m-1", state: "done", rows: [] } };
+    },
+  });
+  await op.ready;
+  const note = doc.getElementById("goal-note");
+  note.value = "checked by hand";
+  note.dispatch("input");
+  doc.getElementById("goal-override-met-btn").click();
+  await settle(60);
+  assert.deepEqual(calls.find((c) => c.url === "/mission/api/m-1/override").body, { verdict: "met", note: "checked by hand" });
+  assert.equal(doc.getElementById("start-state").textContent, "Done");
+  op.close();
 });

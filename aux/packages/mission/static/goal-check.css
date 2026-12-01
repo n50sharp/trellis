@@ -1,0 +1,71 @@
+/* R78: the goal check beside the mission picker. Uses the ember theme tokens already loaded by operate.html.
+   The top bar is a fixed 64px row: only the one-line pill lives in it. The body (goals, Complete, note, Override) is a
+   drop-down anchored under the pill, out of the row's flow, so it can never be clipped by the bar. */
+.goal-check {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 32px;
+  font-size: 0.85rem;
+}
+.goal-check[hidden] { display: none; }
+.goal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  white-space: nowrap;
+  font: inherit;
+  color: var(--text, inherit);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--line-2, rgba(255, 255, 255, 0.14));
+  border-radius: var(--rad-sm, 8px);
+  cursor: pointer;
+}
+.goal-check.is-waiting .goal-pill { border-color: var(--accent, #d9822b); font-weight: 600; }
+.goal-pill-short { display: none; }
+.goal-chev { opacity: 0.7; font-size: 0.75em; }
+.goal-body {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--surface, #1c1a18);
+  border: 1px solid var(--line-2, rgba(255, 255, 255, 0.2));
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  white-space: normal;
+}
+.goal-check.is-waiting .goal-body { border-color: var(--accent, #d9822b); }
+.goal-body[hidden] { display: none; }
+.goal-status { margin: 0 0 8px; opacity: 0.9; }
+.goal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.goal-row { display: flex; gap: 8px; align-items: baseline; }
+.goal-mark { flex: none; min-width: 4.5em; font-weight: 600; }
+.goal-row.verdict-met .goal-mark { color: var(--ok, #4cae6a); }
+.goal-row.verdict-unmet .goal-mark { color: var(--bad, #d9534f); }
+.goal-row.verdict-unknown .goal-mark { color: var(--warn, #d9a02b); }
+.goal-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.goal-hint { opacity: 0.8; font-size: 0.8rem; }
+.goal-note { width: 100%; min-height: 3.2em; margin-top: 8px; box-sizing: border-box; font: inherit; }
+.goal-override { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.goal-error { margin: 8px 0 0; color: var(--bad, #d9534f); }
+.start-state.is-clickable { cursor: pointer; text-decoration: underline dotted; }
+/* narrow screens: the drop-down hangs from the top bar, full width, still out of the 64px row */
+@media (max-width: 899px) {
+  .goal-check { position: static; }
+  .goal-body { position: fixed; top: 72px; left: 16px; right: 16px; width: auto; }
+}
+/* phones: the pill shrinks to "Goals" so the 64px bar still fits brand, picker and pill */
+@media (max-width: 600px) {
+  .goal-pill-text { display: none; }
+  .goal-pill-short { display: inline; }
+}

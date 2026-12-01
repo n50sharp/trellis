@@ -179,8 +179,16 @@ export function renderChatMessages(feedEl, messages, opts = {}) {
     return;
   }
 
+  // R78: the open judgement waits at the top while the mission waits for the owner (it used to sit as message ~45 of 51).
+  const buttons = opts.judgementButtons !== false;
+  let pinnedMsg = null;
+  if (missionState === "judging") {
+    for (const m of messages) if (m?.type === "judgement" && !(Array.isArray(m.actions) && m.actions.some((x) => x.done))) pinnedMsg = m;
+  }
+  const ordered = pinnedMsg ? [pinnedMsg, ...messages.filter((m) => m !== pinnedMsg)] : messages;
+
   const items = [];
-  for (const msg of messages) {
+  for (const msg of ordered) {
     const type = MSG_TYPES.includes(msg.type) ? msg.type : "text";
     const card = node(doc, "article", `card chat-msg chat-type-${type}`);
     if (msg.msg_id) {
@@ -233,9 +241,17 @@ export function renderChatMessages(feedEl, messages, opts = {}) {
       card.append(refRow);
     }
 
+    if (msg === pinnedMsg) {
+      card.className += " chat-pinned";
+      if (card.style) {
+        card.style.position = "sticky";
+        card.style.top = "0";
+      }
+      card.append(node(doc, "p", "chat-pin-note", buttons ? "Waiting for you: confirm or override the goals." : "Waiting for you: check the goals and press Complete."));
+    }
     card.append(node(doc, "p", "chat-msg-body", msg.text ?? ""));
 
-    const actions = messageActions(msg, missionState);
+    const actions = msg.type === "judgement" && !buttons ? [] : messageActions(msg, missionState);
     if (actions.length > 0) {
       const bar = node(doc, "div", "chat-msg-actions");
       const hasOpenNoteAction = actions.some((a) => !a.done && (a.action === "redirect" || a.action === "ask" || a.action === "override"));
@@ -392,6 +408,7 @@ export function mountChat(el, ctx = {}) {
       navigate,
       openPane,
       missionState,
+      judgementButtons: ctx.judgementButtons,
       onAction: handleAction,
       blobHref: ctx.blobHref,
       emptyText: missionId ? "No chat messages yet." : "Select a mission to view chat.",

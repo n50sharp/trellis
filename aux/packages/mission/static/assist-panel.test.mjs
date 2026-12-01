@@ -1511,3 +1511,53 @@ test("R62: when the talk list comes back empty the pull-downs still show the cho
   assert.equal(agentSel(host).value, "machine");
   assert.equal(machineSel(host).value, `machine:${RAW}`);
 });
+
+// ---- R78 (v0.11.1): an open judgement is pinned at the top of the chat while the mission waits for the owner ----
+import { MSG_TYPES, messageActions, renderChatMessages } from "./chat.mjs";
+
+const WAIT_TEXT = "Waiting for you: check the goals and press Complete.";
+
+test("R78: Agent Chat pins the waiting judgement above the log, with no Complete button of its own", async () => {
+  const { doc, host } = makeHost();
+  const { fetch } = makeFakeFetch({ "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({ status: 200, body: { messages: [{ msg_id: "1", role: "agent", text: "hello", at: "2026-11-30T10:00:00Z" }] } }) });
+  let opened = 0;
+  const panel = mountAssist(host, { screen: "operate", missionId: "m-1", fetch, doc, onOpenGoalCheck: () => { opened++; } });
+  await panel.ready;
+  assert.equal(host.querySelector(".assist-pin").hidden, true);
+  panel.setJudgement({ waiting_for_owner: true, state: "judging", rows: [{ criterion: 1, text: "x", verdict: "unmet" }] });
+  const pin = host.querySelector(".assist-pin");
+  assert.equal(pin.hidden, false);
+  assert.match(pin.textContent, new RegExp(WAIT_TEXT.replace(/[.]/g, "\\.")));
+  assert.equal(pin.querySelectorAll("button").filter((b) => /^Complete$/.test(b.textContent)).length, 0, "the only Complete button is beside the mission picker");
+  // the pin sits above the log, outside the scrolling list
+  const kids = host.children;
+  assert.ok(kids.indexOf(pin) < kids.indexOf(host.querySelector(".assist-log")));
+  pin.querySelector("button").click();
+  assert.equal(opened, 1);
+  panel.setJudgement({ waiting_for_owner: false, state: "done" });
+  assert.equal(host.querySelector(".assist-pin").hidden, true);
+  panel.setJudgement(null);
+  assert.equal(host.querySelector(".assist-pin").hidden, true);
+});
+
+test("R78: chat.mjs pins the open judgement first while the mission is judging; no Confirm or Override when told so", () => {
+  const doc = new FakeDocument();
+  const feed = doc.createElement("div");
+  const msgs = [
+    { msg_id: "j1", from: "overlord", type: "judgement", text: "2 goals checked", actions: [], at: "2026-11-30T10:00:00Z" },
+    ...Array.from({ length: 5 }, (_, i) => ({ msg_id: `t${i}`, from: "overlord", type: "text", text: `line ${i}`, actions: [] })),
+  ];
+  renderChatMessages(feed, msgs, { doc, missionState: "judging", judgementButtons: false });
+  const cards = feed.querySelectorAll(".chat-msg");
+  assert.equal(cards[0].dataset.type, "judgement", "pinned at the top, not message 45 of 51");
+  assert.match(cards[0].className, /chat-pinned/);
+  assert.match(cards[0].textContent, new RegExp(WAIT_TEXT.replace(/[.]/g, "\\.")));
+  assert.equal(cards[0].querySelectorAll("button").length, 0);
+  assert.equal(cards.length, 6);
+  // a finished mission pins nothing
+  renderChatMessages(feed, msgs, { doc, missionState: "done", judgementButtons: false });
+  assert.doesNotMatch(feed.querySelectorAll(".chat-msg")[0].className, /chat-pinned/);
+  // the old page keeps its Confirm and Override unless the caller turns them off
+  assert.deepEqual(messageActions(msgs[0], "judging").map((a) => a.action), ["confirm", "override"]);
+  assert.ok(MSG_TYPES.includes("judgement"));
+});

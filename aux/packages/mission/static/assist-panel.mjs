@@ -149,6 +149,11 @@ export function mountAssist(el, opts = {}) {
   const resumeRow = node(doc, "div", "assist-resume");
   resumeRow.hidden = true;
 
+  // R78: an open judgement waits at the top of the chat (outside the scrolling log) while the mission waits for the owner.
+  // The one Complete button is beside the mission picker (goal-check.mjs); this only points there.
+  const pinBox = node(doc, "div", "assist-pin");
+  pinBox.setAttribute("role", "status");
+  pinBox.hidden = true;
   const log = node(doc, "div", "assist-log");
   log.setAttribute("aria-live", "polite");
 
@@ -186,7 +191,7 @@ export function mountAssist(el, opts = {}) {
   mentionList.hidden = true;
   form.append(mentionList, input, sendBtn);
 
-  el.replaceChildren(header, talkRow, talkHint, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form, mentionHint);
+  el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, form, mentionHint);
   el.dataset.assistMounted = "1";
 
   // R58: Send is off while the input is empty or a send is in flight
@@ -1176,10 +1181,27 @@ export function mountAssist(el, opts = {}) {
     void newChat();
   });
 
+  function setJudgement(view) {
+    const waiting = view?.waiting_for_owner === true;
+    pinBox.hidden = !waiting;
+    if (!waiting) {
+      pinBox.replaceChildren();
+      return;
+    }
+    const open = node(doc, "button", "btn btn-small assist-pin-open", "Open goal check");
+    open.type = "button";
+    open.addEventListener("click", (ev) => {
+      ev.preventDefault?.();
+      opts.onOpenGoalCheck?.();
+    });
+    pinBox.replaceChildren(node(doc, "span", "assist-pin-text", "Waiting for you: check the goals and press Complete."), open);
+  }
+
   const ready = Promise.all([refresh(), loadAgents(false)]).then(() => undefined);
 
   return {
     ready,
+    setJudgement,
     refresh,
     newChat,
     getTalkTo: () => talkTo?.to ?? null,

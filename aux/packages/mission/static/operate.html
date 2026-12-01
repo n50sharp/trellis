@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="./startup.css" />
     <link rel="stylesheet" href="./operate.css" />
     <link rel="stylesheet" href="./start-bar.css" />
+    <link rel="stylesheet" href="./goal-check.css" />
     <link rel="stylesheet" href="./learn.css" />
   </head>
   <body>
@@ -34,6 +35,8 @@
           <select id="mission-picker" aria-label="Select mission">
             <option value="">No missions yet</option>
           </select>
+          <!-- R78: the goal check (success goals, Complete, Override with a note); goal-check.mjs fills it, only while a judgement exists -->
+          <div id="goal-check-slot" class="goal-check" hidden></div>
           <label class="show-archived-toggle" for="show-archived-toggle">
             <input id="show-archived-toggle" type="checkbox" />
             <span>Show archived</span>

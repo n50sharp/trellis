@@ -676,6 +676,28 @@ select:focus-visible {
   }
 }
 
+/* phones: the title text gives way so the state pill, picker and goal pill do not overlap */
+@media (max-width: 600px) {
+  .topbar-brand h1 {
+    display: none;
+  }
+  .topbar-brand .sample-tag {
+    display: none;
+  }
+  .topbar select {
+    min-width: 72px;
+    max-width: 120px;
+  }
+  .topbar-right,
+  .topbar-controls {
+    gap: 6px;
+  }
+  .topbar .btn {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+
 /* one column below ~900px: Agent Chat becomes a normal full-width panel */
 @media (max-width: 899px) {
   body {

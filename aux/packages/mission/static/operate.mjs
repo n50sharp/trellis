@@ -8,6 +8,7 @@ import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
+import { mountGoalCheck } from "./goal-check.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { mountLearn } from "./learn.mjs";
 import { createShotView } from "./canvas-view.mjs";
@@ -207,7 +208,7 @@ export function missionStateWord(state) {
  * R70: can the selected mission start, and if not, why in a sentence. A draft is planned first, then started.
  * Returns { word, canStart, reason, hint }: `reason` explains a disabled Start, `hint` is a note beside an enabled one.
  */
-export function startAvailability(mission, { sampleMode = false } = {}) {
+export function startAvailability(mission, { sampleMode = false, judgement = null } = {}) {
   if (!mission) return { word: "No mission", canStart: false, reason: "Pick or create a mission first.", hint: "" };
   const word = missionStateWord(mission.state);
   if (sampleMode) return { word, canStart: false, reason: "This is sample data. Connect to the node to start a real mission.", hint: "" };
@@ -222,7 +223,9 @@ export function startAvailability(mission, { sampleMode = false } = {}) {
     case "blocked":
       return { word, canStart: false, reason: "It is blocked and waiting for you. Open Plan & approvals.", hint: "" };
     case "judging":
-      return { word, canStart: false, reason: "The result is being checked. It finishes by itself.", hint: "" };
+      // R78/D45: a mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
+      if (judgement?.waiting_for_owner) return { word, canStart: false, reason: "Waiting for you: check the goals and press Complete.", hint: "" };
+      return { word, canStart: false, reason: "Checking result...", hint: "" };
     case "done":
       return { word, canStart: false, reason: "It is finished. Create a new mission to run it again.", hint: "" };
     case "failed":
@@ -411,6 +414,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     startBtn: getById("start-mission-btn"),
     startState: getById("start-state"),
     startReason: getById("start-reason"),
+    goalSlot: getById("goal-check-slot"),
     deleteDialogBackdrop: getById("delete-dialog-backdrop"),
     deleteDialogTitle: getById("delete-dialog-title"),
     deleteDialogMessage: getById("delete-dialog-message"),
@@ -477,6 +481,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   };
 
   const state = {
+    judgement: null,
     missions: [],
     selectedId: "",
     selectedMission: null,
@@ -927,11 +932,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   // ---- R70: Start bar ----
   function renderStartBar() {
-    const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode });
+    const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode, judgement: state.judgement });
     const stateNow = state.selectedMission?.state || "";
     if (el.startState) {
       el.startState.textContent = a.word;
-      el.startState.className = `start-state state-${stateNow || "draft"}`;
+      // R78: the "Checking result" pill opens the goal check beside the mission picker
+      const opens = stateNow === "judging" && Boolean(state.judgement);
+      el.startState.className = `start-state state-${stateNow || "draft"}${opens ? " is-clickable" : ""}`;
+      el.startState.setAttribute?.("title", opens ? "Open the goal check" : "");
     }
     if (el.startBtn) {
       el.startBtn.disabled = !a.canStart || state.starting;
@@ -1010,20 +1018,57 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
+  /** Reads the selected mission once and shows its state at once; true when the state or archive flag changed. */
+  async function reloadSelectedMission() {
+    if (!doFetch || !state.selectedId || state.sampleMode) return false;
+    const id = state.selectedId;
+    const got = await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+    const m = got?.mission;
+    if (!m || state.selectedId !== id || !state.selectedMission) return false;
+    if (m.state === state.selectedMission.state && Boolean(m.archived) === Boolean(state.selectedMission.archived)) return false;
+    state.selectedMission = { ...state.selectedMission, ...m };
+    state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
+    setStatePill(el.missionState, state.selectedMission.state || "");
+    renderStartBar();
+    renderMissionPicker();
+    return true;
+  }
+
+  // R78: the goal check (success goals, Complete, Override with a note) sits beside the mission picker. After Complete or
+  // Override the mission is read again at once, so the page shows Done without waiting for the next 4 s tick or a reload.
+  const goalHandle = el.goalSlot
+    ? mountGoalCheck(el.goalSlot, {
+        doc,
+        fetch: doFetch,
+        apiBase,
+        onView: (view) => {
+          state.judgement = view;
+          renderStartBar();
+          assistHandle?.setJudgement?.(view); // R78: Agent Chat pins "Waiting for you" while the mission waits
+        },
+        onChange: async () => {
+          try {
+            await reloadSelectedMission();
+          } catch {
+            /* the next tick tries again */
+          }
+          if (goalHandle) await goalHandle.setMission(state.selectedId, state.selectedMission?.state || "");
+        },
+      })
+    : null;
+  el.startState?.addEventListener?.("click", () => {
+    if (state.selectedMission?.state === "judging") goalHandle?.toggle();
+  });
+
   /** Keep the selected mission's state live (it moves while it runs): one small GET every few seconds. */
   async function pollSelectedMission() {
     if (!doFetch || !state.selectedId || state.sampleMode || state.starting) return;
     const id = state.selectedId;
     try {
-      const got = await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
-      const m = got?.mission;
-      if (!m || state.selectedId !== id || !state.selectedMission) return;
-      if (m.state === state.selectedMission.state && Boolean(m.archived) === Boolean(state.selectedMission.archived)) return;
-      state.selectedMission = { ...state.selectedMission, ...m };
-      state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
-      setStatePill(el.missionState, state.selectedMission.state || "");
-      renderStartBar();
-      renderMissionPicker();
+      const changed = await reloadSelectedMission();
+      if (state.selectedId !== id) return;
+      // a judging mission may start waiting for the owner without its state changing: read its judgement each tick
+      if (goalHandle && (changed || state.selectedMission?.state === "judging")) await goalHandle.setMission(id, state.selectedMission?.state || "");
     } catch {
       /* the next tick tries again */
     }
@@ -1527,7 +1572,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
           getCanvas: canvasPanes,
           idlePollMs: 2000,
           fetch: makeAssistFetch(slotFetch),
+          onOpenGoalCheck: () => {
+            goalHandle?.open?.();
+            el.goalSlot?.scrollIntoView?.({ block: "nearest" });
+          },
         });
+        assistHandle?.setJudgement?.(state.judgement);
       } else {
         renderPlaceholder(doc, el.assistSlot, "Agent Chat ready in T205");
       }
@@ -1593,10 +1643,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }).catch(() => null);
     }
     setStatePill(el.missionState, state.selectedMission?.state || "");
+    state.judgement = null;
     if (el.menuDeleteBtn) el.menuDeleteBtn.disabled = !canDeleteSelected();
     if (el.menuDeleteArchivedBtn) el.menuDeleteArchivedBtn.disabled = state.sampleMode;
     renderStartBar();
     renderMissionPicker();
+    // R78: the goal check follows the selected mission (hidden when it has no judgement)
+    if (goalHandle) await goalHandle.setMission(state.sampleMode ? "" : state.selectedId, state.selectedMission?.state || "");
     // R72: Watch me follows the selected mission's mode
     for (const h of Object.values(learnHandles)) void h?.refresh?.();
 
