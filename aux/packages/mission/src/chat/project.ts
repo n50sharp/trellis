@@ -9,7 +9,7 @@
 // Nothing here is stored: projectChat() rebuilds the conversation from events, oldest first, every time. The only
 // outside state it reads is the context (task -> mission/minion, mission interests, alert rows), all rebuildable.
 
-import { capDetail } from "../runner/cap_text.ts";
+import { capDetail, stepFromSummary } from "../runner/cap_text.ts";
 
 export const CHAT_KINDS = [
   "mission_msg",
@@ -88,6 +88,23 @@ export interface ChatTaskInfo {
   minion?: string;
   state?: string;
   instruction?: string;
+  // R86: the per-machine picture the overlord's Chat agent answers from. Filled from the task record and the task events (machineStates).
+  /** The task title ("effibit01: <what>"). */
+  title?: string;
+  /** The owner's steps for the machine, in order. */
+  steps?: string[];
+  /** How many steps the task has, when known (the owner's step list, else the count a block carried). */
+  step_count?: number;
+  /** The step it has reached (1-based): from the block's step number, else the newest "Step N:" progress note. */
+  step?: number;
+  /** Why it stopped (wall_cap, turn_cap, ..., or a capability gap's reason). */
+  block_reason?: string;
+  /** R87's plain line for a cap or an error ("Ran out of time on step 2 of 5 (...) after 50 minutes"). */
+  block_detail?: string;
+  /** The newest progress note (or the answer, once done). */
+  last_note?: string;
+  /** When the newest event of the task happened. */
+  updated_at?: string;
 }
 
 export type AlertSeverity = "info" | "warn" | "high";
@@ -329,6 +346,84 @@ function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
       return { ...base, from: s(p, "by") ?? "overlord", type: "judgement", refs, text: first(p, "text", "summary", "verdict") ?? "goal judgement" };
   }
   return null;
+}
+
+/** The steps the owner gave a task, from its task_assigned body ({steps: [...]} as JSON or an object). */
+function stepsOf(p: P): string[] {
+  let b: unknown = p["body"];
+  if (typeof b === "string") {
+    try { b = JSON.parse(b); } catch { b = undefined; }
+  }
+  const raw = b && typeof b === "object" ? (b as P)["steps"] : undefined;
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
+}
+
+function count(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : undefined;
+}
+
+/**
+ * R86: one task as the overlord's agents see it: the task record plus what its events say (title and steps from
+ * task_assigned, the step reached and the last note from task_progress, the plain block line from task_blocked).
+ * Pure; events of other tasks are ignored. A field the record already has is kept.
+ */
+export function taskPicture(task: ChatTaskInfo, events: Iterable<ChatEvent>): ChatTaskInfo {
+  const out: ChatTaskInfo = { ...task };
+  const mine = [...events].filter((e) => ((e.payload ?? {}) as P)["task_id"] === task.task_id).sort((a, b) => a.seq - b.seq);
+  let blockStep: number | undefined;
+  let blockSteps: number | undefined;
+  for (const ev of mine) {
+    const p = (ev.payload ?? {}) as P;
+    const at = s(p, "at") ?? ev.ts;
+    switch (ev.kind) {
+      case "task_assigned": {
+        out.title = out.title ?? s(p, "title");
+        const steps = stepsOf(p);
+        if (steps.length > 0 && !out.steps) out.steps = steps;
+        break;
+      }
+      case "task_progress": {
+        const line = first(p, "text", "step", "summary", "progress");
+        // unlike the chat, the picture keeps "Step N: ..." lines: they say which step the machine is on (pane-fenced text is still cut out)
+        if (line && !line.includes("```") && line.trim() !== "not running, note kept") {
+          out.last_note = line.replace(/\s+/g, " ").trim();
+          const n = stepFromSummary(line);
+          if (n !== undefined) out.step = n;
+        }
+        break;
+      }
+      case "task_blocked": {
+        out.block_reason = s(p, "block_reason") ?? "blocked";
+        const plain = capDetail(p["block_reason"], p["detail"]);
+        const need = first(p, "text", "need", "detail");
+        const detail = plain ?? need;
+        if (detail) out.block_detail = detail; else delete out.block_detail;
+        blockStep = count(p["step"]);
+        blockSteps = count(p["steps"]);
+        break;
+      }
+      case "task_result": {
+        const answer = plainAnswer(first(p, "text", "summary", "result"));
+        if (answer) out.last_note = answer.replace(/\s+/g, " ").trim();
+        delete out.block_reason;
+        delete out.block_detail;
+        break;
+      }
+    }
+    if (at) out.updated_at = at;
+  }
+  if (blockStep !== undefined) out.step = blockStep;
+  const total = out.steps?.length || blockSteps;
+  if (total) out.step_count = total;
+  return out;
+}
+
+/** The machine a task runs on, in the owner's words: the name before ": " in its title, else its minion id. */
+export function machineOfTask(t: ChatTaskInfo): string {
+  const m = /^([\w.-]+): /.exec(t.title ?? "");
+  if (m) return m[1]!;
+  const id = t.minion ?? t.assignee;
+  return id.replace(/^(minion|capability):/, "") || "the machine";
 }
 
 function forMinion(m: ChatMessage, minion: string, ctx: ChatContext): boolean {

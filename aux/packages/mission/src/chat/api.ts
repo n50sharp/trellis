@@ -19,7 +19,7 @@ import type { AppendFn } from "../store/api.ts";
 import { ulid } from "../store/api.ts";
 import type { Alerts } from "./alerts.ts";
 import { runApprovals, type RunApproval } from "../trust/run_approvals.ts";
-import { isChatKind, projectChat, type ChatActionName, type ChatContext, type ChatEvent, type ChatMessage, type ChatTaskInfo } from "./project.ts";
+import { isChatKind, projectChat, taskPicture, type ChatActionName, type ChatContext, type ChatEvent, type ChatMessage, type ChatTaskInfo } from "./project.ts";
 
 /** An E31 task as the chat needs it. */
 export interface ChatTask extends ChatTaskInfo {
@@ -172,6 +172,11 @@ export class MissionChat {
   agents(mission_id: string): ChatAgent[] {
     const all = this.o.tasks.list(mission_id).map((t) => this.agentOf(t));
     return [...all.filter((a) => a.running), ...all.filter((a) => !a.running)];
+  }
+
+  /** R86: every task of the mission with the picture its events give (title, steps, step reached, block line, last note, updated at), oldest task first. */
+  machineTasks(mission_id: string): ChatTaskInfo[] {
+    return this.o.tasks.list(mission_id).map((t) => taskPicture(t, this.events));
   }
 
   /** The task a `to` names: task:<id>, minion:<id> (its running task, else its latest) or main. */

@@ -8,7 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkedLine, evidenceNote } from "./evidence.ts";
-import { formatCanvasContext, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
+import type { ChatTaskInfo } from "../chat/project.ts";
+import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
@@ -105,6 +106,8 @@ export interface AssistDeps {
   machineTurn?: (node: string, text: string, session_id: string) => Promise<string>;
   /** R55: the mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
   missionBrief?: (mission_id: string) => Promise<string> | string;
+  /** R86: each machine's task state for the mission (Trellis records). Every Chat agent turn for a mission starts with a short block made from it. */
+  machineTasks?: (mission_id: string) => Promise<ChatTaskInfo[]> | ChatTaskInfo[];
   /** R50: chat instructions become mission work (tasks on a machine, watch jobs). Absent: agents only reply. */
   work?: AssistWork;
   /** R54: aux config dir (agents/*.toml) for reading the real configured model. */
@@ -305,10 +308,13 @@ export interface PromptExtras {
   machines?: string[];
   /** Machines the mission or the owner names: hand these steps over. */
   named?: string[];
+  /** R86: the machines block (formatMachinesBlock); the prompt starts with it. */
+  machinesBlock?: string;
 }
 
 export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[], extras?: PromptExtras): string {
   const lines = [
+    ...(extras?.machinesBlock ? [extras.machinesBlock, ""] : []),
     "You are the overlord assistant.",
     PLAIN_REPLY,
     PANE_HELP,
@@ -557,8 +563,9 @@ export function sessionId(screen: AssistScreen, missionId?: string, explicitSess
 
 /** R55: the mission agent's prompt: the mission's own context, then the owner's words. It reads the mission through this brief
  * (D27: no terminal or code tools on the overlord for that) and may hand work to a machine's agent with `tell_machine`. */
-export function missionAgentPrompt(brief: string, ownerText: string, work = false): string {
+export function missionAgentPrompt(brief: string, ownerText: string, work = false, machinesBlock = ""): string {
   return [
+    ...(machinesBlock ? [machinesBlock, ""] : []),
     "You are the mission agent: the overlord's agent for this one mission. The owner talks to you about it: they give details, ask for status or change direction.",
     "Answer from the mission context below. Do not use terminal or code tools to read the mission.",
     'To hand work to a machine\'s own agent, reply with JSON {"say": "<short note to the owner>", "tell_machine": {"machine": "<machine name>", "text": "<what to tell that agent>"}}. Otherwise reply with JSON {"say": "<your answer>"}.',
@@ -765,7 +772,8 @@ export function createAssist(deps: AssistDeps): Assist {
         const brief = deps.missionBrief ? String(await deps.missionBrief(input.mission_id)) : deps.context ? JSON.stringify(await deps.context(input.mission_id)).slice(0, 12000) : "";
         const opts = { session_id: `mission-agent:${input.mission_id}`, profile: "overlord-assist" };
         const withWork = !!deps.work;
-        let prompt = missionAgentPrompt(brief, text, withWork);
+        const machinesBlock = await machinesBlockFor(input.mission_id);
+        let prompt = missionAgentPrompt(brief, text, withWork, machinesBlock);
         say = "";
         if (deps.work && STOP_RE.test(text) && deps.work.status(input.mission_id)) {
           const n = await deps.work.stop(input.mission_id);
@@ -796,7 +804,7 @@ export function createAssist(deps: AssistDeps): Assist {
             result = await deps.machineTurn(m.node, parsed.tell.text, `mission:${input.mission_id}:${m.node}`).catch((e) => `no answer: ${(e as Error)?.message ?? e}`);
             if (result.trim()) await postAgent(sid, applyNamePrefix(result.trim(), friendlyMachineName(m.name, m.node), input.by));
           }
-          prompt = `${missionAgentPrompt(brief, text, withWork)}\n\nYou told ${parsed.tell.machine}: ${parsed.tell.text}\nIt answered: ${result.slice(0, 12000)}\n(The owner already sees that answer in the chat.) Now tell the owner in one plain line what happened. Reply as JSON {"say": "..."}.`;
+          prompt = `${missionAgentPrompt(brief, text, withWork, machinesBlock)}\n\nYou told ${parsed.tell.machine}: ${parsed.tell.text}\nIt answered: ${result.slice(0, 12000)}\n(The owner already sees that answer in the chat.) Now tell the owner in one plain line what happened. Reply as JSON {"say": "..."}.`;
         }
       }
       return finish(say);
@@ -851,6 +859,15 @@ export function createAssist(deps: AssistDeps): Assist {
         return { label, ok: false, result: `I could not hand that to ${label}: ${(err as Error)?.message ?? err}` };
       }
     }
+    // R86: the machines block of the selected mission, fresh for every turn; a feed that fails or a mission with no tasks gives none.
+    async function machinesBlockFor(mission_id: string): Promise<string> {
+      if (!deps.machineTasks) return "";
+      try {
+        return formatMachinesBlock(await deps.machineTasks(mission_id));
+      } catch {
+        return "";
+      }
+    }
     async function answer(): Promise<AssistAnswer> {
     const snapshot = screen === "operate" && input.mission_id && deps.context ? await deps.context(input.mission_id) : undefined;
     const earlier = deps.sessionFallback ? ((await load())[sid] ?? []).filter((m) => !m.msg_id.startsWith("ap-") && m.msg_id !== `${msg_id}o`) : undefined;
@@ -898,7 +915,9 @@ export function createAssist(deps: AssistDeps): Assist {
     // whose agent it may hand a step to (D38).
     const brief = (screen === "operate" || screen === "browser") && input.mission_id && deps.missionBrief ? String(await Promise.resolve(deps.missionBrief(input.mission_id)).catch(() => "")) : "";
     const fleet = deps.work && input.mission_id && (screen === "operate" || screen === "browser") && deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
+    const machinesBlock = (screen === "operate" || screen === "browser") && input.mission_id ? await machinesBlockFor(input.mission_id) : "";
     const extras: PromptExtras = {
+      ...(machinesBlock ? { machinesBlock } : {}),
       ...(brief ? { brief } : {}),
       ...(fleet.length ? { machines: fleet.map((m) => `${friendlyMachineName(m.name, m.node)} (${m.online ? "online" : "offline"})`), named: namedMachines(`${brief}\n${text}`, fleet).map((m) => friendlyMachineName(m.name, m.node)) } : {}),
     };

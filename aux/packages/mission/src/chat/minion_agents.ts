@@ -1,6 +1,6 @@
 // R45 (minion page): the "Talk to" picker on a minion. The page lists this machine's own task agents and sends an
 // instruction to one running here through the runner's steer (the same path as the overlord's task.steer).
-//   GET  /mission/api/minion/agents  -> { agents: [{to, name, machine, node, task_id, title, state, running, mission_id}] }
+//   GET  /mission/api/minion/agents  -> { agents: [{to, name, machine, node, task_id, title, state, running, mission_id, block_detail}] }
 //   POST /mission/api/minion/steer   {task_id, text} -> {ok:true} | 409 {error:{message}} when the task is not running
 import type http from "node:http";
 
@@ -9,6 +9,8 @@ export interface MinionAgentTask {
   title: string;
   state: string;
   mission_id?: string;
+  /** R86: the plain line for why the task stopped ("Ran out of time on step 2 of 5 (...) after 50 minutes"), when it is blocked. */
+  block_detail?: string;
 }
 
 export interface MinionAgentsOptions {
@@ -38,6 +40,7 @@ export function createMinionAgentsHttp(o: MinionAgentsOptions): (req: http.Incom
         state: t.state,
         running: t.state === "running",
         ...(t.mission_id ? { mission_id: t.mission_id } : {}),
+        ...(t.block_detail ? { block_detail: t.block_detail } : {}),
       }));
       json(res, 200, { agents: [...agents.filter((a) => a.running), ...agents.filter((a) => !a.running)] });
       return true;
