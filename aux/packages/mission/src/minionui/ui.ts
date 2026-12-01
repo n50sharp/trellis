@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { CoreError } from "@trellis/aux-sdk";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
+import { sendStaticFile, sendStaticText } from "../web/static_send.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../trust/run_approvals.ts";
 import { runApprovalMessage } from "../assist/approvals.ts";
@@ -106,6 +107,8 @@ export interface MinionUiDeps {
   };
   /** R33 card 5: node isolation status & switch persistence. */
   isolation?: IsolationController;
+  /** D52d: where terminal.mjs/css, context-meter.mjs and minion-operate.html are read from; default: the package's static/ dir. */
+  staticDir?: string;
   /** R73: the Apprentice approvals of this node and the mode it last learnt; default: the node's own (trust/run_approvals.ts). */
   runApprovals?: RunApprovals;
 }
@@ -183,9 +186,8 @@ export function minionOperateHtml(html: string): string {
   return withPanel.includes("</body>") ? withPanel.replace("</body>", `    ${shim}\n  </body>`) : withPanel + shim;
 }
 
-const CONTEXT_METER_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static/context-meter.mjs");
-
 export function createMinionUi(deps: MinionUiDeps): MinionUi {
+  const staticDir = deps.staticDir ?? STATIC_DIR;
   const now = deps.now ?? (() => new Date());
   const login = deps.login ?? (() => {
     try {
@@ -327,30 +329,21 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     const m = req.method ?? "GET";
     // D5: the meter line's module, served here because the page whitelist of minion_pages.ts is not this card's file
+    // D52d: this and the files below go through the shared sender (ETag + 304, gzip, Cache-Control: no-cache), not no-store.
     if ((p === "/mission/static/context-meter.mjs" || p === "/mission/context-meter.mjs") && (m === "GET" || m === "HEAD")) {
-      try {
-        const body = fs.readFileSync(CONTEXT_METER_MJS);
-        res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-        res.end(m === "HEAD" ? undefined : body);
-      } catch {
-        json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
-      }
+      if (!sendStaticFile(req, res, path.join(staticDir, "context-meter.mjs"), "text/javascript; charset=utf-8")) json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
     }
     if ((m === "GET" || m === "HEAD") && /^\/mission\/static\/(terminal\.mjs|terminal\.css|minion-terminal\.mjs|operate\.html|minion-operate\.html)$/.test(p)) {
       const name = p.slice("/mission/static/".length);
       // the Operation page stays behind setup: before setup_complete the page server redirects to the current step
       if (name.endsWith(".html") && !(await flow()).setup_complete) return false;
-      try {
-        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8";
-        const body = name === "minion-terminal.mjs" ? MINION_TERMINAL_SHIM
-          : name.endsWith(".html") ? minionOperateHtml(fs.readFileSync(path.join(STATIC_DIR, "minion-operate.html"), "utf8"))
-          : fs.readFileSync(path.join(STATIC_DIR, name));
-        res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-        res.end(m === "HEAD" ? undefined : body);
-      } catch {
-        json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
-      }
+      const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8";
+      let sent = true;
+      if (name === "minion-terminal.mjs") sendStaticText(req, res, name, MINION_TERMINAL_SHIM, type, { minGzipBytes: 0 });
+      else if (name.endsWith(".html")) sent = sendStaticFile(req, res, path.join(staticDir, "minion-operate.html"), type, { transform: minionOperateHtml, variant: "minion-operate" });
+      else sent = sendStaticFile(req, res, path.join(staticDir, name), type);
+      if (!sent) json(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
       return true;
     }
     if (!p.startsWith("/mission/api/") && p !== "/ops/setup/provider") return false;
