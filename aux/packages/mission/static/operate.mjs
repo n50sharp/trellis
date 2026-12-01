@@ -239,8 +239,22 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
       return { word, canStart: true, reason: "", hint: "The plan is ready." };
     case "running":
       return { word, canStart: false, reason: "It is already running.", hint: "" };
-    case "blocked":
-      return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "" };
+    case "blocked": {
+      const block = mission.block;
+      if (!block || block.kind === "approval") {
+        return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "", canContinue: false, canStop: false, continueHint: "" };
+      }
+      const reason = String(block.text || "").trim() || "This mission is blocked.";
+      const canContinue = block.task_id !== "" || Boolean(block.node);
+      const continueHint = block.node && block.step
+        ? `Runs again on ${block.node} from step ${block.step} with a fresh time limit`
+        : block.node
+          ? `Runs again on ${block.node} with a fresh time limit`
+          : block.step
+            ? `Runs again from step ${block.step} with a fresh time limit`
+            : "Runs again with a fresh time limit";
+      return { word, canStart: false, reason, hint: "", canContinue, canStop: true, continueHint };
+    }
     case "judging":
       // R78/D45: a mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
       if (judgement?.waiting_for_owner) return { word, canStart: false, reason: "Waiting for you: check the goals and press Complete.", hint: "" };
@@ -442,6 +456,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
     startBtn: getById("start-mission-btn"),
     startState: getById("start-state"),
     startReason: getById("start-reason"),
+    continueBtn: getById("continue-mission-btn"),
+    stopMissionBtn: getById("stop-mission-btn"),
+    stopMissionDialogBackdrop: getById("stop-mission-dialog-backdrop"),
+    stopMissionCancelBtn: getById("stop-mission-cancel-btn"),
+    stopMissionConfirmBtn: getById("stop-mission-confirm-btn"),
     goalSlot: getById("goal-check-slot"),
     deleteDialogBackdrop: getById("delete-dialog-backdrop"),
     deleteDialogTitle: getById("delete-dialog-title"),
@@ -999,6 +1018,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function renderStartBar() {
     const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode, judgement: state.judgement });
     const stateNow = state.selectedMission?.state || "";
+    const showBlockActions = Boolean(a.canContinue || a.canStop);
     if (el.startState) {
       el.startState.textContent = a.word;
       // R78: the "Checking result" pill opens the goal check beside the mission picker
@@ -1007,14 +1027,51 @@ export function mountOperate(rootOrDoc, opts = {}) {
       el.startState.setAttribute?.("title", opens ? "Open the goal check" : "");
     }
     if (el.startBtn) {
+      el.startBtn.hidden = showBlockActions;
       el.startBtn.disabled = !a.canStart || state.starting;
       if (state.starting) el.startBtn.textContent = state.startingWord || "Starting...";
       else el.startBtn.textContent = "Start mission";
       el.startBtn.setAttribute?.("title", a.canStart ? "Start this mission" : a.reason);
     }
-    if (el.startReason && !state.starting) {
+    if (el.continueBtn) {
+      el.continueBtn.hidden = !a.canContinue || Boolean(state.blockPosting);
+      el.continueBtn.setAttribute?.("title", a.continueHint || "");
+    }
+    if (el.stopMissionBtn) {
+      el.stopMissionBtn.hidden = !a.canStop || Boolean(state.blockPosting);
+      el.stopMissionBtn.setAttribute?.("title", "Stop this mission");
+    }
+    if (el.startReason && !state.starting && !state.blockPosting) {
       el.startReason.textContent = a.canStart ? a.hint : a.reason;
       el.startReason.className = "start-reason";
+    }
+  }
+
+  function setStopMissionDialogOpen(open) {
+    if (el.stopMissionDialogBackdrop) el.stopMissionDialogBackdrop.hidden = !open;
+  }
+
+  async function postBlockAction(action) {
+    const mission = state.selectedMission;
+    if (!doFetch || !mission || state.blockPosting || state.sampleMode) return false;
+    const missionId = mission.mission_id;
+    state.blockPosting = true;
+    renderStartBar();
+    setStartNote(action === "continue" ? "Continuing..." : "Stopping...");
+    try {
+      await apiJson(doFetch, `${apiBase}/${encodeURIComponent(missionId)}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      state.blockPosting = false;
+      await refresh(missionId);
+      return true;
+    } catch (err) {
+      state.blockPosting = false;
+      renderStartBar();
+      setStartNote(err?.rawMessage || (err instanceof Error ? err.message : String(err)), true);
+      return false;
     }
   }
 
@@ -1087,7 +1144,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const id = state.selectedId;
     const m = got?.mission;
     if (!m || !id || !state.selectedMission) return false;
-    if (m.state === state.selectedMission.state && Boolean(m.archived) === Boolean(state.selectedMission.archived)) return false;
+    if (
+      m.state === state.selectedMission.state &&
+      Boolean(m.archived) === Boolean(state.selectedMission.archived) &&
+      JSON.stringify(m.block ?? null) === JSON.stringify(state.selectedMission.block ?? null)
+    ) {
+      return false;
+    }
     state.selectedMission = { ...state.selectedMission, ...m };
     state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
     setStatePill(el.missionState, state.selectedMission.state || "");
@@ -2102,6 +2165,23 @@ export function mountOperate(rootOrDoc, opts = {}) {
   });
   el.startBtn?.addEventListener("click", () => {
     void startSelectedMission();
+  });
+  el.continueBtn?.addEventListener("click", () => {
+    void postBlockAction("continue");
+  });
+  el.stopMissionBtn?.addEventListener("click", () => {
+    if (el.stopMissionDialogBackdrop) setStopMissionDialogOpen(true);
+    else void postBlockAction("stop");
+  });
+  el.stopMissionCancelBtn?.addEventListener("click", () => {
+    setStopMissionDialogOpen(false);
+  });
+  el.stopMissionConfirmBtn?.addEventListener("click", () => {
+    setStopMissionDialogOpen(false);
+    void postBlockAction("stop");
+  });
+  el.stopMissionDialogBackdrop?.addEventListener("click", (ev) => {
+    if (ev?.target === el.stopMissionDialogBackdrop) setStopMissionDialogOpen(false);
   });
   el.menuDeleteBtn?.addEventListener("click", () => {
     if (!canDeleteSelected()) return;

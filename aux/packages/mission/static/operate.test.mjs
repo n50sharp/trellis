@@ -1,6 +1,9 @@
 // T206b Operation page tests (DOM-free, run through src/ui/operate.static.test.ts).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import fs, { readFileSync } from "node:fs";
+import http from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
@@ -106,7 +109,13 @@ function makeOperateDom() {
   startBtn.textContent = "Start mission";
   const startState = make("span", "start-state", "start-state");
   const startReason = make("span", "start-reason", "start-reason");
-  startBar.append(startBtn, startState, startReason);
+  const continueBtn = make("button", "continue-mission-btn", "btn btn-primary");
+  continueBtn.textContent = "Continue";
+  continueBtn.hidden = true;
+  const stopMissionBtn = make("button", "stop-mission-btn", "btn");
+  stopMissionBtn.textContent = "Stop mission";
+  stopMissionBtn.hidden = true;
+  startBar.append(startBtn, startState, startReason, continueBtn, stopMissionBtn);
 
   const feedback = make("p", "operate-feedback", "feedback-line");
   feedback.hidden = true;
@@ -225,7 +234,17 @@ function makeOperateDom() {
   deleteDialog.append(deleteDialogTitle, deleteDialogMessage, deleteDialogError, deleteCancelBtn, deleteConfirmBtn);
   deleteDialogBackdrop.append(deleteDialog);
 
-  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer, archiveDialogBackdrop, cleanupDialogBackdrop, deleteDialogBackdrop, resetDialogBackdrop, browserBackdrop);
+  const stopDialogBackdrop = make("div", "stop-mission-dialog-backdrop", "dialog-backdrop");
+  stopDialogBackdrop.hidden = true;
+  const stopDialog = make("section", "stop-mission-dialog", "card confirm-dialog");
+  const stopDialogMessage = make("p", "stop-mission-dialog-message");
+  stopDialogMessage.textContent = "Stop this mission? It ends as failed and its apps close.";
+  const stopDialogCancelBtn = make("button", "stop-mission-cancel-btn");
+  const stopDialogConfirmBtn = make("button", "stop-mission-confirm-btn");
+  stopDialog.append(stopDialogMessage, stopDialogCancelBtn, stopDialogConfirmBtn);
+  stopDialogBackdrop.append(stopDialog);
+
+  doc.body.append(flowSlot, header, startBar, feedback, main, opsDrawer, archiveDialogBackdrop, cleanupDialogBackdrop, deleteDialogBackdrop, resetDialogBackdrop, browserBackdrop, stopDialogBackdrop);
   return doc;
 }
 
@@ -2667,4 +2686,328 @@ test("D52(b): narrow-screen menu includes Plan & approvals button and opens the 
   menuDrawerBtn.click();
   assert.equal(doc.getElementById("ops-drawer").hidden, false);
   op.close();
+});
+
+test("R87: startAvailability keeps approval text for approval/missing block and uses plain line + Continue/Stop for cap or error", () => {
+  const noBlock = startAvailability({ state: "blocked" });
+  assert.equal(noBlock.canStart, false);
+  assert.equal(noBlock.reason, "It is blocked and waiting for you. Approve or deny it in Agent Chat.");
+  assert.equal(Boolean(noBlock.canContinue), false);
+  assert.equal(Boolean(noBlock.canStop), false);
+
+  const approval = startAvailability({ state: "blocked", block: { kind: "approval", text: "Waiting for you: approve or deny it in Agent Chat.", task_id: "t1", node: "ryzen", step: 1, steps: 2 } });
+  assert.equal(approval.reason, "It is blocked and waiting for you. Approve or deny it in Agent Chat.");
+  assert.equal(Boolean(approval.canContinue), false);
+  assert.equal(Boolean(approval.canStop), false);
+
+  const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
+  const cap = startAvailability({ state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } });
+  assert.equal(cap.canStart, false);
+  assert.equal(cap.reason, capLine);
+  assert.equal(cap.canContinue, true);
+  assert.equal(cap.continueHint, "Runs again on effibit01 from step 2 with a fresh time limit");
+  assert.equal(cap.canStop, true);
+
+  const offline = startAvailability({ state: "blocked", block: { kind: "error", text: "Machine offline", task_id: "", node: "", step: 1, steps: 1 } });
+  assert.equal(offline.reason, "Machine offline");
+  assert.equal(offline.canContinue, false);
+  assert.equal(offline.canStop, true);
+});
+
+test("R87: approval block hides Continue/Stop; cap block shows plain line, Continue posts /continue, Stop asks then posts /stop, buttons hide while posting", async () => {
+  const doc = makeOperateDom();
+  const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
+  const missions = [
+    { mission_id: "m-app", objective: "Approval mission", state: "blocked", block: { kind: "approval", text: "Waiting for you" } },
+    { mission_id: "m-cap", objective: "Cap mission", state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } },
+  ];
+  let resolveContinue;
+  let resolveStop;
+  const calls = [];
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions, selected_id: "m-app" } }),
+    "POST /mission/api/m-cap/continue": () => {
+      calls.push("continue");
+      missions[1] = { ...missions[1], state: "running", block: undefined };
+      return new Promise((r) => { resolveContinue = () => r({ status: 200, body: { task_id: "t2" } }); });
+    },
+    "POST /mission/api/m-cap/stop": () => {
+      calls.push("stop");
+      missions[1] = { ...missions[1], state: "failed", block: undefined };
+      return new Promise((r) => { resolveStop = () => r({ status: 200, body: { state: "failed" } }); });
+    },
+  });
+  await op.ready;
+
+  const continueBtn = doc.getElementById("continue-mission-btn");
+  const stopBtn = doc.getElementById("stop-mission-btn");
+  const reasonEl = doc.getElementById("start-reason");
+  assert.equal(reasonEl.textContent, "It is blocked and waiting for you. Approve or deny it in Agent Chat.");
+  assert.equal(continueBtn.hidden, true);
+  assert.equal(stopBtn.hidden, true);
+
+  // Switch to cap-blocked mission
+  const picker = doc.getElementById("mission-picker");
+  picker.value = "m-cap";
+  picker.dispatch("change");
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(reasonEl.textContent, capLine);
+  assert.equal(continueBtn.hidden, false);
+  assert.equal(stopBtn.hidden, false);
+  assert.equal(continueBtn.getAttribute("title"), "Runs again on effibit01 from step 2 with a fresh time limit");
+
+  // Click Continue -> buttons hide while post runs, then refresh updates state to Running
+  continueBtn.click();
+  assert.equal(continueBtn.hidden, true, "Continue hides while posting");
+  assert.equal(stopBtn.hidden, true, "Stop hides while posting");
+  assert.equal(calls.includes("continue"), true);
+  resolveContinue();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.getElementById("start-state").textContent, "Running");
+
+  // Reset m-cap to blocked and test Stop mission (asks once, Cancel does not post, Confirm hides buttons and posts /stop)
+  missions[1] = { mission_id: "m-cap", objective: "Cap mission", state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } };
+  await op.refresh("m-cap");
+  assert.equal(stopBtn.hidden, false);
+
+  stopBtn.click();
+  const backdrop = doc.getElementById("stop-mission-dialog-backdrop");
+  assert.equal(backdrop.hidden, false, "Stop asks once in dialog");
+  assert.match(doc.getElementById("stop-mission-dialog-message").textContent, /Stop this mission\? It ends as failed and its apps close\./);
+  doc.getElementById("stop-mission-cancel-btn").click();
+  assert.equal(backdrop.hidden, true);
+  assert.equal(calls.includes("stop"), false, "Cancel does not post /stop");
+
+  stopBtn.click();
+  doc.getElementById("stop-mission-confirm-btn").click();
+  assert.equal(backdrop.hidden, true);
+  assert.equal(continueBtn.hidden, true, "Continue hides while /stop runs");
+  assert.equal(stopBtn.hidden, true, "Stop hides while /stop runs");
+  assert.equal(calls.includes("stop"), true);
+  resolveStop();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.getElementById("start-state").textContent, "Failed");
+  op.close();
+});
+
+test("R87: failed /continue or /stop shows server's plain error message and restores buttons", async () => {
+  const doc = makeOperateDom();
+  const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
+  const missions = [
+    { mission_id: "m-err", objective: "Cap mission", state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } },
+  ];
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions } }),
+    "POST /mission/api/m-err/continue": () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: "The machine effibit01 is offline right now." } } }),
+  });
+  await op.ready;
+
+  const continueBtn = doc.getElementById("continue-mission-btn");
+  const stopBtn = doc.getElementById("stop-mission-btn");
+  continueBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(continueBtn.hidden, false);
+  assert.equal(stopBtn.hidden, false);
+  assert.equal(doc.getElementById("start-reason").textContent, "The machine effibit01 is offline right now.");
+  assert.equal(doc.getElementById("start-reason").className.includes("is-error"), true);
+  op.close();
+});
+
+const CHROME_PATH = "/opt/trellis/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell";
+test("R87 headless: start bar shows cap line and Continue/Stop with no overlap at 1440x900 and 390x844", { skip: !fs.existsSync(CHROME_PATH) }, async () => {
+  const staticDir = import.meta.dirname;
+  const repoRoot = path.resolve(staticDir, "../../../..");
+  const MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+  };
+  const mission = {
+    mission_id: "m-r87-test",
+    objective: "Verify checkout flow across effibit01",
+    state: "blocked",
+    stage: "run",
+    mode: "auto",
+    archived: false,
+    block: {
+      kind: "cap",
+      text: "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes",
+      task_id: "t-r87",
+      node: "effibit01",
+      step: 2,
+      steps: 5,
+    },
+  };
+
+  const server = http.createServer((req, res) => {
+    const urlPath = (req.url || "/").split("?")[0];
+    if (urlPath.startsWith("/mission/api/") || urlPath.startsWith("/api/") || urlPath.startsWith("/ops/")) {
+      res.setHeader("Content-Type", "application/json");
+      if (urlPath === "/mission/api/missions") {
+        res.end(JSON.stringify({ login: "cheng@tailnet", missions: [mission], selected_id: mission.mission_id }));
+        return;
+      }
+      if (urlPath === "/mission/api/missions/m-r87-test") {
+        res.end(JSON.stringify({ mission }));
+        return;
+      }
+      if (urlPath.includes("/canvas-state")) {
+        res.end(JSON.stringify({ rev: "r-1", slots: {}, owner_panes: [], agent_panes: [] }));
+        return;
+      }
+      if (urlPath.includes("/machines")) {
+        res.end(JSON.stringify({ machines: [{ node_id: "effibit01", name: "effibit01", online: true, status: "online" }] }));
+        return;
+      }
+      if (urlPath.includes("/flow")) {
+        res.end(JSON.stringify({ role: "overlord", setup_complete: true, step: "operate", owner_login: "cheng@tailnet" }));
+        return;
+      }
+      if (urlPath.includes("/events") || urlPath.includes("/stream")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write(": ok\n\n");
+        return;
+      }
+      res.end(JSON.stringify({}));
+      return;
+    }
+    const rel = urlPath.replace(/^\/mission\//, "").replace(/^\/+/, "") || "operate.html";
+    const canvasStaticDir = path.resolve(staticDir, "../../canvas/static");
+    const candidate = rel.startsWith("theme/") ? path.resolve(canvasStaticDir, rel) : path.resolve(staticDir, rel);
+    const allowedRoot = rel.startsWith("theme/") ? canvasStaticDir : staticDir;
+    if (!candidate.startsWith(allowedRoot) || !fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    res.setHeader("Content-Type", MIME[path.extname(candidate)] || "application/octet-stream");
+    res.end(fs.readFileSync(candidate));
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const userDataDir = fs.mkdtempSync("/tmp/r87-test-chrome-");
+  const proc = spawn(CHROME_PATH, [
+    "--headless",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    "about:blank",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = "";
+      const onData = (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) resolve(m[1]);
+      };
+      proc.stderr.on("data", onData);
+      proc.stdout.on("data", onData);
+      proc.on("exit", (code) => reject(new Error(`chrome exited ${code}: ${buf}`)));
+    });
+    const targets = await (await fetch(wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "/json/list"))).json();
+    const pageTarget = targets.find((t) => t.type === "page");
+    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    let nextId = 0;
+    const pending = new Map();
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("ws error")));
+      ws.addEventListener("message", (ev) => {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id && pending.has(msg.id)) {
+          const p = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+          else p.resolve(msg.result);
+        }
+      });
+    });
+    const send = (method, params = {}) => {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    };
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    const pageUrl = `http://127.0.0.1:${port}/mission/operate.html`;
+
+    for (const [w, h] of [[1440, 900], [390, 844]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 });
+      await send("Page.navigate", { url: pageUrl });
+      let layout = null;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        await new Promise((r) => setTimeout(r, 80));
+        const res = await send("Runtime.evaluate", {
+          returnByValue: true,
+          expression: `(() => {
+            const overlay = document.querySelector(".startup-overlay");
+            if (overlay && getComputedStyle(overlay).display !== "none" && getComputedStyle(overlay).opacity !== "0") return null;
+            const stateEl = document.getElementById("start-state");
+            if (!stateEl || stateEl.textContent !== "Blocked") return null;
+            const rect = (el) => {
+              if (!el || el.hidden) return null;
+              const cs = getComputedStyle(el);
+              if (cs.display === "none" || cs.visibility === "hidden") return null;
+              const r = el.getBoundingClientRect();
+              return { x: r.left, y: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+            };
+            const items = [
+              ["start-state", document.getElementById("start-state")],
+              ["start-reason", document.getElementById("start-reason")],
+              ["continue-mission-btn", document.getElementById("continue-mission-btn")],
+              ["stop-mission-btn", document.getElementById("stop-mission-btn")],
+            ].map(([name, el]) => ({ name, rect: rect(el) }));
+            const visible = items.filter((i) => i.rect !== null);
+            const overlaps = [];
+            for (let i = 0; i < visible.length; i++) {
+              for (let j = i + 1; j < visible.length; j++) {
+                const a = visible[i].rect, b = visible[j].rect;
+                if (a.x < b.right && a.right > b.x && a.y < b.bottom && a.bottom > b.y) {
+                  overlaps.push([visible[i].name, visible[j].name]);
+                }
+              }
+            }
+            return {
+              reason: document.getElementById("start-reason")?.textContent || "",
+              startBtnHidden: Boolean(document.getElementById("start-mission-btn")?.hidden),
+              visibleCount: visible.length,
+              overlaps,
+              overflows: visible.filter((i) => i.rect.right > window.innerWidth + 1).map((i) => i.name),
+            };
+          })()`,
+        });
+        layout = res?.result?.value;
+        if (layout) break;
+      }
+      assert.ok(layout, `page rendered at ${w}x${h}`);
+      assert.equal(layout.reason, mission.block.text, `reason at ${w}x${h}`);
+      assert.equal(layout.startBtnHidden, true, `start-mission-btn hidden at ${w}x${h}`);
+      assert.equal(layout.visibleCount, 4, `all 4 start-bar items visible at ${w}x${h}`);
+      assert.deepEqual(layout.overlaps, [], `no overlaps at ${w}x${h}`);
+      assert.deepEqual(layout.overflows, [], `no viewport overflow at ${w}x${h}`);
+
+      if (process.env.R87_SAVE_SHOTS === "1") {
+        const shot = await send("Page.captureScreenshot", { format: "png" });
+        const outDir = path.join(repoRoot, "docs/ux/v0112");
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.writeFileSync(path.join(outDir, `r87-startbar-${w}x${h}.png`), Buffer.from(shot.data, "base64"));
+      }
+    }
+    ws.close();
+  } finally {
+    proc.kill("SIGKILL");
+    server.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
 });

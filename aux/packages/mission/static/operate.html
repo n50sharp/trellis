@@ -124,6 +124,8 @@
       <button id="start-mission-btn" type="button" class="btn btn-primary" disabled>Start mission</button>
       <span id="start-state" class="start-state state-draft" role="status" aria-live="polite">No mission</span>
       <span id="start-reason" class="start-reason" aria-live="polite"></span>
+      <button id="continue-mission-btn" type="button" class="btn btn-primary" hidden>Continue</button>
+      <button id="stop-mission-btn" type="button" class="btn" hidden>Stop mission</button>
     </div>
 
     <p id="operate-feedback" class="feedback-line" aria-live="polite" hidden></p>
@@ -338,6 +340,24 @@
         <div class="dialog-actions">
           <button id="browser-new-btn" type="button" class="btn btn-small">New ticket</button>
           <button id="browser-close-btn" type="button" class="btn btn-small btn-primary">Close</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="stop-mission-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="stop-mission-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stop-mission-dialog-title"
+        aria-describedby="stop-mission-dialog-message"
+      >
+        <h2 id="stop-mission-dialog-title">Stop mission</h2>
+        <p id="stop-mission-dialog-message">Stop this mission? It ends as failed and its apps close.</p>
+        <div class="dialog-actions">
+          <button id="stop-mission-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="stop-mission-confirm-btn" type="button" class="btn btn-small btn-danger">Stop mission</button>
         </div>
       </section>
     </div>
