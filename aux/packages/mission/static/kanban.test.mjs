@@ -97,3 +97,22 @@ test("kanban.mjs and tabs.mjs never use innerHTML", () => {
     assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML/, f);
   }
 });
+
+test("R87: a card blocked on a cap shows the plain line instead of 'blocked: wall_cap'", () => {
+  const line = "Ran out of time on step 2 of 5 (Fill in the form) after 50 minutes";
+  const b = { ...board, columns: { ...board.columns, needs_you: [{ task_id: "t4", title: "run", minion: "m2", app: "App B", state: "blocked", block_reason: "wall_cap", block_detail: line, degraded: false, progress: "", last_step: "" }] } };
+  const doc = new FakeDocument();
+  const el = doc.createElement("div");
+  renderBoard(el, b, { doc, navigate: () => {} });
+  const card = el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t4");
+  assert.match(card.textContent, /Ran out of time on step 2 of 5 \(Fill in the form\) after 50 minutes/);
+  assert.doesNotMatch(card.textContent, /wall_cap/);
+});
+
+test("R87: a block without a plain line shows today's 'blocked: reason'", () => {
+  const doc = new FakeDocument();
+  const el = doc.createElement("div");
+  renderBoard(el, board, { doc, navigate: () => {} });
+  const card = el.querySelectorAll(".kanban-card").find((c) => c.dataset.taskId === "t3");
+  assert.match(card.textContent, /blocked: capability_gap/);
+});

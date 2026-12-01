@@ -24,6 +24,7 @@
 
 import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
+import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
@@ -106,6 +107,10 @@ interface Run {
   steps: number;
   steers: Steer[];
   detail?: string;
+  /** R87: the highest "Step N:" the agent's progress notes named this run (none seen: step 1). */
+  stepNow?: number;
+  /** R87: set with a cap line in `detail`: the step the task stopped on and the owner's step count (sent as numbers on task.blocked). */
+  capStep?: { step: number; steps: number };
   /** R50: a watch job from Agent Chat: the first look is progress, not the end (the mission keeps running while the watch lives). */
   watch?: boolean;
   /** R68: the owner's clean-up step: closes the mission's apps on this machine, opens nothing, runs no agent turn. */
@@ -196,6 +201,8 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   const all = strList(body["steps"]);
   const steps = cleanupLast ? all.slice(0, -1) : all;
   if (steps.length > 0) lines.push("Steps:", ...steps.map((s, i) => `${i + 1}. ${s}`));
+  // R87: the owner sees which step a stopped task was on: the agent starts each progress note with the step number.
+  if (steps.length > 0) lines.push(`Start each progress note with "Step N:" for the step you are on (for example "Step 2: filling in the form"), N being the number in the list above.`);
   if (cleanupLast && all.length > 0) lines.push(`The last step ("${all[all.length - 1]}") is done for you when the steps above end: this machine closes the apps this mission opened. Do not close anything yourself, and do not skip or reorder the steps.`);
   else if (steps.length > 1) lines.push("Do the steps in this order, one after the other, in the same app pane.");
   const watch = body["watch"] as { every_minutes?: unknown } | undefined;
@@ -418,6 +425,7 @@ export class MissionRunner {
         if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
         if (kind === "task.result" && answer && p["text"] === undefined) p["text"] = answer;
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
+        if (kind === "task.blocked" && run.capStep) Object.assign(p, run.capStep); // R87: step and steps as numbers beside the plain line
         // R68: a task's end closes nothing: the apps stay open until the owner's clean-up step (or the owner) closes them.
         if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
         const sent = await inner.send(kind, p);
@@ -511,14 +519,17 @@ export class MissionRunner {
     const io = {
       step: async (s: AgentStep): Promise<Steer[]> => {
         run.steps++;
+        const said = stepFromSummary(s.summary);
+        if (said !== undefined && said > (run.stepNow ?? 0)) run.stepNow = said; // R87: highest N seen
         await report(progressLine(s, run.steps));
         return run.steers.splice(0);
       },
     };
     let out;
+    const startedAt = Date.now();
+    // R87: the turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
+    const wall_s = missionWallSeconds(missionStepCount(chatBodyOf(run.task)), this.#o.agentWallS);
     try {
-      // R87: the turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
-      const wall_s = missionWallSeconds(missionStepCount(chatBodyOf(run.task)), this.#o.agentWallS);
       out = await this.#o.agent.runTurn(
         {
           ...req,
@@ -564,8 +575,25 @@ export class MissionRunner {
       });
       return { stop_reason: "end", text: summary };
     }
-    if (out.detail) run.detail = clip(out.detail, 500);
-    return { stop_reason: out.stop_reason === "error" ? BLOCK_AGENT_CRASH : out.stop_reason };
+    const reason = out.stop_reason === "error" ? BLOCK_AGENT_CRASH : out.stop_reason;
+    // R87: a cap or an error ends with one plain line (which step, why) instead of just the reason word.
+    const line = this.#capLine(run, reason, out.detail, wall_s !== undefined ? wall_s / 60 : (Date.now() - startedAt) / 60_000);
+    if (line) run.detail = line;
+    else if (out.detail) run.detail = clip(out.detail, 500);
+    return { stop_reason: reason };
+  }
+
+  /** R87: the plain line for a task that stopped on a cap or an error, on the step the agent named last; sets run.capStep. */
+  #capLine(run: Run, reason: string, detail: string | undefined, minutes: number): string | undefined {
+    const body = chatBodyOf(run.task);
+    const all = strList(body["steps"]);
+    const list = body["cleanup_last"] === true ? all.slice(0, -1) : all;
+    const steps = Math.max(1, list.length);
+    const step = Math.min(steps, Math.max(1, run.stepNow ?? 1));
+    const stepText = list[step - 1] ?? str(body["instruction"]) ?? str(body["text"]);
+    const line = capText({ reason, step, steps, ...(stepText ? { stepText } : {}), minutes, ...(detail ? { detail } : {}) });
+    if (line) run.capStep = { step, steps };
+    return line;
   }
 
   #reporter(run: Run): (text: string) => Promise<void> {

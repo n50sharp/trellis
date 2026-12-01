@@ -8,6 +8,7 @@
 // (case-insensitive whole-word match), and by any task_blocked. One row per dedupe key (mission_id + finding_id, or
 // mission_id + task_id). A muted mission raises no alerts. There is no separate alert panel.
 
+import { capDetail } from "../runner/cap_text.ts";
 import type { AlertHit, AlertSeverity, AlertStateView, ChatContext, ChatEvent } from "./project.ts";
 
 export type AlertState = "open" | "dismissed" | "redirected" | "asked";
@@ -72,7 +73,7 @@ export function alertFor(ev: ChatEvent, mission_id: string, interests: readonly 
   if (ev.kind === "task_blocked") {
     const task_id = typeof p.task_id === "string" ? p.task_id : "";
     if (!task_id) return null;
-    return { key: `${mission_id}/task:${task_id}`, severity: "warn", reason: `blocked: ${typeof p.block_reason === "string" ? p.block_reason : "blocked"}` };
+    return { key: `${mission_id}/task:${task_id}`, severity: "warn", reason: capDetail(p.block_reason, p.detail) ?? `blocked: ${typeof p.block_reason === "string" ? p.block_reason : "blocked"}` };
   }
   if (ev.kind !== "mission_finding") return null;
   const finding_id = typeof p.finding_id === "string" ? p.finding_id : "";

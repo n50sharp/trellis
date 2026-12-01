@@ -8,6 +8,8 @@
 // Nothing here is stored: apply() folds ledger events into memory, so a restart replays the ledger (rebuild()).
 // The app of a card is whatever the task's app record names; no app is known here.
 
+import { capDetail } from "../runner/cap_text.ts";
+
 export const COLUMNS = ["todo", "assigned", "in_progress", "needs_you", "done"] as const;
 export type Column = (typeof COLUMNS)[number];
 
@@ -24,6 +26,8 @@ export interface KanbanCard {
   app: string | null;
   state: string;
   block_reason?: string;
+  /** R87: the plain line for a task blocked on a cap or an error ("Ran out of time on step 2 of 5 ..."); absent when there is none. */
+  block_detail?: string;
   /** In progress and the minion missed heartbeats. */
   degraded: boolean;
   /** Last task.progress text, at most 200 characters. */
@@ -70,6 +74,7 @@ interface TaskRow {
   app: string | null;
   state: string;
   block_reason?: string;
+  block_detail?: string;
   block_final: boolean;
   progress: string;
   last_step: string;
@@ -185,6 +190,7 @@ export class KanbanProjection {
           t.state = "ready";
           t.claimed_by = null;
           delete t.block_reason;
+          delete t.block_detail;
           t.block_final = false;
           return t.mission_id;
         }
@@ -233,6 +239,9 @@ export class KanbanProjection {
         if (!t) return null;
         t.state = "blocked";
         t.block_reason = s(p, "block_reason") ?? "blocked";
+        const line = capDetail(t.block_reason, p["detail"]); // R87: the plain "Ran out of time on step N of M" line
+        if (line) t.block_detail = line;
+        else delete t.block_detail;
         t.block_final = p.final === true;
         return t.mission_id;
       }
@@ -317,6 +326,7 @@ export class KanbanProjection {
       last_step: t.last_step,
     };
     if (t.block_reason !== undefined && t.state === "blocked") card.block_reason = t.block_reason;
+    if (t.block_detail !== undefined && t.state === "blocked") card.block_detail = t.block_detail;
     if (t.pane_id) card.pane_id = t.pane_id;
     if (msg_id !== undefined && column === "needs_you") card.msg_id = msg_id;
     return { column, card };

@@ -9,6 +9,8 @@
 // Nothing here is stored: projectChat() rebuilds the conversation from events, oldest first, every time. The only
 // outside state it reads is the context (task -> mission/minion, mission interests, alert rows), all rebuildable.
 
+import { capDetail } from "../runner/cap_text.ts";
+
 export const CHAT_KINDS = [
   "mission_msg",
   "steer",
@@ -278,6 +280,8 @@ function toMessage(ev: ChatEvent, ctx: ChatContext): ChatMessage | null {
     }
     case "task_blocked": {
       const reason = s(p, "block_reason") ?? "blocked";
+      const plain = capDetail(p["block_reason"], p["detail"]); // R87: "Ran out of time on step 2 of 5 (...) after 50 minutes"
+      if (plain) return { ...base, from: minionOf(ev, p, t), type: "alert", refs, text: plain };
       const need = first(p, "text", "need", "detail");
       return { ...base, from: minionOf(ev, p, t), type: "alert", refs, text: `task ${task_id} blocked: ${reason}${need ? ` (${need})` : ""}` };
     }

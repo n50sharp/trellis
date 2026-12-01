@@ -71,10 +71,13 @@ function renderCard(doc, board, card, column, navigate) {
   const meta = node(doc, "div", "kanban-card-meta");
   if (card.minion) meta.append(minionButton(doc, board, card.minion, navigate));
   if (card.app) meta.append(node(doc, "span", "kanban-app", card.app));
-  meta.append(node(doc, "span", "kanban-state", card.block_reason ? `${card.state}: ${card.block_reason}` : card.state));
+  // R87: a task stopped on a cap says so in plain words (the line sits under the meta row); no line: today's "blocked: reason".
+  const plainBlock = typeof card.block_detail === "string" && card.block_detail !== "" ? card.block_detail : "";
+  meta.append(node(doc, "span", "kanban-state", card.block_reason && !plainBlock ? `${card.state}: ${card.block_reason}` : card.state));
   if (card.degraded) meta.append(node(doc, "span", "kanban-badge kanban-degraded", "degraded"));
   el.append(meta);
 
+  if (plainBlock) el.append(node(doc, "p", "kanban-progress kanban-block", plainBlock));
   if (card.progress) el.append(node(doc, "p", "kanban-progress", card.progress));
   if (card.last_step) el.append(node(doc, "p", "kanban-step", card.last_step));
 
