@@ -6,6 +6,14 @@ const MAX_UTT_SAMPLES = 16000 * 30;
 const MAX_SAY_CHARS = 400;
 const COMMA_TARGET_CHARS = 200;
 
+// Echo guard (R77): Trellis's own voice leaks from the speakers into the mic, so while it speaks
+// the voice detector needs a louder, longer sound before it counts as the owner talking over it.
+const VAD_BASE = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 150 };
+const VAD_WHILE_SPEAKING = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.65, minSpeechMs: 250 };
+const BARGE_MIN_SPEECH_MS = 250;
+const VAD_FRAME_MS = 32;
+const INTERRUPTED_LABEL = "(interrupted)";
+
 /**
  * Convert Float32 [-1, 1] mono PCM samples into base64 little-endian Int16 PCM.
  * @param {Float32Array} float32
@@ -170,6 +178,8 @@ function plainReason(err, fallback = "Voice error") {
  * @param {(err: object) => void} [opts.onError]
  * @param {typeof WebSocket} [opts.WebSocket]
  * @param {typeof AudioContext} [opts.AudioContext]
+ * @param {SpeechSynthesis} [opts.speechSynthesis] browser voice the panel speaks replies with (cancelled on barge-in)
+ * @param {(info: {text: string, heard: string|null}) => void} [opts.onInterrupted] the owner talked over a reply
  */
 export function createVoice({
   doc = globalThis.document,
@@ -182,6 +192,8 @@ export function createVoice({
   onError,
   WebSocket: WebSocketCtor = globalThis.WebSocket,
   AudioContext: AudioContextCtor = globalThis.AudioContext || globalThis.webkitAudioContext,
+  speechSynthesis: synth = win?.speechSynthesis ?? null,
+  onInterrupted,
 } = {}) {
   let state = "off";
   let muted = false;
@@ -195,15 +207,204 @@ export function createVoice({
   const queuedSayIds = new Set();
   let currentPcmId = null;
 
+  // Talk-over bookkeeping
+  const sayTexts = new Map(); // say id -> sentence (server voice path)
+  let agentBusy = false;
+  let waitingText = null; // at most one heard utterance waits for the panel to be free
+  let lastReply = null; // the newest reply text the panel told us about
+  let lastHeard = null; // last sentence of that reply that finished playing
+  let interruption = null; // { heard } until the next spoken message carries it to the agent
+  let synthGen = 0;
+  let synthRecords = []; // browser-voice sentences that are still playing
+  let restoreSynthSpeak = null;
+  let echoOn = false;
+  let bargedThisSpeech = false;
+  let startedWhileSpeaking = false;
+  let loudMs = 0;
+
   const player = createVoicePlayer({
     AudioContext: AudioContextCtor,
     sampleRate: 24000,
     onIdle: () => {
+      refreshEcho();
       if (state === "speaking" && !stopped) {
         setState(muted ? "muted" : "listening");
       }
     },
   });
+
+  function isSpeaking() {
+    return player.isPlaying || synthRecords.length > 0;
+  }
+
+  function applyVadOptions(opts) {
+    if (!vad || typeof vad.setOptions !== "function") return;
+    try {
+      vad.setOptions({ ...opts });
+    } catch {}
+  }
+
+  // Raise the detector's bar while Trellis speaks, restore it after.
+  function refreshEcho() {
+    const speaking = isSpeaking();
+    if (speaking === echoOn) return;
+    echoOn = speaking;
+    if (!speaking) loudMs = 0;
+    applyVadOptions(speaking ? VAD_WHILE_SPEAKING : VAD_BASE);
+  }
+
+  // The panel speaks replies with the browser's speechSynthesis; watch each sentence so we know
+  // when Trellis is talking and which sentence was fully heard. Nothing is spoken from here.
+  function watchSynth() {
+    if (!synth || typeof synth.speak !== "function" || restoreSynthSpeak) return;
+    const original = synth.speak;
+    const wrapped = function speak(u) {
+      if (u && typeof u === "object") {
+        const rec = { u, gen: synthGen, done: false, prevEnd: u.onend, prevErr: u.onerror };
+        synthRecords.push(rec);
+        u.onend = (ev) => {
+          if (rec.done) return;
+          rec.done = true;
+          synthRecords = synthRecords.filter((r) => r !== rec);
+          if (rec.gen === synthGen && typeof u.text === "string" && u.text) lastHeard = u.text;
+          refreshEcho();
+          try { rec.prevEnd?.call(u, ev); } catch {}
+        };
+        u.onerror = (ev) => {
+          if (rec.done) return;
+          rec.done = true;
+          synthRecords = synthRecords.filter((r) => r !== rec);
+          refreshEcho();
+          try { rec.prevErr?.call(u, ev); } catch {}
+        };
+        refreshEcho();
+      }
+      return original.call(this, u);
+    };
+    try {
+      synth.speak = wrapped;
+    } catch {
+      return;
+    }
+    restoreSynthSpeak = () => {
+      try {
+        if (synth.speak === wrapped) synth.speak = original;
+      } catch {}
+      restoreSynthSpeak = null;
+    };
+  }
+
+  function cancelSynth() {
+    synthGen += 1;
+    const pending = synthRecords;
+    synthRecords = [];
+    if (synth && typeof synth.cancel === "function") {
+      try { synth.cancel(); } catch {}
+    }
+    // a browser may fire nothing on cancel: finish each sentence ourselves so the panel's counters drain
+    for (const rec of pending) {
+      if (rec.done) continue;
+      rec.done = true;
+      try { rec.prevErr?.call(rec.u, { type: "error", error: "interrupted", utterance: rec.u }); } catch {}
+    }
+  }
+
+  // The panel rebuilds its whole log from its messages array on every draw (assist-panel.mjs draw ->
+  // log.replaceChildren), so a tag added to a bubble would vanish at the next draw. We remember which
+  // answers were cut off (their text, plus which copy of that text) and tag them again after each draw.
+  const STORE_KEY = "trellis.voice.interrupted";
+  const STORE_MAX = 20;
+  let interruptedMarks = loadMarks(); // [{ key, n }] n = how many same-text agent bubbles come before it
+  let logObserver = null;
+
+  function loadMarks() {
+    try {
+      const raw = JSON.parse(win?.localStorage?.getItem?.(STORE_KEY) || "[]");
+      return Array.isArray(raw)
+        ? raw.filter((m) => m && typeof m.key === "string" && Number.isInteger(m.n)).slice(-STORE_MAX)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveMarks() {
+    try { win?.localStorage?.setItem?.(STORE_KEY, JSON.stringify(interruptedMarks)); } catch {}
+  }
+
+  function bubbleKey(bubble) {
+    try {
+      const textEl = bubble.querySelector?.(".assist-msg-text");
+      return String((textEl ? textEl.textContent : bubble.textContent) ?? "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  function tagBubble(bubble) {
+    if (!bubble || bubble.getAttribute?.("data-interrupted") === "1") return;
+    bubble.setAttribute?.("data-interrupted", "1");
+    const tag = doc.createElement("span");
+    tag.className = "assist-msg-interrupted";
+    tag.textContent = INTERRUPTED_LABEL;
+    bubble.appendChild?.(tag);
+  }
+
+  // Tag every remembered cut-off answer that is on screen (after a redraw or a reload).
+  function reapplyInterruptedTags() {
+    if (!interruptedMarks.length) return;
+    try {
+      const seen = new Map();
+      for (const bubble of Array.from(doc?.querySelectorAll?.(".assist-msg-agent") ?? [])) {
+        const key = bubbleKey(bubble);
+        if (!key) continue;
+        const n = seen.get(key) ?? 0;
+        seen.set(key, n + 1);
+        if (interruptedMarks.some((m) => m.key === key && m.n === n)) tagBubble(bubble);
+      }
+    } catch {}
+  }
+
+  function watchLog() {
+    unwatchLog();
+    try {
+      const logEl = doc?.querySelector?.(".assist-log");
+      const Observer = win?.MutationObserver ?? globalThis.MutationObserver;
+      if (logEl && typeof Observer === "function") {
+        logObserver = new Observer(() => reapplyInterruptedTags());
+        logObserver.observe(logEl, { childList: true });
+      }
+    } catch {
+      logObserver = null;
+    }
+    reapplyInterruptedTags();
+  }
+
+  function unwatchLog() {
+    try { logObserver?.disconnect?.(); } catch {}
+    logObserver = null;
+  }
+
+  function markInterruptedBubble() {
+    try {
+      const list = Array.from(doc?.querySelectorAll?.(".assist-msg-agent") ?? []);
+      const bubble = list.length ? list[list.length - 1] : null;
+      if (!bubble || bubble.getAttribute?.("data-interrupted") === "1") return;
+      const key = bubbleKey(bubble);
+      if (key) {
+        const n = list.slice(0, -1).filter((b) => bubbleKey(b) === key).length;
+        interruptedMarks = [...interruptedMarks.filter((m) => !(m.key === key && m.n === n)), { key, n }].slice(-STORE_MAX);
+        saveMarks();
+      }
+      tagBubble(bubble);
+    } catch {}
+  }
+
+  function deliverTranscript(text, langOut, msg) {
+    try {
+      onTranscript?.(text, langOut, msg);
+    } catch {}
+  }
 
   function setState(next, reason) {
     state = next;
@@ -229,6 +430,7 @@ export function createVoice({
 
   function teardown(nextState = "off", reason) {
     stopped = true;
+    unwatchLog();
     const currentVad = vad;
     vad = null;
     if (currentVad) {
@@ -268,9 +470,18 @@ export function createVoice({
     try {
       player.close();
     } catch {}
+    cancelSynth();
+    try { restoreSynthSpeak?.(); } catch {}
 
     queuedSayIds.clear();
+    sayTexts.clear();
     currentPcmId = null;
+    waitingText = null;
+    interruption = null;
+    echoOn = false;
+    bargedThisSpeech = false;
+    startedWhileSpeaking = false;
+    loudMs = 0;
     setState(nextState, reason);
   }
 
@@ -295,9 +506,15 @@ export function createVoice({
         break;
       }
       case "text": {
-        try {
-          onTranscript?.(msg.text || "", msg.lang || lang, msg);
-        } catch {}
+        const heard = msg.text || "";
+        if (agentBusy && heard.trim()) {
+          // Speech never cancels a running agent turn: keep what was heard until the panel is free.
+          // Only one waits; a newer one replaces it.
+          waitingText = { text: heard, lang: msg.lang || lang, msg };
+          setState("thinking");
+          break;
+        }
+        deliverTranscript(heard, msg.lang || lang, msg);
         break;
       }
       case "pcm": {
@@ -310,6 +527,7 @@ export function createVoice({
         queuedSayIds.delete(id);
         setState("speaking");
         player.enqueue(msg.pcm16, msg.rate || 24000);
+        refreshEcho();
         if (msg.last) {
           droppedIds.add(id);
           if (currentPcmId === id) currentPcmId = null;
@@ -318,6 +536,8 @@ export function createVoice({
       }
       case "said": {
         if (msg.id) {
+          if (!droppedIds.has(msg.id) && sayTexts.has(msg.id)) lastHeard = sayTexts.get(msg.id);
+          sayTexts.delete(msg.id);
           droppedIds.add(msg.id);
           queuedSayIds.delete(msg.id);
           if (currentPcmId === msg.id) currentPcmId = null;
@@ -343,7 +563,10 @@ export function createVoice({
     stopped = false;
     droppedIds.clear();
     queuedSayIds.clear();
+    sayTexts.clear();
     currentPcmId = null;
+    watchSynth();
+    watchLog();
 
     try {
       const mediaDevices = win?.navigator?.mediaDevices;
@@ -372,12 +595,35 @@ export function createVoice({
         stream,
         baseAssetPath: assetsBase,
         onnxWASMBasePath: assetsBase,
+        ...VAD_BASE,
+        onFrameProcessed: (probs) => {
+          // Barge-in needs 250 ms of loud speech while Trellis talks, with or without setOptions: vad-web 0.0.31 fires
+          // onSpeechStart on the FIRST frame over the bar (~32 ms), so one loud echo frame must not stop the reply.
+          if (stopped || muted) return;
+          if (!isSpeaking()) {
+            loudMs = 0;
+            return;
+          }
+          const p = probs && typeof probs.isSpeech === "number" ? probs.isSpeech : 0;
+          loudMs = p >= VAD_WHILE_SPEAKING.positiveSpeechThreshold ? loudMs + VAD_FRAME_MS : 0;
+          if (loudMs >= BARGE_MIN_SPEECH_MS) bargeIn();
+        },
         onSpeechStart: () => {
           if (stopped || muted) return;
+          if (isSpeaking()) {
+            startedWhileSpeaking = true;
+            // never barge in here: the 250 ms loud-time counter in onFrameProcessed decides (see above)
+            return;
+          }
+          startedWhileSpeaking = false;
           setState("hearing you");
         },
         onSpeechEnd: (audioFloat32) => {
           if (stopped || muted) return;
+          const wasEcho = startedWhileSpeaking && !bargedThisSpeech;
+          startedWhileSpeaking = false;
+          bargedThisSpeech = false;
+          if (wasEcho) return; // only Trellis's own voice came back through the speakers
           const pcm16 = float32ToInt16Base64(audioFloat32);
           if (!pcm16) return;
           const id = nextId("utt");
@@ -389,6 +635,8 @@ export function createVoice({
         teardown("off");
         return;
       }
+      echoOn = false;
+      refreshEcho(); // speech may already be playing by the time the detector is ready
 
       if (typeof WebSocketCtor !== "function") {
         throw new Error("WebSocket is not available");
@@ -443,6 +691,7 @@ export function createVoice({
     for (const sentence of sentences) {
       const id = nextId("say");
       queuedSayIds.add(id);
+      sayTexts.set(id, sentence);
       const frame = { t: "say", id, text: sentence };
       if (sayLang) frame.lang = sayLang;
       sendJson(frame);
@@ -451,8 +700,30 @@ export function createVoice({
     return ids;
   }
 
+  // Owner spoke over Trellis. Order matters: stop the sound here first (same tick, well inside
+  // 100 ms), then tell the node, then show "listening". The agent's running turn is NOT touched.
+  function bargeIn() {
+    if (stopped || muted || !isSpeaking()) return;
+    bargedThisSpeech = true;
+    const heard = lastHeard;
+    interrupt();
+    if (state !== "off" && state !== "error" && state !== "listening") setState("listening");
+    if (lastReply) {
+      interruption = { heard };
+      markInterruptedBubble();
+      try {
+        onInterrupted?.({ text: lastReply, heard });
+      } catch {}
+    } else {
+      interruption = { heard };
+    }
+  }
+
   function interrupt() {
     player.stop();
+    cancelSynth();
+    sayTexts.clear();
+    refreshEcho();
     if (currentPcmId) {
       droppedIds.add(currentPcmId);
       currentPcmId = null;
@@ -467,12 +738,43 @@ export function createVoice({
     }
   }
 
+  // Hooks the Agent Chat panel calls (voiceCtrl.onReply / onAgentBusy / beforeSend).
+  function onReply(text) {
+    lastReply = String(text || "") || null;
+    lastHeard = null;
+    interruption = null;
+  }
+
+  function onAgentBusy(busy) {
+    agentBusy = Boolean(busy);
+    if (agentBusy || !waitingText || stopped) return;
+    const held = waitingText;
+    waitingText = null;
+    deliverTranscript(held.text, held.lang, held.msg);
+  }
+
+  // Tell the agent what the owner actually heard of the answer they cut off. Added once.
+  function beforeSend(text) {
+    const note = interruption;
+    if (!note || muted) return text;
+    interruption = null;
+    const marker = note.heard
+      ? `[I interrupted your last answer after: "${note.heard}"]`
+      : "[I interrupted your last answer before I heard any of it]";
+    return `${marker}\n${text}`;
+  }
+
   return {
     start,
     stop,
     mute,
     say,
     interrupt,
+    onReply,
+    onAgentBusy,
+    onToolStatus() {},
+    onAnnouncement() {},
+    beforeSend,
     get state() {
       return state;
     },
