@@ -47,6 +47,7 @@ function makeTeamDom() {
   const pairs = make("div", "pairs");
   const status = make("span", "status");
   const nextBtn = make("button", "next-btn");
+  const fastSection = make("section", "fast-section");
   const assistSlot = make("div", "assist-slot");
 
   root.append(
@@ -59,6 +60,7 @@ function makeTeamDom() {
     sizeReason,
     summary,
     pairs,
+    fastSection,
     status,
     nextBtn,
     assistSlot,
@@ -514,5 +516,171 @@ test("R53: renders Open <name>'s Trellis link in new tab when page_url is known 
   const m2Wrap = root.querySelectorAll(".pair-wrap").find((w) => w.dataset?.memberId === "m2");
   assert.ok(m2Wrap);
   assert.equal(m2Wrap.querySelectorAll(".trellis-link").length, 0);
+  ctrl.close();
+});
+
+test("R76 Fast decisions (JEV) card renders settings and numbers, disables On below 95%/50 with reason, and POSTs on change", async () => {
+  const { doc, root } = makeTeamDom();
+  let current = {
+    mode: "shadow",
+    readings: "reduced",
+    daily_cap_usd: 2,
+    agreement: { cases: 50, agrees: 47, model: "jev-latest" },
+    today: { decisions: 12, avg_ms: 300, cost_usd: 0.00024, fell_back: 1 },
+  };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /ops/setup": () => ({
+      status: 200,
+      body: { owner_login: "alice@example.test", authkey_present: true },
+    }),
+    "GET /mission/api/team": () => ({
+      status: 200,
+      body: { size: 0, members: [] },
+    }),
+    "GET /mission/api/fast/settings": () => ({
+      status: 200,
+      body: current,
+    }),
+    "POST /mission/api/fast/settings": (body) => {
+      current = { ...current, ...body };
+      return { status: 200, body: current };
+    },
+  });
+
+  const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {} });
+  await ctrl.ready;
+
+  const fastCard = root.querySelector("#fast-section");
+  assert.ok(fastCard, "Fast decisions card exists");
+  assert.match(fastCard.textContent, /Fast decisions \(JEV\)/);
+  assert.match(fastCard.textContent, /Today: 12 decisions, average 0\.3 s, US\$0\.00024, fell back 1 times/);
+  assert.match(fastCard.textContent, /Agreement: 47 of 50 \(94%\), needs 95%/);
+
+  const modeBtns = fastCard.querySelectorAll(".fast-mode-btn");
+  const onBtn = modeBtns.find((b) => b.dataset.fastMode === "on");
+  const offBtn = modeBtns.find((b) => b.dataset.fastMode === "off");
+  const shadowBtn = modeBtns.find((b) => b.dataset.fastMode === "shadow");
+  assert.ok(offBtn && shadowBtn && onBtn);
+  assert.equal(shadowBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(onBtn.disabled, true, "On is disabled at 94%");
+  const reasonEl = fastCard.querySelector("#fast-reason");
+  assert.ok(reasonEl && reasonEl.textContent.length > 0, "plain reason is shown when On is disabled");
+  assert.match(reasonEl.textContent, /95%/);
+
+  // Toggle "Send reduced readings" -> POST { readings: "off" }
+  const readingsToggle = fastCard.querySelector("#fast-readings");
+  assert.ok(readingsToggle);
+  assert.equal(readingsToggle.checked, true);
+  readingsToggle.checked = false;
+  readingsToggle.dispatch("change");
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Change daily cap -> POST { daily_cap_usd: 5 }
+  const capInput = fastCard.querySelector("#fast-cap");
+  assert.ok(capInput);
+  assert.equal(capInput.value, "2");
+  capInput.value = "5";
+  capInput.dispatch("change");
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Click Off -> POST { mode: "off" }
+  offBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const posts = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/fast/settings");
+  assert.equal(posts.length, 3);
+  assert.deepEqual(posts[0].body, { readings: "off" });
+  assert.deepEqual(posts[1].body, { daily_cap_usd: 5 });
+  assert.deepEqual(posts[2].body, { mode: "off" });
+  ctrl.close();
+});
+
+test("R76 Fast decisions (JEV) enables On when agreement is >= 95% over >= 50 cases", async () => {
+  const { doc, root } = makeTeamDom();
+  let current = {
+    mode: "shadow",
+    readings: "off",
+    daily_cap_usd: 1,
+    agreement: { cases: 50, agrees: 48, model: "jev-latest" },
+    today: { decisions: 0, avg_ms: 0, cost_usd: 0, fell_back: 0 },
+  };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "alice@example.test", authkey_present: true } }),
+    "GET /mission/api/team": () => ({ status: 200, body: { size: 0, members: [] } }),
+    "GET /mission/api/fast/settings": () => ({ status: 200, body: current }),
+    "POST /mission/api/fast/settings": (body) => {
+      current = { ...current, ...body };
+      return { status: 200, body: current };
+    },
+  });
+
+  const ctrl = mountTeam(root, { doc, fetch, setInterval: () => 1, clearInterval: () => {} });
+  await ctrl.ready;
+
+  const fastCard = root.querySelector("#fast-section");
+  const onBtn = fastCard.querySelectorAll(".fast-mode-btn").find((b) => b.dataset.fastMode === "on");
+  assert.equal(onBtn.disabled, false, "On is enabled at 96% (48/50)");
+  assert.match(fastCard.textContent, /Agreement: 48 of 50 \(96%\), needs 95%/);
+
+  onBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  const posts = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/fast/settings");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body, { mode: "on" });
+  const updatedOnBtn = fastCard.querySelectorAll(".fast-mode-btn").find((b) => b.dataset.fastMode === "on");
+  assert.equal(updatedOnBtn.getAttribute("aria-pressed"), "true");
+  ctrl.close();
+});
+
+test("R76 Fast decisions (JEV) keeps #fast-cap identity, focus, and half-typed value across team polls", async () => {
+  const { doc, root } = makeTeamDom();
+  const { fetch } = makeFakeFetch({
+    "GET /ops/setup": () => ({ status: 200, body: { owner_login: "alice@example.test", authkey_present: true } }),
+    "GET /mission/api/team": () => ({ status: 200, body: { size: 0, members: [] } }),
+    "GET /mission/api/fast/settings": () => ({
+      status: 200,
+      body: {
+        mode: "shadow",
+        readings: "reduced",
+        daily_cap_usd: 2,
+        agreement: { cases: 50, agrees: 47, model: "jev-latest" },
+        today: { decisions: 12, avg_ms: 300, cost_usd: 0.00024, fell_back: 1 },
+      },
+    }),
+  });
+
+  let pollFn = null;
+  const ctrl = mountTeam(root, {
+    doc,
+    fetch,
+    setInterval: (fn) => {
+      pollFn = fn;
+      return 1;
+    },
+    clearInterval: () => {},
+  });
+  await ctrl.ready;
+  assert.equal(typeof pollFn, "function");
+
+  const fastCard = root.querySelector("#fast-section");
+  const capInput = fastCard.querySelector("#fast-cap");
+  const readingsToggle = fastCard.querySelector("#fast-readings");
+  assert.ok(capInput && readingsToggle);
+
+  // Simulate user typing "5" into #fast-cap while focused, then a 3s team poll firing.
+  doc.activeElement = capInput;
+  capInput.value = "5";
+  await pollFn();
+
+  assert.equal(fastCard.querySelector("#fast-cap"), capInput, "#fast-cap element identity preserved across poll");
+  assert.equal(fastCard.querySelector("#fast-readings"), readingsToggle, "#fast-readings element identity preserved");
+  assert.equal(doc.activeElement, capInput, "focus on #fast-cap preserved across poll");
+  assert.equal(capInput.value, "5", "half-typed #fast-cap value preserved across poll");
+
+  // Even without focus, team poll must not rebuild the Fast decisions card.
+  doc.activeElement = null;
+  await pollFn();
+  assert.equal(fastCard.querySelector("#fast-cap"), capInput);
+  assert.equal(capInput.value, "5");
   ctrl.close();
 });

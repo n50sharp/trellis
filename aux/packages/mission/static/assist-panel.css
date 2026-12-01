@@ -153,6 +153,47 @@
   cursor: default;
 }
 
+.assist-fast-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assist-fast-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2, var(--border));
+  background: var(--accent-soft, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.assist-redo {
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.assist-redo:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.assist-redo:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .assist-thinking {
   align-self: flex-start;
   font-size: 12px;

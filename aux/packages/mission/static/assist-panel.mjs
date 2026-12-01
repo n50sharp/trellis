@@ -352,13 +352,37 @@ export function mountAssist(el, opts = {}) {
     return String(text).replace(RAW_ID_RE, (id) => labelOfNode(id));
   }
 
+  function isFastReply(msg) {
+    return msg?.role === "agent" && typeof msg.text === "string" && msg.text.includes("⚡ fast path");
+  }
+
+  function targetForReply(msg) {
+    const list = [...assistTargets, ...offlineTargets];
+    if (msg?.to) {
+      return list.find((t) => t.to === msg.to) ?? { to: msg.to, assist: true };
+    }
+    if (msg?.agentName) {
+      const want = friendly(msg.agentName);
+      const hit = list.find((t) => targetLabel(t) === want || t.name === msg.agentName || t.node === msg.agentName);
+      if (hit) return hit;
+    }
+    const text = String(msg?.text ?? "");
+    return (
+      list.find(
+        (t) =>
+          text.startsWith(`${targetLabel(t)}:`) ||
+          (t.name && text.startsWith(`${t.name}:`)) ||
+          (t.node && (text.startsWith(`${t.node}:`) || text.startsWith(`${t.node} agent:`))),
+      ) ?? null
+    );
+  }
+
   /** Who answered: dot + friendly name (raw id only in the tooltip) + time. */
   function fromLine(msg) {
     let name = msg.agentName ? friendly(msg.agentName) : "";
     let raw = "";
     if (!name) {
-      const text = String(msg.text ?? "");
-      const hit = [...assistTargets, ...offlineTargets].find((t) => text.startsWith(`${targetLabel(t)}:`) || (t.node && text.startsWith(`${t.node}:`)));
+      const hit = targetForReply(msg);
       name = hit ? targetLabel(hit) : "Chat agent";
       raw = hit?.node ?? "";
     } else {
@@ -434,6 +458,20 @@ export function mountAssist(el, opts = {}) {
         opts.applyPatch?.(msg.patch);
       });
       item.append(btn);
+    }
+
+    if (isFastReply(msg)) {
+      const bar = node(doc, "div", "assist-fast-bar");
+      bar.append(node(doc, "span", "assist-fast-tag", "⚡ fast"));
+      const redoBtn = node(doc, "button", "btn assist-redo", "Redo");
+      redoBtn.type = "button";
+      redoBtn.disabled = sending;
+      redoBtn.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        void submitPrompt("redo", { to: targetForReply(msg) });
+      });
+      bar.append(redoBtn);
+      item.append(bar);
     }
     return item;
   }
@@ -1414,7 +1452,7 @@ export function mountAssist(el, opts = {}) {
     draw();
   }
 
-  async function submitPrompt(overrideText, { spoken = false } = {}) {
+  async function submitPrompt(overrideText, { spoken = false, to = null } = {}) {
     const text = typeof overrideText === "string" ? overrideText.trim() : (input.value?.trim?.() ?? "");
     if (!text || sending || !doFetch) return;
     if (!spoken) closeMentions();
@@ -1427,7 +1465,7 @@ export function mountAssist(el, opts = {}) {
       if (target) return sendToAgent(text, target, spoken);
     }
     // "@effibit01 text" reaches that machine's own agent; the picker's choice does the same for every message
-    let toAssist = talkTo?.assist ? talkTo : null;
+    let toAssist = to?.to ? to : talkTo?.assist ? talkTo : null;
     let sendText = text;
     const at = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
     if (at) {
@@ -1511,7 +1549,8 @@ export function mountAssist(el, opts = {}) {
         messages.push({
           msg_id: replyId,
           role: "agent",
-          ...(toAssist ? { agentName: targetLabel(toAssist) } : {}),
+          ...(toAssist && (toAssist.label || toAssist.name) ? { agentName: targetLabel(toAssist) } : {}),
+          ...(toAssist?.to ? { to: toAssist.to } : {}),
           text: replyText,
           patch: data?.patch ?? null,
           at: new Date().toISOString(),

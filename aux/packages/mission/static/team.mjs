@@ -120,6 +120,7 @@ export function mountTeam(root, opts = {}) {
     sizeReason: byId("size-reason"),
     summary: byId("team-summary"),
     pairs: byId("pairs"),
+    fastSection: byId("fast-section"),
     status: byId("status"),
     nextBtn: byId("next-btn"),
     assistSlot: byId("assist-slot"),
@@ -136,6 +137,9 @@ export function mountTeam(root, opts = {}) {
     approvingNodeId: "",
     sizeReason: "",
     statusText: "",
+    fast: null,
+    fastReason: "",
+    fastSaving: false,
   };
 
   let timerId = null;
@@ -323,6 +327,189 @@ export function mountTeam(root, opts = {}) {
     });
 
     dom.pairs.replaceChildren(...(ovRow ? [ovRow, ...rows] : rows));
+  }
+
+  function fastAgreementGate(agreement) {
+    const cases = Number(agreement?.cases ?? 0);
+    const agrees = Number(agreement?.agrees ?? 0);
+    if (cases <= 0) {
+      return { ok: false, why: "Needs at least 50 watched cases with 95% agreement before On can be used." };
+    }
+    if (cases < 50) {
+      return { ok: false, why: `Only ${cases} of 50 watched cases so far; needs 50 with 95% agreement before On can be used.` };
+    }
+    const pct = Math.floor((agrees / cases) * 100);
+    if (agrees / cases < 0.95) {
+      return { ok: false, why: `Agreement is ${pct}% (${agrees} of ${cases}); needs 95% before On can be used.` };
+    }
+    return { ok: true, why: "" };
+  }
+
+  function formatCostUsd(usd) {
+    const n = Number(usd ?? 0);
+    if (!Number.isFinite(n) || n <= 0) return "US$0";
+    if (n < 0.01) return `US$${n.toFixed(5).replace(/0+$/, "").replace(/\.$/, "")}`;
+    return `US$${n.toFixed(2)}`;
+  }
+
+  function renderFastCard() {
+    const host = dom.fastSection;
+    if (!host || !doc) return;
+    const f = state.fast ?? {
+      mode: "off",
+      readings: "off",
+      daily_cap_usd: 1,
+      agreement: { cases: 0, agrees: 0, model: "" },
+      today: { decisions: 0, avg_ms: 0, cost_usd: 0, fell_back: 0 },
+    };
+    const gate = fastAgreementGate(f.agreement);
+
+    const heading = doc.createElement("h2");
+    heading.textContent = "Fast decisions (JEV)";
+
+    const modeRow = doc.createElement("div");
+    modeRow.className = "fast-mode-row";
+    const modeLabel = doc.createElement("span");
+    modeLabel.className = "fast-label";
+    modeLabel.textContent = "Mode";
+    const modeGroup = doc.createElement("div");
+    modeGroup.className = "fast-mode-group";
+    for (const [val, label] of [
+      ["off", "Off"],
+      ["shadow", "Watch only"],
+      ["on", "On"],
+    ]) {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "btn fast-mode-btn";
+      btn.dataset.fastMode = val;
+      btn.textContent = label;
+      const active = f.mode === val;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (active) btn.classList.add("active");
+      if (val === "on" && !gate.ok) {
+        btn.disabled = true;
+        btn.title = gate.why;
+      } else {
+        btn.disabled = state.fastSaving;
+      }
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        void saveFastSettings({ mode: val });
+      });
+      modeGroup.append(btn);
+    }
+    modeRow.append(modeLabel, modeGroup);
+
+    const reasonEl = doc.createElement("p");
+    reasonEl.id = "fast-reason";
+    reasonEl.className = "feedback-line warn";
+    const reasonText = state.fastReason || (!gate.ok ? gate.why : "");
+    reasonEl.textContent = reasonText;
+    reasonEl.hidden = !reasonText;
+
+    const optsRow = doc.createElement("div");
+    optsRow.className = "fast-opts-row";
+
+    const readingsLabel = doc.createElement("label");
+    readingsLabel.className = "fast-toggle";
+    const readingsInput = doc.createElement("input");
+    readingsInput.id = "fast-readings";
+    readingsInput.type = "checkbox";
+    readingsInput.checked = f.readings === "reduced";
+    readingsInput.disabled = state.fastSaving;
+    readingsInput.addEventListener("change", () => {
+      void saveFastSettings({ readings: readingsInput.checked ? "reduced" : "off" });
+    });
+    const readingsText = doc.createElement("span");
+    readingsText.textContent = "Send reduced readings";
+    readingsLabel.append(readingsInput, readingsText);
+
+    const capLabel = doc.createElement("label");
+    capLabel.className = "fast-cap-label";
+    capLabel.setAttribute("for", "fast-cap");
+    const capText = doc.createElement("span");
+    capText.textContent = "Daily cap (US$)";
+    const capInput = doc.createElement("input");
+    capInput.id = "fast-cap";
+    capInput.type = "number";
+    capInput.min = "0.01";
+    capInput.max = "100";
+    capInput.step = "0.5";
+    capInput.value = String(f.daily_cap_usd ?? 1);
+    capInput.disabled = state.fastSaving;
+    capInput.addEventListener("change", () => {
+      const nextCap = Number(capInput.value);
+      if (!Number.isFinite(nextCap) || nextCap <= 0 || nextCap > 100) {
+        state.fastReason = "Daily cap must be between US$0.01 and US$100.";
+        renderFastCard();
+        return;
+      }
+      void saveFastSettings({ daily_cap_usd: nextCap });
+    });
+    capLabel.append(capText, capInput);
+    optsRow.append(readingsLabel, capLabel);
+
+    const t = f.today ?? {};
+    const decisions = Number(t.decisions ?? 0);
+    const avgSec = (Number(t.avg_ms ?? 0) / 1000).toFixed(1);
+    const fellBack = Number(t.fell_back ?? 0);
+    const todayEl = doc.createElement("p");
+    todayEl.id = "fast-today";
+    todayEl.className = "fast-stat";
+    todayEl.textContent = `Today: ${decisions} decisions, average ${avgSec} s, ${formatCostUsd(t.cost_usd)}, fell back ${fellBack} times`;
+
+    const a = f.agreement ?? {};
+    const cases = Number(a.cases ?? 0);
+    const agrees = Number(a.agrees ?? 0);
+    const pct = cases > 0 ? Math.floor((agrees / cases) * 100) : 0;
+    const agreeEl = doc.createElement("p");
+    agreeEl.id = "fast-agreement";
+    agreeEl.className = "fast-stat";
+    agreeEl.textContent = `Agreement: ${agrees} of ${cases} (${pct}%), needs 95%`;
+
+    host.replaceChildren(heading, modeRow, reasonEl, optsRow, todayEl, agreeEl);
+  }
+
+  async function loadFastSettings() {
+    if (!doFetch || !dom.fastSection) return;
+    try {
+      const res = await doFetch("/mission/api/fast/settings", { headers: { Accept: "application/json" } });
+      const data = await readJsonSafe(res);
+      if (res.ok && data) {
+        state.fast = data;
+        state.fastReason = "";
+      }
+    } catch {
+      // keep default view if fast settings route is unavailable
+    }
+    renderFastCard();
+  }
+
+  async function saveFastSettings(patch) {
+    if (!doFetch || !dom.fastSection || state.fastSaving) return;
+    state.fastSaving = true;
+    state.fastReason = "";
+    renderFastCard();
+    try {
+      const res = await doFetch("/mission/api/fast/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await readJsonSafe(res);
+      if (res.ok && data) {
+        state.fast = data;
+        state.fastReason = data?.refused?.why || "";
+      } else {
+        state.fastReason = data?.error?.message || data?.message || `Could not save settings (${res.status})`;
+      }
+    } catch (err) {
+      state.fastReason = `Could not save settings: ${err?.message ?? err}`;
+    } finally {
+      state.fastSaving = false;
+      renderFastCard();
+    }
   }
 
   function render() {
@@ -688,7 +875,8 @@ export function mountTeam(root, opts = {}) {
   }
 
   render();
-  const ready = pageLoader.track(() => Promise.all([loadSetup(), loadTeam(), initAssist()]));
+  renderFastCard();
+  const ready = pageLoader.track(() => Promise.all([loadSetup(), loadTeam(), loadFastSettings(), initAssist()]));
   timerId = setInt(() => loadTeam({ fromPoll: true }), pollMs);
 
   return {

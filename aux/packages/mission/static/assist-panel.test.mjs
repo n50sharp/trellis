@@ -1940,6 +1940,72 @@ test("R77 browser speechSynthesis picks Chinese voice, warns once when missing, 
   assert.deepEqual(hookEvents.beforeSend, ["um 你好", "再见"]);
 });
 
+test("R76 fast replies show ⚡ fast tag and Redo button that posts 'redo' to the same machine", async () => {
+  const { doc, host } = makeHost();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate&mission_id=m-1": () => ({
+      status: 200,
+      body: {
+        messages: [
+          { msg_id: "o1", role: "owner", text: "note: ⚡ fast path in text", at: "2026-12-01T10:00:00Z" },
+          { msg_id: "a1", role: "agent", text: "Regular reply.", at: "2026-12-01T10:00:01Z" },
+          {
+            msg_id: "a2",
+            role: "agent",
+            text: 'alpha agent: ran "check disk" (2 steps, 0.3 s). ⚡ fast path - say "redo" to have the full agent do it.',
+            at: "2026-12-01T10:00:02Z",
+          },
+        ],
+      },
+    }),
+    "GET /mission/api/assist/talk?mission_id=m-1": () => ({
+      status: 200,
+      body: {
+        targets: [
+          { kind: "mission", to: "mission:m-1", name: "Mission agent", assist: true, recommended: true },
+          { kind: "machine", to: "node:alpha", name: "alpha agent", node: "alpha", assist: true },
+        ],
+      },
+    }),
+    "POST /mission/api/assist": (body) => ({
+      status: 200,
+      body: { msg_id: `r-${calls.length}`, say: "Redone by full agent." },
+    }),
+  });
+
+  const panel = mountAssist(host, {
+    screen: "operate",
+    missionId: "m-1",
+    fetch,
+    doc,
+    pollMs: 0,
+  });
+  await panel.ready;
+
+  const msgs = host.querySelectorAll(".assist-msg");
+  assert.equal(msgs.length, 3);
+  assert.equal(msgs[0].querySelector(".assist-fast-tag"), null, "owner message never gets fast tag");
+  assert.equal(msgs[0].querySelector(".assist-redo"), null, "owner message never gets Redo");
+  assert.equal(msgs[1].querySelector(".assist-fast-tag"), null, "regular reply never gets fast tag");
+  assert.equal(msgs[1].querySelector(".assist-redo"), null, "regular reply never gets Redo");
+
+  const fastTag = msgs[2].querySelector(".assist-fast-tag");
+  const redoBtn = msgs[2].querySelector(".assist-redo");
+  assert.ok(fastTag, "fast reply shows ⚡ fast tag");
+  assert.equal(fastTag.textContent, "⚡ fast");
+  assert.ok(redoBtn, "fast reply shows Redo button");
+  assert.equal(redoBtn.textContent, "Redo");
+
+  // Even though Mission agent is selected, Redo sends 'redo' to alpha!
+  redoBtn.click();
+  await settle();
+
+  const posts = calls.filter((c) => c.method === "POST" && c.url === "/mission/api/assist");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.text, "redo");
+  assert.equal(posts[0].body.to, "node:alpha");
+});
+
 // ---- R89: one 'Talk to' list with '<agent name> (<machine name>)' ----
 test("R89: one Talk to select with agent (machine) entries, disabled offline, Task agents optgroup, unchanged poll keeps select", async () => {
   const { host, panel, calls } = await mountAt({
