@@ -86,3 +86,104 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## hermes-talk
+
+- Used in:
+  - `aux/packages/mission/static/voice-player.mjs`: gapless 24 kHz PCM player, generation guard, and stateful resampler.
+  - `aux/packages/mission/static/voice.mjs`: barge-in order (stop audio first, cancel pending TTS, then notify server) and speech timing.
+  - `aux/packages/mission/src/voice/endpointing.ts`: integer-ms endpointing benchmark idea (ported from `talk_endpointing_benchmark.py`).
+- License: MIT
+
+```
+MIT License
+
+Copyright (c) 2026 SmokeDev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## hermes-jev
+
+- Used in: `aux/packages/agent-runtime/src/fast_privacy.ts` (`is_sensitive()` and `redact()` from `jevkit/privacy.py`, ported to `gateStrings()` / `fastRedact()`).
+- License: MIT
+
+```
+MIT License
+
+Copyright (c) Steve Darlow
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Voice pack (`aux/packages/mission/src/voice/assets.ts`)
+
+The voice pack files are downloaded at install time by `scripts/fetch-voice.sh` / `scripts/voice-pack.sh` into the machine's voice folder (not bundled as npm dependencies). Exact pinned versions and licences:
+
+### sherpa-onnx
+
+- Version: `2.0.3` (`engine/sherpa-onnx-2.0.3`)
+- Source: https://registry.npmjs.org/sherpa-onnx/-/sherpa-onnx-2.0.3.tgz
+- License: Apache-2.0
+
+### SenseVoiceSmall
+
+- Version: `2024-07-17` (`stt/sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`, int8)
+- Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+- Attribution: SenseVoiceSmall by FunASR/FunAudioLLM
+- License: FunASR Model License v1.1 (commercial use allowed with attribution; `LICENSE` is kept inside the unpacked model folder)
+
+### Kokoro-82M
+
+- Version: `v1.0` (`tts/kokoro-int8-multi-lang-v1_0`, int8 multi-lang)
+- Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2
+- License: Apache-2.0 (`LICENSE` is kept inside the unpacked model folder)
+
+### vad-web
+
+- Version: `0.0.31` (`web/vad-web-0.0.31`, `@ricky0123/vad-web`)
+- Source: https://registry.npmjs.org/@ricky0123/vad-web/-/vad-web-0.0.31.tgz
+- License: ISC (`dist/bundle.min.js.LICENSE.txt` is kept inside the unpacked folder)
+
+### Silero VAD
+
+- Version: `v5` (`dist/silero_vad_v5.onnx`, bundled inside `web/vad-web-0.0.31`)
+- License: MIT
+
+### onnxruntime-web
+
+- Version: `1.22.0` (`web/onnxruntime-web-1.22.0`)
+- Source: https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0.tgz
+- License: MIT
