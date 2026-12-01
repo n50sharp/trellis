@@ -229,8 +229,8 @@ test("learn_ext: Watch me injects binding + script, forwards events, never leaks
 test("learn_ext: sidepanel learn HTML controls, timer formatting, and API helpers", async () => {
   const html = fs.readFileSync(path.resolve(__dirname, "../static/sidepanel.html"), "utf8");
   assert.match(html, /id="learn-section"/);
-  assert.match(html, /id="rec-btn"/);
-  assert.match(html, /id="api-btn"/);
+  assert.match(html, /id="watch-learn-btn"/);
+  assert.match(html, /id="learn-timer"/);
   assert.match(html, /id="learn-approvals"/);
 
   assert.equal(formatLearnTimer("2026-11-30T10:00:00.000Z", "2026-11-30T10:10:00.000Z", 600_000, Date.parse("2026-11-30T10:01:23.000Z")), "01:23 / 10:00");

@@ -359,3 +359,150 @@ export async function decideLearnApproval(
     fetchImpl,
   );
 }
+
+export const WATCH_LEARN_CAP_MS = 10 * 60 * 1000;
+
+function errMessage(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+
+export function formatWatchLearnTimer(
+  status: ExtLearnStatus | null | undefined,
+  nowMs = Date.now(),
+): string {
+  if (!status) return "";
+  const capMs = status.cap_ms ?? WATCH_LEARN_CAP_MS;
+  const recOn = Boolean(status.rec.recording && status.rec.session);
+  const apiOn = Boolean(status.api.learning && status.api.session);
+  if (!recOn && !apiOn) return "";
+
+  const startedAt = recOn ? status.rec.session!.started_at : status.api.session!.started_at;
+  const endsAt = recOn ? status.rec.ends_at : status.api.session!.ends_at;
+  const elapsed = formatLearnTimer(startedAt, endsAt, capMs, nowMs);
+  const parts: string[] = [];
+  if (elapsed) parts.push(elapsed);
+  if (recOn && status.rec.session) {
+    const n = status.rec.session.steps;
+    parts.push(`${n} step${n === 1 ? "" : "s"}`);
+  }
+  if (apiOn && status.api.session) {
+    const n = status.api.session.calls;
+    parts.push(`${n} call${n === 1 ? "" : "s"}`);
+  }
+  return parts.join(" · ");
+}
+
+export function isLearnCapReached(
+  status: ExtLearnStatus | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!status) return false;
+  const capMs = status.cap_ms ?? WATCH_LEARN_CAP_MS;
+  const check = (startedAt?: string, endsAt?: string): boolean => {
+    if (!startedAt) return false;
+    const start = Date.parse(startedAt);
+    const end = endsAt ? Date.parse(endsAt) : start + capMs;
+    return Number.isFinite(end) && nowMs >= end;
+  };
+  if (status.rec.recording && status.rec.session && check(status.rec.session.started_at, status.rec.ends_at)) {
+    return true;
+  }
+  if (status.api.learning && status.api.session && check(status.api.session.started_at, status.api.session.ends_at)) {
+    return true;
+  }
+  return false;
+}
+
+export async function startWatchLearn(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; name: string; appName?: string },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ recOk: boolean; apiOk: boolean; message: string; error: string }> {
+  const name = opts.name.trim();
+  if (!name) {
+    throw new ExtError("E_BAD_REQUEST", "Enter a skill name first.");
+  }
+  const [recRes, apiRes] = await Promise.allSettled([
+    startLearnRec({ ...opts, name }, fetchImpl),
+    startLearnApi(opts, fetchImpl),
+  ]);
+  const recOk = recRes.status === "fulfilled";
+  const apiOk = apiRes.status === "fulfilled";
+  if (recOk && apiOk) {
+    return {
+      recOk: true,
+      apiOk: true,
+      message: "Watching and learning this tab. Do the steps in Chrome, then click Stop.",
+      error: "",
+    };
+  }
+  if (recOk) {
+    const why = apiRes.status === "rejected" ? errMessage(apiRes.reason) : "Unknown error";
+    return {
+      recOk: true,
+      apiOk: false,
+      message: "Watching this tab. Do the steps in Chrome, then click Stop.",
+      error: `Data capture could not start: ${why}`,
+    };
+  }
+  if (apiOk) {
+    const why = recRes.status === "rejected" ? errMessage(recRes.reason) : "Unknown error";
+    return {
+      recOk: false,
+      apiOk: true,
+      message: "Capturing this app's data calls. Use the app, then click Stop.",
+      error: `Watch could not start: ${why}`,
+    };
+  }
+  const recWhy = recRes.status === "rejected" ? errMessage(recRes.reason) : "Unknown error";
+  const apiWhy = apiRes.status === "rejected" ? errMessage(apiRes.reason) : "Unknown error";
+  return {
+    recOk: false,
+    apiOk: false,
+    message: "",
+    error: recWhy === apiWhy ? recWhy : `${recWhy}; ${apiWhy}`,
+  };
+}
+
+export async function stopWatchLearn(
+  opts: { nodeOrigin: string; sessionToken?: string; tabId: number; recOn: boolean; apiOn: boolean },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ recStopped: boolean; apiStopped: boolean; message: string; error: string }> {
+  const tasks: Array<Promise<Record<string, unknown>>> = [];
+  const wantRec = opts.recOn;
+  const wantApi = opts.apiOn;
+  if (wantRec) tasks.push(stopLearnRec(opts, fetchImpl));
+  if (wantApi) tasks.push(stopLearnApi(opts, fetchImpl));
+  if (tasks.length === 0) {
+    return { recStopped: false, apiStopped: false, message: "", error: "" };
+  }
+  const results = await Promise.allSettled(tasks);
+  let idx = 0;
+  const recResult = wantRec ? results[idx++] : undefined;
+  const apiResult = wantApi ? results[idx++] : undefined;
+
+  const recStopped = recResult?.status === "fulfilled";
+  const apiStopped = apiResult?.status === "fulfilled";
+  const msgs: string[] = [];
+  const errs: string[] = [];
+
+  if (recResult?.status === "fulfilled") {
+    const sk = recResult.value.skill as { title?: string } | undefined;
+    if (sk?.title) msgs.push(`Saved "${sk.title}".`);
+  } else if (recResult?.status === "rejected") {
+    errs.push(errMessage(recResult.reason));
+  }
+
+  if (apiResult?.status === "fulfilled") {
+    const m = apiResult.value.message;
+    if (typeof m === "string" && m) msgs.push(m);
+  } else if (apiResult?.status === "rejected") {
+    errs.push(errMessage(apiResult.reason));
+  }
+
+  return {
+    recStopped,
+    apiStopped,
+    message: msgs.join(" ") || (recStopped || apiStopped ? "Watch/Learn stopped." : ""),
+    error: errs.join("; "),
+  };
+}
