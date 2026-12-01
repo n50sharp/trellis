@@ -2547,3 +2547,70 @@ test("D49: stale mission panes get a close control in the picker that calls post
   assert.ok(!doc.getElementById("pane-picker-main").querySelectorAll("option").some((o) => o.value === "n1\0p-stale"));
   op.close();
 });
+
+test("D52(c): stale-pane strip is placed under the canvas header, never inside .panel-header", async () => {
+  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
+  const mainStart = html.indexOf('<section id="canvas-main"');
+  const headerEnd = html.indexOf("</div>", html.indexOf('<div class="panel-header canvas-bar">', mainStart) + 1);
+  // Find the closing </div> of .panel-header (after .canvas-controls)
+  const controlsEnd = html.indexOf("</div>", html.indexOf('<div class="canvas-controls">', mainStart));
+  const panelHeaderClose = html.indexOf("</div>", controlsEnd + 6);
+  const viewMainStart = html.indexOf('<div id="canvas-view-main"', mainStart);
+  const staleIdx = html.indexOf('id="stale-panes-main"', mainStart);
+  assert.ok(staleIdx > panelHeaderClose && staleIdx < viewMainStart, "operate.html places #stale-panes-main after .panel-header and before #canvas-view-main");
+
+  const doc = makeOperateDom();
+  // Wrap panePickerMain inside a .panel-header > .canvas-controls just like operate.html
+  const canvasMain = doc.getElementById("canvas-main");
+  const panePickerMain = doc.getElementById("pane-picker-main");
+  const panelHeader = doc.createElement("div");
+  panelHeader.className = "panel-header canvas-bar";
+  const controls = doc.createElement("div");
+  controls.className = "canvas-controls";
+  controls.append(panePickerMain);
+  panelHeader.append(controls);
+  canvasMain.append(panelHeader);
+
+  const missions = [
+    { mission_id: "m-1", objective: "Current run", state: "running" },
+    { mission_id: "m-old", objective: "Old run", state: "done" },
+  ];
+  const agentPanes = [
+    { pane_id: "p-stale", node_id: "n1", title: "Old console", source: "mission_task", mission_id: "m-old", opened_at: "2026-11-30T08:00:00.000Z" },
+  ];
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions } }),
+    "GET /mission/api/missions/m-1/canvas-state": () => ({ status: 200, body: { rev: "r-1", slots: {}, owner_panes: [], agent_panes: agentPanes } }),
+  });
+  await op.ready;
+  const staleWrap = doc.body.querySelector(".stale-panes");
+  assert.ok(staleWrap && !staleWrap.hidden, "stale-panes strip is visible");
+  assert.equal(staleWrap.parentNode, canvasMain, "stale-panes strip is a direct child of #canvas-main");
+  assert.equal(panelHeader.querySelector(".stale-panes"), null, "stale-panes strip is never inside .panel-header");
+  op.close();
+});
+
+test("D52(b): narrow-screen menu includes Plan & approvals button and opens the drawer", async () => {
+  const doc = makeOperateDom();
+  const menu = doc.getElementById("operate-menu");
+  const menuDrawerBtn = doc.createElement("button");
+  menuDrawerBtn.id = "menu-drawer-btn";
+  menuDrawerBtn.className = "menu-item menu-drawer-item";
+  const menuBadge = doc.createElement("span");
+  menuBadge.id = "menu-approvals-badge";
+  menuBadge.className = "count-pill";
+  menuBadge.hidden = true;
+  menuDrawerBtn.append(menuBadge);
+  menu.append(menuDrawerBtn);
+
+  const { op } = mountWith(doc, {
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [] } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [{ id: "a1", state: "pending" }] } }),
+  });
+  await op.ready;
+  assert.equal(menuBadge.hidden, false);
+  assert.equal(menuBadge.textContent, "1");
+  menuDrawerBtn.click();
+  assert.equal(doc.getElementById("ops-drawer").hidden, false);
+  op.close();
+});

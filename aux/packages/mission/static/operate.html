@@ -67,6 +67,10 @@
             ☰ Menu
           </button>
           <div id="operate-menu" class="operate-menu card" role="menu" hidden>
+            <button id="menu-drawer-btn" type="button" class="menu-item menu-drawer-item" role="menuitem">
+              <span>Plan &amp; approvals</span>
+              <span id="menu-approvals-badge" class="count-pill" hidden>0</span>
+            </button>
             <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
             <button id="menu-archive-mission-btn" type="button" class="menu-item" role="menuitem">Archive this mission</button>
             <button id="menu-cleanup-missions-btn" type="button" class="menu-item" role="menuitem">Clean up old missions...</button>
@@ -139,6 +143,7 @@
               <span id="card-size-slot-main" class="card-size-actions"></span>
             </div>
           </div>
+          <div id="stale-panes-main" class="stale-panes" hidden></div>
           <div id="canvas-view-main" class="canvas-view">
             <iframe id="canvas-frame-main" title="Main Canvas" hidden></iframe>
             <img id="canvas-shot-main" class="canvas-shot" alt="What the machine's agent sees (live, view only)" hidden>

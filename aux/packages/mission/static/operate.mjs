@@ -433,6 +433,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuWrap: getById("menu-wrap"),
     menuToggleBtn: getById("menu-toggle-btn"),
     operateMenu: getById("operate-menu"),
+    menuDrawerBtn: getById("menu-drawer-btn"),
+    menuApprovalsBadge: getById("menu-approvals-badge"),
     menuArchiveBtn: getById("menu-archive-mission-btn"),
     menuCleanupBtn: getById("menu-cleanup-missions-btn"),
     menuDeleteBtn: getById("menu-delete-mission-btn"),
@@ -1452,11 +1454,23 @@ export function mountOperate(rootOrDoc, opts = {}) {
   let staleWrap = null;
   function ensureStaleWrap() {
     if (staleWrap) return staleWrap;
-    if (!el.panePickerMain?.parentNode) return null;
+    const existing = doc.getElementById("stale-panes-main");
+    if (existing) {
+      staleWrap = existing;
+      return staleWrap;
+    }
+    const canvasMain = doc.getElementById("canvas-main") || el.panePickerMain?.closest?.(".canvas-panel") || el.panePickerMain?.parentNode;
+    if (!canvasMain) return null;
     staleWrap = doc.createElement("div");
+    staleWrap.id = "stale-panes-main";
     staleWrap.className = "stale-panes";
     staleWrap.hidden = true;
-    el.panePickerMain.parentNode.appendChild(staleWrap);
+    const header = canvasMain.querySelector?.(".panel-header");
+    if (header && header.parentNode === canvasMain && typeof canvasMain.insertBefore === "function") {
+      canvasMain.insertBefore(staleWrap, header.nextSibling ?? null);
+    } else {
+      canvasMain.appendChild(staleWrap);
+    }
     return staleWrap;
   }
 
@@ -1638,21 +1652,25 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   async function refreshApprovalsBadge() {
-    if (!el.approvalsBadge) return;
+    if (!el.approvalsBadge && !el.menuApprovalsBadge) return;
+    const setBadge = (count) => {
+      for (const badge of [el.approvalsBadge, el.menuApprovalsBadge]) {
+        if (!badge) continue;
+        badge.textContent = String(count);
+        badge.hidden = count === 0;
+      }
+    };
     if (state.sampleMode || !doFetch) {
-      el.approvalsBadge.textContent = "0";
-      el.approvalsBadge.hidden = true;
+      setBadge(0);
       return;
     }
     try {
       const data = await apiJson(doFetch, `${apiBase}/approvals`, { headers: { Accept: "application/json" } });
       const rows = Array.isArray(data?.approvals) ? data.approvals : [];
       const pendingCount = rows.filter((r) => r && r.state === "pending").length;
-      el.approvalsBadge.textContent = String(pendingCount);
-      el.approvalsBadge.hidden = pendingCount === 0;
+      setBadge(pendingCount);
     } catch {
-      el.approvalsBadge.textContent = "0";
-      el.approvalsBadge.hidden = true;
+      setBadge(0);
     }
   }
 
@@ -2040,6 +2058,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
   wirePaneControl("second", el.panePickerSecond, el.frameSecond, el.emptySecond);
 
   el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
+  el.menuDrawerBtn?.addEventListener("click", () => {
+    setMenuOpen(false);
+    setDrawerOpen(!state.drawerOpen);
+  });
   el.drawerCloseBtn?.addEventListener("click", () => setDrawerOpen(false));
   el.menuToggleBtn?.addEventListener("click", (ev) => {
     ev?.stopPropagation?.();

@@ -52,13 +52,24 @@ body {
 }
 
 .topbar-brand {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
 .topbar-right {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   justify-content: flex-end;
+}
+
+.topbar-controls {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.topbar #mission-picker {
+  flex: 0 1 240px;
+  min-width: 100px;
+  max-width: 260px;
 }
 
 .topbar-brand h1 {
@@ -135,8 +146,9 @@ select:focus-visible {
 }
 
 .stagebar .stage-slot {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   flex-wrap: nowrap;
+  max-width: 100%;
 }
 
 .stage-notes {
@@ -676,7 +688,8 @@ select:focus-visible {
   }
 }
 
-/* phones: the title text gives way so the state pill, picker and goal pill do not overlap */
+/* phones: the title text gives way so the state pill, picker and goal pill do not overlap;
+   Plan & approvals moves into the menu instead of shrinking text */
 @media (max-width: 600px) {
   .topbar-brand h1 {
     display: none;
@@ -684,9 +697,18 @@ select:focus-visible {
   .topbar-brand .sample-tag {
     display: none;
   }
-  .topbar select {
+  #drawer-toggle-btn {
+    display: none;
+  }
+  .menu-drawer-item {
+    display: flex;
+    justify-content: space-between;
+  }
+  .topbar select,
+  .topbar #mission-picker {
+    flex: 1 1 auto;
     min-width: 72px;
-    max-width: 120px;
+    max-width: 150px;
   }
   .topbar-right,
   .topbar-controls {
@@ -695,6 +717,27 @@ select:focus-visible {
   .topbar .btn {
     padding-left: 8px;
     padding-right: 8px;
+  }
+  .panel-header,
+  #canvas-second .panel-header {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .canvas-controls,
+  #canvas-second .canvas-controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    flex: 1 1 100%;
+  }
+  .canvas-controls select,
+  #canvas-second .canvas-controls select {
+    min-width: 0;
+    flex: 1 1 120px;
+    max-width: 100%;
+  }
+  .canvas-controls .btn {
+    white-space: nowrap;
   }
 }
 
@@ -710,7 +753,30 @@ select:focus-visible {
     padding: 0 16px;
   }
   .stagebar {
-    overflow-x: auto;
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 40px;
+    flex-wrap: wrap;
+    padding: 6px 16px;
+    gap: 6px 12px;
+    overflow-x: visible;
+  }
+  .stagebar .stage-slot {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .stagebar .stage-bar-wrap,
+  .stagebar .stage-bar {
+    flex-wrap: wrap;
+  }
+  .stagebar .stage-notes {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .stagebar .topbar-summary {
+    flex-wrap: wrap;
+    gap: 6px 12px;
   }
   .operate-shell,
   .operate-left {
@@ -807,6 +873,10 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+.menu-drawer-item {
+  display: none;
+}
+
 .show-archived-toggle {
   display: inline-flex;
   align-items: center;
@@ -894,6 +964,44 @@ select:focus-visible {
 /* "Open app..." (card t_da4bf081): a form dropping from the canvas header, over the canvas, ember.css tokens only. */
 .canvas-bar {
   position: relative;
+}
+
+.stale-panes[hidden] {
+  display: none !important;
+}
+
+.stale-panes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--line-divider);
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.stale-pane-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.stale-pane-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.stale-pane-close {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
 }
 
 .open-app-slot,
