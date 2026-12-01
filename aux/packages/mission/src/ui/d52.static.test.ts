@@ -270,6 +270,12 @@ test("D52(b+c) headless: no topbar overlaps at 1440x900 or 390x844 and stale-pan
   } finally {
     proc.kill();
     server.close();
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    // Chrome may still be flushing its profile right after kill(); a cleanup
+    // race (ENOTEMPTY) must not fail the layout check. Retry, then give up quietly.
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      /* leftover temp profile is harmless */
+    }
   }
 });
