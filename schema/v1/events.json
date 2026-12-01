@@ -208,7 +208,8 @@
         "learn_api_stopped",
         "op_proposed",
         "op_verified",
-        "op_saved"
+        "op_saved",
+        "fast_decision"
       ]
     },
     "Point": {
@@ -352,7 +353,8 @@
     "learn_api_stopped",
     "op_proposed",
     "op_verified",
-    "op_saved"
+    "op_saved",
+    "fast_decision"
   ],
   "kinds": {
     "user_msg": {
@@ -4366,6 +4368,34 @@
         "version": {"type": "string"},
         "via": {"type": "string"},
         "proposal_id": {"type": "string"}
+      }
+    },
+    "fast_decision": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "R76",
+      "stories": [
+        "E16-S20"
+      ],
+      "description": "One JEV fast-path decision: use is route, monitor or slot; decided is a skill or op id, none or rule; outcome is acted, fell_back or shadow. Ids, numbers and hashes only: there is no free-text field, so the words sent to JEV are never stored.",
+      "required": ["use", "decided", "outcome"],
+      "properties": {
+        "use": {"type": "string", "enum": ["route", "monitor", "slot"]},
+        "decided": {"type": "string"},
+        "confidence": {"type": "number"},
+        "margin": {"type": "number"},
+        "floor": {"type": "number"},
+        "jev_model": {"type": "string"},
+        "latency_ms": {"type": "integer"},
+        "input_tokens": {"type": "integer"},
+        "cost_usd": {"type": "number"},
+        "outcome": {"type": "string", "enum": ["acted", "fell_back", "shadow"]},
+        "fallback_reason": {"type": "string"},
+        "state_sha256": {"type": "string"},
+        "mission_id": {"type": "string"},
+        "task_id": {"type": "string"},
+        "job_id": {"type": "string"},
+        "agree": {"type": "boolean"}
       }
     }
   }

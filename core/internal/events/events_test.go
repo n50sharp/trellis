@@ -194,6 +194,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindOpProposed,
 		KindOpVerified,
 		KindOpSaved,
+		KindFastDecision,
 	}
 
 	goKinds := AllKinds()
@@ -293,5 +294,33 @@ func TestEnvelopeSchemaConformance(t *testing.T) {
 
 	if len(parsed.OneOf) != 2 {
 		t.Errorf("envelope.json oneOf len = %d, want 2 (payload vs payload_ref)", len(parsed.OneOf))
+	}
+}
+
+// R76: fast_decision is a closed kind with a fixed field list and no free-text field.
+func TestFastDecisionKind(t *testing.T) {
+	if KindFastDecision != "fast_decision" {
+		t.Fatalf("KindFastDecision = %q", KindFastDecision)
+	}
+	found := false
+	for _, k := range AllKinds() {
+		if k == KindFastDecision {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("fast_decision missing from AllKinds()")
+	}
+	want := []string{"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens",
+		"cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"}
+	got := PayloadFields(KindFastDecision)
+	if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+		t.Fatalf("fast_decision fields: missing=%v extra=%v", m, e)
+	}
+	for _, f := range got {
+		switch f {
+		case "content", "text", "prompt", "message", "reply", "state":
+			t.Fatalf("fast_decision must hold no free text, found %q", f)
+		}
 	}
 }

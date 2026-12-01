@@ -111,6 +111,8 @@ const (
 	KindOpProposed = "op_proposed"
 	KindOpVerified = "op_verified"
 	KindOpSaved    = "op_saved"
+	// R76: one JEV fast-path decision (route, monitor or slot). Ids, numbers and hashes only: never the words sent to JEV.
+	KindFastDecision = "fast_decision"
 )
 
 // Unprefixed aliases for convenience.
@@ -296,6 +298,7 @@ var orderedKinds = []string{
 	KindOpProposed,
 	KindOpVerified,
 	KindOpSaved,
+	KindFastDecision,
 }
 
 var payloadFieldsByKind = map[string][]string{
@@ -399,6 +402,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindOpProposed:                {"session_id", "review_id", "pane_id", "op", "endpoint_sha256", "slots", "calls"},
 	KindOpVerified:                {"session_id", "review_id", "op", "result", "status", "duration_ms"},
 	KindOpSaved:                   {"session_id", "review_id", "op", "skill", "version", "via", "proposal_id"},
+	KindFastDecision:              {"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens", "cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"},
 }
 
 // AllKinds returns all v1 event kinds in specification order.
