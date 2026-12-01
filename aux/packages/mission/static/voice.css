@@ -1,0 +1,62 @@
+/* Voice controls & status indicator (R77). Uses ember.css tokens; never sets page background. */
+
+.voice-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-sans, sans-serif);
+}
+
+.voice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.voice-btn:hover {
+  border-color: var(--border-2);
+}
+
+.voice-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.voice-btn[data-voice-state="listening"],
+.voice-btn[data-voice-state="hearing you"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.voice-btn[data-voice-state="thinking"],
+.voice-btn[data-voice-state="speaking"] {
+  border-color: var(--accent);
+  color: var(--accent-ink, var(--accent));
+}
+
+.voice-btn[data-voice-state="muted"] {
+  color: var(--text-dim, var(--muted));
+}
+
+.voice-btn[data-voice-state="error"] {
+  border-color: var(--attn);
+  color: var(--attn);
+}
+
+.voice-status {
+  font-size: 12px;
+  color: var(--text-dim, var(--muted));
+}
+
+.voice-status[data-voice-state="error"] {
+  color: var(--attn);
+}
