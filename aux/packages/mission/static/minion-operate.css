@@ -712,6 +712,15 @@ body {
   background: var(--card);
   color: var(--text);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+
+/* D58 (v0.11.4): while the Open app box is open, lift its panel above the sibling panels (each .canvas-panel is its own
+   z-index:1 stacking context) and stop it clipping the box. Stays below the header/Menu (30), drawer (40) and dialogs (50/60). */
+.canvas-panel:has(.open-app-form:not([hidden])) {
+  z-index: 25;
+  overflow: visible;
 }
 
 .open-app-form[hidden],
