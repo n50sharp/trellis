@@ -892,6 +892,60 @@ test("Open app...: the new pane shows in that canvas at once, is in both pickers
   op.close();
 });
 
+test("R81: Open app... desktop start shows the started line and adds no desktop row to the pane pickers", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: {}, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [{ pane_id: "p1", node_id: "n1", node_name: "win-1", title: "App 1", origin: "http://127.0.0.1:4101/" }] } }),
+    "GET /canvas/?pane=n1%00p1&embed=1": () => ({ status: 200, body: {} }),
+    "GET /mission/api/machines": () => ({ status: 200, body: { machines: [{ node_id: "n1", host: "win-1", online: true, state: "active" }] } }),
+    "GET /mission/api/missions/m-1/open-app?node_id=n1": () => ({ status: 200, body: { apps: [] } }),
+    "POST /mission/api/missions/m-1/open-app": (b) => ({
+      status: 200,
+      body: {
+        pane_id: "desktop:7",
+        node_id: b.node_id,
+        title: "Untitled - Notepad",
+        desktop_app: b.desktop_app,
+        window: { title: "Untitled - Notepad", process: "notepad.exe", pid: 7 },
+      },
+    }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "?mission=m-1", hash: "" } });
+  await op.ready;
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const slot = doc.getElementById("open-app-slot-main");
+  slot.querySelector(".open-app-btn").click();
+  await tick();
+
+  const input = slot.querySelector(".open-app-url");
+  input.value = "notepad";
+  input.dispatch("input");
+  assert.equal(slot.querySelector(".open-app-allow").hidden, true);
+  slot.querySelector(".open-app-open").click();
+  await tick();
+  await tick();
+
+  const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/open-app"));
+  assert.deepEqual(post.body, { node_id: "n1", desktop_app: "notepad", canvas: "main" });
+  assert.equal(slot.querySelector(".open-app-started").hidden, false);
+  assert.equal(
+    slot.querySelector(".open-app-started").textContent,
+    'notepad started on win-1 (window "Untitled - Notepad"); the agent can read and use it.',
+  );
+  for (const id of ["pane-picker-main", "pane-picker-second"]) {
+    const values = doc.getElementById(id).querySelectorAll("option").map((o) => o.value);
+    assert.equal(values.some((v) => v.includes("desktop:")), false, `${id} must not list desktop panes`);
+  }
+  assert.equal(doc.getElementById("canvas-frame-main").src, embedCanvasHref("n1\0p1"), "Main Canvas unchanged");
+  op.close();
+});
+
 test("Open app... unreachable: the kept pane shows in the canvas with the reason in the frame address, and Try again closes and reopens", async () => {
   const doc = makeOperateDom();
   const storage = makeMemoryStorage();

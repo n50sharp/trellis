@@ -265,3 +265,72 @@ test("R58: Open is disabled while busy submitting and while machines are loading
   assert.equal(h.state().busy, false);
   assert.equal(openBtn.disabled, false, "Open re-enables after failure when preconditions are met");
 });
+
+test("R81: field label is App, placeholder shows http://host:3000/path or notepad, and hint line explains Windows desktop apps", async () => {
+  const r = rig();
+  await r.h.open();
+  const labels = r.slot.querySelectorAll(".open-app-label").map((el) => el.textContent);
+  assert.ok(labels.includes("App"), `expected 'App' label, got ${JSON.stringify(labels)}`);
+  assert.equal(labels.includes("App address"), false);
+  assert.equal(r.q("open-app-url").getAttribute("placeholder"), "http://host:3000/path or notepad");
+  assert.equal(
+    r.q("open-app-hint").textContent,
+    "Windows machines can also start a desktop app by name (notepad, calc, an installed program).",
+  );
+});
+
+test("R81: a plain name posts desktop_app (no url, no allow) and shows the started line without closing the form", async () => {
+  const r = rig({
+    post: (b) => ({
+      status: 200,
+      body: {
+        pane_id: "desktop:42",
+        node_id: b.node_id,
+        title: "Untitled - Notepad",
+        desktop_app: b.desktop_app,
+        window: { title: "Untitled - Notepad", process: "notepad.exe", pid: 42 },
+      },
+    }),
+  });
+  await r.h.open();
+  r.type("http://");
+  assert.equal(r.q("open-app-open").disabled, true, "incomplete http:// is not treated as a desktop app");
+  r.type("notepad");
+  assert.equal(r.q("open-app-allow").hidden, true, "desktop apps never show the allow box");
+  assert.equal(r.q("open-app-open").disabled, false, "plain name enables Open when machine is chosen");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+
+  const post = r.calls.find((c) => c.init?.method === "POST");
+  const body = JSON.parse(post.init.body);
+  assert.deepEqual(body, { node_id: "m1", desktop_app: "notepad", canvas: "main" });
+  assert.equal("url" in body, false);
+  assert.equal("allow" in body, false);
+  assert.equal(r.q("open-app-form").hidden, false, "form stays open to show the started line");
+  assert.equal(r.q("open-app-started").hidden, false);
+  assert.equal(
+    r.q("open-app-started").textContent,
+    'notepad started on build-box (window "Untitled - Notepad"); the agent can read and use it.',
+  );
+  assert.equal(r.q("open-app-url").value, "");
+
+  r.type("calc");
+  assert.equal(r.q("open-app-started").hidden, true, "typing clears the previous started line");
+});
+
+test("R81: a desktop error (e.g. non-Windows machine) shows the server's plain message as is", async () => {
+  const msg = "Desktop apps are Windows only; linux-1 is not a Windows machine.";
+  const r = rig({
+    post: () => ({ status: 400, body: { error: { code: "E_NOT_SUPPORTED", message: msg } } }),
+  });
+  await r.h.open();
+  r.type("notepad");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+
+  assert.equal(r.q("open-app-error").hidden, false);
+  assert.equal(r.q("open-app-error").textContent, msg);
+  assert.equal(r.q("open-app-error").dataset.code, "E_NOT_SUPPORTED");
+  assert.equal(r.q("open-app-started").hidden, true);
+  assert.equal(r.q("open-app-form").hidden, false);
+});

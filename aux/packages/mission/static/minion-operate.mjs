@@ -64,10 +64,13 @@ export function localOpenAppFetch(doFetch, getNode, getName) {
     if (method === "POST" && /^\/mission\/api\/missions\/[^/]+\/open-app$/.test(path)) {
       const body = JSON.parse(init.body || "{}");
       const name = String(getName?.() || "").trim();
+      const payload = body.desktop_app !== undefined
+        ? { desktop_app: body.desktop_app }
+        : { url: body.url, ...(name ? { title: name } : {}) };
       return doFetch("/mission/api/minion/open-app", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ url: body.url, ...(name ? { title: name } : {}) }),
+        body: JSON.stringify(payload),
       });
     }
     return doFetch(url, init);
@@ -482,6 +485,7 @@ export function mountMinionOperate(opts = {}) {
   }
 
   async function onOpened(pane) {
+    if (String(pane?.pane_id || "").startsWith("desktop:") || pane?.desktop_app) return;
     chosenNone = false;
     selected = paneKey({ node_id: pane.node_id || nodeId, pane_id: pane.pane_id });
     shareMain(selected);

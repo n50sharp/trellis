@@ -21,6 +21,11 @@ export function hostKeyOf(raw) {
   }
 }
 
+/** True when the input starts with http:// or https:// (case-insensitive); everything else is a desktop app name. */
+export function isWebAddress(raw) {
+  return /^https?:\/\//i.test(String(raw || "").trim());
+}
+
 /** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
 export function needsAllow(url, knownApps, protoOpen = false) {
   const key = hostKeyOf(url);
@@ -28,10 +33,17 @@ export function needsAllow(url, knownApps, protoOpen = false) {
   return !(knownApps || []).some((a) => a.host === key || hostKeyOf(a.url) === key);
 }
 
-/** Open is enabled when a machine and a valid address are set and, for a new host, the allow box is ticked. */
+/** Open is enabled when a machine and an app (valid http(s) address or desktop app name) are set and, for a new host, the allow box is ticked. */
 export function canOpen({ node, url, allowNeeded, allowed, busy }) {
-  if (busy || !node || !hostKeyOf(url)) return false;
-  return !allowNeeded || allowed === true;
+  const val = String(url || "").trim();
+  if (busy || !node || !val) return false;
+  if (isWebAddress(val)) {
+    if (!hostKeyOf(val)) return false;
+    return !allowNeeded || allowed === true;
+  }
+  // Reject non-http(s) URI schemes (e.g. javascript:, ftp:, file:) while allowing Windows drive paths (C:\...).
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(val)) return false;
+  return true;
 }
 
 async function errorOf(res) {
@@ -83,7 +95,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const apiBase = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const canvas = opts.canvas || "main";
-  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, error: "", errorCode: "" };
+  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, error: "", errorCode: "", started: "" };
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
@@ -111,8 +123,11 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const urlIn = el(doc, "input", "open-app-url");
   urlIn.id = id("url");
   urlIn.type = "text";
-  urlIn.setAttribute("placeholder", "http://host:3000/path");
+  urlIn.setAttribute("placeholder", "http://host:3000/path or notepad");
   urlIn.setAttribute("autocomplete", "off");
+  const hintEl = el(doc, "p", "open-app-hint", "Windows machines can also start a desktop app by name (notepad, calc, an installed program).");
+  hintEl.id = id("hint");
+  urlIn.setAttribute("aria-describedby", hintEl.id);
   const knownRow = row("Known apps", knownSel, id("known"));
   knownRow.hidden = true;
 
@@ -126,6 +141,9 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const allowText = el(doc, "span", "open-app-allow-text");
   allowRow.append(allowBox, allowText);
 
+  const startedEl = el(doc, "p", "open-app-started");
+  startedEl.setAttribute("role", "status");
+  startedEl.hidden = true;
   const errorEl = el(doc, "p", "open-app-error");
   errorEl.setAttribute("role", "alert");
   errorEl.hidden = true;
@@ -135,7 +153,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const cancelBtn = el(doc, "button", "btn btn-small open-app-cancel", "Cancel");
   cancelBtn.type = "button";
   actions.append(openBtn, cancelBtn);
-  form.append(row("Machine", machineSel, id("machine")), knownRow, row("App address", urlIn, id("url")), allowRow, errorEl, actions);
+  form.append(row("Machine", machineSel, id("machine")), knownRow, row("App", urlIn, id("url")), hintEl, allowRow, startedEl, errorEl, actions);
   root.append(toggle, closeBtn, form);
   slot.appendChild(root);
 
@@ -154,6 +172,8 @@ export function mountOpenApp(doc, slot, opts = {}) {
     const m = s.machines.find((x) => x.node_id === node());
     allowText.textContent = need ? `Allow ${hostKeyOf(url()).replace(/:(80|443)$/, "")} on ${m ? machineName(m) : "this machine"} for this mission?` : "";
     openBtn.disabled = !canOpen({ node: node(), url: url(), allowNeeded: need, allowed: s.allowed, busy: s.busy });
+    startedEl.hidden = !s.started;
+    startedEl.textContent = s.started;
     errorEl.hidden = !s.error;
     errorEl.textContent = s.error;
     errorEl.dataset.code = s.errorCode;
@@ -214,6 +234,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
     s.open = true;
     s.error = "";
     s.errorCode = "";
+    s.started = "";
     form.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
     refreshState();
@@ -236,18 +257,44 @@ export function mountOpenApp(doc, slot, opts = {}) {
   async function submit() {
     const mission = opts.getMissionId?.();
     if (!mission || !doFetch || openBtn.disabled) return;
+    const val = url();
+    const web = isWebAddress(val);
     s.busy = true;
     s.error = "";
     s.errorCode = "";
+    s.started = "";
     refreshState();
     try {
-      const out = await postOpenApp(doFetch, apiBase, mission, { node_id: node(), url: url(), canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}) });
+      const payload = web
+        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}) }
+        : { node_id: node(), desktop_app: val, canvas };
+      const out = await postOpenApp(doFetch, apiBase, mission, payload);
       // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked
       const m = s.machines.find((x) => x.node_id === out.node_id) || s.machines.find((x) => x.node_id === node());
+      const mName = m ? machineName(m) : out.node_id || node();
       s.busy = false;
       urlIn.value = "";
+      const isDesktop = !web || String(out?.pane_id || "").startsWith("desktop:") || Boolean(out?.desktop_app);
+      if (isDesktop) {
+        const appName = out?.desktop_app || val;
+        const winTitle = out?.window?.title || out?.title || appName;
+        s.started = `${appName} started on ${mName} (window "${winTitle}"); the agent can read and use it.`;
+        refreshState();
+        opts.onOpened?.({
+          pane_id: out.pane_id,
+          node_id: out.node_id || node(),
+          node_name: mName,
+          title: winTitle,
+          desktop_app: appName,
+          ...(out.window ? { window: out.window } : {}),
+          ...(out.source ? { source: out.source } : {}),
+          ...(out.opened_by ? { opened_by: out.opened_by } : {}),
+          canvas,
+        });
+        return;
+      }
       cancel();
-      opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: m ? machineName(m) : out.node_id, url: out.url, title: out.title || out.url, origin: out.url, ...(out.source ? { source: out.source } : {}), ...(out.opened_by ? { opened_by: out.opened_by } : {}), canvas });
+      opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: mName, url: out.url, title: out.title || out.url, origin: out.url, ...(out.source ? { source: out.source } : {}), ...(out.opened_by ? { opened_by: out.opened_by } : {}), canvas });
     } catch (err) {
       s.busy = false;
       s.errorCode = err?.code || "";
@@ -278,6 +325,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   urlIn.addEventListener("input", () => {
     s.error = "";
     s.errorCode = "";
+    s.started = "";
     refreshState();
   });
   allowBox.addEventListener("change", () => {

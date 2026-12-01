@@ -1931,8 +1931,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
-  /** "Open app..." succeeded: the pane shows in that canvas at once and stays in both pickers. */
+  /** "Open app..." succeeded: the pane shows in that canvas at once and stays in both pickers. Desktop apps have no canvas pane. */
   async function onAppOpened(pane) {
+    if (String(pane?.pane_id || "").startsWith("desktop:") || pane?.desktop_app) return;
     const key = paneOptionKey(pane);
     if (!state.ownerPanes.some((p) => paneOptionKey(p) === key)) {
       state.ownerPanes.push({

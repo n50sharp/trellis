@@ -316,6 +316,70 @@ test("Open app... mounts open-app.mjs on a local adapter: this machine only, the
   assert.ok(f.calls.some((c) => c.url === "/mission/api/minion/close-app" && c.body.pane_id === "p3"));
 });
 
+test("R81: minion adapter forwards desktop_app (no url) and onOpened adds no desktop pane to the picker", async () => {
+  const d = makeDom();
+  const state = { panes: PANES };
+  const f = canvasFetch({
+    ...state,
+  });
+  const baseFetch = async (url, init = {}) => {
+    if ((init.method ?? "GET") === "POST" && url === "/mission/api/minion/open-app") {
+      const b = JSON.parse(init.body || "{}");
+      f.calls.push({ method: "POST", url, body: b });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          pane_id: "desktop:7",
+          node_id: "n-1",
+          title: "Untitled - Notepad",
+          desktop_app: b.desktop_app,
+          window: { title: "Untitled - Notepad", process: "notepad.exe", pid: 7 },
+        }),
+      };
+    }
+    return f(url, init);
+  };
+
+  let mounted;
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: baseFetch,
+    pollMs: 0,
+    mountOpenApp: (doc, slot, o) => {
+      mounted = { slot, o, closable: null };
+      return { setClosable: (on) => (mounted.closable = on), close() {} };
+    },
+  });
+  await page.ready;
+  const prevSelected = page.state().selected;
+
+  const res = await mounted.o.fetch("/mission/api/missions/local/open-app", {
+    method: "POST",
+    body: JSON.stringify({ node_id: "n-1", desktop_app: "notepad", canvas: "main" }),
+  });
+  assert.equal(res.ok, true);
+  const post = f.calls.find((c) => c.method === "POST" && c.url === "/mission/api/minion/open-app");
+  assert.deepEqual(post.body, { desktop_app: "notepad" });
+  assert.equal("url" in post.body, false);
+
+  await mounted.o.onOpened({
+    pane_id: "desktop:7",
+    node_id: "n-1",
+    desktop_app: "notepad",
+    title: "Untitled - Notepad",
+    window: { title: "Untitled - Notepad", process: "notepad.exe", pid: 7 },
+  });
+  assert.equal(page.state().selected, prevSelected, "desktop start does not change the selected canvas pane");
+  assert.equal(
+    f.calls.some((c) => c.method === "POST" && c.url === "/mission/api/minion/canvas"),
+    false,
+    "desktop start does not share a desktop pane to the canvas",
+  );
+  const values = d.picker.querySelectorAll("option").map((o) => o.value);
+  assert.equal(values.some((v) => v.includes("desktop:")), false, "picker has no desktop row");
+});
+
 test("helpers: pane key, embed href, label and the local open-app fetch passes other calls through", async () => {
   assert.equal(paneKey({ node_id: "n", pane_id: "p" }), "n\0p");
   assert.equal(paneKey({}), "");
