@@ -374,3 +374,18 @@ test("echo guard with VAD setOptions (the shipped vad-web 0.0.31): a speech star
   frame(0.9); // 256 ms in a row
   assert.equal(env.sources[0].stopped, true, "250 ms of loud speech stops the reply");
 });
+
+test("waiting utterance: released on the next task, not inside the panel's own onAgentBusy(false) call", async () => {
+  const env = makeEnv();
+  const { v, ws, transcripts } = await boot(env);
+  v.onAgentBusy(true);
+  ws.emit("message", { data: JSON.stringify({ t: "text", id: "utt_1", text: "held one", lang: "en", ms: 5 }) });
+  v.onAgentBusy(false);
+  assert.deepEqual(transcripts, [], "not delivered synchronously: the panel is still finishing the previous reply");
+  v.onAgentBusy(true); // the panel got busy again before the next task: keep holding
+  await tick();
+  assert.deepEqual(transcripts, []);
+  v.onAgentBusy(false);
+  await tick();
+  assert.deepEqual(transcripts, ["held one"]);
+});

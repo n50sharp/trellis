@@ -211,6 +211,7 @@ export function createVoice({
   const sayTexts = new Map(); // say id -> sentence (server voice path)
   let agentBusy = false;
   let waitingText = null; // at most one heard utterance waits for the panel to be free
+  let releaseTimer = null; // a held utterance is released on the next task (see onAgentBusy)
   let lastReply = null; // the newest reply text the panel told us about
   let lastHeard = null; // last sentence of that reply that finished playing
   let interruption = null; // { heard } until the next spoken message carries it to the agent
@@ -477,6 +478,8 @@ export function createVoice({
     sayTexts.clear();
     currentPcmId = null;
     waitingText = null;
+    if (releaseTimer) clearTimeout(releaseTimer);
+    releaseTimer = null;
     interruption = null;
     echoOn = false;
     bargedThisSpeech = false;
@@ -747,10 +750,16 @@ export function createVoice({
 
   function onAgentBusy(busy) {
     agentBusy = Boolean(busy);
-    if (agentBusy || !waitingText || stopped) return;
-    const held = waitingText;
-    waitingText = null;
-    deliverTranscript(held.text, held.lang, held.msg);
+    if (agentBusy || !waitingText || stopped || releaseTimer) return;
+    // Release on the next task, never inside the panel's own emitAgentBusy(false): the panel still has to push and
+    // speak the previous reply first, or the held question's answer is never spoken (and shows above the old answer).
+    releaseTimer = setTimeout(() => {
+      releaseTimer = null;
+      if (agentBusy || !waitingText || stopped) return;
+      const held = waitingText;
+      waitingText = null;
+      deliverTranscript(held.text, held.lang, held.msg);
+    }, 0);
   }
 
   // Tell the agent what the owner actually heard of the answer they cut off. Added once.

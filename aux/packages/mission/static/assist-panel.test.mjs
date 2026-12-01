@@ -1954,3 +1954,64 @@ test("R77 browser speechSynthesis picks Chinese voice, warns once when missing, 
   await settle();
   assert.deepEqual(hookEvents.beforeSend, ["um 你好", "再见"]);
 });
+
+test("R77 a question spoken while the agent is busy is sent after the reply, and BOTH replies are spoken in order", async () => {
+  const { doc, host } = makeHost();
+  const harness = makeFakeVoiceHarness();
+  // the fake voice holds a transcript while the panel is busy and releases it like voice.mjs onAgentBusy (next task)
+  const base = harness.createVoice;
+  harness.createVoice = (vOpts) => {
+    const inst = base(vOpts);
+    let busy = false;
+    let held = null;
+    let timer = null;
+    inst.onAgentBusy = (b) => {
+      busy = Boolean(b);
+      if (busy || !held || timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (busy || !held) return;
+        const h = held;
+        held = null;
+        vOpts.onTranscript?.(h, "en", { t: "text", text: h, lang: "en" });
+      }, 0);
+    };
+    inst.hear = (text) => {
+      if (busy) held = text;
+      else inst.emitTranscript(text, "en");
+    };
+    return inst;
+  };
+  let release1;
+  const gate1 = new Promise((r) => { release1 = r; });
+  let n = 0;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({ status: 200, body: { available: true, stt: true, tts: false, langs: ["en"] } }),
+    "POST /mission/api/assist": async (body) => {
+      n += 1;
+      if (n === 1) await gate1; // the first answer takes a while
+      return { status: 200, body: { msg_id: `r-${n}`, say: `Answer to ${body.text}` } };
+    },
+  });
+  const panel = mountAssist(host, {
+    screen: "operate", fetch, doc, pollMs: 0,
+    createVoice: harness.createVoice, speechSynthesis: harness.speechSynthesis, SpeechSynthesisUtterance: harness.SpeechSynthesisUtterance,
+  });
+  await panel.ready;
+  host.querySelector(".assist-voice-talk").click();
+  await settle();
+  const voice = harness.voiceInstances[0];
+  voice.hear("Q1");
+  await settle();
+  voice.hear("Q2"); // the panel is busy with Q1: held
+  await settle();
+  release1();
+  await settle(120);
+  const texts = harness.spoken.map((u) => u.text);
+  assert.deepEqual(texts.filter((t) => t.startsWith("Answer to")), ["Answer to Q1", "Answer to Q2"], "both replies are spoken, in order");
+  const log = [...host.querySelectorAll(".assist-msg")].map((m) => m.textContent);
+  const i1 = log.findIndex((t) => t.includes("Answer to Q1"));
+  const q2 = log.findIndex((t) => t.includes("Q2") && !t.includes("Answer"));
+  assert.ok(i1 >= 0 && q2 > i1, `Q2 shows after the answer to Q1: ${JSON.stringify(log)}`);
+});
