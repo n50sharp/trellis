@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeUia, fakeCalculator, fakeNotepad } from "./fake.ts";
 import { DesktopDriver } from "./driver.ts";
-import { launchDesktopApp, resolveDesktopApp } from "./launch.ts";
+import { launchDesktopApp, launchRequest, resolveDesktopApp } from "./launch.ts";
 import { UiaError, type UiaStartApp } from "./types.ts";
 
 const APPS: UiaStartApp[] = [
@@ -38,7 +38,7 @@ test("a name is plain words only: letters, digits, spaces and . - _ + &, at most
   assert.equal(resolveDesktopApp("a".repeat(300), APPS).ok, false); // 300 is allowed by length; it is just not an app
   assert.doesNotMatch(bad("a".repeat(300)), /300 characters/);
   assert.doesNotMatch(bad("a".repeat(121)), /characters/); // the old 60 and 120 limits are gone
-  for (const n of ["C:\\Windows\\notepad.exe", "..\\notepad", "a/b", "notepad;calc", "note\"pad", "it's", "a:b", "x|y", "`calc`", "$env:x"]) assert.match(bad(n), /plain|letters/i, n);
+  for (const n of ["..\\notepad", "a/b", "notepad;calc", "note\"pad", "it's", "a:b", "x|y", "`calc`", "$env:x"]) assert.match(bad(n), /plain|letters/i, n);
   assert.equal(ok("Visual Studio Code").label, "Visual Studio Code");
   assert.equal(resolveDesktopApp("C++ Builder", APPS).ok, false); // allowed characters, just no such app
   assert.doesNotMatch(bad("C++ Builder"), /plain/);
@@ -135,4 +135,56 @@ test("launchDesktopApp refuses before touching the layer, and says so plainly wh
   // a layer without launch (an older helper)
   const old = { windows: async () => [] } as never;
   await assert.rejects(launchDesktopApp(old, "notepad"), (e: UiaError) => e.code === "uia_not_supported" && /cannot start apps/.test(e.message));
+});
+
+// R98 (v0.11.4): a full command line (program path + arguments) is the second accepted form.
+const EDGE = '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe"  --profile-directory=Default --app-id=cagcpofgmfbfdehfkafpopabcdiepcok --app-url=http://127.0.0.1:42003/ --app-launch-source=4';
+const EDGE_EXE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe";
+
+test("R98: the owner's Edge app line parses to the exe and its four arguments", () => {
+  const t = ok(EDGE);
+  assert.equal(t.path, EDGE_EXE);
+  assert.deepEqual(t.args, ["--profile-directory=Default", "--app-id=cagcpofgmfbfdehfkafpopabcdiepcok", "--app-url=http://127.0.0.1:42003/", "--app-launch-source=4"]);
+  assert.equal(t.label, "msedge_proxy");
+  assert.deepEqual(launchRequest(t), { exe: EDGE_EXE, args: t.args });
+});
+
+test("R98: an unquoted path without spaces, a path alone, and quoted arguments with spaces", () => {
+  const a = ok("C:\\Tools\\app.exe -x 1");
+  assert.deepEqual([a.path, a.args], ["C:\\Tools\\app.exe", ["-x", "1"]]);
+  const b = ok("D:\\Apps\\Thing.EXE");
+  assert.deepEqual([b.path, b.args], ["D:\\Apps\\Thing.EXE", []]);
+  const c = ok('"C:\\My Apps\\a.exe" --name "two words" "--k=a b" "say \\"hi\\""');
+  assert.deepEqual(c.args, ["--name", "two words", "--k=a b", 'say "hi"']);
+});
+
+test("R98: shells and system tools stay refused by file name, in a path too", () => {
+  for (const line of ["C:\\Windows\\System32\\cmd.exe /c dir", '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -File x.ps1', "C:\\Windows\\regedit.exe", "C:\\x\\run.bat"]) {
+    const r = resolveDesktopApp(line, APPS);
+    assert.equal(r.ok, false, line);
+    assert.match((r as { message: string }).message, /shells and system tools/, line);
+  }
+});
+
+test("R98: a relative path, a non-exe, a bad quote and a too long line are refused", () => {
+  for (const line of ['"notepad.exe" a', '"..\\x\\a.exe" a', '"C:\\a\\b.txt" a', '"C:\\a\\b.exe a', "C:\\a\\..\\b.exe"]) assert.equal(resolveDesktopApp(line, APPS).ok, false, line);
+  assert.match(bad('"..\\x\\a.exe" a'), /full path/i);
+  assert.match(bad("C:\\a\\" + "b".repeat(300) + ".exe"), /300 characters/);
+  assert.equal(resolveDesktopApp("C:\\a\\" + "b".repeat(290) + ".exe", APPS).ok, true, "just under the limit is fine");
+});
+
+test("R98: a plain name is unchanged", () => {
+  assert.equal(ok("notepad").exe, "notepad.exe");
+  assert.equal(ok("notepad").path, undefined);
+  assert.equal(ok("slack").appId, "com.squirrel.slack.slack");
+});
+
+test("R98: launchDesktopApp starts a command line with no Start menu list and the layer gets the exe and its arguments", async () => {
+  const uia = new FakeUia();
+  uia.launchable[EDGE_EXE.toLowerCase()] = () => fakeNotepad();
+  const r = await launchDesktopApp(uia, EDGE);
+  assert.equal(r.app, "msedge_proxy");
+  assert.deepEqual(uia.calls, [`launch exe=${EDGE_EXE}`]);
+  await assert.rejects(launchDesktopApp(uia, "C:\\Windows\\System32\\cmd.exe /c dir"), (e: UiaError) => e.code === "uia_not_supported");
+  assert.equal(uia.calls.length, 1, "the refused line never reached the layer");
 });

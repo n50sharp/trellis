@@ -45,9 +45,19 @@ function appIdLeaf(appId: string): string {
   return norm(appId.slice(Math.max(appId.lastIndexOf("\\"), appId.lastIndexOf("/")) + 1));
 }
 
+/** What the helper is sent: a built-in file name or an AppID as before, or (R98) `exe` = a full program path with `args`. */
+export type DesktopLaunchRequest = UiaLaunchRequest & { args?: string[] };
+
+/** R98: a full path, `C:\dir\app.exe` (a drive letter, or a \\server\share path). */
+const ABS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/ ]+[\\/][^\\/ ]+[\\/])/;
+const BAD_PATH_CHARS = /[<>|*?"\u0000-\u001f]/;
+
 export interface DesktopLaunchTarget {
   /** What the owner is told was started. */
   label: string;
+  /** R98: a full program path (a command line), and its arguments. */
+  path?: string;
+  args?: string[];
   /** A built-in, by bare file name. */
   exe?: string;
   /** An installed app, by Start menu AppID. */
@@ -59,10 +69,69 @@ export type ResolveDesktopApp = { ok: true; target: DesktopLaunchTarget } | { ok
 
 type Classified = { kind: "error"; message: string } | { kind: "builtin"; target: DesktopLaunchTarget } | { kind: "search"; name: string };
 
+/** Splits a command line by the Windows rules: double quotes group, backslashes before a quote count in pairs, the rest splits on spaces. */
+function splitCommandLine(line: string): string[] | undefined {
+  const out: string[] = [];
+  let cur = "";
+  let started = false;
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === "\\") {
+      let n = 0;
+      while (line[i] === "\\") (n++, i++);
+      if (line[i] === '"') {
+        cur += "\\".repeat(Math.floor(n / 2));
+        if (n % 2) cur += '"';
+        else quoted = !quoted;
+        started = true;
+      } else {
+        cur += "\\".repeat(n);
+        started = true;
+        i--;
+      }
+    } else if (ch === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (/\s/.test(ch) && !quoted) {
+      if (started) out.push(cur);
+      cur = "";
+      started = false;
+    } else {
+      cur += ch;
+      started = true;
+    }
+  }
+  if (quoted) return undefined;
+  if (started) out.push(cur);
+  return out;
+}
+
+/** R98: a command line is a quoted path, or a drive-letter / share path. Anything else is a plain name. */
+const isCommandLine = (s: string): boolean => s.startsWith('"') || ABS_PATH.test(s);
+
+function classifyCommandLine(line: string): Classified {
+  const parts = splitCommandLine(line);
+  const path = parts?.[0] ?? "";
+  if (!parts || !path) return { kind: "error", message: "That command line has a quote that is never closed." };
+  if (!ABS_PATH.test(path) || BAD_PATH_CHARS.test(path) || path.split(/[\\/]/).includes("..")) {
+    return { kind: "error", message: "A program to start needs its full path, for example C:\\Program Files\\App\\app.exe (no relative path)." };
+  }
+  const leaf = path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
+  if (isRefused(norm(leaf))) return { kind: "error", message: refusedText(leaf) };
+  if (!/\.exe$/i.test(leaf)) return { kind: "error", message: "A program to start must be a .exe file." };
+  return { kind: "builtin", target: { label: leaf.replace(/\.exe$/i, ""), path, args: parts.slice(1), title: "" } };
+}
+
 function classify(raw: string): Classified {
-  const name = String(raw ?? "").trim().replace(/\s+/g, " ");
+  const name = String(raw ?? "").trim();
   if (!name) return { kind: "error", message: "Say which app to start, for example notepad." };
   if (name.length > MAX_APP_NAME) return { kind: "error", message: `An app name is at most ${MAX_APP_NAME} characters.` };
+  if (isCommandLine(name)) return classifyCommandLine(name);
+  return classifyName(name.replace(/\s+/g, " "));
+}
+
+function classifyName(name: string): Classified {
   if (!PLAIN_NAME.test(name)) return { kind: "error", message: "An app name is plain words only: letters, digits, spaces and . - _ + & (no folder, colon or quote)." };
   const n = norm(name);
   if (isRefused(n)) return { kind: "error", message: refusedText(name) };
@@ -124,7 +193,8 @@ export function resolveDesktopApp(name: string, apps: readonly UiaStartApp[]): R
 }
 
 /** The request the helper takes for a resolved target. */
-export function launchRequest(t: DesktopLaunchTarget): UiaLaunchRequest {
+export function launchRequest(t: DesktopLaunchTarget): DesktopLaunchRequest {
+  if (t.path) return { exe: t.path, args: t.args ?? [] };
   return { ...(t.exe ? { exe: t.exe } : { appId: t.appId! }), title: t.title };
 }
 

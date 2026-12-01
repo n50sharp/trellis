@@ -161,7 +161,10 @@ test("apps and launch: the request shapes, the answers read back, and a no-windo
   assert.deepEqual([w.handle, w.pid, w.title], ["77", 812, "Untitled - Notepad"], "pid is a number, handle text");
   await c.launch({ appId: "com.squirrel.slack.slack", title: "Slack" });
   await assert.rejects(c.launch({ exe: "calc.exe", title: "Calculator" }), (e: UiaError) => e.code === "uia_no_window" && /no window appeared in 15 s/.test(e.message));
-  assert.deepEqual(seen.map((x) => x.m), ["apps", "launch", "launch", "launch"]);
+  // R98: a command line sends the full exe path and its arguments, and nothing else
+  await c.launch({ exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe", args: ["--app-id=abc", "--app-url=http://127.0.0.1:42003/"] } as never);
+  assert.deepEqual(seen.map((x) => x.m), ["apps", "launch", "launch", "launch", "launch"]);
+  assert.deepEqual(seen[4]!.p, { exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe", args: ["--app-id=abc", "--app-url=http://127.0.0.1:42003/"] });
   assert.deepEqual(seen[1]!.p, { exe: "notepad.exe", title: "Notepad" });
   assert.deepEqual(seen[2]!.p, { appId: "com.squirrel.slack.slack", title: "Slack" });
   s.destroy();
@@ -180,14 +183,18 @@ test("apps: one app, or none, is still a list", async () => {
   await hub.close();
 });
 
-test("a launch asks for neither run-as nor an argument list: the fixed helper script says so in text", () => {
+test("a launch never asks for run-as, and only a command line (R98) gets an argument list: the fixed helper script says so in text", () => {
   const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
   const start = ps.indexOf("function LaunchApp");
   assert.ok(start > 0, "the script has a LaunchApp function");
   const end = ps.indexOf("\nfunction ", start + 10);
   const body = ps.slice(start, end > 0 ? end : undefined);
   assert.doesNotMatch(body, /RunAs/i, "never elevated");
-  assert.doesNotMatch(body, /-ArgumentList/i, "never an argument list");
+  // R98: arguments only for a full program path; a built-in or an installed app is still started with none
+  assert.equal((body.match(/-ArgumentList/g) ?? []).length, 1, "one place passes arguments: the command line branch");
+  const cmdBranch = body.slice(body.indexOf("R98"), body.indexOf("} elseif ($exe)"));
+  assert.match(cmdBranch, /-ArgumentList/);
+  assert.match(cmdBranch, /LaunchRefused/, "shells and system tools are refused again in the helper");
   assert.doesNotMatch(body, /-Credential|-Verb/i);
   assert.doesNotMatch(body, /Invoke-Expression|iex\b|-EncodedCommand|powershell/i, "no generated script text");
   assert.match(body, /Start-Process/);

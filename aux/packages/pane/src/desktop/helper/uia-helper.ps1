@@ -144,7 +144,7 @@ function CloseCreated($win, $el) {
 }
 
 # R81 (v0.11.2): start an app in THIS session (the owner's) and find its new window. Fixed text, no generated script. Never
-# -Verb RunAs, never an argument list: a built-in is one bare .exe name from the Windows folder, an installed app is one Start
+# -Verb RunAs: a built-in is one bare .exe name from the Windows folder, an installed app is one Start
 # menu AppID handed to explorer.exe (shell:AppsFolder\<AppID>). Trellis (launch.ts) has already refused shells and system tools;
 # the same names are refused here again so a bad request cannot get around it.
 $script:launchRefused = @('cmd', 'powershell', 'pwsh', 'wt', 'wscript', 'cscript', 'mshta', 'regedit', 'reg', 'rundll32', 'msiexec', 'mmc', 'taskmgr', 'control', 'powershell_ise', 'conhost', 'bash', 'wsl')
@@ -152,11 +152,26 @@ function LaunchRefused([string]$leaf) {
   $b = ([System.IO.Path]::GetFileNameWithoutExtension($leaf)).ToLowerInvariant()
   ($script:launchRefused -contains $b) -or ($leaf -match '(?i)\.(bat|cmd|ps1|vbs|js|msi)$')
 }
+# R98: one argument as the Windows command line wants it (quoted when it has a space or quote; backslashes before a quote doubled)
+function ArgQuote([string]$a) {
+  if ($a -ne '' -and $a -notmatch '[\s"]') { return $a }
+  '"' + ([regex]::Replace($a, '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+function ParentOf([int]$id) { try { [int](Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop).ParentProcessId } catch { 0 } }
 function WindowSet { $h = @{}; foreach ($w in (TopWindows)) { try { if ($w.Current.Name) { $h[[string]$w.Current.NativeWindowHandle] = $w } } catch { } }; $h }
 function LaunchApp($p) {
   $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''
   $before = WindowSet
-  if ($exe) {
+  if ($exe -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
+    # R98: a full program path with arguments (a command line). Shells and system tools are refused by file name; never elevated.
+    if ($exe -match '[<>|*?"]' -or $exe -match '(^|[\\/])\.\.([\\/]|$)') { UiaErr 'uia_not_supported' 'that program path has characters Trellis does not pass on' }
+    if ($exe -notmatch '(?i)\.exe$') { UiaErr 'uia_not_supported' 'a program to start must be a .exe file' }
+    if (LaunchRefused ([System.IO.Path]::GetFileName($exe))) { UiaErr 'uia_not_supported' ('Trellis does not start ' + [System.IO.Path]::GetFileName($exe) + ': shells and system tools are not allowed') }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { UiaErr 'uia_failed' "$exe is not on this machine" }
+    $line = (@(foreach ($a in @($p.args)) { ArgQuote ([string]$a) }) -join ' ')
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
+    $proc = if ($line) { Start-Process -FilePath $exe -ArgumentList $line -PassThru } else { Start-Process -FilePath $exe -PassThru }
+  } elseif ($exe) {
     if ($exe -notmatch '^[A-Za-z0-9_.-]{1,40}\.exe$') { UiaErr 'uia_not_supported' 'a built-in app is started by its plain file name' }
     if (LaunchRefused $exe) { UiaErr 'uia_not_supported' "Trellis does not start ${exe}: shells and system tools are not allowed" }
     $path = Join-Path (Join-Path $env:SystemRoot 'System32') $exe
@@ -178,6 +193,7 @@ function LaunchApp($p) {
       $c = $now[$k].Current; $r = 9
       # a UWP app (Calculator) is shown by ApplicationFrameHost, so its pid is not the started one: the title decides
       if ($proc -and $c.ProcessId -eq $proc.Id) { $r = 0 }
+      elseif ($proc -and $base -and (ParentOf $c.ProcessId) -eq $proc.Id) { $r = 1 }   # R98: msedge_proxy.exe hands off to msedge.exe, a child, and exits
       elseif ($hint -and $c.Name.ToLowerInvariant().Contains($hint)) { $r = 1 }
       elseif ($base) { $pn = ''; try { $pn = (Get-Process -Id $c.ProcessId -ErrorAction Stop).ProcessName.ToLowerInvariant() } catch { }; if ($pn -eq $base) { $r = 2 } elseif ($base -eq 'explorer' -and $c.ClassName -eq 'CabinetWClass') { $r = 2 } }
       if ($r -lt $rank) { $rank = $r; $best = $now[$k] }

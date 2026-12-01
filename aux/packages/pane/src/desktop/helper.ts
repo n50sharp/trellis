@@ -155,8 +155,9 @@ export class UiaHelperClient implements UiaLayer {
     return list.filter((a) => a && a.name && a.appId).map((a) => ({ name: String(a.name), appId: String(a.appId) }));
   }
   /** R81: starts an app in the owner's session and waits (the helper waits up to 15 s) for its new window. */
-  async launch(req: UiaLaunchRequest): Promise<UiaWindow> {
-    const w = await this.request<UiaWindow>("launch", { ...(req.exe ? { exe: req.exe } : {}), ...(req.appId ? { appId: req.appId } : {}), ...(req.title ? { title: req.title } : {}) }, 40_000);
+  async launch(req: UiaLaunchRequest & { args?: string[] }): Promise<UiaWindow> {
+    // R98: for a command line `exe` is a full program path and `args` its arguments (the helper tells it from a built-in by the path)
+    const w = await this.request<UiaWindow>("launch", { ...(req.exe ? { exe: req.exe } : {}), ...(req.args ? { args: req.args.map(String) } : {}), ...(req.appId ? { appId: req.appId } : {}), ...(req.title ? { title: req.title } : {}) }, 40_000);
     return { ...w, pid: Number(w.pid), handle: String(w.handle) };
   }
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {
