@@ -116,11 +116,13 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
       const endpoint = deps.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
       const reader = deps.fast ? undefined : createFastSettingsReader({ file: path.join(state, FAST_SETTINGS_FILE) });
       const settings = (): { mode: "off" | "shadow" | "on" } => (deps.fast ? deps.fast.settings() : reader!.get());
+      // the daily cap in this machine's fast.json (0.5 when there is none), read through the same reader as the mode
+      const cap = (): number => (reader ? reader.get().daily_cap_usd : 0.5);
       let decider: ReturnType<typeof createFastDecider> | undefined;
       const jev = (): Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> | undefined =>
         deps.fast?.decider ?? (endpoint ? (decider ??= createFastDecider({
           fetch: makeCoreFetch(endpoint, "jev", "model"),
-          settings: () => ({ mode: settings().mode, readings: "off", provider: "typesafe", daily_cap_usd: 0.5 }),
+          settings: () => ({ mode: settings().mode, readings: "off", provider: "typesafe", daily_cap_usd: cap() }),
           append: (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]),
           todayFile: path.join(state, FAST_TODAY_FILE),
         })) : undefined);
@@ -138,6 +140,13 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
         append: (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]),
         model: r.model,
         stateDir: state,
+        // card jevact: mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
+        act: {
+          agent: () => deps.agent().then((a) => a ?? undefined),
+          panes: () => ((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as { list?: () => Array<Record<string, unknown>> } | null | undefined)?.list?.() ?? [],
+          host: () => (typeof deps.panes === "function" ? deps.panes() : deps.panes) as never,
+          machine: () => os.hostname(),
+        },
       });
     } catch (err) {
       deps.onError(err);

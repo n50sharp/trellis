@@ -26,17 +26,21 @@ export interface RouteCandidate {
   description: string;
   /** The names of the things its steps click or select; checked against the irreversible-label rule. */
   labels?: readonly string[];
+  /** The app (origin) a learned skill belongs to: the fast path acts in an open pane of this app. */
+  app?: string;
 }
 
 export interface RoutePick {
   id: string;
   name: string;
   kind: "skill" | "op";
+  app?: string;
 }
 
 export type RouteResult =
   | { pick: RoutePick; confidence: number; margin: number; via: "exact" | "jev"; model?: string }
-  | { none: true; reason: string };
+  /** `considered`: JEV picked this one but was not sure enough (card jevact tells the big model so it does not search again). */
+  | { none: true; reason: string; considered?: { name: string; confidence: number } };
 
 export interface RouterDeps {
   /** The learned skills and the read ops of the apps open on this machine. */
@@ -79,7 +83,7 @@ function names(message: string, name: string): boolean {
   return n.trim() !== "" && m.includes(n);
 }
 
-const toPick = (c: RouteCandidate): RoutePick => ({ id: c.id, name: c.name, kind: c.kind });
+const toPick = (c: RouteCandidate): RoutePick => ({ id: c.id, name: c.name, kind: c.kind, ...(c.app ? { app: c.app } : {}) });
 
 /** The score of a candidate for a message: shared words, a word of the name counting double. 0 means no overlap. */
 function score(msgWords: ReadonlySet<string>, c: RouteCandidate): number {
@@ -90,7 +94,7 @@ function score(msgWords: ReadonlySet<string>, c: RouteCandidate): number {
   return s;
 }
 
-export function createRouter(deps: RouterDeps): { route(message: string): Promise<RouteResult> } {
+export function createRouter(deps: RouterDeps): { route(message: string): Promise<RouteResult>; routeDetailed(message: string): Promise<RouteResult> } {
   const limit = deps.limitMs ?? ROUTE_LIMIT_MS;
 
   async function usable(): Promise<RouteCandidate[]> {
@@ -148,22 +152,31 @@ export function createRouter(deps: RouterDeps): { route(message: string): Promis
       question: "Is this skill exactly what the owner asked for?",
     });
     if ("fallback" in sure) return { none: true, reason: sure.fallback };
-    if (sure.p < ROUTE_EXACT_MIN) return { none: true, reason: "not_exact" };
+    if (sure.p < ROUTE_EXACT_MIN) return { none: true, reason: "not_exact", considered: { name: picked.name, confidence: sure.p } };
     return { pick: toPick(picked), confidence: chosen.confidence, margin: chosen.margin, via: "jev", ...(chosen.model ? { model: chosen.model } : {}) };
   }
 
+  async function routeDetailed(message: string): Promise<RouteResult> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<RouteResult>((resolve) => {
+      timer = setTimeout(() => resolve({ none: true, reason: "timeout" }), limit);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([inner(message).catch((): RouteResult => ({ none: true, reason: "error" })), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   return {
+    /** The guess, with the shape the watch-only card (jevroute) fixed. */
     async route(message) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<RouteResult>((resolve) => {
-        timer = setTimeout(() => resolve({ none: true, reason: "timeout" }), limit);
-        timer.unref?.();
-      });
-      try {
-        return await Promise.race([inner(message).catch((): RouteResult => ({ none: true, reason: "error" })), timeout]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      const r = await routeDetailed(message);
+      if ("none" in r && r.considered) return { none: true, reason: r.reason };
+      return r;
     },
+    /** The same guess, and a "none" that says which skill JEV leaned to and how sure (card jevact: the big model is told). */
+    routeDetailed,
   };
 }

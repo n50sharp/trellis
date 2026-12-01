@@ -4,12 +4,14 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
 import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
-import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE } from "../../agent-runtime/src/fast.ts";
+import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE, readFastToday } from "../../agent-runtime/src/fast.ts";
+import { handleFast, type FastSettingsView } from "../../mission/src/fast/api.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas } from "./pane_canvas.ts";
@@ -27,7 +29,7 @@ import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } 
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 import { createRestartHttpHandler } from "./restart.ts";
-import { createCandidateSource, createFastRoute, createRouteFast } from "./fast_route.ts";
+import { createCandidateSource, createFastRoute, createRouteFast, FAST_SHADOW_FILE, readShadowCounts } from "./fast_route.ts";
 import { observeSessionEvents } from "./wire_turns.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { resolveAuxStateDir } from "./memory.ts";
@@ -131,6 +133,9 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   if (deps.router && typeof deps.router === "object") (deps.router as { contextMeter?: ContextMeterPort }).contextMeter = deps.contextMeter ?? nodeContextMeter();
   const handlers: Handler[] = [];
   const disposers: Array<() => void> = [];
+  // R76: fast.json is read through one reader; the settings route (mount "fast") drops it after a write so the change is seen at once.
+  let fastReader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"]; daily_cap_usd: number } } | undefined;
+  let fastModel: (() => string | undefined) | undefined;
   const mount = (name: string, build: () => Handler): void => {
     try { handlers.push(build()); } catch (err) { onError(Object.assign(new Error(`ui ${name}: ${(err as Error).message}`), { cause: err })); }
   };
@@ -280,7 +285,6 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     const runTurn = deps.runTurn;
     // R76: one fast.json reader and one JEV decider for the whole overlord: the watch jobs (monitor) and the skill-route shadow
     // share the same daily cap numbers. fast.json mode is off by default; nothing below does anything while it is off.
-    let fastReader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"] } } | undefined;
     const fastSettings = (): QuickSettings => {
       if (deps.fast) return deps.fast.settings();
       if (!deps.stateDir) return { mode: "off", readings: "off" };
@@ -288,13 +292,19 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       const g = fastReader.get();
       return { mode: g.mode, readings: g.readings };
     };
+    // the daily cap the owner set through the settings route lives in fast.json; read it from the same reader (0.5 when there is none)
+    const fastCap = (): number => {
+      if (!deps.stateDir) return 0.5;
+      fastReader ??= createFastSettingsReader({ file: path.join(deps.stateDir, FAST_SETTINGS_FILE) });
+      return fastReader.get().daily_cap_usd;
+    };
     let jevDecider: ReturnType<typeof createFastDecider> | undefined;
     const jev = (): Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> | undefined => {
       if (deps.fast?.decider) return deps.fast.decider;
       if (!deps.coreEndpoint) return undefined;
       return (jevDecider ??= createFastDecider({
         fetch: makeCoreFetch(deps.coreEndpoint, "jev", "model"),
-        settings: () => ({ mode: fastSettings().mode, readings: fastSettings().readings, provider: "typesafe", daily_cap_usd: 0.5 }),
+        settings: () => ({ mode: fastSettings().mode, readings: fastSettings().readings, provider: "typesafe", daily_cap_usd: fastCap() }),
         append: (kind, payload) => deps.append([{ kind, payload }]),
         ...(deps.stateDir ? { todayFile: path.join(deps.stateDir, FAST_TODAY_FILE) } : {}),
       }));
@@ -310,6 +320,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
               openApps: () => (localPanes()?.list?.() ?? []).map((row) => (typeof row["app"] === "string" ? row["app"] : "")).filter(Boolean),
             }),
           });
+          fastModel = r.model;
           return createFastRoute({
             settings: fastSettings,
             router: r.router,
@@ -317,6 +328,13 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
             append: (kind, payload) => (deps.fast?.audit ? deps.fast.audit(payload) : deps.append([{ kind, payload }])),
             model: r.model,
             ...(deps.stateDir ? { stateDir: resolveAuxStateDir(deps.stateDir) } : {}),
+            // card jevact: mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
+            act: {
+              agent: () => "overlord",
+              panes: () => localPanes()?.list?.() ?? [],
+              host: () => localPanes() as never,
+              machine: () => os.hostname(),
+            },
           });
         })()
       : null;
@@ -707,6 +725,37 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       void resolveSelf().then((node) => state.setSlot(sel.id, e.slot, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
     }));
     return (req, res) => handleCanvasState({ state, owner }, req, res);
+  });
+
+  // R76 (card jevact): this machine's fast path settings (mode off / shadow / on, readings, daily cap). A minion keeps its own fast.json.
+  mount("fast", () => {
+    if (!deps.stateDir) return async () => false;
+    const file = path.join(deps.stateDir, FAST_SETTINGS_FILE);
+    const read = (): FastSettingsView => {
+      let j: Record<string, unknown> = {};
+      try { j = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { /* defaults */ }
+      return {
+        mode: j["mode"] === "shadow" || j["mode"] === "on" ? j["mode"] : "off",
+        readings: j["readings"] === "reduced" ? "reduced" : "off",
+        daily_cap_usd: typeof j["daily_cap_usd"] === "number" && Number.isFinite(j["daily_cap_usd"]) && j["daily_cap_usd"] > 0 ? j["daily_cap_usd"] : 0.5,
+      };
+    };
+    return (req, res) => handleFast({
+      owner,
+      read,
+      write: (next) => {
+        let j: Record<string, unknown> = {};
+        try { j = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { /* a new file */ }
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...j, ...next }));
+        fs.renameSync(`${file}.tmp`, file);
+        fastReader = undefined;
+      },
+      agreement: () => readShadowCounts(path.join(resolveAuxStateDir(deps.stateDir), FAST_SHADOW_FILE)),
+      ...(fastModel ? { model: () => fastModel?.() } : { model: () => undefined }),
+      today: () => readFastToday(path.join(deps.stateDir!, FAST_TODAY_FILE)),
+      audit: (kind, payload) => deps.append([{ kind, payload }]),
+    }, req, res);
   });
 
   mount("restart", () => createRestartHttpHandler({ coreCall: (m, params) => port.call(m, params), role: "overlord" }));
