@@ -6,6 +6,7 @@ import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
 import { renderUpdates } from "./updates.mjs";
 import { renderBackupCard } from "./backup-card.mjs";
+import { getPageFeed } from "./live-feed.mjs";
 
 const API_BASE = "/mission/api";
 export const REFRESH_INTERVAL_MS = 2_000;
@@ -207,15 +208,23 @@ export function renderMachines(el, ctx = {}) {
   renderBackupCard(backupSlot, ctx);
 
   let stopped = false;
-  let timer = null;
+  let unsub = null;
 
   const stop = () => {
     stopped = true;
-    if (timer !== null) {
-      clearIntervalFn(timer);
-      timer = null;
-    }
+    unsub?.();
+    unsub = null;
   };
+
+  function applyData(data) {
+    if (stopped) return;
+    renderMachinesList(body, Array.isArray(data?.machines) ? data.machines : [], { doc, now });
+  }
+
+  function applyError(err) {
+    if (stopped) return;
+    body.replaceChildren(node(doc, "p", "machines-error", `Machines unavailable: ${err?.message ?? err}`));
+  }
 
   async function refresh() {
     if (stopped) return;
@@ -227,23 +236,41 @@ export function renderMachines(el, ctx = {}) {
       const res = await doFetch(machinesUrl, { headers: { Accept: "application/json" } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (stopped) return;
-      renderMachinesList(body, Array.isArray(data?.machines) ? data.machines : [], { doc, now });
+      applyData(data);
     } catch (err) {
-      if (stopped) return;
-      body.replaceChildren(node(doc, "p", "machines-error", `Machines unavailable: ${err?.message ?? err}`));
+      applyError(err);
     }
   }
 
-  if (refreshMs > 0 && typeof setIntervalFn === "function") {
-    timer = setIntervalFn(() => {
-      if (typeof el.isConnected === "boolean" && !el.isConnected) {
-        stop();
-        return;
-      }
-      void refresh();
-    }, refreshMs);
-    timer?.unref?.();
+  if (refreshMs > 0 && doFetch) {
+    const feed = ctx.feed ?? getPageFeed(doc, {
+      fetch: doFetch,
+      now,
+      setInterval: setIntervalFn,
+      clearInterval: clearIntervalFn,
+      tickMs: refreshMs,
+    });
+    const pollInterval = ctx.refreshMs !== undefined ? refreshMs : (ctx.feed || feed.topicCount() > 0 ? 8_000 : refreshMs);
+    unsub = feed.subscribe({
+      key: machinesUrl,
+      url: machinesUrl,
+      intervalMs: pollInterval,
+      fetch: doFetch,
+      onData: (data) => {
+        if (typeof el.isConnected === "boolean" && !el.isConnected) {
+          stop();
+          return;
+        }
+        applyData(data);
+      },
+      onError: (err) => {
+        if (typeof el.isConnected === "boolean" && !el.isConnected) {
+          stop();
+          return;
+        }
+        applyError(err);
+      },
+    });
   }
 
   if (ctx.signal && typeof ctx.signal.addEventListener === "function") {

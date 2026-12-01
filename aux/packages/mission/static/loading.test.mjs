@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { createPageLoader, setButtonLoading, withButtonLoading } from "./loading.mjs";
+import { createPageLoader, setButtonLoading, setSlowNote, withButtonLoading } from "./loading.mjs";
 
 test("loading.mjs never uses innerHTML and loading.css uses ember tokens", () => {
   const src = readFileSync(new URL("./loading.mjs", import.meta.url), "utf8");
@@ -105,4 +105,17 @@ test("createPageLoader shares one bar safely across multiple loaders; destroying
 
   loaderA.destroy();
   assert.equal(doc.body.querySelector(".trellis-progress-bar"), null);
+});
+
+test("setSlowNote shows and hides the Connecting / slow to answer note", () => {
+  const doc = new FakeDocument();
+  setSlowNote(doc, true);
+  const note = doc.body.querySelector(".trellis-slow-note");
+  assert.ok(note, "slow note element should be created");
+  assert.equal(note.hidden, false);
+  assert.equal(note.getAttribute("role"), "status");
+  assert.match(note.textContent, /Connecting.*Trellis is slow to answer/);
+
+  setSlowNote(doc, false);
+  assert.equal(note.hidden, true);
 });

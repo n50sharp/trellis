@@ -116,7 +116,10 @@ export function mountAssist(el, opts = {}) {
   const appliedMsgs = new WeakSet();
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
+  let unsubPoll = null;
   let pollTimer = null;
+  let pollInFlight = false;
+  let closed = false;
   // D24: another screen's agent turn is running (the server says so with the history)
   let remoteWorking = false;
   const deciding = new Set();
@@ -462,14 +465,12 @@ export function mountAssist(el, opts = {}) {
   }
 
   /** Takes the approval messages of the server history into the log (new ones added, known ones updated). */
-  async function pollApprovals() {
-    if (!doFetch) return;
+  async function applyAssistPoll(data) {
+    if (closed) return;
     try {
-      const res = await doFetch(buildAssistUrl(base, screen, missionId), { headers: { Accept: "application/json" } });
-      if (!res.ok) return;
-      const data = await res.json();
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
-      for (const m of await orderRowMessages(fresh)) fresh.push(m);
+      const chatData = screen === "operate" && missionId ? await fetchMissionChat() : undefined;
+      for (const m of orderRowMessagesFromData(chatData ?? null, fresh)) fresh.push(m);
       let changed = false;
       const rw = data?.working === true && !waiting;
       if (rw !== remoteWorking) {
@@ -501,24 +502,70 @@ export function mountAssist(el, opts = {}) {
           changed = true;
         }
       }
-      if (await pollAgent()) changed = true;
+      if (await pollAgent(chatData)) changed = true;
       if (changed) draw();
     } catch {
       // the next poll tries again
     }
     void loadAgents(true);
+  }
+
+  async function pollApprovals() {
+    if (!doFetch || closed || pollInFlight || doc?.visibilityState === "hidden") return;
+    pollInFlight = true;
+    try {
+      const res = await doFetch(buildAssistUrl(base, screen, missionId), { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json();
+      await applyAssistPoll(data);
+    } catch {
+      // the next poll tries again
+    } finally {
+      pollInFlight = false;
+    }
     schedulePoll();
   }
 
-  function schedulePoll() {
-    if (pollTimer || !pollMs || !doFetch) return;
+  function currentPollIntervalMs() {
+    if (closed || !pollMs || !doFetch) return 0;
     const pending = messages.some((m) => m?.approval?.state === "pending");
-    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs) return;
+    if (!waiting && !remoteWorking && !pending && !talkTo && !idlePollMs) return 0;
+    return waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs;
+  }
+
+  const onVisibility = () => {
+    if (!closed && doc?.visibilityState !== "hidden" && currentPollIntervalMs() > 0) {
+      void pollApprovals();
+    }
+  };
+  if (!opts.feed && doc?.addEventListener) {
+    doc.addEventListener("visibilitychange", onVisibility);
+  }
+
+  function schedulePoll() {
+    if (closed || !pollMs || !doFetch) return;
+    if (opts.feed) {
+      if (unsubPoll) return;
+      unsubPoll = opts.feed.subscribe({
+        key: `${base}:assist:${screen}:${missionId}`,
+        getUrl: () => buildAssistUrl(base, screen, missionId),
+        getIntervalMs: currentPollIntervalMs,
+        fetch: doFetch,
+        onData: (data) => void applyAssistPoll(data),
+      });
+      return;
+    }
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    const ms = currentPollIntervalMs();
+    if (!ms || doc?.visibilityState === "hidden") return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void pollApprovals();
-    }, waiting || remoteWorking || pending || talkTo ? pollMs : idlePollMs);
-    pollTimer.unref?.();
+    }, ms);
+    pollTimer?.unref?.();
   }
 
   /** The message text right after the owner's click (the next poll brings the server's own wording). */
@@ -534,37 +581,41 @@ export function mountAssist(el, opts = {}) {
       : `The approval expired before it was used, so I did not run: ${what}.`;
   }
 
-  /** The mission's order-card rows as chat approvals (the same request ids the Plan & approvals drawer decides). */
-  async function orderRowMessages(known) {
-    if (screen !== "operate" || !missionId || !doFetch) return [];
+  async function fetchMissionChat() {
+    if (!missionId || !doFetch) return null;
     try {
       const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, { headers: { Accept: "application/json" } });
-      if (!res.ok) return [];
-      const data = await res.json();
-      const list = Array.isArray(data) ? data : Array.isArray(data?.messages) ? data.messages : [];
-      const have = new Set([...known, ...messages.filter((m) => !String(m?.msg_id).startsWith("ord-"))].map((m) => m?.approval?.request_id).filter(Boolean));
-      const out = [];
-      for (const card of list) {
-        if (!String(card?.msg_id ?? "").startsWith("order:") || !Array.isArray(card.rows)) continue;
-        for (const r of card.rows) {
-          if (!r?.request_id || have.has(r.request_id)) continue;
-          const state = ["pending", "approved", "denied", "expired"].includes(r.state) ? r.state : "pending";
-          const deadline = Date.parse(r.expires_at ?? "") || 0;
-          const what = typeof r.what === "string" && r.what !== "" && !r.what.startsWith("sha256:") ? r.what : "a click or typing in the app on the minion";
-          const text = orderText(state, what);
-          out.push({
-            msg_id: `ord-${r.request_id}`,
-            role: "agent",
-            text,
-            at: card.at ?? new Date().toISOString(),
-            approval: { request_id: r.request_id, state, label: "", summary: what, kind: "", wait_s: 120, deadline, ...(r.node ? { node: r.node } : {}) },
-          });
-        }
-      }
-      return out;
+      if (!res.ok) return null;
+      return await res.json();
     } catch {
-      return [];
+      return null;
     }
+  }
+
+  /** The mission's order-card rows as chat approvals (the same request ids the Plan & approvals drawer decides). */
+  function orderRowMessagesFromData(data, known) {
+    if (!data) return [];
+    const list = Array.isArray(data) ? data : Array.isArray(data?.messages) ? data.messages : [];
+    const have = new Set([...known, ...messages.filter((m) => !String(m?.msg_id).startsWith("ord-"))].map((m) => m?.approval?.request_id).filter(Boolean));
+    const out = [];
+    for (const card of list) {
+      if (!String(card?.msg_id ?? "").startsWith("order:") || !Array.isArray(card.rows)) continue;
+      for (const r of card.rows) {
+        if (!r?.request_id || have.has(r.request_id)) continue;
+        const state = ["pending", "approved", "denied", "expired"].includes(r.state) ? r.state : "pending";
+        const deadline = Date.parse(r.expires_at ?? "") || 0;
+        const what = typeof r.what === "string" && r.what !== "" && !r.what.startsWith("sha256:") ? r.what : "a click or typing in the app on the minion";
+        const text = orderText(state, what);
+        out.push({
+          msg_id: `ord-${r.request_id}`,
+          role: "agent",
+          text,
+          at: card.at ?? new Date().toISOString(),
+          approval: { request_id: r.request_id, state, label: "", summary: what, kind: "", wait_s: 120, deadline, ...(r.node ? { node: r.node } : {}) },
+        });
+      }
+    }
+    return out;
   }
 
   // ---- R45: Talk to ----
@@ -754,7 +805,7 @@ export function mountAssist(el, opts = {}) {
   }
 
   /** The chosen agent's replies and progress lines from the mission chat, shown under its name. Returns whether any is new. */
-  async function pollAgent() {
+  async function pollAgent(prefetchedChat = undefined) {
     if (!talkTo || talkTo.assist || !doFetch) return false;
     if (!missionId) {
       // minion page: no thread of replies here, keep the agent's state fresh
@@ -762,9 +813,7 @@ export function mountAssist(el, opts = {}) {
       return false;
     }
     try {
-      const res = await doFetch(`${base}/${encodeURIComponent(missionId)}/chat`, { headers: { Accept: "application/json" } });
-      if (!res.ok) return false;
-      const data = await res.json();
+      const data = prefetchedChat !== undefined ? prefetchedChat : await fetchMissionChat();
       const list = Array.isArray(data) ? data : [];
       let changed = false;
       for (const m of list) {
@@ -869,7 +918,9 @@ export function mountAssist(el, opts = {}) {
       }
       const data = await res.json();
       messages = Array.isArray(data?.messages) ? data.messages : [];
-      messages.push(...(await orderRowMessages(messages)));
+      if (screen === "operate" && missionId) {
+        messages.push(...orderRowMessagesFromData(await fetchMissionChat(), messages));
+      }
       schedulePoll();
       if (Array.isArray(data?.suggestions)) {
         renderSuggestions(data.suggestions);
@@ -1251,6 +1302,16 @@ export function mountAssist(el, opts = {}) {
       customSessionId = null;
       hasLoadedOnce = false;
       return refresh();
+    },
+    close() {
+      closed = true;
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (!opts.feed) doc?.removeEventListener?.("visibilitychange", onVisibility);
+      unsubPoll?.();
+      unsubPoll = null;
     },
   };
 }

@@ -66,7 +66,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   const win = ctx.win ?? (typeof window !== "undefined" ? window : null);
   const startTimer = ctx.setInterval ?? (typeof setInterval === "function" ? setInterval.bind(globalThis) : null);
   const stopTimer = ctx.clearInterval ?? (typeof clearInterval === "function" ? clearInterval.bind(globalThis) : null);
-  const pollMs = ctx.pollMs ?? 4000;
+  const pollMs = ctx.pollMs ?? 8000;
 
   const st = {
     mode: "",
@@ -87,7 +87,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   let destroyed = false;
   let recTimer = null;
   let apiTimer = null;
-  let modeTimer = null;
+  let unsubMode = null;
 
   const root = el(doc, "span", "learn");
   const toggle = el(doc, "button", "btn sm learn-toggle", "Watch me");
@@ -417,6 +417,23 @@ export function mountLearn(doc, slot, ctx = {}) {
     renderOps();
   }
 
+  async function applyModeData(data) {
+    const next = typeof data?.mode === "string" ? data.mode : "";
+    if (next !== st.mode) {
+      st.mode = next;
+      // leaving Apprentice mode ends a recording without saving it
+      if (!learnVisible(next) && st.rec) await cancel(true);
+      if (!learnVisible(next) && st.apiRec) await stopApi(true);
+      if (learnVisible(next)) {
+        await refreshSkills();
+        await refreshApiStatus();
+      }
+    } else if (learnVisible(next)) {
+      await refreshApiStatus();
+    }
+    if (!destroyed) render();
+  }
+
   async function refreshMode() {
     const id = ctx.missionId?.() ?? "";
     if (!doFetch || destroyed || !id) {
@@ -428,23 +445,11 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
     try {
       const data = await api(doFetch, MODE_URL(apiBase, id));
-      const next = typeof data?.mode === "string" ? data.mode : "";
-      if (next !== st.mode) {
-        st.mode = next;
-        // leaving Apprentice mode ends a recording without saving it
-        if (!learnVisible(next) && st.rec) await cancel(true);
-        if (!learnVisible(next) && st.apiRec) await stopApi(true);
-        if (learnVisible(next)) {
-          await refreshSkills();
-          await refreshApiStatus();
-        }
-      } else if (learnVisible(next)) {
-        await refreshApiStatus();
-      }
+      await applyModeData(data);
     } catch {
       // keep what is shown
+      if (!destroyed) render();
     }
-    if (!destroyed) render();
   }
 
   async function fetchReviews() {
@@ -843,9 +848,40 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   });
 
-  if (startTimer && pollMs > 0) {
-    modeTimer = startTimer(() => void refreshMode(), pollMs);
-    if (typeof modeTimer === "object") modeTimer?.unref?.();
+  if (pollMs > 0 && doFetch) {
+    if (ctx.feed) {
+      unsubMode = ctx.feed.subscribe({
+        key: `${apiBase}:mode`,
+        getUrl: () => {
+          const id = ctx.missionId?.() ?? "";
+          return id ? MODE_URL(apiBase, id) : "";
+        },
+        intervalMs: pollMs,
+        fetch: doFetch,
+        onData: (data) => void applyModeData(data),
+      });
+    } else {
+      let modeInFlight = false;
+      const pollMode = async () => {
+        if (destroyed || modeInFlight || doc?.visibilityState === "hidden") return;
+        modeInFlight = true;
+        try {
+          await refreshMode();
+        } finally {
+          modeInFlight = false;
+        }
+      };
+      const onVisibility = () => {
+        if (!destroyed && doc?.visibilityState !== "hidden") void pollMode();
+      };
+      doc?.addEventListener?.("visibilitychange", onVisibility);
+      const modeTimer = startTimer(() => void pollMode(), pollMs);
+      modeTimer?.unref?.();
+      unsubMode = () => {
+        stopTimer(modeTimer);
+        doc?.removeEventListener?.("visibilitychange", onVisibility);
+      };
+    }
   }
   slot.hidden = true;
   renderList();
@@ -869,7 +905,8 @@ export function mountLearn(doc, slot, ctx = {}) {
       destroyed = true;
       endRecTimer();
       endApiTimer();
-      if (modeTimer !== null && stopTimer) stopTimer(modeTimer);
+      unsubMode?.();
+      unsubMode = null;
       if (st.rec) tellCanvas(st.rec.id, false);
       slot.replaceChildren();
       delete slot.dataset.learnMounted;

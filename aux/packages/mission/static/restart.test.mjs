@@ -160,3 +160,52 @@ test("restart dialog treats POST network reset as restart started and reconnects
   assert.equal(d.backdrop.hidden, true);
   assert.equal(d.error.hidden, true);
 });
+
+test("one Restart click reloads at most once even when the health poll flaps", async () => {
+  const d = makeRestartDom();
+  let healthCalls = 0;
+  let reloadCount = 0;
+
+  const ctl = createRestartController({
+    ...d,
+    healthUrl: "/mission/api/missions",
+    initialDelayMs: 0,
+    pollMs: 1,
+    timeoutMs: 500,
+    setTimer: (fn) => setTimeout(fn, 0),
+    onReconnected: () => {
+      reloadCount += 1;
+    },
+    fetch: async (url, init = {}) => {
+      if (url === "/ops/restart" && (!init.method || init.method === "GET")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, nodes: [] }) };
+      }
+      if (url === "/ops/restart" && init.method === "POST") {
+        return { ok: true, status: 200, json: async () => ({ ok: true, target: "aux" }) };
+      }
+      if (url === "/mission/api/missions") {
+        healthCalls += 1;
+        // Flaps: error -> 503 -> 200 -> 503 -> 200
+        if (healthCalls === 1) throw new Error("ECONNREFUSED");
+        if (healthCalls === 2) return { ok: false, status: 503 };
+        if (healthCalls === 3) return { ok: true, status: 200 };
+        if (healthCalls === 4) return { ok: false, status: 503 };
+        return { ok: true, status: 200 };
+      }
+      return { ok: false, status: 404 };
+    },
+  });
+
+  await ctl.open("aux");
+  // Trigger confirm twice concurrently — only one restart/reconnect should run.
+  await Promise.all([ctl.confirm(), ctl.confirm()]);
+  assert.equal(reloadCount, 1, "concurrent confirms reload at most once");
+  assert.equal(healthCalls, 3, "health poll stops immediately after first 200 OK");
+
+  // Trigger confirm again sequentially after busy resets (e.g. before page finishes unloading):
+  // the health poll flaps 503 -> 200 again, and onReconnected must STILL fire at most once.
+  await ctl.open("aux");
+  await ctl.confirm();
+  assert.equal(reloadCount, 1, "sequential confirm after reconnect must still reload at most once");
+  assert.equal(healthCalls, 5, "second waitForReconnect saw the 503 -> 200 flap");
+});

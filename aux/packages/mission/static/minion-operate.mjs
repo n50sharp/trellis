@@ -302,19 +302,23 @@ export function mountMinionOperate(opts = {}) {
     dom.list.replaceChildren(...items);
   }
 
+  function applyModeData(data) {
+    if (!dom.modePill) return;
+    const label = MODE_PILL[data?.mode];
+    dom.modePill.hidden = !label;
+    if (!label) return;
+    dom.modePill.textContent = `Mode: ${label}`;
+    dom.modePill.dataset.mode = data.mode;
+    dom.modePill.setAttribute("title", `${data.rule ?? ""} The mode is chosen on the overlord.`.trim());
+  }
+
   // R73: the mode of the mission running here, read-only; the owner changes it on the overlord.
   async function loadMode() {
     if (!doFetch || !dom.modePill) return;
     try {
       const res = await doFetch("/mission/api/minion/mode", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
-      const data = await res.json();
-      const label = MODE_PILL[data?.mode];
-      dom.modePill.hidden = !label;
-      if (!label) return;
-      dom.modePill.textContent = `Mode: ${label}`;
-      dom.modePill.dataset.mode = data.mode;
-      dom.modePill.setAttribute("title", `${data.rule ?? ""} The mode is chosen on the overlord.`.trim());
+      applyModeData(await res.json());
     } catch {
       /* keep what is shown */
     }
@@ -323,14 +327,17 @@ export function mountMinionOperate(opts = {}) {
   // R80 (v0.11.1): an Apprentice task that waits for the owner is an Agent Chat message with Approve / Deny inside
   // (assist-panel.mjs, history from GET /mission/api/assist). This page has no panel of its own for it any more.
 
+  function applyTasksData(data) {
+    tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+    paintTasks();
+  }
+
   async function loadTasks() {
     if (!doFetch) return;
     try {
       const res = await doFetch("/mission/api/minion/tasks", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
-      const data = await res.json();
-      tasks = Array.isArray(data?.tasks) ? data.tasks : [];
-      paintTasks();
+      applyTasksData(await res.json());
     } catch {
       /* keep the list on screen; the next refresh tries again */
     }
@@ -405,17 +412,21 @@ export function mountMinionOperate(opts = {}) {
     }).catch(() => {});
   }
 
+  async function applyPanesData(data) {
+    if (!dom.picker) return;
+    panes = Array.isArray(data?.panes) ? data.panes : [];
+    if (data?.node_id) nodeId = data.node_id;
+    for (const p of panes) if (!p.node_id) p.node_id = nodeId;
+    await loadSharedCanvas();
+    paintCanvas();
+  }
+
   async function loadPanes() {
     if (!doFetch || !dom.picker) return;
     try {
       const res = await doFetch("/mission/api/minion/panes", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
-      const data = await res.json();
-      panes = Array.isArray(data?.panes) ? data.panes : [];
-      if (data?.node_id) nodeId = data.node_id;
-      for (const p of panes) if (!p.node_id) p.node_id = nodeId;
-      await loadSharedCanvas();
-      paintCanvas();
+      await applyPanesData(await res.json());
     } catch {
       /* keep the box as it is; the next refresh tries again */
     }
@@ -483,23 +494,26 @@ export function mountMinionOperate(opts = {}) {
     });
   }
 
+  function applyFlowData(flow) {
+    const state = flow?.join?.state in LINK_LABEL ? flow.join.state : "none";
+    if (dom.linkState) {
+      dom.linkState.textContent = state === "joined" && flow.join.overlord ? `Joined · ${flow.join.overlord}` : LINK_LABEL[state];
+      dom.linkState.className = `status-pill state-${state}`;
+      dom.linkState.dataset.state = state;
+    }
+    if (dom.login) {
+      // R63: no unlabelled "-" pill; the badge shows only once the owner's login is known
+      dom.login.textContent = flow?.login || "";
+      dom.login.hidden = !flow?.login;
+    }
+  }
+
   async function loadFlow() {
     if (!doFetch) return;
     try {
       const res = await doFetch("/mission/api/flow", { headers: { Accept: "application/json" } });
       if (!res?.ok) return;
-      const flow = await res.json();
-      const state = flow?.join?.state in LINK_LABEL ? flow.join.state : "none";
-      if (dom.linkState) {
-        dom.linkState.textContent = state === "joined" && flow.join.overlord ? `Joined · ${flow.join.overlord}` : LINK_LABEL[state];
-        dom.linkState.className = `status-pill state-${state}`;
-        dom.linkState.dataset.state = state;
-      }
-      if (dom.login) {
-        // R63: no unlabelled "-" pill; the badge shows only once the owner's login is known
-        dom.login.textContent = flow?.login || "";
-        dom.login.hidden = !flow?.login;
-      }
+      applyFlowData(await res.json());
     } catch {
       /* the badge keeps its last text */
     }
@@ -650,6 +664,7 @@ export function mountMinionOperate(opts = {}) {
   dom.cancel?.addEventListener("click", () => setDialog(false));
   dom.confirm?.addEventListener("click", () => void reset());
 
+  let reloadedOnce = false;
   const restartCtl = createRestartController({
     doc,
     fetch: doFetch,
@@ -668,6 +683,8 @@ export function mountMinionOperate(opts = {}) {
     timeoutMs: opts.restartTimeoutMs,
     onCloseMenu: () => setMenu(false),
     onReconnected: () => {
+      if (reloadedOnce) return;
+      reloadedOnce = true;
       if (typeof opts.onRestartReconnected === "function") {
         opts.onRestartReconnected();
       } else if (typeof doc.defaultView?.location?.reload === "function") {
@@ -695,20 +712,29 @@ export function mountMinionOperate(opts = {}) {
   let assistHandle = null;
   const mountAssistFn = opts.mountAssist;
   if (dom.assistSlot && mountAssistFn) {
-    assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined, idlePollMs: opts.pollMs === 0 ? 0 : 2000 });
+    assistHandle = mountAssistFn(dom.assistSlot, { screen: "operate", apiBase: "/mission/api", fetch: doFetch ?? undefined, idlePollMs: opts.pollMs === 0 ? 0 : 8000 });
   }
 
   paintTasks();
   const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode()])).then(() => {});
-  const pollMs = opts.pollMs ?? 3000;
+  const pollMs = opts.pollMs ?? 4000;
   let timer = null;
+  let pollInFlight = false;
+  async function runPoll() {
+    if (pollInFlight || doc?.visibilityState === "hidden") return;
+    pollInFlight = true;
+    try {
+      await Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode()]);
+    } finally {
+      pollInFlight = false;
+    }
+  }
+  const onVisibility = () => {
+    if (doc?.visibilityState !== "hidden") void runPoll();
+  };
+  doc?.addEventListener?.("visibilitychange", onVisibility);
   if (pollMs > 0 && typeof setInterval === "function") {
-    timer = setInterval(() => {
-      void loadTasks();
-      void loadFlow();
-      void loadPanes();
-      void loadMode();
-    }, pollMs);
+    timer = setInterval(() => void runPoll(), pollMs);
     timer.unref?.();
   }
 
@@ -730,6 +756,7 @@ export function mountMinionOperate(opts = {}) {
     state: () => ({ tasks: tasks.slice(), resetting, panes: panes.slice(), selected }),
     close() {
       win?.removeEventListener?.("message", onMessage);
+      doc?.removeEventListener?.("visibilitychange", onVisibility);
       if (timer) clearInterval(timer);
       if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);

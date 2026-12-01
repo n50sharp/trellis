@@ -3,6 +3,7 @@
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
 import { makeSharedEventSource } from "./shared-es.mjs";
+import { getPageFeed } from "./live-feed.mjs";
 import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
@@ -388,6 +389,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const getById = (id) => doc.getElementById?.(id) ?? null;
 
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const nowMs = opts.now ?? (() => Date.now());
+  const pageFeed = getPageFeed(doc, {
+    fetch: doFetch,
+    now: nowMs,
+    setInterval: opts.feedSetInterval ?? (typeof setInterval === "function" ? setInterval : null),
+    clearInterval: opts.feedClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null),
+  });
   const ES = makeSharedEventSource(opts.EventSource ?? (typeof EventSource !== "undefined" ? EventSource : null));
   const storage =
     opts.sessionStorage !== undefined
@@ -613,62 +621,99 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const isMinionOnly = (key) => !state.ownerPanes.some((p) => paneOptionKey(p) === key) && !state.agentPanes.some((p) => paneOptionKey(p) === key)
     && !state.panes.some((p) => paneOptionKey(p) === key) && state.minionPanes.some((p) => paneOptionKey(p) === key);
   let minionLoadedAt = -Infinity;
-  /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~6 s), not every poll. */
+  async function applyMachinesForMinionPanes(machines) {
+    if (state.sampleMode || !doFetch || !state.selectedId) return false;
+    const before = JSON.stringify([state.minionPanes, state.minionNodes]);
+    const nodes = {};
+    const rows = [];
+    for (const m of Array.isArray(machines) ? machines : []) {
+      if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
+      const name = m.name || m.host || m.node_id;
+      const online = m.online === true;
+      nodes[m.node_id] = { name, online };
+      const old = state.minionPanes.filter((p) => p.node_id === m.node_id);
+      if (!online) { rows.push(...old); continue; }
+      try {
+        const v = await apiJson(doFetch, `${apiBase}/minion-panes?node=${encodeURIComponent(m.node_id)}`, { headers: { Accept: "application/json" } });
+        rows.push(...(Array.isArray(v?.panes) ? v.panes : []).filter((p) => p?.pane_id).map((p) => ({ ...p, node_id: m.node_id, node_name: name })));
+      } catch (err) {
+        if (err?.code === "E_OFFLINE") nodes[m.node_id] = { name, online: false };
+        rows.push(...old);
+      }
+    }
+    state.minionNodes = nodes;
+    state.minionPanes = rows;
+    return JSON.stringify([state.minionPanes, state.minionNodes]) !== before;
+  }
+  /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~8 s), not every poll. */
   async function loadMinionPanes(force = false) {
     if (state.sampleMode || !doFetch || !state.selectedId || doc.visibilityState === "hidden") return false;
     const t = nowMs();
-    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 6000)) return false;
+    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 8000)) return false;
     minionLoadedAt = t;
-    const before = JSON.stringify([state.minionPanes, state.minionNodes]);
     try {
       const machines = (await apiJson(doFetch, `${apiBase}/machines`, { headers: { Accept: "application/json" } }))?.machines;
-      const nodes = {};
-      const rows = [];
-      for (const m of Array.isArray(machines) ? machines : []) {
-        if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
-        const name = m.name || m.host || m.node_id;
-        const online = m.online === true;
-        nodes[m.node_id] = { name, online };
-        const old = state.minionPanes.filter((p) => p.node_id === m.node_id);
-        if (!online) { rows.push(...old); continue; }
-        try {
-          const v = await apiJson(doFetch, `${apiBase}/minion-panes?node=${encodeURIComponent(m.node_id)}`, { headers: { Accept: "application/json" } });
-          rows.push(...(Array.isArray(v?.panes) ? v.panes : []).filter((p) => p?.pane_id).map((p) => ({ ...p, node_id: m.node_id, node_name: name })));
-        } catch (err) {
-          if (err?.code === "E_OFFLINE") nodes[m.node_id] = { name, online: false };
-          rows.push(...old);
-        }
-      }
-      state.minionNodes = nodes;
-      state.minionPanes = rows;
+      return await applyMachinesForMinionPanes(machines);
     } catch {
-      // no machine list: keep what was shown
+      return false;
     }
-    return JSON.stringify([state.minionPanes, state.minionNodes]) !== before;
   }
-  let canvasPollTimer = null;
-  let canvasPolling = false;
+  let unsubCanvas = null;
+  let unsubMachines = null;
+  let testCanvasTimer = null;
   function startCanvasPoll() {
     stopCanvasPoll();
-    const every = opts.canvasSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
-    if (!every || state.sampleMode || !doFetch) return;
-    canvasPollTimer = every(async () => {
-      if (canvasPolling || !state.canvasServer) return;
-      canvasPolling = true;
-      try {
-        const changed = await loadCanvasState(false);
-        const minions = await loadMinionPanes(false);
-        if (changed || minions) await renderPanePickers({ keep: true });
-      } finally {
-        canvasPolling = false;
-      }
-    }, opts.canvasPollMs ?? 2000);
-    canvasPollTimer?.unref?.();
+    if (state.sampleMode || !doFetch) return;
+    const canvasMs = opts.canvasPollMs ?? 4000;
+    const minionMs = opts.minionListMs ?? 8000;
+    if (canvasMs > 0) {
+      unsubCanvas = pageFeed.subscribe({
+        key: "operate:canvas-state",
+        getUrl: () => (state.canvasServer && !state.sampleMode && state.selectedId
+          ? `${canvasStateUrl()}${state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : ""}`
+          : ""),
+        intervalMs: canvasMs,
+        fetch: doFetch,
+        onData: (v) => {
+          if (state.sampleMode || !state.selectedId || v?.unchanged || !isCanvasView(v)) return;
+          applyCanvasView(v);
+          void renderPanePickers({ keep: true });
+        },
+      });
+    }
+    const effectiveMinionMs = minionMs > 0 ? minionMs : canvasMs;
+    if (effectiveMinionMs > 0) {
+      unsubMachines = pageFeed.subscribe({
+        key: `${apiBase}/machines`,
+        url: `${apiBase}/machines`,
+        intervalMs: effectiveMinionMs,
+        fetch: doFetch,
+        onData: async (data) => {
+          if (!state.canvasServer || state.sampleMode || !state.selectedId) return;
+          const changed = await applyMachinesForMinionPanes(data?.machines);
+          if (changed) await renderPanePickers({ keep: true });
+        },
+      });
+    }
+    if (typeof opts.canvasSetInterval === "function" && !opts.now) {
+      testCanvasTimer = opts.canvasSetInterval(
+        () => Promise.all([
+          pageFeed.refreshNow("operate:canvas-state"),
+          pageFeed.refreshNow(`${apiBase}/machines`),
+        ]),
+        canvasMs,
+      );
+    }
   }
   function stopCanvasPoll() {
-    const stop = opts.canvasClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
-    if (canvasPollTimer !== null && stop) stop(canvasPollTimer);
-    canvasPollTimer = null;
+    unsubCanvas?.();
+    unsubCanvas = null;
+    unsubMachines?.();
+    unsubMachines = null;
+    if (testCanvasTimer !== null && typeof opts.canvasClearInterval === "function") {
+      opts.canvasClearInterval(testCanvasTimer);
+    }
+    testCanvasTimer = null;
   }
   let kanbanHandle = null;
   let modeHandle = null;
@@ -1036,13 +1081,10 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
 
-  /** Reads the selected mission once and shows its state at once; true when the state or archive flag changed. */
-  async function reloadSelectedMission() {
-    if (!doFetch || !state.selectedId || state.sampleMode) return false;
+  function applySelectedMissionData(got) {
     const id = state.selectedId;
-    const got = await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
     const m = got?.mission;
-    if (!m || state.selectedId !== id || !state.selectedMission) return false;
+    if (!m || !id || !state.selectedMission) return false;
     if (m.state === state.selectedMission.state && Boolean(m.archived) === Boolean(state.selectedMission.archived)) return false;
     state.selectedMission = { ...state.selectedMission, ...m };
     state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
@@ -1050,6 +1092,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
     renderStartBar();
     renderMissionPicker();
     return true;
+  }
+
+  /** Reads the selected mission once and shows its state at once; true when the state or archive flag changed. */
+  async function reloadSelectedMission() {
+    if (!doFetch || !state.selectedId || state.sampleMode) return false;
+    const id = state.selectedId;
+    const got = await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+    if (state.selectedId !== id) return false;
+    return applySelectedMissionData(got);
   }
 
   // R78: the goal check (success goals, Complete, Override with a note) sits beside the mission picker. After Complete or
@@ -1092,8 +1143,23 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
   const statePollMs = opts.statePollMs ?? 4000;
-  const stateTimer = statePollMs > 0 && typeof setInterval === "function" ? setInterval(() => void pollSelectedMission(), statePollMs) : null;
-  stateTimer?.unref?.();
+  const unsubMission = statePollMs > 0 && doFetch
+    ? pageFeed.subscribe({
+        key: "operate:mission-state",
+        getUrl: () => (!state.sampleMode && state.selectedId && !state.starting ? `${apiBase}/missions/${encodeURIComponent(state.selectedId)}` : ""),
+        intervalMs: statePollMs,
+        fetch: doFetch,
+        onData: async (got) => {
+          const id = state.selectedId;
+          if (!id || state.sampleMode || state.starting) return;
+          const changed = applySelectedMissionData(got);
+          if (state.selectedId !== id) return;
+          if (goalHandle && (changed || state.selectedMission?.state === "judging")) {
+            await goalHandle.setMission(id, state.selectedMission?.state || "");
+          }
+        },
+      })
+    : null;
 
   // ---- R71: a real Delete (one mission, or every archived one), always behind a confirm dialog ----
   function setDeleteDialogError(text) {
@@ -1229,7 +1295,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const browserUi = { open: false, expiresAt: 0, tick: null, poll: null, seq: 0 };
   const everySecond = opts.setInterval ?? (typeof setInterval === "function" ? setInterval : null);
   const stopEvery = opts.clearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
-  const nowMs = opts.now ?? (() => Date.now());
   function setBrowserError(text) {
     if (!el.browserError) return;
     el.browserError.textContent = text || "";
@@ -1611,6 +1676,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         apiBase,
         fetch: tabFetch,
         EventSource: tabES,
+        feed: pageFeed,
       },
       { location: loc },
     );
@@ -1666,7 +1732,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
           apiBase,
           getContext: getCanvasContext,
           getCanvas: canvasPanes,
-          idlePollMs: 2000,
+          idlePollMs: 8000,
+          feed: pageFeed,
           fetch: makeAssistFetch(slotFetch),
           onOpenGoalCheck: () => {
             goalHandle?.open?.();
@@ -1943,6 +2010,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     learnHandles[slot] = mountLearn(doc, slotEl, {
       apiBase,
       fetch: doFetch,
+      feed: pageFeed,
       missionId: () => (state.sampleMode ? "" : state.selectedId),
       getPane: () => {
         const key = shownKey[slot];
@@ -2046,6 +2114,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   });
 
+  let reloadedOnce = false;
   const restartCtl = createRestartController({
     doc,
     fetch: activeFetch(),
@@ -2066,6 +2135,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     timeoutMs: opts.restartTimeoutMs,
     onCloseMenu: () => setMenuOpen(false),
     onReconnected: () => {
+      if (reloadedOnce) return;
+      reloadedOnce = true;
       if (typeof opts.onRestartReconnected === "function") {
         opts.onRestartReconnected();
       } else if (typeof doc.defaultView?.location?.reload === "function") {
@@ -2163,7 +2234,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);
       keyTarget?.removeEventListener?.("click", onDocClick);
       win?.removeEventListener?.("message", onMessage);
-      if (stateTimer) clearInterval(stateTimer);
+      unsubMission?.();
       assistMaxHandle?.destroy?.();
       kanbanHandle?.close?.();
       modeHandle?.destroy?.();
@@ -2179,6 +2250,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       learnHandles.main?.destroy();
       learnHandles.second?.destroy();
       stopCanvasPoll();
+      pageFeed.destroy();
       doc.removeEventListener?.("visibilitychange", onVisibility);
       for (const v of Object.values(shotViews)) v.stop();
     },

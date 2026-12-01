@@ -526,6 +526,62 @@ test("R34: minion-operate.html menu has Restart agents and Restart Trellis with 
   page.close();
 });
 
+test("D51: minion operate page reloads at most once even if Restart reconnects twice", async () => {
+  const d = makeDom();
+  const add = (tag, id) => {
+    const el = d.doc.createElement(tag);
+    el.id = id;
+    d.doc.body.appendChild(el);
+    return el;
+  };
+  add("button", "menu-restart-aux-btn");
+  const allBtn = add("button", "menu-restart-all-btn");
+  const backdrop = add("div", "restart-dialog-backdrop");
+  backdrop.hidden = true;
+  add("h2", "restart-dialog-title");
+  add("p", "restart-dialog-message");
+  const errEl = add("p", "restart-dialog-error");
+  errEl.hidden = true;
+  add("button", "restart-cancel-btn");
+  const confirmBtn = add("button", "restart-confirm-btn");
+
+  let reloadCount = 0;
+  d.doc.defaultView = { location: { reload: () => { reloadCount += 1; } } };
+  let taskCalls = 0;
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => {
+      taskCalls += 1;
+      if (taskCalls === 2) return { status: 503, body: {} };
+      return { status: 200, body: { tasks: [] } };
+    },
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", finish_unlocked: true } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes: [] } }),
+    "POST /ops/restart": () => ({ status: 200, body: { ok: true, target: "all" } }),
+  });
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    mountOpenApp: () => ({ setClosable() {}, close() {} }),
+    restartInitialDelayMs: 0,
+    restartPollMs: 1,
+  });
+  await page.ready;
+
+  allBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  confirmBtn.click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(reloadCount, 1);
+
+  allBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  confirmBtn.click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(reloadCount, 1, "reloadedOnce prevents a second location.reload()");
+  page.close();
+});
+
 // R44 item 4: the minion page's canvas shows the same pane on every screen; an agent's pane (canvas main) is picked up too.
 test("R44: two screens on the minion page follow one shared canvas pane; an agent's main-canvas pane shows on both", async () => {
   const shared = { main: undefined };
@@ -859,7 +915,7 @@ test("R80 the Agent Chat on the minion page keeps polling while idle, so a new a
   await page.ready;
   assert.equal(seen.length, 1);
   assert.equal(seen[0].screen, "operate");
-  assert.equal(seen[0].idlePollMs, 2000);
+  assert.equal(seen[0].idlePollMs, 8000);
   page.close();
 });
 
@@ -945,4 +1001,12 @@ test("D41: with the real learn.mjs the control shows in Apprentice mode only and
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(d2.learnSlot.hidden, true);
   page2.close();
+});
+
+test("D50: minion-served modules (minion-operate, assist-panel, learn) do not import live-feed.mjs", async () => {
+  const fs = await import("node:fs");
+  for (const name of ["minion-operate.mjs", "assist-panel.mjs", "learn.mjs"]) {
+    const src = fs.readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /live-feed\.mjs/, `${name} is whitelisted in minion_pages.ts and must not import live-feed.mjs`);
+  }
 });

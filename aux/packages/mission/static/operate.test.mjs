@@ -1498,6 +1498,67 @@ test("R34: operate.html menu has Restart agents and Restart Trellis with confirm
   op.close();
 });
 
+test("D51: operate page reloads at most once even if Restart reconnects twice", async () => {
+  const doc = new FakeDocument();
+  const add = (tag, id) => {
+    const el = doc.createElement(tag);
+    el.id = id;
+    doc.body.appendChild(el);
+    return el;
+  };
+  const auxBtn = add("button", "menu-restart-aux-btn");
+  add("button", "menu-restart-all-btn");
+  const backdrop = add("div", "restart-dialog-backdrop");
+  backdrop.hidden = true;
+  add("h2", "restart-dialog-title");
+  add("p", "restart-dialog-message");
+  const errEl = add("p", "restart-dialog-error");
+  errEl.hidden = true;
+  add("div", "restart-node-wrap");
+  add("select", "restart-node-select");
+  add("button", "restart-cancel-btn");
+  const confirmBtn = add("button", "restart-confirm-btn");
+
+  let reloadCount = 0;
+  doc.defaultView = { location: { reload: () => { reloadCount += 1; } } };
+  let missionCalls = 0;
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/missions": () => {
+      missionCalls += 1;
+      if (missionCalls === 2) return { status: 503, body: {} };
+      return { status: 200, body: { login: "owner@example.test", missions: [] } };
+    },
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+    "GET /ops/restart": () => ({ status: 200, body: { ok: true, nodes: [] } }),
+    "POST /ops/restart": () => ({ status: 200, body: { ok: true, target: "aux" } }),
+  });
+
+  const op = mountOperate(doc, {
+    fetch,
+    EventSource: null,
+    sessionStorage: makeMemoryStorage(),
+    location: { search: "", hash: "" },
+    restartInitialDelayMs: 0,
+    restartPollMs: 1,
+    mountAssist: () => ({ close() {} }),
+  });
+  await op.ready;
+
+  auxBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  confirmBtn.click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(reloadCount, 1);
+
+  auxBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  confirmBtn.click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(reloadCount, 1, "reloadedOnce prevents a second location.reload()");
+  op.close();
+});
+
 // R44: what each canvas slot shows is stored on the main machine; two screens on one mission show the same apps in the same slots.
 test("R44: two screens follow one shared canvas state: slots, owner apps and apps an agent opened", async () => {
   const server = { slots: {}, owner_panes: [], agent_panes: [], n: 0 };
@@ -2442,7 +2503,7 @@ test("R78: Override with a note posts to /override from the Operation page", asy
 // R80 (v0.11.1): nothing sits over the Operation page for an approval; the Agent Chat panel holds it.
 test("R80: the Operation page mounts the Agent Chat panel, which polls while idle so a new approval message appears by itself", () => {
   const src = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
-  assert.match(src, /idlePollMs: 2000/);
+  assert.match(src, /idlePollMs:\s*8000/);
   assert.doesNotMatch(src, /showModal\([^)]*\).*approv/i);
 });
 

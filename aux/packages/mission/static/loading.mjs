@@ -165,3 +165,39 @@ export async function withButtonLoading(btn, fn, pageLoader = null) {
     setButtonLoading(btn, false);
   }
 }
+
+const DEFAULT_SLOW_TEXT = "Connecting... Trellis is slow to answer";
+
+/** Show or hide a small status note when the server is slow to answer. */
+export function setSlowNote(doc, show, opts = {}) {
+  if (!doc || typeof doc.createElement !== "function") return null;
+  const target = opts.host ?? doc.body ?? doc.documentElement;
+  if (!target) return null;
+  let note = doc.querySelector?.(".trellis-slow-note") ?? target.querySelector?.(".trellis-slow-note") ?? null;
+  if (!note) {
+    if (!show) return null;
+    note = doc.createElement("div");
+    note.className = "trellis-slow-note";
+    note.setAttribute("role", "status");
+    note.setAttribute("aria-live", "polite");
+    if (note.style) {
+      note.style.position = "fixed";
+      note.style.top = "8px";
+      note.style.right = "12px";
+      note.style.zIndex = "2001";
+      note.style.padding = "4px 10px";
+      note.style.borderRadius = "999px";
+      note.style.fontSize = "12px";
+      note.style.background = "rgba(24, 20, 18, 0.9)";
+      note.style.color = "#f2b45e";
+      note.style.border = "1px solid rgba(242, 180, 94, 0.35)";
+      note.style.pointerEvents = "none";
+    }
+    if (typeof target.prepend === "function") target.prepend(note);
+    else target.append?.(note);
+  }
+  const active = Boolean(show);
+  note.hidden = !active;
+  note.textContent = active ? (opts.text || DEFAULT_SLOW_TEXT) : "";
+  return note;
+}

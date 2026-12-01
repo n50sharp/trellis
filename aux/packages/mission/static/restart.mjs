@@ -98,6 +98,7 @@ export function createRestartController(opts = {}) {
   let target = "aux";
   let busy = false;
   let openFlag = false;
+  let reconnectedOnce = false;
 
   function setError(msg) {
     if (!el.error) return;
@@ -223,7 +224,10 @@ export function createRestartController(opts = {}) {
       if (reconnected) {
         openFlag = false;
         if (el.backdrop) el.backdrop.hidden = true;
-        opts.onReconnected?.(target, node);
+        if (!reconnectedOnce) {
+          reconnectedOnce = true;
+          opts.onReconnected?.(target, node);
+        }
       } else {
         setError("Trellis did not respond in time. Reload this page to check.");
       }
