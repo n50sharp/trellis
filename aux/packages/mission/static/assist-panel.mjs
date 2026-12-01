@@ -196,10 +196,10 @@ export function mountAssist(el, opts = {}) {
   // R49 + R55: the Mission agent and every online machine's own agent (GET assist/talk). Picked, they answer through the
   // assist POST with `to`, so their replies come back in the same shared history as the helper's.
   let assistTargets = [];
+  let overlordInfo = null;
   let bannerShown = false;
   let offlineTargets = []; // R57: machines that are down: listed dimmed, never selectable
   let talkTo = null; // null = chat helper, else an agent of GET chat/agents (a real task of the mission)
-  let machineMode = false; // R59: Agent = Machine agent chosen, machine not picked yet
   let offerResume = null; // { text, agent } after a not-running refusal
   const resumeRow = node(doc, "div", "assist-resume");
   resumeRow.hidden = true;
@@ -986,70 +986,91 @@ export function mountAssist(el, opts = {}) {
       talkRow.replaceChildren(pill);
       if (talkRow.dataset) talkRow.dataset.sig = "";
     } else {
-      // R59: two native pull-downs side by side (Agent, Machine) instead of the R57 grouped list
-      const opt = (value, text, tip) => {
+      // R89: ONE native pull-down labelled 'Talk to', every entry '<agent name> (<machine name>)'
+      const opt = (value, text, tip, disabled = false) => {
         const o = node(doc, "option", "", text);
         o.value = value;
         if (tip) o.setAttribute("title", tip);
+        if (disabled) o.disabled = true;
         return o;
       };
-      const isMachine = talkTo?.assist && talkTo.kind === "machine";
-      const agentKey = isMachine || machineMode ? "machine" : talkTo?.assist && talkTo.kind === "mission" ? "mission" : talkTo ? `task:${talkTo.to}` : "helper";
-      const agentSel = node(doc, "select", "at-select at-agent");
-      agentSel.setAttribute("aria-label", "Agent");
-      const aOpts = [opt("helper", "Chat agent")];
-      for (const t of mission) aOpts.push(opt("mission", t.recommended ? `${targetLabel(t)} (recommended)` : targetLabel(t)));
-      if (hasMachines) aOpts.push(opt("machine", "Machine agent"));
-      agentSel.append(...aOpts);
+      const formatEntry = (agent, machine) => {
+        const a = String(agent || "Chat agent").trim() || "Chat agent";
+        const m = String(machine || "").trim();
+        return m ? `${a} (${m})` : a;
+      };
+      const rawOverlordMachine = String(overlordInfo?.machine_name || mission.find((t) => t.machine_name)?.machine_name || "").trim();
+      const overlordMachine = rawOverlordMachine ? friendly(rawOverlordMachine) : "";
+      const currentVal = talkTo?.assist && talkTo.kind === "machine"
+        ? talkTo.to
+        : talkTo?.assist && talkTo.kind === "mission"
+          ? "mission"
+          : talkTo
+            ? `task:${talkTo.to}`
+            : "helper";
+      const sel = node(doc, "select", "at-select");
+      sel.setAttribute("aria-label", "Talk to");
+      const opts = [opt("helper", formatEntry(overlordInfo?.agent_name, overlordMachine))];
+      for (const t of mission) {
+        const m = String(t.machine_name || "").trim();
+        const label = formatEntry(t.agent_name || targetLabel(t), m ? friendly(m) : overlordMachine);
+        opts.push(opt("mission", t.recommended ? `${label} (recommended)` : label));
+      }
+      for (const t of online) {
+        opts.push(opt(t.to, formatEntry(t.agent_name, targetLabel(t)), t.node));
+      }
+      for (const t of offlineTargets) {
+        opts.push(opt(t.to, `${formatEntry(t.agent_name, targetLabel(t))} - offline`, t.node, true));
+      }
+      if (keptMachine) {
+        opts.push(opt(keptMachine.to, `${formatEntry(keptMachine.agent_name, targetLabel(keptMachine))} - offline`, keptMachine.node, true));
+      }
+      sel.append(...opts);
+      const taskOpts = [];
       if (agentList.length) {
         const g = node(doc, "optgroup", "at-optgroup");
         g.setAttribute("label", "Task agents");
-        g.append(...agentList.map((a) => opt(`task:${a.to}`, `${friendly(a.name)} (${a.running ? "running" : a.state})`, a.title)));
-        agentSel.append(g);
+        for (const a of agentList) {
+          const m = a.machine_name
+            ? friendly(a.machine_name)
+            : a.machine === "main"
+              ? (overlordMachine || "main machine")
+              : a.node
+                ? labelOfNode(a.node) !== UNNAMED ? labelOfNode(a.node) : friendly(a.node)
+                : friendly(a.name);
+          const ag = typeof a.agent_name === "string" && a.agent_name.trim()
+            ? friendly(a.agent_name.trim())
+            : typeof a.name === "string" && a.name.trim() && a.name !== a.node && a.name !== a.machine_name && a.name !== "main machine" && a.name !== "not started yet"
+              ? friendly(a.name.trim())
+              : "Chat agent";
+          const o = opt(`task:${a.to}`, `${formatEntry(ag, m)} - ${a.running ? "running" : a.state}`, a.title);
+          taskOpts.push(o);
+        }
+        g.append(...taskOpts);
+        sel.append(g);
       }
-      agentSel.value = agentKey;
-      agentSel.addEventListener("change", () => {
-        const v = String(agentSel.value);
+      sel.value = currentVal;
+      sel.addEventListener("change", () => {
+        const v = String(sel.value);
         if (v === "helper") pickTalk(null);
         else if (v === "mission") pickTalk({ ...mission[0], assist: true });
-        else if (v === "machine") {
-          pickTalk(null);
-          machineMode = true;
-          drawTalk();
-        } else pickTalk(agentList.find((a) => `task:${a.to}` === v) ?? null);
+        else if (v.startsWith("task:")) pickTalk(agentList.find((a) => `task:${a.to}` === v) ?? null);
+        else {
+          const t = [...online, ...offlineTargets].find((x) => x.to === v);
+          if (!t || offlineTargets.includes(t)) return;
+          pickTalk({ ...t, assist: true });
+        }
       });
-      const machineSel = node(doc, "select", "at-select at-machine");
-      machineSel.setAttribute("aria-label", "Machine");
-      // R59 fix: the Machine pull-down is always usable; picking a machine switches Agent to Machine agent
-      const mOpts = [opt("", "Choose a machine")];
-      for (const t of online) mOpts.push(opt(t.to, targetLabel(t), t.node));
-      for (const t of offlineTargets) {
-        const o = opt(t.to, `${targetLabel(t)} (offline)`, t.node);
-        o.disabled = true;
-        mOpts.push(o);
-      }
-      if (keptMachine) {
-        const o = opt(keptMachine.to, `${targetLabel(keptMachine)} (offline)`, keptMachine.node);
-        o.disabled = true;
-        mOpts.push(o);
-      }
-      machineSel.append(...mOpts);
-      machineSel.value = isMachine ? talkTo.to : "";
-      machineSel.addEventListener("change", () => {
-        const to = String(machineSel.value);
-        const t = [...online, ...offlineTargets].find((x) => x.to === to);
-        if (!t || offlineTargets.includes(t)) return;
-        pickTalk({ ...t, assist: true });
-      });
-      const field = (label, sel) => {
+      const field = (label, el) => {
         const f = node(doc, "label", "at-field");
-        f.append(node(doc, "span", "at-field-label", label), sel);
+        f.append(node(doc, "span", "at-field-label", label), el);
         return f;
       };
-      const sig = JSON.stringify([agentSel.value, machineSel.value, [...agentSel.querySelectorAll?.("option") ?? []].map((o) => [o.value, o.textContent]), mOpts.map((o) => [o.value, o.textContent, o.disabled])]);
-      // R59 fix: a poll that changes nothing must not rebuild the pull-downs (it snapped an open list shut)
-      if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-agent")) {
-        talkRow.replaceChildren(field("Agent", agentSel), field("Machine", machineSel));
+      const allOpts = [...opts, ...taskOpts];
+      const sig = JSON.stringify([currentVal, allOpts.map((o) => [o.value, o.textContent, o.disabled, o.parentNode?.getAttribute?.("label") ?? ""])]);
+      // R59 fix: a poll that changes nothing must not rebuild the pull-down (it snapped an open list shut)
+      if (talkRow.dataset?.sig !== sig || !talkRow.querySelector?.(".at-select")) {
+        talkRow.replaceChildren(field("Talk to", sel));
         if (talkRow.dataset) talkRow.dataset.sig = sig;
       }
     }
@@ -1077,6 +1098,7 @@ export function mountAssist(el, opts = {}) {
       const res = await doFetch(`${base}/assist/talk${missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""}`, { headers: { Accept: "application/json" } });
       if (forMission !== missionId || !res.ok) return;
       const data = await res.json();
+      overlordInfo = data?.overlord && typeof data.overlord === "object" ? data.overlord : null;
       assistTargets = (Array.isArray(data?.targets) ? data.targets : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
       offlineTargets = (Array.isArray(data?.offline) ? data.offline : []).filter((t) => typeof t?.to === "string" && t.to !== "" && typeof t?.name === "string");
       // R62: the owner's choice is never dropped by a refresh; a machine missing from both lists shows the offline banner
@@ -1088,7 +1110,6 @@ export function mountAssist(el, opts = {}) {
 
   function pickTalk(agent) {
     talkTo = agent;
-    machineMode = agent?.assist === true && agent.kind === "machine";
     offerResume = null;
     resumeRow.hidden = true;
     errorLine.textContent = "";

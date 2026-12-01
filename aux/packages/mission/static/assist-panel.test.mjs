@@ -895,20 +895,16 @@ test("R44: two screens share the chat: a message sent on one appears on the othe
   assert.ok(lb.findIndex((t) => t.includes("done:")) > lb.findIndex((t) => t === "open the wiki"), "in order");
 });
 
-// ---- R45: Talk to picker ----
-// R59: the Talk to pull-downs (Agent, Machine); set the value, fire change
-const agentSel = (host) => host.querySelector(".at-agent");
-const machineSel = (host) => host.querySelector(".at-machine");
+// ---- R45/R89: Talk to picker ----
+// R89: one Talk to pull-down; set the value, fire change
+const talkSel = (host) => host.querySelector(".at-select");
 function chooseAgent(host, v) {
-  const sel = agentSel(host);
+  const sel = talkSel(host);
   sel.value = v;
   sel.dispatch("change");
 }
 function chooseMachine(host, to) {
-  chooseAgent(host, "machine");
-  const sel = machineSel(host);
-  sel.value = to;
-  sel.dispatch("change");
+  chooseAgent(host, to);
 }
 const optText = (sel) => sel.all().filter((o) => o.tagName === "OPTION").map((o) => o.textContent);
 
@@ -925,18 +921,18 @@ const AGENTS = {
   }),
 };
 
-test("R59: the Talk to Agent pull-down lists the chat helper first and every task agent in a Task agents group with its state", async () => {
+test("R59/R89: the Talk to pull-down lists the chat helper first and every task agent in a Task agents group with its state", async () => {
   const { host } = await mountAt(AGENTS);
-  const opts = optText(agentSel(host));
+  const opts = optText(talkSel(host));
   assert.equal(opts.length, 4);
   assert.match(opts[0], /Chat agent/);
   assert.match(opts[1], /a1.*running/);
   assert.match(opts[2], /main machine.*running/);
   assert.match(opts[3], /b1.*ready/);
-  const grp = agentSel(host).querySelector("optgroup");
+  const grp = talkSel(host).querySelector("optgroup");
   assert.equal(grp.getAttribute("label"), "Task agents");
   assert.equal(grp.querySelectorAll("option").length, 3);
-  assert.equal(agentSel(host).value, "helper");
+  assert.equal(talkSel(host).value, "helper");
 });
 
 test("no mission, no picker; an agents route that fails leaves the chat helper alone", async () => {
@@ -946,7 +942,7 @@ test("no mission, no picker; an agents route that fails leaves the chat helper a
   assert.equal(host.querySelector(".assist-talk").hidden, true);
   const m = await mountAt();
   assert.equal(m.host.querySelectorAll(".assist-talk-chip").length, 0);
-  assert.equal(optText(agentSel(m.host)).length, 1);
+  assert.equal(optText(talkSel(m.host)).length, 1);
 });
 
 test("picking a task agent sends the message to it as an instruction, not to /assist; its replies show under its name", async () => {
@@ -1041,7 +1037,7 @@ test("R45/R57 minion page: no mission passed, Talk to is the one selected helper
 
 test("D21: a mission without task agents says so under the picker; with agents (incl. review/done, not running) the line is gone", async () => {
   const empty = await mountAt({ "GET /mission/api/m-1/chat/agents": () => ({ status: 200, body: { agents: [] } }) });
-  assert.equal(optText(agentSel(empty.host)).length, 1);
+  assert.equal(optText(talkSel(empty.host)).length, 1);
   const hint = empty.host.querySelector(".assist-talk-hint");
   assert.equal(hint.hidden, false);
   assert.equal(hint.textContent, "No task agents yet - they appear when the mission's tasks start");
@@ -1054,7 +1050,7 @@ test("D21: a mission without task agents says so under the picker; with agents (
       ] },
     }),
   });
-  const opts = optText(agentSel(full.host));
+  const opts = optText(talkSel(full.host));
   assert.equal(opts.length, 3);
   assert.match(opts[1], /main machine.*review/);
   assert.match(opts[2], /b1.*done/);
@@ -1171,14 +1167,12 @@ const TALK = {
   }),
 };
 
-test("R49/R55/R59: the Agent pull-down lists the helper, Mission agent (recommended) and Machine agent; machines are in the Machine pull-down", async () => {
+test("R49/R55/R89: the Talk to pull-down lists the helper, Mission agent (recommended) and machines", async () => {
   const { host } = await mountAt({ ...AGENTS, ...TALK });
-  const t = optText(agentSel(host));
+  const t = optText(talkSel(host));
   assert.match(t[0], /Chat agent/);
   assert.match(t[1], /Mission agent \(recommended\)/);
-  assert.equal(t[2], "Machine agent");
-  chooseAgent(host, "machine");
-  assert.ok(optText(machineSel(host)).some((o) => /effibit01/.test(o)));
+  assert.ok(t.some((o) => /effibit01/.test(o)));
 });
 
 test("R49: picking a machine's agent posts to /assist with `to`, and so does '@effibit01 text'", async () => {
@@ -1226,40 +1220,37 @@ const R57_TALK = (offline = []) => ({
   }),
 });
 
-test("R59: two pull-downs (Agent, Machine) side by side replace the grouped list; friendly names, never a raw n_ id in option text", async () => {
+test("R89: one Talk to pull-down replaces Agent+Machine; friendly names, never a raw n_ id in option text", async () => {
   const { host } = await mountAt({ ...AGENTS, ...R57_TALK() });
-  assert.equal(host.querySelectorAll("select").length, 2);
+  assert.equal(host.querySelectorAll("select").length, 1);
   assert.equal(host.querySelectorAll(".at-opt").length, 0);
   assert.equal(host.querySelectorAll(".at-group").length, 0);
-  assert.deepEqual(host.querySelectorAll(".at-field-label").map((l) => l.textContent), ["Agent", "Machine"]);
-  chooseAgent(host, "machine");
-  const all = [...optText(agentSel(host)), ...optText(machineSel(host))];
+  assert.deepEqual(host.querySelectorAll(".at-field-label").map((l) => l.textContent), ["Talk to"]);
+  const all = optText(talkSel(host));
   for (const t of all) assert.doesNotMatch(t, /n_[a-z0-9]{8,}/);
   assert.ok(all.some((t) => /Ryzen desktop/.test(t)));
   assert.ok(all.some((t) => /Machine \(unnamed\)/.test(t)));
-  const row = machineSel(host).all().find((o) => o.value === `machine:${RAW}`);
+  const row = talkSel(host).all().find((o) => o.value === `machine:${RAW}`);
   assert.equal(row.getAttribute("title"), RAW);
 });
 
-test("R59 fix: the Machine pull-down is always usable; picking a machine switches Agent to Machine agent", async () => {
+test("R89: picking a machine or helper updates placeholder and selection", async () => {
   const { host, input } = await mountAt({ ...AGENTS, ...R57_TALK() });
-  assert.equal(machineSel(host).disabled, false);
-  assert.equal(optText(machineSel(host))[0], "Choose a machine");
-  machineSel(host).value = `machine:${RAW}`;
-  machineSel(host).dispatch("change");
+  assert.equal(talkSel(host).disabled, false);
+  talkSel(host).value = `machine:${RAW}`;
+  talkSel(host).dispatch("change");
   assert.equal(input.placeholder, "Message Ryzen desktop…");
-  assert.equal(agentSel(host).value, "machine");
-  assert.equal(machineSel(host).value, `machine:${RAW}`);
+  assert.equal(talkSel(host).value, `machine:${RAW}`);
   chooseAgent(host, "helper");
-  assert.equal(machineSel(host).value, "");
+  assert.equal(talkSel(host).value, "helper");
   assert.equal(input.placeholder, "Ask how to fill this in…");
 });
 
 test("R59 fix: a redraw that changes nothing keeps the same pull-down elements (an open list stays open)", async () => {
   const { host, panel } = await mountAt({ ...AGENTS, ...R57_TALK() });
-  const before = machineSel(host);
+  const before = talkSel(host);
   await panel.refresh?.();
-  assert.equal(machineSel(host), before);
+  assert.equal(talkSel(host), before);
 });
 
 test("R59 fix: the pull-downs use the dark theme colours, not transparent text on a white list", () => {
@@ -1280,15 +1271,14 @@ test("R57: Agent Chat has exactly one heading on the Team page mount", async () 
   assert.match(html, /id="assist-slot"/);
 });
 
-test("R59: an offline machine is listed as '<name> (offline)', disabled, and cannot be selected", async () => {
+test("R59/R89: an offline machine is listed as '<agent> (<machine>) - offline', disabled, and cannot be selected", async () => {
   const off = [{ to: "machine:old-box", name: "old-box agent", kind: "machine", node: "old-box", online: false, label: "Old box" }];
   const { host, input } = await mountAt({ ...AGENTS, ...R57_TALK(off) });
-  chooseAgent(host, "machine");
-  const row = machineSel(host).all().find((o) => o.value === "machine:old-box");
+  const row = talkSel(host).all().find((o) => o.value === "machine:old-box");
   assert.equal(row.disabled, true);
-  assert.equal(row.textContent, "Old box (offline)");
-  machineSel(host).value = "machine:old-box";
-  machineSel(host).dispatch("change");
+  assert.equal(row.textContent, "Chat agent (Old box) - offline");
+  talkSel(host).value = "machine:old-box";
+  talkSel(host).dispatch("change");
   assert.match(input.placeholder, /Ask how to fill this in…/);
 });
 
@@ -1435,7 +1425,7 @@ test("R62: a picked machine stays picked over 3 sends, with polls where the talk
     await settle(120);
     await panel.refresh();
     assert.equal(panel.getTalkTo(), `machine:${RAW}`, `still the machine after ${m} poll`);
-    assert.equal(agentSel(host).value, "machine");
+    assert.equal(talkSel(host).value, `machine:${RAW}`);
   }
   assert.equal(posts.length, 3);
   assert.ok(posts.every((p) => p.to === `machine:${RAW}`), "every send went to the machine");
@@ -1508,8 +1498,7 @@ test("R62: when the talk list comes back empty the pull-downs still show the cho
   gone = true;
   await panel.refresh();
   await settle(150);
-  assert.equal(agentSel(host).value, "machine");
-  assert.equal(machineSel(host).value, `machine:${RAW}`);
+  assert.equal(talkSel(host).value, `machine:${RAW}`);
 });
 
 // ---- R78 (v0.11.1): an open judgement is pinned at the top of the chat while the mission waits for the owner ----
@@ -1828,14 +1817,10 @@ test("R77 Talk button toggles state, Mute mic, and sends spoken transcript throu
   assert.equal(muteBtn.hidden, true);
 
   // Pick machine target "ryzen"
-  const agentSelEl = host.querySelector(".at-agent");
-  assert.ok(agentSelEl, "agent select exists");
-  agentSelEl.value = "machine";
-  agentSelEl.dispatch("change");
-  const machineSelEl = host.querySelector(".at-machine");
-  assert.ok(machineSelEl, "machine select exists");
-  machineSelEl.value = "node:n_abc12345";
-  machineSelEl.dispatch("change");
+  const talkSelEl = host.querySelector(".at-select");
+  assert.ok(talkSelEl, "talk select exists");
+  talkSelEl.value = "node:n_abc12345";
+  talkSelEl.dispatch("change");
 
   talkBtn.click();
   await settle();
@@ -1953,6 +1938,80 @@ test("R77 browser speechSynthesis picks Chinese voice, warns once when missing, 
   host.querySelector(".assist-form").dispatch("submit");
   await settle();
   assert.deepEqual(hookEvents.beforeSend, ["um 你好", "再见"]);
+});
+
+// ---- R89: one 'Talk to' list with '<agent name> (<machine name>)' ----
+test("R89: one Talk to select with agent (machine) entries, disabled offline, Task agents optgroup, unchanged poll keeps select", async () => {
+  const { host, panel, calls } = await mountAt({
+    "GET /mission/api/assist/talk?mission_id=m-1": () => ({
+      status: 200,
+      body: {
+        overlord: { machine_name: "ryzen" },
+        targets: [
+          { to: "mission", name: "Mission agent", kind: "mission", machine_name: "ryzen" },
+          { to: "machine:effibit01", name: "effibit01 agent", kind: "machine", node: "effibit01", online: true, label: "effibit01", machine_name: "effibit01" },
+        ],
+        offline: [
+          { to: "machine:mn", name: "mn agent", kind: "machine", node: "mn", online: false, label: "mn", machine_name: "mn" },
+        ],
+      },
+    }),
+    "GET /mission/api/m-1/chat/agents": () => ({
+      status: 200,
+      body: {
+        agents: [
+          { to: "task:t1", name: "effibit01", agent_name: "Checker", machine: "minion", node: "effibit01", machine_name: "effibit01", task_id: "t1", title: "check", state: "running", running: true },
+        ],
+      },
+    }),
+    "POST /mission/api/assist": (b) => ({ status: 200, body: { msg_id: "am_r89", say: `ok ${b.to ?? "helper"}`, patch: null } }),
+    "POST /mission/api/m-1/chat": () => ({ status: 201, body: {} }),
+  });
+
+  // Exactly one select (aria-label 'Talk to') and no Agent/Machine selects
+  const selects = host.querySelectorAll("select");
+  assert.equal(selects.length, 1);
+  const talkSel = selects[0];
+  assert.equal(talkSel.getAttribute("aria-label"), "Talk to");
+  assert.equal(host.querySelector(".at-agent"), null);
+  assert.equal(host.querySelector(".at-machine"), null);
+
+  // Exact option labels in order
+  const opts = talkSel.all().filter((o) => o.tagName === "OPTION");
+  assert.deepEqual(opts.map((o) => o.textContent), [
+    "Chat agent (ryzen)",
+    "Mission agent (ryzen)",
+    "Chat agent (effibit01)",
+    "Chat agent (mn) - offline",
+    "Checker (effibit01) - running",
+  ]);
+  assert.equal(opts[3].disabled, true);
+  const grp = talkSel.querySelector("optgroup");
+  assert.equal(grp.getAttribute("label"), "Task agents");
+  assert.equal(grp.querySelectorAll("option").length, 1);
+  assert.equal(talkSel.value, "helper");
+
+  // Unchanged poll keeps the exact same select element
+  await panel.refresh?.();
+  assert.equal(host.querySelector("select"), talkSel);
+
+  // Picking each calls the same talk target as before
+  talkSel.value = "mission";
+  talkSel.dispatch("change");
+  assert.equal(panel.getTalkTo(), "mission");
+
+  talkSel.value = "machine:effibit01";
+  talkSel.dispatch("change");
+  assert.equal(panel.getTalkTo(), "machine:effibit01");
+
+  talkSel.value = "task:task:t1";
+  talkSel.dispatch("change");
+  assert.equal(panel.getTalkTo(), "task:t1");
+
+  talkSel.value = "helper";
+  talkSel.dispatch("change");
+  assert.equal(panel.getTalkTo(), null);
+  void calls;
 });
 
 test("R77 a question spoken while the agent is busy is sent after the reply, and BOTH replies are spoken in order", async () => {

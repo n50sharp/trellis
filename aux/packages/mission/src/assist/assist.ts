@@ -41,6 +41,10 @@ export interface TalkTarget {
   label?: string;
   /** R57: what the machine is doing now ("running ...", "idle"), when known. */
   job?: string;
+  /** R89: the agent profile name that answers on this target, when known. */
+  agent_name?: string;
+  /** R89: the friendly machine name for this target (including the overlord for "mission"). */
+  machine_name?: string;
 }
 
 /** R57: a node key such as n_zdccf6cctgfx3lto5fz4dih5q is never shown to the owner as a name. */
@@ -61,6 +65,8 @@ export interface TalkMachine {
   host?: string;
   online: boolean;
   job?: string;
+  /** R89: the agent profile name that answers on this machine, when known. */
+  agent_name?: string;
 }
 
 const plainName = (v: string): string => v.replace(/\s*[([][^)\]]*[)\]]\s*$/, "").trim().toLowerCase();
@@ -221,6 +227,8 @@ export interface Assist {
   talkTargets?(missionId?: string): Promise<TalkTarget[]>;
   /** R57: the machines that are down right now (shown dimmed in the picker, never selectable). */
   offlineTargets?(): Promise<TalkTarget[]>;
+  /** R89: the overlord's own machine name and agent profile name, when known. */
+  overlordInfo?(): { machine_name: string; agent_name?: string };
   /** R50: a line from an agent into the chat history of `session_id` (a watch alert). */
   postAgent?(session_id: string, text: string): Promise<void>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
@@ -1035,17 +1043,52 @@ export function createAssist(deps: AssistDeps): Assist {
     return st.length > 70 ? `${st.slice(0, 69)}…` : st;
   }
 
+  function overlordInfo(): { machine_name: string; agent_name?: string } {
+    const machine = (deps.machineName ? deps.machineName() : os.hostname()).trim() || "main machine";
+    const agent = (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME).trim();
+    return { machine_name: machine, ...(agent ? { agent_name: agent } : {}) };
+  }
+
   async function talkTargets(missionId?: string): Promise<TalkTarget[]> {
     const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
     const out: TalkTarget[] = [];
-    if (missionId) out.push({ to: "mission", name: "Mission agent", kind: "mission", recommended: true });
-    for (const m of machines) if (m.online) { const job = jobLine(m, missionId); out.push({ to: `machine:${m.node}`, name: `${friendlyMachineName(m.name, m.node)} agent`, kind: "machine", node: m.node, online: true, label: friendlyMachineName(m.name, m.node), ...(job ? { job } : {}) }); }
+    const ol = overlordInfo();
+    if (missionId) out.push({ to: "mission", name: "Mission agent", kind: "mission", recommended: true, machine_name: ol.machine_name });
+    for (const m of machines) if (m.online) {
+      const job = jobLine(m, missionId);
+      const label = friendlyMachineName(m.name, m.node);
+      const agentName = m.agent_name?.trim();
+      out.push({
+        to: `machine:${m.node}`,
+        name: `${label} agent`,
+        kind: "machine",
+        node: m.node,
+        online: true,
+        label,
+        machine_name: label,
+        ...(agentName ? { agent_name: agentName } : {}),
+        ...(job ? { job } : {}),
+      });
+    }
     return out;
   }
 
   async function offlineTargets(): Promise<TalkTarget[]> {
     const machines = deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
-    return machines.filter((m) => !m.online).map((m) => ({ to: `machine:${m.node}`, name: `${friendlyMachineName(m.name, m.node)} agent`, kind: "machine" as const, node: m.node, online: false, label: friendlyMachineName(m.name, m.node) }));
+    return machines.filter((m) => !m.online).map((m) => {
+      const label = friendlyMachineName(m.name, m.node);
+      const agentName = m.agent_name?.trim();
+      return {
+        to: `machine:${m.node}`,
+        name: `${label} agent`,
+        kind: "machine" as const,
+        node: m.node,
+        online: false,
+        label,
+        machine_name: label,
+        ...(agentName ? { agent_name: agentName } : {}),
+      };
+    });
   }
 
   async function history(screen: AssistScreen, missionId?: string, explicitSessionId?: string): Promise<AssistMessage[]> {
@@ -1065,5 +1108,5 @@ export function createAssist(deps: AssistDeps): Assist {
       data[session_id] = list.slice(-KEEP);
       await save(data);
     });
-  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, postAgent };
+  return { ask, history, working, newChat, newChatInfo, currentSessionId, talkTargets, offlineTargets, overlordInfo, postAgent };
 }

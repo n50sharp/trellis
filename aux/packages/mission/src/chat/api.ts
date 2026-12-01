@@ -24,6 +24,10 @@ import { isChatKind, projectChat, taskPicture, type ChatActionName, type ChatCon
 /** An E31 task as the chat needs it. */
 export interface ChatTask extends ChatTaskInfo {
   app?: Record<string, unknown> | null;
+  /** R89: the agent profile name that answers for this task, when known. */
+  agent_name?: string;
+  /** R89: the friendly machine name this task runs on, when known. */
+  machine_name?: string;
 }
 
 /** The E31 queue (FleetTasks from @trellis/fleet/queue, adapted). */
@@ -62,6 +66,12 @@ export interface MissionChatOptions {
   newMsgId?: () => string;
   /** This machine's node id (R45): a task assigned/claimed as minion:<this id> runs on the main machine. */
   selfNode?: () => string | undefined;
+  /** R89: friendly name of the overlord/main machine, when known. */
+  selfName?: () => string | undefined;
+  /** R89: look up a friendly machine name for a minion node id. */
+  machineName?: (node: string) => string | undefined;
+  /** R89: look up the agent profile name for a task, when known. */
+  agentName?: (task: ChatTask) => string | undefined;
   /** R45: steer a task running on the main machine (its own runner; the core cannot send to itself). */
   localSteer?: (p: { task_id: string; text: string; by: string }) => Promise<unknown>;
 }
@@ -78,6 +88,10 @@ export interface ChatAgent {
   title: string;
   state: string;
   running: boolean;
+  /** R89: the agent profile name that answers for this task, when known. */
+  agent_name?: string;
+  /** R89: the friendly machine name this task runs on, when known. */
+  machine_name?: string;
 }
 
 export const CHAT_ACTIONS: readonly ChatActionName[] = ["approve", "deny", "redirect", "ask", "dismiss"];
@@ -155,6 +169,10 @@ export class MissionChat {
   private agentOf(t: ChatTask): ChatAgent {
     const main = this.isMain(t);
     const node = main ? null : minionNode(taskMinion(t));
+    const agentName = (t.agent_name ?? this.o.agentName?.(t) ?? "").trim();
+    const machineName = main
+      ? (this.o.selfName?.() ?? "").trim()
+      : (t.machine_name ?? (node ? this.o.machineName?.(node) : undefined) ?? node ?? "").trim();
     return {
       to: `task:${t.task_id}`,
       // capability:<c> with no minion that claimed it yet: no machine is running it, so none is named
@@ -165,6 +183,8 @@ export class MissionChat {
       title: t.instruction ?? t.task_id,
       state: t.state,
       running: t.state === "running",
+      ...(agentName ? { agent_name: agentName } : {}),
+      ...(machineName ? { machine_name: machineName } : {}),
     };
   }
 

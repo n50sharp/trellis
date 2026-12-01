@@ -86,7 +86,11 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
     try {
       if (!deps.owner(req)) throw new AssistError("E_UNAUTHENTICATED", "login required");
       const mission = url.searchParams.get("mission_id") || undefined;
-      send(res, 200, { targets: deps.assist.talkTargets ? await deps.assist.talkTargets(mission) : [], offline: deps.assist.offlineTargets ? await deps.assist.offlineTargets() : [] });
+      send(res, 200, {
+        targets: deps.assist.talkTargets ? await deps.assist.talkTargets(mission) : [],
+        offline: deps.assist.offlineTargets ? await deps.assist.offlineTargets() : [],
+        ...(deps.assist.overlordInfo ? { overlord: deps.assist.overlordInfo() } : {}),
+      });
     } catch (e) {
       const code = (e as { code?: string }).code ?? "E_INTERNAL";
       send(res, STATUS[code] ?? 500, { error: { code, message: (e as Error).message } });
