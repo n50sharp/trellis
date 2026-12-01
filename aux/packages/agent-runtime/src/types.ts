@@ -81,6 +81,8 @@ export interface TurnRunParams {
   trigger?: string;
   /** The mission task this turn works on (mission_finding reports for it). Set by the node, never the model. */
   mission?: { mission_id: string; task_id: string; pane_id?: string };
+  /** R87: wall-time limit for this turn in seconds; replaces the agent's own caps.wall_s. Plain chat turns send none. */
+  wall_s?: number;
 }
 
 /** `turn.steer`: owner text for a running turn (next model call) or a follow-up for the next turn. */

@@ -154,6 +154,8 @@ interface ActiveTurnState {
   sentAgentStart: boolean;
   cancelled: boolean;
   wallCapHit: boolean;
+  /** R87: this turn's wall-time limit in seconds: `turn.run` wall_s when the caller gave one, else the profile's caps.wall_s. */
+  wallS?: number;
   capHit?: { reason: "turn_cap" | "tool_cap" | "token_cap" | "wall_cap"; detail: string };
   clarifyText?: string;
   errorResult?: { code: string; class?: string; message: string; hint: string; details?: Record<string, unknown> };
@@ -439,6 +441,7 @@ export class AgentRuntime {
                 turnId: active.turnId,
                 sessionId: active.sessionId,
                 startedAt: active.startedAt,
+                wallS: active.wallS,
                 abortController: active.abortController,
                 turnUsage: active.turnUsage,
                 childAborts: active.childAborts,
@@ -967,10 +970,10 @@ export class AgentRuntime {
         if (!turn) return undefined;
 
         const caps = this.profile.caps;
-        if (caps?.wall_s !== undefined && (Date.now() - turn.startedAt) / 1000 >= caps.wall_s) {
+        if (turn.wallS !== undefined && (Date.now() - turn.startedAt) / 1000 >= turn.wallS) {
           turn.wallCapHit = true;
-          turn.capHit = { reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` };
-          return { block: true, reason: `E_CAP_REACHED wall time cap (${caps.wall_s}s) reached`, terminate: true };
+          turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
+          return { block: true, reason: `E_CAP_REACHED wall time cap (${turn.wallS}s) reached`, terminate: true };
         }
         if (caps?.tool_calls !== undefined && turn.toolCallsStarted >= caps.tool_calls) {
           turn.capHit = {
@@ -996,9 +999,9 @@ export class AgentRuntime {
           return { action: "end" };
         }
         const caps = this.profile.caps;
-        if (caps?.wall_s !== undefined && (Date.now() - turn.startedAt) / 1000 >= caps.wall_s) {
+        if (turn.wallS !== undefined && (Date.now() - turn.startedAt) / 1000 >= turn.wallS) {
           turn.wallCapHit = true;
-          turn.capHit = { reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` };
+          turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
           return { action: "end" };
         }
         const inputCap = this.turnInputCapOf(turn.effectiveModel);
@@ -1501,6 +1504,8 @@ export class AgentRuntime {
       turnId: params.turn_id,
       sessionId: params.session_id,
       startedAt: Date.now(),
+      // R87: a turn.run wall_s (a mission task sizes it to its steps) wins over the profile's flat caps.wall_s.
+      wallS: typeof params.wall_s === "number" && Number.isFinite(params.wall_s) ? params.wall_s : this.profile.caps?.wall_s,
       abortController: new AbortController(),
       effectiveModel,
       turnsUsed: 0,
@@ -1535,14 +1540,15 @@ export class AgentRuntime {
 
     let wallTimer: NodeJS.Timeout | undefined;
     const caps = this.profile.caps;
-    if (caps?.wall_s !== undefined && caps.wall_s > 0) {
+    const wallS = turn.wallS;
+    if (wallS !== undefined && wallS > 0) {
       wallTimer = setTimeout(() => {
         turn.wallCapHit = true;
-        turn.capHit = { reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` };
+        turn.capHit = { reason: "wall_cap", detail: `wall time cap (${wallS}s) reached` };
         turn.abortController.abort();
         for (const abortChild of turn.childAborts) abortChild();
         session.agent.abort();
-      }, caps.wall_s * 1000);
+      }, wallS * 1000);
       wallTimer.unref();
     }
 
@@ -1665,9 +1671,9 @@ export class AgentRuntime {
       // Immediate cap checks before invoking model
       if (caps?.turns !== undefined && caps.turns <= 0) {
         turn.capHit = { reason: "turn_cap", detail: `turns cap (${caps.turns}) reached` };
-      } else if (caps?.wall_s !== undefined && caps.wall_s <= 0) {
+      } else if (turn.wallS !== undefined && turn.wallS <= 0) {
         turn.wallCapHit = true;
-        turn.capHit = { reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` };
+        turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
       }
 
       if (!turn.capHit) {

@@ -28,6 +28,8 @@ export interface ParentTurnHandle {
   turnId: string;
   sessionId: string;
   startedAt: number;
+  /** R87: the parent turn's effective wall limit (turn.run wall_s, else the profile's caps.wall_s). */
+  wallS?: number;
   abortController: AbortController;
   turnUsage: TurnUsageSummary;
   childAborts: Set<() => void>;
@@ -105,6 +107,8 @@ async function runOneChild(
   opts: { ctx: RunContext; toolsets?: string[]; signal: AbortSignal },
 ): Promise<DelegateChildResult> {
   const { parentTurn, caps } = deps;
+  // R87: the parent turn's effective wall (turn.run wall_s when given), not the profile's flat cap.
+  const wallS = parentTurn.wallS ?? caps?.wall_s;
   const childId = `${parentTurn.turnId}:c${index + 1}:${randomUUID().slice(0, 8)}`;
   const childSessionId = `${parentTurn.sessionId}:delegate:${childId}`;
   deps.childSessions.add(childSessionId);
@@ -205,8 +209,8 @@ async function runOneChild(
         if (childAc.signal.aborted) {
           return { block: true, reason: "E_STOPPED delegation cancelled", terminate: true };
         }
-        if (caps?.wall_s !== undefined && (Date.now() - parentTurn.startedAt) / 1000 >= caps.wall_s) {
-          const detail = `wall time cap (${caps.wall_s}s) reached`;
+        if (wallS !== undefined && (Date.now() - parentTurn.startedAt) / 1000 >= wallS) {
+          const detail = `wall time cap (${wallS}s) reached`;
           parentTurn.setCapHit({ reason: "wall_cap", detail });
           return { block: true, reason: `E_CAP_REACHED ${detail}`, terminate: true };
         }
@@ -221,8 +225,8 @@ async function runOneChild(
       },
       finishTurn: async (turnCtx) => {
         if (childAc.signal.aborted) return { action: "end" };
-        if (caps?.wall_s !== undefined && (Date.now() - parentTurn.startedAt) / 1000 >= caps.wall_s) {
-          parentTurn.setCapHit({ reason: "wall_cap", detail: `wall time cap (${caps.wall_s}s) reached` });
+        if (wallS !== undefined && (Date.now() - parentTurn.startedAt) / 1000 >= wallS) {
+          parentTurn.setCapHit({ reason: "wall_cap", detail: `wall time cap (${wallS}s) reached` });
           return { action: "end" };
         }
         if (parentTurn.turnUsage.input >= deps.inputCap) {

@@ -76,6 +76,8 @@ export interface MissionTurnRequest {
   pane_id: string;
   mission_id: string;
   task_id: string;
+  /** R87: this turn's time limit in seconds (about 10 minutes per owner step, at most 60); none keeps the agent's own limit. */
+  wall_s?: number;
 }
 
 export interface MissionTurnOutcome {

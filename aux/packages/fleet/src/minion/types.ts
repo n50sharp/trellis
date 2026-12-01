@@ -46,6 +46,8 @@ export interface TurnRequest {
   text: string;
   model?: string;
   skills?: string[];
+  /** R87: this turn's wall-time limit in seconds (aux.v1 turn.run wall_s). Absent: the agent's own default applies. */
+  wall_s?: number;
   /** Always "fleet": the agent runtime fences fleet-delivered text as untrusted. */
   trigger: string;
 }

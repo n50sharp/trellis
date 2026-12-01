@@ -25,6 +25,8 @@ import { generateUuidV7 } from "./uuidv7.ts";
 export interface TaskHookResult {
   /** Replaces the turn text (default: the task body). */
   text?: string;
+  /** R87: this turn's wall-time limit in seconds; passed to the agent as turn.run wall_s. */
+  wall_s?: number;
   /** Block the task instead of running it (e.g. a wrapper finds its app missing). */
   block?: string;
 }
@@ -352,6 +354,7 @@ export class TaskRunner {
     e.state = "running";
     const ctx: TaskContext = { agent: e.agent, session_id: e.session_id, report: this.report, signal: e.abort.signal };
     let text = turnText(task.body);
+    let wall_s: number | undefined;
     for (const hook of [...globalHooks, ...this.#hooks]) {
       let out: void | TaskHookResult;
       try {
@@ -366,6 +369,7 @@ export class TaskRunner {
         return;
       }
       if (typeof out?.text === "string") text = out.text;
+      if (typeof out?.wall_s === "number" && Number.isFinite(out.wall_s) && out.wall_s > 0) wall_s = out.wall_s;
     }
     if (e.cancelled) {
       await this.#finish(e, "blocked", () => this.report.blocked(task.task_id, BLOCK_CANCELLED));
@@ -379,6 +383,7 @@ export class TaskRunner {
         turn_id: generateUuidV7(),
         text,
         trigger: "fleet",
+        ...(wall_s !== undefined ? { wall_s } : {}),
         ...(task.model ? { model: task.model } : {}),
         ...(task.skills && task.skills.length > 0 ? { skills: task.skills } : {}),
       });

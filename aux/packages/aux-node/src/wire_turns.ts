@@ -40,6 +40,8 @@ export interface TurnOptions {
   model?: string;
   /** The mission task this turn works on (mission_finding reports for it). */
   mission?: { mission_id: string; task_id: string; pane_id?: string };
+  /** R87: this turn's time limit in seconds (chat.send wall_s -> turn.run wall_s); none keeps the agent's own limit. */
+  wall_s?: number;
   /** Sees every event of this turn, in order, before the turn resolves. */
   onEvent?: (ev: TurnEvent) => void;
 }
@@ -133,6 +135,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
         ...(opts?.session_id ? { session_id: opts.session_id } : {}),
         ...(opts?.model ? { model: opts.model } : {}),
         ...(opts?.mission ? { mission: opts.mission } : {}),
+        ...(opts?.wall_s !== undefined ? { wall_s: opts.wall_s } : {}),
       });
       return new Promise<TurnOutcome>((resolve, reject) => {
         const w: Waiter = { text: "", resolve, reject, ...(opts?.onEvent ? { onEvent: opts.onEvent } : {}) };
@@ -231,7 +234,7 @@ function isMissingAgent(err: unknown): boolean {
 export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "listAgents" | "steer">): AgentsPort {
   return {
     listAgents: async () => (await turns.listAgents()).map((agent) => ({ agent })),
-    runTurn: (req: FleetTurnRequest) => turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}) }),
+    runTurn: (req: FleetTurnRequest) => turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}), ...(req.wall_s !== undefined ? { wall_s: req.wall_s } : {}) }),
     cancelTurn: (agent, session_id) => turns.cancel(agent, session_id),
     steerTurn: (agent, session_id, text, by) => turns.steer(agent, session_id, text, by),
   };
@@ -278,6 +281,7 @@ export function missionAgentPort(
       const out = await turns.turn(req.agent, req.text, {
         session_id: req.session_id,
         ...(req.model ? { model: req.model } : {}),
+        ...(req.wall_s !== undefined ? { wall_s: req.wall_s } : {}),
         mission: { mission_id: req.mission_id, task_id: req.task_id, ...(req.pane_id ? { pane_id: req.pane_id } : {}) },
         onEvent,
       });

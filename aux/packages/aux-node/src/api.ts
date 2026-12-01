@@ -89,6 +89,31 @@ function optionalString(obj: Record<string, unknown>, key: string): string | und
   return v.trim().length > 0 ? v : undefined;
 }
 
+/** R87: the longest turn time limit chat.send accepts from a caller (60 minutes, the mission task maximum). */
+export const MAX_TURN_WALL_S = 3600;
+
+/** R87: a caller's wall_s for one turn: a positive number of seconds, at most MAX_TURN_WALL_S; anything else is ignored. */
+export function turnWallSeconds(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined;
+  return Math.min(Math.floor(v) || 1, MAX_TURN_WALL_S);
+}
+
+/** The aux.v1 turn.run params for one chat.send turn (R87: wall_s only when the caller gave a valid one). */
+export function chatTurnParams(a: {
+  session_id: string;
+  turn_id: string;
+  text: string;
+  model?: string;
+  mission?: { mission_id: string; task_id: string; pane_id?: string };
+  wall_s?: number;
+}): Record<string, unknown> {
+  const params: Record<string, unknown> = { session_id: a.session_id, turn_id: a.turn_id, text: a.text };
+  if (a.model !== undefined) params.model = a.model;
+  if (a.mission) params.mission = a.mission;
+  if (a.wall_s !== undefined) params.wall_s = a.wall_s;
+  return params;
+}
+
 interface SubscriptionFilter {
   agent?: string;
   session_id?: string;
@@ -308,6 +333,8 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       const model = optionalString(p, "model");
       const session_id = optionalString(p, "session_id") ?? generateUuidV7();
       const turn_id = generateUuidV7();
+      // R87: a mission task asks for a longer turn (about 10 minutes per step); plain chat sends none.
+      const wall_s = turnWallSeconds(p["wall_s"]);
       // A mission task turn: the node (fleet mission runner), never the model, says which task it works on.
       const missionP = p["mission"];
       const mission =
@@ -341,15 +368,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
       activeTurns.set(turn_id, activeTurn);
 
       ctx.afterResponse(() => {
-        const turnParams: Record<string, unknown> = {
-          session_id,
-          turn_id,
-          text,
-        };
-        if (model !== undefined) {
-          turnParams.model = model;
-        }
-        if (mission) turnParams.mission = mission;
+        const turnParams = chatTurnParams({ session_id, turn_id, text, ...(model !== undefined ? { model } : {}), ...(mission ? { mission } : {}), ...(wall_s !== undefined ? { wall_s } : {}) });
         running.peer
           .call<Record<string, unknown>>("turn.run", turnParams, { timeoutMs: 0 })
           .then(

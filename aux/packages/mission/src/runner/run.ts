@@ -70,6 +70,31 @@ export interface MissionRunnerOptions {
   node?: string;
   /** R68: how long a clean-up step waits for the mission's other tasks on this machine to end (default 10 minutes). */
   cleanupWaitMs?: number;
+  /** R87: the agent's own turn time limit in seconds (its toml caps.wall_s); a mission task never gets less. Default 600. */
+  agentWallS?: number;
+}
+
+/** R87: a mission task gets about 10 minutes per step. */
+export const MISSION_WALL_PER_STEP_S = 600;
+/** R87: ...and at most 60 minutes. */
+export const MISSION_WALL_MAX_S = 3600;
+/** R87: the agent's usual turn time limit (caps.wall_s 600) when the node does not say. */
+export const DEFAULT_AGENT_WALL_S = 600;
+
+/** R87: how many of the owner's steps a task body holds, not counting the clean-up step this machine does itself. */
+export function missionStepCount(body: Record<string, unknown>): number {
+  const all = strList(body["steps"]);
+  return body["cleanup_last"] === true ? Math.max(0, all.length - 1) : all.length;
+}
+
+/**
+ * R87: the turn time limit (seconds) for a mission task of `steps` steps: about 10 minutes per step, never less than the
+ * agent's own limit, at most 60 minutes. A task with no steps list (steps 0) returns undefined: the agent keeps its default.
+ */
+export function missionWallSeconds(steps: number, agentWallS: number = DEFAULT_AGENT_WALL_S): number | undefined {
+  if (!Number.isFinite(steps) || steps <= 0) return undefined;
+  const own = Number.isFinite(agentWallS) && agentWallS > 0 ? agentWallS : DEFAULT_AGENT_WALL_S;
+  return Math.min(Math.max(Math.floor(steps) * MISSION_WALL_PER_STEP_S, own), Math.max(MISSION_WALL_MAX_S, own));
 }
 
 interface Run {
@@ -492,9 +517,12 @@ export class MissionRunner {
     };
     let out;
     try {
+      // R87: the turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
+      const wall_s = missionWallSeconds(missionStepCount(chatBodyOf(run.task)), this.#o.agentWallS);
       out = await this.#o.agent.runTurn(
         {
           ...req,
+          ...(wall_s !== undefined ? { wall_s } : {}),
           tools: [...MISSION_TOOLS],
           pane_id: run.pane_id,
           mission_id: run.mission_id,

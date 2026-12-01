@@ -1131,14 +1131,15 @@
         "text": "string",
         "model": "string?",
         "skills": "[string]?",
-        "trigger": "string?"
+        "trigger": "string?",
+        "wall_s": "int?"
       },
       "result": {
         "stop_reason": "end|tool_cap|turn_cap|token_cap|wall_cap|cancelled|error|clarify",
         "usage": "{input, output, cache_read, cache_write, cost}",
         "text": "string?"
       },
-      "notes": "the agent streams event notifications while it runs; clarify ends the turn with the question as the last assistant message"
+      "notes": "the agent streams event notifications while it runs; clarify ends the turn with the question as the last assistant message; wall_s (R87, optional) is this turn's wall-time limit in seconds and replaces the agent's own caps.wall_s, a mission task sends about 10 minutes per step (at most 60 minutes), plain chat turns send none"
     },
     "turn.cancel": {
       "from": "aux",
