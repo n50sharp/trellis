@@ -58,6 +58,7 @@ import { handleAudit, type AuditDeps } from "../trust/audit.ts";
 import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "./version.ts";
 import { nodeContextMeter, type ContextMeterPort } from "./context_meter.ts";
+import { sendStaticFile } from "./static_send.ts";
 
 const FLOW_PAGES: Record<string, string> = {
   welcome: "/mission/static/welcome.html",
@@ -137,7 +138,7 @@ function sendServiceError(res: http.ServerResponse, err: unknown): void {
 function serveStaticFile(
   rootDir: string,
   relPath: string,
-  method: string | undefined,
+  req: http.IncomingMessage,
   res: http.ServerResponse,
 ): void {
   const cleanRel = relPath === "" || relPath === "/" ? "index.html" : relPath.replace(/^\/+/, "");
@@ -166,14 +167,10 @@ function serveStaticFile(
 
   const ext = path.extname(resolvedTarget).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-  const data = fs.readFileSync(resolvedTarget);
-  res.writeHead(200, {
-    "Content-Type": contentType,
-    "Content-Length": String(data.byteLength),
-    "Cache-Control": "no-cache",
-    "X-Content-Type-Options": "nosniff",
-  });
-  res.end(method === "HEAD" ? undefined : data);
+  // R82-C4: ETag/304 and gzip live in static_send.ts.
+  if (!sendStaticFile(req, res, resolvedTarget, contentType)) {
+    sendError(res, 404, "E_NOT_FOUND", "not found");
+  }
 }
 
 async function readJsonBody(req: http.IncomingMessage, allowEmpty = false): Promise<Record<string, unknown>> {
@@ -748,11 +745,11 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         : pathname.slice("/mission/".length);
 
       if (staticSub.startsWith("theme/")) {
-        serveStaticFile(themeDir, staticSub.slice("theme/".length), method, res);
+        serveStaticFile(themeDir, staticSub.slice("theme/".length), req, res);
         return true;
       }
 
-      serveStaticFile(staticDir, staticSub, method, res);
+      serveStaticFile(staticDir, staticSub, req, res);
       return true;
     } catch (err) {
       if (!res.headersSent) {

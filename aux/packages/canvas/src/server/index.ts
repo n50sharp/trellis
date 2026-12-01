@@ -8,6 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { sendStaticFile } from "../../../mission/src/web/static_send.ts";
 import { PaneOverlayCache } from "./cache.ts";
 import { isWindowsPipePath, resolveCanvasSocketPath, resolveCoreEndpoint } from "./config.ts";
 import { SocketCoreBridge } from "./core-bridge.ts";
@@ -85,7 +86,7 @@ function normalizeCanvasPath(pathname: string): string {
   return pathname;
 }
 
-function serveStaticFile(staticDir: string, reqPath: string, res: http.ServerResponse): void {
+function serveStaticFile(staticDir: string, reqPath: string, req: http.IncomingMessage, res: http.ServerResponse): void {
   const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
   if (!rel || rel.includes("\0")) {
     sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
@@ -112,14 +113,10 @@ function serveStaticFile(staticDir: string, reqPath: string, res: http.ServerRes
 
   const ext = path.extname(resolvedTarget).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-  const data = fs.readFileSync(resolvedTarget);
-  res.writeHead(200, {
-    "Content-Type": contentType,
-    "Content-Length": String(data.byteLength),
-    "Cache-Control": "no-cache",
-    "X-Content-Type-Options": "nosniff",
-  });
-  res.end(data);
+  // R82-C4: ETag/304 and gzip live in mission/src/web/static_send.ts.
+  if (!sendStaticFile(req, res, resolvedTarget, contentType)) {
+    sendJson(res, 404, { error: { code: "E_NOT_FOUND", message: "not found" } });
+  }
 }
 
 function parseWatchProfile(raw: string | null, fallback: WatchProfile): WatchProfile {
@@ -286,7 +283,7 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
         return true;
       }
 
-      serveStaticFile(staticDir, pathname, res);
+      serveStaticFile(staticDir, pathname, req, res);
       return true;
   };
 

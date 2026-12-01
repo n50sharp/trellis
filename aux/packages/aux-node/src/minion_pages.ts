@@ -13,6 +13,7 @@ import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
+import { sendStaticFile } from "../../mission/src/web/static_send.ts";
 import { parseTomlSubset } from "./config.ts";
 import { nodeLearnHttp } from "./wire_learn.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
@@ -191,31 +192,21 @@ async function readJson(req: http.IncomingMessage, max = 16 * 1024): Promise<Rec
   }
 }
 
-function sendFile(file: string, method: string, res: http.ServerResponse): void {
-  let data: Buffer;
-  try {
-    data = fs.readFileSync(file);
-  } catch {
+// R82-C4: ETag/304 and gzip live in mission/src/web/static_send.ts.
+function sendFile(file: string, req: http.IncomingMessage, res: http.ServerResponse): void {
+  if (!sendStaticFile(req, res, file, MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream")) {
     plain(res, 404, "E_NOT_FOUND", "not found");
-    return;
   }
-  res.writeHead(200, {
-    "Content-Type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream",
-    "Content-Length": String(data.byteLength),
-    "Cache-Control": "no-cache",
-    "X-Content-Type-Options": "nosniff",
-  });
-  res.end(method === "HEAD" ? undefined : data);
 }
 
-function sendUnder(root: string, rel: string, method: string, res: http.ServerResponse): void {
+function sendUnder(root: string, rel: string, req: http.IncomingMessage, res: http.ServerResponse): void {
   const base = path.resolve(root);
   const target = path.resolve(base, rel);
   if (rel.includes("\0") || !target.startsWith(base + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
     plain(res, 404, "E_NOT_FOUND", "not found");
     return;
   }
-  sendFile(target, method, res);
+  sendFile(target, req, res);
 }
 
 function isBrowserExtAllowedPath(pathname: string): boolean {
@@ -351,7 +342,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
     }
     if (pathname === "/get/trellis-browser-ext.zip" && (method === "GET" || method === "HEAD")) {
-      return sendFile(extZipPath, method, res);
+      return sendFile(extZipPath, req, res);
     }
     if (pathname === "/mission/api/version") {
       if (method !== "GET" && method !== "HEAD") return plain(res, 405, "E_BAD_REQUEST", "method not allowed");
@@ -395,14 +386,14 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
 
     const sub = pathname.startsWith("/mission/static/") ? pathname.slice("/mission/static/".length) : pathname.startsWith("/mission/") ? pathname.slice("/mission/".length) : null;
     if (sub === null) return plain(res, 404, "E_NOT_FOUND", "not found");
-    if (sub.startsWith("theme/")) return sendUnder(themeDir, sub.slice("theme/".length), method, res);
+    if (sub.startsWith("theme/")) return sendUnder(themeDir, sub.slice("theme/".length), req, res);
     if (sub === "operate.html" || sub === "minion-operate.html") {
       // Before setup is complete the Operation page forwards to the current step page.
       const flow = await ui.flow();
       if (!flow.setup_complete) return redirect(res, STEP_PAGE[flow.step] ?? STEP_PAGE.welcome!);
     }
     const file = Object.prototype.hasOwnProperty.call(PAGES, sub) ? PAGES[sub] : undefined;
-    if (file) return sendFile(path.join(MINION_UI_FILES.has(file) ? MINION_UI_DIR : staticDir, file), method, res);
+    if (file) return sendFile(path.join(MINION_UI_FILES.has(file) ? MINION_UI_DIR : staticDir, file), req, res);
     // An overlord-only page (mission setup, team) is not on a minion: send the person to where they belong.
     if (sub.endsWith(".html")) return redirect(res, "/mission/");
     return plain(res, 404, "E_NOT_FOUND", "not found");
