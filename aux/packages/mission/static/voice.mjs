@@ -13,6 +13,46 @@ const VAD_WHILE_SPEAKING = { positiveSpeechThreshold: 0.8, negativeSpeechThresho
 const BARGE_MIN_SPEECH_MS = 250;
 const VAD_FRAME_MS = 32;
 const INTERRUPTED_LABEL = "(interrupted)";
+const ACK_DELAY_MS = 3000;
+const ACK_EN = "Working on it.";
+const ACK_ZH = "正在处理。";
+const VOICED_HANGOVER_MS = 700;
+const RECOVERY_TIMEOUT_MS = 30_000;
+const SNAPSHOT_MAX_AGE_MS = 5000;
+const ANNOUNCEMENT_MAX_AGE_MS = 2 * 60 * 1000;
+const MAX_ANNOUNCEMENT_RETRIES = 1;
+
+/**
+ * Return true only when all five speech-timing guards are false and the snapshot is at most 5 s old.
+ * @param {object} snapshot
+ * @param {number} [nowMs]
+ * @returns {boolean}
+ */
+export function isSpeechTimingQuiet(snapshot, nowMs = Date.now()) {
+  if (!snapshot || typeof snapshot.at !== "number") return false;
+  if (nowMs - snapshot.at > SNAPSHOT_MAX_AGE_MS) return false;
+  return !snapshot.ownerSpeaking
+    && !snapshot.playbackActive
+    && !snapshot.replyPending
+    && !snapshot.utteranceBeingSent
+    && !snapshot.toolRunning;
+}
+
+function detectLang(text, hint) {
+  if (typeof hint === "string" && hint.toLowerCase().startsWith("zh")) return "zh";
+  return /[\u4e00-\u9fff]/.test(String(text || "")) ? "zh" : "en";
+}
+
+function pickBrowserVoice(voices, targetLang) {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+  const prefix = targetLang === "zh" ? "zh" : "en";
+  const matching = voices.filter((v) => String(v?.lang || "").toLowerCase().startsWith(prefix));
+  if (matching.length === 0) return null;
+  if (targetLang === "zh") {
+    return matching.find((v) => String(v.lang).toLowerCase() === "zh-cn") || matching[0];
+  }
+  return matching.find((v) => v.default) || matching.find((v) => String(v.lang).toLowerCase() === "en-us") || matching[0];
+}
 
 /**
  * Convert Float32 [-1, 1] mono PCM samples into base64 little-endian Int16 PCM.
@@ -179,6 +219,10 @@ function plainReason(err, fallback = "Voice error") {
  * @param {typeof WebSocket} [opts.WebSocket]
  * @param {typeof AudioContext} [opts.AudioContext]
  * @param {SpeechSynthesis} [opts.speechSynthesis] browser voice the panel speaks replies with (cancelled on barge-in)
+ * @param {typeof SpeechSynthesisUtterance} [opts.SpeechSynthesisUtterance]
+ * @param {() => number} [opts.now]
+ * @param {typeof setTimeout} [opts.setTimeout]
+ * @param {typeof clearTimeout} [opts.clearTimeout]
  * @param {(info: {text: string, heard: string|null}) => void} [opts.onInterrupted] the owner talked over a reply
  */
 export function createVoice({
@@ -193,6 +237,10 @@ export function createVoice({
   WebSocket: WebSocketCtor = globalThis.WebSocket,
   AudioContext: AudioContextCtor = globalThis.AudioContext || globalThis.webkitAudioContext,
   speechSynthesis: synth = win?.speechSynthesis ?? null,
+  SpeechSynthesisUtterance: UtteranceCtor = win?.SpeechSynthesisUtterance ?? globalThis.SpeechSynthesisUtterance ?? null,
+  now = () => Date.now(),
+  setTimeout: setTimer = win?.setTimeout?.bind(win) ?? globalThis.setTimeout,
+  clearTimeout: clearTimer = win?.clearTimeout?.bind(win) ?? globalThis.clearTimeout,
   onInterrupted,
 } = {}) {
   let state = "off";
@@ -223,6 +271,22 @@ export function createVoice({
   let startedWhileSpeaking = false;
   let loudMs = 0;
 
+  // Working-on-it ack, tool status, and SpeechTiming state
+  const internalUtterances = new WeakSet();
+  let ackTimer = null;
+  let announceTimer = null;
+  let recoveryTimer = null;
+  let awaitingReply = false;
+  let toolRunning = false;
+  let ownerSpeakingRaw = false;
+  let speechStartAt = 0;
+  let lastVoicedAt = 0;
+  let utteranceBeingSent = false;
+  let uttSentAt = 0;
+  let announcementQueue = [];
+  let activeAnnouncement = null;
+  const receipts = { deferred: [], interrupted: [], spoken: [] };
+
   const player = createVoicePlayer({
     AudioContext: AudioContextCtor,
     sampleRate: 24000,
@@ -231,10 +295,19 @@ export function createVoice({
       if (state === "speaking" && !stopped) {
         setState(muted ? "muted" : "listening");
       }
+      maybeSpeakAnnouncement();
     },
   });
 
+  function pruneStaleSynth(t = now()) {
+    if (synthRecords.length === 0) return;
+    const before = synthRecords.length;
+    synthRecords = synthRecords.filter((r) => t - r.at < RECOVERY_TIMEOUT_MS);
+    if (synthRecords.length !== before) refreshEcho();
+  }
+
   function isSpeaking() {
+    pruneStaleSynth();
     return player.isPlaying || synthRecords.length > 0;
   }
 
@@ -261,15 +334,18 @@ export function createVoice({
     const original = synth.speak;
     const wrapped = function speak(u) {
       if (u && typeof u === "object") {
-        const rec = { u, gen: synthGen, done: false, prevEnd: u.onend, prevErr: u.onerror };
+        const rec = { u, gen: synthGen, at: now(), done: false, prevEnd: u.onend, prevErr: u.onerror };
         synthRecords.push(rec);
         u.onend = (ev) => {
           if (rec.done) return;
           rec.done = true;
           synthRecords = synthRecords.filter((r) => r !== rec);
-          if (rec.gen === synthGen && typeof u.text === "string" && u.text) lastHeard = u.text;
+          if (rec.gen === synthGen && !internalUtterances.has(u) && typeof u.text === "string" && u.text) {
+            lastHeard = u.text;
+          }
           refreshEcho();
           try { rec.prevEnd?.call(u, ev); } catch {}
+          maybeSpeakAnnouncement();
         };
         u.onerror = (ev) => {
           if (rec.done) return;
@@ -277,6 +353,7 @@ export function createVoice({
           synthRecords = synthRecords.filter((r) => r !== rec);
           refreshEcho();
           try { rec.prevErr?.call(u, ev); } catch {}
+          maybeSpeakAnnouncement();
         };
         refreshEcho();
       }
@@ -401,7 +478,174 @@ export function createVoice({
     } catch {}
   }
 
+  function scheduleTimer(fn, delayMs) {
+    const id = setTimer(fn, delayMs);
+    if (id && typeof id.unref === "function") id.unref();
+    return id;
+  }
+
+  function clearAckTimer() {
+    if (ackTimer !== null) {
+      try { clearTimer(ackTimer); } catch {}
+      ackTimer = null;
+    }
+  }
+
+  function clearTimingTimers() {
+    if (announceTimer !== null) {
+      try { clearTimer(announceTimer); } catch {}
+      announceTimer = null;
+    }
+    if (recoveryTimer !== null) {
+      try { clearTimer(recoveryTimer); } catch {}
+      recoveryTimer = null;
+    }
+  }
+
+  function isOwnerSpeaking(t = now()) {
+    if (ownerSpeakingRaw) {
+      if (speechStartAt > 0 && t - speechStartAt >= RECOVERY_TIMEOUT_MS) {
+        ownerSpeakingRaw = false;
+      } else {
+        return true;
+      }
+    }
+    if (lastVoicedAt > 0 && t - lastVoicedAt < VOICED_HANGOVER_MS) return true;
+    return false;
+  }
+
+  function isUtteranceSending(t = now()) {
+    if (utteranceBeingSent && uttSentAt > 0 && t - uttSentAt >= RECOVERY_TIMEOUT_MS) {
+      utteranceBeingSent = false;
+    }
+    return utteranceBeingSent;
+  }
+
+  function timingSnapshot(t = now()) {
+    return {
+      at: t,
+      ownerSpeaking: isOwnerSpeaking(t),
+      playbackActive: isSpeaking(),
+      replyPending: agentBusy || awaitingReply,
+      utteranceBeingSent: isUtteranceSending(t),
+      toolRunning,
+    };
+  }
+
+  function scheduleAnnouncementCheck(delayMs) {
+    if (stopped) return;
+    if (announceTimer !== null) {
+      try { clearTimer(announceTimer); } catch {}
+    }
+    announceTimer = scheduleTimer(() => {
+      announceTimer = null;
+      maybeSpeakAnnouncement();
+    }, delayMs);
+  }
+
+  function scheduleRecovery(delayMs) {
+    if (stopped) return;
+    if (recoveryTimer !== null) {
+      try { clearTimer(recoveryTimer); } catch {}
+    }
+    recoveryTimer = scheduleTimer(() => {
+      recoveryTimer = null;
+      maybeSpeakAnnouncement();
+    }, delayMs);
+  }
+
+  function maybeSpeakAnnouncement() {
+    if (stopped || activeAnnouncement || announcementQueue.length === 0) return;
+    const t = now();
+    announcementQueue = announcementQueue.filter((item) => t - item.arrivedAt <= ANNOUNCEMENT_MAX_AGE_MS);
+    if (announcementQueue.length === 0) return;
+
+    const snap = timingSnapshot(t);
+    if (!isSpeechTimingQuiet(snap, t)) {
+      const head = announcementQueue[0];
+      if (!head.deferredRecorded) {
+        head.deferredRecorded = true;
+        receipts.deferred.push({ id: head.id, text: head.text, at: t });
+      }
+      if (snap.ownerSpeaking) {
+        if (ownerSpeakingRaw && speechStartAt > 0) {
+          scheduleRecovery(Math.max(1, RECOVERY_TIMEOUT_MS - (t - speechStartAt)));
+        } else if (!ownerSpeakingRaw && lastVoicedAt > 0) {
+          scheduleAnnouncementCheck(Math.max(1, VOICED_HANGOVER_MS - (t - lastVoicedAt)));
+        }
+      } else if (snap.utteranceBeingSent && uttSentAt > 0) {
+        scheduleRecovery(Math.max(1, RECOVERY_TIMEOUT_MS - (t - uttSentAt)));
+      }
+      return;
+    }
+
+    const item = announcementQueue.shift();
+    activeAnnouncement = item;
+    const annLang = detectLang(item.text);
+    const started = speakBrowserLine(item.text, annLang, {
+      internal: true,
+      onAllEnd: () => {
+        if (activeAnnouncement !== item) return;
+        activeAnnouncement = null;
+        receipts.spoken.push({ id: item.id, text: item.text, at: now() });
+        maybeSpeakAnnouncement();
+      },
+      onInterrupted: () => {
+        if (activeAnnouncement === item) activeAnnouncement = null;
+      },
+    });
+    if (!started) {
+      activeAnnouncement = null;
+      maybeSpeakAnnouncement();
+    }
+  }
+
+  function speakBrowserLine(text, speechLang, { internal = true, onAllEnd, onInterrupted: onCut } = {}) {
+    if (!synth || typeof synth.speak !== "function") return false;
+    const sentences = splitSentences(text);
+    if (sentences.length === 0) return false;
+    let chosenVoice = null;
+    if (typeof synth.getVoices === "function") {
+      chosenVoice = pickBrowserVoice(synth.getVoices(), speechLang);
+      if (!chosenVoice) return false;
+    }
+    const genAtStart = synthGen;
+    let remaining = sentences.length;
+    let failed = false;
+    for (const sentence of sentences) {
+      const u = UtteranceCtor
+        ? new UtteranceCtor(sentence)
+        : { text: sentence, lang: "", voice: null, onend: null, onerror: null };
+      u.lang = chosenVoice?.lang || (speechLang === "zh" ? "zh-CN" : "en-US");
+      if (chosenVoice) u.voice = chosenVoice;
+      if (internal) internalUtterances.add(u);
+      u.onend = () => {
+        if (failed || genAtStart !== synthGen) return;
+        remaining -= 1;
+        if (remaining <= 0) onAllEnd?.();
+      };
+      u.onerror = () => {
+        if (failed) return;
+        failed = true;
+        onCut?.();
+      };
+      synth.speak(u);
+    }
+    return true;
+  }
+
   function deliverTranscript(text, langOut, msg) {
+    const clean = String(text ?? "").trim();
+    if (clean) {
+      clearAckTimer();
+      awaitingReply = true;
+      const qLang = detectLang(clean, langOut);
+      ackTimer = scheduleTimer(() => {
+        ackTimer = null;
+        if (stopped || muted || !awaitingReply || isOwnerSpeaking(now()) || isSpeaking()) return;
+        speakBrowserLine(qLang === "zh" ? ACK_ZH : ACK_EN, qLang, { internal: true });
+      }, ACK_DELAY_MS);
+    }
     try {
       onTranscript?.(text, langOut, msg);
     } catch {}
@@ -431,6 +675,14 @@ export function createVoice({
 
   function teardown(nextState = "off", reason) {
     stopped = true;
+    clearAckTimer();
+    clearTimingTimers();
+    awaitingReply = false;
+    toolRunning = false;
+    ownerSpeakingRaw = false;
+    utteranceBeingSent = false;
+    activeAnnouncement = null;
+    announcementQueue = [];
     unwatchLog();
     const currentVad = vad;
     vad = null;
@@ -509,6 +761,7 @@ export function createVoice({
         break;
       }
       case "text": {
+        utteranceBeingSent = false;
         const heard = msg.text || "";
         if (agentBusy && heard.trim()) {
           // Speech never cancels a running agent turn: keep what was heard until the panel is free.
@@ -518,6 +771,7 @@ export function createVoice({
           break;
         }
         deliverTranscript(heard, msg.lang || lang, msg);
+        maybeSpeakAnnouncement();
         break;
       }
       case "pcm": {
@@ -551,11 +805,13 @@ export function createVoice({
         break;
       }
       case "error": {
+        utteranceBeingSent = false;
         const reason = plainReason({ message: msg.message || msg.code }, "Voice error");
         setState("error", reason);
         try {
           onError?.(msg);
         } catch {}
+        maybeSpeakAnnouncement();
         break;
       }
     }
@@ -603,11 +859,14 @@ export function createVoice({
           // Barge-in needs 250 ms of loud speech while Trellis talks, with or without setOptions: vad-web 0.0.31 fires
           // onSpeechStart on the FIRST frame over the bar (~32 ms), so one loud echo frame must not stop the reply.
           if (stopped || muted) return;
+          const p = probs && typeof probs.isSpeech === "number" ? probs.isSpeech : 0;
           if (!isSpeaking()) {
             loudMs = 0;
+            if (ownerSpeakingRaw && p >= VAD_BASE.negativeSpeechThreshold) {
+              lastVoicedAt = now();
+            }
             return;
           }
-          const p = probs && typeof probs.isSpeech === "number" ? probs.isSpeech : 0;
           loudMs = p >= VAD_WHILE_SPEAKING.positiveSpeechThreshold ? loudMs + VAD_FRAME_MS : 0;
           if (loudMs >= BARGE_MIN_SPEECH_MS) bargeIn();
         },
@@ -619,6 +878,11 @@ export function createVoice({
             return;
           }
           startedWhileSpeaking = false;
+          const t = now();
+          ownerSpeakingRaw = true;
+          speechStartAt = t;
+          lastVoicedAt = t;
+          scheduleRecovery(RECOVERY_TIMEOUT_MS);
           setState("hearing you");
         },
         onSpeechEnd: (audioFloat32) => {
@@ -627,11 +891,21 @@ export function createVoice({
           startedWhileSpeaking = false;
           bargedThisSpeech = false;
           if (wasEcho) return; // only Trellis's own voice came back through the speakers
+          const t = now();
+          ownerSpeakingRaw = false;
+          lastVoicedAt = t;
           const pcm16 = float32ToInt16Base64(audioFloat32);
-          if (!pcm16) return;
+          if (!pcm16) {
+            scheduleAnnouncementCheck(VOICED_HANGOVER_MS);
+            return;
+          }
           const id = nextId("utt");
+          utteranceBeingSent = true;
+          uttSentAt = t;
+          scheduleRecovery(RECOVERY_TIMEOUT_MS);
           setState("thinking");
           sendJson({ t: "utt", id, rate: 16000, pcm16 });
+          scheduleAnnouncementCheck(VOICED_HANGOVER_MS);
         },
       });
       if (stopped) {
@@ -708,21 +982,36 @@ export function createVoice({
   function bargeIn() {
     if (stopped || muted || !isSpeaking()) return;
     bargedThisSpeech = true;
+    const t = now();
+    ownerSpeakingRaw = true;
+    speechStartAt = t;
+    lastVoicedAt = t;
+    scheduleRecovery(RECOVERY_TIMEOUT_MS);
+    const hadActiveAnnouncement = Boolean(activeAnnouncement);
     const heard = lastHeard;
     interrupt();
     if (state !== "off" && state !== "error" && state !== "listening") setState("listening");
-    if (lastReply) {
+    if (!hadActiveAnnouncement && lastReply) {
       interruption = { heard };
       markInterruptedBubble();
       try {
         onInterrupted?.({ text: lastReply, heard });
       } catch {}
-    } else {
+    } else if (!hadActiveAnnouncement) {
       interruption = { heard };
     }
   }
 
   function interrupt() {
+    if (activeAnnouncement) {
+      const item = activeAnnouncement;
+      activeAnnouncement = null;
+      receipts.interrupted.push({ id: item.id, text: item.text, at: now() });
+      if (item.retries < MAX_ANNOUNCEMENT_RETRIES) {
+        item.retries += 1;
+        announcementQueue.unshift(item);
+      }
+    }
     player.stop();
     cancelSynth();
     sayTexts.clear();
@@ -741,16 +1030,27 @@ export function createVoice({
     }
   }
 
-  // Hooks the Agent Chat panel calls (voiceCtrl.onReply / onAgentBusy / beforeSend).
+  // Hooks the Agent Chat panel calls (voiceCtrl.onReply / onAgentBusy / onToolStatus / onAnnouncement / beforeSend).
   function onReply(text) {
+    clearAckTimer();
+    awaitingReply = false;
     lastReply = String(text || "") || null;
     lastHeard = null;
     interruption = null;
+    maybeSpeakAnnouncement();
   }
 
   function onAgentBusy(busy) {
     agentBusy = Boolean(busy);
-    if (agentBusy || !waitingText || stopped || releaseTimer) return;
+    if (!agentBusy) {
+      clearAckTimer();
+      awaitingReply = false;
+    }
+    if (agentBusy || !waitingText || stopped) {
+      if (!agentBusy) maybeSpeakAnnouncement();
+      return;
+    }
+    if (releaseTimer) return;
     // Release on the next task, never inside the panel's own emitAgentBusy(false): the panel still has to push and
     // speak the previous reply first, or the held question's answer is never spoken (and shows above the old answer).
     releaseTimer = setTimeout(() => {
@@ -760,6 +1060,44 @@ export function createVoice({
       waitingText = null;
       deliverTranscript(held.text, held.lang, held.msg);
     }, 0);
+  }
+
+  function onToolStatus(name) {
+    if (stopped) return;
+    const clean = name ? String(name).trim() : "";
+    if (clean) {
+      toolRunning = true;
+      const label = `Using ${clean}...`;
+      setState("thinking", label);
+      try {
+        const statusEl = doc?.querySelector?.(".assist-voice-status");
+        if (statusEl) {
+          statusEl.textContent = label;
+          statusEl.hidden = false;
+        }
+      } catch {}
+    } else {
+      toolRunning = false;
+      const fallback = muted
+        ? "muted"
+        : (agentBusy || awaitingReply ? "thinking" : (isSpeaking() ? "speaking" : "listening"));
+      setState(fallback);
+      maybeSpeakAnnouncement();
+    }
+  }
+
+  function onAnnouncement(text) {
+    if (stopped) return;
+    const clean = String(text ?? "").trim();
+    if (!clean) return;
+    announcementQueue.push({
+      id: nextId("ann"),
+      text: clean,
+      arrivedAt: now(),
+      retries: 0,
+      deferredRecorded: false,
+    });
+    maybeSpeakAnnouncement();
   }
 
   // Tell the agent what the owner actually heard of the answer they cut off. Added once.
@@ -781,9 +1119,16 @@ export function createVoice({
     interrupt,
     onReply,
     onAgentBusy,
-    onToolStatus() {},
-    onAnnouncement() {},
+    onToolStatus,
+    onAnnouncement,
     beforeSend,
+    get receipts() {
+      return {
+        deferred: [...receipts.deferred],
+        interrupted: [...receipts.interrupted],
+        spoken: [...receipts.spoken],
+      };
+    },
     get state() {
       return state;
     },
