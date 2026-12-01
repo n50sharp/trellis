@@ -17,6 +17,9 @@ const MODE_PILL = { advisor: "Apprentice", operator: "Operator", supervisor: "Su
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
 
+const FINISHED_SHOWN = 20; // R83: finished tasks on screen at once
+const isFinished = (t) => t.state === "done" || t.state === "blocked";
+
 export function taskStateLabel(state) {
   return STATE_LABEL[state] ?? "Waiting";
 }
@@ -244,6 +247,8 @@ export function mountMinionOperate(opts = {}) {
     list: byId("tasks-list"),
     empty: byId("tasks-empty"),
     count: byId("tasks-count"),
+    clearBtn: byId("tasks-clear"),
+    older: byId("tasks-older"),
     assistSlot: byId("assist-slot"),
     browserBackdrop: byId("browser-dialog-backdrop"),
     browserAddress: byId("browser-address"),
@@ -273,6 +278,8 @@ export function mountMinionOperate(opts = {}) {
   let paintedSig = "";
   let openApp = null;
   let tasks = [];
+  let showOlder = false; // R83: false = at most FINISHED_SHOWN finished tasks on screen
+  let clearing = false;
   let resetting = false;
   const pageLoader = createPageLoader(doc);
 
@@ -283,10 +290,24 @@ export function mountMinionOperate(opts = {}) {
   };
 
   function paintTasks() {
+    // R83: running and waiting tasks always show; of the finished ones (done, blocked) the newest FINISHED_SHOWN, then "Show older (N)".
+    const finished = tasks.filter(isFinished).length;
+    const hiddenOlder = showOlder ? 0 : Math.max(0, finished - FINISHED_SHOWN);
+    let seen = 0;
+    const shown = tasks.filter((t) => {
+      if (!isFinished(t)) return true;
+      seen += 1;
+      return showOlder || seen <= FINISHED_SHOWN;
+    });
     if (dom.count) dom.count.textContent = String(tasks.length);
     if (dom.empty) dom.empty.hidden = tasks.length > 0;
+    if (dom.clearBtn) dom.clearBtn.disabled = finished === 0 || clearing;
+    if (dom.older) {
+      dom.older.hidden = hiddenOlder === 0;
+      dom.older.textContent = `Show older (${hiddenOlder})`;
+    }
     if (!dom.list) return;
-    const items = tasks.map((t) => {
+    const items = shown.map((t) => {
       const li = node(doc, "li", "task-card");
       li.dataset.taskId = t.task_id;
       li.append(node(doc, "p", "task-title", t.title || t.task_id));
@@ -301,6 +322,34 @@ export function mountMinionOperate(opts = {}) {
     });
     dom.list.replaceChildren(...items);
   }
+
+  // R83: "Clear finished" hides every finished task of this machine's list (the node keeps a cleared-before time; ledger and audit stay).
+  async function clearFinished() {
+    if (!doFetch || clearing) return;
+    clearing = true;
+    paintTasks();
+    try {
+      const res = await doFetch("/mission/api/minion/tasks/clear", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: "{}" });
+      if (res?.ok) {
+        const out = await res.json().catch(() => ({}));
+        const n = Number(out?.cleared) || 0;
+        feedback(dom.feedback, n === 0 ? "No finished tasks to clear." : `Cleared ${n} finished task${n === 1 ? "" : "s"}. They stay in the history.`, "ok");
+        showOlder = false;
+      } else {
+        feedback(dom.feedback, "Could not clear the finished tasks. Try again.", "error");
+      }
+    } catch {
+      feedback(dom.feedback, "Could not clear the finished tasks. Try again.", "error");
+    } finally {
+      clearing = false;
+    }
+    await loadTasks();
+  }
+  dom.clearBtn?.addEventListener?.("click", () => void clearFinished());
+  dom.older?.addEventListener?.("click", () => {
+    showOlder = true;
+    paintTasks();
+  });
 
   function applyModeData(data) {
     if (!dom.modePill) return;

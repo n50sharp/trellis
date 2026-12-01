@@ -83,6 +83,8 @@ export interface MinionUiDeps {
   /** Join state from the minion's fleet state (core fleet.status). */
   join: () => Promise<JoinInfo>;
   tasks?: () => Promise<MinionTask[]>;
+  /** R83: one audit row (e.g. minion_tasks_cleared {count}). Default: a line in <stateDir>/minion-audit.jsonl (the core ledger's kind list is closed). */
+  audit?: (kind: string, payload: Record<string, unknown>) => void | Promise<void>;
   chat?: MinionChat | null;
   login?: () => string;
   now?: () => Date;
@@ -201,6 +203,43 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     ...(deps.models?.info ? { modelInfo: (provider, model) => deps.models!.info!(provider, model) } : {}),
     ...(deps.agents ? { agents: deps.agents } : {}),
   });
+
+  // R83: "Clear finished" on the task list. Kept in this node's own state: a "cleared before" time and the ids of the tasks that
+  // were still running or waiting at that moment (they show even when they finish later). The ledger is never touched.
+  const clearedFile = path.join(deps.stateDir, "minion-tasks-cleared.json");
+  const FINISHED: ReadonlySet<string> = new Set(["done", "blocked"]);
+  const readCleared = (): { before: number; keep: Set<string> } => {
+    const r = readJsonFile(clearedFile);
+    const before = typeof r?.cleared_before === "string" ? Date.parse(r.cleared_before) : NaN;
+    const keep = new Set(Array.isArray(r?.keep) ? (r!.keep as unknown[]).filter((x): x is string => typeof x === "string") : []);
+    return { before: Number.isFinite(before) ? before : 0, keep };
+  };
+  const isHidden = (t: MinionTask, c: { before: number; keep: Set<string> }): boolean => {
+    if (!FINISHED.has(t.state) || c.keep.has(t.task_id) || c.before === 0) return false;
+    const at = t.assigned_at ? Date.parse(t.assigned_at) : NaN;
+    return !Number.isFinite(at) || at < c.before;
+  };
+  const visibleTasks = async (): Promise<MinionTask[]> => {
+    const all = deps.tasks ? await deps.tasks() : [];
+    const c = readCleared();
+    return c.before === 0 ? all : all.filter((t) => !isHidden(t, c));
+  };
+  const audit = async (kind: string, payload: Record<string, unknown>): Promise<void> => {
+    if (deps.audit) return void (await deps.audit(kind, payload));
+    fs.mkdirSync(deps.stateDir, { recursive: true });
+    fs.appendFileSync(path.join(deps.stateDir, "minion-audit.jsonl"), JSON.stringify({ kind, ...payload, by: "owner", at: now().toISOString() }) + "\n", { mode: 0o600 });
+  };
+  const clearFinished = async (): Promise<{ cleared: number }> => {
+    const all = deps.tasks ? await deps.tasks() : [];
+    const c = readCleared();
+    const at = now();
+    const cleared = all.filter((t) => FINISHED.has(t.state) && !isHidden(t, c)).length;
+    // Tasks still working at this moment stay visible for good, also after they finish.
+    const keep = new Set<string>(all.filter((t) => !FINISHED.has(t.state)).map((t) => t.task_id));
+    atomicWrite(clearedFile, JSON.stringify({ cleared_before: at.toISOString(), keep: [...keep] }) + "\n");
+    if (cleared > 0) await audit("minion_tasks_cleared", { count: cleared });
+    return { cleared };
+  };
 
   const readRecord = (): Partial<SetupRecord> | null => readJsonFile(welcomeFile) as Partial<SetupRecord> | null;
   const welcomeDone = (r: Partial<SetupRecord> | null): boolean => typeof r?.name === "string" && r.name.trim() !== "";
@@ -388,7 +427,11 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         return json(res, 200, { ok: true, approval: ra.get(id) }), true;
       }
       if (p === "/mission/api/minion/tasks" && m === "GET") {
-        return json(res, 200, { tasks: deps.tasks ? await deps.tasks() : [] }), true;
+        return json(res, 200, { tasks: await visibleTasks() }), true;
+      }
+      if (p === "/mission/api/minion/tasks/clear") {
+        if (m !== "POST") throw err("E_BAD_REQUEST", "method not allowed");
+        return json(res, 200, await clearFinished()), true;
       }
       if (p === "/mission/api/terminal/calls" && m === "GET") {
         if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");

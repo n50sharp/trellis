@@ -580,3 +580,57 @@ test("R82-C3: running call is re-fetched by id on poll and updates in place", as
   assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls/c1?lite=1"));
   h.close?.();
 });
+
+// R83 (v0.11.2): Clear in the Terminal header, the clear point that survives a reload, and the "<N> older calls hidden" line.
+function memStore() {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k), map: m };
+}
+
+test("R83: Clear empties the list on screen, remembers the newest call id, and a reload asks with ?after=<clear point>", async () => {
+  const store = memStore();
+  const { slot, doc, fetch, sent } = callsRig(CALLS);
+  const h = mountTerminal(slot, { doc, fetch, EventSource: null, callsOnly: true, stopRoute: null, storage: store, clearKey: "page-a" });
+  await flush();
+  assert.equal(slot.querySelectorAll(".term-call").length, 3);
+  const btn = slot.querySelector(".term-clear");
+  assert.ok(btn, "Clear button in the header");
+  assert.equal(btn.textContent, "Clear");
+  btn.click();
+  await flush();
+  assert.equal(slot.querySelectorAll(".term-call").length, 0, "0 rows after Clear");
+  assert.ok([...store.map.values()].some((v) => v.includes("c3")), "the newest call id is the clear point");
+  h.close();
+
+  // reload: a new mount over the same storage only asks for what came after c3
+  const rig2 = callsRig(CALLS);
+  const h2 = mountTerminal(rig2.slot, { doc: rig2.doc, fetch: rig2.fetch, EventSource: null, callsOnly: true, stopRoute: null, storage: store, clearKey: "page-a" });
+  await flush();
+  assert.ok(rig2.sent.some((c) => c.url === "/mission/api/terminal/calls?lite=1&after=c3"), "reload asks ?after=<clear point>");
+  assert.equal(rig2.slot.querySelectorAll(".term-call").length, 0);
+  h2.close();
+
+  // another page (another key) is not cleared
+  const rig3 = callsRig(CALLS);
+  const h3 = mountTerminal(rig3.slot, { doc: rig3.doc, fetch: rig3.fetch, EventSource: null, callsOnly: true, stopRoute: null, storage: store, clearKey: "page-b" });
+  await flush();
+  assert.equal(rig3.slot.querySelectorAll(".term-call").length, 3);
+  h3.close();
+});
+
+test("R83: more than 200 calls: the newest 200 show and the top says how many older calls are hidden; none while under the cap", async () => {
+  const many = Array.from({ length: 230 }, (_, i) => ({ call_id: `m${i + 1}`, node: "node-1", agent: "worker", tool: "bash", args_summary: `cmd ${i + 1}`, state: "ok", excerpt: "", at: "2026-12-01T10:00:00.000Z", seq: i + 1 }));
+  const { slot, doc, fetch } = callsRig(many);
+  const h = mountTerminal(slot, { doc, fetch, EventSource: null, callsOnly: true, stopRoute: null, storage: memStore() });
+  await flush();
+  assert.equal(slot.querySelectorAll(".term-call").length, 200);
+  const note = slot.querySelector(".term-hidden-note");
+  assert.ok(note);
+  assert.equal(note.textContent, "30 older calls hidden");
+  h.close();
+  const small = callsRig(CALLS);
+  const h2 = mountTerminal(small.slot, { doc: small.doc, fetch: small.fetch, EventSource: null, callsOnly: true, stopRoute: null, storage: memStore() });
+  await flush();
+  assert.equal(small.slot.querySelector(".term-hidden-note"), null);
+  h2.close();
+});

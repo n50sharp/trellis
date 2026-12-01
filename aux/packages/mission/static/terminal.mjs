@@ -159,7 +159,12 @@ export function mountTerminal(container, opts = {}) {
   }
   filterSelect.value = "all";
 
-  controls.append(sampleTag, filterSelect, machineSelect);
+  // R83: Clear empties the list on screen and remembers the newest call (per page); nothing is deleted from the ledger.
+  const clearBtn = el(doc, "button", "term-clear", "Clear");
+  clearBtn.type = "button";
+  clearBtn.setAttribute("title", "Clear this list. The calls stay in the history.");
+
+  controls.append(sampleTag, filterSelect, machineSelect, clearBtn);
   if (opts.headerActions) {
     controls.append(opts.headerActions);
   }
@@ -210,6 +215,59 @@ export function mountTerminal(container, opts = {}) {
   const callNodes = new Map();
   let emptyNode = null;
 
+  // R83: the clear point = the newest call id (and time) when the owner pressed Clear, kept per page in localStorage.
+  let storage = null;
+  try {
+    storage = opts.storage !== undefined ? opts.storage : (typeof localStorage !== "undefined" ? localStorage : null);
+  } catch {
+    storage = null;
+  }
+  let pagePath = "";
+  try {
+    pagePath = String(globalThis.location?.pathname ?? "");
+  } catch {
+    pagePath = "";
+  }
+  const clearStoreKey = `trellis.terminal.clear:${opts.clearKey ?? pagePath}`;
+  let clearPoint = null; // { call_id, at } or null
+  try {
+    const raw = storage?.getItem?.(clearStoreKey);
+    const v = raw ? JSON.parse(raw) : null;
+    if (v && typeof v === "object" && (typeof v.call_id === "string" || typeof v.at === "string")) clearPoint = { call_id: typeof v.call_id === "string" ? v.call_id : "", at: typeof v.at === "string" ? v.at : "" };
+  } catch {
+    clearPoint = null;
+  }
+  const clearAtMs = () => (clearPoint?.at ? Date.parse(clearPoint.at) || 0 : 0);
+  // Calls rows older than the cap (200) are dropped from the screen: the top line says how many.
+  let hiddenOlder = 0;
+  const hiddenNote = el(doc, "div", "term-hidden-note");
+
+  function syncHiddenNote() {
+    if (hiddenOlder > 0) {
+      hiddenNote.textContent = `${hiddenOlder} older call${hiddenOlder === 1 ? "" : "s"} hidden`;
+      if (hiddenNote.parentNode !== logEl) renderLog();
+    } else if (hiddenNote.parentNode === logEl) {
+      hiddenNote.remove();
+    }
+  }
+
+  function clearScreen() {
+    const at = new Date(now()).toISOString();
+    const id = calls.length > 0 ? calls[calls.length - 1].call_id : (clearPoint?.call_id ?? "");
+    clearPoint = { call_id: id, at };
+    try {
+      storage?.setItem?.(clearStoreKey, JSON.stringify(clearPoint));
+    } catch {
+      /* storage blocked: the clear still holds until the page is reloaded */
+    }
+    calls = [];
+    rows = [];
+    callNodes.clear();
+    expanded.clear();
+    hiddenOlder = 0;
+    renderLog();
+  }
+  clearBtn.addEventListener("click", () => clearScreen());
   // Command history for Up/Down arrow keys
   const history = [];
   let historyIdx = -1;
@@ -363,6 +421,7 @@ export function mountTerminal(container, opts = {}) {
     if (nodes.length > 0) logEl.append(...nodes);
     while (calls.length > MAX_CALLS) {
       const old = calls.shift();
+      hiddenOlder += 1;
       const oldNode = callNodes.get(old.call_id);
       if (oldNode) {
         oldNode.remove();
@@ -370,13 +429,14 @@ export function mountTerminal(container, opts = {}) {
       }
       expanded.delete(old.call_id);
     }
+    syncHiddenNote();
     logEl.scrollTop = logEl.scrollHeight || 0;
   }
 
   function renderLog() {
     const lines = mergeLines(rows, calls, filter);
     if (lines.length === 0) {
-      emptyNode = el(doc, "div", "term-empty", "No commands yet. Type a command below and press Enter.");
+      emptyNode = el(doc, "div", "term-empty", clearPoint ? "Cleared. New calls show up here." : "No commands yet. Type a command below and press Enter.");
       logEl.replaceChildren(emptyNode);
       return;
     }
@@ -452,6 +512,10 @@ export function mountTerminal(container, opts = {}) {
       fragmentNodes.push(entry);
     }
 
+    if (hiddenOlder > 0) {
+      hiddenNote.textContent = `${hiddenOlder} older call${hiddenOlder === 1 ? "" : "s"} hidden`;
+      fragmentNodes.unshift(hiddenNote);
+    }
     logEl.replaceChildren(...fragmentNodes);
     logEl.scrollTop = logEl.scrollHeight || 0;
   }
@@ -575,6 +639,7 @@ export function mountTerminal(container, opts = {}) {
       if (mission) params.set("mission", mission);
       params.set("lite", "1");
       if (calls.length > 0) params.set("after", calls[calls.length - 1].call_id);
+      else if (clearPoint?.call_id) params.set("after", clearPoint.call_id);
       const url = `${apiBase}/terminal/calls?${params.toString()}`;
 
       const [res] = await Promise.all([
@@ -587,6 +652,7 @@ export function mountTerminal(container, opts = {}) {
 
       if (calls.length === 0) {
         calls = body.calls.slice(-MAX_CALLS);
+        hiddenOlder = Math.max(0, body.calls.length - MAX_CALLS);
         renderLog();
         return true;
       }
@@ -611,6 +677,7 @@ export function mountTerminal(container, opts = {}) {
           if (calls.length > MAX_CALLS) {
             const drop = calls.slice(0, calls.length - MAX_CALLS);
             calls = calls.slice(-MAX_CALLS);
+            hiddenOlder += drop.length;
             for (const d of drop) {
               callNodes.delete(d.call_id);
               expanded.delete(d.call_id);
@@ -701,7 +768,9 @@ export function mountTerminal(container, opts = {}) {
       if (!res.ok) return false;
       const body = await res.json().catch(() => null);
       if (!body || !Array.isArray(body.rows)) return false;
-      rows = body.rows.slice(-50);
+      // R83: typed commands from before the last Clear stay off the screen (they are still in the ledger)
+      const cut = clearAtMs();
+      rows = body.rows.filter((r) => !(cut && Date.parse(r.at) <= cut)).slice(-50);
       renderLog();
       return true;
     } catch {

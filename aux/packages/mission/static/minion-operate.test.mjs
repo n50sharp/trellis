@@ -28,6 +28,8 @@ function makeDom() {
     list: add("ul", "tasks-list"),
     empty: add("p", "tasks-empty"),
     count: add("span", "tasks-count"),
+    clearBtn: add("button", "tasks-clear"),
+    older: add("button", "tasks-older"),
     assistSlot: add("div", "assist-slot"),
     browserBackdrop: add("div", "browser-dialog-backdrop"),
     browserAddress: add("code", "browser-address"),
@@ -1009,4 +1011,45 @@ test("D50: minion-served modules (minion-operate, assist-panel, learn) do not im
     const src = fs.readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
     assert.doesNotMatch(src, /live-feed\.mjs/, `${name} is whitelisted in minion_pages.ts and must not import live-feed.mjs`);
   }
+});
+
+// R83 (v0.11.2): Clear finished + the cap of 20 finished tasks with "Show older (N)".
+const FIN = (n) => Array.from({ length: n }, (_, i) => ({ task_id: `f${i}`, title: `Finished ${i}`, state: i % 2 ? "blocked" : "done", assigned_at: `2026-11-30T10:${String(59 - i).padStart(2, "0")}:00Z` }));
+
+test("R83: at most 20 finished tasks show (newest first), running ones always; Show older (N) reveals the rest", async () => {
+  const d = makeDom();
+  const tasks = [{ task_id: "r1", title: "Running one", state: "running" }, { task_id: "r2", title: "Running two", state: "queued" }, ...FIN(30)];
+  const f = fakeFetch({ "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }), "GET /mission/api/flow": () => ({ status: 200, body: FLOW }) });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  assert.equal(d.list.querySelectorAll(".task-card").length, 22, "2 running + 20 finished");
+  assert.equal(d.list.querySelectorAll(".task-card")[2].dataset.taskId, "f0", "newest finished first");
+  assert.equal(d.older.hidden, false);
+  assert.equal(d.older.textContent, "Show older (10)");
+  assert.equal(d.count.textContent, "32");
+  d.older.click();
+  assert.equal(d.list.querySelectorAll(".task-card").length, 32);
+  assert.equal(d.older.hidden, true);
+});
+
+test("R83: Clear finished posts to /tasks/clear, then the list holds only the running tasks; the button is off when nothing is finished", async () => {
+  const d = makeDom();
+  let tasks = [{ task_id: "r1", title: "Running one", state: "running" }, ...FIN(30)];
+  const f = fakeFetch({
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks } }),
+    "POST /mission/api/minion/tasks/clear": () => { tasks = tasks.filter((t) => t.state === "running"); return { status: 200, body: { cleared: 30 } }; },
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0 });
+  await page.ready;
+  assert.equal(d.clearBtn.disabled, false);
+  d.clearBtn.click();
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(f.calls.filter((c) => c.method === "POST" && c.url === "/mission/api/minion/tasks/clear").length, 1);
+  const cards = d.list.querySelectorAll(".task-card");
+  assert.deepEqual(cards.map((c) => c.dataset.taskId), ["r1"]);
+  assert.equal(d.count.textContent, "1");
+  assert.equal(d.clearBtn.disabled, true, "nothing finished is left to clear");
+  assert.equal(d.older.hidden, true);
 });

@@ -342,3 +342,26 @@
   border: 2px solid transparent;
   background-clip: padding-box;
 }
+
+/* R83 (v0.11.2): Clear button in the header and the "<N> older calls hidden" line at the top of the list. */
+.term-clear {
+  background: transparent;
+  color: var(--text-2, inherit);
+  border: 1px solid var(--border, currentColor);
+  border-radius: 6px;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.term-clear:hover {
+  color: var(--text, inherit);
+}
+
+.term-hidden-note {
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  opacity: 0.7;
+  font-family: var(--font-mono, monospace);
+}

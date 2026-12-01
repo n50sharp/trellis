@@ -904,3 +904,22 @@ body {
   border: 2px solid transparent;
   background-clip: padding-box;
 }
+
+/* R83 (v0.11.2): Clear finished sits beside the task count; Show older (N) closes the list. */
+.tasks-clear {
+  white-space: nowrap;
+}
+
+.tasks-clear[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tasks-older {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+.tasks-older[hidden] {
+  display: none;
+}
