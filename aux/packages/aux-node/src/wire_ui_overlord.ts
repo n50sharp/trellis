@@ -8,7 +8,9 @@ import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
-import { ChatWork, fileWorkStore, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
+import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
+import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE } from "../../agent-runtime/src/fast.ts";
+import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas } from "./pane_canvas.ts";
 import { createOpenApp, createOpenAppMinion, createPermitStore, handleOpenApp, validateAppUrl, type MinionAnswer } from "../../mission/src/openapp/index.ts";
@@ -65,6 +67,8 @@ export interface UiOverlordDeps {
   work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore; /** D38: how long a hand-off waits for the machine agent's answer (default 10 minutes). */ resultWaitMs?: number; /** D38: how often the main machine's own task results are looked up in the ledger (default 1500). */ selfPollMs?: number };
   /** R33 card 5: override isolation config file path (tests). */
   isolationFile?: string;
+  /** R76: the fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
+  fast?: { settings: () => QuickSettings; yesno?: QuickPort["yesno"]; audit?: (payload: Record<string, unknown>) => void | Promise<void> };
 }
 
 export interface UiOverlordHandle extends Disposer {
@@ -346,6 +350,72 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     disposers.push(() => { if (selfTimer) clearInterval(selfTimer); selfTimer = null; selfTasks.clear(); });
     disposers.push(port.subscribe(["task.result", "task.blocked"], (d) => { void taskEnded(d.envelope.kind, (d.envelope.payload ?? {}) as Record<string, unknown>).catch(onError); }));
     disposers.push(() => { for (const w of waiting.values()) { clearTimeout(w.timer); w.resolve({ text: "The overlord is shutting down.", outcome: "timeout" }); } waiting.clear(); });
+    // R76: watch jobs check with a learned read op and a rule in code; fast.json (mode off by default) turns it on.
+    const quick = ((): QuickPort => {
+      const f = deps.fast;
+      let reader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"] } } | undefined;
+      const settings = (): QuickSettings => {
+        if (f) return f.settings();
+        if (!deps.stateDir) return { mode: "off", readings: "off" };
+        reader ??= createFastSettingsReader({ file: path.join(deps.stateDir, FAST_SETTINGS_FILE) });
+        const g = reader.get();
+        return { mode: g.mode, readings: g.readings };
+      };
+      let unknownKind = false;
+      const audit = async (payload: Record<string, unknown>): Promise<void> => {
+        if (f?.audit) return void (await f.audit(payload));
+        if (unknownKind) return;
+        try { await deps.append([{ kind: "fast_decision", payload }]); } catch (err) {
+          if (/kind/i.test(String((err as Error)?.message ?? ""))) unknownKind = true; // an older core does not know the kind: the numbers are a convenience
+        }
+      };
+      let decider: ReturnType<typeof createFastDecider> | undefined;
+      const yesno: QuickPort["yesno"] = async (q) => {
+        if (f?.yesno) return f.yesno(q);
+        if (!deps.coreEndpoint) return { fallback: "no_egress" };
+        decider ??= createFastDecider({
+          fetch: makeCoreFetch(deps.coreEndpoint, "jev", "model"),
+          settings: () => ({ mode: settings().mode, readings: settings().readings, provider: "typesafe", daily_cap_usd: 0.5 }),
+          append: (kind, payload) => deps.append([{ kind, payload }]),
+          ...(deps.stateDir ? { todayFile: path.join(deps.stateDir, FAST_TODAY_FILE) } : {}),
+        });
+        const r = await decider.yesno({ use: "monitor", state: q.state, question: q.question, ids: q.ids });
+        return "fallback" in r ? { fallback: r.fallback } : { p: r.p };
+      };
+      // A read runs through the machine's own op runner (the same tool, principal, trust mode and approvals as the agent's app_op).
+      // No fleet route carries an app op to a minion (pane_op_result rides snapshot / act only), so plans are for the main machine.
+      type OpPanes = { appOp?: (req: Record<string, unknown>) => Promise<unknown> };
+      const ops = (): OpPanes["appOp"] | undefined => { const c = localPanes() as unknown as OpPanes | null | undefined; return c?.appOp ? c.appOp.bind(c) : undefined; };
+      const AGENT = "overlord";
+      return {
+        settings,
+        canRead: async (job) => !!ops() && (await isSelf(job.node)),
+        knownOp: async (_job, read) => {
+          const appOp = ops();
+          if (!appOp) return false;
+          const list = await appOp({ action: "list", agentId: AGENT, app: read.app });
+          return Array.isArray(list) && list.some((o) => (o as { name?: unknown })?.name === read.op);
+        },
+        read: async (_job, read) => {
+          const appOp = ops();
+          if (!appOp) return { ok: false, reason: "no_runner" };
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(), 120_000);
+          timer.unref?.();
+          try {
+            const a = (await appOp({ action: "call", agentId: AGENT, app: read.app, op: read.op, args: read.args, signal: ac.signal })) as { ok?: boolean; code?: string; tagged?: { data?: unknown } } | null;
+            if (!a?.ok) return { ok: false, reason: String(a?.code ?? "op_failed") };
+            let data = a.tagged?.data;
+            if (typeof data === "string") { try { data = JSON.parse(data); } catch { /* a plain word stays a word */ } }
+            return { ok: true, data };
+          } catch (err) {
+            return { ok: false, reason: String((err as { code?: unknown })?.code ?? "op_failed") };
+          } finally { clearTimeout(timer); }
+        },
+        yesno,
+        audit,
+      };
+    })();
     if (svc.takeWork) {
       const w = deps.work ?? {};
       const store = w.store ?? (deps.stateDir ? fileWorkStore(deps.stateDir) : memWorkStore());
@@ -364,6 +434,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         },
         cancelTask: async (job: WorkJob) => { await svc.cancelWorkTask?.(job.task_id, job.node); },
         onError,
+        quick,
       });
       const cw = chatWork;
       void cw.load().catch(onError);
