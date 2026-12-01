@@ -15,6 +15,7 @@ export interface TerminalApiDeps {
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_UNAUTHENTICATED: 401, E_NOT_FOUND: 404, E_CONFLICT: 409, E_UNAVAILABLE: 503 };
 const BASE = "/mission/api/terminal";
 const CALLS = "/mission/api/terminal/calls";
+const CALL_ONE_RE = /^\/mission\/api\/terminal\/calls\/([^/]+)$/;
 const CALL_DECIDE_RE = /^\/mission\/api\/terminal\/calls\/([^/]+)\/decide$/;
 const DECIDE_RE = /^\/mission\/api\/terminal\/([^/]+)\/decide$/;
 
@@ -45,7 +46,8 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
 export async function handleTerminal(deps: TerminalApiDeps, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
   const cm = CALL_DECIDE_RE.exec(url.pathname);
-  const isCalls = url.pathname === CALLS || !!cm;
+  const c1 = cm ? null : CALL_ONE_RE.exec(url.pathname);
+  const isCalls = url.pathname === CALLS || !!cm || !!c1;
   const dm = isCalls ? null : DECIDE_RE.exec(url.pathname);
   if (url.pathname !== BASE && !dm && !isCalls) return false;
   try {
@@ -61,10 +63,25 @@ export async function handleTerminal(deps: TerminalApiDeps, req: http.IncomingMe
         json(res, 200, await feed.decide(decodeURIComponent(cm[1]!), b.decision as "approve" | "deny"));
         return true;
       }
+      if (c1) {
+        if (req.method !== "GET") throw fail("E_BAD_REQUEST", "method not allowed");
+        await feed.refresh().catch(() => false);
+        const call = feed.get(decodeURIComponent(c1[1]!));
+        if (!call) throw fail("E_NOT_FOUND", "no such tool call");
+        const lite = url.searchParams.get("lite") === "1" || url.searchParams.get("lite") === "true";
+        if (lite) {
+          const { result: _result, ...rest } = call;
+          json(res, 200, { call: rest });
+          return true;
+        }
+        json(res, 200, { call });
+        return true;
+      }
       if (req.method !== "GET") throw fail("E_BAD_REQUEST", "method not allowed");
       await feed.refresh().catch(() => false);
       const q = url.searchParams;
-      json(res, 200, { calls: feed.list({ mission: q.get("mission") || undefined, node: q.get("node") || undefined, after: q.get("after") || undefined }) });
+      const lite = q.get("lite") === "1" || q.get("lite") === "true";
+      json(res, 200, { calls: feed.list({ mission: q.get("mission") || undefined, node: q.get("node") || undefined, after: q.get("after") || undefined, lite }) });
       return true;
     }
     if (dm) {

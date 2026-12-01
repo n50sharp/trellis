@@ -57,7 +57,9 @@ export interface ToolFeed {
   ingest(ev: LedgerLike): void;
   /** Reads new ledger events; resolves true when anything changed. */
   refresh(): Promise<boolean>;
-  list(q?: { mission?: string; node?: string; after?: string }): ToolCallRow[];
+  list(q?: { mission?: string; node?: string; after?: string; lite?: boolean }): ToolCallRow[];
+  /** R82-C3: fetches one tool call by id with its full result. */
+  get(callId: string): ToolCallRow | undefined;
   decide(callId: string, decision: "approve" | "deny"): Promise<{ call_id: string; state: CallState }>;
   /** Polls the ledger every ms (unref'd); returns the stop function. */
   start(ms?: number): () => void;
@@ -79,7 +81,7 @@ const SECRET_TEXT: Array<[RegExp, string]> = [
   [/\bAKIA[0-9A-Z]{16}\b/g, REDACTED],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, REDACTED],
   // key=value / key: value / --key value / "key":"value" with a secret-looking key
-  [/(["']?[\w.-]*(?:pass(?:word|wd)?|secret|token|api[_-]?key|apikey|authorization|credential|private[_-]?key)[\w.-]*["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)/gi, `$1${REDACTED}`],
+  [/((?<![\w.-])["']?[\w.-]*(?:pass(?:word|wd)?|secret|token|api[_-]?key|apikey|authorization|credential|private[_-]?key)[\w.-]*["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)/gi, `$1${REDACTED}`],
   [/(--?(?:pass(?:word|wd)?|secret|token|api[_-]?key|apikey)\s+)(\S+)/gi, `$1${REDACTED}`],
   // user:password@host in URLs
   [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]+)(@)/gi, `$1${REDACTED}$3`],
@@ -275,7 +277,15 @@ export function createToolFeed(deps: ToolFeedDeps = {}): ToolFeed {
       }
       return out
         .filter((r) => (!q.mission || r.session_id.includes(q.mission) || (missionBySession.get(r.session_id) ?? deps.missionOf?.(r.session_id)) === q.mission) && (!q.node || r.node === q.node))
-        .map((r) => ({ ...r }));
+        .map((r) => {
+          if (!q.lite) return { ...r };
+          const { result: _result, ...rest } = r;
+          return rest as ToolCallRow;
+        });
+    },
+    get(callId) {
+      const r = byId.get(callId);
+      return r ? { ...r } : undefined;
     },
     async decide(callId, decision) {
       if (decision !== "approve" && decision !== "deny") throw Object.assign(new Error("decision must be approve or deny"), { code: "E_BAD_REQUEST" });

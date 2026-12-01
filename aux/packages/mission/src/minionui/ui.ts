@@ -394,7 +394,22 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");
         await deps.toolFeed.refresh().catch(() => false);
         const q = new URL(req.url ?? "/", "http://x").searchParams;
-        return json(res, 200, { calls: deps.toolFeed.list({ mission: q.get("mission") || undefined, node: q.get("node") || undefined, after: q.get("after") || undefined }) }), true;
+        const lite = q.get("lite") === "1" || q.get("lite") === "true";
+        return json(res, 200, { calls: deps.toolFeed.list({ mission: q.get("mission") || undefined, node: q.get("node") || undefined, after: q.get("after") || undefined, lite }) }), true;
+      }
+      const callOne = /^\/mission\/api\/terminal\/calls\/([^/]+)$/.exec(p);
+      if (callOne && m === "GET") {
+        if (!deps.toolFeed) throw err("E_NOT_FOUND", "no tool-call feed on this node");
+        await deps.toolFeed.refresh().catch(() => false);
+        const call = deps.toolFeed.get(decodeURIComponent(callOne[1]!));
+        if (!call) throw err("E_NOT_FOUND", "no such tool call");
+        const q = new URL(req.url ?? "/", "http://x").searchParams;
+        const lite = q.get("lite") === "1" || q.get("lite") === "true";
+        if (lite) {
+          const { result: _result, ...rest } = call;
+          return json(res, 200, { call: rest }), true;
+        }
+        return json(res, 200, { call }), true;
       }
       const callDecide = /^\/mission\/api\/terminal\/calls\/([^/]+)\/decide$/.exec(p);
       if (callDecide && m === "POST") {

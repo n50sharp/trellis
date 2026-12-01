@@ -202,9 +202,13 @@ export function mountTerminal(container, opts = {}) {
   let rows = [];
   let calls = [];
   let filter = "all";
+  let lastMission = null;
   const expanded = new Set();
   const MAX_CALLS = 200;
   const inFlightDecisions = new Set();
+  const inFlightResults = new Set();
+  const callNodes = new Map();
+  let emptyNode = null;
 
   // Command history for Up/Down arrow keys
   const history = [];
@@ -257,11 +261,11 @@ export function mountTerminal(container, opts = {}) {
   }
 
   /** One tool call: time, agent, tool, arguments, status, excerpt; click expands the full result. */
-  function renderCall(call) {
+  function renderCallInto(entry, call) {
     const { state, label } = formatCallState(call);
-    const entry = el(doc, "div", "term-entry term-call");
     entry.dataset.callId = call.call_id;
     entry.dataset.state = state;
+    const children = [];
     const head = el(doc, "div", "term-call-row");
     head.append(
       el(doc, "span", "term-call-time", hhmmss(call.at)),
@@ -284,7 +288,7 @@ export function mountTerminal(container, opts = {}) {
       actions.append(approve, deny);
       head.append(actions);
     }
-    entry.append(head);
+    children.push(head);
     const hasResult = typeof call.result === "string" && call.result.length > 0;
     if (call.excerpt || hasResult) {
       const open = expanded.has(call.call_id);
@@ -292,27 +296,91 @@ export function mountTerminal(container, opts = {}) {
       ex.type = "button";
       ex.setAttribute("aria-expanded", open ? "true" : "false");
       ex.addEventListener("click", () => {
-        if (expanded.has(call.call_id)) expanded.delete(call.call_id);
-        else expanded.add(call.call_id);
-        renderLog();
+        if (expanded.has(call.call_id)) {
+          expanded.delete(call.call_id);
+          updateCallNode(call);
+          return;
+        }
+        expanded.add(call.call_id);
+        updateCallNode(call);
+        if (typeof call.result !== "string" && doFetch) {
+          void fetchCallResult(call.call_id);
+        }
       });
-      entry.append(ex);
+      children.push(ex);
       if (open) {
         const pre = el(doc, "pre", "term-output");
         pre.textContent = clipOutput(call.result || call.excerpt, call.truncated).text;
-        entry.append(pre);
-        if (call.truncated) entry.append(el(doc, "div", "term-cut-note", "output cut at 32 KiB"));
+        children.push(pre);
+        if (call.truncated) children.push(el(doc, "div", "term-cut-note", "output cut at 32 KiB"));
       }
     }
+    entry.replaceChildren(...children);
     return entry;
+  }
+
+  function renderCall(call) {
+    let entry = callNodes.get(call.call_id);
+    if (!entry) {
+      entry = el(doc, "div", "term-entry term-call");
+      callNodes.set(call.call_id, entry);
+    }
+    return renderCallInto(entry, call);
+  }
+
+  function updateCallNode(call) {
+    const entry = callNodes.get(call.call_id);
+    if (entry) renderCallInto(entry, call);
+  }
+
+  async function fetchCallResult(callId) {
+    if (closed || !doFetch || inFlightResults.has(callId)) return;
+    inFlightResults.add(callId);
+    try {
+      const res = await doFetch(`${apiBase}/terminal/calls/${encodeURIComponent(callId)}`, { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const body = await res.json().catch(() => null);
+      const fetched = body?.call ?? (body?.call_id ? body : null);
+      if (!fetched) return;
+      const idx = calls.findIndex((c) => c.call_id === callId);
+      if (idx >= 0) {
+        calls[idx] = { ...calls[idx], ...fetched, result: typeof fetched.result === "string" ? fetched.result : "" };
+        updateCallNode(calls[idx]);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      inFlightResults.delete(callId);
+    }
+  }
+
+  function appendNewCalls(added) {
+    if (emptyNode && emptyNode.parentNode === logEl) {
+      emptyNode.remove();
+      emptyNode = null;
+    }
+    const nodes = added.map((c) => renderCall(c));
+    if (nodes.length > 0) logEl.append(...nodes);
+    while (calls.length > MAX_CALLS) {
+      const old = calls.shift();
+      const oldNode = callNodes.get(old.call_id);
+      if (oldNode) {
+        oldNode.remove();
+        callNodes.delete(old.call_id);
+      }
+      expanded.delete(old.call_id);
+    }
+    logEl.scrollTop = logEl.scrollHeight || 0;
   }
 
   function renderLog() {
     const lines = mergeLines(rows, calls, filter);
     if (lines.length === 0) {
-      logEl.replaceChildren(el(doc, "div", "term-empty", "No commands yet. Type a command below and press Enter."));
+      emptyNode = el(doc, "div", "term-empty", "No commands yet. Type a command below and press Enter.");
+      logEl.replaceChildren(emptyNode);
       return;
     }
+    emptyNode = null;
 
     const nowMs = now();
     const fragmentNodes = [];
@@ -435,7 +503,8 @@ export function mountTerminal(container, opts = {}) {
   async function decideCall(callId, decision) {
     if (closed || inFlightDecisions.has(callId)) return;
     inFlightDecisions.add(callId);
-    renderLog();
+    const current = calls.find((c) => c.call_id === callId);
+    if (current) updateCallNode(current);
     setError("");
     try {
       if (!doFetch) throw new Error("fetch unavailable");
@@ -454,21 +523,102 @@ export function mountTerminal(container, opts = {}) {
       setError(err instanceof Error ? err.message : "Failed to send decision");
     } finally {
       inFlightDecisions.delete(callId);
-      renderLog();
+      const updated = calls.find((c) => c.call_id === callId);
+      if (updated) updateCallNode(updated);
     }
   }
 
-  async function loadCalls() {
+  async function refreshActiveCalls(hintCallId) {
+    if (!doFetch || calls.length === 0) return;
+    const targets = calls.filter((c) => c.state === "running" || c.state === "waiting" || (hintCallId && c.call_id === hintCallId));
+    if (targets.length === 0) return;
+    await Promise.all(targets.map(async (c) => {
+      try {
+        const wantFull = expanded.has(c.call_id);
+        const res = await doFetch(`${apiBase}/terminal/calls/${encodeURIComponent(c.call_id)}${wantFull ? "" : "?lite=1"}`, { headers: { Accept: "application/json" } });
+        if (!res.ok) return;
+        const body = await res.json().catch(() => null);
+        const fetched = body?.call ?? (body?.call_id ? body : null);
+        if (!fetched) return;
+        const idx = calls.findIndex((x) => x.call_id === c.call_id);
+        if (idx < 0) return;
+        const prev = calls[idx];
+        const next = wantFull ? { ...prev, ...fetched } : { ...prev, ...fetched, result: prev.result };
+        if (
+          prev.state !== next.state ||
+          prev.excerpt !== next.excerpt ||
+          prev.approval_id !== next.approval_id ||
+          prev.duration_ms !== next.duration_ms ||
+          (wantFull && prev.result !== next.result)
+        ) {
+          calls[idx] = next;
+          updateCallNode(next);
+        }
+      } catch {
+        /* ignore */
+      }
+    }));
+  }
+
+  async function loadCalls(hintCallId = "") {
     if (!doFetch || filter === "commands") return false;
     try {
       const mission = typeof opts.getMission === "function" ? String(opts.getMission() ?? "") : String(opts.missionId ?? "");
-      const url = `${apiBase}/terminal/calls${mission ? `?mission=${encodeURIComponent(mission)}` : ""}`;
-      const res = await doFetch(url, { headers: { Accept: "application/json" } });
+      if (lastMission !== null && mission !== lastMission) {
+        calls = [];
+        callNodes.clear();
+        expanded.clear();
+      }
+      lastMission = mission;
+
+      const params = new URLSearchParams();
+      if (mission) params.set("mission", mission);
+      params.set("lite", "1");
+      if (calls.length > 0) params.set("after", calls[calls.length - 1].call_id);
+      const url = `${apiBase}/terminal/calls?${params.toString()}`;
+
+      const [res] = await Promise.all([
+        doFetch(url, { headers: { Accept: "application/json" } }),
+        refreshActiveCalls(hintCallId),
+      ]);
       if (!res.ok) return false;
       const body = await res.json().catch(() => null);
       if (!body || !Array.isArray(body.calls)) return false;
-      calls = body.calls.slice(-MAX_CALLS);
-      renderLog();
+
+      if (calls.length === 0) {
+        calls = body.calls.slice(-MAX_CALLS);
+        renderLog();
+        return true;
+      }
+
+      const added = [];
+      for (const c of body.calls) {
+        const idx = calls.findIndex((x) => x.call_id === c.call_id);
+        if (idx >= 0) {
+          const prev = calls[idx];
+          const next = { ...prev, ...c, result: prev.result };
+          calls[idx] = next;
+          updateCallNode(next);
+        } else {
+          added.push(c);
+        }
+      }
+      if (added.length > 0) {
+        calls.push(...added);
+        if (rows.length === 0 && filter === "all") {
+          appendNewCalls(added);
+        } else {
+          if (calls.length > MAX_CALLS) {
+            const drop = calls.slice(0, calls.length - MAX_CALLS);
+            calls = calls.slice(-MAX_CALLS);
+            for (const d of drop) {
+              callNodes.delete(d.call_id);
+              expanded.delete(d.call_id);
+            }
+          }
+          renderLog();
+        }
+      }
       return true;
     } catch {
       return false;
@@ -663,10 +813,17 @@ export function mountTerminal(container, opts = {}) {
     try {
       const streamUrl = opts.streamUrl ?? `${apiBase}/stream`;
       stream = new ES(streamUrl);
-      stream.addEventListener?.("terminal", () => {
+      stream.addEventListener?.("terminal", (ev) => {
         if (!closed) {
+          let hintId = "";
+          try {
+            const d = typeof ev?.data === "string" ? JSON.parse(ev.data) : null;
+            if (d && typeof d.request_id === "string") hintId = d.request_id;
+          } catch {
+            /* ignore */
+          }
           void loadRows();
-          void loadCalls();
+          void loadCalls(hintId);
         }
       });
     } catch {

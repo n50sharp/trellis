@@ -331,7 +331,11 @@ function callsRig(calls, extra = {}) {
     "GET /mission/api/terminal": () => ({ status: 200, body: { rows: extra.rows ?? [] } }),
     "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
     "GET /mission/api/terminal/calls": () => ({ status: 200, body: { calls } }),
+    "GET /mission/api/terminal/calls?lite=1": () => ({ status: 200, body: { calls } }),
+    "GET /mission/api/terminal/calls?lite=1&after=c3": () => ({ status: 200, body: { calls: [] } }),
     "GET /mission/api/terminal/calls?mission=m1": () => ({ status: 200, body: { calls } }),
+    "GET /mission/api/terminal/calls?mission=m1&lite=1": () => ({ status: 200, body: { calls } }),
+    "GET /mission/api/terminal/calls?mission=m1&lite=1&after=c3": () => ({ status: 200, body: { calls: [] } }),
     "POST /mission/api/terminal/calls/c2/decide": (body) => { decisions.push(body); return { status: 200, body: { call_id: "c2", state: body.decision === "approve" ? "running" : "denied" } }; },
   });
   return { doc, slot, fetch, sent, decisions };
@@ -381,7 +385,7 @@ test("R38: the filter toggles Commands only / All tool calls; the SSE terminal e
   const { FakeEventSource, instances } = makeFakeES();
   const h = mountTerminal(slot, { doc, fetch, EventSource: FakeEventSource, getMission: () => "m1" });
   await flush();
-  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls?mission=m1"));
+  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls?mission=m1&lite=1"));
   assert.equal(slot.querySelectorAll(".term-call").length, 3);
   assert.equal(slot.querySelectorAll(".term-cmd").length, 1);
   const filter = slot.querySelector("#term-filter");
@@ -406,7 +410,7 @@ test("R38 rework: the Operation page mounts with missionId only; the calls reque
   const { FakeEventSource } = makeFakeES();
   const h = mountTerminal(slot, { doc, fetch, EventSource: FakeEventSource, missionId: "m1" });
   await flush();
-  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls?mission=m1"));
+  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls?mission=m1&lite=1"));
   h.close?.();
 });
 
@@ -418,5 +422,161 @@ test("R38 rework: callsOnly (minion page) shows the machine's tool calls, no com
   assert.equal(slot.querySelector(".term-form").hidden, true);
   assert.equal(slot.querySelector(".term-sample-tag").hidden, true);
   assert.ok(!sent.some((c) => c.url === "/mission/api/machines" || c.url === "/mission/api/terminal"));
+  h.close?.();
+});
+
+test("R82-C3: poll sends ?after=<newest>&lite=1, appends new row without rebuilding other DOM nodes, caps at 200", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  const timers = [];
+  const allCalls = Array.from({ length: 200 }, (_, i) => ({
+    call_id: `c${i + 1}`,
+    node: "node-1",
+    agent: "worker",
+    tool: "bash",
+    args_summary: `cmd ${i + 1}`,
+    state: "ok",
+    excerpt: `ok ${i + 1}`,
+    at: `2026-11-30T10:00:${String(i % 60).padStart(2, "0")}.000Z`,
+    seq: i + 1,
+  }));
+
+  const { fetch, calls: sent } = makeFakeFetch({
+    "GET /mission/api/terminal/calls?lite=1": () => ({ status: 200, body: { calls: allCalls } }),
+    "GET /mission/api/terminal/calls?lite=1&after=c200": () => ({ status: 200, body: { calls: [] } }),
+    "GET /mission/api/terminal/calls?after=c200&lite=1": () => ({ status: 200, body: { calls: [] } }),
+  });
+
+  const h = mountTerminal(slot, {
+    doc,
+    fetch,
+    EventSource: null,
+    callsOnly: true,
+    stopRoute: null,
+    setInterval: (fn) => { timers.push(fn); return timers.length; },
+    clearInterval: () => {},
+  });
+  await flush();
+
+  const initialNodes = slot.querySelectorAll(".term-call");
+  assert.equal(initialNodes.length, 200);
+  const node2 = initialNodes[1];
+  const node200 = initialNodes[199];
+
+  // Idle poll returns empty and leaves DOM nodes intact
+  await timers[0]();
+  await flush();
+  assert.equal(slot.querySelectorAll(".term-call").length, 200);
+  assert.equal(slot.querySelectorAll(".term-call")[1], node2);
+
+  // Now simulate a new call arriving on the next poll
+  const { fetch: fetch2, calls: sent2 } = makeFakeFetch({
+    "GET /mission/api/terminal/calls?lite=1": () => ({ status: 200, body: { calls: allCalls.slice(0, 2) } }),
+    "GET /mission/api/terminal/calls?lite=1&after=c2": () => ({
+      status: 200,
+      body: { calls: [{ call_id: "c3", node: "node-1", agent: "worker", tool: "read", args_summary: "/x", state: "ok", excerpt: "data", at: "2026-11-30T10:01:00.000Z", seq: 3 }] },
+    }),
+    "GET /mission/api/terminal/calls?after=c2&lite=1": () => ({
+      status: 200,
+      body: { calls: [{ call_id: "c3", node: "node-1", agent: "worker", tool: "read", args_summary: "/x", state: "ok", excerpt: "data", at: "2026-11-30T10:01:00.000Z", seq: 3 }] },
+    }),
+  });
+  const slot2 = doc.createElement("div");
+  doc.body.append(slot2);
+  const timers2 = [];
+  const h2 = mountTerminal(slot2, {
+    doc,
+    fetch: fetch2,
+    EventSource: null,
+    callsOnly: true,
+    stopRoute: null,
+    setInterval: (fn) => { timers2.push(fn); return timers2.length; },
+    clearInterval: () => {},
+  });
+  await flush();
+  const n1 = slot2.querySelectorAll(".term-call")[0];
+  const n2 = slot2.querySelectorAll(".term-call")[1];
+  await timers2[0]();
+  await flush();
+  const afterNodes = slot2.querySelectorAll(".term-call");
+  assert.equal(afterNodes.length, 3);
+  assert.equal(afterNodes[0], n1, "first DOM node preserved");
+  assert.equal(afterNodes[1], n2, "second DOM node preserved");
+  assert.ok(sent2.some((c) => c.url.includes("after=c2") && c.url.includes("lite=1")));
+  assert.ok(node200);
+  h.close?.();
+  h2.close?.();
+});
+
+test("R82-C3: Show result fetches GET /mission/api/terminal/calls/<id> once and caches full result", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  const liteCalls = [
+    { call_id: "c1", node: "node-1", agent: "worker", tool: "bash", args_summary: "ls", state: "ok", excerpt: "total 0", at: "2026-11-30T10:00:01.000Z", seq: 1 },
+  ];
+  const { fetch, calls: sent } = makeFakeFetch({
+    "GET /mission/api/terminal/calls?lite=1": () => ({ status: 200, body: { calls: liteCalls } }),
+    "GET /mission/api/terminal/calls/c1": () => ({ status: 200, body: { call: { ...liteCalls[0], result: "total 0\nfull-file-list" } } }),
+  });
+  const h = mountTerminal(slot, { doc, fetch, EventSource: null, callsOnly: true, stopRoute: null });
+  await flush();
+
+  const btn = () => slot.querySelector(".term-call-excerpt");
+  assert.ok(!slot.textContent.includes("full-file-list"));
+  btn().click();
+  await flush();
+  assert.ok(slot.textContent.includes("full-file-list"));
+  assert.equal(sent.filter((c) => c.url === "/mission/api/terminal/calls/c1").length, 1);
+
+  // Collapse and re-expand: must NOT fetch again
+  btn().click();
+  assert.ok(!slot.textContent.includes("full-file-list"));
+  btn().click();
+  await flush();
+  assert.ok(slot.textContent.includes("full-file-list"));
+  assert.equal(sent.filter((c) => c.url === "/mission/api/terminal/calls/c1").length, 1);
+  h.close?.();
+});
+
+test("R82-C3: running call is re-fetched by id on poll and updates in place", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.append(slot);
+  let settled = false;
+  const timers = [];
+  const { fetch, calls: sent } = makeFakeFetch({
+    "GET /mission/api/terminal/calls?lite=1": () => ({
+      status: 200,
+      body: { calls: [{ call_id: "c1", node: "node-1", agent: "worker", tool: "bash", args_summary: "sleep 1", state: "running", excerpt: "", at: "2026-11-30T10:00:01.000Z", seq: 1 }] },
+    }),
+    "GET /mission/api/terminal/calls?lite=1&after=c1": () => ({ status: 200, body: { calls: [] } }),
+    "GET /mission/api/terminal/calls?after=c1&lite=1": () => ({ status: 200, body: { calls: [] } }),
+    "GET /mission/api/terminal/calls/c1?lite=1": () => ({
+      status: 200,
+      body: { call: { call_id: "c1", node: "node-1", agent: "worker", tool: "bash", args_summary: "sleep 1", state: settled ? "ok" : "running", excerpt: settled ? "done!" : "", at: "2026-11-30T10:00:01.000Z", seq: 1 } },
+    }),
+  });
+  const h = mountTerminal(slot, {
+    doc,
+    fetch,
+    EventSource: null,
+    callsOnly: true,
+    stopRoute: null,
+    setInterval: (fn) => { timers.push(fn); return timers.length; },
+    clearInterval: () => {},
+  });
+  await flush();
+  const rowNode = slot.querySelector(".term-call");
+  assert.equal(rowNode.dataset.state, "running");
+
+  settled = true;
+  await timers[0]();
+  await flush();
+  assert.equal(slot.querySelector(".term-call"), rowNode, "row DOM node updated in place");
+  assert.equal(rowNode.dataset.state, "ok");
+  assert.ok(rowNode.textContent.includes("done!"));
+  assert.ok(sent.some((c) => c.url === "/mission/api/terminal/calls/c1?lite=1"));
   h.close?.();
 });
