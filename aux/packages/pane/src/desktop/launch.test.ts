@@ -31,13 +31,13 @@ const bad = (name: string, apps: UiaStartApp[] = APPS) => {
   return r.ok ? "" : r.message;
 };
 
-test("a name is plain words only: letters, digits, spaces and . - _ + &, at most 120 characters", () => {
+test("a name is plain words only: letters, digits, spaces and . - _ + &, at most 300 characters", () => {
   assert.match(bad(""), /which app/i);
   assert.match(bad("   "), /which app/i);
-  assert.match(bad("a".repeat(121)), /120 characters/);
-  assert.equal(resolveDesktopApp("a".repeat(120), APPS).ok, false); // 120 is allowed by length; it is just not an app
-  assert.doesNotMatch(bad("a".repeat(120)), /120 characters/);
-  assert.doesNotMatch(bad("a".repeat(61)), /characters/); // the old 60 limit is gone
+  assert.match(bad("a".repeat(301)), /300 characters/);
+  assert.equal(resolveDesktopApp("a".repeat(300), APPS).ok, false); // 300 is allowed by length; it is just not an app
+  assert.doesNotMatch(bad("a".repeat(300)), /300 characters/);
+  assert.doesNotMatch(bad("a".repeat(121)), /characters/); // the old 60 and 120 limits are gone
   for (const n of ["C:\\Windows\\notepad.exe", "..\\notepad", "a/b", "notepad;calc", "note\"pad", "it's", "a:b", "x|y", "`calc`", "$env:x"]) assert.match(bad(n), /plain|letters/i, n);
   assert.equal(ok("Visual Studio Code").label, "Visual Studio Code");
   assert.equal(resolveDesktopApp("C++ Builder", APPS).ok, false); // allowed characters, just no such app

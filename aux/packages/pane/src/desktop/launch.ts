@@ -9,8 +9,8 @@
 
 import { UiaError, type UiaLaunchRequest, type UiaLayer, type UiaStartApp, type UiaWindow } from "./types.ts";
 
-// Cheng 1 Dec (v0.11.3): raised from 60 to 120 characters for Open app on the overlord and minion pages.
-export const MAX_APP_NAME = 120;
+// Cheng 1 Dec (v0.11.3): raised from 60 to 120, then to 300 (hot-patched on all three machines 1 Dec), for Open app on the overlord and minion pages.
+export const MAX_APP_NAME = 300;
 /** Letters, digits, spaces and . - _ + & only: no slash, backslash, colon or quote. */
 const PLAIN_NAME = /^[\p{L}\p{N} .\-_+&]+$/u;
 
