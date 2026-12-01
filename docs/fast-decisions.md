@@ -148,3 +148,27 @@ Nothing here has been run on a machine. Tests use a fake fetch on this machine o
 - In `shadow` mode the result carries `mode: "shadow"`; the caller must not act on it.
 - Until the core knows the `fast_decision` kind (card `jevkind`), it refuses the event. The module tries once, then
   skips the audit write quietly, the same as `pane/src/controller/app_ops.ts`.
+
+## Report
+
+To compare today's watch-job checks against fast checks and see whether shadow agreement is ready to switch on:
+
+1. Export the ledger events as JSON lines with the CLI (`audit.export` on the core admin endpoint, `aux/packages/cli/src/verbs.ts`):
+
+   ```sh
+   trellis audit export --format json --out events.jsonl
+   ```
+
+   (Add `--since <RFC3339>` or `--limit <n>` if you only want a recent window.)
+
+2. Run the report on the exported file:
+
+   ```sh
+   node aux/packages/mission/src/fast/report.ts events.jsonl
+   ```
+
+   It prints:
+   - average seconds and tokens per watch-job check done by an agent turn (`work:*` sessions) vs per fast check,
+   - `fast_decision` counts by use and outcome, average and p95 latency, and total cost,
+   - shadow agreement per skill and per JEV model version,
+   - one `PASS` or `FAIL` line for switching `shadow` to `on` (at least 95% agreement over at least 50 cases for the current JEV model version).
