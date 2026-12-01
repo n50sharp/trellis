@@ -1,0 +1,70 @@
+{
+  "lang": "zh",
+  "traces": [
+    {
+      "id": "zh-short-pauses-600ms",
+      "lang": "zh",
+      "description": "Chinese multi-clause turn with 200 ms, 380 ms, and 600 ms pauses",
+      "turns": [
+        {
+          "id": "t1",
+          "spans": [
+            { "startMs": 100, "endMs": 950 },
+            { "startMs": 1150, "endMs": 1900 },
+            { "startMs": 2280, "endMs": 3100 },
+            { "startMs": 3700, "endMs": 4450 }
+          ]
+        }
+      ],
+      "noiseBlips": [
+        { "startMs": 6000, "endMs": 6060 }
+      ],
+      "durationMs": 7000
+    },
+    {
+      "id": "zh-two-turns-conversational",
+      "lang": "zh",
+      "description": "Two Chinese turns separated by 1000 ms, first has a 450 ms pause",
+      "turns": [
+        {
+          "id": "t1",
+          "spans": [
+            { "startMs": 150, "endMs": 880 },
+            { "startMs": 1330, "endMs": 2050 }
+          ]
+        },
+        {
+          "id": "t2",
+          "spans": [
+            { "startMs": 3050, "endMs": 3950 }
+          ]
+        }
+      ],
+      "noiseBlips": [
+        { "startMs": 40, "endMs": 90 }
+      ],
+      "durationMs": 5500
+    },
+    {
+      "id": "zh-short-affirmation",
+      "lang": "zh",
+      "description": "Short 2-syllable Chinese utterance ('好的', 180 ms) followed by a 550 ms pause and follow-up",
+      "turns": [
+        {
+          "id": "t1",
+          "spans": [
+            { "startMs": 200, "endMs": 380 }
+          ]
+        },
+        {
+          "id": "t2",
+          "spans": [
+            { "startMs": 1500, "endMs": 1900 },
+            { "startMs": 2450, "endMs": 3050 }
+          ]
+        }
+      ],
+      "durationMs": 4500
+    }
+  ]
+}

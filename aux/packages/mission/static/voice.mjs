@@ -10,6 +10,20 @@ const COMMA_TARGET_CHARS = 200;
 // the voice detector needs a louder, longer sound before it counts as the owner talking over it.
 const VAD_BASE = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 150 };
 const VAD_WHILE_SPEAKING = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.65, minSpeechMs: 250 };
+// Endpointing settings per language (R77), tuned via src/voice/endpointing.ts benchmark:
+// redemptionMs > 600 ms avoids cutting off mid-turn thinking pauses while staying well under vad-web's 1400 ms default.
+export const VAD_BY_LANG = Object.freeze({
+  en: Object.freeze({ redemptionMs: 750, minSpeechMs: 150, preSpeechPadMs: 250 }),
+  zh: Object.freeze({ redemptionMs: 650, minSpeechMs: 120, preSpeechPadMs: 200 }),
+  auto: Object.freeze({ redemptionMs: 700, minSpeechMs: 150, preSpeechPadMs: 250 }),
+});
+
+/** Return initial vad-web MicVAD options for the selected language. */
+export function vadOptionsForLang(lang = "auto") {
+  const norm = String(lang || "auto").toLowerCase();
+  const key = norm.startsWith("zh") ? "zh" : norm.startsWith("en") ? "en" : "auto";
+  return { ...VAD_BASE, ...VAD_BY_LANG[key] };
+}
 const BARGE_MIN_SPEECH_MS = 250;
 const VAD_FRAME_MS = 32;
 const INTERRUPTED_LABEL = "(interrupted)";
@@ -854,7 +868,7 @@ export function createVoice({
         stream,
         baseAssetPath: assetsBase,
         onnxWASMBasePath: assetsBase,
-        ...VAD_BASE,
+        ...vadOptionsForLang(lang),
         onFrameProcessed: (probs) => {
           // Barge-in needs 250 ms of loud speech while Trellis talks, with or without setOptions: vad-web 0.0.31 fires
           // onSpeechStart on the FIRST frame over the bar (~32 ms), so one loud echo frame must not stop the reply.
