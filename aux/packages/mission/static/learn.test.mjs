@@ -10,7 +10,7 @@ import { learnVisible, mountLearn, stepsText } from "./learn.mjs";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
-function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false } = {}) {
+function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false, setInterval, clearInterval } = {}) {
   const doc = new FakeDocument();
   const slot = doc.createElement("span");
   doc.body.append(slot);
@@ -104,7 +104,10 @@ function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" 
       server.stepSession = { id: "lr-1", name: body.name, steps: 0, secrets: 0 };
       return json(200, { session: server.stepSession });
     }
-    if (url.endsWith("/learn/lr-1") && method === "GET") return json(200, { session: { id: "lr-1", steps: server.nextSteps, secrets: 1 } });
+    if (url.endsWith("/learn/lr-1") && method === "GET") {
+      if (!server.stepSession) return json(404, { error: { code: "E_NOT_FOUND", message: "no such recording" } });
+      return json(200, { session: { id: "lr-1", state: server.stepSession.state ?? "recording", steps: server.nextSteps, secrets: 1 } });
+    }
     if (url.endsWith("/learn/lr-1/stop")) {
       server.stepSession = null;
       if (body.save === false) return json(200, { session: { state: "discarded" } });
@@ -123,7 +126,7 @@ function fixture({ mode = "advisor", pane = { pane_id: "p1", label: "World map" 
     }
     return json(404, { error: { message: "nope" } });
   };
-  const handle = mountLearn(doc, slot, { fetch, missionId: () => "m1", getPane: () => (pane ? { ...pane, frame } : null), pollMs: 0, win: { location: { origin: "http://ui" } } });
+  const handle = mountLearn(doc, slot, { fetch, missionId: () => "m1", getPane: () => (pane ? { ...pane, frame } : null), pollMs: 0, setInterval, clearInterval, win: { location: { origin: "http://ui" } } });
   return { doc, slot, calls, told, server, handle };
 }
 
@@ -478,4 +481,111 @@ test("D43: review card text contrast is >= 4.5:1 on dark card background", () =>
 
   const droppedRule = css.match(/\.learn-review-item\.is-dropped\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.doesNotMatch(droppedRule, /opacity\s*:\s*0\.62/, "dropped item no longer dims text to 0.62");
+});
+
+test("R94: Watch/Learn button is plain at mount, highlighted with aria-pressed=true while live, and plain again after Stop or session end", async () => {
+  const f = fixture({ mode: "advisor" });
+  await flush();
+  const toggle = q(f.slot, ".learn-toggle");
+  const isHighlighted = () => toggle.classList.contains("btn-primary");
+
+  assert.equal(isHighlighted(), false, "plain at mount");
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+
+  // Start -> highlighted and aria-pressed="true"
+  toggle.click();
+  await flush();
+  await flush();
+  assert.equal(isHighlighted(), true, "highlighted while live");
+  assert.equal(toggle.classList.contains("learn-live"), true);
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+
+  // Stop -> plain again and aria-pressed="false"
+  q(f.slot, ".learn-stop").click();
+  await flush();
+  await flush();
+  await flush();
+  assert.equal(isHighlighted(), false, "plain after Stop");
+  assert.equal(toggle.classList.contains("learn-live"), false);
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+
+  // Start again, then simulate session ending on the server (refresh finds no live session)
+  const f2 = fixture({ mode: "advisor", failStepStart: true });
+  await flush();
+  const t2 = q(f2.slot, ".learn-toggle");
+  assert.equal(t2.classList.contains("btn-primary"), false);
+  assert.equal(t2.getAttribute("aria-pressed"), "false");
+  t2.click();
+  await flush();
+  await flush();
+  assert.equal(t2.classList.contains("btn-primary"), true, "highlighted while data-call session is live");
+  assert.equal(t2.getAttribute("aria-pressed"), "true");
+
+  f2.server.apiSession = null;
+  await f2.handle.refresh();
+  await flush();
+  assert.equal(t2.classList.contains("btn-primary"), false, "plain after session-ended refresh");
+  assert.equal(t2.getAttribute("aria-pressed"), "false");
+});
+
+test("R94: step-recording poll clears highlight when state !== 'recording' or GET returns E_NOT_FOUND", async () => {
+  // Case 1: poll returns E_NOT_FOUND (recording ended server-side and removed from live)
+  const timers1 = [];
+  const cleared1 = [];
+  const f1 = fixture({
+    mode: "advisor",
+    failApiStart: true,
+    setInterval: (fn) => { timers1.push(fn); return timers1.length; },
+    clearInterval: (id) => cleared1.push(id),
+  });
+  await flush();
+  const t1 = q(f1.slot, ".learn-toggle");
+  t1.click();
+  await flush();
+  await flush();
+  assert.equal(t1.classList.contains("btn-primary"), true, "highlighted while step recording is live");
+  assert.equal(t1.getAttribute("aria-pressed"), "true");
+  assert.equal(timers1.length, 1, "step poll timer started");
+
+  // Still recording on first poll
+  timers1[0]();
+  await flush();
+  assert.equal(t1.classList.contains("btn-primary"), true, "stays highlighted while state === 'recording'");
+
+  // Server deletes recording from live -> GET /learn/lr-1 returns 404 E_NOT_FOUND
+  f1.server.stepSession = null;
+  timers1[0]();
+  await flush();
+  await flush();
+  assert.equal(f1.handle.state().recording, null, "recording cleared on E_NOT_FOUND");
+  assert.equal(cleared1.includes(1), true, "step poll timer cleared");
+  assert.deepEqual(f1.told.at(-1), { m: { type: "trellis-learn", session: "lr-1", on: false }, origin: "http://ui" });
+  assert.equal(t1.classList.contains("btn-primary"), false, "plain after E_NOT_FOUND");
+  assert.equal(t1.getAttribute("aria-pressed"), "false");
+
+  // Case 2: poll returns state: "saved" (non-recording state)
+  const timers2 = [];
+  const cleared2 = [];
+  const f2 = fixture({
+    mode: "advisor",
+    failApiStart: true,
+    setInterval: (fn) => { timers2.push(fn); return timers2.length; },
+    clearInterval: (id) => cleared2.push(id),
+  });
+  await flush();
+  const t2 = q(f2.slot, ".learn-toggle");
+  t2.click();
+  await flush();
+  await flush();
+  assert.equal(t2.classList.contains("btn-primary"), true);
+
+  f2.server.stepSession.state = "saved";
+  timers2[0]();
+  await flush();
+  await flush();
+  assert.equal(f2.handle.state().recording, null, "recording cleared when state !== 'recording'");
+  assert.equal(cleared2.includes(1), true, "step poll timer cleared");
+  assert.deepEqual(f2.told.at(-1), { m: { type: "trellis-learn", session: "lr-1", on: false }, origin: "http://ui" });
+  assert.equal(t2.classList.contains("btn-primary"), false, "plain after state !== 'recording'");
+  assert.equal(t2.getAttribute("aria-pressed"), "false");
 });

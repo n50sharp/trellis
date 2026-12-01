@@ -220,11 +220,11 @@ test("onOpened carries the title the machine answered, falling back to the addre
   assert.deepEqual([p.title, p.source, p.opened_by], ["Wiki", "owner_open_app", "ana"]);
 });
 
-test("R58: Open app... and Open are primary small buttons; Cancel and Close app are secondary small buttons", () => {
+test("R58/R94: Open app... starts plain until opened; Open is primary small; Cancel and Close app are secondary small", () => {
   const r = rig();
   const hasClass = (el, cls) => el.className.split(/\s+/).includes(cls);
   assert.equal(hasClass(r.q("open-app-btn"), "btn"), true);
-  assert.equal(hasClass(r.q("open-app-btn"), "btn-primary"), true);
+  assert.equal(hasClass(r.q("open-app-btn"), "btn-primary"), false);
   assert.equal(hasClass(r.q("open-app-btn"), "btn-small"), true);
   assert.equal(hasClass(r.q("open-app-open"), "btn-primary"), true);
   assert.equal(hasClass(r.q("open-app-open"), "btn-small"), true);
@@ -333,4 +333,58 @@ test("R81: a desktop error (e.g. non-Windows machine) shows the server's plain m
   assert.equal(r.q("open-app-error").dataset.code, "E_NOT_SUPPORTED");
   assert.equal(r.q("open-app-started").hidden, true);
   assert.equal(r.q("open-app-form").hidden, false);
+});
+
+test("R94: Open app button is plain at mount, highlighted while dialog is open, and plain again on Open, Cancel, Escape, and clicking outside", async () => {
+  const r = rig();
+  const btn = r.q("open-app-btn");
+  const hasHighlight = () => btn.classList.contains("btn-primary") || btn.classList.contains("is-active");
+
+  assert.equal(hasHighlight(), false, "plain at mount");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+
+  // Open via click -> highlighted + aria-expanded true
+  btn.click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(r.q("open-app-form").hidden, false);
+  assert.equal(btn.classList.contains("btn-primary"), true, "highlighted while open");
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+
+  // Close via Cancel -> plain again
+  r.q("open-app-cancel").click();
+  assert.equal(r.q("open-app-form").hidden, true);
+  assert.equal(hasHighlight(), false, "plain after Cancel");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+
+  // Open again, then close via Open (web address) -> plain again
+  await r.h.open();
+  assert.equal(btn.classList.contains("btn-primary"), true);
+  r.type("http://wiki.lan:3000/");
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(r.q("open-app-form").hidden, true);
+  assert.equal(hasHighlight(), false, "plain after Open");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+
+  // Open again, then close via Escape -> plain again
+  await r.h.open();
+  assert.equal(btn.classList.contains("btn-primary"), true);
+  r.doc.body.dispatch("keydown", { key: "Escape" });
+  assert.equal(r.q("open-app-form").hidden, true);
+  assert.equal(hasHighlight(), false, "plain after Escape");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+
+  // Open again, clicking inside the form keeps it open, clicking outside closes it -> plain again
+  await r.h.open();
+  assert.equal(btn.classList.contains("btn-primary"), true);
+  r.q("open-app-url").click();
+  assert.equal(r.q("open-app-form").hidden, false, "clicking inside keeps dialog open");
+  assert.equal(btn.classList.contains("btn-primary"), true);
+
+  const outside = r.doc.createElement("button");
+  r.doc.body.appendChild(outside);
+  outside.click();
+  assert.equal(r.q("open-app-form").hidden, true, "clicking outside closes dialog");
+  assert.equal(hasHighlight(), false, "plain after clicking outside");
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
 });

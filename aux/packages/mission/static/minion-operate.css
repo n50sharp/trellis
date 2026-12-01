@@ -944,3 +944,8 @@ body {
 .tasks-older[hidden] {
   display: none;
 }
+
+/* R94: keep primary button ink contrast when Watch/Learn is active alongside .learn-live */
+.btn.btn-primary.learn-toggle.learn-live {
+  color: var(--accent-ink);
+}

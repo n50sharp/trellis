@@ -1286,3 +1286,8 @@ select:focus-visible {
   border: 2px solid transparent;
   background-clip: padding-box;
 }
+
+/* R94: keep primary button ink contrast when Watch/Learn is active alongside .learn-live */
+.btn.btn-primary.learn-toggle.learn-live {
+  color: var(--accent-ink);
+}

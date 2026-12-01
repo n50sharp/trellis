@@ -99,8 +99,9 @@ export function mountOpenApp(doc, slot, opts = {}) {
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
-  const toggle = el(doc, "button", "btn btn-primary btn-small open-app-btn", "Open app...");
+  const toggle = el(doc, "button", "btn btn-small open-app-btn", "Open app...");
   toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
   const closeBtn = el(doc, "button", "btn btn-small open-app-close", "Close app");
   closeBtn.type = "button";
   closeBtn.hidden = true;
@@ -230,13 +231,18 @@ export function mountOpenApp(doc, slot, opts = {}) {
     refreshState();
   }
 
+  function setToggleOpen(isOpen) {
+    toggle.className = isOpen ? "btn btn-small open-app-btn btn-primary" : "btn btn-small open-app-btn";
+    toggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  }
+
   async function open() {
     s.open = true;
     s.error = "";
     s.errorCode = "";
     s.started = "";
     form.hidden = false;
-    toggle.setAttribute("aria-expanded", "true");
+    setToggleOpen(true);
     refreshState();
     try {
       s.machines = opts.machines ? await opts.machines() : doFetch ? ((await (await doFetch(`${apiBase}/machines`, { headers: { Accept: "application/json" } })).json())?.machines ?? []) : [];
@@ -251,7 +257,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   function cancel() {
     s.open = false;
     form.hidden = true;
-    toggle.setAttribute("aria-expanded", "false");
+    setToggleOpen(false);
   }
 
   async function submit() {
@@ -333,6 +339,25 @@ export function mountOpenApp(doc, slot, opts = {}) {
     refreshState();
   });
 
+  function isInside(container, target) {
+    if (!target) return false;
+    if (typeof container.contains === "function") return container.contains(target);
+    for (let cur = target; cur; cur = cur.parentNode) {
+      if (cur === container) return true;
+    }
+    return false;
+  }
+
+  const eventTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
+  const onKeyDown = (ev) => {
+    if (s.open && ev?.key === "Escape") cancel();
+  };
+  const onDocClick = (ev) => {
+    if (s.open && !isInside(root, ev?.target)) cancel();
+  };
+  eventTarget?.addEventListener?.("keydown", onKeyDown);
+  eventTarget?.addEventListener?.("click", onDocClick);
+
   return {
     open,
     cancel,
@@ -349,6 +374,8 @@ export function mountOpenApp(doc, slot, opts = {}) {
       await submit();
     },
     close() {
+      eventTarget?.removeEventListener?.("keydown", onKeyDown);
+      eventTarget?.removeEventListener?.("click", onDocClick);
       root.remove();
     },
   };

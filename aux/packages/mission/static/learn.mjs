@@ -90,6 +90,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   const toggle = el(doc, "button", "btn sm learn-toggle", "Watch/Learn");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-pressed", "false");
   toggle.title = "Watch steps and learn data calls together";
   const panel = el(doc, "div", "learn-panel");
   panel.hidden = true;
@@ -458,8 +459,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     const live = Boolean(st.rec || st.apiRec);
     slot.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(st.open && visible));
+    toggle.setAttribute("aria-pressed", String(live));
     panel.hidden = !(st.open && visible);
-    toggle.className = `btn sm learn-toggle${live ? " learn-live" : ""}`;
+    toggle.className = `btn sm learn-toggle${live ? " btn-primary learn-live" : ""}`;
     toggle.textContent = live ? "Watching/Learning…" : "Watch/Learn";
     toggle.disabled = st.busy || st.apiBusy;
     const pane = paneNow();
@@ -740,17 +742,32 @@ export function mountLearn(doc, slot, ctx = {}) {
     render();
   }
 
+  function endStepRec() {
+    const endedId = st.rec?.id;
+    st.rec = null;
+    endRecTimer();
+    if (endedId) tellCanvas(endedId, false);
+    render();
+  }
+
   async function pollRec() {
     if (!st.rec || !doFetch || destroyed) return;
     try {
       const data = await api(doFetch, `${apiBase}/learn/${encodeURIComponent(st.rec.id)}`);
       const s = data?.session;
-      if (s && st.rec) {
+      if (!s || s.state !== "recording") {
+        endStepRec();
+        return;
+      }
+      if (st.rec) {
         st.rec.steps = s.steps ?? st.rec.steps;
         st.rec.secrets = s.secrets ?? 0;
         render();
       }
-    } catch {
+    } catch (e) {
+      if (e?.code === "E_NOT_FOUND") {
+        endStepRec();
+      }
       // a poll that fails keeps the last count
     }
   }
