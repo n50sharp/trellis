@@ -373,3 +373,75 @@ test("R75-9: learn.css styles .learn-api-badge and .learn-review-card with ember
   assert.match(css, /\.learn-review-card\b/);
   assert.match(css, /\.learn-op-status\b/);
 });
+
+function hexLuminance(hex) {
+  const [r, g, b] = hex
+    .slice(1)
+    .match(/../g)
+    .map((x) => {
+      const c = parseInt(x, 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(fgHex, bgHex) {
+  const l1 = hexLuminance(fgHex);
+  const l2 = hexLuminance(bgHex);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test("D43: Save sits outside the scrolling list and footer is sticky", async () => {
+  const f = fixture({ mode: "advisor" });
+  await flush();
+  const apiBtn = q(f.slot, ".learn-api-toggle");
+  apiBtn.click();
+  await flush();
+  apiBtn.click();
+  await flush();
+  await flush();
+
+  const card = q(f.slot, ".learn-review-card");
+  assert.equal(card.hidden, false);
+  const body = q(card, ".learn-review-body");
+  assert.ok(body, "review card has a .learn-review-body scroll container");
+  const list = q(body, ".learn-review-list");
+  assert.ok(list, "review list sits inside .learn-review-body");
+  const footer = q(card, ".learn-review-footer");
+  assert.ok(footer, "review card has .learn-review-footer");
+  assert.equal(body.querySelector(".learn-review-save"), null, "Save button must sit outside the scrolling body");
+  assert.equal(list.querySelector(".learn-review-save"), null, "Save button must sit outside the scrolling list");
+  assert.ok(footer.querySelector(".learn-review-save"), "Save button sits inside .learn-review-footer");
+
+  const css = readFileSync(new URL("./learn.css", import.meta.url), "utf8");
+  const panelRule = css.match(/\.learn-panel\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(panelRule, /max-height\s*:\s*min\(360px/, ".learn-panel is taller than 360px");
+  const bodyRule = css.match(/\.learn-review-body\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(bodyRule, /overflow-y\s*:\s*auto/, ".learn-review-body scrolls vertically");
+  const footerRule = [...css.matchAll(/\.learn-review-footer\s*\{([^}]*)\}/g)].map((m) => m[1]).join("\n");
+  assert.match(footerRule, /position\s*:\s*sticky/, ".learn-review-footer is sticky");
+});
+
+test("D43: review card text contrast is >= 4.5:1 on dark card background", () => {
+  const css = readFileSync(new URL("./learn.css", import.meta.url), "utf8");
+  const ember = readFileSync(new URL("../../canvas/static/theme/ember.css", import.meta.url), "utf8");
+
+  const tokenHex = (name) => {
+    const m = ember.match(new RegExp(`${name}\\s*:\\s*(#[0-9a-fA-F]{6})`));
+    assert.ok(m, `token ${name} found in ember.css`);
+    return m[1];
+  };
+
+  const cardBg = tokenHex("--card");
+  const card2Bg = tokenHex("--card-2");
+
+  const metaRule = css.match(/\.learn-review-meta,[\s\S]*?\{([^}]*)\}/)?.[1] ?? "";
+  const colorMatch = metaRule.match(/color\s*:\s*var\((--[a-z0-9-]+)(?:,\s*(#[0-9a-fA-F]{6}))?\)/);
+  assert.ok(colorMatch, "meta text uses an ember color token");
+  const fgHex = tokenHex(colorMatch[1]);
+  assert.ok(contrastRatio(fgHex, cardBg) >= 4.5, `contrast on --card (${fgHex} on ${cardBg}) >= 4.5`);
+  assert.ok(contrastRatio(fgHex, card2Bg) >= 4.5, `contrast on --card-2 (${fgHex} on ${card2Bg}) >= 4.5`);
+
+  const droppedRule = css.match(/\.learn-review-item\.is-dropped\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(droppedRule, /opacity\s*:\s*0\.62/, "dropped item no longer dims text to 0.62");
+});

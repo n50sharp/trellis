@@ -367,15 +367,16 @@ export function mountLearn(doc, slot, ctx = {}) {
       ul.append(li);
     }
 
-    const parts = [head, ul];
+    const body = el(doc, "div", "learn-review-body");
+    body.append(ul);
     if (st.review.writes.length > 0) {
-      parts.push(el(doc, "p", "learn-review-writes-head", "Seen, not saved (changes stay on the screen path)"));
+      body.append(el(doc, "p", "learn-review-writes-head", "Seen, not saved (changes stay on the screen path)"));
       const wUl = el(doc, "ul", "learn-review-writes");
       for (const w of st.review.writes) {
         const text = w.label ? `${w.label}${w.count > 1 ? ` (${w.count})` : ""}` : `${w.method || "POST"} ${w.path || ""}`.trim();
         wUl.append(el(doc, "li", "learn-review-write", text));
       }
-      parts.push(wUl);
+      body.append(wUl);
     }
 
     const keptCount = st.review.ops.filter((o) => o.keep).length;
@@ -385,8 +386,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     saveBtn.disabled = st.busy || st.apiBusy || keptCount === 0;
     saveBtn.addEventListener("click", () => void saveReview());
     footer.append(saveBtn);
-    parts.push(footer);
-    reviewCard.replaceChildren(...parts);
+    reviewCard.replaceChildren(head, body, footer);
   }
 
   function render() {

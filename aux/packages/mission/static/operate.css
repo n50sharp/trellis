@@ -857,8 +857,29 @@ select:focus-visible {
   color: var(--text-2);
 }
 
+.restart-dialog {
+  width: min(34rem, 100%);
+  max-width: 34rem;
+  overflow: visible;
+}
+
+.restart-node-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+
+.restart-node-wrap select {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
