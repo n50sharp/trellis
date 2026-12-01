@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { validateAppUrl, type AppUrl } from "./url.ts";
+import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 
 export class OpenAppError extends Error {
   code: string;
@@ -74,6 +75,8 @@ export interface OpenAppDeps {
   ask: (nodeId: string, requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
   /** Opens/closes the pane on this overlord's own controller (card t_b0b0a212); absent when it has no pane capability. */
   askLocal?: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
+  /** R81: starts a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
+  askLocalDesktop?: (requestId: string, msg: { open_app?: unknown }) => Promise<MinionAnswer>;
   append: (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity?: string }>) => Promise<unknown>;
   permits: PermitStore;
   /** The mission's own web apps (setup systems -> apps); null when the mission does not exist. */
@@ -84,7 +87,7 @@ export interface OpenAppDeps {
   newId?: () => string;
 }
 
-export type MinionAnswer = { pane_id?: string; url?: string; title?: string; source?: string; opened_by?: string; error?: { code?: string; message?: string; pane_id?: string } };
+export type MinionAnswer = { pane_id?: string; url?: string; title?: string; source?: string; opened_by?: string; desktop_app?: string; app?: string; window?: { title: string; process: string; pid: number }; window_query?: { name: string; process?: string }; error?: { code?: string; message?: string; pane_id?: string } };
 
 export interface OpenAppResult {
   pane_id: string;
@@ -92,6 +95,18 @@ export interface OpenAppResult {
   url: string;
   /** What the pane is labelled with (the minion's stamp title, else the address). */
   title: string;
+  source: "owner_open_app";
+  opened_by: string;
+}
+
+/** R81: what Open app answers for a desktop app: no address, the window and the query for desktop_snapshot / desktop_act. */
+export interface OpenDesktopResult {
+  pane_id: string;
+  node_id: string;
+  title: string;
+  desktop_app: string;
+  window: { title: string; process: string; pid: number };
+  window_query: { name: string; process?: string };
   source: "owner_open_app";
   opened_by: string;
 }
@@ -104,7 +119,7 @@ export interface KnownApp {
 }
 
 export interface OpenAppService {
-  open(i: { mission_id: string; node_id: string; url: unknown; allow?: unknown; canvas?: unknown; by: string }): Promise<OpenAppResult>;
+  open(i: { mission_id: string; node_id: string; url?: unknown; desktop_app?: unknown; allow?: unknown; canvas?: unknown; by: string }): Promise<OpenAppResult | OpenDesktopResult>;
   close(i: { mission_id: string; node_id: string; pane_id: unknown; by: string }): Promise<{ pane_id: string; node_id: string }>;
   /** Apps already allowed for this machine in this mission, for the form's picker. */
   known(i: { mission_id: string; node_id: string }): Promise<KnownApp[]>;
@@ -152,10 +167,53 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
   const send = (m: MachineInfo, msg: { open_app?: unknown; close_app?: unknown }): Promise<MinionAnswer> =>
     m.overlord ? d.askLocal!(newId(), msg) : d.ask(m.node_id, newId(), msg);
 
+  const NOT_WINDOWS = (m: MachineInfo): string => `Desktop apps are Windows only; ${m.name} is not a Windows machine.`;
+  // R81: a desktop app has no address and no host to allow (the owner's click is the approval); the machine must be online.
+  async function openDesktop(i: { mission_id: string; node_id: string; desktop_app?: unknown; canvas?: unknown; by: string }): Promise<OpenDesktopResult> {
+    const name = typeof i.desktop_app === "string" ? i.desktop_app.trim() : "";
+    if (!name) throw new OpenAppError("E_BAD_REQUEST", 400, "Say which app to start, for example notepad.");
+    await mission(i.mission_id);
+    if (typeof i.node_id !== "string" || i.node_id.trim() === "") throw new OpenAppError("E_BAD_REQUEST", 400, "node_id is required");
+    const m = await d.machine(i.node_id);
+    if (!m) throw new OpenAppError("E_NOT_FOUND", 404, `machine ${i.node_id} is not in this fleet`);
+    if (!m.online) throw new OpenAppError("E_CONFLICT", 409, `${m.name} is offline; try again when it is back`);
+    if (m.overlord && !d.askLocalDesktop) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
+    const msg = { open_app: { mission_id: i.mission_id, desktop_app: name, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}) } };
+    let answer: MinionAnswer;
+    try {
+      answer = await (m.overlord ? d.askLocalDesktop!(newId(), msg) : d.ask(m.node_id, newId(), msg));
+    } catch (err) {
+      throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
+    }
+    if (answer.error) {
+      // the machine does not know its own name: the owner is told which machine is not Windows
+      if (answer.error.code === "E_NOT_SUPPORTED" && /^Desktop apps are Windows only/.test(answer.error.message ?? "")) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
+      throw failure(m, answer);
+    }
+    if (!answer.pane_id || !answer.window) throw failure(m, answer);
+    const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : answer.window.title;
+    const app = typeof answer.app === "string" && answer.app ? answer.app : name;
+    const by = typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by;
+    await d.append([{
+      kind: "pane_opened",
+      sensitivity: "internal",
+      payload: {
+        mission_id: i.mission_id, pane_id: answer.pane_id, agent_id: i.by, task_id: "", reason: "owner_open_app", title, node_id: m.node_id, machine: m.name,
+        app: `desktop:${name.toLowerCase()}`, desktop: true, window_title: answer.window.title, window_process: answer.window.process, by: i.by, source: "owner_open_app",
+        note: `${i.by} started ${app} on ${m.name}`,
+      },
+    }]);
+    return {
+      pane_id: answer.pane_id, node_id: m.node_id, title, desktop_app: typeof answer.desktop_app === "string" && answer.desktop_app ? answer.desktop_app : name,
+      window: answer.window, window_query: answer.window_query ?? { name: title }, source: "owner_open_app", opened_by: by,
+    };
+  }
+
   const proto = d.prototypeOpen === true;
   return {
     prototypeOpen: proto,
     async open(i) {
+      if (i.desktop_app !== undefined && i.desktop_app !== null) return openDesktop(i);
       const v = validateAppUrl(i.url);
       if (!v.ok) throw new OpenAppError("E_BAD_REQUEST", 400, v.message);
       const app = v.value;
@@ -192,6 +250,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
 
     async close(i) {
       await mission(i.mission_id);
+      if (isDesktopPaneId(i.pane_id)) throw new OpenAppError("E_NOT_SUPPORTED", 501, DESKTOP_CLOSE_MESSAGE);
       const m = await online(i.node_id);
       if (typeof i.pane_id !== "string" || i.pane_id === "") throw new OpenAppError("E_BAD_REQUEST", 400, "pane_id is required");
       let answer: MinionAnswer;

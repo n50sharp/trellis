@@ -9,8 +9,60 @@ export interface OpenAppPanes {
   close(paneId: string, reason: string): Promise<void>;
 }
 
+/** R81: what the minion needs of the node's Windows desktop (pane's NodeDesktop.launch); absent on a node that is not Windows. */
+export interface OpenAppDesktop {
+  launch?(name: string): Promise<{ app: string; window: { handle: string; title: string; pid: number; process: string } }>;
+}
+
+export const NOT_WINDOWS_MESSAGE = "Desktop apps are Windows only; this machine is not a Windows machine.";
+export const DESKTOP_CLOSE_MESSAGE = "Close it on the machine; Trellis does not close desktop apps yet";
+export const DESKTOP_PANE_PREFIX = "desktop:";
+export const isDesktopPaneId = (id: unknown): boolean => typeof id === "string" && id.startsWith(DESKTOP_PANE_PREFIX);
+
+/** What a started desktop app answers: the pane id, the window, and the query the agent gives desktop_snapshot / desktop_act. */
+export interface DesktopOpened {
+  pane_id: string;
+  title: string;
+  desktop_app: string;
+  /** The app's own name as the owner is told it (Notepad), for the audit note. */
+  app: string;
+  window: { title: string; process: string; pid: number };
+  window_query: { name: string; process?: string };
+  source: "owner_open_app";
+}
+
+/** A coded error: the answer keeps `code` and `message` unchanged. */
+const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+
+/**
+ * R81: starts a desktop app by plain name on this machine (the signed-in user's session, through the helper). Shared by the
+ * fleet minion, the main machine's in-process path and the minion page. A machine with no desktop (Linux, macOS) says so in
+ * plain words; any other failure keeps the helper's own code and message.
+ */
+export async function startDesktopApp(desktop: OpenAppDesktop | null | undefined, name: unknown): Promise<DesktopOpened> {
+  const want = typeof name === "string" ? name.trim() : "";
+  if (!want) throw coded("E_BAD_REQUEST", "Say which app to start, for example notepad.");
+  if (!desktop?.launch) throw coded("E_NOT_SUPPORTED", NOT_WINDOWS_MESSAGE);
+  const r = await desktop.launch(want); // throws a UiaError with a plain message and its own code
+  const w = r.window;
+  const title = w.title && w.title.trim() ? w.title : r.app;
+  // a frame host (Calculator's ApplicationFrameHost) is not the app's own process: the title finds that window
+  const frame = /^applicationframehost$/i.test(w.process);
+  return {
+    pane_id: `${DESKTOP_PANE_PREFIX}${w.handle}`,
+    title,
+    desktop_app: want,
+    app: r.app,
+    window: { title: w.title, process: w.process, pid: w.pid },
+    window_query: { name: title, ...(w.process && !frame ? { process: w.process } : {}) },
+    source: "owner_open_app",
+  };
+}
+
 export interface OpenAppMinionDeps {
   panes: () => OpenAppPanes | null | undefined;
+  /** R81: this node's desktop (Windows only); a getter because it starts with the pane service. */
+  desktop?: () => OpenAppDesktop | null | undefined;
   agent: () => Promise<string | undefined>;
   send: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
   onError: (err: unknown) => void;
@@ -52,6 +104,13 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
       };
       const fail = (code: string, message: string): Promise<unknown> => reply({ error: { code, message } });
       try {
+        const open0 = obj(p.open_app);
+        // R81: a desktop app has no address and needs no browser pane controller
+        if (open0 && open0.desktop_app !== undefined) {
+          return void (await reply({ ...(await startDesktopApp(d.desktop?.(), open0.desktop_app)) }));
+        }
+        const close0 = obj(p.close_app);
+        if (close0 && isDesktopPaneId(close0.pane_id)) return void (await fail("E_NOT_SUPPORTED", DESKTOP_CLOSE_MESSAGE));
         const panes = d.panes();
         if (!panes) return void (await fail("E_UNAVAILABLE", "this machine has no browser pane controller"));
         const open = obj(p.open_app);

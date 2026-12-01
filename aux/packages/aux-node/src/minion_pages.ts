@@ -118,7 +118,8 @@ export interface MinionPaneRow {
 /** The local pane controller as the page uses it: no core round trip for list, open, close, lease and input. */
 export interface MinionPaneHost {
   list(): MinionPaneRow[];
-  open(input: { url: string; title?: string }): Promise<{ pane_id: string; url: string; title: string }>;
+  /** A web address, or (R81) a desktop app by name: then the answer is the desktop one (no url; the window and the query for desktop_snapshot). */
+  open(input: { url?: string; title?: string; desktop_app?: unknown; by?: string }): Promise<{ pane_id: string; url?: string; title: string; [k: string]: unknown }>;
   close(paneId: string): Promise<void>;
   lease(paneId: string, body: Record<string, unknown>): Promise<{ ok: true; [k: string]: unknown } | { ok: false; error: string; holder?: string }>;
   input(paneId: string, leaseId: string, body: Record<string, unknown>): Promise<{ ok: true; events: number } | { ok: false; reason: string }>;
@@ -260,7 +261,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     const fail = (err: unknown): void => {
       const o = err as { code?: unknown; message?: unknown; paneId?: unknown };
       const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
-      sendJson(res, code === "E_BAD_REQUEST" ? 400 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err), ...(typeof o?.paneId === "string" ? { pane_id: o.paneId } : {}) } });
+      sendJson(res, code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err), ...(typeof o?.paneId === "string" ? { pane_id: o.paneId } : {}) } });
     };
     if (pathname === "/mission/api/minion/panes" && method === "GET") {
       const nodeId = await node();
@@ -273,7 +274,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const body = await readJson(req);
       if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body"), true;
       try {
-        const out = await host.open({ url: String(body.url ?? ""), ...(typeof body.title === "string" ? { title: body.title } : {}) });
+        const out = body.desktop_app !== undefined && body.desktop_app !== null
+          ? await host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" }) // R81: a desktop app, by name
+          : await host.open({ url: String(body.url ?? ""), ...(typeof body.title === "string" ? { title: body.title } : {}) });
         sendJson(res, 200, { ...out, node_id: await node(), source: "owner_open_app", opened_by: "owner" });
       } catch (err) {
         fail(err);

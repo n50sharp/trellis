@@ -34,6 +34,7 @@ import { prepareRulesHome } from "./rules_home.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
 import { prepareMcpHome } from "./mcp_home.ts";
 import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
+import { nodeDesktop } from "./panes.ts";
 import { bindLearnOps } from "../../mission/src/learn/ops_wire.ts";
 import type { LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
 
@@ -157,6 +158,8 @@ export interface ServicesOptions {
   onError?: (err: unknown) => void;
   /** Minion: the A10 pane controller (panes.controller); mission tasks open their app on it. */
   paneController?: PaneOpener | null;
+  /** R81: this node's Windows desktop for Open app (default: the one the pane service set, panes.ts nodeDesktop). Tests pass a fake. */
+  desktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** Overlord: the approvals Agent Chat lists with Approve / Deny (agent_control.ts, card t_340f7b05). */
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
   /** The overlord canvas server (panes.canvas); /mission/ routes are mounted on it. */
@@ -329,6 +332,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     pollMs: opts.pollMs,
     missionAgent: missionAgentPort(lazy, opts.paneController?.ownerDenied ? { ownerDenied: (t) => opts.paneController!.ownerDenied!(t) } : {}),
     ...(opts.paneController ? { appHost: paneAppHost(opts.paneController), localPanes: opts.paneController } : {}),
+    localDesktop: opts.desktop ?? nodeDesktop,
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(opts.browserExt ? { browserTabs: () => opts.browserExt!.service.list() } : {}),
   });

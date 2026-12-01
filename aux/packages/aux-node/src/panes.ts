@@ -934,6 +934,17 @@ export async function startPaneSocket(ctl: PaneRpcController, socketPath: string
   };
 }
 
+// R81: this node's desktop, for Open app (a desktop app is started by name). Same idea as setNodeLearnedOps: the pane service sets it
+// when it starts and clears it when it stops; the overlord's and the minion's Open app handlers read it through a getter.
+let nodeDesktopNow: NodeDesktop | null = null;
+export function setNodeDesktop(d: NodeDesktop | null): void {
+  nodeDesktopNow = d;
+}
+/** The Windows desktop of this node, or null on a node that is not Windows (or before the pane service started). */
+export function nodeDesktop(): NodeDesktop | null {
+  return nodeDesktopNow;
+}
+
 export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void> {
   if (!ctx.core) return;
   let role = "minion";
@@ -1000,6 +1011,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
       : desktopSupported()
         ? productionDesktop({ skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)), gate: () => nodeGate, coreApi, agentControl: ctx.agentControl, ...(ctx.onError ? { onError: ctx.onError } : {}) })
         : null;
+  setNodeDesktop(desktop);
   if (paneEnabled) {
     controller = new LivePaneController({ api: coreApi, learnedOps, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
     controller.onModeGate = (g) => {
@@ -1051,6 +1063,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     browserExt,
     async close(): Promise<void> {
       setNodeLearnedOps(null);
+      if (nodeDesktopNow === desktop) setNodeDesktop(null);
       await paneSocket?.close();
       await desktop?.close().catch(() => undefined);
       browserExt.service.close();

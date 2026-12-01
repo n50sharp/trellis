@@ -94,6 +94,8 @@ export interface MissionsContext {
   appHost?: AppHost;
   /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here (card t_b0b0a212). */
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
+  /** Overlord: its own Windows desktop (a getter), so the owner's Open app can start a desktop app on the main machine (R81). */
+  localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** The tabs the owner attached from his own Chrome on this node (browser extension); Agent Chat lists them (card t_67ea0d28). */
   browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
   /** Overlord: the approvals Agent Chat shows (own panes announce here; minion panes forward their notices). */
@@ -828,7 +830,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireUi = wireUiOverlord({ port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
-    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
+    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
 
   const timer = setInterval(() => void poll().then(degradedTick), ctx.pollMs ?? DEFAULT_POLL_MS);

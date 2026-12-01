@@ -5,8 +5,10 @@ import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
+import os from "node:os";
 import { CoreError } from "@trellis/aux-sdk";
-import { createOpenAppMinion, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
+import { createOpenAppMinion, startDesktopApp, isDesktopPaneId, DESKTOP_CLOSE_MESSAGE, type OpenAppDesktop, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
+import { nodeDesktop } from "./panes.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
@@ -39,6 +41,8 @@ export interface UiMinionDeps {
   /** The node's A10 pane controller (the one mission tasks open their app on). Owner "Open app..." needs it; without it
    * the minion answers "no browser pane controller" (card t_da4bf081). */
   panes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
+  /** R81: this node's Windows desktop (default: panes.ts nodeDesktop). Tests pass a fake. */
+  desktop?: () => OpenAppDesktop | null | undefined;
   /** This node's chat approvals: a pane action the overlord's Agent Chat asked for forwards its notices there. */
   approvals?: Pick<ChatApprovals, "subscribe">;
   /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
@@ -76,6 +80,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   const openApp: OpenAppMinion = createOpenAppMinion({
     panes: () => (typeof deps.panes === "function" ? deps.panes() : deps.panes),
     agent: deps.agent,
+    desktop: () => (deps.desktop ?? nodeDesktop)(), // R81: a desktop app is started by name on this machine's Windows desktop
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });
@@ -256,6 +261,8 @@ function composeHttp(...hs: HttpHandler[]): HttpHandler {
 
 export interface MinionPagesWiring {
   port: Pick<FleetCorePort, "call" | "subscribe">;
+  /** R81: this node's Windows desktop for the page's Open app (default: panes.ts nodeDesktop). */
+  desktop?: () => OpenAppDesktop | null | undefined;
   runner?: { state(taskId: string): MinionTask["state"] | undefined } | null;
   turns: () => Promise<Pick<AuxTurns, "turn" | "listAgents">>;
   /** D5: the node's context meter (default: the node's one). */
@@ -313,6 +320,10 @@ export function createMinionPaneHost(d: {
   panes: LocalPaneController;
   core: Pick<FleetCorePort, "call">;
   agent: () => Promise<string | undefined>;
+  /** R81: this node's Windows desktop; absent or null on a node that is not Windows. */
+  desktop?: () => OpenAppDesktop | null | undefined;
+  /** This machine's name for the owner's words and the audit note. */
+  machine?: () => string;
   now?: () => number;
 }): MinionPaneHost {
   const now = d.now ?? Date.now;
@@ -329,6 +340,32 @@ export function createMinionPaneHost(d: {
       ...(p.nav_error ? { nav_error: p.nav_error as MinionPaneRow["nav_error"] } : {}),
     };
   };
+  // R81: the minion page's own Open app for a desktop app. No browser pane is involved; the audit row (pane_opened) is written here
+  // the way the controller writes it for a web pane, because a desktop window has no controller to do it.
+  async function openDesktop(input: { desktop_app?: unknown; by?: string }): Promise<Awaited<ReturnType<MinionPaneHost["open"]>>> {
+    const machine = d.machine?.() || "this machine";
+    let a: Awaited<ReturnType<typeof startDesktopApp>>;
+    try {
+      a = await startDesktopApp(d.desktop?.(), input.desktop_app);
+    } catch (err) {
+      const e = err as { code?: unknown; message?: unknown };
+      if (e?.code === "E_NOT_SUPPORTED") throw Object.assign(new Error(`Desktop apps are Windows only; ${machine} is not a Windows machine.`), { code: "E_NOT_SUPPORTED" });
+      throw err;
+    }
+    const by = input.by?.trim() || "owner";
+    const agentId = (await d.agent().catch(() => undefined)) || by;
+    await d.core.call("ledger.append", {
+      events: [{
+        agent_id: agentId, kind: "pane_opened", sensitivity: "internal",
+        payload: {
+          mission_id: "", pane_id: a.pane_id, agent_id: agentId, task_id: "", reason: "owner_open_app", title: a.title, machine,
+          app: `desktop:${a.desktop_app.toLowerCase()}`, desktop: true, window_title: a.window.title, window_process: a.window.process, by, source: "owner_open_app",
+          note: `${by} started ${a.app} on ${machine}`,
+        },
+      }],
+    });
+    return a;
+  }
   return {
     list: () =>
       d.panes
@@ -337,7 +374,8 @@ export function createMinionPaneHost(d: {
         .map(row)
         .sort((a, b) => b.opened_at.localeCompare(a.opened_at)),
     async open(input) {
-      const v = validateAppUrl(input.url);
+      if (input.desktop_app !== undefined) return openDesktop(input);
+      const v = validateAppUrl(input.url ?? "");
       if (!v.ok) throw Object.assign(new Error(v.message), { code: "E_BAD_REQUEST" });
       const agentId = await d.agent();
       if (!agentId) throw Object.assign(new Error("no agent on this machine"), { code: "E_UNAVAILABLE" });
@@ -346,6 +384,7 @@ export function createMinionPaneHost(d: {
       return { pane_id: opened.pane.pane_id, url: v.value.url, title: opened.pane.title?.trim() || title };
     },
     async close(paneId) {
+      if (isDesktopPaneId(paneId)) throw Object.assign(new Error(DESKTOP_CLOSE_MESSAGE), { code: "E_NOT_SUPPORTED" });
       await d.panes.close(paneId, "owner_close");
     },
     async lease(paneId, body) {
@@ -408,7 +447,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   const agent = async (): Promise<string | undefined> => fleetAgent || (await (await w.turns()).listAgents().catch(() => []))[0];
   const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
   // The canvas box: the page's own pane host and the canvas routes fed by the local core's live frames.
-  const paneHost = w.panes ? createMinionPaneHost({ panes: w.panes, core: w.port, agent }) : null;
+  const paneHost = w.panes ? createMinionPaneHost({ panes: w.panes, core: w.port, agent, desktop: w.desktop ?? nodeDesktop, machine: () => os.hostname() }) : null;
   const nodeId = async (): Promise<string> => {
     const st = await w.port.call<{ node_id?: string }>("fleet.status", {}).catch(() => ({}) as { node_id?: string });
     return st.node_id || "local";

@@ -54,6 +54,8 @@ export interface UiOverlordDeps {
   /** Prototype open mode for Open app (no allow step); default: env TRELLIS_PROTOTYPE_OPEN=1. Demos only. */
   prototypeOpen?: boolean;
   localPanes?: (() => OpenAppPanes | null | undefined) | OpenAppPanes | null;
+  /** R81: the main machine's own Windows desktop (a getter: it starts with the pane service); Open app starts a desktop app on it. */
+  localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** Attached browser tabs of the main machine, for Agent Chat's prompt (browser extension, card t_67ea0d28). */
   browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
   /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
@@ -568,6 +570,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     const localMinion = createOpenAppMinion({
       panes: () => (typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes),
       agent: async () => "overlord",
+      ...(deps.localDesktop ? { desktop: deps.localDesktop } : {}),
       send: async (_kind, payload) => {
         const p = payload as { request_id: string; open_app_result: MinionAnswer };
         localWaiters.get(p.request_id)?.(p.open_app_result);
@@ -576,14 +579,17 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       onError,
     });
     const hasLocalPanes = (): boolean => !!(typeof deps.localPanes === "function" ? deps.localPanes() : deps.localPanes);
+    const askInProcess = (requestId: string, msg: { open_app?: unknown; close_app?: unknown }): Promise<MinionAnswer> => new Promise<MinionAnswer>((resolve, reject) => {
+      const timer = setTimeout(() => { localWaiters.delete(requestId); reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
+      timer.unref?.();
+      localWaiters.set(requestId, (a) => { clearTimeout(timer); resolve(a); });
+      const payload = { request_id: requestId, ...msg };
+      localMinion.handle(payload).catch((err) => { clearTimeout(timer); localWaiters.delete(requestId); reject(err instanceof Error ? err : new Error(String(err))); });
+    });
     const openApp = createOpenApp({
-      ...(hasLocalPanes() ? { askLocal: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => new Promise<MinionAnswer>((resolve, reject) => {
-        const timer = setTimeout(() => { localWaiters.delete(requestId); reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
-        timer.unref?.();
-        localWaiters.set(requestId, (a) => { clearTimeout(timer); resolve(a); });
-        const payload = { request_id: requestId, ...msg };
-        localMinion.handle(payload).catch((err) => { clearTimeout(timer); localWaiters.delete(requestId); reject(err instanceof Error ? err : new Error(String(err))); });
-      }) } : {}),
+      ...(hasLocalPanes() ? { askLocal: askInProcess } : {}),
+      // R81: the main machine starts a desktop app in-process too (the same handler a minion runs); no desktop -> its plain "Windows only" answer
+      ...(deps.localDesktop ? { askLocalDesktop: askInProcess } : {}),
       prototypeOpen: deps.prototypeOpen ?? process.env.TRELLIS_PROTOTYPE_OPEN === "1",
       permits: createPermitStore(deps.stateDir ? path.join(deps.stateDir, "open-app-permits.json") : undefined),
       machine: async (nodeId) => {
