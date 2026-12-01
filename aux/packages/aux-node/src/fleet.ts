@@ -18,6 +18,8 @@ import type { CoreClient, LedgerAppendEventInput, LedgerAppendReceipt } from "@t
 import { LogRing } from "../../aux-sdk/src/log.ts";
 import { FleetTasks, TaskStore, fleetTaskHandlers } from "../../fleet/src/queue/index.ts";
 import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
+import { createFindingsFeed, createTaskContext, machineWork } from "../../mission/src/chat/task_context.ts";
+import { setSelfTaskContext } from "./agent_chat_route.ts";
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
 import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
@@ -179,6 +181,14 @@ function dbPath(stateDir: string | undefined, name: string): string {
   return path.join(stateDir, name);
 }
 
+/** R86: the note of this machine's mission work for Agent Chat, built again per turn from the runner's records, the ledger's findings and the task's progress. */
+export function workContextOf(port: Pick<FleetCorePort, "call">): () => Promise<string> {
+  return createTaskContext({
+    tasks: () => machineWork.tasks(),
+    findings: createFindingsFeed((p) => Promise.resolve(port.call("ledger.read", p)) as never),
+  });
+}
+
 function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: unknown) => void): FleetHandle {
   const config = loadFleetConfig(ctx.configDir, "overlord");
   const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
@@ -200,6 +210,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   };
   const selfSender = {
     async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
+      machineWork.event(kind, payload); // R86: what the main machine's own runner said, for the chat note
       const from = await selfId();
       const r = await consumeTaskEvent({ kind, from, payload }, { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases });
       if (r.applied) void tick();
@@ -212,6 +223,8 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
   const selfRunner = selfHost
     ? new TaskRunner({ sender: smr ? smr.sender(selfSender) : selfSender, agents: smr ? smr.agents(ctx.agents!) : ctx.agents!, onError, ...(smr ? { storeResult: smr.storeResult() } : {}) })
     : null;
+  // R86: Agent Chat to the main machine's own agent carries the fresh note of the steps this machine ran (agent_chat_route.ts self path).
+  if (selfRunner) setSelfTaskContext(workContextOf(port));
   const selfAgent = async (): Promise<string | undefined> => {
     const names = (await ctx.agents!.listAgents().catch(() => [])).map((a) => a.agent);
     // The overlord runs as a core account the installer made; a worker.toml profile has no account (the core answers
@@ -231,6 +244,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
           const agent = await selfAgent();
           if (agent) p = { ...p, agent };
         }
+        machineWork.assign(p); // R86
         const res = await selfRunner.assign(p);
         if (res === "refused" || res === "invalid") onError(new Error(`task.assign ${String(p.task_id)} ${res} on the main machine (agent ${String(p.agent)})`));
       } else {
@@ -341,6 +355,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: un
       unsub();
       unsubMinionApprovals();
       await unwireSelfTrust?.();
+      if (selfRunner) setSelfTaskContext(null);
       await fleetmem.dispose();
       await ticking;
       taskStore.db.close();
@@ -394,7 +409,9 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const agents = mr ? mr.agents(ctx.agents ?? noAgents) : (ctx.agents ?? noAgents);
   // mission_id of each held task (task.assign carries it; task.claim/progress/result/blocked payloads do not).
   const missionOf = new Map<string, string>();
-  const ledgerSender = ledgerFirstSender(port, onError, missionOf);
+  const ledgerBase = ledgerFirstSender(port, onError, missionOf);
+  // R86: what the runner says about each task (progress, result, block with its plain reason) is also kept for the chat note.
+  const ledgerSender = { send: (kind: string, payload: Record<string, unknown>) => (machineWork.event(kind, payload), ledgerBase.send(kind, payload)) };
   const sender = mr ? mr.sender(ledgerSender) : ledgerSender;
   const runner = new TaskRunner({ sender, agents, onError, ...(mr ? { storeResult: mr.storeResult() } : {}) });
   // A task.assign for a named minion carries no agent (send.ts resolveAssignee): it runs on the node's default
@@ -409,6 +426,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     }
   };
   const intake = async (payload: unknown): Promise<void> => {
+    machineWork.assign(payload); // R86
     let p = payload;
     if (p && typeof p === "object" && !Array.isArray(p)) {
       const o = p as Record<string, unknown>;
@@ -469,7 +487,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   });
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
   const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
-  const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError, ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "" } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
+  const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError, taskContext: workContextOf(port), ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "" } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
   // D32: every approval this minion's agents wait on (a terminal command, a pane action) is also sent to the overlord's chat.
   const unsubApprovalFwd = ctx.chatApprovals
     ? ctx.chatApprovals.subscribe((n) => {

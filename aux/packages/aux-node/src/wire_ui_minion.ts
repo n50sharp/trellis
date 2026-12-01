@@ -2,6 +2,7 @@
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
+import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
@@ -54,6 +55,8 @@ export interface UiMinionDeps {
   approvals?: Pick<ChatApprovals, "subscribe">;
   /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
   chatTurn?: (req: { agent: string; prompt: string; session_id: string }) => Promise<string>;
+  /** R86: the short, fresh note of this machine's mission work (mission/src/chat/task_context.ts), built again for every chat turn; it goes in front of the owner's words. */
+  taskContext?: () => Promise<string>;
   /** R76 (jevroute): where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
   stateDir?: string;
   /** R76: the core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
@@ -145,7 +148,9 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     if (!deps.chatTurn) throw new Error("this machine has no agent runner");
     const agent = req.agent ?? (await deps.agent());
     if (!agent) throw new Error("no agent on this machine");
-    return deps.chatTurn({ agent, prompt: withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
+    // R86: note of this machine's mission work first, then (R69) the plain-reply rule, then the owner's words unchanged. A note that cannot be built is left out.
+    const note = deps.taskContext && !req.session_id.startsWith("work:") ? await deps.taskContext().catch(() => "") : "";
+    return deps.chatTurn({ agent, prompt: note ? withTaskContext(req.prompt, note, req.session_id) : withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
   };
   const agentTurn = createAgentTurnMinion({
     runTurn: fastRoute ? fastRoute.wrap(ownTurn) : ownTurn,
@@ -256,6 +261,8 @@ export function createMinionChat(deps: {
   agentName?: () => string;
   /** R47: owner login / display names to strip from the start of a reply. */
   ownerNames?: () => readonly string[];
+  /** R86: the short, fresh note of this machine's mission work; goes in front of the owner's words for the agent (the chat history keeps what the owner typed). */
+  taskContext?: () => Promise<string>;
 }): MinionChat {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 60;
@@ -284,7 +291,8 @@ export function createMinionChat(deps: {
       const turn = deps.ownerTurns?.begin(agent);
       let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>;
       try {
-        out = await (await deps.turns()).turn(agent, text, { session_id: sessionId });
+        const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
+        out = await (await deps.turns()).turn(agent, withTaskContext(text, note, sessionId, { plain: false }), { session_id: sessionId });
       } finally {
         turn?.end();
       }
@@ -314,6 +322,8 @@ export interface MinionPagesWiring {
   /** R81: this node's Windows desktop for the page's Open app (default: panes.ts nodeDesktop). */
   desktop?: () => OpenAppDesktop | null | undefined;
   runner?: { state(taskId: string): MinionTask["state"] | undefined } | null;
+  /** R86: where the chat's note of this machine's mission work reads the runner's records (default: the node's one recorder). */
+  work?: Pick<WorkRecorder, "tasks">;
   turns: () => Promise<Pick<AuxTurns, "turn" | "listAgents">>;
   /** D5: the node's context meter (default: the node's one). */
   contextMeter?: ContextMeterPort;
@@ -489,6 +499,21 @@ export function createMinionPaneHost(d: {
   };
 }
 
+/**
+ * R86: the tasks of this machine for the chat's note: the recorder's records (task.assign body, runner progress, block reason),
+ * with the state the page's own task list shows (the tracker's list, the runner's live state) winning for a task both know.
+ */
+export async function minionWorkTasks(work: Pick<WorkRecorder, "tasks">, tracker: { tasks(): Promise<MinionTask[]> }, runner?: { state(taskId: string): MinionTask["state"] | undefined } | null): Promise<WorkTask[]> {
+  const rec = work.tasks();
+  const byId = new Map(rec.map((t) => [t.task_id, t]));
+  for (const m of await tracker.tasks().catch(() => [] as MinionTask[])) {
+    const have = byId.get(m.task_id);
+    if (have) byId.set(m.task_id, { ...have, state: runner?.state(m.task_id) ?? have.state, title: have.title ?? m.title });
+    else byId.set(m.task_id, { task_id: m.task_id, title: m.title, state: m.state, ...(m.mission_id ? { mission_id: m.mission_id } : {}), ...(m.assigned_at ? { assigned_at: m.assigned_at } : {}) });
+  }
+  return [...byId.values()];
+}
+
 /** Starts the loopback page server on a minion (aux.toml [minion_pages] enabled/port). Null when off or not startable. */
 export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: MinionPagesHandle; close(): Promise<void> } | null> {
   const cfg = loadMinionPagesConfig(w.configDir);
@@ -558,6 +583,13 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     missionOf: observeMissionSessions((w.contextMeter as never) ?? nodeContextMeter()),
   });
   const stopFeed = toolFeed.start();
+  // R86: Agent Chat of this page carries a fresh note of this machine's mission work. Same task records as the page's task list
+  // (the tracker's task.assign list and the runner's state), the runner's progress, findings from the ledger and the tool-call feed.
+  const taskContext = createTaskContext({
+    tasks: () => minionWorkTasks(w.work ?? machineWork, tracker, w.runner),
+    findings: createFindingsFeed((p) => Promise.resolve(w.port.call("ledger.read", p)) as never),
+    tools: (t) => toolFeed.list({ ...(t.mission_id ? { mission: t.mission_id } : {}), lite: true }).slice(-5).map((r) => `${r.tool} ${r.args_summary}`.trim() + ` (${r.state})`),
+  });
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -565,7 +597,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       configDir: w.configDir,
       join: joinFromFleetStatus(w.port),
       tasks: tracker.tasks,
-      chat: createMinionChat({ turns: w.turns, agent, agentName: () => readAgentName(w.stateDir), ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
+      chat: createMinionChat({ turns: w.turns, agent, taskContext, agentName: () => readAgentName(w.stateDir), ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
       models,
       providerSetup,

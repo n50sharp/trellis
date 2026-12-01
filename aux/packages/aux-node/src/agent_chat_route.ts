@@ -2,6 +2,8 @@
 // pane_op already use (terminal.run out, terminal.out back, no new fleet kind), as pane_route.ts does:
 // {request_id, command:"agent_turn", approved_by, agent_turn:{agent, prompt, session_id}} answered with
 // {request_id, agent_turn_result:{text} | {error}}.
+import { withTaskContext } from "../../mission/src/chat/task_context.ts";
+
 export type AgentTurnResult = { text: string } | { error: { code?: string; message?: string } };
 
 export interface AgentTurnReq {
@@ -17,13 +19,25 @@ export interface AgentTurnRouterDeps {
   local: (req: AgentTurnReq) => Promise<string>;
   /** Sends the turn to a minion over the fleet and resolves with its answer. Throws when the node does not answer. */
   remote: (node: string, req: AgentTurnReq) => Promise<AgentTurnResult>;
+  /** R86: the short note of this machine's mission work for a chat turn to the main machine's own agent (default: setSelfTaskContext's). */
+  context?: () => Promise<string> | string;
+}
+
+// R86: the node's own source of that note, set by fleet.ts (the overlord's own runner) so the router needs no new wiring in wire_ui_overlord.ts.
+let selfTaskContext: (() => Promise<string> | string) | null = null;
+export function setSelfTaskContext(fn: (() => Promise<string> | string) | null): void {
+  selfTaskContext = fn;
 }
 
 /** AssistDeps.machineTurn: the main machine locally, every other machine over the fleet. */
 export function createAgentTurnRouter(d: AgentTurnRouterDeps): (node: string, text: string, session_id: string) => Promise<string> {
   return async (node, text, session_id) => {
     const req: AgentTurnReq = { prompt: text, session_id };
-    if (await d.isSelf(node)) return d.local(req);
+    if (await d.isSelf(node)) {
+      // R86: the owner's words get the fresh note of this machine's mission work in front (never for a watch check, never fatal)
+      const note = await Promise.resolve((d.context ?? selfTaskContext)?.()).catch(() => "");
+      return d.local({ ...req, prompt: withTaskContext(text, note ?? "", session_id) });
+    }
     const r = await d.remote(node, req);
     if ("error" in r) throw Object.assign(new Error(r.error.message ?? "the agent could not answer"), { code: r.error.code });
     return r.text;
