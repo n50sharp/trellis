@@ -685,6 +685,26 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
         return true;
       }
 
+      // R87: a mission blocked by a cap or an error: Continue (same machine, from its step) or stop. Owner login only.
+      const blockMatch = /^\/mission\/api\/([^/]+)\/(continue|stop)$/.exec(pathname);
+      if (blockMatch) {
+        if (method !== "POST") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        if (!login) {
+          sendError(res, 401, "E_UNAUTHENTICATED", "Sign in as the owner to do this.");
+          return true;
+        }
+        const missionId = decodeSegment(blockMatch[1]);
+        const svc = resolveService();
+        const act = blockMatch[2] === "continue" ? svc.continueMission : svc.stopMission;
+        if (!act) throw new MissionWebError("E_UNAVAILABLE", `mission ${blockMatch[2]} not supported`, false);
+        await readJsonBody(req, true);
+        sendJson(res, 200, await act.call(svc, missionId, actor));
+        return true;
+      }
+
       const startMatch = /^\/mission\/api\/([^/]+)\/start$/.exec(pathname);
       if (startMatch) {
         if (method !== "POST") {

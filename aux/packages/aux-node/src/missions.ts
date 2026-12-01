@@ -45,6 +45,8 @@ import { wireVoiceOverlord } from "./wire_voice.ts";
 import { planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
+import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
+import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import { MissionWebError, type MissionWebService } from "../../mission/src/web/types.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
@@ -340,6 +342,12 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const tasks = new FleetTasks({ store: taskStore, append });
 
   const consumer = new FindingsConsumer(missionStore);
+  // R87: what each task_blocked event said (the plain line, the step), for the mission view's `block`; refilled from the ledger on a restart.
+  const blockInfo = new Map<string, { reason: string; detail?: string; step?: number; steps?: number; node?: string }>();
+  // R87: a Continue starts a new task that takes over from the blocked one (body.resume_of); the old one no longer holds the mission blocked.
+  const markTakenOver = (task_id: string): void => {
+    missionStore.stmt("UPDATE mission_task_states SET final = 1 WHERE task_id = ? AND state = 'blocked'").run(task_id);
+  };
   const projection = new KanbanProjection();
   const kanban = createKanbanHandler({ projection });
   // Alert rows (E29 notifications, decision 8): kept in memory for reads, written as a `notification` ledger
@@ -453,8 +461,50 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     const code = (err as { code?: unknown })?.code;
     throw new MissionWebError(typeof code === "string" ? code : "E_BAD_REQUEST", err instanceof Error ? err.message : String(err));
   };
+  /** R87: the node a blocked task ran on: the machine that claimed it, else the one it was assigned to. */
+  const nodeOfTask = (task_id: string): string => {
+    const t = taskStore.get(task_id);
+    const claimed = taskStore.runs(task_id).at(-1)?.claimed_by;
+    return claimed || (t?.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : "") || blockInfo.get(task_id)?.node || "";
+  };
+  /** R87: a task of the mission waits for an owner approval: an R73 run approval, or a machine's "Waiting for the owner's approval" progress line. */
+  const approvalOf = (mission_id: string): { task_id: string; node: string } | undefined => {
+    const run = runApprovals.pending(mission_id)[0];
+    if (run) return { task_id: run.task_id, node: run.minion };
+    for (const t of taskStore.list({ mission_id })) {
+      if ((t.state === "claimed" || t.state === "running") && /^Waiting for the owner's approval/.test(t.last_progress ?? "")) return { task_id: t.task_id, node: nodeOfTask(t.task_id) };
+    }
+    return undefined;
+  };
+  /** R87: why a blocked mission is blocked; undefined for any other state. */
+  const blockFor = (mission: { mission_id: string; state: string }): MissionBlock | undefined => {
+    if (mission.state !== "blocked") return undefined;
+    const blocked: BlockedTask[] = consumer
+      .taskStates(mission.mission_id)
+      .filter((r) => r.state === "blocked" && !r.final)
+      .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+      .map((r) => {
+        const i = blockInfo.get(r.task_id);
+        return { task_id: r.task_id, reason: r.block_reason ?? i?.reason ?? "blocked", ...(i?.detail ? { detail: i.detail } : {}), ...(i?.step !== undefined ? { step: i.step } : {}), ...(i?.steps !== undefined ? { steps: i.steps } : {}), node: nodeOfTask(r.task_id) };
+      });
+    const waiting = approvalOf(mission.mission_id);
+    const b = blockOf({ state: "blocked", ...(offlineBlocked.has(mission.mission_id) ? { reason: "A machine is offline. The mission goes on when it is back." } : {}), blocked, ...(waiting ? { approval: waiting } : {}) });
+    return b;
+  };
+  const withBlock = <M extends { mission_id: string; state: string }>(m: M): M & { block?: MissionBlock } => {
+    const block = blockFor(m);
+    return block ? { ...m, block } : m;
+  };
+  const machineName = async (node: string): Promise<string> => {
+    try {
+      const st = (await port.call("fleet.status", {})) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
+      return st?.nodes?.find((n) => n.node_id === node)?.name || node;
+    } catch {
+      return node;
+    }
+  };
   const web: MissionWebService = {
-    listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions as never,
+    listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
     async createMission(input, actor) {
       try {
         const created = await missions.create({ text: input.text, name: input.name, fields: input.fields as never, by: actor });
@@ -471,7 +521,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       try {
         const { mission, tasks: rows } = missions.get({ mission_id: missionId });
         const steps = [...rows].sort((a, b) => a.step_no - b.step_no) as never as Array<Record<string, unknown>>;
-        return { mission: mission as never, plan: mission.plan_revision > 0 ? ({ mission_id: missionId, revision: mission.plan_revision, steps } as never) : null };
+        return { mission: withBlock(mission as never) as never, plan: mission.plan_revision > 0 ? ({ mission_id: missionId, revision: mission.plan_revision, steps } as never) : null };
       } catch (err) {
         if ((err as { code?: unknown })?.code === "E_NOT_FOUND") return null;
         return webErr(err);
@@ -536,6 +586,43 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       const openRun = taskStore.runs(task_id).filter((r) => r.state !== "ended").pop();
       if (t && t.mission_id && t.state !== "done") {
         await tasks.record("task_result", { task_id, ...(openRun ? { run_id: openRun.run_id } : {}), mission_id: t.mission_id, outcome: "done", text: "The watch ended." }).catch(onError);
+      }
+    },
+    /** R87: Continue a mission blocked by a cap or an error: the same task goes back to the same machine, from the step it stopped at. */
+    async continueMission(missionId, actor) {
+      try {
+        const { mission } = missions.get({ mission_id: missionId });
+        const block = blockFor(mission as never);
+        if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not blocked: there is nothing to continue.");
+        if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
+        const old = taskStore.get(block.task_id);
+        if (!old) throw new MissionWebError("E_CONFLICT", "Nothing to continue: the task that stopped is gone.");
+        const login = actor.replace(/^human:/, "") || "the owner";
+        const r = await continueBlocked(
+          { tasks: tasks as never },
+          { mission_id: missionId, block, task: { task_id: old.task_id, title: old.title, assignee: old.assignee, body: old.body, app: old.app }, nonce: randomUUID().slice(0, 8) },
+        );
+        markTakenOver(old.task_id);
+        const machine = await machineName(r.node);
+        await missions.transition({ mission_id: missionId, to: "running", reason: continueText(login, r.step, machine), by: actor });
+        return { mission_id: missionId, state: "running" as never, task_id: r.task_id, node: r.node, step: r.step, steps: r.steps };
+      } catch (err) {
+        return webErr(err);
+      }
+    },
+    /** R87: stop a blocked mission: it ends failed with the reason; the end push closes its panes (applyEvent sees the end state). */
+    async stopMission(missionId, actor) {
+      try {
+        const { mission } = missions.get({ mission_id: missionId });
+        const block = blockFor(mission as never);
+        if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not blocked: there is nothing to stop.");
+        if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
+        const login = actor.replace(/^human:/, "") || "the owner";
+        const reason = stopReason(login, block.text);
+        await missions.transition({ mission_id: missionId, to: "failed", reason, by: actor });
+        return { mission_id: missionId, state: "failed" as never, reason };
+      } catch (err) {
+        return webErr(err);
       }
     },
     async archiveMission(missionId, actor) {
@@ -667,6 +754,28 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   };
 
   const applyEvent = async (ev: MissionLedgerEvent) => {
+    {
+      const q = (ev.payload ?? {}) as Record<string, unknown>;
+      if (ev.kind === "task_blocked" && typeof q.task_id === "string") {
+        const n = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+        blockInfo.set(q.task_id, {
+          reason: typeof q.block_reason === "string" ? q.block_reason : "blocked",
+          ...(typeof q.detail === "string" && q.detail.trim() ? { detail: q.detail.trim() } : {}),
+          ...(n(q.step) !== undefined ? { step: n(q.step)! } : {}),
+          ...(n(q.steps) !== undefined ? { steps: n(q.steps)! } : {}),
+          ...(ev.node_id ? { node: ev.node_id } : {}),
+        });
+      }
+      if (ev.kind === "task_assigned" && typeof q.body === "string" && q.body.includes("resume_of")) {
+        // R87: a Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)
+        try {
+          const of = (JSON.parse(q.body) as { resume_of?: unknown }).resume_of;
+          if (typeof of === "string" && of) markTakenOver(of);
+        } catch {
+          /* not a JSON body */
+        }
+      }
+    }
     const res = consumer.apply(ev as never);
     if (res.mission_id && res.changes?.length) {
       // The consumer moved the mission in the store from a task event; put each move on the ledger (idempotent).

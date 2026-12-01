@@ -3,6 +3,9 @@
 // docs/spec/05-design.md section 3.5).
 
 import type { MissionState } from "../index.ts";
+import type { MissionBlock } from "../plan/resume.ts";
+
+export type { MissionBlock } from "../plan/resume.ts";
 
 export interface AppRecord {
   app_id: string;
@@ -61,6 +64,8 @@ export interface MissionRecord {
   archived?: boolean;
   archived_at?: string | null;
   archived_by?: string | null;
+  /** R87: why a blocked mission is blocked (approval | cap | error, the plain line, the task, machine and step); present only while the state is blocked. */
+  block?: MissionBlock;
 }
 
 export interface PlanStep {
@@ -106,6 +111,23 @@ export interface StartMissionResult {
   task_ids: string[];
 }
 
+/** R87: POST /mission/api/<id>/continue: the blocked task went back to the same machine, from the step it stopped at. */
+export interface ContinueMissionResult {
+  mission_id: string;
+  state: MissionState;
+  task_id: string;
+  node: string;
+  step: number;
+  steps: number;
+}
+
+/** R87: POST /mission/api/<id>/stop: the mission ended failed with the reason. */
+export interface StopMissionResult {
+  mission_id: string;
+  state: MissionState;
+  reason: string;
+}
+
 export interface CleanupMissionsResult {
   archived: number;
   count: number;
@@ -141,6 +163,10 @@ export interface MissionWebService {
     missionId: string,
     actor?: string,
   ): Promise<StartMissionResult> | StartMissionResult;
+  /** R87: Continue a mission blocked by a cap or an error (owner login; an approval block answers E_CONFLICT). */
+  continueMission?(missionId: string, actor: string): Promise<ContinueMissionResult> | ContinueMissionResult;
+  /** R87: stop a blocked mission (owner login): it ends failed with "stopped by <login>: <block text>". */
+  stopMission?(missionId: string, actor: string): Promise<StopMissionResult> | StopMissionResult;
   archiveMission?(
     missionId: string,
     actor?: string,

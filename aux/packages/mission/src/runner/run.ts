@@ -85,7 +85,21 @@ export const DEFAULT_AGENT_WALL_S = 600;
 /** R87: how many of the owner's steps a task body holds, not counting the clean-up step this machine does itself. */
 export function missionStepCount(body: Record<string, unknown>): number {
   const all = strList(body["steps"]);
-  return body["cleanup_last"] === true ? Math.max(0, all.length - 1) : all.length;
+  const n = body["cleanup_last"] === true ? Math.max(0, all.length - 1) : all.length;
+  // R87 Continue: the steps before resume_from_step are done, so the fresh time budget is for the steps left.
+  return n === 0 ? 0 : Math.max(1, n - (missionResumeStep(body) - 1));
+}
+
+/**
+ * R87 Continue: the 1-based step a re-dispatched task starts from (body.resume_from_step). 1 when the body says none, or a number
+ * that does not fit the task's own steps (never past the last owner step: the clean-up step stays last).
+ */
+export function missionResumeStep(body: Record<string, unknown>): number {
+  const v = body["resume_from_step"];
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 2) return 1;
+  const all = strList(body["steps"]);
+  const n = body["cleanup_last"] === true ? Math.max(0, all.length - 1) : all.length;
+  return n === 0 ? 1 : Math.min(v, n);
 }
 
 /**
@@ -201,6 +215,9 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   const all = strList(body["steps"]);
   const steps = cleanupLast ? all.slice(0, -1) : all;
   if (steps.length > 0) lines.push("Steps:", ...steps.map((s, i) => `${i + 1}. ${s}`));
+  // R87 Continue: this task was started again from the step an earlier run stopped on; the steps before it are done.
+  const from = missionResumeStep(body);
+  if (steps.length > 0 && from > 1) lines.push(`Steps 1..${from - 1} are done; continue from step ${from}. Do not repeat the finished steps.`);
   // R87: the owner sees which step a stopped task was on: the agent starts each progress note with the step number.
   if (steps.length > 0) lines.push(`Start each progress note with "Step N:" for the step you are on (for example "Step 2: filling in the form"), N being the number in the list above.`);
   if (cleanupLast && all.length > 0) lines.push(`The last step ("${all[all.length - 1]}") is done for you when the steps above end: this machine closes the apps this mission opened. Do not close anything yourself, and do not skip or reorder the steps.`);
@@ -589,7 +606,7 @@ export class MissionRunner {
     const all = strList(body["steps"]);
     const list = body["cleanup_last"] === true ? all.slice(0, -1) : all;
     const steps = Math.max(1, list.length);
-    const step = Math.min(steps, Math.max(1, run.stepNow ?? 1));
+    const step = Math.min(steps, Math.max(1, run.stepNow ?? missionResumeStep(body)));
     const stepText = list[step - 1] ?? str(body["instruction"]) ?? str(body["text"]);
     const line = capText({ reason, step, steps, ...(stepText ? { stepText } : {}), minutes, ...(detail ? { detail } : {}) });
     if (line) run.capStep = { step, steps };
