@@ -27,6 +27,10 @@ import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } 
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 import { createRestartHttpHandler } from "./restart.ts";
+import { createCandidateSource, createFastRoute, createRouteFast } from "./fast_route.ts";
+import { observeSessionEvents } from "./wire_turns.ts";
+import { sharedSkillsDir } from "./skills_home.ts";
+import { resolveAuxStateDir } from "./memory.ts";
 
 export interface UiOverlordDeps {
   port: FleetCorePort;
@@ -70,7 +74,7 @@ export interface UiOverlordDeps {
   /** R33 card 5: override isolation config file path (tests). */
   isolationFile?: string;
   /** R76: the fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
-  fast?: { settings: () => QuickSettings; yesno?: QuickPort["yesno"]; audit?: (payload: Record<string, unknown>) => void | Promise<void> };
+  fast?: { settings: () => QuickSettings; yesno?: QuickPort["yesno"]; audit?: (payload: Record<string, unknown>) => void | Promise<void>; decider?: Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> };
 }
 
 export interface UiOverlordHandle extends Disposer {
@@ -274,12 +278,54 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   };
   mount("assist", () => {
     const runTurn = deps.runTurn;
+    // R76: one fast.json reader and one JEV decider for the whole overlord: the watch jobs (monitor) and the skill-route shadow
+    // share the same daily cap numbers. fast.json mode is off by default; nothing below does anything while it is off.
+    let fastReader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"] } } | undefined;
+    const fastSettings = (): QuickSettings => {
+      if (deps.fast) return deps.fast.settings();
+      if (!deps.stateDir) return { mode: "off", readings: "off" };
+      fastReader ??= createFastSettingsReader({ file: path.join(deps.stateDir, FAST_SETTINGS_FILE) });
+      const g = fastReader.get();
+      return { mode: g.mode, readings: g.readings };
+    };
+    let jevDecider: ReturnType<typeof createFastDecider> | undefined;
+    const jev = (): Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> | undefined => {
+      if (deps.fast?.decider) return deps.fast.decider;
+      if (!deps.coreEndpoint) return undefined;
+      return (jevDecider ??= createFastDecider({
+        fetch: makeCoreFetch(deps.coreEndpoint, "jev", "model"),
+        settings: () => ({ mode: fastSettings().mode, readings: fastSettings().readings, provider: "typesafe", daily_cap_usd: 0.5 }),
+        append: (kind, payload) => deps.append([{ kind, payload }]),
+        ...(deps.stateDir ? { todayFile: path.join(deps.stateDir, FAST_TODAY_FILE) } : {}),
+      }));
+    };
+    // R76 (jevroute): the skill router in WATCH-ONLY mode for this machine's own Agent Chat turns. It never acts: it records what it
+    // would have picked and whether the big model's own run_skill agreed.
+    const fastRoute = deps.stateDir
+      ? ((): ReturnType<typeof createFastRoute> => {
+          const r = createRouteFast({
+            decider: { choose: (q) => jev()?.choose(q as never) ?? Promise.resolve({ fallback: "no_egress" }), yesno: (q) => jev()?.yesno(q as never) ?? Promise.resolve({ fallback: "no_egress" }) },
+            candidates: createCandidateSource({
+              skillsDir: sharedSkillsDir(resolveAuxStateDir(deps.stateDir)),
+              openApps: () => (localPanes()?.list?.() ?? []).map((row) => (typeof row["app"] === "string" ? row["app"] : "")).filter(Boolean),
+            }),
+          });
+          return createFastRoute({
+            settings: fastSettings,
+            router: r.router,
+            observe: observeSessionEvents,
+            append: (kind, payload) => (deps.fast?.audit ? deps.fast.audit(payload) : deps.append([{ kind, payload }])),
+            model: r.model,
+            ...(deps.stateDir ? { stateDir: resolveAuxStateDir(deps.stateDir) } : {}),
+          });
+        })()
+      : null;
     const machineTurn = createAgentTurnRouter({
       isSelf,
-      local: async (req) => {
+      local: ((turn: (req: { prompt: string; session_id: string }) => Promise<string>) => (fastRoute ? fastRoute.wrap(turn) : turn))(async (req) => {
         if (!runTurn) throw new Error("the main machine has no agent ready");
         return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord" } as never)).text;
-      },
+      }),
       remote: (node, req) => agentTurn.remote(node, req),
     });
     // R50: chat instructions become mission work. The mission service makes the task; ChatWork keeps the watch jobs.
@@ -355,14 +401,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     // R76: watch jobs check with a learned read op and a rule in code; fast.json (mode off by default) turns it on.
     const quick = ((): QuickPort => {
       const f = deps.fast;
-      let reader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"] } } | undefined;
-      const settings = (): QuickSettings => {
-        if (f) return f.settings();
-        if (!deps.stateDir) return { mode: "off", readings: "off" };
-        reader ??= createFastSettingsReader({ file: path.join(deps.stateDir, FAST_SETTINGS_FILE) });
-        const g = reader.get();
-        return { mode: g.mode, readings: g.readings };
-      };
+      const settings = fastSettings;
       let unknownKind = false;
       const audit = async (payload: Record<string, unknown>): Promise<void> => {
         if (f?.audit) return void (await f.audit(payload));
@@ -371,16 +410,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           if (/kind/i.test(String((err as Error)?.message ?? ""))) unknownKind = true; // an older core does not know the kind: the numbers are a convenience
         }
       };
-      let decider: ReturnType<typeof createFastDecider> | undefined;
       const yesno: QuickPort["yesno"] = async (q) => {
         if (f?.yesno) return f.yesno(q);
-        if (!deps.coreEndpoint) return { fallback: "no_egress" };
-        decider ??= createFastDecider({
-          fetch: makeCoreFetch(deps.coreEndpoint, "jev", "model"),
-          settings: () => ({ mode: settings().mode, readings: settings().readings, provider: "typesafe", daily_cap_usd: 0.5 }),
-          append: (kind, payload) => deps.append([{ kind, payload }]),
-          ...(deps.stateDir ? { todayFile: path.join(deps.stateDir, FAST_TODAY_FILE) } : {}),
-        });
+        const decider = jev();
+        if (!decider) return { fallback: "no_egress" };
         const r = await decider.yesno({ use: "monitor", state: q.state, question: q.question, ids: q.ids });
         return "fallback" in r ? { fallback: r.fallback } : { p: r.p };
       };

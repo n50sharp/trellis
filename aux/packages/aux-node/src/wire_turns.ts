@@ -35,6 +35,39 @@ export interface TurnEvent {
   data?: Record<string, unknown>;
 }
 
+// R76 (card jevroute): a watcher of the tool events of whatever turn runs in a session, without changing the turn. The fast router's
+// shadow (fast_route.ts) registers for the session of an Agent Chat turn and reads the big model's own run_skill calls.
+const sessionObservers = new Map<string, Set<(ev: TurnEvent) => void>>();
+
+/** Sees every event of every turn run in `session_id` (through overlordRunTurn / minionAgentsPort) until the returned function is called. */
+export function observeSessionEvents(session_id: string, cb: (ev: TurnEvent) => void): () => void {
+  let set = sessionObservers.get(session_id);
+  if (!set) sessionObservers.set(session_id, (set = new Set()));
+  set.add(cb);
+  return () => {
+    const cur = sessionObservers.get(session_id);
+    cur?.delete(cb);
+    if (cur && cur.size === 0) sessionObservers.delete(session_id);
+  };
+}
+
+/** The onEvent that feeds the session's observers, or none when nobody watches (the turn's options are then exactly as before). */
+function sessionOnEvent(session_id: string | undefined): { onEvent: (ev: TurnEvent) => void } | undefined {
+  const set = session_id ? sessionObservers.get(session_id) : undefined;
+  if (!set || set.size === 0) return undefined;
+  return {
+    onEvent: (ev) => {
+      for (const cb of [...set]) {
+        try {
+          cb(ev);
+        } catch {
+          // an observer never breaks the turn
+        }
+      }
+    },
+  };
+}
+
 export interface TurnOptions {
   session_id?: string;
   model?: string;
@@ -185,7 +218,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
     const session_id = reqExt.session_id || (req.mission_id.startsWith("assist:") ? req.mission_id.slice("assist:".length) : undefined);
     const profile = reqExt.profile || (isAssist ? "overlord-assist" : undefined);
     const fallback = (preferred && names.includes(preferred) ? preferred : undefined) ?? (names.includes("overlord") ? "overlord" : names[0]);
-    const opts = session_id ? { session_id } : undefined;
+    const opts = session_id ? { session_id, ...sessionOnEvent(session_id) } : undefined;
     if (isAssist) {
       const helper = profile || "overlord-assist";
       if (!names.includes(helper) || missing.has(helper)) {
@@ -234,7 +267,7 @@ function isMissingAgent(err: unknown): boolean {
 export function minionAgentsPort(turns: Pick<AuxTurns, "turn" | "cancel" | "listAgents" | "steer">): AgentsPort {
   return {
     listAgents: async () => (await turns.listAgents()).map((agent) => ({ agent })),
-    runTurn: (req: FleetTurnRequest) => turns.turn(req.agent, req.text, { session_id: req.session_id, ...(req.model ? { model: req.model } : {}), ...(req.wall_s !== undefined ? { wall_s: req.wall_s } : {}) }),
+    runTurn: (req: FleetTurnRequest) => turns.turn(req.agent, req.text, { session_id: req.session_id, ...sessionOnEvent(req.session_id), ...(req.model ? { model: req.model } : {}), ...(req.wall_s !== undefined ? { wall_s: req.wall_s } : {}) }),
     cancelTurn: (agent, session_id) => turns.cancel(agent, session_id),
     steerTurn: (agent, session_id, text, by) => turns.steer(agent, session_id, text, by),
   };

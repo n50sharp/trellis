@@ -32,6 +32,13 @@ import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_c
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
 import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
 import { createRestartHttpHandler } from "./restart.ts";
+import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE } from "../../agent-runtime/src/fast.ts";
+import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
+import { createCandidateSource, createFastRoute, createRouteFast } from "./fast_route.ts";
+import { observeSessionEvents } from "./wire_turns.ts";
+import { sharedSkillsDir } from "./skills_home.ts";
+import { resolveAuxStateDir } from "./memory.ts";
+import path from "node:path";
 
 export interface UiMinionDeps {
   port: FleetCorePort;
@@ -47,6 +54,12 @@ export interface UiMinionDeps {
   approvals?: Pick<ChatApprovals, "subscribe">;
   /** R49: one turn of this machine's own agent for Agent Chat on the overlord (keeps its session). Absent: the machine answers that it cannot. */
   chatTurn?: (req: { agent: string; prompt: string; session_id: string }) => Promise<string>;
+  /** R76 (jevroute): where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
+  stateDir?: string;
+  /** R76: the core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
+  coreEndpoint?: string;
+  /** R76: tests. settings replaces fast.json; decider replaces the JEV client. */
+  fast?: { settings: () => { mode: "off" | "shadow" | "on" }; decider?: Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> };
 }
 
 /** D34: the node's attached browser tabs are panes for the overlord's list/screenshot even when the node has no CDP controller;
@@ -92,13 +105,50 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     onError: deps.onError,
     ...(deps.approvals ? { notices: (fn) => deps.approvals!.subscribe(fn) } : {}),
   });
+  // R76 (jevroute): the skill router in WATCH-ONLY mode around this machine's own turn runner (its learned skills live here). It never
+  // acts: it records what it would have picked and whether the big model's own run_skill agreed. fast.json mode off (the default) = nothing.
+  const fastRoute = ((): ReturnType<typeof createFastRoute> | null => {
+    try {
+      const state = resolveAuxStateDir(deps.stateDir);
+      const endpoint = deps.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
+      const reader = deps.fast ? undefined : createFastSettingsReader({ file: path.join(state, FAST_SETTINGS_FILE) });
+      const settings = (): { mode: "off" | "shadow" | "on" } => (deps.fast ? deps.fast.settings() : reader!.get());
+      let decider: ReturnType<typeof createFastDecider> | undefined;
+      const jev = (): Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> | undefined =>
+        deps.fast?.decider ?? (endpoint ? (decider ??= createFastDecider({
+          fetch: makeCoreFetch(endpoint, "jev", "model"),
+          settings: () => ({ mode: settings().mode, readings: "off", provider: "typesafe", daily_cap_usd: 0.5 }),
+          append: (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]),
+          todayFile: path.join(state, FAST_TODAY_FILE),
+        })) : undefined);
+      const r = createRouteFast({
+        decider: { choose: (q) => jev()?.choose(q as never) ?? Promise.resolve({ fallback: "no_egress" }), yesno: (q) => jev()?.yesno(q as never) ?? Promise.resolve({ fallback: "no_egress" }) },
+        candidates: createCandidateSource({
+          skillsDir: sharedSkillsDir(state),
+          openApps: () => ((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as { list?: () => Array<Record<string, unknown>> } | null | undefined)?.list?.().map((row) => (typeof row["app"] === "string" ? row["app"] : "")).filter(Boolean) ?? [],
+        }),
+      });
+      return createFastRoute({
+        settings,
+        router: r.router,
+        observe: observeSessionEvents,
+        append: (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]),
+        model: r.model,
+        stateDir: state,
+      });
+    } catch (err) {
+      deps.onError(err);
+      return null;
+    }
+  })();
+  const ownTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
+    if (!deps.chatTurn) throw new Error("this machine has no agent runner");
+    const agent = req.agent ?? (await deps.agent());
+    if (!agent) throw new Error("no agent on this machine");
+    return deps.chatTurn({ agent, prompt: withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
+  };
   const agentTurn = createAgentTurnMinion({
-    runTurn: async (req) => {
-      if (!deps.chatTurn) throw new Error("this machine has no agent runner");
-      const agent = req.agent ?? (await deps.agent());
-      if (!agent) throw new Error("no agent on this machine");
-      return deps.chatTurn({ agent, prompt: withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
-    },
+    runTurn: fastRoute ? fastRoute.wrap(ownTurn) : ownTurn,
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });
