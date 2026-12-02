@@ -12,7 +12,7 @@ import { CAP_REASONS, capText, stepFromSummary } from "../runner/cap_text.ts";
 import { withPlainRule } from "./plain_reply.ts";
 
 export const TASK_CONTEXT_HEAD =
-  "Your mission work on this machine (from Trellis records, newest first). Answer questions about your mission from this; do not open apps or the canvas to find your own status.";
+  "Your mission work on this machine (from Kheira records, newest first). Answer questions about your mission from this; do not open apps or the canvas to find your own status.";
 export const TASK_CONTEXT_MAX = 1500;
 /** The current task plus the last 3. */
 const MAX_TASKS = 4;

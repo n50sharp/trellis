@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const DEFAULT_AGENT_NAME = "Trellis";
+export const DEFAULT_AGENT_NAME = "Kheira";
 export const NAME_TOKEN = "{{name}}";
 export const RULES_FILE = "rules.md";
 
@@ -27,7 +27,7 @@ export function resolveRulesStateDir(override?: string): string {
   return "/var/lib/trellis/aux/state";
 }
 
-/** The name typed on the Welcome page; "Trellis" when none was entered yet (or the record is unreadable). */
+/** The name typed on the Welcome page; "Kheira" when none was entered yet (or the record is unreadable). */
 export function readAgentName(stateDir?: string): string {
   try {
     const rec = JSON.parse(fs.readFileSync(path.join(resolveRulesStateDir(stateDir), "welcome.json"), "utf8")) as { name?: unknown };

@@ -309,7 +309,7 @@ function autoRig(o: { paired?: boolean; tab?: "ok" | "fail"; minionAnswer?: Mini
     browserPaired: () => o.paired === true,
     openLocalTab: async (url) => {
       tabs.push(url);
-      if (o.tab === "fail") throw Object.assign(new Error("The Trellis browser add-on did not connect"), { code: "E_UNAVAILABLE" });
+      if (o.tab === "fail") throw Object.assign(new Error("The Kheira browser add-on did not connect"), { code: "E_UNAVAILABLE" });
       return { pane_id: "x-1-s1", url, title: "Real tab", source: "browser_ext", opened_by: "alice" };
     },
     append: async (e) => { events.push(...e); },
@@ -319,9 +319,9 @@ function autoRig(o: { paired?: boolean; tab?: "ok" | "fail"; minionAnswer?: Mini
   });
   return { openApp, tabs, local, desktop, asked, events };
 }
-const NOT_SET_UP = "The Trellis browser add-on is not set up on main-box, so this opened in Trellis's own browser.";
+const NOT_SET_UP = "The Kheira browser add-on is not set up on main-box, so this opened in Kheira's own browser.";
 
-test("R103: open({url}) with no real_browser and a paired add-on opens in Trellis's own browser (no note), event says trellis_browser", async () => {
+test("R103: open({url}) with no real_browser and a paired add-on opens in Kheira's own browser (no note), event says trellis_browser", async () => {
   const r = autoRig({ paired: true });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
   assert.equal(r.tabs.length, 0, "the real browser is not touched by default");
@@ -332,7 +332,7 @@ test("R103: open({url}) with no real_browser and a paired add-on opens in Trelli
   assert.equal(r.events[0].payload.opened_in, "trellis_browser");
 });
 
-test("R103: never paired + absent real_browser -> Trellis's own browser with no note", async () => {
+test("R103: never paired + absent real_browser -> Kheira's own browser with no note", async () => {
   const r = autoRig({ paired: false });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
   assert.equal(r.tabs.length, 0);
@@ -354,7 +354,7 @@ test("R103: real_browser true with a paired add-on opens in the real browser (op
   assert.equal(r.events[0].payload.opened_in, "real_browser");
 });
 
-test("R101a: real_browser false (the owner unticked it) is Trellis's own browser even when paired, and says nothing", async () => {
+test("R101a: real_browser false (the owner unticked it) is Kheira's own browser even when paired, and says nothing", async () => {
   const r = autoRig({ paired: true });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", real_browser: false, by: "alice" })) as any;
   assert.equal(r.tabs.length, 0);
@@ -369,7 +369,7 @@ test("R101a: real_browser true still fails plainly when the add-on does not answ
   assert.equal(r.local.length, 0);
 });
 
-test("R103: an Edge --app=URL line defaults to Trellis's own browser (real_browser true opens the add-on way); notepad still starts as a desktop app", async () => {
+test("R103: an Edge --app=URL line defaults to Kheira's own browser (real_browser true opens the add-on way); notepad still starts as a desktop app", async () => {
   const r = autoRig({ paired: true });
   const ownEdge = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default --app=http://127.0.0.1:42003/", by: "alice" })) as any;
   assert.equal(r.tabs.length, 0);
@@ -392,7 +392,7 @@ test("R103: an Edge --app=URL line defaults to Trellis's own browser (real_brows
   assert.equal(r.tabs.length, 1);
 });
 
-test("R103: an Edge line with real_browser absent and add-on never set up opens in Trellis's own browser with no note", async () => {
+test("R103: an Edge line with real_browser absent and add-on never set up opens in Kheira's own browser with no note", async () => {
   const r = autoRig({ paired: false });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge --app=http://127.0.0.1:42003/", by: "alice" })) as any;
   assert.equal(r.desktop.length, 0);
@@ -463,7 +463,7 @@ function realLocalRig(o: { paired: boolean; tab?: "ok" | "fail" }) {
     browserPaired: () => o.paired,
     openLocalTab: async (url) => {
       tabs.push(url);
-      if (o.tab === "fail") throw Object.assign(new Error("The Trellis browser add-on did not connect"), { code: "E_UNAVAILABLE" });
+      if (o.tab === "fail") throw Object.assign(new Error("The Kheira browser add-on did not connect"), { code: "E_UNAVAILABLE" });
       return { pane_id: "x-1-s1", url, title: "Real tab", source: "browser_ext", opened_by: "alice" };
     },
     append: async (e) => { events.push(...e); },
@@ -474,7 +474,7 @@ function realLocalRig(o: { paired: boolean; tab?: "ok" | "fail" }) {
   return { openApp, tabs, handlerTabs, panesOpened, events };
 }
 
-test("R101a rework: real_browser false on the main machine stays in Trellis's own browser even with a paired add-on (the local handler must not pick the real browser)", async () => {
+test("R101a rework: real_browser false on the main machine stays in Kheira's own browser even with a paired add-on (the local handler must not pick the real browser)", async () => {
   const r = realLocalRig({ paired: true });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", real_browser: false, by: "alice" })) as any;
   assert.deepEqual(r.handlerTabs, [], "the local handler did not open the real browser");
@@ -485,7 +485,7 @@ test("R101a rework: real_browser false on the main machine stays in Trellis's ow
   assert.equal(r.events[0].payload.opened_in, "trellis_browser");
 });
 
-test("R103: absent real_browser on the main machine stays in Trellis's own browser even with a paired add-on", async () => {
+test("R103: absent real_browser on the main machine stays in Kheira's own browser even with a paired add-on", async () => {
   const r = realLocalRig({ paired: true });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
   assert.deepEqual(r.handlerTabs, []);

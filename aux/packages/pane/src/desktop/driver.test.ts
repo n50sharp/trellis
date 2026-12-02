@@ -126,7 +126,7 @@ test("elevated apps: snapshot and act refuse with the plain reason", async () =>
   reg.elevated = true;
   t.uia.addWindow(reg);
   const d = new DesktopDriver(t.deps);
-  await assert.rejects(d.snapshot({ cls: "RegEdit_RegEdit" }), /runs as administrator; Trellis cannot drive it/);
+  await assert.rejects(d.snapshot({ cls: "RegEdit_RegEdit" }), /runs as administrator; Kheira cannot drive it/);
   const r = await d.act({ agentId: "a1", window: { cls: "RegEdit_RegEdit" }, verb: "invoke", locator: { name: "File" } });
   assert.equal(r.ok, false);
   if (!r.ok) {

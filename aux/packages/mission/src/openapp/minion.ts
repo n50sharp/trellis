@@ -17,7 +17,7 @@ export interface OpenAppDesktop {
 }
 
 export const NOT_WINDOWS_MESSAGE = "Desktop apps are Windows only; this machine is not a Windows machine.";
-export const DESKTOP_CLOSE_MESSAGE = "Close it on the machine; Trellis does not close desktop apps yet";
+export const DESKTOP_CLOSE_MESSAGE = "Close it on the machine; Kheira does not close desktop apps yet";
 export const DESKTOP_PANE_PREFIX = "desktop:";
 export const isDesktopPaneId = (id: unknown): boolean => typeof id === "string" && id.startsWith(DESKTOP_PANE_PREFIX);
 

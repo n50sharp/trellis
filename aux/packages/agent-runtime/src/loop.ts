@@ -270,7 +270,7 @@ function buildSystemPrompt(profile: AgentProfile, rules = ""): string {
   // R31: the owner's default rules sit right after the persona, inside the frozen prefix (read once per session).
   if (rules) parts.push(rules);
   if (profile.role) parts.push(`Role: ${profile.role}`);
-  return parts.length > 0 ? parts.join("\n\n") : "You are a helpful Trellis agent.";
+  return parts.length > 0 ? parts.join("\n\n") : "You are a helpful Kheira agent.";
 }
 
 function summarizeToolResult(result: unknown): string {

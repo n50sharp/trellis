@@ -12,8 +12,8 @@ export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** R99a: how long openTab waits for the extension of a just-started browser to connect. */
 export const OPEN_TAB_WAIT_MS = 45_000;
-export const OPEN_TAB_NOT_CONNECTED = "Started your browser, but the Trellis browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
-export const OPEN_TAB_TOO_OLD = "Update the Trellis browser add-on (reload it) to use Open in my real browser.";
+export const OPEN_TAB_NOT_CONNECTED = "Started your browser, but the Kheira browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
+export const OPEN_TAB_TOO_OLD = "Update the Kheira browser add-on (reload it) to use Open in my real browser.";
 export const SNAPSHOT_BUDGET = 6000;
 /** At most 2 frames a second reach the canvas (the extension caps itself; the node enforces it too). */
 const FRAME_MIN_GAP_MS = 500;

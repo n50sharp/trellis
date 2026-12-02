@@ -17,10 +17,10 @@ test("default text has exactly the four rules", () => {
   assert.match(DEFAULT_RULES_TEXT, /Nothing needed from you\./);
 });
 
-test("no Welcome name: Trellis", () => {
+test("no Welcome name: Kheira", () => {
   const d = tmp();
-  assert.equal(readAgentName(d), "Trellis");
-  assert.match(loadRules(d), /Start every reply with your name: "Trellis: "/);
+  assert.equal(readAgentName(d), "Kheira");
+  assert.match(loadRules(d), /Start every reply with your name: "Kheira: "/);
 });
 
 test("Welcome name fills the placeholder; a later name change updates it without touching rules.md", () => {
@@ -39,7 +39,7 @@ test("rules.md is created once; owner edits win; empty file = no rules", () => {
   assert.equal(fs.readFileSync(f, "utf8"), DEFAULT_RULES_TEXT);
   fs.writeFileSync(f, "Be brief, {{name}}.");
   ensureRulesFile(d);
-  assert.equal(loadRules(d), "Be brief, Trellis.");
+  assert.equal(loadRules(d), "Be brief, Kheira.");
   fs.writeFileSync(f, "");
   ensureRulesFile(d);
   assert.equal(loadRules(d), "");
@@ -51,7 +51,7 @@ test("name prefix once, never on JSON", () => {
   assert.equal(applyNamePrefix(applyNamePrefix("Done.", "Ada"), "Ada"), "Ada: Done.");
   assert.equal(applyNamePrefix('{"say":"x"}', "Ada"), '{"say":"x"}');
   assert.equal(applyNamePrefix("", "Ada"), "");
-  assert.equal(applyNamePrefix("Hi", " "), "Trellis: Hi");
+  assert.equal(applyNamePrefix("Hi", " "), "Kheira: Hi");
 });
 
 test("R47: strips leading owner address and repeated agent prefix; rule 4 forbids addressing owner", () => {

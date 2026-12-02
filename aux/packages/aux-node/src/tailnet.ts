@@ -208,7 +208,7 @@ export async function publishMinionPage(opts: {
   const id = raw ? parseTailscaleStatus(raw) : { ips: [] };
   if (!id.dnsName) {
     opts.onWarn?.(
-      "tailscale serve ok but no DNS name could be read, so the Team page gets no Open Trellis link; set [minion_pages] page_url = \"https://<host>.<tailnet>.ts.net:<port>/mission/\" in aux.toml (or TRELLIS_MINION_PAGE_URL)",
+      "tailscale serve ok but no DNS name could be read, so the Team page gets no Open Kheira link; set [minion_pages] page_url = \"https://<host>.<tailnet>.ts.net:<port>/mission/\" in aux.toml (or TRELLIS_MINION_PAGE_URL)",
     );
     return { served: true };
   }

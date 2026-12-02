@@ -46,7 +46,7 @@ test("a name is plain words only: letters, digits, spaces and . - _ + &, at most
 
 test("shells and system tools are always refused, with the owner's wording", () => {
   for (const n of ["cmd", "CMD", "cmd.exe", "powershell", "PowerShell.exe", "pwsh", "wt", "Windows Terminal", "wscript", "cscript", "mshta", "regedit", "reg", "rundll32", "msiexec", "mmc", "taskmgr", "control"]) {
-    assert.equal(bad(n), `Trellis does not start ${n}: shells and system tools are not allowed`, n);
+    assert.equal(bad(n), `Kheira does not start ${n}: shells and system tools are not allowed`, n);
   }
   for (const n of ["run.bat", "run.cmd", "x.ps1", "x.vbs", "x.js", "setup.msi", "SETUP.MSI"]) assert.match(bad(n), /shells and system tools are not allowed/, n);
   // refused even when the Start menu has it under its long name

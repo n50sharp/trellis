@@ -1,5 +1,5 @@
 // R86 (v0.11.2): the overlord's Chat agent and the mission agent get each machine's task state for the selected mission,
-// as a short block "Machines in this mission (from Trellis records)", and answer questions about the mission from it.
+// as a short block "Machines in this mission (from Kheira records)", and answer questions about the mission from it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

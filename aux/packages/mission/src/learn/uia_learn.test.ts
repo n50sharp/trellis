@@ -42,7 +42,7 @@ test("refused outside Apprentice, for an unknown window, and for an elevated app
   await assert.rejects(rig().svc.start({ window: { cls: "Nothing" } }), /not open on this desktop/);
   await assert.rejects(rig().svc.start({ window: {} }), /say which window/);
   const el = rig({ elevated: async () => true });
-  await assert.rejects(el.svc.start({ window: { cls: "Notepad" } }), /runs as administrator; Trellis cannot drive it/);
+  await assert.rejects(el.svc.start({ window: { cls: "Notepad" } }), /runs as administrator; Kheira cannot drive it/);
   assert.equal(el.log.some((l) => l.startsWith("approve")), false); // no card for something that cannot work
 });
 

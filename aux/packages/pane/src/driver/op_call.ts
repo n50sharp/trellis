@@ -613,7 +613,7 @@ export async function callOp(deps: OpCallDeps, op: OpLike, args: Record<string, 
     // a bot check is never solved and never retried: the host cools down and the page tools take over
     if (looksLikeChallenge(raw.status, raw.type, raw.text, raw.mitigated)) {
       pacer.coolDown(host, CHALLENGE_COOLDOWN_MS, "op_challenged", "the site showed a bot check");
-      throw new OpCallError("op_challenged", `${host} answered with a bot check (challenge page). Trellis does not solve or get around it: the host is paused for ${Math.round(CHALLENGE_COOLDOWN_MS / 60_000)} minutes and the page tools take over`, raw.status);
+      throw new OpCallError("op_challenged", `${host} answered with a bot check (challenge page). Kheira does not solve or get around it: the host is paused for ${Math.round(CHALLENGE_COOLDOWN_MS / 60_000)} minutes and the page tools take over`, raw.status);
     }
     if (raw.status === 401) throw new OpCallError("login_expired", `${host} answered 401: the page's login ended. Sign in again (the vault login refreshes the pane), then retry`, 401);
     if (raw.status === 429) {

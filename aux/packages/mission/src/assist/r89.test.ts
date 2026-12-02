@@ -48,10 +48,10 @@ test("R89: GET /assist/talk includes overlord machine/agent and additive machine
 test("R89: GET /assist/talk includes overlord agent_name when configured", async () => {
   const assist = createAssist({
     machineName: () => "ryzen",
-    agentName: () => "Trellis",
+    agentName: () => "Kheira",
     machines: () => [],
   });
-  assert.deepEqual(assist.overlordInfo?.(), { machine_name: "ryzen", agent_name: "Trellis" });
+  assert.deepEqual(assist.overlordInfo?.(), { machine_name: "ryzen", agent_name: "Kheira" });
 });
 
 test("R89: MissionChat.agents adds agent_name and machine_name without renaming existing fields", () => {

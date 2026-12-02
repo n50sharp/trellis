@@ -743,7 +743,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // history (D24); the reply starts with the replying agent's name only (R47).
     async function answerTo(): Promise<AssistAnswer> {
       let say: string;
-      let name = "Trellis";
+      let name = "Kheira";
       let plain = false; // a plain status line (offline, unknown) carries no agent name
       if (toMachine) {
         const m = findMachine(await Promise.resolve(deps.machines?.() ?? []).catch(() => []), toMachine);

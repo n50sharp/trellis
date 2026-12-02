@@ -12,7 +12,7 @@ import { LearnError } from "./types.ts";
 import { APPRENTICE_MODE, API_LEARN_CAP_MS, NEEDS_APPRENTICE_MESSAGE } from "./apilearn.ts";
 import { UiaRecorder, synthesizeUiaOp, type UiaCandidateResult, type UiaRecEvent, type UiaRecording, type UiaSlotHint } from "./uia_record.ts";
 
-export const ELEVATED_REASON = "app runs as administrator; Trellis cannot drive it";
+export const ELEVATED_REASON = "app runs as administrator; Kheira cannot drive it";
 
 export interface UiaWinRef {
   handle: string;

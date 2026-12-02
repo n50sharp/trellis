@@ -1,16 +1,16 @@
-// R101a / R103: Open app defaults to Trellis's own browser unless real_browser is explicitly true.
+// R101a / R103: Open app defaults to Kheira's own browser unless real_browser is explicitly true.
 // This file holds the parts the overlord (service.ts) and the minion (minion.ts) share.
 
 export type OpenedIn = "real_browser" | "trellis_browser";
 export type BrowserMode = "real" | "own";
 
-/** R103: true -> real browser, false or absent (anything else) -> Trellis's own browser. */
+/** R103: true -> real browser, false or absent (anything else) -> Kheira's own browser. */
 export function browserMode(v: unknown): BrowserMode {
   return v === true ? "real" : "own";
 }
 
-export const notSetUpNote = (machine: string): string => `The Trellis browser add-on is not set up on ${machine}, so this opened in Trellis's own browser.`;
-export const noAnswerNote = (machine: string): string => `The Trellis browser add-on did not answer on ${machine}, so this opened in Trellis's own browser.`;
+export const notSetUpNote = (machine: string): string => `The Kheira browser add-on is not set up on ${machine}, so this opened in Kheira's own browser.`;
+export const noAnswerNote = (machine: string): string => `The Kheira browser add-on did not answer on ${machine}, so this opened in Kheira's own browser.`;
 
 const BROWSER_PROGRAMS = new Set(["msedge", "chrome", "brave", "firefox"]);
 

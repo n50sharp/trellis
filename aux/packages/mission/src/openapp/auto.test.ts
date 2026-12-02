@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "./auto.ts";
 
-test("R103: real_browser true -> real, false or absent -> own (Trellis's own browser)", () => {
+test("R103: real_browser true -> real, false or absent -> own (Kheira's own browser)", () => {
   assert.equal(browserMode(true), "real");
   assert.equal(browserMode(false), "own");
   for (const v of [undefined, null, "yes", 1, 0]) assert.equal(browserMode(v), "own");
 });
 
 test("the two notes are plain words that name the machine", () => {
-  assert.equal(notSetUpNote("ryzen"), "The Trellis browser add-on is not set up on ryzen, so this opened in Trellis's own browser.");
-  assert.equal(noAnswerNote("ryzen"), "The Trellis browser add-on did not answer on ryzen, so this opened in Trellis's own browser.");
+  assert.equal(notSetUpNote("ryzen"), "The Kheira browser add-on is not set up on ryzen, so this opened in Kheira's own browser.");
+  assert.equal(noAnswerNote("ryzen"), "The Kheira browser add-on did not answer on ryzen, so this opened in Kheira's own browser.");
 });
 
 test("a known browser line with one http(s) address gives that address", () => {

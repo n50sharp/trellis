@@ -152,4 +152,4 @@ export const UIA_MAX_NODES = 500;
 export const UIA_MAX_DEPTH = 24;
 /** Default pause after each step: Calculator dropped clicks at 150 ms and was exact at 350 ms (spike section 5). */
 export const UIA_DEFAULT_SETTLE_MS = 350;
-export const ELEVATED_REASON = "app runs as administrator; Trellis cannot drive it";
+export const ELEVATED_REASON = "app runs as administrator; Kheira cannot drive it";

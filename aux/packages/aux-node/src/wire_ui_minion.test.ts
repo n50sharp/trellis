@@ -777,7 +777,7 @@ test("D34: a tab whose only frame is too large is waiting (nothing re-encoded); 
 });
 
 // ---- D65 (v0.11.6): Open app with the real-browser box unticked, add-on paired, through the node's wrapped pane controller ----
-test("D65: real_browser false on a paired node opens Trellis's own browser pane (not an x- tab); real_browser true opens the real tab (R103: absent = Trellis browser)", async () => {
+test("D65: real_browser false on a paired node opens Kheira's own browser pane (not an x- tab); real_browser true opens the real tab (R103: absent = Trellis browser)", async () => {
   const openedByCtl: Array<Record<string, any>> = [];
   const cdp = {
     list: () => [],
@@ -814,7 +814,7 @@ test("D65: real_browser false on a paired node opens Trellis's own browser pane 
 });
 
 // ---- D65 rework: the minion page's own route (POST /mission/api/minion/open-app) through createMinionPaneHost on the wrapped controller ----
-test("D65: the minion page's open-app with real_browser false on a paired node opens Trellis's own browser pane; with real_browser true it opens the real tab (R103: absent = Trellis's own browser)", async () => {
+test("D65: the minion page's open-app with real_browser false on a paired node opens Kheira's own browser pane; with real_browser true it opens the real tab (R103: absent = Kheira's own browser)", async () => {
   const { startMinionPages } = await import("./minion_pages.ts");
   const { createMinionPaneHost } = await import("./wire_ui_minion.ts");
   const openedByCtl: Array<Record<string, any>> = [];
@@ -849,7 +849,7 @@ test("D65: the minion page's open-app with real_browser false on a paired node o
     assert.equal(openedByCtl.length, 1);
     assert.equal(Object.prototype.hasOwnProperty.call(openedByCtl[0], "trellisOnly"), false, "the marker stops at the add-on wrapper");
     const absent = await post({ url: "https://example.org/" });
-    assert.equal(absent.opened_in, "trellis_browser", "R103: no real_browser means Trellis's own browser");
+    assert.equal(absent.opened_in, "trellis_browser", "R103: no real_browser means Kheira's own browser");
     assert.deepEqual(asked, []);
     assert.equal(openedByCtl.length, 2);
     const real = await post({ url: "https://example.org/", real_browser: true });

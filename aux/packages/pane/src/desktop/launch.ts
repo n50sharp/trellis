@@ -37,7 +37,7 @@ const REFUSED_EXT = [".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi"];
 /** A name as compared: trimmed, lower case, spaces collapsed, a trailing .exe dropped. */
 const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ").replace(/\.exe$/, "");
 
-const refusedText = (name: string): string => `Trellis does not start ${name}: shells and system tools are not allowed`;
+const refusedText = (name: string): string => `Kheira does not start ${name}: shells and system tools are not allowed`;
 const isRefused = (n: string): boolean => REFUSED.has(n) || REFUSED_EXT.some((e) => n.endsWith(e));
 
 /** The file name an AppID points at (the part after the last backslash, or after the last slash), without .exe. */
@@ -176,7 +176,7 @@ function search(name: string, all: readonly UiaStartApp[]): ResolveDesktopApp {
   const hits = tiers.find((t) => t.length > 0);
   if (!hits) {
     const near = names(closest(want, apps));
-    return { ok: false, message: near ? `Trellis found no app called ${name}. Closest in the Start menu: ${near}.` : `Trellis found no app called ${name} (the Start menu list is empty).` };
+    return { ok: false, message: near ? `Kheira found no app called ${name}. Closest in the Start menu: ${near}.` : `Kheira found no app called ${name} (the Start menu list is empty).` };
   }
   if (hits.length > 1) return { ok: false, message: `More than one app fits ${name}: ${names(hits)}. Say which one.` };
   const app = hits[0]!;

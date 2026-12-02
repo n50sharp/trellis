@@ -39,8 +39,8 @@ const WEBVIEW_HOSTS = /^(?:olk|ms-teams|msteams|teams|whatsapp|msedgewebview2)(?
 
 export function planElectronLaunch(i: ElectronPlanInput): ElectronPlan {
   const base = path.win32.basename(i.exe.replace(/\//g, "\\"));
-  if (PACKAGED.test(i.exe)) return { ok: false, fallback: "uia", reason: `${base} is a packaged (MSIX) app: it cannot be started with a debugging pipe. Trellis uses UI Automation for it` };
-  if (WEBVIEW_HOSTS.test(base)) return { ok: false, fallback: "uia", reason: `${base} is a WebView2 app: the debugging flag does not reach it. Trellis uses UI Automation for it` };
+  if (PACKAGED.test(i.exe)) return { ok: false, fallback: "uia", reason: `${base} is a packaged (MSIX) app: it cannot be started with a debugging pipe. Kheira uses UI Automation for it` };
+  if (WEBVIEW_HOSTS.test(base)) return { ok: false, fallback: "uia", reason: `${base} is a WebView2 app: the debugging flag does not reach it. Kheira uses UI Automation for it` };
   const profile = i.profile ?? "throwaway";
   let dir = i.tempUserDataDir ?? "";
   if (profile === "owner") {
@@ -176,6 +176,6 @@ export async function launchElectronCdp(deps: ElectronDeps, plan: Extract<Electr
   } catch (e) {
     await stop();
     const why = exited !== undefined ? `the app exited with code ${exited} before the pipe answered` : (e as Error).message;
-    throw new Error(`could not drive ${path.win32.basename(plan.exe)} over a debugging pipe: ${why}. Trellis uses UI Automation for it`);
+    throw new Error(`could not drive ${path.win32.basename(plan.exe)} over a debugging pipe: ${why}. Kheira uses UI Automation for it`);
   }
 }

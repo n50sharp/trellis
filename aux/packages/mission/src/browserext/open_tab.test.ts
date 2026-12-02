@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { BrowserExtService, type ExtPaneEvent } from "./service.ts";
 import type { WsConn } from "./ws.ts";
 
-const NOT_CONNECTED = "Started your browser, but the Trellis browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
-const TOO_OLD = "Update the Trellis browser add-on (reload it) to use Open in my real browser.";
+const NOT_CONNECTED = "Started your browser, but the Kheira browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
+const TOO_OLD = "Update the Kheira browser add-on (reload it) to use Open in my real browser.";
 
 class FakeWs implements WsConn {
   closed = false;

@@ -82,13 +82,13 @@ for (const [kind, persona, role] of [
   });
 }
 
-test("no Welcome name: Trellis; owner edit wins; empty file = no rules", async () => {
-  assert.match(await systemPromptFor("worker", "P1.", (d) => ensureRulesFile(d)), /Start every reply with your name: \\"Trellis: \\"/);
+test("no Welcome name: Kheira; owner edit wins; empty file = no rules", async () => {
+  assert.match(await systemPromptFor("worker", "P1.", (d) => ensureRulesFile(d)), /Start every reply with your name: \\"Kheira: \\"/);
   const edited = await systemPromptFor("worker", "P2.", (d) => {
     ensureRulesFile(d);
     writeFileSync(join(d, "rules.md"), "Owner rule for {{name}}.");
   });
-  assert.match(edited, /Owner rule for Trellis\./);
+  assert.match(edited, /Owner rule for Kheira\./);
   assert.ok(!edited.includes("Least attention"));
   const none = await systemPromptFor("worker", "P3.", (d) => {
     ensureRulesFile(d);

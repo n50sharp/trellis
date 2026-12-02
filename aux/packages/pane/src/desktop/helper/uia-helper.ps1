@@ -178,24 +178,24 @@ function LaunchApp($p) {
   $before = WindowSet
   if ($exe -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
     # R98: a full program path with arguments (a command line). Shells and system tools are refused by file name; never elevated.
-    if ($exe -match '[<>|*?"]' -or $exe -match '(^|[\\/])\.\.([\\/]|$)') { UiaErr 'uia_not_supported' 'that program path has characters Trellis does not pass on' }
+    if ($exe -match '[<>|*?"]' -or $exe -match '(^|[\\/])\.\.([\\/]|$)') { UiaErr 'uia_not_supported' 'that program path has characters Kheira does not pass on' }
     if ($exe -notmatch '(?i)\.exe$') { UiaErr 'uia_not_supported' 'a program to start must be a .exe file' }
-    if (LaunchRefused ([System.IO.Path]::GetFileName($exe))) { UiaErr 'uia_not_supported' ('Trellis does not start ' + [System.IO.Path]::GetFileName($exe) + ': shells and system tools are not allowed') }
+    if (LaunchRefused ([System.IO.Path]::GetFileName($exe))) { UiaErr 'uia_not_supported' ('Kheira does not start ' + [System.IO.Path]::GetFileName($exe) + ': shells and system tools are not allowed') }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { UiaErr 'uia_failed' "$exe is not on this machine" }
     $line = (@(foreach ($a in @($p.args)) { ArgQuote ([string]$a) }) -join ' ')
     $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
     $proc = if ($line) { Start-Process -FilePath $exe -ArgumentList $line -PassThru } else { Start-Process -FilePath $exe -PassThru }
   } elseif ($exe) {
     if ($exe -notmatch '^[A-Za-z0-9_.-]{1,40}\.exe$') { UiaErr 'uia_not_supported' 'a built-in app is started by its plain file name' }
-    if (LaunchRefused $exe) { UiaErr 'uia_not_supported' "Trellis does not start ${exe}: shells and system tools are not allowed" }
+    if (LaunchRefused $exe) { UiaErr 'uia_not_supported' "Kheira does not start ${exe}: shells and system tools are not allowed" }
     $path = Join-Path (Join-Path $env:SystemRoot 'System32') $exe
     if (-not (Test-Path -LiteralPath $path)) { $path = Join-Path $env:SystemRoot $exe }
     if (-not (Test-Path -LiteralPath $path)) { UiaErr 'uia_failed' "$exe is not on this machine" }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
     $proc = Start-Process -FilePath $path -PassThru
   } elseif ($appId) {
-    if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Trellis does not pass on' }
-    if (LaunchRefused ($appId -replace '^.*[\\/!]', '')) { UiaErr 'uia_not_supported' 'Trellis does not start that app: shells and system tools are not allowed' }
+    if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Kheira does not pass on' }
+    if (LaunchRefused ($appId -replace '^.*[\\/!]', '')) { UiaErr 'uia_not_supported' 'Kheira does not start that app: shells and system tools are not allowed' }
     & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\' + $appId)
   } else { UiaErr 'uia_failed' 'launch needs an exe or an appId' }
   $deadline = [DateTime]::UtcNow.AddSeconds(15)

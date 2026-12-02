@@ -27,16 +27,16 @@ export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "hist
 const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart"];
 
 export const ASSIST_PERSONA =
-  "You are the Trellis assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
+  "You are the Kheira assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
   "what to fill in, what a button does, what to do next. You read and drive the apps open on this machine with the pane_act field " +
   "of the JSON answer the prompt asks for. You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
 
 export const PLANNER_PERSONA =
-  "You are the Trellis mission planner. You are given a mission and the online machines in the message. Answer with ONE JSON plan object only, " +
+  "You are the Kheira mission planner. You are given a mission and the online machines in the message. Answer with ONE JSON plan object only, " +
   "no prose, no code fence. You have no file, terminal or code tools: never call a tool to plan.";
 
 export const WORKER_PERSONA =
-  "You are a Trellis worker on the main machine. Do the task you are given in the app named in it, with the pane tools: " +
+  "You are a Kheira worker on the main machine. Do the task you are given in the app named in it, with the pane tools: " +
   "pane_open or pane_list to find the page, pane_snapshot to read it, pane_act to click, type, press keys or scroll.";
 
 /** Returns `text` with `tool` in its top-level `toolsets = [...]`; adds the line when there is none. Unchanged when present. */

@@ -154,7 +154,7 @@ function desktopSetup() {
     list: async (app) => (log.push(`desk.list ${app}`), [{ name: "read_display", kind: "uia", description: "Read the calculator display", auth: "pane-profile", params: {} }]),
     call: async (req) => {
       log.push(`desk.call ${req.app} ${req.op}`);
-      if (req.op === "elevated") return { ok: false, code: "uia_elevated", message: "regedit: app runs as administrator; Trellis cannot drive it", step: { tier: "UIA" } };
+      if (req.op === "elevated") return { ok: false, code: "uia_elevated", message: "regedit: app runs as administrator; Kheira cannot drive it", step: { tier: "UIA" } };
       if (req.op === "stale") return { ok: false, code: "uia_stale", message: "control not found: Button id=plusButton", step: { tier: "UIA" } };
       return { ok: true, tagged: { trust: "untrusted", source: "app-op", op: req.op, kind: "uia", data: "Display is 15" }, step: { tier: "UIA", ms: 3000, event_id: "ev-9" } };
     },
@@ -188,7 +188,7 @@ test("a desktop failure names the next rung; an elevated app has none and says w
   assert.equal(stale.isError, true);
   assert.match(text(stale), /Next rung: desktop_snapshot and desktop_act/);
   const el = await s.call("app_op", { app: "desktop:regedit", op: "elevated" });
-  assert.match(text(el), /runs as administrator; Trellis cannot drive it/);
+  assert.match(text(el), /runs as administrator; Kheira cannot drive it/);
   assert.equal(/Next rung/.test(text(el)), false);
   assert.equal(/pane_snapshot/.test(formatOpFailure("uia_no_window", "x")), false);
   s.done();

@@ -197,7 +197,7 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   };
 }
 
-const ASSIST_NOT_READY = "The chat helper is not ready yet. Restart Trellis so it can start, then try again.";
+const ASSIST_NOT_READY = "The chat helper is not ready yet. Restart Kheira so it can start, then try again.";
 
 /** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". Assist turns never fall back to a full-tool agent (D27). */
 export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, preferred?: string, warn?: (msg: string) => void): RunTurnFn {
@@ -248,7 +248,7 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
         }
       }
       warnOnce(PLANNER_PROFILE, "overlord");
-      throw new Error("the mission planner is not ready (no overlord-plan agent profile); restart Trellis so it can start");
+      throw new Error("the mission planner is not ready (no overlord-plan agent profile); restart Kheira so it can start");
     }
     const wanted = profile && names.includes(profile) && !missing.has(profile) ? profile : undefined;
     const agent = wanted ?? fallback;

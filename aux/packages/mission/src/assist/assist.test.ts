@@ -323,7 +323,7 @@ test("operate screen sees the attached tabs too; no tab says how to attach one",
   assert.match(s.prompts[1]!, /No browser tab is attached/);
 });
 
-test("R31: reply starts with the Welcome name once; default Trellis; JSON left alone", async () => {
+test("R31: reply starts with the Welcome name once; default Kheira; JSON left alone", async () => {
   const dir = fs.mkdtempSync("/tmp/assist-r31-");
   fs.writeFileSync(`${dir}/welcome.json`, JSON.stringify({ name: "Ada" }));
   const s = scripted([JSON.stringify({ say: "done", patch: null }), JSON.stringify({ say: "Ada: again", patch: null }), JSON.stringify({ say: '{"x":1}', patch: null })]);
@@ -334,7 +334,7 @@ test("R31: reply starts with the Welcome name once; default Trellis; JSON left a
   const h = await a.history("team");
   assert.equal(h.filter((m) => m.role === "agent")[0]!.text, "Ada: done");
   const b = createAssistReal({ runTurn: scripted([JSON.stringify({ say: "hi", patch: null })]).runTurn });
-  assert.equal((await b.ask({ screen: "team", text: "x" })).say, "Trellis: hi");
+  assert.equal((await b.ask({ screen: "team", text: "x" })).say, "Kheira: hi");
 });
 
 test("R47: assist strips leading owner address and repeated agent prefix", async () => {
@@ -488,7 +488,7 @@ test("R54: newChat reads real agent name + model from config/welcome and posts o
     const b = createAssistReal({ stateDir: emptyState, machineName: () => "ryzen-box", now });
     const emptyInfo = await b.newChatInfo!("mission");
     assert.equal(emptyInfo.model, null);
-    assert.match(emptyInfo.message.text, /Talking to Trellis on ryzen-box, model not set\./);
+    assert.match(emptyInfo.message.text, /Talking to Kheira on ryzen-box, model not set\./);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -620,7 +620,7 @@ test("D39: the mission agent's tell_machine answer reaches the chat whole (it wa
   const long = `Scout runs on nous:deepseek/deepseek-v4-pro. ${"detail ".repeat(400)}END`;
   const told: string[] = [];
   const s = scripted([JSON.stringify({ say: "asking", tell_machine: { machine: "effibit01", text: "which model is Scout?" } }), JSON.stringify({ say: "Scout uses deepseek." })]);
-  const a = createAssist({ runTurn: s.runTurn, now, agentName: () => "Trellis", missionBrief: () => BRIEF, machines: () => MACHINES, machineTurn: async (_n, t) => (told.push(t), long) });
+  const a = createAssist({ runTurn: s.runTurn, now, agentName: () => "Kheira", missionBrief: () => BRIEF, machines: () => MACHINES, machineTurn: async (_n, t) => (told.push(t), long) });
   await a.ask({ screen: "operate", text: "ask effibit01", mission_id: "m1", to: "mission" });
   assert.match(s.prompts[1]!, /END/);
   const hist = await a.history("operate", "m1");

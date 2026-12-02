@@ -163,7 +163,7 @@ test("Close app on a desktop pane id: E_NOT_SUPPORTED, plain words, nothing sent
   try {
     const out = await s.post("/close-app", { node_id: "w1.test", pane_id: "desktop:131586" });
     assert.equal(out.body.error.code, "E_NOT_SUPPORTED");
-    assert.equal(out.body.error.message, "Close it on the machine; Trellis does not close desktop apps yet");
+    assert.equal(out.body.error.message, "Close it on the machine; Kheira does not close desktop apps yet");
     assert.equal(r.asked.length, 0);
     // a web pane still closes
     const web = await s.post("/close-app", { node_id: "w1.test", pane_id: "p-9" });
@@ -211,13 +211,13 @@ test("minion handler: no desktop -> E_NOT_SUPPORTED; a launch failure keeps the 
   assert.match(sent[0].open_app_result.error.message, /^Desktop apps are Windows only; /);
   assert.equal(sent[0].exit_code, 1);
 
-  const failing = createOpenAppMinion({ panes: () => null, agent: async () => "a1", send, onError: (e) => { throw e; }, desktop: () => ({ launch: async () => { throw Object.assign(new Error("Trellis found no app called nopeapp."), { code: "uia_failed" }); } }) });
+  const failing = createOpenAppMinion({ panes: () => null, agent: async () => "a1", send, onError: (e) => { throw e; }, desktop: () => ({ launch: async () => { throw Object.assign(new Error("Kheira found no app called nopeapp."), { code: "uia_failed" }); } }) });
   await failing.handle({ request_id: "r2", open_app: { desktop_app: "nopeapp" } });
-  assert.deepEqual(sent[1].open_app_result.error, { code: "uia_failed", message: "Trellis found no app called nopeapp." });
+  assert.deepEqual(sent[1].open_app_result.error, { code: "uia_failed", message: "Kheira found no app called nopeapp." });
 
   await failing.handle({ request_id: "r3", close_app: { pane_id: "desktop:77" } });
   assert.equal(sent[2].open_app_result.error.code, "E_NOT_SUPPORTED");
-  assert.equal(sent[2].open_app_result.error.message, "Close it on the machine; Trellis does not close desktop apps yet");
+  assert.equal(sent[2].open_app_result.error.message, "Close it on the machine; Kheira does not close desktop apps yet");
 });
 
 test("startDesktopApp: a frame-host process is left out of the query (the title finds the window)", async () => {

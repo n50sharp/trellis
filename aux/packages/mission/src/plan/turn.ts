@@ -285,7 +285,7 @@ export function plainPlanFailure(reason: string): string {
     return "I could not plan this mission: I used up my turn limit.";
   }
   if (reason.startsWith("planner_unavailable")) {
-    return "I could not plan this mission: the planner is not ready, so restart Trellis.";
+    return "I could not plan this mission: the planner is not ready, so restart Kheira.";
   }
   if (/is not an online minion/.test(reason)) {
     return "I could not plan this mission: a step needs a machine that is not online.";

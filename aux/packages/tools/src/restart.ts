@@ -20,7 +20,7 @@ export interface TrellisRestartArgs {
 export const trellisRestart: ToolSpec<TrellisRestartArgs> = {
   name: "trellis_restart",
   description:
-    "Restart Trellis (target 'aux' restarts agents, chat, and panes; target 'all' restarts core + aux). Always asks the owner for OK first because it stops running work.",
+    "Restart Kheira (target 'aux' restarts agents, chat, and panes; target 'all' restarts core + aux). Always asks the owner for OK first because it stops running work.",
   schema: obj({
     target: oneOf(["aux", "all"], {
       description: "What to restart: 'aux' (agents, chat, panes) or 'all' (core + aux).",
@@ -37,7 +37,7 @@ export const trellisRestart: ToolSpec<TrellisRestartArgs> = {
     const core = ctx.core as RestartToolCore | undefined;
     if (!core?.approveExec) {
       return {
-        text: "E_UNAVAILABLE owner approval is required before restarting Trellis; restart was not run.",
+        text: "E_UNAVAILABLE owner approval is required before restarting Kheira; restart was not run.",
         isError: true,
       };
     }
@@ -45,7 +45,7 @@ export const trellisRestart: ToolSpec<TrellisRestartArgs> = {
     const where = args.node ? ` on ${args.node}` : "";
     const label =
       args.target === "all"
-        ? `Restart Trellis (core + aux)${where} — stops running work`
+        ? `Restart Kheira (core + aux)${where} — stops running work`
         : `Restart agents (aux)${where} — stops running work`;
 
     let approval: { approved: boolean; message?: string };
@@ -65,7 +65,7 @@ export const trellisRestart: ToolSpec<TrellisRestartArgs> = {
 
     if (!approval.approved) {
       return {
-        text: approval.message || "The owner denied the restart; Trellis was not restarted.",
+        text: approval.message || "The owner denied the restart; Kheira was not restarted.",
         isError: true,
       };
     }

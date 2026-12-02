@@ -32,13 +32,13 @@ test("trellis_restart asks owner OK before restarting and executes on approve", 
       },
       restart: async (req) => {
         calls.push({ kind: "restart", payload: req.target });
-        return { ok: true, target: req.target, message: "Restarting Trellis (core + aux)." };
+        return { ok: true, target: req.target, message: "Restarting Kheira (core + aux)." };
       },
     }),
   );
 
   assert.equal(res.details?.isError, false);
-  assert.match(textOf(res), /Restarting Trellis/);
+  assert.match(textOf(res), /Restarting Kheira/);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].kind, "approve");
   assert.match(String(calls[0].payload), /stops running work/);

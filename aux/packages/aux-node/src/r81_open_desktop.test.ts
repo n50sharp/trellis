@@ -114,7 +114,7 @@ test("overlord: a Windows machine with no signed-in user gives the helper's own 
     assert.equal(r.events.length, 0);
     const close = await r.post("/close-app", { node_id: "ov.example.test", pane_id: "desktop:131586" });
     assert.equal(close.body.error.code, "E_NOT_SUPPORTED");
-    assert.equal(close.body.error.message, "Close it on the machine; Trellis does not close desktop apps yet");
+    assert.equal(close.body.error.message, "Close it on the machine; Kheira does not close desktop apps yet");
   } finally { await r.close(); }
 });
 
@@ -233,7 +233,7 @@ test("minion page route: {desktop_app} calls launch once, writes one pane_opened
     // closing it is refused in plain words
     const close = await r.post("close-app", { pane_id: "desktop:131586" });
     assert.equal(close.body.error.code, "E_NOT_SUPPORTED");
-    assert.equal(close.body.error.message, "Close it on the machine; Trellis does not close desktop apps yet");
+    assert.equal(close.body.error.message, "Close it on the machine; Kheira does not close desktop apps yet");
   } finally { await r.close(); }
 });
 

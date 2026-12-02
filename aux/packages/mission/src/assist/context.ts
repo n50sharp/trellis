@@ -79,7 +79,7 @@ export function createOperateContext(deps: {
 }
 
 /** R86: the first words of the machines block; a turn for a mission starts with them. */
-export const MACHINES_BLOCK_HEAD = "Machines in this mission (from Trellis records)";
+export const MACHINES_BLOCK_HEAD = "Machines in this mission (from Kheira records)";
 /** R86: the block never goes over this many characters. */
 export const MACHINES_BLOCK_MAX = 1200;
 

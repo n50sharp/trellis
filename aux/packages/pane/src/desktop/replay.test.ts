@@ -173,7 +173,7 @@ test("an elevated app is refused with a plain reason, before any snapshot or act
   assert.equal(r.ok, false);
   if (!r.ok) {
     assert.equal(r.code, "uia_elevated");
-    assert.match(r.message, /runs as administrator; Trellis cannot drive it/);
+    assert.match(r.message, /runs as administrator; Kheira cannot drive it/);
   }
   assert.equal(uia.calls.includes("snapshot"), false);
 });

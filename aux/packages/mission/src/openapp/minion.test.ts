@@ -143,7 +143,7 @@ test("R99b: open_app with real_browser true calls openTab (without needing panes
   assert.deepEqual(sent[1]!.payload.open_app_result, { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
 });
 
-// ---- R101a (D62, v0.11.5): auto choice on a machine: real browser when its add-on is paired, else Trellis's own browser + note ----
+// ---- R101a (D62, v0.11.5): auto choice on a machine: real browser when its add-on is paired, else Kheira's own browser + note ----
 function autoMinion(o: { paired?: boolean; tab?: "ok" | "fail" }) {
   const sent: Array<{ kind: string; payload: any }> = [];
   const tabs: string[] = [];
@@ -152,7 +152,7 @@ function autoMinion(o: { paired?: boolean; tab?: "ok" | "fail" }) {
     panes: () => ({ open: async (p: any) => { opened.push(p); return { pane: { pane_id: "p-9", title: "Wiki" } }; }, close: async () => {} }),
     openTab: async (url) => {
       tabs.push(url);
-      if (o.tab === "fail") throw Object.assign(new Error("The Trellis browser add-on did not connect"), { code: "E_UNAVAILABLE" });
+      if (o.tab === "fail") throw Object.assign(new Error("The Kheira browser add-on did not connect"), { code: "E_UNAVAILABLE" });
       return { pane_id: "x-9-s1", url, title: "Sign in", source: "browser_ext", opened_by: "alice" };
     },
     isPaired: () => o.paired === true,
@@ -164,7 +164,7 @@ function autoMinion(o: { paired?: boolean; tab?: "ok" | "fail" }) {
   return { m, sent, tabs, opened };
 }
 
-test("R103: absent real_browser with a paired add-on opens in Trellis's own browser (no note), not the real browser", async () => {
+test("R103: absent real_browser with a paired add-on opens in Kheira's own browser (no note), not the real browser", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "a1", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice" } });
   assert.equal(r.tabs.length, 0);
@@ -174,7 +174,7 @@ test("R103: absent real_browser with a paired add-on opens in Trellis's own brow
   assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "p-9", url: "https://example.com/", title: "Wiki", source: "owner_open_app", opened_by: "alice", opened_in: "trellis_browser" });
 });
 
-test("R103: absent real_browser with the add-on never set up opens in Trellis's own browser with no note", async () => {
+test("R103: absent real_browser with the add-on never set up opens in Kheira's own browser with no note", async () => {
   const r = autoMinion({ paired: false });
   await r.m.handle({ request_id: "a2", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice" } });
   assert.equal(r.tabs.length, 0);
@@ -193,7 +193,7 @@ test("R103: real_browser true with a paired add-on opens in the real browser and
   assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "x-9-s1", url: "https://example.com/", title: "Sign in", source: "browser_ext", opened_by: "alice", opened_in: "real_browser" });
 });
 
-test("R103: real_browser false is Trellis's own browser even when paired (no note); real_browser true still errors when the add-on fails", async () => {
+test("R103: real_browser false is Kheira's own browser even when paired (no note); real_browser true still errors when the add-on fails", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "a4", open_app: { url: "https://example.com/", by: "alice", real_browser: false } });
   assert.equal(r.tabs.length, 0);
@@ -201,12 +201,12 @@ test("R103: real_browser false is Trellis's own browser even when paired (no not
   assert.equal(r.sent[0]!.payload.open_app_result.note, undefined);
   const f = autoMinion({ paired: true, tab: "fail" });
   await f.m.handle({ request_id: "a5", open_app: { url: "https://example.com/", real_browser: true } });
-  assert.deepEqual(f.sent[0]!.payload.open_app_result, { error: { code: "E_UNAVAILABLE", message: "The Trellis browser add-on did not connect" } });
+  assert.deepEqual(f.sent[0]!.payload.open_app_result, { error: { code: "E_UNAVAILABLE", message: "The Kheira browser add-on did not connect" } });
   assert.equal(f.opened.length, 0);
 });
 
 // ---- D65 (v0.11.6): the Trellis-browser open carries an explicit marker so a wrapped node controller does not turn it into a real tab ----
-test("D65: real_browser false and absent real_browser both ask the pane controller for Trellis's own browser explicitly (trellisOnly)", async () => {
+test("D65: real_browser false and absent real_browser both ask the pane controller for Kheira's own browser explicitly (trellisOnly)", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "d1", open_app: { url: "https://example.org/", by: "alice", real_browser: false } });
   assert.equal(r.opened.length, 1);
