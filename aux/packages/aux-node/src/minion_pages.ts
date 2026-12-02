@@ -5,6 +5,7 @@
 // Host and Origin are checked so a web page in the person's browser cannot drive the loopback API (DNS rebinding, CSRF).
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +13,8 @@ import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { AUTO_OPEN_TAB_TOTAL_MS, AUTO_OPEN_TAB_WAIT_MS, browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
+import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
 import { sendStaticFile } from "../../mission/src/web/static_send.ts";
 import { parseTomlSubset } from "./config.ts";
@@ -146,8 +149,14 @@ export interface MinionPagesOptions extends MinionUiDeps {
   learn?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> } | null;
   /** Browser extension routes (/mission/api/browser/*) and its WebSocket session (card t_67ea0d28). */
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
-  /** R99b: open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
-  openTab?: (url: string) => Promise<{ pane_id: string; url: string; title: string; source?: string; opened_by?: string }>;
+  /** R99b / R101b: open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
+  openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url: string; title: string; source?: string; opened_by?: string }>;
+  /** R101b: whether this machine's browser add-on is paired (defaults to nodeBrowserExt()?.paired() ?? null; null = no extension service). */
+  isPaired?: () => boolean | null;
+  /** R101b: machine name for fallback notes (defaults to os.hostname()). */
+  machineName?: () => string;
+  /** R101b: auto-mode total deadline in ms (defaults to AUTO_OPEN_TAB_TOTAL_MS). */
+  autoTotalMs?: number;
   /** R77: this machine's voice route (/mission/api/voice: socket, status, browser files); default: one on the node's voice pack folder. */
   voice?: import("../../mission/src/voice/server.ts").VoiceServer;
   /** Release version resolver override for GET /mission/api/version (tests). */
@@ -264,17 +273,20 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   };
 
   /** Pane list, Open app / Close app, and the canvas (page, frames, lease, input) of this machine's own panes. */
-  const openRealTab = async (body: Record<string, unknown>, res: http.ServerResponse): Promise<void> => {
+  const openRealTab = async (targetUrl: string, body: Record<string, unknown>, res: http.ServerResponse, waitMs?: number): Promise<void> => {
     const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
     const opener = opts.openTab ?? (await import("./browser_ext.ts").then((m) => {
       const ext = m.nodeBrowserExt();
-      return ext ? (u: string) => ext.openTab(u) : null;
+      return ext ? (u: string, o?: { waitMs?: number }) => ext.openTab(u, o) : null;
     }).catch(() => null));
     if (!opener) {
-      sendJson(res, 503, { error: { code: "E_UNAVAILABLE", message: "this machine has no browser extension service" } });
-      return;
+      throw Object.assign(new Error("this machine has no browser extension service"), { code: "E_UNAVAILABLE" });
     }
-    const out = await opener(String(body.url ?? ""));
+    const attempt = opener(targetUrl, waitMs ? { waitMs } : undefined);
+    let cut: ReturnType<typeof setTimeout> | undefined;
+    const out = await (waitMs
+      ? Promise.race([attempt, new Promise<never>((_, no) => { cut = setTimeout(() => no(Object.assign(new Error("the browser add-on did not answer in time"), { code: "E_UNAVAILABLE" })), opts.autoTotalMs ?? AUTO_OPEN_TAB_TOTAL_MS); })]).finally(() => clearTimeout(cut))
+      : attempt);
     const title = typeof out.title === "string" && out.title.trim() ? out.title.trim() : typeof body.title === "string" && body.title.trim() ? body.title.trim() : out.url;
     sendJson(res, 200, {
       pane_id: out.pane_id,
@@ -282,8 +294,67 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       title,
       node_id: nodeId,
       source: out.source || "browser_ext",
+      opened_in: "real_browser",
       opened_by: out.opened_by || opts.login?.() || "owner",
     });
+  };
+
+  /** R101b: shared three-way open-app handler (true = real browser, false = Trellis's own browser, absent = auto). */
+  const handleMinionOpenApp = async (body: Record<string, unknown>, res: http.ServerResponse, host?: MinionPaneHost): Promise<boolean> => {
+    const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
+    const lineUrl = body.desktop_app !== undefined && body.desktop_app !== null ? browserLineUrl(body.desktop_app) : null;
+    if (body.desktop_app !== undefined && body.desktop_app !== null && lineUrl === null) {
+      if (!host) return false;
+      const out = await host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" });
+      sendJson(res, 200, { ...out, node_id: nodeId, source: "owner_open_app", opened_by: "owner" });
+      return true;
+    }
+    const rawUrl = lineUrl ?? body.url;
+    const mode = browserMode(body.real_browser);
+    let targetUrl = String(rawUrl ?? "");
+    if (lineUrl !== null || mode !== "own") {
+      const v = validateAppUrl(rawUrl);
+      if (!v.ok) throw Object.assign(new Error(v.message), { code: "E_BAD_REQUEST" });
+      targetUrl = v.value.url;
+    }
+    const machine = opts.machineName?.() ?? os.hostname();
+    let note: string | undefined;
+    let noExt = false;
+    let useReal = mode === "real";
+    if (mode === "auto") {
+      const p: boolean | null = opts.isPaired
+        ? opts.isPaired()
+        : opts.openTab
+          ? true
+          : await import("./browser_ext.ts").then((m) => { const e = m.nodeBrowserExt(); return e ? e.paired() === true : null; }).catch(() => null);
+      if (p === true) useReal = true;
+      else if (p === false) note = notSetUpNote(machine);
+      else noExt = true;
+    }
+    if (useReal) {
+      try {
+        await openRealTab(targetUrl, body, res, mode === "auto" ? AUTO_OPEN_TAB_WAIT_MS : undefined);
+        return true;
+      } catch (err) {
+        const code = err && typeof err === "object" && typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "";
+        if (!host || mode !== "auto" || code === "E_BAD_REQUEST") throw err;
+        note = noAnswerNote(machine);
+      }
+    }
+    if (!host) {
+      if (note) throw Object.assign(new Error(note), { code: "E_UNAVAILABLE" });
+      return false;
+    }
+    const out = await host.open({ url: targetUrl, ...(typeof body.title === "string" ? { title: body.title } : {}) });
+    sendJson(res, 200, {
+      ...out,
+      node_id: nodeId,
+      source: "owner_open_app",
+      opened_by: "owner",
+      ...(noExt ? {} : { opened_in: "trellis_browser" }),
+      ...(note ? { note } : {}),
+    });
+    return true;
   };
 
   const canvasRoute = async (req: http.IncomingMessage, res: http.ServerResponse, method: string, pathname: string): Promise<boolean> => {
@@ -305,14 +376,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const body = await readJson(req);
       if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body"), true;
       try {
-        if (body.real_browser === true) {
-          await openRealTab(body, res);
-          return true;
-        }
-        const out = body.desktop_app !== undefined && body.desktop_app !== null
-          ? await host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" }) // R81: a desktop app, by name
-          : await host.open({ url: String(body.url ?? ""), ...(typeof body.title === "string" ? { title: body.title } : {}) });
-        sendJson(res, 200, { ...out, node_id: await node(), source: "owner_open_app", opened_by: "owner" });
+        return await handleMinionOpenApp(body, res, host);
       } catch (err) {
         fail(err);
       }
@@ -391,14 +455,13 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (opts.panesHost && opts.canvas && (await canvasRoute(req, res, method, pathname))) return;
     if (pathname === "/mission/api/minion/open-app" && method === "POST") {
       const body = await readJson(req);
-      if (body && body.real_browser === true) {
-        try {
-          await openRealTab(body, res);
-        } catch (err) {
-          const o = err as { code?: unknown; message?: unknown };
-          const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
-          sendJson(res, code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err) } });
-        }
+      if (!body) return plain(res, 400, "E_BAD_REQUEST", "bad request body");
+      try {
+        if (await handleMinionOpenApp(body, res)) return;
+      } catch (err) {
+        const o = err as { code?: unknown; message?: unknown };
+        const code = typeof o?.code === "string" ? o.code : "E_OPEN_FAILED";
+        sendJson(res, code === "E_BAD_REQUEST" ? 400 : code === "E_NOT_SUPPORTED" ? 501 : 502, { error: { code, message: typeof o?.message === "string" ? o.message : String(err) } });
         return;
       }
     }

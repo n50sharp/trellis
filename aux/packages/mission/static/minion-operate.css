@@ -767,6 +767,20 @@ body {
   color: var(--attn-text);
 }
 
+.open-app-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.open-app-started {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ok-text);
+  overflow-wrap: anywhere;
+}
+
 .open-app-error {
   margin: 0;
   font-size: 13px;

@@ -2007,7 +2007,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         origin: pane.url,
         app: pane.url,
         url: pane.url,
-        source: "owner_open_app",
+        source: pane.source || "owner_open_app",
         ...(pane.opened_by ? { opened_by: pane.opened_by } : {}),
       });
       if (!state.canvasServer) saveOwnerPanes();

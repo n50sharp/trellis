@@ -1145,6 +1145,12 @@ test("R99b: localOpenAppFetch forwards real_browser true to /mission/api/minion/
 
   await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/" }) });
   assert.deepEqual(posts[1], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail" } });
+
+  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/", real_browser: false }) });
+  assert.deepEqual(posts[2], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail", real_browser: false } });
+
+  await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", desktop_app: "msedge --app=https://mail.example/", real_browser: false }) });
+  assert.deepEqual(posts[3], { url: "/mission/api/minion/open-app", body: { desktop_app: "msedge --app=https://mail.example/", real_browser: false } });
 });
 
 test("D59 & D60: minion page Watch/Learn works on a browser_ext pane and matches overlord button highlights", async () => {

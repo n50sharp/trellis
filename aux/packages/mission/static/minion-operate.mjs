@@ -64,9 +64,10 @@ export function localOpenAppFetch(doFetch, getNode, getName) {
     if (method === "POST" && /^\/mission\/api\/missions\/[^/]+\/open-app$/.test(path)) {
       const body = JSON.parse(init.body || "{}");
       const name = String(getName?.() || "").trim();
+      const rb = body.real_browser === true ? { real_browser: true } : body.real_browser === false ? { real_browser: false } : {};
       const payload = body.desktop_app !== undefined
-        ? { desktop_app: body.desktop_app }
-        : { url: body.url, ...(name ? { title: name } : {}), ...(body.real_browser === true ? { real_browser: true } : {}) };
+        ? { desktop_app: body.desktop_app, ...rb }
+        : { url: body.url, ...(name ? { title: name } : {}), ...rb };
       return doFetch("/mission/api/minion/open-app", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },

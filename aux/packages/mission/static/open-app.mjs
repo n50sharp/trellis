@@ -26,6 +26,57 @@ export function isWebAddress(raw) {
   return /^https?:\/\//i.test(String(raw || "").trim());
 }
 
+const BROWSER_PROGRAMS = new Set(["msedge", "chrome", "brave", "firefox"]);
+
+function splitArgs(s) {
+  const out = [];
+  let cur = "";
+  let q = "";
+  let any = false;
+  for (const ch of s) {
+    if (q) {
+      if (ch === q) q = "";
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      q = ch;
+      any = true;
+    } else if (/\s/.test(ch)) {
+      if (cur !== "" || any) out.push(cur);
+      cur = "";
+      any = false;
+    } else cur += ch;
+  }
+  if (cur !== "" || any) out.push(cur);
+  return out;
+}
+
+function splitProgram(line) {
+  const t = line.trim();
+  const quoted = /^(["'])(.*?)\1\s*(.*)$/s.exec(t);
+  if (quoted) return { program: quoted[2], rest: quoted[3] };
+  const exe = /^(.*?\.exe)(?=\s|$)\s*(.*)$/is.exec(t);
+  if (exe) return { program: exe[1], rest: exe[2] };
+  const word = /^(\S+)\s*(.*)$/s.exec(t);
+  return { program: word?.[1] ?? "", rest: word?.[2] ?? "" };
+}
+
+/**
+ * R101a/R101b: when `line` starts a known browser (msedge, chrome, brave, firefox, by file name, any path) and carries
+ * exactly one http(s) address (--app=URL or a bare URL argument), returns that address; else null.
+ */
+export function browserLineUrl(line) {
+  if (typeof line !== "string" || line.trim() === "") return null;
+  const { program, rest } = splitProgram(line);
+  const file = program.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  if (!BROWSER_PROGRAMS.has(file)) return null;
+  const urls = new Set();
+  for (const a of splitArgs(rest)) {
+    const v = a.replace(/^--?app=/i, "");
+    if (/^https?:\/\//i.test(v)) urls.add(v);
+  }
+  return urls.size === 1 ? [...urls][0] : null;
+}
+
 /** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
 export function needsAllow(url, knownApps, protoOpen = false) {
   const key = hostKeyOf(url);
@@ -95,7 +146,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const apiBase = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const canvas = opts.canvas || "main";
-  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: false, error: "", errorCode: "", started: "" };
+  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: false, wasWeb: false, error: "", errorCode: "", started: "" };
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
@@ -174,12 +225,17 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const allowNeeded = () => needsAllow(url(), s.known, s.proto);
 
   function refreshState() {
-    const showReal = isWebAddress(url());
+    const cur = url();
+    const showReal = isWebAddress(cur) || Boolean(browserLineUrl(cur));
     realRow.hidden = !showReal;
     if (!showReal) {
       realBox.checked = false;
       s.realBrowser = false;
+    } else if (!s.wasWeb) {
+      realBox.checked = true;
+      s.realBrowser = true;
     }
+    s.wasWeb = showReal;
     const need = allowNeeded();
     allowRow.hidden = !need;
     if (!need) {
@@ -280,16 +336,20 @@ export function mountOpenApp(doc, slot, opts = {}) {
     const mission = opts.getMissionId?.();
     if (!mission || !doFetch || openBtn.disabled) return;
     const val = url();
-    const web = isWebAddress(val);
+    const isAddr = isWebAddress(val);
+    const lineUrl = isAddr ? null : browserLineUrl(val);
+    const web = isAddr || Boolean(lineUrl);
     s.busy = true;
     s.error = "";
     s.errorCode = "";
     s.started = web && s.realBrowser ? "Opening in your browser..." : "";
     refreshState();
     try {
-      const payload = web
-        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), ...(s.realBrowser ? { real_browser: true } : {}) }
-        : { node_id: node(), desktop_app: val, canvas };
+      const payload = isAddr
+        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), ...(s.realBrowser ? {} : { real_browser: false }) }
+        : lineUrl
+          ? { node_id: node(), desktop_app: val, canvas, ...(s.realBrowser ? {} : { real_browser: false }) }
+          : { node_id: node(), desktop_app: val, canvas };
       const out = await postOpenApp(doFetch, apiBase, mission, payload);
       // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked
       const m = s.machines.find((x) => x.node_id === out.node_id) || s.machines.find((x) => x.node_id === node());
@@ -316,8 +376,28 @@ export function mountOpenApp(doc, slot, opts = {}) {
         });
         return;
       }
+      const pane = {
+        pane_id: out.pane_id,
+        node_id: out.node_id,
+        node_name: mName,
+        url: out.url,
+        title: out.title || out.url,
+        origin: out.url,
+        ...(out.source ? { source: out.source } : {}),
+        ...(out.opened_by ? { opened_by: out.opened_by } : {}),
+        ...(out.opened_in ? { opened_in: out.opened_in } : {}),
+        ...(out.note ? { note: out.note } : {}),
+        canvas,
+      };
+      const note = typeof out?.note === "string" && out.note.trim() ? out.note.trim() : "";
+      if (note || out?.opened_in === "real_browser") {
+        s.started = note || "Opened in your browser";
+        refreshState();
+        opts.onOpened?.(pane);
+        return;
+      }
       cancel();
-      opts.onOpened?.({ pane_id: out.pane_id, node_id: out.node_id, node_name: mName, url: out.url, title: out.title || out.url, origin: out.url, ...(out.source ? { source: out.source } : {}), ...(out.opened_by ? { opened_by: out.opened_by } : {}), canvas });
+      opts.onOpened?.(pane);
     } catch (err) {
       s.busy = false;
       s.started = "";

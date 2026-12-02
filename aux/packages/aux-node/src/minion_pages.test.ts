@@ -548,6 +548,7 @@ test("R99b: POST /mission/api/minion/open-app with real_browser true calls openT
     node_id: "minion-9",
     source: "browser_ext",
     opened_by: "sam",
+    opened_in: "real_browser",
   });
 
   const bad = await fetch(`${base}/mission/api/minion/open-app`, {
@@ -557,4 +558,83 @@ test("R99b: POST /mission/api/minion/open-app with real_browser true calls openT
   });
   assert.equal(bad.status, 502);
   assert.deepEqual(await bad.json(), { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
+});
+
+test("R101b: POST /mission/api/minion/open-app three-way choice (auto paired, auto not paired, auto fallback, real_browser false, Edge --app line)", async () => {
+  let paired = true;
+  let shouldFail = false;
+  const tabCalls: string[] = [];
+  const hostCalls: Array<Record<string, unknown>> = [];
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    nodeId: async () => "minion-9",
+    machineName: () => "win-box",
+    isPaired: () => paired,
+    openTab: async (url) => {
+      tabCalls.push(url);
+      if (shouldFail) throw Object.assign(new Error("timed out"), { code: "E_UNAVAILABLE" });
+      return { pane_id: "x-9-s1", url, title: "Tab", source: "browser_ext", opened_by: "sam" };
+    },
+    panesHost: {
+      list: () => [],
+      open: async (input) => {
+        hostCalls.push(input as Record<string, unknown>);
+        return { pane_id: "p-local-1", url: String(input.url ?? ""), title: "Local" };
+      },
+      close: async () => {},
+      lease: async () => ({ ok: true }),
+      input: async () => ({ ok: true, events: 0 }),
+    },
+    canvas: { cache: { listPanes: () => [] }, handle: async () => false } as never,
+  });
+  open.push(h);
+  const base = `http://127.0.0.1:${h.port}`;
+  const post = (body: Record<string, unknown>) =>
+    fetch(`${base}/mission/api/minion/open-app`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  // 1. Auto + paired -> real browser
+  const r1 = await post({ url: "https://example.com/" });
+  assert.equal(r1.status, 200);
+  assert.equal((await r1.json()).opened_in, "real_browser");
+  assert.deepEqual(tabCalls, ["https://example.com/"]);
+
+  // 2. Edge --app line + paired -> real browser with extracted URL
+  const r2 = await post({ desktop_app: '"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe" --app=https://gods-eye.example/' });
+  assert.equal(r2.status, 200);
+  assert.equal((await r2.json()).opened_in, "real_browser");
+  assert.deepEqual(tabCalls, ["https://example.com/", "https://gods-eye.example/"]);
+
+  // 3. Auto + not paired -> Trellis browser with notSetUpNote
+  paired = false;
+  const r3 = await post({ url: "https://example.com/" });
+  assert.equal(r3.status, 200);
+  const j3 = await r3.json();
+  assert.equal(j3.opened_in, "trellis_browser");
+  assert.equal(j3.note, "The Trellis browser add-on is not set up on win-box, so this opened in Trellis's own browser.");
+
+  // 4. Auto + paired + openTab fails -> fallback to Trellis browser with noAnswerNote
+  paired = true;
+  shouldFail = true;
+  const r4 = await post({ url: "https://example.com/" });
+  assert.equal(r4.status, 200);
+  const j4 = await r4.json();
+  assert.equal(j4.opened_in, "trellis_browser");
+  assert.equal(j4.note, "The Trellis browser add-on did not answer on win-box, so this opened in Trellis's own browser.");
+
+  // 5. real_browser: false -> skips openTab, opens in Trellis browser with no note
+  shouldFail = false;
+  const beforeTabs = tabCalls.length;
+  const r5 = await post({ url: "https://example.com/", real_browser: false });
+  assert.equal(r5.status, 200);
+  const j5 = await r5.json();
+  assert.equal(j5.opened_in, "trellis_browser");
+  assert.equal("note" in j5, false);
+  assert.equal(tabCalls.length, beforeTabs);
 });
