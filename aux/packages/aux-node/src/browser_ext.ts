@@ -224,20 +224,19 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     panes<T extends object>(base: T | null): T {
       const b = (base ?? {}) as Panes;
       const own: Panes = {
-        // R101a: the agent's pane_open gets the same auto rule as the owner's Open app, with no new argument: a web address goes to
-        // the owner's real browser through the add-on when it was paired; else (never paired, or no answer) it opens in Trellis's own
-        // browser as before, and the answer's first lines say why.
-        // D65: an explicit Trellis-browser open (trellisOnly: the owner unticked "Open in my real browser", or Open app already fell back
-        // after a failed real tab) skips the auto rule and goes straight to the controller; the marker is not handed on.
+        // R103: the agent's pane_open opens web addresses in Trellis's own browser by default; the real browser only when
+        // real_browser is explicitly true.
+        // D65: an explicit Trellis-browser open (trellisOnly) skips the real browser even if real_browser is true; the marker
+        // is not handed on.
         open: async (p) => {
           if (p.trellisOnly === true) {
             if (!b.open) throw unavailable("pane_open");
-            const { trellisOnly: _own, ...rest } = p;
+            const { trellisOnly: _own, real_browser: _rb, ...rest } = p;
             return b.open(rest);
           }
           const url = typeof p.url === "string" ? p.url.trim() : "";
           let note = "";
-          if (/^https?:\/\//i.test(url)) {
+          if (p.real_browser === true && /^https?:\/\//i.test(url)) {
             const machine = os.hostname();
             if (service.isPaired()) {
               try {
@@ -253,7 +252,8 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             } else if (b.open) note = notSetUpNote(machine);
           }
           if (!b.open) throw unavailable("pane_open");
-          const r = (await b.open(p)) as { snapshot?: string };
+          const { real_browser: _rb, ...rest } = p;
+          const r = (await b.open(rest)) as { snapshot?: string };
           return note ? { ...r, snapshot: r.snapshot ? `${note}\n\n${r.snapshot}` : note } : r;
         },
         list: (agentId) => [...(b.list ? b.list(agentId) : []), ...service.list()],

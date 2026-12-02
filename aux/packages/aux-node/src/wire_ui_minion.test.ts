@@ -777,7 +777,7 @@ test("D34: a tab whose only frame is too large is waiting (nothing re-encoded); 
 });
 
 // ---- D65 (v0.11.6): Open app with the real-browser box unticked, add-on paired, through the node's wrapped pane controller ----
-test("D65: real_browser false on a paired node opens Trellis's own browser pane (not an x- tab); no real_browser still opens the real tab", async () => {
+test("D65: real_browser false on a paired node opens Trellis's own browser pane (not an x- tab); real_browser true opens the real tab (R103: absent = Trellis browser)", async () => {
   const openedByCtl: Array<Record<string, any>> = [];
   const cdp = {
     list: () => [],
@@ -805,7 +805,7 @@ test("D65: real_browser false on a paired node opens Trellis's own browser pane 
     assert.equal(own.pane_id, "p-77");
     assert.deepEqual(asked, [], "no real browser tab was asked for");
     assert.equal(openedByCtl.length, 1);
-    const real = await x.askOpenApp({ url: "https://example.org/", by: "alice" });
+    const real = await x.askOpenApp({ url: "https://example.org/", by: "alice", real_browser: true });
     assert.equal(real.opened_in, "real_browser");
     assert.match(real.pane_id, /^x-91-/);
     assert.deepEqual(asked, ["https://example.org/"]);
@@ -814,7 +814,7 @@ test("D65: real_browser false on a paired node opens Trellis's own browser pane 
 });
 
 // ---- D65 rework: the minion page's own route (POST /mission/api/minion/open-app) through createMinionPaneHost on the wrapped controller ----
-test("D65: the minion page's open-app with real_browser false on a paired node opens Trellis's own browser pane; with no real_browser it opens the real tab", async () => {
+test("D65: the minion page's open-app with real_browser false on a paired node opens Trellis's own browser pane; with real_browser true it opens the real tab (R103: absent = Trellis's own browser)", async () => {
   const { startMinionPages } = await import("./minion_pages.ts");
   const { createMinionPaneHost } = await import("./wire_ui_minion.ts");
   const openedByCtl: Array<Record<string, any>> = [];
@@ -848,10 +848,14 @@ test("D65: the minion page's open-app with real_browser false on a paired node o
     assert.deepEqual(asked, [], "no real browser tab was asked for");
     assert.equal(openedByCtl.length, 1);
     assert.equal(Object.prototype.hasOwnProperty.call(openedByCtl[0], "trellisOnly"), false, "the marker stops at the add-on wrapper");
-    const real = await post({ url: "https://example.org/" });
+    const absent = await post({ url: "https://example.org/" });
+    assert.equal(absent.opened_in, "trellis_browser", "R103: no real_browser means Trellis's own browser");
+    assert.deepEqual(asked, []);
+    assert.equal(openedByCtl.length, 2);
+    const real = await post({ url: "https://example.org/", real_browser: true });
     assert.equal(real.opened_in, "real_browser");
     assert.match(real.pane_id, /^x-92-/);
     assert.deepEqual(asked, ["https://example.org/"]);
-    assert.equal(openedByCtl.length, 1);
+    assert.equal(openedByCtl.length, 2);
   } finally { await h.close(); await x.close(); }
 });

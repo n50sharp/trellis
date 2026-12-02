@@ -560,7 +560,7 @@ test("R99b: POST /mission/api/minion/open-app with real_browser true calls openT
   assert.deepEqual(await bad.json(), { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
 });
 
-test("R101b: POST /mission/api/minion/open-app three-way choice (auto paired, auto not paired, auto fallback, real_browser false, Edge --app line)", async () => {
+test("R103: POST /mission/api/minion/open-app defaults to Trellis's own browser when real_browser is absent or false; real_browser true opens the real browser", async () => {
   let paired = true;
   let shouldFail = false;
   const tabCalls: string[] = [];
@@ -599,34 +599,32 @@ test("R101b: POST /mission/api/minion/open-app three-way choice (auto paired, au
       body: JSON.stringify(body),
     });
 
-  // 1. Auto + paired -> real browser
+  // 1. Absent real_browser + paired -> Trellis's own browser, no note, no openTab
   const r1 = await post({ url: "https://example.com/" });
   assert.equal(r1.status, 200);
-  assert.equal((await r1.json()).opened_in, "real_browser");
-  assert.deepEqual(tabCalls, ["https://example.com/"]);
+  const j1 = await r1.json();
+  assert.equal(j1.opened_in, "trellis_browser");
+  assert.equal("note" in j1, false);
+  assert.equal(tabCalls.length, 0);
 
-  // 2. Edge --app line + paired -> real browser with extracted URL
+  // 2. Edge --app line with absent real_browser + paired -> Trellis's own browser with extracted URL
   const r2 = await post({ desktop_app: '"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe" --app=https://gods-eye.example/' });
   assert.equal(r2.status, 200);
-  assert.equal((await r2.json()).opened_in, "real_browser");
-  assert.deepEqual(tabCalls, ["https://example.com/", "https://gods-eye.example/"]);
+  const j2 = await r2.json();
+  assert.equal(j2.opened_in, "trellis_browser");
+  assert.equal(hostCalls[1]?.url, "https://gods-eye.example/");
+  assert.equal(tabCalls.length, 0);
 
-  // 3. Auto + not paired -> Trellis browser with notSetUpNote
-  paired = false;
-  const r3 = await post({ url: "https://example.com/" });
+  // 3. real_browser: true + paired -> real browser
+  const r3 = await post({ url: "https://example.com/", real_browser: true });
   assert.equal(r3.status, 200);
-  const j3 = await r3.json();
-  assert.equal(j3.opened_in, "trellis_browser");
-  assert.equal(j3.note, "The Trellis browser add-on is not set up on win-box, so this opened in Trellis's own browser.");
+  assert.equal((await r3.json()).opened_in, "real_browser");
+  assert.deepEqual(tabCalls, ["https://example.com/"]);
 
-  // 4. Auto + paired + openTab fails -> fallback to Trellis browser with noAnswerNote
-  paired = true;
+  // 4. real_browser: true + paired + openTab fails -> errors plainly (no silent fallback)
   shouldFail = true;
-  const r4 = await post({ url: "https://example.com/" });
-  assert.equal(r4.status, 200);
-  const j4 = await r4.json();
-  assert.equal(j4.opened_in, "trellis_browser");
-  assert.equal(j4.note, "The Trellis browser add-on did not answer on win-box, so this opened in Trellis's own browser.");
+  const r4 = await post({ url: "https://example.com/", real_browser: true });
+  assert.equal(r4.status, 502);
 
   // 5. real_browser: false -> skips openTab, opens in Trellis browser with no note
   shouldFail = false;

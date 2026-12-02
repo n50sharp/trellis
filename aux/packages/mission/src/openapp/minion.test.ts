@@ -48,7 +48,6 @@ test("open_app opens a pane on the node's controller with title, url, source, op
     title: "Team Wiki",
     source: "owner_open_app",
     opened_in: "trellis_browser",
-    note: "The Trellis browser add-on is not set up on build-box, so this opened in Trellis's own browser.",
     opened_by: "alice",
   });
   await r.m.handle(msg); // redelivery
@@ -165,36 +164,36 @@ function autoMinion(o: { paired?: boolean; tab?: "ok" | "fail" }) {
   return { m, sent, tabs, opened };
 }
 
-test("R101a: auto (no real_browser) with a paired add-on opens in the real browser and answers opened_in real_browser", async () => {
+test("R103: absent real_browser with a paired add-on opens in Trellis's own browser (no note), not the real browser", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "a1", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice" } });
-  assert.deepEqual(r.tabs, ["https://example.com/"]);
-  assert.equal(r.opened.length, 0);
+  assert.equal(r.tabs.length, 0);
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.opened[0].url, "https://example.com/");
   assertSchema(r.sent[0]!.payload);
-  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "x-9-s1", url: "https://example.com/", title: "Sign in", source: "browser_ext", opened_by: "alice", opened_in: "real_browser" });
+  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "p-9", url: "https://example.com/", title: "Wiki", source: "owner_open_app", opened_by: "alice", opened_in: "trellis_browser" });
 });
 
-test("R101a: auto with the add-on never set up opens in Trellis's own browser at once, with the note and opened_in trellis_browser", async () => {
+test("R103: absent real_browser with the add-on never set up opens in Trellis's own browser with no note", async () => {
   const r = autoMinion({ paired: false });
   await r.m.handle({ request_id: "a2", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice" } });
-  assert.equal(r.tabs.length, 0, "no wait for an add-on that was never set up");
+  assert.equal(r.tabs.length, 0);
   assert.equal(r.opened[0].url, "https://example.com/");
   assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
-  assert.equal(r.sent[0]!.payload.open_app_result.note, "The Trellis browser add-on is not set up on build-box, so this opened in Trellis's own browser.");
+  assert.equal(r.sent[0]!.payload.open_app_result.note, undefined);
   assert.equal(r.sent[0]!.payload.open_app_result.source, "owner_open_app");
   assertSchema(r.sent[0]!.payload);
 });
 
-test("R101a: auto with a paired add-on that does not answer falls back to Trellis's own browser with the 'did not answer' note", async () => {
-  const r = autoMinion({ paired: true, tab: "fail" });
-  await r.m.handle({ request_id: "a3", open_app: { url: "https://example.com/", by: "alice" } });
-  assert.equal(r.tabs.length, 1);
-  assert.equal(r.opened.length, 1);
-  assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
-  assert.equal(r.sent[0]!.payload.open_app_result.note, "The Trellis browser add-on did not answer on build-box, so this opened in Trellis's own browser.");
+test("R103: real_browser true with a paired add-on opens in the real browser and answers opened_in real_browser", async () => {
+  const r = autoMinion({ paired: true });
+  await r.m.handle({ request_id: "a3", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice", real_browser: true } });
+  assert.deepEqual(r.tabs, ["https://example.com/"]);
+  assert.equal(r.opened.length, 0);
+  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "x-9-s1", url: "https://example.com/", title: "Sign in", source: "browser_ext", opened_by: "alice", opened_in: "real_browser" });
 });
 
-test("R101a: real_browser false is Trellis's own browser even when paired (no note); real_browser true still errors when the add-on fails", async () => {
+test("R103: real_browser false is Trellis's own browser even when paired (no note); real_browser true still errors when the add-on fails", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "a4", open_app: { url: "https://example.com/", by: "alice", real_browser: false } });
   assert.equal(r.tabs.length, 0);
@@ -207,13 +206,12 @@ test("R101a: real_browser false is Trellis's own browser even when paired (no no
 });
 
 // ---- D65 (v0.11.6): the Trellis-browser open carries an explicit marker so a wrapped node controller does not turn it into a real tab ----
-test("D65: real_browser false asks the pane controller for Trellis's own browser explicitly (trellisOnly), auto does not", async () => {
+test("D65: real_browser false and absent real_browser both ask the pane controller for Trellis's own browser explicitly (trellisOnly)", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "d1", open_app: { url: "https://example.org/", by: "alice", real_browser: false } });
   assert.equal(r.opened.length, 1);
   assert.equal(r.opened[0].trellisOnly, true);
   assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
-  // the add-on never answered here: the fallback after a failed real tab is also Trellis's own browser, and is explicit too
   const f = autoMinion({ paired: true, tab: "fail" });
   await f.m.handle({ request_id: "d2", open_app: { url: "https://example.org/" } });
   assert.equal(f.opened[0].trellisOnly, true);
@@ -255,7 +253,7 @@ test("R100a: Open app for a desktop app answers desktop:<handle> and the node li
   assert.deepEqual(await lin.panes(), []);
 });
 
-test("R101a: a machine with no browser extension service at all answers as before (no opened_in, no note)", async () => {
+test("R103: a machine with no browser extension service answers as before (no opened_in, no note)", async () => {
   const sent: Array<{ kind: string; payload: any }> = [];
   const m = createOpenAppMinion({ panes: () => ({ open: async () => ({ pane: { pane_id: "p-9" } }), close: async () => {} }), agent: async () => "ag1", send: async (kind, payload) => { sent.push({ kind, payload }); }, onError: (e) => { throw e; } });
   await m.handle({ request_id: "n1", open_app: { url: "https://example.com/", by: "alice" } });
@@ -263,10 +261,10 @@ test("R101a: a machine with no browser extension service at all answers as befor
   assert.equal("note" in sent[0]!.payload.open_app_result, false);
 });
 
-test("R101a rework: auto passes a wait shorter than the overlord's 30 s ask to openTab; real_browser true keeps the full wait", async () => {
+test("R103: real_browser true keeps the full wait on openTab (absent real_browser does not call openTab)", async () => {
   const waits: Array<number | undefined> = [];
   const mk = () => createOpenAppMinion({
-    panes: () => null,
+    panes: () => ({ open: async () => ({ pane: { pane_id: "p-9" } }), close: async () => {} }),
     openTab: async (url, opts) => { waits.push(opts?.waitMs); return { pane_id: "x-1-s1", url }; },
     isPaired: () => true,
     machine: () => "build-box",
@@ -276,27 +274,6 @@ test("R101a rework: auto passes a wait shorter than the overlord's 30 s ask to o
   });
   await mk().handle({ request_id: "w1", open_app: { url: "https://example.com/" } });
   await mk().handle({ request_id: "w2", open_app: { url: "https://example.com/", real_browser: true } });
-  assert.ok(typeof waits[0] === "number" && waits[0] < 30_000, "auto waits less than the overlord's ask timer");
-  assert.equal(waits[1], undefined, "the owner insisted on the real browser: the default (long) wait");
-});
-
-test("R101a rework: auto with a browser add-on that never answers still answers with the fallback and note before the overlord gives up", async () => {
-  const sent: Array<{ kind: string; payload: any }> = [];
-  const opened: any[] = [];
-  const m = createOpenAppMinion({
-    panes: () => ({ open: async (p: any) => { opened.push(p); return { pane: { pane_id: "p-9", title: "Wiki" } }; }, close: async () => {} }),
-    openTab: () => new Promise(() => {}), // a paired add-on that never says anything (and ignores its own wait)
-    isPaired: () => true,
-    autoTotalMs: 60,
-    machine: () => "build-box",
-    agent: async () => "ag1",
-    send: async (kind, payload) => { sent.push({ kind, payload }); },
-    onError: (e) => { throw e; },
-  });
-  const t0 = Date.now();
-  await m.handle({ request_id: "w3", open_app: { url: "https://example.com/" } });
-  assert.ok(Date.now() - t0 < 1500);
-  assert.equal(opened.length, 1);
-  assert.equal(sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
-  assert.equal(sent[0]!.payload.open_app_result.note, "The Trellis browser add-on did not answer on build-box, so this opened in Trellis's own browser.");
+  assert.equal(waits.length, 1, "absent real_browser did not call openTab");
+  assert.equal(waits[0], undefined, "the owner insisted on the real browser: the default (long) wait");
 });

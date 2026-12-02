@@ -1,14 +1,12 @@
-// R101a (D62, v0.11.5): Open app sends anything a browser can open to the owner's real browser through the Trellis add-on
-// by itself. real_browser is three-way: true = real browser, false = Trellis's own browser (the owner unticked it),
-// absent = auto (real browser when this machine's add-on was paired, else Trellis's own browser with a plain note).
+// R101a / R103: Open app defaults to Trellis's own browser unless real_browser is explicitly true.
 // This file holds the parts the overlord (service.ts) and the minion (minion.ts) share.
 
 export type OpenedIn = "real_browser" | "trellis_browser";
-export type BrowserMode = "real" | "own" | "auto";
+export type BrowserMode = "real" | "own";
 
-/** true -> real browser, false -> Trellis's own browser, anything else (absent) -> auto. */
+/** R103: true -> real browser, false or absent (anything else) -> Trellis's own browser. */
 export function browserMode(v: unknown): BrowserMode {
-  return v === true ? "real" : v === false ? "own" : "auto";
+  return v === true ? "real" : "own";
 }
 
 export const notSetUpNote = (machine: string): string => `The Trellis browser add-on is not set up on ${machine}, so this opened in Trellis's own browser.`;

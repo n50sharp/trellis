@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { validateAppUrl, type AppUrl } from "./url.ts";
-import { browserLineUrl, browserMode, noAnswerNote, notSetUpNote, type OpenedIn } from "./auto.ts";
+import { browserLineUrl, browserMode, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 
 export class OpenAppError extends Error {
@@ -260,45 +260,29 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
           throw new OpenAppError(code, code === "E_BAD_REQUEST" ? 400 : 502, err instanceof Error ? err.message : String(err));
         }
       };
-      // null = this machine has no browser extension service at all
-      const paired = async (): Promise<boolean | null> => {
+      const hasExt = async (): Promise<boolean> => {
         try {
-          if (d.browserPaired) return (await d.browserPaired()) === true;
+          if (d.browserPaired) return true;
           const mod = await import("../../../aux-node/src/browser_ext.ts");
-          const ext = mod.nodeBrowserExt();
-          return ext ? ext.paired() === true : null;
+          return mod.nodeBrowserExt() !== null;
         } catch {
-          return null;
+          return false;
         }
       };
       let answer: MinionAnswer;
       let openedIn: OpenedIn | undefined = "trellis_browser";
       let note: string | undefined;
       if (m.overlord) {
-        let useReal = mode === "real";
-        if (mode === "auto") {
-          const p = await paired();
-          if (p === true) useReal = true;
-          else if (p === false) note = notSetUpNote(m.name);
-          else openedIn = undefined; // no extension service here: answer as before, nothing to say about an add-on
-        }
-        if (useReal) {
-          try {
-            answer = await openReal();
-            openedIn = "real_browser";
-          } catch (err) {
-            // auto falls back to Trellis's own browser; an owner who asked for the real browser is told why it failed
-            if (mode !== "auto" || (err instanceof OpenAppError && err.code === "E_BAD_REQUEST")) throw err;
-            note = noAnswerNote(m.name);
-            openedIn = "trellis_browser";
-            answer = await sendTrellis(m);
-          }
+        if (mode === "real") {
+          answer = await openReal();
+          openedIn = "real_browser";
         } else {
+          if (!(await hasExt())) openedIn = undefined; // no extension service here: answer as before
           answer = await sendTrellis(m);
         }
       } else {
         try {
-          answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), ...(mode === "real" ? { real_browser: true } : mode === "own" ? { real_browser: false } : {}) } });
+          answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: mode === "real" } });
         } catch (err) {
           throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
         }

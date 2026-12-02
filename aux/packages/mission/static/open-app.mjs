@@ -146,7 +146,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const apiBase = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const canvas = opts.canvas || "main";
-  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: false, wasWeb: false, error: "", errorCode: "", started: "" };
+  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: false, error: "", errorCode: "", started: "" };
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
@@ -231,11 +231,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
     if (!showReal) {
       realBox.checked = false;
       s.realBrowser = false;
-    } else if (!s.wasWeb) {
-      realBox.checked = true;
-      s.realBrowser = true;
     }
-    s.wasWeb = showReal;
     const need = allowNeeded();
     allowRow.hidden = !need;
     if (!need) {
@@ -346,9 +342,9 @@ export function mountOpenApp(doc, slot, opts = {}) {
     refreshState();
     try {
       const payload = isAddr
-        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), ...(s.realBrowser ? {} : { real_browser: false }) }
+        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), real_browser: s.realBrowser === true }
         : lineUrl
-          ? { node_id: node(), desktop_app: val, canvas, ...(s.realBrowser ? {} : { real_browser: false }) }
+          ? { node_id: node(), desktop_app: val, canvas, real_browser: s.realBrowser === true }
           : { node_id: node(), desktop_app: val, canvas };
       const out = await postOpenApp(doFetch, apiBase, mission, payload);
       // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked

@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "./auto.ts";
 
-test("real_browser is three-way: true real, false own, absent (or anything else) auto", () => {
+test("R103: real_browser true -> real, false or absent -> own (Trellis's own browser)", () => {
   assert.equal(browserMode(true), "real");
   assert.equal(browserMode(false), "own");
-  for (const v of [undefined, null, "yes", 1, 0]) assert.equal(browserMode(v), "auto");
+  for (const v of [undefined, null, "yes", 1, 0]) assert.equal(browserMode(v), "own");
 });
 
 test("the two notes are plain words that name the machine", () => {

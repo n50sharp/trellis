@@ -882,7 +882,7 @@ test("Open app...: the new pane shows in that canvas at once, is in both pickers
   await tick();
   await tick();
   const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/open-app"));
-  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", canvas: "second", allow: true });
+  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", canvas: "second", allow: true, real_browser: false });
   assert.equal(doc.getElementById("canvas-frame-second").src, embedCanvasHref("n1\0p-new"), "shown in Canvas 2 at once");
   assert.equal(doc.getElementById("canvas-frame-main").src, embedCanvasHref("n1\0p1"), "Main Canvas unchanged");
   for (const id of ["pane-picker-main", "pane-picker-second"]) {

@@ -229,23 +229,26 @@ function agentRig(o: { openTabWaitMs?: number } = {}) {
   return { ext, base, opened, panes: ext.panes<any>(base as never) };
 }
 
-test("R101a: agent pane_open with the add-on never set up opens in Trellis's own browser and the answer says so", async () => {
+test("R103: agent pane_open defaults to Trellis's own browser (no note); real_browser true when not set up falls back with note", async () => {
   const r = agentRig();
   try {
-    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/" });
+    const def = await r.panes.open({ agentId: "ag", url: "https://example.com/" });
     assert.equal(r.opened.length, 1);
-    assert.equal(out.pane.pane_id, "p-1");
-    assert.match(out.snapshot, /^The Trellis browser add-on is not set up on .+, so this opened in Trellis's own browser\.\n\n\[e1\] link Home$/);
+    assert.equal(def.pane.pane_id, "p-1");
+    assert.equal(def.snapshot, "[e1] link Home", "default open has no add-on note");
+    const askedReal = await r.panes.open({ agentId: "ag", url: "https://example.com/", real_browser: true });
+    assert.equal(r.opened.length, 2);
+    assert.match(askedReal.snapshot, /^The Trellis browser add-on is not set up on .+, so this opened in Trellis's own browser\.\n\n\[e1\] link Home$/);
   } finally {
     r.ext.service.close();
   }
 });
 
-test("R101a: agent pane_open with a paired add-on that does not answer falls back to Trellis's own browser with the 'did not answer' note", async () => {
+test("R103: agent pane_open with real_browser true and a paired add-on that does not answer falls back to Trellis's own browser with the 'did not answer' note", async () => {
   const r = agentRig({ openTabWaitMs: 50 });
   try {
     r.ext.service.pair(r.ext.service.issueTicket().ticket);
-    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/" });
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/", real_browser: true });
     assert.equal(r.opened.length, 1);
     assert.match(out.snapshot, /^The Trellis browser add-on did not answer on .+, so this opened in Trellis's own browser\./);
   } finally {
@@ -253,7 +256,7 @@ test("R101a: agent pane_open with a paired add-on that does not answer falls bac
   }
 });
 
-test("R101a: agent pane_open with a paired, connected add-on opens the real browser tab (x-<tab>-<session> pane), not the hidden browser", async () => {
+test("R103: agent pane_open with a paired, connected add-on defaults to base.open; real_browser true opens the real browser tab", async () => {
   const r = agentRig();
   const server = http.createServer((req, res) => { void r.ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
   server.on("upgrade", (req, socket, head) => { if (!r.ext.http.upgrade(req, socket, head)) socket.destroy(); });
@@ -277,15 +280,19 @@ test("R101a: agent pane_open with a paired, connected add-on opens the real brow
   try {
     for (let i = 0; i < 100 && !r.ext.service.isPaired(); i++) await new Promise((x) => setTimeout(x, 10));
     await new Promise((x) => setTimeout(x, 100)); // the hello with open_tab arrives
-    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main" });
+    const defOut = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main" });
+    assert.deepEqual(asked, []);
+    assert.equal(r.opened.length, 1, "default goes to base.open even when paired");
+    assert.equal(defOut.pane.pane_id, "p-1");
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main", real_browser: true });
     assert.deepEqual(asked, ["https://example.com/"]);
-    assert.equal(r.opened.length, 0, "the hidden browser is not touched");
+    assert.equal(r.opened.length, 1, "the hidden browser is not touched when real_browser is true");
     assert.match(out.pane.pane_id, /^x-88-[0-9a-f]{6}$/);
     assert.equal(out.pane.in_canvas, "main");
     assert.match(out.snapshot, /link Home/);
-    // a non-web address is not an add-on job: it goes to the pane controller as before
-    await r.panes.open({ agentId: "ag", url: "about:blank" });
-    assert.equal(r.opened.length, 1);
+    // a non-web address is not an add-on job: it goes to the pane controller even if real_browser is true
+    await r.panes.open({ agentId: "ag", url: "about:blank", real_browser: true });
+    assert.equal(r.opened.length, 2);
   } finally {
     ws.close();
     r.ext.service.close();
@@ -306,19 +313,19 @@ test("R101a rework: openTab(url, { waitMs }) gives up on an add-on that never co
 });
 
 // ---- D65 (v0.11.6): an explicit Trellis-browser open skips the R101a auto rule, even with the add-on paired ----
-test("D65: pane open with trellisOnly goes straight to the Trellis browser on a paired add-on: no real tab, no note; without it the real tab is still tried", async () => {
+test("D65: pane open with trellisOnly goes straight to the Trellis browser on a paired add-on even if real_browser is true", async () => {
   const r = agentRig({ openTabWaitMs: 60 });
   try {
     r.ext.service.pair(r.ext.service.issueTicket().ticket);
-    const out = await r.panes.open({ agentId: "ag", url: "https://example.org/", trellisOnly: true });
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.org/", trellisOnly: true, real_browser: true });
     assert.equal(r.opened.length, 1);
     assert.equal(out.pane.pane_id, "p-1");
-    assert.equal(out.snapshot, "[e1] link Home", "no add-on note: the owner asked for Trellis's own browser");
+    assert.equal(out.snapshot, "[e1] link Home", "no add-on note: trellisOnly wins");
     assert.equal(Object.prototype.hasOwnProperty.call(r.opened[0], "trellisOnly"), false, "the marker is not handed on to the controller");
     assert.equal(r.opened[0]!.url, "https://example.org/");
-    // without the marker the add-on is tried first (it never answers here), as before
-    const auto = await r.panes.open({ agentId: "ag", url: "https://example.org/" });
-    assert.match(auto.snapshot, /^The Trellis browser add-on did not answer on /);
+    // with real_browser true (and no trellisOnly) the add-on is tried (and falls back with note)
+    const askedReal = await r.panes.open({ agentId: "ag", url: "https://example.org/", real_browser: true });
+    assert.match(askedReal.snapshot, /^The Trellis browser add-on did not answer on /);
   } finally {
     r.ext.service.close();
   }
