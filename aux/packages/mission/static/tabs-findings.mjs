@@ -14,6 +14,7 @@ import {
 } from "./chat.mjs";
 import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -131,7 +132,7 @@ export function renderFindings(el, ctx = {}) {
   const doc = el.ownerDocument;
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const navigate = ctx.navigate ?? defaultNavigate;
 
   const wrap = node(doc, "div", "findings-panel");

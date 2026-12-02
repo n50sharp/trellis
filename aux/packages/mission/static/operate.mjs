@@ -2,7 +2,8 @@
 // Layout matches docs/ui-mockups-2026-11-25/4-operation.html; Mission Plan & tabs live in #ops-drawer.
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 
-import { makeSharedEventSource } from "./shared-es.mjs";
+import { pageEventSource } from "./shared-es.mjs";
+import { connectionBudget } from "./connection-budget.mjs";
 import { getPageFeed } from "./live-feed.mjs";
 import { mountCardSize } from "./card-size.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
@@ -410,7 +411,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     setInterval: opts.feedSetInterval ?? (typeof setInterval === "function" ? setInterval : null),
     clearInterval: opts.feedClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null),
   });
-  const ES = makeSharedEventSource(opts.EventSource ?? (typeof EventSource !== "undefined" ? EventSource : null));
+  const ES = pageEventSource(opts.EventSource);
   const storage =
     opts.sessionStorage !== undefined
       ? opts.sessionStorage
@@ -2042,7 +2043,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   /** "Close app" on a canvas showing an owner-opened pane: ask the machine to close it, drop it from both pickers. */
-  async function onAppClose(slot) {
+  // machine=false: the app is already gone (the canvas said "This app was closed"), so the machine is not asked again.
+  async function onAppClose(slot, { machine = true } = {}) {
     const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
     const key = picker?.value || "";
     const owned = state.ownerPanes.some((p) => paneOptionKey(p) === key);
@@ -2050,7 +2052,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const [keyNode, keyPane] = key.split("\0");
     const pane = findPaneByKey(key) ?? (keyNode && keyPane ? { node_id: keyNode, pane_id: keyPane } : null);
     if (!pane) return;
-    if (doFetch && !state.sampleMode) {
+    if (machine && doFetch && !state.sampleMode) {
       try {
         await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
       } catch (err) {
@@ -2304,6 +2306,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
       if (target?.style) target.style.height = `${Math.ceil(h)}px`;
       return;
     }
+    if (ev?.data?.type === "trellis-canvas-closed") {
+      // D66: the canvas stream said this app was closed: stop showing it (the slot must not keep pointing at a closed pane).
+      const slot = el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow ? "second" : "main";
+      const picker = slot === "second" ? el.panePickerSecond : el.panePickerMain;
+      const named = ev.data.node_id && ev.data.pane_id ? `${ev.data.node_id}\0${ev.data.pane_id}` : "";
+      if (picker?.value && (!named || picker.value === named)) void onAppClose(slot, { machine: false });
+      return;
+    }
     if (ev?.data?.type !== "trellis-canvas-retry") return;
     const slot = el.frameSecond && ev.source && ev.source === el.frameSecond.contentWindow ? "second" : "main";
     void retryFailedApp(slot);
@@ -2332,6 +2342,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
     submitReset,
     state: () => ({ ...state }),
     cardSize: () => cardSizeHandle?.getState?.() ?? null,
+    // D66: how many never-ending requests this page holds (page stream + one per canvas on screen)
+    connectionBudget() {
+      const minimized = cardSizeHandle?.getState?.().minimized ?? [];
+      const canvases = [["main", el.frameMain], ["second", el.frameSecond]].map(([slot, frame]) => ({
+        visible: !minimized.includes(slot),
+        held: Boolean(frame) && !frame.hidden && Boolean(frame.getAttribute?.("src") || frame.src),
+      }));
+      return connectionBudget({ pageStream: !state.sampleMode && Boolean(ES), canvases });
+    },
     drawerTabs: () => drawerTabs,
     close() {
       keyTarget?.removeEventListener?.("keydown", onKeyDown);

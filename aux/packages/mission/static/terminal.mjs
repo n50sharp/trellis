@@ -1,5 +1,6 @@
 // Trellis Terminal panel (spec 015 design decision 7, scenario 6; tasks.md 'HTTP shapes' /mission/api/terminal; T209).
 // Plain ES module, no build step. All text goes in through textContent; never writes innerHTML.
+import { pageEventSource } from "./shared-es.mjs";
 
 export const PLACEHOLDER_TEXT = "Every command waits for your OK and is recorded. Do not type secrets.";
 export const MAX_OUTPUT_BYTES = 32 * 1024;
@@ -130,7 +131,7 @@ export function mountTerminal(container, opts = {}) {
   const apiBase = opts.apiBase ?? "/mission/api";
   const stopRoute = opts.stopRoute === undefined ? "/ops/stop" : opts.stopRoute;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = opts.EventSource === undefined ? (typeof EventSource === "function" ? EventSource : null) : opts.EventSource;
+  const ES = pageEventSource(opts.EventSource, { keepNull: true });
   const now = opts.now ?? (() => Date.now());
   const setTimer = opts.setInterval ?? ((fn, ms) => globalThis.setInterval(fn, ms));
   const clearTimer = opts.clearInterval ?? ((id) => globalThis.clearInterval(id));

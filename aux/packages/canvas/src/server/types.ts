@@ -175,6 +175,8 @@ export interface CanvasServerOptions {
   watchIntervalMs?: number;
   /** live.watch until horizon in ms (default 15000). */
   watchTtlMs?: number;
+  /** D66: how long a stream for a pane nobody has heard of waits for a first frame or overlay before it ends with pane_closed (default 600). */
+  unknownPaneGraceMs?: number;
   /** Default watch profile when query param omitted (default "full"). */
   defaultProfile?: WatchProfile;
   /** Maximum cached steps per pane (default 1000). */

@@ -3011,3 +3011,140 @@ test("R87 headless: start bar shows cap line and Continue/Stop with no overlap a
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
+
+// ---- D66 (v0.11.7): the whole Operation page holds ONE /mission/api/stream ----
+class CountingES {
+  static made = [];
+  constructor(url) {
+    this.url = String(url);
+    this.readyState = 1;
+    this.closed = false;
+    this.listeners = new Map();
+    CountingES.made.push(this);
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) {
+    this.listeners.get(type)?.delete(fn);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 2;
+  }
+}
+
+test("D66: mounting the whole Operation page opens /mission/api/stream once (not once per component)", async () => {
+  CountingES.made = [];
+  const doc = makeOperateDom();
+  const missions = [{ mission_id: "m-1", text: "one", state: "running", created_at: "2026-11-30T10:00:00Z" }];
+  const { op } = mountWith(
+    doc,
+    { "GET /mission/api/missions": () => ({ status: 200, body: { login: "cheng", missions } }) },
+    { EventSource: CountingES },
+  );
+  await op.ready;
+  await settle(60);
+  const opened = CountingES.made.filter((e) => !e.closed).map((e) => e.url);
+  const stream = opened.filter((u) => u.includes("/mission/api/stream"));
+  assert.equal(stream.length, 1, `page stream opened once, saw: ${JSON.stringify(CountingES.made.map((e) => e.url))}`);
+  op.close();
+});
+
+test("D66: components mounted without an EventSource (page-wide default) still join the one page stream", async () => {
+  const saved = globalThis.EventSource;
+  const made = [];
+  class FreshES extends CountingES {
+    constructor(url) {
+      super(url);
+      made.push(this);
+    }
+  }
+  globalThis.EventSource = FreshES;
+  try {
+    const { mountKanban } = await import("./kanban.mjs");
+    const { mountStageBar } = await import("./stage-bar.mjs");
+    const { renderModeControl } = await import("./mode.mjs");
+    const { fetch } = makeFakeFetch({});
+    const doc = makeOperateDom();
+    const a = mountKanban(doc.getElementById("kanban"), { missionId: "m-1", apiBase: "/mission/api", fetch });
+    const b = mountStageBar(doc.getElementById("stage-bar"), { missionId: "m-1", apiBase: "/mission/api", fetch });
+    const c = renderModeControl(doc.getElementById("mode-slot"), { missionId: "m-1", apiBase: "/mission/api", fetch });
+    await settle(30);
+    const urls = made.map((e) => e.url).filter((u) => u.includes("/mission/api/stream"));
+    assert.equal(urls.length, 1, JSON.stringify(made.map((e) => e.url)));
+    a?.close?.();
+    b?.close?.();
+    c?.close?.();
+  } finally {
+    if (saved === undefined) delete globalThis.EventSource;
+    else globalThis.EventSource = saved;
+  }
+});
+
+test("D66: a canvas that says 'This app was closed' is dropped from its slot (no slot keeps pointing at a closed pane)", async () => {
+  const doc = makeOperateDom();
+  const storage = makeMemoryStorage();
+  const listeners = new Map();
+  const fakeWin = {
+    location: { origin: "http://localhost:8080" },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({ status: 200, body: { mission_id: "m-1", columns: { in_progress: [{ task_id: "t1", title: "Web", minion: "n1", pane_id: "x-gone", state: "in_progress" }] }, minions: [] } }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [{ pane_id: "x-gone", node_id: "n1", node_name: "node-1", title: "Web" }] } }),
+    "GET /canvas/?pane=n1%00x-gone&embed=1": () => ({ status: 200, body: {} }),
+    "POST /mission/api/missions/m-1/close-app": () => ({ status: 200, body: {} }),
+    "GET /mission/api/m-1/mode": () => ({ status: 200, body: { mode: "operator", scope: "mission" } }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: null, sessionStorage: storage, location: { search: "?mission=m-1", hash: "" }, window: fakeWin });
+  await op.ready;
+  const frame = doc.getElementById("canvas-frame-main");
+  assert.equal(frame.src, embedCanvasHref("n1\0x-gone"), "the board's pane shows first");
+  frame.contentWindow = {};
+  for (const fn of listeners.get("message") ?? []) fn({ origin: "http://localhost:8080", source: frame.contentWindow, data: { type: "trellis-canvas-closed", node_id: "n1", pane_id: "x-gone" } });
+  await settle(40);
+  assert.equal(frame.hidden, true, "the closed pane's frame is gone");
+  assert.equal(doc.getElementById("pane-picker-main").value, "", "the slot no longer points at the closed pane");
+  assert.equal(calls.some((c) => c.url.endsWith("/close-app")), false, "the machine is not asked again");
+  op.close();
+});
+
+test("D66: the Operation page with both canvases showing holds 3 long-lived connections (page stream + 2) and leaves 3", async () => {
+  CountingES.made = [];
+  const doc = makeOperateDom();
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/missions": () => ({ status: 200, body: { login: "alice", missions: [{ mission_id: "m-1", objective: "One", state: "running" }] } }),
+    "GET /mission/api/m-1/kanban": () => ({
+      status: 200,
+      body: { mission_id: "m-1", columns: { in_progress: [
+        { task_id: "t1", title: "One", minion: "n1", pane_id: "p1", state: "in_progress" },
+        { task_id: "t2", title: "Two", minion: "n2", pane_id: "p2", state: "in_progress" },
+      ] }, minions: [] },
+    }),
+    "GET /api/panes": () => ({ status: 200, body: { panes: [{ pane_id: "p1", node_id: "n1", node_name: "node-1" }, { pane_id: "p2", node_id: "n2", node_name: "node-2" }] } }),
+    "GET /canvas/?pane=n1%00p1&embed=1": () => ({ status: 200, body: {} }),
+    "GET /canvas/?pane=n2%00p2&embed=1": () => ({ status: 200, body: {} }),
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/approvals": () => ({ status: 200, body: { approvals: [] } }),
+  });
+  const op = mountOperate(doc, { fetch, EventSource: CountingES, sessionStorage: makeMemoryStorage(), location: { search: "?mission=m-1", hash: "" } });
+  await op.ready;
+  await settle(40);
+  const b = op.connectionBudget();
+  assert.equal(b.heldCanvases, 2, "two canvases on screen");
+  assert.equal(b.held, 3);
+  assert.equal(b.free, 3);
+  assert.equal(b.ok, true);
+  op.close();
+});

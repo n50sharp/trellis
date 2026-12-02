@@ -2,10 +2,34 @@
 // A browser allows 6 HTTP/1.1 connections per host; the Operation page mounted six components that each opened
 // /mission/api/stream, which used every connection and left the terminal POST (and every fetch after it) waiting.
 // Components only call addEventListener(type, fn) and close(); this gives them exactly that.
+// D66 (v0.11.7): one shared class per real EventSource class for the whole page, and every component asks for it
+// (pageEventSource), so a component that is mounted without an EventSource still joins the one page stream.
+const perBase = new WeakMap(); // real class -> shared class
 export function makeSharedEventSource(Base) {
   if (typeof Base !== "function") return Base;
+  if (Base.isSharedEventSource) return Base;
+  const have = perBase.get(Base);
+  if (have) return have;
+  const made = buildShared(Base);
+  perBase.set(Base, made);
+  return made;
+}
+
+/**
+ * The EventSource class a component should use: the one it was given (wrapped, so it joins the page stream), or the
+ * browser's own EventSource when none was given. null/undefined with no browser EventSource stays null.
+ * Pass `{ keepNull: true }` to keep an explicit null as "no stream" (terminal).
+ */
+export function pageEventSource(given, opts = {}) {
+  if (given === null && opts.keepNull) return null;
+  const base = given ?? (typeof globalThis.EventSource === "function" ? globalThis.EventSource : null);
+  return makeSharedEventSource(base);
+}
+
+function buildShared(Base) {
   const shared = new Map(); // url -> { es, types: Map(type -> Set(fn)), refs }
   return class SharedEventSource {
+    static isSharedEventSource = true;
     constructor(url, init) {
       this.url = String(url);
       this._mine = new Map(); // type -> Set(fn) added through this instance

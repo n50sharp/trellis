@@ -49,6 +49,7 @@ export type MissionRequestHandler = (req: http.IncomingMessage, res: http.Server
 
 const DEFAULT_WATCH_INTERVAL_MS = 5_000;
 const DEFAULT_WATCH_TTL_MS = 15_000;
+const DEFAULT_UNKNOWN_PANE_GRACE_MS = 600;
 const DEFAULT_RECONNECT_MS = 500;
 const DEFAULT_STATIC_DIR = path.resolve(fileURLToPath(new URL("../../static", import.meta.url)));
 
@@ -169,6 +170,7 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
   const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
   const watchIntervalMs = options.watchIntervalMs ?? DEFAULT_WATCH_INTERVAL_MS;
   const watchTtlMs = options.watchTtlMs ?? DEFAULT_WATCH_TTL_MS;
+  const unknownPaneGraceMs = options.unknownPaneGraceMs ?? DEFAULT_UNKNOWN_PANE_GRACE_MS;
   const defaultProfile = options.defaultProfile ?? "full";
   const reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_MS;
   const log: CanvasLogger = options.log ?? (() => {});
@@ -269,6 +271,11 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
         const nodeId = decodeURIComponent(streamMatch[1]);
         const paneId = decodeURIComponent(streamMatch[2]);
         const profile = parseWatchProfile(parsedUrl.searchParams.get("profile"), defaultProfile);
+        // D66: a pane that was closed answers at once; a browser holds only 6 connections to the site.
+        if (cache.isClosed(nodeId, paneId)) {
+          sendJson(res, 404, { error: { code: "E_PANE_CLOSED", message: "This app was closed" } });
+          return true;
+        }
         viewers.openStream({
           nodeId,
           paneId,
@@ -278,6 +285,8 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
           core,
           watchIntervalMs,
           watchTtlMs,
+          knownPane: () => cache.hasPane(nodeId, paneId),
+          unknownPaneGraceMs,
           onError: (err) => log("warn", "live.watch failed", { node_id: nodeId, pane_id: paneId, error: err.message }),
         });
         return true;

@@ -895,3 +895,58 @@ test("an overlord-local pane streams to its own canvas like a minion pane", asyn
     await core.close();
   }
 });
+
+// ---- D66 (v0.11.7): a stream for a pane that is gone must not hold a browser connection ----
+test("D66: a stream for a pane nobody has heard of ends within 1 s with pane_closed (it does not hang)", async () => {
+  const dir = makeTempDir();
+  const core = await startFakeCore(path.join(dir, "core.sock"));
+  const canvasSock = path.join(dir, "canvas.sock");
+  const { startCanvasServer } = await import("./index.ts");
+  const srv = await startCanvasServer({ coreEndpoint: core.endpoint, socketPath: canvasSock, watchIntervalMs: 40, watchTtlMs: 15000 });
+  try {
+    await new Promise((r) => setTimeout(r, 40));
+    const started = Date.now();
+    const conn = await openStreamUnix(canvasSock, "/m-1/x-gone/stream");
+    assert.equal(conn.status, 200);
+    const seen: Array<Record<string, unknown>> = [];
+    for await (const msg of parseFrameStream(conn.stream)) seen.push(msg.header);
+    const took = Date.now() - started;
+    assert.ok(took < 1000, `ended in ${took} ms`);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].kind, "live.overlay");
+    assert.equal((seen[0].overlay as Record<string, unknown>).item, "pane_closed");
+  } finally {
+    await srv.close();
+    await core.close();
+  }
+});
+
+test("D66: a pane that said pane_closed answers 404 at once, and an open stream for it is told and ended", async () => {
+  const dir = makeTempDir();
+  const core = await startFakeCore(path.join(dir, "core.sock"));
+  const canvasSock = path.join(dir, "canvas.sock");
+  const { startCanvasServer } = await import("./index.ts");
+  const srv = await startCanvasServer({ coreEndpoint: core.endpoint, socketPath: canvasSock, watchIntervalMs: 40, watchTtlMs: 15000, unknownPaneGraceMs: 60000 });
+  try {
+    await new Promise((r) => setTimeout(r, 40));
+    const conn = await openStreamUnix(canvasSock, "/m-1/x-tab/stream");
+    assert.equal(conn.status, 200);
+    const seen: Array<Record<string, unknown>> = [];
+    const reader = (async () => {
+      for await (const msg of parseFrameStream(conn.stream)) seen.push(msg.header);
+    })().catch(() => {});
+    await waitFor(() => core.watches.length >= 1, 2000, "live.watch");
+    core.pushLive({ from: "m-1", header: { v: 1, kind: "live.overlay", sender: "m-1", pane_id: "x-tab", seq: 1 }, body: { item: "pane_closed" } });
+    await Promise.race([reader, new Promise((_, rej) => setTimeout(() => rej(new Error("stream did not end")), 2000))]);
+    assert.equal((seen[0].overlay as Record<string, unknown>).item, "pane_closed");
+
+    const started = Date.now();
+    const again = await httpGetUnix(canvasSock, "/m-1/x-tab/stream");
+    assert.equal(again.status, 404);
+    assert.ok(Date.now() - started < 500);
+    assert.match(again.body.toString(), /E_PANE_CLOSED/);
+  } finally {
+    await srv.close();
+    await core.close();
+  }
+});

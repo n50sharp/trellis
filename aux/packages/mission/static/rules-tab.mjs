@@ -8,6 +8,7 @@
 
 import { parseStreamEvent } from "./chat.mjs";
 import { registerTab as sharedRegisterTab } from "./tabs.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 export const RULES_TAB_ID = "rules";
 
@@ -261,7 +262,7 @@ export function renderRules(container, ctx = {}) {
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const publishUrl = ctx.publishUrl ?? PUBLISH_URL;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
 
   const root = el(doc, "div", "rules-root");
 

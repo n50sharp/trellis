@@ -9,6 +9,7 @@
 import { MODE_DESCRIPTIONS, MODE_LABELS, confirmModeChange, normalizeMode } from "./mode.mjs";
 import { parseStreamEvent } from "./chat.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -81,7 +82,7 @@ export function mountStageBar(el, opts = {}) {
   ensureCss(doc);
 
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = opts.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(opts.EventSource);
   const apiBase = opts.apiBase ?? API_BASE;
   const onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
 

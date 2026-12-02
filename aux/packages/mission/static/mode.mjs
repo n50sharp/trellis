@@ -8,6 +8,7 @@
 
 import { bareMinionId, canvasHref, parseStreamEvent } from "./chat.mjs";
 import { mountStop } from "./stop.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -219,7 +220,7 @@ async function resolveActiveMissionId(doFetch, apiBase) {
 /** DOM-free controller for mission mode, SOP selection, and per-minion overrides. */
 export function createModeController(opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = opts.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(opts.EventSource);
   const apiBase = opts.apiBase ?? API_BASE;
   const onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
 
@@ -568,7 +569,7 @@ export function renderModeChip(el, ctx = {}) {
 
   const apiBase = ctx.apiBase ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const minion = ctx.minion ?? ctx.minionId ?? "";
 
   let activeMissionId = String(ctx.missionId ?? "");

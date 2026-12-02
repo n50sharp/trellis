@@ -9,6 +9,7 @@
 //   and SSE /mission/api/stream event `kanban`.
 //
 // Plain ES module, no build step. All DOM text goes through textContent; never innerHTML.
+import { pageEventSource } from "./shared-es.mjs";
 
 export const POLL_INTERVAL_MS = 3000;
 export const API_BASE = "/mission/api";
@@ -356,7 +357,7 @@ export async function fetchAnswers({ apiBase = API_BASE, missionId = "", fetch =
 export function createCountsController(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : null);
-  const ES = opts.EventSource ?? (typeof EventSource !== "undefined" ? EventSource : null);
+  const ES = pageEventSource(opts.EventSource);
   const apiBase = opts.apiBase ?? API_BASE;
   const intervalMs = opts.intervalMs ?? POLL_INTERVAL_MS;
   let closed = false;

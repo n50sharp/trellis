@@ -6,6 +6,7 @@
 // - T112 confirm and override routes for judgement messages
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
+import { pageEventSource } from "./shared-es.mjs";
 
 export const MSG_TYPES = ["text", "instruction", "report", "finding", "alert", "approval", "judgement"];
 export const CHAT_ACTION_NAMES = ["approve", "deny", "redirect", "ask", "dismiss"];
@@ -292,7 +293,7 @@ export function mountChat(el, ctx = {}) {
   const doc = el.ownerDocument;
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const navigate = ctx.navigate ?? defaultNavigate;
 
   let missionId = ctx.missionId ?? "";

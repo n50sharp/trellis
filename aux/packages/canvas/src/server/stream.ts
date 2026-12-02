@@ -137,8 +137,12 @@ export class ViewerRegistry {
     watchIntervalMs: number;
     watchTtlMs: number;
     onError?: (err: Error) => void;
+    /** D66: true once the pane is known (a frame or overlay for it was seen). Needed with unknownPaneGraceMs. */
+    knownPane?: () => boolean;
+    /** D66: a pane nobody has heard of gets this long to show a frame or overlay, then the stream ends with pane_closed. */
+    unknownPaneGraceMs?: number;
   }): ViewerSession {
-    const { nodeId, paneId, profile, req, res, core, watchIntervalMs, watchTtlMs, onError } = opts;
+    const { nodeId, paneId, profile, req, res, core, watchIntervalMs, watchTtlMs, onError, knownPane, unknownPaneGraceMs } = opts;
     const viewerId = generateUlid();
 
     res.writeHead(200, {
@@ -151,6 +155,8 @@ export class ViewerRegistry {
     const queue = new FrameQueue(res);
     let closed = false;
     let timer: NodeJS.Timeout | null = null;
+    let graceTimer: NodeJS.Timeout | null = null;
+    let delivered = false;
 
     const sendWatch = (): void => {
       if (closed) return;
@@ -176,6 +182,10 @@ export class ViewerRegistry {
         clearInterval(timer);
         timer = null;
       }
+      if (graceTimer !== null) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
       queue.close();
       this.#sessions.delete(session);
       if (!res.destroyed && !res.writableEnded) {
@@ -191,6 +201,7 @@ export class ViewerRegistry {
         if (closed) return;
         const msgNode = msg.from || msg.header.sender || "";
         if (msgNode !== nodeId || msg.header.pane_id !== paneId) return;
+        delivered = true;
 
         if (msg.header.kind === "live.frame") {
           const header: Record<string, unknown> = {
@@ -202,6 +213,7 @@ export class ViewerRegistry {
           return;
         }
         if (msg.header.kind === "live.overlay" && msg.jsonBody) {
+          const closedNow = msg.jsonBody.item === "pane_closed";
           queue.pushOverlay({
             kind: "live.overlay",
             pane_id: msg.header.pane_id,
@@ -209,6 +221,8 @@ export class ViewerRegistry {
             body_len: 0,
             overlay: msg.jsonBody,
           });
+          // The app was closed: tell the viewer, then end the stream so it does not hold a connection (D66).
+          if (closedNow) close();
           return;
         }
         if (msg.header.kind === "live.withheld" && msg.jsonBody) {
@@ -231,6 +245,16 @@ export class ViewerRegistry {
     sendWatch();
     timer = setInterval(sendWatch, watchIntervalMs);
     timer.unref?.();
+
+    if (knownPane && unknownPaneGraceMs !== undefined && unknownPaneGraceMs >= 0 && !knownPane()) {
+      graceTimer = setTimeout(() => {
+        graceTimer = null;
+        if (closed || delivered || knownPane()) return;
+        queue.pushOverlay({ kind: "live.overlay", pane_id: paneId, body_len: 0, overlay: { item: "pane_closed", reason: "unknown_pane" } });
+        close();
+      }, unknownPaneGraceMs);
+      graceTimer.unref?.();
+    }
 
     return session;
   }

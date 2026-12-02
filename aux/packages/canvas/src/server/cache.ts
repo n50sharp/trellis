@@ -61,10 +61,14 @@ interface PaneRecord {
   navError?: { code: string; message: string; url: string };
 }
 
+const MAX_CLOSED_PANES = 500;
+
 export class PaneOverlayCache {
   readonly #maxSteps: number;
   readonly #panes = new Map<string, PaneRecord>();
   readonly #nodeNames = new Map<string, string>();
+  /** Panes that said pane_closed (D66): a stream for one of these ends at once instead of waiting for frames that never come. */
+  readonly #closedPanes = new Set<string>();
 
   constructor(options: { maxStepsPerPane?: number } = {}) {
     this.#maxSteps = options.maxStepsPerPane ?? DEFAULT_MAX_STEPS_PER_PANE;
@@ -88,9 +92,17 @@ export class PaneOverlayCache {
 
     // A pane that closed (a detached browser tab) leaves the picker: pane_closed overlay item, no pane is made for it.
     if (msg.header.kind === "live.overlay" && msg.jsonBody?.item === "pane_closed") {
-      this.#panes.delete(this.#key(nodeId, paneId));
+      const key = this.#key(nodeId, paneId);
+      this.#panes.delete(key);
+      this.#closedPanes.delete(key); // re-insert keeps the newest at the end
+      this.#closedPanes.add(key);
+      if (this.#closedPanes.size > MAX_CLOSED_PANES) {
+        const oldest = this.#closedPanes.values().next().value;
+        if (oldest !== undefined) this.#closedPanes.delete(oldest);
+      }
       return;
     }
+    this.#closedPanes.delete(this.#key(nodeId, paneId));
 
     const rec = this.#getOrCreate(nodeId, paneId, nowMs);
     rec.updatedAt = new Date(nowMs).toISOString();
@@ -222,6 +234,16 @@ export class PaneOverlayCache {
       default:
         break;
     }
+  }
+
+  /** True when this pane is listed (a frame or overlay for it has been seen). */
+  hasPane(nodeId: string, paneId: string): boolean {
+    return this.#panes.has(this.#key(nodeId, paneId));
+  }
+
+  /** True when the pane was closed (pane_closed overlay) and has not shown up again. */
+  isClosed(nodeId: string, paneId: string): boolean {
+    return this.#closedPanes.has(this.#key(nodeId, paneId));
   }
 
   listPanes(): PaneSummary[] {

@@ -7,6 +7,7 @@
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 // The board renders into its own child of the mount element, so other content already there is kept.
+import { pageEventSource } from "./shared-es.mjs";
 
 export const COLUMNS = [
   ["todo", "To do"],
@@ -137,7 +138,7 @@ export function mountKanban(el, ctx = {}) {
   const doc = el.ownerDocument;
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const opts = { doc, navigate: ctx.navigate };
   let host = el.querySelector?.(".kanban-board") ?? null;
   if (!host) {

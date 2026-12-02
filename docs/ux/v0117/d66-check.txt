@@ -1,0 +1,7 @@
+D66 real-browser check (HTTP/1.1, headless Chromium), waited 10000 ms after opening the Operation page for a new mission
+requests made: 156; streams opened to /mission/api/stream: 1
+canvas stream requests: /canvas/n1/x-closed-1/stream, /canvas/n1/x-closed-2/stream
+pending after 10000 ms (1):
+  - EventSource /mission/api/stream
+page state: {"connectingNote":false,"bodyHasSlowNote":false,"mainFrame":{"hidden":true,"src":""},"secondFrame":{"hidden":true,"src":""},"mainPicker":"","secondPicker":""}
+RESULT: PASS (only the page stream pending: true; no 'Connecting...' note: true)

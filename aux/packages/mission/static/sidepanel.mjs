@@ -18,6 +18,7 @@ import "./tabs-findings.mjs";
 import "./tabs-live.mjs";
 import { renderModeChip } from "./mode.mjs";
 import { mountTabs, registerTab as sharedRegisterTab } from "./tabs.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -133,7 +134,7 @@ function renderTaskAndChatTab(el, ctx, mode) {
   const doc = el.ownerDocument;
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const minionId = bareMinionId(ctx.minionId ?? "");
 
   const wrap = node(doc, "div", "sidepanel-view");

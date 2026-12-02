@@ -8,6 +8,7 @@
 import { bareMinionId, canvasHref, parseStreamEvent, shouldRefreshForStreamEvent } from "./chat.mjs";
 import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -164,7 +165,7 @@ export function renderLive(el, ctx = {}) {
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const panesUrl = ctx.panesUrl ?? "/api/panes";
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const minionId = bareMinionId(ctx.minionId ?? "");
 
   const wrap = node(doc, "div", "live-panel");

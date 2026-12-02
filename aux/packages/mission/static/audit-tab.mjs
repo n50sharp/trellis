@@ -8,6 +8,7 @@
 
 import { parseStreamEvent, shouldRefreshForStreamEvent } from "./chat.mjs";
 import { registerTab as sharedRegisterTab } from "./tabs.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -296,7 +297,7 @@ export function renderAudit(el, ctx = {}) {
 
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const now = ctx.now ?? (() => Date.now());
 
   const activeCategories = new Set(AUDIT_CATEGORIES);

@@ -9,6 +9,7 @@
 import { parseStreamEvent } from "./chat.mjs";
 import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
+import { pageEventSource } from "./shared-es.mjs";
 
 const API_BASE = "/mission/api";
 const RECENT_LIMIT = 10;
@@ -102,7 +103,7 @@ export function renderApprovals(container, ctx = {}) {
 
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const ES = ctx.EventSource ?? (typeof EventSource === "function" ? EventSource : null);
+  const ES = pageEventSource(ctx.EventSource);
   const now = ctx.now ?? (() => Date.now());
   const setTimer = ctx.setInterval ?? ((fn, ms) => globalThis.setInterval(fn, ms));
   const clearTimer = ctx.clearInterval ?? ((id) => globalThis.clearInterval(id));

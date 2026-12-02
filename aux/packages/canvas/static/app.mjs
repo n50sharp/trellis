@@ -9,6 +9,8 @@ import { formatStepText, StepListModel } from "./lib/step-list.mjs";
 import { canvasToCss, cdpMods, InputBatcher, mouseButton } from "./lib/input-batcher.mjs";
 import { chooseEmbedPane, parseEmbed } from "./lib/embed.mjs";
 import { applyNavItem, mountNavError, navErrorOf } from "./lib/nav-error.mjs";
+import { createViewGate, isViewable } from "./lib/view-gate.mjs";
+import { closedMessage, isClosedAnswer, isClosedItem, mountClosedNote } from "./lib/closed-note.mjs";
 import { createLearnTap } from "./lib/learn-tap.mjs";
 
 const BASE_PREFIX = window.location.pathname.startsWith("/canvas") ? "/canvas" : "";
@@ -614,7 +616,27 @@ function showNavError(next) {
 }
 showNavError(navErrorOf(null, embedOpts.navError));
 
+// D66: a pane that was closed shows "This app was closed", is not retried, and the page around us drops the slot.
+const closedNote = mountClosedNote(document, el.canvasStage);
+let closedKey = "";
+function showClosed(nodeId, paneId) {
+  closedKey = `${nodeId}\0${paneId}`;
+  closedNote.show();
+  setStatusPill("Closed", "error");
+  if (state.streamAbort) {
+    state.streamAbort.abort();
+    state.streamAbort = null;
+  }
+  if (embedOpts.embed && window.parent && window.parent !== window) {
+    window.parent.postMessage(closedMessage(nodeId, paneId), window.location.origin);
+  }
+}
+
 function handleLiveOverlay(item) {
+  if (isClosedItem(item)) {
+    showClosed(state.selectedNode, state.selectedPane);
+    return;
+  }
   if (item.item === "nav_error" || item.item === "nav_ok") {
     if (item.item === "nav_ok") navOkSeen = true;
     showNavError(applyNavItem(navError, item));
@@ -669,6 +691,8 @@ function handleLiveOverlay(item) {
 
 async function openPaneStream(nodeId, paneId) {
   clearPaneView();
+  closedNote.hide();
+  closedKey = "";
   if (!nodeId || !paneId) return;
 
   const paneMeta = state.panes.find((p) => p.node_id === nodeId && p.pane_id === paneId);
@@ -720,6 +744,12 @@ async function openPaneStream(nodeId, paneId) {
     // Non-fatal; live stream will populate steps
   }
 
+  // D66: not on screen -> hold no connection; the view gate opens the stream when it is seen
+  if (!isViewable(window, document)) {
+    viewGate.check();
+    return;
+  }
+
   const controller = new AbortController();
   state.streamAbort = controller;
   setStatusPill("Connecting", "warn");
@@ -730,6 +760,11 @@ async function openPaneStream(nodeId, paneId) {
       { signal: controller.signal, cache: "no-store" },
     );
     if (!resp.ok || !resp.body) {
+      const answer = await resp.json().catch(() => null);
+      if (isClosedAnswer(resp.status, answer)) {
+        showClosed(nodeId, paneId);
+        return;
+      }
       setStatusPill(`Error ${resp.status}`, "error");
       return;
     }
@@ -748,7 +783,7 @@ async function openPaneStream(nodeId, paneId) {
         drawWithheldVeil(state.withheldReason);
       }
     }
-    if (!controller.signal.aborted) {
+    if (!controller.signal.aborted && closedKey !== `${nodeId}\0${paneId}`) {
       setStatusPill("Disconnected", "warn");
     }
   } catch (err) {
@@ -757,6 +792,22 @@ async function openPaneStream(nodeId, paneId) {
     }
   }
 }
+
+// D66 budget guard: a canvas nobody can see (background tab, minimized card) lets go of its connection and takes it back when seen.
+const viewGate = createViewGate(window, document, {
+  pause() {
+    if (state.streamAbort) {
+      state.streamAbort.abort();
+      state.streamAbort = null;
+    }
+    if (state.selectedNode && !closedKey) setStatusPill("Paused (not on screen)", "warn");
+  },
+  resume() {
+    if (state.selectedNode && state.selectedPane && !closedKey) void openPaneStream(state.selectedNode, state.selectedPane);
+  },
+});
+document.addEventListener?.("visibilitychange", () => viewGate.check());
+window.addEventListener?.("resize", () => viewGate.check());
 
 async function refreshPanes() {
   try {

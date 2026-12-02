@@ -1,0 +1,32 @@
+D66 real-browser check (HTTP/1.1, headless Chromium), waited 10000 ms after opening the Operation page for a new mission
+requests made: 152; streams opened to /mission/api/stream: 4
+canvas stream requests: /canvas/n1/x-closed-1/stream, /canvas/n1/x-closed-2/stream
+pending after 10000 ms (26):
+  - EventSource /mission/api/stream
+  - EventSource /mission/api/stream
+  - EventSource /mission/api/stream
+  - EventSource /mission/api/stream
+  - Fetch /canvas/n1/x-closed-1/stream
+  - Fetch /canvas/n1/x-closed-2/stream
+  - Fetch /mission/api/m-1/chat/agents
+  - Stylesheet /mission/static/flow-nav.css
+  - Fetch /mission/api/flow
+  - Stylesheet /mission/approvals.css
+  - Fetch /mission/api/approvals?state=all
+  - Fetch /mission/api/approvals
+  - Fetch /mission/api/m-1/kanban
+  - Fetch /mission/api/approvals
+  - Fetch /mission/api/machines
+  - Fetch /mission/api/missions/m-1
+  - Fetch /mission/api/context?mission=m-1
+  - Fetch /mission/api/terminal/calls?mission=m-1&lite=1
+  - Fetch /mission/api/m-1/kanban
+  - Fetch /mission/api/approvals
+  - Fetch /mission/api/machines
+  - Fetch /mission/api/m-1/mode
+  - Fetch /mission/api/m-1/kanban
+  - Fetch /mission/api/approvals
+  - Fetch /mission/api/machines
+  - Fetch /mission/api/machines
+page state: {"connectingNote":false,"bodyHasSlowNote":true,"mainFrame":{"hidden":false,"src":"/canvas/?pane=n1%00x-closed-1&embed=1"},"secondFrame":{"hidden":false,"src":"/canvas/?pane=n1%00x-closed-2&embed=1"},"mainPicker":"n1\u0000x-closed-1","secondPicker":"n1\u0000x-closed-2"}
+RESULT: FAIL (only the page stream pending: false; no 'Connecting...' note: false)
