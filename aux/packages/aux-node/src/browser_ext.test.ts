@@ -208,3 +208,99 @@ test("R99a: wiring.openTab on a machine with no desktop says so plainly and does
   await assert.rejects(ext.openTab("ftp://x.example.com/"), /http/);
   ext.service.close();
 });
+
+test("R101a: wiring.paired() follows the service's own pairing (what Open app's auto choice reads)", async () => {
+  const ext = createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null });
+  try {
+    assert.equal(ext.paired(), false);
+    const t = ext.service.issueTicket();
+    ext.service.pair(t.ticket);
+    assert.equal(ext.paired(), true);
+  } finally {
+    ext.service.close();
+  }
+});
+
+// ---- R101a (D62, v0.11.5): the agent's pane_open gets the same auto rule (no new argument) ----
+function agentRig(o: { openTabWaitMs?: number } = {}) {
+  const ext = createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null, requestTimeoutMs: 2000, ...(o.openTabWaitMs ? { openTabWaitMs: o.openTabWaitMs } : {}) });
+  const opened: Array<Record<string, unknown>> = [];
+  const base = { open: async (p: Record<string, unknown>) => { opened.push(p); return { pane: { pane_id: "p-1", app: "https://example.com/", url: "https://example.com/", lease: { state: "agent", holder: "ag" } }, snapshot: "[e1] link Home" }; }, list: () => [] };
+  return { ext, base, opened, panes: ext.panes<any>(base as never) };
+}
+
+test("R101a: agent pane_open with the add-on never set up opens in Trellis's own browser and the answer says so", async () => {
+  const r = agentRig();
+  try {
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/" });
+    assert.equal(r.opened.length, 1);
+    assert.equal(out.pane.pane_id, "p-1");
+    assert.match(out.snapshot, /^The Trellis browser add-on is not set up on .+, so this opened in Trellis's own browser\.\n\n\[e1\] link Home$/);
+  } finally {
+    r.ext.service.close();
+  }
+});
+
+test("R101a: agent pane_open with a paired add-on that does not answer falls back to Trellis's own browser with the 'did not answer' note", async () => {
+  const r = agentRig({ openTabWaitMs: 50 });
+  try {
+    r.ext.service.pair(r.ext.service.issueTicket().ticket);
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/" });
+    assert.equal(r.opened.length, 1);
+    assert.match(out.snapshot, /^The Trellis browser add-on did not answer on .+, so this opened in Trellis's own browser\./);
+  } finally {
+    r.ext.service.close();
+  }
+});
+
+test("R101a: agent pane_open with a paired, connected add-on opens the real browser tab (x-<tab>-<session> pane), not the hidden browser", async () => {
+  const r = agentRig();
+  const server = http.createServer((req, res) => { void r.ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
+  server.on("upgrade", (req, socket, head) => { if (!r.ext.http.upgrade(req, socket, head)) socket.destroy(); });
+  await new Promise<void>((x) => server.listen(0, "127.0.0.1", x));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = async (path: string, body?: unknown) => (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const t = await post("/mission/api/browser/ticket");
+  const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+  const ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+  const asked: string[] = [];
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", ext_version: "0.11.4", browser: "Chrome 140", caps: ["open_tab"] }));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "open_tab") {
+      asked.push(m.url);
+      const tab = { tab_id: 88, title: "Example", url: m.url };
+      ws.send(JSON.stringify({ type: "tab_attached", tab }));
+      ws.send(JSON.stringify({ type: "open_tab_result", req_id: m.req_id, ok: true, tab }));
+    } else if (m.type === "snapshot") ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "[e1] link Home", url: "https://example.com/", title: "Example" } }));
+  };
+  try {
+    for (let i = 0; i < 100 && !r.ext.service.isPaired(); i++) await new Promise((x) => setTimeout(x, 10));
+    await new Promise((x) => setTimeout(x, 100)); // the hello with open_tab arrives
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main" });
+    assert.deepEqual(asked, ["https://example.com/"]);
+    assert.equal(r.opened.length, 0, "the hidden browser is not touched");
+    assert.match(out.pane.pane_id, /^x-88-[0-9a-f]{6}$/);
+    assert.equal(out.pane.in_canvas, "main");
+    assert.match(out.snapshot, /link Home/);
+    // a non-web address is not an add-on job: it goes to the pane controller as before
+    await r.panes.open({ agentId: "ag", url: "about:blank" });
+    assert.equal(r.opened.length, 1);
+  } finally {
+    ws.close();
+    r.ext.service.close();
+    server.closeAllConnections();
+    await new Promise<void>((x) => server.close(() => x()));
+  }
+});
+
+test("R101a rework: openTab(url, { waitMs }) gives up on an add-on that never connects after that wait, not the long default", async () => {
+  const ext = createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => ({ launch: async () => ({}) }), openTabWaitMs: 5000 });
+  try {
+    const t0 = Date.now();
+    await assert.rejects(ext.openTab("https://example.com/", { waitMs: 80 }), /add-on|browser/i);
+    assert.ok(Date.now() - t0 < 2000, "ended by the short wait, not the 5 s one");
+  } finally {
+    ext.service.close();
+  }
+});

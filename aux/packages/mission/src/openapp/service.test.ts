@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { handleOpenApp } from "./api.ts";
 import { createOpenApp, createPermitStore, type MinionAnswer } from "./service.ts";
+import { createOpenAppMinion } from "./minion.ts";
 
 function rig(opts: { online?: boolean; answer?: MinionAnswer | Error; apps?: string[] | null; file?: string; local?: boolean; proto?: boolean } = {}) {
   const asked: Array<{ node: string; msg: any }> = [];
@@ -282,13 +283,210 @@ test("R99b: real_browser on the overlord calls openLocalTab locally (even with a
     assert.equal(ov.status, 200, JSON.stringify(ov.body));
     assert.deepEqual(localTabs, ["https://accounts.google.com/"]);
     assert.equal(asked.length, 0);
-    assert.deepEqual(ov.body, { pane_id: "x-1-s1", node_id: "ov.test", url: "https://accounts.google.com/", title: "Google", source: "browser_ext", opened_by: "alice" });
+    assert.deepEqual(ov.body, { pane_id: "x-1-s1", node_id: "ov.test", url: "https://accounts.google.com/", title: "Google", source: "browser_ext", opened_by: "alice", opened_in: "real_browser" });
 
     const mn = await s.post("/open-app", { node_id: "m1.test", url: "https://accounts.google.com/", real_browser: true });
     assert.equal(mn.status, 200, JSON.stringify(mn.body));
     assert.equal(asked.length, 1);
     assert.equal(asked[0]!.msg.open_app.real_browser, true);
-    assert.deepEqual(mn.body, { pane_id: "x-2-s2", node_id: "m1.test", url: "https://accounts.google.com/", title: "Minion Tab", source: "browser_ext", opened_by: "alice" });
+    assert.deepEqual(mn.body, { pane_id: "x-2-s2", node_id: "m1.test", url: "https://accounts.google.com/", title: "Minion Tab", source: "browser_ext", opened_by: "alice", opened_in: "real_browser" });
     assert.equal(events.length, 2);
   } finally { await s.close(); }
+});
+
+// ---- R101a (D62, v0.11.5): auto choice: anything a browser can open goes to the real browser through the add-on ----
+function autoRig(o: { paired?: boolean; tab?: "ok" | "fail"; minionAnswer?: MinionAnswer; local?: boolean } = {}) {
+  const tabs: string[] = [];
+  const local: any[] = [];
+  const desktop: any[] = [];
+  const asked: Array<{ node: string; msg: any }> = [];
+  const events: any[] = [];
+  const openApp = createOpenApp({
+    machine: async (id) => (id === "m1.test" ? { node_id: id, name: "build-box", online: true } : id === "ov.test" ? { node_id: id, name: "main-box", online: true, overlord: true } : null),
+    ask: async (node, _rid, msg) => { asked.push({ node, msg }); return o.minionAnswer ?? { pane_id: "p-min" } as MinionAnswer; },
+    ...(o.local === false ? {} : { askLocal: async (_rid: string, msg: any) => { local.push(msg); return { pane_id: "p-local" }; } }),
+    askLocalDesktop: async (_rid: string, msg: any) => { desktop.push(msg); return { pane_id: "desktop:1", window: { title: "Untitled - Notepad", process: "notepad", pid: 4 }, desktop_app: "notepad", app: "Notepad" }; },
+    browserPaired: () => o.paired === true,
+    openLocalTab: async (url) => {
+      tabs.push(url);
+      if (o.tab === "fail") throw Object.assign(new Error("The Trellis browser add-on did not connect"), { code: "E_UNAVAILABLE" });
+      return { pane_id: "x-1-s1", url, title: "Real tab", source: "browser_ext", opened_by: "alice" };
+    },
+    append: async (e) => { events.push(...e); },
+    permits: createPermitStore(),
+    missionApps: async (id) => (id === "mis1" ? ["https://example.com"] : null),
+    now: () => new Date("2026-12-02T10:00:00Z"),
+  });
+  return { openApp, tabs, local, desktop, asked, events };
+}
+const NOT_SET_UP = "The Trellis browser add-on is not set up on main-box, so this opened in Trellis's own browser.";
+
+test("R101a: open({url}) with no real_browser and a paired add-on opens in the real browser (openTab), no note, event says real_browser", async () => {
+  const r = autoRig({ paired: true });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  assert.deepEqual(r.tabs, ["https://example.com/"]);
+  assert.equal(r.local.length, 0, "the hidden browser is not touched");
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.source, "browser_ext");
+  assert.equal(out.note, undefined);
+  assert.equal(r.events[0].payload.opened_in, "real_browser");
+});
+
+test("R101a: never paired -> Trellis's own browser at once, with the plain note and opened_in trellis_browser", async () => {
+  const r = autoRig({ paired: false });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  assert.equal(r.tabs.length, 0, "no wait for an add-on that was never set up");
+  assert.equal(r.local.length, 1);
+  assert.equal(r.local[0].open_app.real_browser, false, "the Trellis path is told not to use the real browser (the local handler would read a missing field as auto)");
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.note, NOT_SET_UP);
+  assert.equal(r.events[0].payload.opened_in, "trellis_browser");
+  assert.match(r.events[0].payload.note, /The Trellis browser add-on is not set up on main-box/);
+});
+
+test("R101a: paired but the add-on does not answer -> falls back to Trellis's own browser with the 'did not answer' note", async () => {
+  const r = autoRig({ paired: true, tab: "fail" });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  assert.equal(r.tabs.length, 1, "it tried the add-on first");
+  assert.equal(r.local.length, 1);
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.note, "The Trellis browser add-on did not answer on main-box, so this opened in Trellis's own browser.");
+});
+
+test("R101a: real_browser false (the owner unticked it) is Trellis's own browser even when paired, and says nothing", async () => {
+  const r = autoRig({ paired: true });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", real_browser: false, by: "alice" })) as any;
+  assert.equal(r.tabs.length, 0);
+  assert.equal(r.local.length, 1);
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.note, undefined);
+});
+
+test("R101a: real_browser true still fails plainly when the add-on does not answer (no silent fallback)", async () => {
+  const r = autoRig({ paired: true, tab: "fail" });
+  await assert.rejects(r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", real_browser: true, by: "alice" }), /did not connect/);
+  assert.equal(r.local.length, 0);
+});
+
+test("R101a: an Edge --app=URL line opens that address the add-on way; notepad still starts as a desktop app", async () => {
+  const r = autoRig({ paired: true });
+  const edge = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default --app=http://127.0.0.1:42003/", by: "alice" })) as any;
+  assert.deepEqual(r.tabs, ["http://127.0.0.1:42003/"]);
+  assert.equal(r.desktop.length, 0, "the program is not started");
+  assert.equal(edge.opened_in, "real_browser");
+  assert.equal(edge.url, "http://127.0.0.1:42003/");
+  const np = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "notepad", by: "alice" })) as any;
+  assert.equal(r.desktop.length, 1);
+  assert.equal(np.desktop_app, "notepad");
+  assert.equal(np.opened_in, undefined);
+  // a browser line with no address, and a local file, start as programs as before
+  await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default", by: "alice" });
+  await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe file:///C:/x/index.html", by: "alice" });
+  assert.equal(r.desktop.length, 3);
+  assert.equal(r.tabs.length, 1);
+});
+
+test("R101a: an Edge line with the add-on never set up opens that address in Trellis's own browser with the note", async () => {
+  const r = autoRig({ paired: false });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge --app=http://127.0.0.1:42003/", by: "alice" })) as any;
+  assert.equal(r.desktop.length, 0);
+  assert.equal(r.local[0].open_app.url, "http://127.0.0.1:42003/");
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.note, NOT_SET_UP);
+});
+
+test("R101a: on a minion the overlord sends no real_browser for auto (the minion decides), false when unticked, and passes opened_in and note on", async () => {
+  const note = "The Trellis browser add-on is not set up on build-box, so this opened in Trellis's own browser.";
+  const r = autoRig({ minionAnswer: { pane_id: "p-min", url: "https://example.com/", title: "T", source: "owner_open_app", opened_in: "trellis_browser", note } as MinionAnswer });
+  const auto = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", by: "alice" })) as any;
+  assert.equal("real_browser" in r.asked[0]!.msg.open_app, false);
+  assert.equal(auto.opened_in, "trellis_browser");
+  assert.equal(auto.note, note);
+  assert.equal(r.events[0].payload.opened_in, "trellis_browser");
+  await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", real_browser: false, by: "alice" });
+  assert.equal(r.asked[1]!.msg.open_app.real_browser, false);
+  await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", real_browser: true, by: "alice" });
+  assert.equal(r.asked[2]!.msg.open_app.real_browser, true);
+  // an Edge line for a minion goes over as the address, not as a program
+  await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", desktop_app: "msedge --app=http://127.0.0.1:42003/", by: "alice" });
+  assert.equal(r.asked[3]!.msg.open_app.url, "http://127.0.0.1:42003/");
+  assert.equal(r.asked[3]!.msg.open_app.desktop_app, undefined);
+});
+
+test("R101a: an older minion that answers no opened_in is read from its source", async () => {
+  const r = autoRig({ minionAnswer: { pane_id: "x-2", source: "browser_ext" } });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", by: "alice" })) as any;
+  assert.equal(out.opened_in, "real_browser");
+});
+
+test("R101a: the main machine with no pane capability and no add-on still says what is missing (409)", async () => {
+  const r = autoRig({ paired: false, local: false });
+  await assert.rejects(r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" }), (e: any) => e.status === 409 && e.code === "E_PANE_UNAVAILABLE");
+});
+
+test("R101a: a machine with no browser extension service at all answers as before (no opened_in, no note): it has no add-on to talk about", async () => {
+  const r = rig();
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "http://wiki.lan:3000/", by: "alice" })) as any;
+  assert.equal("opened_in" in out, false);
+  assert.equal("note" in out, false);
+  assert.equal("opened_in" in r.events[0].payload, false);
+});
+
+// ---- R101a rework: on the main machine the local handler is the real createOpenAppMinion, which reads a missing real_browser as auto ----
+function realLocalRig(o: { paired: boolean; tab?: "ok" | "fail" }) {
+  const tabs: string[] = [];
+  const handlerTabs: string[] = [];
+  const panesOpened: string[] = [];
+  const events: any[] = [];
+  const askLocal = async (rid: string, msg: any): Promise<MinionAnswer> => {
+    const sent: any[] = [];
+    const m = createOpenAppMinion({
+      panes: () => ({ open: async (p: any) => { panesOpened.push(p.url); return { pane: { pane_id: "p-own" } }; }, close: async () => {} }) as any,
+      isPaired: () => o.paired,
+      openTab: async (u: string) => { handlerTabs.push(u); return { pane_id: "x-9", url: u, title: "Handler real tab", source: "browser_ext" }; },
+      machine: () => "main-box",
+      agent: async () => "ag1",
+      send: async (_k, payload) => { sent.push(payload); },
+      onError: (e) => { throw e; },
+    });
+    await m.handle({ request_id: rid, ...msg });
+    return sent[0]!.open_app_result ?? { error: sent[0]!.error } as MinionAnswer;
+  };
+  const openApp = createOpenApp({
+    machine: async (id) => (id === "ov.test" ? { node_id: id, name: "main-box", online: true, overlord: true } : null),
+    ask: async () => ({ pane_id: "never" } as MinionAnswer),
+    askLocal,
+    browserPaired: () => o.paired,
+    openLocalTab: async (url) => {
+      tabs.push(url);
+      if (o.tab === "fail") throw Object.assign(new Error("The Trellis browser add-on did not connect"), { code: "E_UNAVAILABLE" });
+      return { pane_id: "x-1-s1", url, title: "Real tab", source: "browser_ext", opened_by: "alice" };
+    },
+    append: async (e) => { events.push(...e); },
+    permits: createPermitStore(),
+    missionApps: async (id) => (id === "mis1" ? ["https://example.com"] : null),
+    now: () => new Date("2026-12-02T10:00:00Z"),
+  });
+  return { openApp, tabs, handlerTabs, panesOpened, events };
+}
+
+test("R101a rework: real_browser false on the main machine stays in Trellis's own browser even with a paired add-on (the local handler must not pick the real browser)", async () => {
+  const r = realLocalRig({ paired: true });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", real_browser: false, by: "alice" })) as any;
+  assert.deepEqual(r.handlerTabs, [], "the local handler did not open the real browser");
+  assert.deepEqual(r.tabs, []);
+  assert.deepEqual(r.panesOpened, ["https://example.com/"]);
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.pane_id, "p-own");
+  assert.equal(r.events[0].payload.opened_in, "trellis_browser");
+});
+
+test("R101a rework: paired add-on that does not answer -> one try only, then Trellis's own browser; the local handler does not try the add-on a second time", async () => {
+  const r = realLocalRig({ paired: true, tab: "fail" });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  assert.equal(r.tabs.length, 1, "the service tried the add-on once");
+  assert.deepEqual(r.handlerTabs, [], "the local handler did not try it again");
+  assert.deepEqual(r.panesOpened, ["https://example.com/"]);
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.note, "The Trellis browser add-on did not answer on main-box, so this opened in Trellis's own browser.");
 });

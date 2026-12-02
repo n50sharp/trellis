@@ -218,6 +218,7 @@ test("capture: sends the window and the size, reads {jpeg,w,h} back; a helper wi
     seen.push({ m, p });
     if (m === "capture" && p["handle"] === "5") return { jpeg: FAKE_JPEG_B64, w: 1280, h: 720 };
     if (m === "capture" && p["handle"] === "6") throw new UiaError("uia_failed", "unknown method capture");
+    if (m === "capture" && p["handle"] === "9") throw new UiaError("uia_failed", "this window cannot be pictured");
     if (m === "capture" && p["handle"] === "7") throw new UiaError("uia_failed", "the window is minimised; restore it on the machine to see it");
     if (m === "capture") return { w: 1, h: 1 };
     return null;
@@ -230,18 +231,21 @@ test("capture: sends the window and the size, reads {jpeg,w,h} back; a helper wi
   await assert.rejects(c.capture(win("6")), (e: UiaError) => e.code === "uia_not_supported" && /newer helper/.test(e.message));
   await assert.rejects(c.capture(win("7")), (e: UiaError) => e.code === "uia_failed" && /minimised/.test(e.message));
   await assert.rejects(c.capture(win("8")), (e: UiaError) => e.code === "uia_failed" && /no picture/.test(e.message));
+  await assert.rejects(c.capture(win("9")), (e: UiaError) => e.code === "uia_failed" && e.message === "this window cannot be pictured", "D62: a window PrintWindow cannot paint answers this error, never a screen copy");
   s.destroy();
   await hub.close();
 });
 
-test("capture in the fixed helper script: PrintWindow with flag 2, CopyFromScreen as the fallback, at most 1280 wide, JPEG 70, and nothing that moves or types", () => {
+test("capture in the fixed helper script: PrintWindow with flag 2, no screen-copy fallback (D62), at most 1280 wide, JPEG 70, and nothing that moves or types", () => {
   const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
   const start = ps.indexOf("function Shot(");
   assert.ok(start > 0, "the script has a Shot function");
   const end = ps.indexOf("\nfunction ", start + 10);
   const body = ps.slice(start, end > 0 ? end : undefined);
   assert.match(body, /PrintWindow\(\$h, \$dc, 2\)/, "PW_RENDERFULLCONTENT");
-  assert.match(body, /if \(-not \$ok\) \{ \$g\.CopyFromScreen\(/, "PrintWindow returned 0: copy the rectangle from the screen");
+  assert.match(body, /if \(-not \$ok\) \{ UiaErr 'uia_failed' 'this window cannot be pictured' \}/, "PrintWindow returned 0: an error, never a copy of the screen");
+  // D62: no screen-copy path anywhere in the helper (it captured other windows of the owner)
+  assert.doesNotMatch(ps, /CopyFromScreen|BitBlt|GetDC\(|GetWindowDC|Graphics\]::FromHwnd|PrintScreen/i, "the helper has no way to copy pixels from the screen");
   assert.match(body, /\[Math\]::Min\(\$w, \$maxW\)/, "never scaled up");
   assert.match(body, /image\/jpeg/);
   assert.match(ps, /'capture' \{ return \(Shot .*else \{ 1280 \}.*else \{ 70 \}/, "defaults: 1280 wide, quality 70");

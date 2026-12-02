@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { validateAppUrl, type AppUrl } from "./url.ts";
+import { browserLineUrl, browserMode, noAnswerNote, notSetUpNote, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 
 export class OpenAppError extends Error {
@@ -79,6 +80,8 @@ export interface OpenAppDeps {
   askLocalDesktop?: (requestId: string, msg: { open_app?: unknown }) => Promise<MinionAnswer>;
   /** R99b: opens a web address in this overlord's own real browser via BrowserExtService.openTab. */
   openLocalTab?: (url: string) => Promise<MinionAnswer>;
+  /** R101a: true when this overlord's own browser add-on was paired (default: the node's browser extension wiring). */
+  browserPaired?: () => boolean | Promise<boolean>;
   append: (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity?: string }>) => Promise<unknown>;
   permits: PermitStore;
   /** The mission's own web apps (setup systems -> apps); null when the mission does not exist. */
@@ -89,7 +92,7 @@ export interface OpenAppDeps {
   newId?: () => string;
 }
 
-export type MinionAnswer = { pane_id?: string; url?: string; title?: string; source?: string; opened_by?: string; desktop_app?: string; app?: string; window?: { title: string; process: string; pid: number }; window_query?: { name: string; process?: string }; error?: { code?: string; message?: string; pane_id?: string } };
+export type MinionAnswer = { pane_id?: string; url?: string; title?: string; source?: string; opened_by?: string; desktop_app?: string; app?: string; window?: { title: string; process: string; pid: number }; window_query?: { name: string; process?: string }; opened_in?: OpenedIn; note?: string; error?: { code?: string; message?: string; pane_id?: string } };
 
 export interface OpenAppResult {
   pane_id: string;
@@ -99,6 +102,12 @@ export interface OpenAppResult {
   title: string;
   source: "owner_open_app" | "browser_ext";
   opened_by: string;
+  /** R101a: which browser the page opened in: the owner's real browser (through the add-on) or Trellis's own. Left out only when
+   * this machine has no browser extension service at all (a node with no pane service, which cannot open a web page anyway)
+   * and by an older minion that does not say. */
+  opened_in?: OpenedIn;
+  /** R101a: a plain sentence when Open app fell back to Trellis's own browser by itself (add-on not set up, or no answer) */
+  note?: string;
 }
 
 /** R81: what Open app answers for a desktop app: no address, the window and the query for desktop_snapshot / desktop_act. */
@@ -215,41 +224,88 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
   return {
     prototypeOpen: proto,
     async open(i) {
-      if (i.desktop_app !== undefined && i.desktop_app !== null) return openDesktop(i);
-      const v = validateAppUrl(i.url);
+      // R101a: a full program line that starts a known browser with one web address is that web address, not a program
+      let rawUrl: unknown = i.url;
+      let fromLine = false;
+      if (i.desktop_app !== undefined && i.desktop_app !== null) {
+        const u = browserLineUrl(i.desktop_app);
+        if (u === null) return openDesktop(i);
+        rawUrl = u;
+        fromLine = true;
+      }
+      const v = validateAppUrl(rawUrl);
       if (!v.ok) throw new OpenAppError("E_BAD_REQUEST", 400, v.message);
       const app = v.value;
-      const realBrowser = i.real_browser === true;
+      const mode = browserMode(i.real_browser);
       const apps = await mission(i.mission_id);
-      const m = await online(i.node_id, !realBrowser);
+      const m = await online(i.node_id, false);
       const allowedByMission = hostsOf(apps).has(app.key);
       const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);
       const ticked = i.allow === true;
-      if (!proto && !allowedByMission && !allowedByPermit && !ticked) {
+      // the owner typing a whole browser line is the approval (as for any program Open app starts); a plain address needs the host allowed
+      if (!proto && !fromLine && !allowedByMission && !allowedByPermit && !ticked) {
         throw new OpenAppError("E_APPROVAL_REQUIRED", 403, `${app.host} is not allowed on ${m.name} for this mission yet; tick the allow box to open it`);
       }
-      let answer: MinionAnswer;
-      if (realBrowser && m.overlord) {
+      const openReal = async (): Promise<MinionAnswer> => {
         try {
-          if (d.openLocalTab) {
-            answer = await d.openLocalTab(app.url);
-          } else {
-            const mod = await import("../../../aux-node/src/browser_ext.ts");
-            const ext = mod.nodeBrowserExt();
-            if (!ext) throw new OpenAppError("E_UNAVAILABLE", 503, "this machine has no browser extension service");
-            const p = await ext.openTab(app.url);
-            answer = { pane_id: p.pane_id, url: p.url, title: p.title, source: p.source, opened_by: p.opened_by };
-          }
+          if (d.openLocalTab) return await d.openLocalTab(app.url);
+          const mod = await import("../../../aux-node/src/browser_ext.ts");
+          const ext = mod.nodeBrowserExt();
+          if (!ext) throw new OpenAppError("E_UNAVAILABLE", 503, "this machine has no browser extension service");
+          const p = await ext.openTab(app.url);
+          return { pane_id: p.pane_id, url: p.url, title: p.title, source: p.source, opened_by: p.opened_by };
         } catch (err) {
           if (err instanceof OpenAppError) throw err;
           const code = err && typeof err === "object" && typeof (err as { code?: unknown }).code === "string" ? (err as { code: string }).code : "E_OPEN_FAILED";
           throw new OpenAppError(code, code === "E_BAD_REQUEST" ? 400 : 502, err instanceof Error ? err.message : String(err));
         }
+      };
+      // null = this machine has no browser extension service at all
+      const paired = async (): Promise<boolean | null> => {
+        try {
+          if (d.browserPaired) return (await d.browserPaired()) === true;
+          const mod = await import("../../../aux-node/src/browser_ext.ts");
+          const ext = mod.nodeBrowserExt();
+          return ext ? ext.paired() === true : null;
+        } catch {
+          return null;
+        }
+      };
+      let answer: MinionAnswer;
+      let openedIn: OpenedIn | undefined = "trellis_browser";
+      let note: string | undefined;
+      if (m.overlord) {
+        let useReal = mode === "real";
+        if (mode === "auto") {
+          const p = await paired();
+          if (p === true) useReal = true;
+          else if (p === false) note = notSetUpNote(m.name);
+          else openedIn = undefined; // no extension service here: answer as before, nothing to say about an add-on
+        }
+        if (useReal) {
+          try {
+            answer = await openReal();
+            openedIn = "real_browser";
+          } catch (err) {
+            // auto falls back to Trellis's own browser; an owner who asked for the real browser is told why it failed
+            if (mode !== "auto" || (err instanceof OpenAppError && err.code === "E_BAD_REQUEST")) throw err;
+            note = noAnswerNote(m.name);
+            openedIn = "trellis_browser";
+            answer = await sendTrellis(m);
+          }
+        } else {
+          answer = await sendTrellis(m);
+        }
       } else {
         try {
-          answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), ...(realBrowser ? { real_browser: true } : {}) } });
+          answer = await send(m, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), ...(mode === "real" ? { real_browser: true } : mode === "own" ? { real_browser: false } : {}) } });
         } catch (err) {
           throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
+        }
+        if (!answer.error) {
+          // the minion says where it opened; an older one does not, and its source tells
+          openedIn = answer.opened_in === "real_browser" || answer.opened_in === "trellis_browser" ? answer.opened_in : answer.source === "browser_ext" ? "real_browser" : undefined;
+          if (typeof answer.note === "string" && answer.note.trim()) note = answer.note.trim();
         }
       }
       if (answer.error || !answer.pane_id) throw failure(m, answer);
@@ -261,13 +317,26 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
         kind: "pane_opened",
         sensitivity: "internal",
         payload: {
-          mission_id: i.mission_id, pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source,
+          mission_id: i.mission_id, pane_id: answer.pane_id, title: typeof answer.title === "string" && answer.title ? answer.title : app.url, node_id: m.node_id, machine: m.name, app: app.url, url: app.url, by: i.by, source, ...(openedIn ? { opened_in: openedIn } : {}),
           ...(grant ? { allowed_host: app.key } : {}),
-          note: `${i.by} opened ${app.url} on ${m.name}${grant ? `; allowed ${app.key} for this mission` : ""}`,
+          note: `${i.by} opened ${app.url} on ${m.name}${grant ? `; allowed ${app.key} for this mission` : ""}${note ? `. ${note}` : ""}`,
         },
       }]);
       const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : app.url;
-      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url, title, source, opened_by: typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by };
+      return { pane_id: answer.pane_id, node_id: m.node_id, url: app.url, title, source, opened_by: typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by, ...(openedIn ? { opened_in: openedIn } : {}), ...(note ? { note } : {}) };
+
+      // Trellis's own browser on the main machine (its pane controller) or, over the fleet, on a minion
+      async function sendTrellis(machine: MachineInfo): Promise<MinionAnswer> {
+        if (machine.overlord && !d.askLocal) {
+          throw new OpenAppError("E_PANE_UNAVAILABLE", 409, `${machine.name} (the main machine) has no browser pane configured; enable [pane] in its core config (enabled = true, browser = <path>) and restart it`);
+        }
+        try {
+          // real_browser false is explicit: the main machine's local handler reads a missing field as auto and would try the add-on again
+          return await send(machine, { open_app: { mission_id: i.mission_id, url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: false } });
+        } catch (err) {
+          throw new OpenAppError("E_UNAVAILABLE", 504, `${machine.name} did not answer: ${(err as Error).message}`);
+        }
+      }
     },
 
     async close(i) {

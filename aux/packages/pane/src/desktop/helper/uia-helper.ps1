@@ -219,7 +219,7 @@ function LaunchApp($p) {
 
 # R100a (v0.11.5): one JPEG of a window, for the canvas and for the agent. Read only: the window is never moved, restored or
 # focused. PrintWindow with PW_RENDERFULLCONTENT (flag 2) paints Edge/Chromium and other GPU windows too; when it returns 0 the
-# window's rectangle is copied from the screen instead. Scaled down to at most $maxW pixels wide, then encoded as JPEG.
+# answer is the error 'this window cannot be pictured' (D62: there is no screen-copy fallback, it would show other windows). Scaled down to at most $maxW pixels wide, then encoded as JPEG.
 function Shot([string]$handle, [int]$maxW, [int]$quality) {
   [void](FindWin $handle)
   $h = [IntPtr][int64]$handle
@@ -237,7 +237,8 @@ function Shot([string]$handle, [int]$maxW, [int]$quality) {
     try {
       $dc = $g.GetHdc(); $ok = $false
       try { $ok = [TrellisUiaShotNative]::PrintWindow($h, $dc, 2) } finally { $g.ReleaseHdc($dc) }
-      if (-not $ok) { $g.CopyFromScreen($rc.Left, $rc.Top, 0, 0, (New-Object System.Drawing.Size($w, $hh))) }
+      # D62 (privacy): never copy the screen. Whatever is on top of that spot belongs to the owner and is another window.
+      if (-not $ok) { UiaErr 'uia_failed' 'this window cannot be pictured' }
     } finally { $g.Dispose() }
     $tw = [Math]::Min($w, $maxW); $th = [int][Math]::Max(1, [Math]::Round($hh * $tw / $w))
     $out = New-Object System.Drawing.Bitmap($tw, $th, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)

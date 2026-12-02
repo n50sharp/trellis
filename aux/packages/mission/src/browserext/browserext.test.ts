@@ -468,3 +468,19 @@ test("D59: /mission/api/browser/learn/* accepts page-session requests with pane_
     await r.close();
   }
 });
+
+test("R101a: isPaired is false until a ticket is spent, true while the pairing lives (connected or not), false after the 12 h limit", async () => {
+  const r = await rig();
+  try {
+    assert.equal(r.svc.isPaired(), false, "never paired");
+    const t = await post(r.base, "/mission/api/browser/ticket");
+    assert.equal(r.svc.isPaired(), false, "a ticket alone is not a pairing");
+    const paired = await post(r.base, "/mission/api/browser/pair", { ticket: t.json.ticket });
+    assert.equal(paired.status, 200);
+    assert.equal(r.svc.isPaired(), true, "paired, the browser has not connected yet");
+    r.clock.t += 13 * 60 * 60 * 1000;
+    assert.equal(r.svc.isPaired(), false, "the pairing ran out");
+  } finally {
+    await r.close();
+  }
+});

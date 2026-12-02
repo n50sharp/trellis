@@ -591,6 +591,17 @@ export class BrowserExtService {
     return { jpeg, w: Number(r.w) || 0, h: Number(r.h) || 0 };
   }
 
+  /**
+   * R101a: true when this machine's add-on has been paired and the pairing is still good (a session that has not expired),
+   * whether or not the browser is connected right now. A node restart or the 12 h pairing limit makes it false again; the
+   * pairing is held in memory, there is no other store. Open app's auto choice reads this.
+   */
+  isPaired(): boolean {
+    const t = this.now();
+    for (const s of this.sessions.values()) if (s.expiresAt > t) return true;
+    return false;
+  }
+
   /** The newest connected session whose extension said it can open a tab on request. */
   private openSession(): Session | undefined {
     let found: Session | undefined;

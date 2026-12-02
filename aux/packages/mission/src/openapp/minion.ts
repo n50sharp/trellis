@@ -2,7 +2,9 @@
 // (the same PaneController.open the mission tasks use through paneAppHost) and answers the overlord.
 // Carrier: fleet kind terminal.run with payload {request_id, open_app|close_app}; the answer is terminal.out with
 // payload {request_id, open_app_result}. Errors keep the controller's own message so a Windows defect reads plainly.
+import os from "node:os";
 import { validateAppUrl } from "./url.ts";
+import { AUTO_OPEN_TAB_TOTAL_MS, AUTO_OPEN_TAB_WAIT_MS, browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "./auto.ts";
 
 export interface OpenAppPanes {
   open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string; title?: string } }>;
@@ -64,7 +66,13 @@ export interface OpenAppMinionDeps {
   /** R81: this node's desktop (Windows only); a getter because it starts with the pane service. */
   desktop?: () => OpenAppDesktop | null | undefined;
   /** R99b: opens a web address in this machine's real browser via BrowserExtService.openTab. */
-  openTab?: (url: string) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>;
+  openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>;
+  /** R101a: true when this machine's browser add-on was paired (default: the node's browser extension wiring). */
+  isPaired?: () => boolean;
+  /** R101a rework: test hook, the cut-off for the whole auto attempt (default AUTO_OPEN_TAB_TOTAL_MS). */
+  autoTotalMs?: number;
+  /** R101a: this machine's name for the notes the owner reads (default: the host name). */
+  machine?: () => string;
   agent: () => Promise<string | undefined>;
   send: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
   onError: (err: unknown) => void;
@@ -107,29 +115,58 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
       const fail = (code: string, message: string): Promise<unknown> => reply({ error: { code, message } });
       try {
         const open0 = obj(p.open_app);
+        // R101a: a program line that starts a known browser with one web address is that web address (the overlord already sends it as url)
+        const lineUrl = open0 && open0.desktop_app !== undefined ? browserLineUrl(open0.desktop_app) : null;
         // R81: a desktop app has no address and needs no browser pane controller
-        if (open0 && open0.desktop_app !== undefined) {
+        if (open0 && open0.desktop_app !== undefined && lineUrl === null) {
           return void (await reply({ ...(await startDesktopApp(d.desktop?.(), open0.desktop_app)) }));
         }
-        // R99b: open in the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller)
-        if (open0 && open0.real_browser === true) {
-          const v = validateAppUrl(open0.url);
+        // R99b / R101a: real_browser true = the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller, no
+        // fallback); false = Trellis's own browser; absent = auto: the real browser when this machine's add-on was paired, else Trellis's own
+        let note: string | undefined;
+        let noExt = false;
+        if (open0 && open0.real_browser !== false) {
+          const mode = browserMode(open0.real_browser);
+          const v = validateAppUrl(lineUrl ?? open0.url);
           if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
-          const tabOpener = d.openTab ?? (await import("../../../aux-node/src/browser_ext.ts").then((m) => {
-            const ext = m.nodeBrowserExt();
-            return ext ? (u: string) => ext.openTab(u) : null;
-          }).catch(() => null));
-          if (!tabOpener) return void (await fail("E_UNAVAILABLE", "this machine has no browser extension service"));
-          const opened = await tabOpener(v.value.url);
-          const fallbackTitle = typeof open0.title === "string" && open0.title.trim() ? open0.title.trim() : v.value.host;
-          const finalTitle = typeof opened.title === "string" && opened.title.trim() ? opened.title.trim() : fallbackTitle;
-          return void (await reply({
-            pane_id: opened.pane_id,
-            url: opened.url || v.value.url,
-            title: finalTitle,
-            source: opened.source || "browser_ext",
-            ...(typeof open0.by === "string" ? { opened_by: open0.by } : opened.opened_by ? { opened_by: opened.opened_by } : {}),
-          }));
+          const machine = d.machine?.() ?? os.hostname();
+          let tabOpener: ((u: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>) | null | undefined = d.openTab;
+          let paired = mode === "real";
+          if (mode === "auto") {
+            // null = this machine has no browser extension service at all: answer as before, with nothing to say about an add-on
+            const p: boolean | null = d.isPaired ? d.isPaired() : await import("../../../aux-node/src/browser_ext.ts").then((m) => { const e = m.nodeBrowserExt(); return e ? e.paired() === true : null; }).catch(() => null);
+            paired = p === true;
+            if (p === false) note = notSetUpNote(machine);
+            else if (p === null) noExt = true;
+          }
+          if (paired) {
+            tabOpener ??= await import("../../../aux-node/src/browser_ext.ts").then((m) => {
+              const ext = m.nodeBrowserExt();
+              return ext ? (u: string, o?: { waitMs?: number }) => ext.openTab(u, o) : null;
+            }).catch(() => null);
+            try {
+              if (!tabOpener) throw coded("E_UNAVAILABLE", "this machine has no browser extension service");
+              const attempt = tabOpener(v.value.url, mode === "auto" ? { waitMs: AUTO_OPEN_TAB_WAIT_MS } : undefined);
+              // auto must answer inside the overlord's 30 s ask, so a browser that is slow to start is cut off here (the fallback then follows)
+              let cut: ReturnType<typeof setTimeout> | undefined;
+              const opened = await (mode === "auto"
+                ? Promise.race([attempt, new Promise<never>((_, no) => { cut = setTimeout(() => no(coded("E_UNAVAILABLE", "the browser add-on did not answer in time")), d.autoTotalMs ?? AUTO_OPEN_TAB_TOTAL_MS); })]).finally(() => clearTimeout(cut))
+                : attempt);
+              const fallbackTitle = typeof open0.title === "string" && open0.title.trim() ? open0.title.trim() : v.value.host;
+              const finalTitle = typeof opened.title === "string" && opened.title.trim() ? opened.title.trim() : fallbackTitle;
+              return void (await reply({
+                pane_id: opened.pane_id,
+                url: opened.url || v.value.url,
+                title: finalTitle,
+                source: opened.source || "browser_ext",
+                opened_in: "real_browser",
+                ...(typeof open0.by === "string" ? { opened_by: open0.by } : opened.opened_by ? { opened_by: opened.opened_by } : {}),
+              }));
+            } catch (err) {
+              if (mode === "real") throw err; // the owner asked for the real browser: say why it did not work
+              note = noAnswerNote(machine);
+            }
+          }
         }
         const close0 = obj(p.close_app);
         if (close0 && isDesktopPaneId(close0.pane_id)) return void (await fail("E_NOT_SUPPORTED", DESKTOP_CLOSE_MESSAGE));
@@ -137,7 +174,7 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
         if (!panes) return void (await fail("E_UNAVAILABLE", "this machine has no browser pane controller"));
         const open = obj(p.open_app);
         if (open) {
-          const v = validateAppUrl(open.url); // never trust the overlord's check alone
+          const v = validateAppUrl(lineUrl ?? open.url); // never trust the overlord's check alone
           if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
           const agentId = await d.agent();
           if (!agentId) return void (await fail("E_UNAVAILABLE", "no agent on this machine"));
@@ -157,6 +194,8 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
             url: v.value.url,
             title: finalTitle,
             source: "owner_open_app",
+            ...(noExt ? {} : { opened_in: "trellis_browser" }),
+            ...(note ? { note } : {}),
             ...(stamp.opened_by ? { opened_by: stamp.opened_by } : {}),
           }));
         }

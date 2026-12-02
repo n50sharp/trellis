@@ -2,6 +2,7 @@
 // the node: attached tabs become panes in the pane tools (list, snapshot, act answered over the extension session),
 // their screencast frames and nav items go to the canvas through live.publish like any pane, every act is a
 // pane_action in the ledger, and the HTTP routes and WebSocket upgrade are what panes.ts / minion pages mount.
+import os from "node:os";
 import {
   BrowserExtService,
   createBrowserExtHttp,
@@ -9,6 +10,7 @@ import {
   type ExtPaneEvent,
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
+import { noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
@@ -33,7 +35,9 @@ export interface BrowserExtWiring {
    * waited for. Throws a BrowserExtError with a plain message. The overlord's own node and a minion share this one object
    * (nodeBrowserExt()), so the Open app routes of both reach it.
    */
-  openTab(url: string): Promise<ExtPaneView>;
+  openTab(url: string, opts?: { waitMs?: number }): Promise<ExtPaneView>;
+  /** R101a: true when this machine's browser add-on was paired and the pairing is still good (connected or not). Open app's auto choice. */
+  paired(): boolean;
 }
 
 /** What startRealBrowser needs of the node's desktop (pane NodeDesktop.launch). */
@@ -175,19 +179,22 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   };
   const unavailable = (what: string) => Object.assign(new Error(`${what}: no browser pane controller on this node`), { code: "E_UNAVAILABLE" });
 
+  // opts.waitMs (R101a rework): a caller that must answer within a deadline (a minion answering the overlord's open-app ask) waits less
+  const openRealTab = (url: string, opts: { waitMs?: number } = {}): Promise<ExtPaneView> =>
+    service.openTab(url, {
+      launchBrowser: async () => {
+        // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
+        const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
+        await startRealBrowser(desktop);
+      },
+      ...(opts.waitMs ? { waitMs: opts.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
+    });
+
   return {
     service,
     http: createBrowserExtHttp(service),
-    openTab(url) {
-      return service.openTab(url, {
-        launchBrowser: async () => {
-          // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
-          const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
-          await startRealBrowser(desktop);
-        },
-        ...(o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
-      });
-    },
+    paired: () => service.isPaired(),
+    openTab: openRealTab,
     async shot(paneId) {
       if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
       // D36: the live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask
@@ -217,9 +224,30 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     panes<T extends object>(base: T | null): T {
       const b = (base ?? {}) as Panes;
       const own: Panes = {
+        // R101a: the agent's pane_open gets the same auto rule as the owner's Open app, with no new argument: a web address goes to
+        // the owner's real browser through the add-on when it was paired; else (never paired, or no answer) it opens in Trellis's own
+        // browser as before, and the answer's first lines say why.
         open: async (p) => {
+          const url = typeof p.url === "string" ? p.url.trim() : "";
+          let note = "";
+          if (/^https?:\/\//i.test(url)) {
+            const machine = os.hostname();
+            if (service.isPaired()) {
+              try {
+                const v = await openRealTab(url);
+                if (p.canvas === "main") service.setCanvas({ main: v.pane_id });
+                else if (p.canvas === "canvas2") service.setCanvas({ second: v.pane_id });
+                const snap = await service.snapshot(v.pane_id).then((r) => fenceUntrustedPageText(r.text), () => undefined);
+                return { pane: { ...v, in_canvas: p.canvas === "main" ? "main" : p.canvas === "canvas2" ? "second" : v.in_canvas }, ...(snap ? { snapshot: snap } : {}) };
+              } catch (err) {
+                if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST" || !b.open) throw err;
+                note = noAnswerNote(machine);
+              }
+            } else if (b.open) note = notSetUpNote(machine);
+          }
           if (!b.open) throw unavailable("pane_open");
-          return b.open(p);
+          const r = (await b.open(p)) as { snapshot?: string };
+          return note ? { ...r, snapshot: r.snapshot ? `${note}\n\n${r.snapshot}` : note } : r;
         },
         list: (agentId) => [...(b.list ? b.list(agentId) : []), ...service.list()],
         async snapshot(paneId, agentId, opts) {
