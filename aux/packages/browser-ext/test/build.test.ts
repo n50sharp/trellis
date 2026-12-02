@@ -44,6 +44,6 @@ test("build --version stamps manifest version and action.default_title while kee
 
   const manifest = JSON.parse(fs.readFileSync(path.join(pkgRoot, "dist/trellis-browser-ext/manifest.json"), "utf8"));
   assert.equal(manifest.version, "0.10.1");
-  assert.equal(manifest.name, "Trellis Browser Extension Beta");
-  assert.equal(manifest.action?.default_title, "Trellis Browser Extension Beta v0.10.1");
+  assert.equal(manifest.name, "Kheira Browser Extension Beta");
+  assert.equal(manifest.action?.default_title, "Kheira Browser Extension Beta v0.10.1");
 });

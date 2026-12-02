@@ -236,7 +236,7 @@ export function mountTeam(root, opts = {}) {
 
   function trellisLink(name, pageUrl) {
     if (typeof pageUrl !== "string" || !/^https?:\/\//i.test(pageUrl)) return null;
-    const a = el(doc, "a", "btn trellis-link", `Open ${name || "machine"}'s Trellis`);
+    const a = el(doc, "a", "btn trellis-link", `Open ${name || "machine"}'s Kheira`);
     a.href = pageUrl;
     a.target = "_blank";
     a.rel = "noopener noreferrer";

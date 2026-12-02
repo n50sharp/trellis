@@ -114,7 +114,7 @@ test("setSlowNote shows and hides the Connecting / slow to answer note", () => {
   assert.ok(note, "slow note element should be created");
   assert.equal(note.hidden, false);
   assert.equal(note.getAttribute("role"), "status");
-  assert.match(note.textContent, /Connecting.*Trellis is slow to answer/);
+  assert.match(note.textContent, /Connecting.*Kheira is slow to answer/);
 
   setSlowNote(doc, false);
   assert.equal(note.hidden, true);

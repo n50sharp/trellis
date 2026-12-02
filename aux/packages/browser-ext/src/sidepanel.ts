@@ -52,7 +52,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 {
   const ver = chrome?.runtime?.getManifest?.()?.version?.trim().replace(/^v(?=\d)/i, "");
   if (ver) {
-    const label = `Trellis Browser Extension Beta v${ver}`;
+    const label = `Kheira Browser Extension Beta v${ver}`;
     document.title = label;
     const h1 = document.querySelector<HTMLElement>(".sp-title");
     if (h1) h1.textContent = label;

@@ -9,16 +9,16 @@ export function restartCopy(target, nodeLabel = "") {
   const where = nodeLabel ? ` on ${nodeLabel}` : "";
   if (target === "all") {
     return {
-      title: `Restart Trellis${where}?`,
+      title: `Restart Kheira${where}?`,
       message:
-        "This restarts Trellis (core + aux). Running work will stop, and this page will reconnect automatically when Trellis is back.",
-      confirmLabel: "Restart Trellis",
+        "This restarts Kheira (core + aux). Running work will stop, and this page will reconnect automatically when Kheira is back.",
+      confirmLabel: "Restart Kheira",
     };
   }
   return {
     title: `Restart agents${where}?`,
     message:
-      "This restarts the aux runtime (agents, chat, and open panes). Running work will stop, and this page will reconnect automatically when Trellis is back.",
+      "This restarts the aux runtime (agents, chat, and open panes). Running work will stop, and this page will reconnect automatically when Kheira is back.",
     confirmLabel: "Restart agents",
   };
 }
@@ -204,7 +204,7 @@ export function createRestartController(opts = {}) {
       }
 
       if (el.message) {
-        el.message.textContent = "Restarting… waiting for Trellis to reconnect.";
+        el.message.textContent = "Restarting… waiting for Kheira to reconnect.";
       }
       const reconnected = await waitForReconnect({
         fetch: doFetch,
@@ -229,7 +229,7 @@ export function createRestartController(opts = {}) {
           opts.onReconnected?.(target, node);
         }
       } else {
-        setError("Trellis did not respond in time. Reload this page to check.");
+        setError("Kheira did not respond in time. Reload this page to check.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

@@ -1642,7 +1642,7 @@ export function mountAssist(el, opts = {}) {
         if (data?.message && typeof data.message.text === "string") {
           nextMessages = [data.message];
         } else if (typeof data?.agent === "string" || typeof data?.model === "string") {
-          const agent = data.agent || "Trellis";
+          const agent = data.agent || "Kheira";
           const where = data.machine ? ` on ${data.machine}` : "";
           const what = data.model ? `model ${data.model}` : "model not set";
           nextMessages = [{

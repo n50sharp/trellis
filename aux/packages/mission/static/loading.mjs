@@ -166,7 +166,7 @@ export async function withButtonLoading(btn, fn, pageLoader = null) {
   }
 }
 
-const DEFAULT_SLOW_TEXT = "Connecting... Trellis is slow to answer";
+const DEFAULT_SLOW_TEXT = "Connecting... Kheira is slow to answer";
 
 /** Show or hide a small status note when the server is slow to answer. */
 export function setSlowNote(doc, show, opts = {}) {

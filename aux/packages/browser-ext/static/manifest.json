@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Trellis Browser Extension Beta",
-  "short_name": "Trellis beta",
+  "name": "Kheira Browser Extension Beta",
+  "short_name": "Kheira beta",
   "version": "0.11.4",
-  "description": "Attach tabs in your browser so your Trellis beta agent can inspect and act on them with you.",
+  "description": "Attach tabs in your browser so your Kheira beta agent can inspect and act on them with you.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "assets/icon-16.png",
@@ -23,7 +23,7 @@
     "https://*/*"
   ],
   "action": {
-    "default_title": "Trellis Browser Extension Beta",
+    "default_title": "Kheira Browser Extension Beta",
     "default_icon": {
       "16": "assets/icon-16.png",
       "32": "assets/icon-32.png",

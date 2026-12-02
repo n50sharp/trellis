@@ -466,7 +466,7 @@ test("falls back to built-in sample fixture when fetch rejects", async () => {
   ctrl.close();
 });
 
-test("R53: renders Open <name>'s Trellis link in new tab when page_url is known and for overlord; nothing when unknown", async () => {
+test("R53: renders Open <name>'s Kheira link in new tab when page_url is known and for overlord; nothing when unknown", async () => {
   const { doc, root } = makeTeamDom();
   const { fetch } = makeFakeFetch({
     "GET /ops/setup": () => ({
@@ -504,12 +504,12 @@ test("R53: renders Open <name>'s Trellis link in new tab when page_url is known 
 
   const links = root.querySelectorAll(".trellis-link");
   assert.equal(links.length, 2);
-  assert.equal(links[0].textContent, "Open Main Box's Trellis");
+  assert.equal(links[0].textContent, "Open Main Box's Kheira");
   assert.equal(links[0].href, "https://main.taile6e66b.ts.net/mission/");
   assert.equal(links[0].target, "_blank");
   assert.equal(links[0].rel, "noopener noreferrer");
 
-  assert.equal(links[1].textContent, "Open Linux Minion's Trellis");
+  assert.equal(links[1].textContent, "Open Linux Minion's Kheira");
   assert.equal(links[1].href, "https://minion-1.taile6e66b.ts.net:4480/mission/");
   assert.equal(links[1].target, "_blank");
 

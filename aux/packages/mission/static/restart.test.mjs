@@ -71,7 +71,7 @@ test("restart menu opens confirm dialog, posts target + node, shows loading, and
 
   d.allBtn.click();
   assert.equal(d.backdrop.hidden, false);
-  assert.match(d.title.textContent, /Restart Trellis/);
+  assert.match(d.title.textContent, /Restart Kheira/);
 
   await ctl.confirm();
   assert.equal(reconnected, true);

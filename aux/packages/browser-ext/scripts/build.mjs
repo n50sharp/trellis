@@ -39,7 +39,7 @@ if (releaseVersion) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   manifest.version = releaseVersion;
   if (manifest.action && typeof manifest.action === "object") {
-    manifest.action.default_title = `Trellis Browser Extension Beta v${releaseVersion}`;
+    manifest.action.default_title = `Kheira Browser Extension Beta v${releaseVersion}`;
   }
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }

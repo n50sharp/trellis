@@ -271,7 +271,7 @@ test("live-feed deduplicates subscribers per URL and never sends overlapping req
   // Slow note should be visible while request is waiting past slowMs (3000ms)
   const slowEl = doc.body.querySelector(".trellis-slow-note");
   assert.ok(slowEl && slowEl.hidden === false, "slow note should be shown when request waits past slowMs");
-  assert.match(slowEl.textContent, /Connecting.*Trellis is slow to answer/);
+  assert.match(slowEl.textContent, /Connecting.*Kheira is slow to answer/);
 
   // Resolve the in-flight request: both subscribers get the data
   resolveSlow();

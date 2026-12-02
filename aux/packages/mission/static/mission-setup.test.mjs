@@ -506,10 +506,10 @@ test("when setup_complete is true without ?new=1, shows Back to Operation instea
   assert.equal(backBtn.href, "./operate.html");
 });
 
-test("mission-setup.html has Trellis beta branding and #field-name above #field-objective", () => {
+test("mission-setup.html has Kheira beta branding and #field-name above #field-objective", () => {
   const html = readFileSync(new URL("./mission-setup.html", import.meta.url), "utf8");
-  assert.match(html, /<title>Trellis beta · Mission Setup<\/title>/);
-  assert.match(html, /<h1>Trellis beta<\/h1>/);
+  assert.match(html, /<title>Kheira beta · Mission Setup<\/title>/);
+  assert.match(html, /<h1>Kheira beta<\/h1>/);
   const nameIdx = html.indexOf('id="field-name"');
   const objIdx = html.indexOf('id="field-objective"');
   assert.ok(nameIdx > 0 && objIdx > nameIdx, "#field-name must appear before #field-objective");

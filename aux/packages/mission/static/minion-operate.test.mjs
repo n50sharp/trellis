@@ -491,11 +491,11 @@ test("existing Main Canvas picker shows attached browser_ext panes from /mission
   page.close();
 });
 
-test("minion pages are titled Trellis minion beta (owner 27 Nov)", () => {
+test("minion pages are titled Kheira minion beta (owner 27 Nov)", () => {
   for (const name of ["minion-operate.html", "join.html"]) {
     const html = readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
-    assert.match(html, /<title>Trellis minion beta · /, name);
-    assert.match(html, /<h1>Trellis minion beta<span>\.<\/span><\/h1>/, name);
+    assert.match(html, /<title>Kheira minion beta · /, name);
+    assert.match(html, /<h1>Kheira minion beta<span>\.<\/span><\/h1>/, name);
   }
 });
 
@@ -536,12 +536,12 @@ test("R37: minion-operate resizes canvas iframe height from trellis-canvas-heigh
   page.close();
 });
 
-test("R34: minion-operate.html menu has Restart agents and Restart Trellis with confirm dialog and reconnect", async () => {
+test("R34: minion-operate.html menu has Restart agents and Restart Kheira with confirm dialog and reconnect", async () => {
   const html = readFileSync(new URL("./minion-operate.html", import.meta.url), "utf8");
   assert.match(html, /id="menu-restart-aux-btn"/);
   assert.match(html, /id="menu-restart-all-btn"/);
   assert.match(html, /Restart agents/);
-  assert.match(html, /Restart Trellis/);
+  assert.match(html, /Restart Kheira/);
   assert.match(html, /id="restart-dialog-backdrop"/);
 
   const d = makeDom();
@@ -585,7 +585,7 @@ test("R34: minion-operate.html menu has Restart agents and Restart Trellis with 
   allBtn.click();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(backdrop.hidden, false);
-  assert.match(title.textContent, /Restart Trellis/);
+  assert.match(title.textContent, /Restart Kheira/);
 
   confirmBtn.click();
   await new Promise((r) => setTimeout(r, 20));
@@ -747,7 +747,7 @@ test("R63: minion header is two rows - the title alone on line 1 (64px, no wrap)
   assert.match(css, /\.topbar\s*\{[^}]*height:\s*64px[^}]*flex-wrap:\s*nowrap/s);
   assert.match(css, /\.stepsbar\s*\{[^}]*height:\s*40px/s);
   const brand = html.slice(html.indexOf('<div class="topbar-brand">'), html.indexOf("</div>", html.indexOf('<div class="topbar-brand">')));
-  assert.match(brand, /<h1>Trellis minion beta/);
+  assert.match(brand, /<h1>Kheira minion beta/);
   assert.doesNotMatch(brand, /role-pill|status-pill|link-state|Minion<\/span>/, "nothing but the dot and the title next to it");
   const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
   assert.doesNotMatch(header, /id="flow-slot"|id="link-state"/);

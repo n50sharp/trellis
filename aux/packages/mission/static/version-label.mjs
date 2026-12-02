@@ -9,7 +9,7 @@ export function formatVersionTag(version) {
 export function insertVersionInBrand(text, version) {
   const tag = formatVersionTag(version);
   if (!tag || typeof text !== "string") return text;
-  const re = /^(Trellis(?:\s+minion)?\s+beta)(?!\s+v\d)(\b|$)/;
+  const re = /^(Kheira(?:\s+minion)?\s+beta)(?!\s+v\d)(\b|$)/;
   return re.test(text) ? text.replace(re, `$1 ${tag}`) : text;
 }
 

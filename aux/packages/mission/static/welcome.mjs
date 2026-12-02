@@ -16,9 +16,9 @@ export const ISOLATION_COPY = {
 
 export const ISOLATION_LOSS_LIST = [
   "Your files, browser logins and cookies, and SSH keys",
-  "Other agents' work and Trellis's key store and ledger",
+  "Other agents' work and Kheira's key store and ledger",
   "Anything you are signed in to on this PC",
-  "Trellis itself (policy and upgrade files)",
+  "Kheira itself (policy and upgrade files)",
 ];
 
 export const ISOLATION_PLATFORM_NOTE = "Linux keeps a lighter sandbox; Windows has none yet.";
@@ -389,7 +389,7 @@ export function mountWelcome(root, opts = {}) {
       dom.isolationRestart.hidden = !state.isolationRestartNeeded;
     }
     if (dom.isolationRestartNote && state.isolationRestartNeeded) {
-      dom.isolationRestartNote.textContent = "Saved. Restart Trellis for this change to take effect.";
+      dom.isolationRestartNote.textContent = "Saved. Restart Kheira for this change to take effect.";
     }
   }
 
@@ -438,7 +438,7 @@ export function mountWelcome(root, opts = {}) {
     state.submitting = true;
     setButtonLoading(dom.isolationRestartBtn, true);
     pageLoader.start();
-    if (dom.isolationRestartNote) dom.isolationRestartNote.textContent = "Restarting Trellis…";
+    if (dom.isolationRestartNote) dom.isolationRestartNote.textContent = "Restarting Kheira…";
     try {
       const res = await doFetch("/ops/restart", {
         method: "POST",
@@ -454,7 +454,7 @@ export function mountWelcome(root, opts = {}) {
       if (back) {
         state.isolationRestartNeeded = false;
         await load();
-        setFeedback(dom.errorLine, "Trellis restarted.", "ok");
+        setFeedback(dom.errorLine, "Kheira restarted.", "ok");
       } else if (dom.isolationRestartNote) {
         dom.isolationRestartNote.textContent = "Restart requested. Reload this page in a moment.";
       }

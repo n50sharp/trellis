@@ -9,9 +9,9 @@ import { startNewAssistChat } from "../src/sidepanel_api.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sidepanelHtmlPath = path.resolve(__dirname, "../static/sidepanel.html");
 
-test("sidepanel.html title is Trellis Browser Extension Beta", () => {
+test("sidepanel.html title is Kheira Browser Extension Beta", () => {
   const html = fs.readFileSync(sidepanelHtmlPath, "utf8");
-  assert.match(html, /<title>Trellis Browser Extension Beta<\/title>/);
+  assert.match(html, /<title>Kheira Browser Extension Beta<\/title>/);
 });
 
 test("sendAssistMessage sends screen:'browser' and context:{attached_tabs, active_tab}", async () => {
@@ -84,15 +84,15 @@ test("requestNodeHostPermission requests only the paired node origin", async () 
   assert.deepEqual(requested, [{ origins: ["https://ryzen:4443/*"] }]);
 });
 
-test("side panel shows the heading Trellis Browser Extension Beta", () => {
+test("side panel shows the heading Kheira Browser Extension Beta", () => {
   const html = fs.readFileSync(path.join(__dirname, "../static/sidepanel.html"), "utf8");
-  assert.match(html, /<h1 class="sp-title">Trellis Browser Extension Beta<\/h1>/);
+  assert.match(html, /<h1 class="sp-title">Kheira Browser Extension Beta<\/h1>/);
 });
 
 test("sidepanel.ts reads chrome.runtime.getManifest().version to set title and heading with version", () => {
   const src = fs.readFileSync(path.join(__dirname, "../src/sidepanel.ts"), "utf8");
   assert.match(src, /chrome\??\.runtime\??\.getManifest\??\.\(\)/);
-  assert.match(src, /Trellis Browser Extension Beta v/);
+  assert.match(src, /Kheira Browser Extension Beta v/);
 });
 
 test("side panel chat carries the mission id; history says which mission; label reads Mission: <name> or No mission selected", async () => {

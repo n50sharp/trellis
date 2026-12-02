@@ -1509,12 +1509,12 @@ test("R37: operate resizes canvas iframe height from trellis-canvas-height postM
   op.close();
 });
 
-test("R34: operate.html menu has Restart agents and Restart Trellis with confirm dialog and reconnect", async () => {
+test("R34: operate.html menu has Restart agents and Restart Kheira with confirm dialog and reconnect", async () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   assert.match(html, /id="menu-restart-aux-btn"/);
   assert.match(html, /id="menu-restart-all-btn"/);
   assert.match(html, /Restart agents/);
-  assert.match(html, /Restart Trellis/);
+  assert.match(html, /Restart Kheira/);
   assert.match(html, /id="restart-dialog-backdrop"/);
 
   const doc = makeOperateDom();

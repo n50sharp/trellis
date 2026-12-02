@@ -99,7 +99,7 @@ export function initStartupScreen(opts = {}) {
 
   const stage = doc.createElement("div");
   stage.className = reducedMotion ? "startup-stage is-reduced-motion" : "startup-stage";
-  stage.setAttribute("aria-label", "Trellis starting up");
+  stage.setAttribute("aria-label", "Kheira starting up");
 
   const art = doc.createElement("div");
   art.className = "startup-art";
@@ -116,7 +116,7 @@ export function initStartupScreen(opts = {}) {
   panel.className = "startup-panel";
 
   const title = doc.createElement("h1");
-  title.textContent = "Trellis";
+  title.textContent = "Kheira";
 
   const tag = doc.createElement("p");
   tag.className = "startup-tag";
