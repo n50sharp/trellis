@@ -355,7 +355,8 @@ export interface MinionPagesWiring {
 /** What the minion page needs of the node's pane controller (PaneController, behind the browser extension proxy). */
 export interface LocalPaneController {
   list(agentId?: string): Array<Record<string, unknown>>;
-  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string; title?: string } }>;
+  /** trellisOnly (D65): an explicit Trellis-browser open; a controller wrapped with the add-on's tabs must not turn it into a real tab. */
+  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string>; trellisOnly?: boolean }): Promise<{ pane: { pane_id: string; title?: string } }>;
   close(paneId: string, reason: string): Promise<void>;
   applyLease(req: LeaseRequest): Promise<unknown>;
   get?(paneId: string): LocalPane | undefined;
@@ -449,7 +450,8 @@ export function createMinionPaneHost(d: {
       const agentId = await d.agent();
       if (!agentId) throw Object.assign(new Error("no agent on this machine"), { code: "E_UNAVAILABLE" });
       const title = input.title?.trim() || v.value.host;
-      const opened = await d.panes.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title, opened_by: OWNER_STAMP } });
+      // D65: this host only ever opens Trellis's own browser (the real-browser tab is the minion page's openRealTab), so the add-on's auto rule must not apply
+      const opened = await d.panes.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title, opened_by: OWNER_STAMP }, trellisOnly: true });
       return { pane_id: opened.pane.pane_id, url: v.value.url, title: opened.pane.title?.trim() || title };
     },
     async close(paneId) {

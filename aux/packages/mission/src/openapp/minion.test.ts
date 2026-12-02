@@ -206,6 +206,33 @@ test("R101a: real_browser false is Trellis's own browser even when paired (no no
   assert.equal(f.opened.length, 0);
 });
 
+// ---- D65 (v0.11.6): the Trellis-browser open carries an explicit marker so a wrapped node controller does not turn it into a real tab ----
+test("D65: real_browser false asks the pane controller for Trellis's own browser explicitly (trellisOnly), auto does not", async () => {
+  const r = autoMinion({ paired: true });
+  await r.m.handle({ request_id: "d1", open_app: { url: "https://example.org/", by: "alice", real_browser: false } });
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.opened[0].trellisOnly, true);
+  assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
+  // the add-on never answered here: the fallback after a failed real tab is also Trellis's own browser, and is explicit too
+  const f = autoMinion({ paired: true, tab: "fail" });
+  await f.m.handle({ request_id: "d2", open_app: { url: "https://example.org/" } });
+  assert.equal(f.opened[0].trellisOnly, true);
+});
+
+test("D65: if the controller still hands back a real-browser tab, the answer says real_browser (what really happened)", async () => {
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const m = createOpenAppMinion({
+    panes: () => ({ open: async () => ({ pane: { pane_id: "x-5-abc123", title: "Example" } }), close: async () => {} }),
+    isPaired: () => false,
+    machine: () => "build-box",
+    agent: async () => "ag1",
+    send: async (kind, payload) => { sent.push({ kind, payload }); },
+    onError: (e) => { throw e; },
+  });
+  await m.handle({ request_id: "d3", open_app: { url: "https://example.org/", real_browser: false } });
+  assert.equal(sent[0]!.payload.open_app_result.opened_in, "real_browser");
+});
+
 // R100a (v0.11.5): the window Open app starts is kept by the node's desktop as a pane, and the answer's pane id is its id.
 import { FakeUia, fakeNotepad } from "../../../pane/src/desktop/fake.ts";
 import { createNodeDesktop } from "../../../pane/src/desktop/index.ts";

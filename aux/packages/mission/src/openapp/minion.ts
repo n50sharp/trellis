@@ -7,7 +7,8 @@ import { validateAppUrl } from "./url.ts";
 import { AUTO_OPEN_TAB_TOTAL_MS, AUTO_OPEN_TAB_WAIT_MS, browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "./auto.ts";
 
 export interface OpenAppPanes {
-  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string> }): Promise<{ pane: { pane_id: string; title?: string } }>;
+  /** trellisOnly (D65): an explicit Trellis-browser open; a node controller wrapped with the add-on's tabs must not turn it into a real tab. */
+  open(p: { agentId: string; sessionId?: string; url: string; stamp?: Record<string, string>; trellisOnly?: boolean }): Promise<{ pane: { pane_id: string; title?: string; source?: string } }>;
   close(paneId: string, reason: string): Promise<void>;
 }
 
@@ -187,14 +188,17 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           if (typeof open.mission_id === "string") stamp.mission_id = open.mission_id;
           if (typeof open.by === "string") stamp.opened_by = open.by;
           if (open.canvas === "main" || open.canvas === "second") stamp.in_canvas = open.canvas;
-          const opened = await panes.open({ agentId, url: v.value.url, stamp });
+          // D65: this path is always Trellis's own browser (unticked box, or the real tab did not work), so say so explicitly
+          const opened = await panes.open({ agentId, url: v.value.url, stamp, trellisOnly: true });
+          // opened_in says what really happened: a controller that still handed back an add-on tab (x-... / browser_ext) is the real browser
+          const realTab = opened.pane.source === "browser_ext" || /^x-\d+-/.test(opened.pane.pane_id);
           const finalTitle = typeof opened.pane.title === "string" && opened.pane.title.trim() ? opened.pane.title : title;
           return void (await reply({
             pane_id: opened.pane.pane_id,
             url: v.value.url,
             title: finalTitle,
             source: "owner_open_app",
-            ...(noExt ? {} : { opened_in: "trellis_browser" }),
+            ...(noExt && !realTab ? {} : { opened_in: realTab ? "real_browser" : "trellis_browser" }),
             ...(note ? { note } : {}),
             ...(stamp.opened_by ? { opened_by: stamp.opened_by } : {}),
           }));

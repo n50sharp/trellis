@@ -706,8 +706,15 @@ async function extRig(wrap: ((ext: ReturnType<typeof createBrowserExt>) => unkno
     await until(() => sent.slice(before).some((m) => m.payload.request_id === id), `answer to ${id}`);
     return sent.slice(before).find((m) => m.payload.request_id === id)!.payload.pane_op_result;
   };
+  const askOpenApp = async (open_app: Record<string, unknown>): Promise<any> => {
+    const id = `oa${++n}`;
+    const before = sent.length;
+    for (const s of subs) s({ from: "ov", envelope: { kind: "terminal.run", sender: "ov", payload: { request_id: id, open_app } } } as never);
+    await until(() => sent.slice(before).some((m) => m.payload.request_id === id), `answer to ${id}`);
+    return sent.slice(before).find((m) => m.payload.request_id === id)!.payload.open_app_result;
+  };
   return {
-    ext, ws, ask,
+    ext, ws, ask, askOpenApp,
     attach: async (tab_id: number, title: string) => { ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id, title, url: "https://god.example.com/" } })); await until(() => ext.service.list().length > 0, "tab attached"); },
     frame: (tab_id: number, bytes: Uint8Array) => ws.send(JSON.stringify({ type: "frame", tab_id, jpeg_b64: Buffer.from(bytes).toString("base64"), w: 800, h: 600 })),
     close: async () => { ws.close(); dispose(); setNodeBrowserExt(null); srv.closeAllConnections(); await new Promise<void>((r) => srv.close(() => r())); ext.service.close(); },
@@ -767,4 +774,84 @@ test("D34: a tab whose only frame is too large is waiting (nothing re-encoded); 
     const ext = rows.find((r) => r.title === "Inbox")!;
     assert.match((await x.ask({ node: "n_eff", pane_id: ext.pane_id, kind: "screenshot" })).error.message, /first picture/);
   } finally { await x.close(); }
+});
+
+// ---- D65 (v0.11.6): Open app with the real-browser box unticked, add-on paired, through the node's wrapped pane controller ----
+test("D65: real_browser false on a paired node opens Trellis's own browser pane (not an x- tab); no real_browser still opens the real tab", async () => {
+  const openedByCtl: Array<Record<string, any>> = [];
+  const cdp = {
+    list: () => [],
+    open: async (p: Record<string, any>) => { openedByCtl.push(p); return { pane: { pane_id: "p-77", title: "Example" } }; },
+    close: async () => ({}),
+  };
+  const x = await extRig((ext) => ext.panes(cdp)); // as panes.ts hands it to createOpenAppMinion: wrapped with the extension tabs
+  const asked: string[] = [];
+  x.ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "open_tab") {
+      asked.push(m.url);
+      const tab = { tab_id: 91, title: "Example", url: m.url };
+      x.ws.send(JSON.stringify({ type: "tab_attached", tab }));
+      x.ws.send(JSON.stringify({ type: "open_tab_result", req_id: m.req_id, ok: true, tab }));
+    }
+  };
+  x.ws.send(JSON.stringify({ type: "hello", ext_version: "0.11.4", browser: "Edge", caps: ["open_tab"] }));
+  try {
+    await until(() => x.ext.paired(), "paired");
+    await new Promise((r) => setTimeout(r, 100)); // the hello with open_tab arrives
+    const own = await x.askOpenApp({ url: "https://example.org/", by: "alice", real_browser: false });
+    assert.equal(own.error, undefined);
+    assert.equal(own.opened_in, "trellis_browser");
+    assert.equal(own.pane_id, "p-77");
+    assert.deepEqual(asked, [], "no real browser tab was asked for");
+    assert.equal(openedByCtl.length, 1);
+    const real = await x.askOpenApp({ url: "https://example.org/", by: "alice" });
+    assert.equal(real.opened_in, "real_browser");
+    assert.match(real.pane_id, /^x-91-/);
+    assert.deepEqual(asked, ["https://example.org/"]);
+    assert.equal(openedByCtl.length, 1);
+  } finally { await x.close(); }
+});
+
+// ---- D65 rework: the minion page's own route (POST /mission/api/minion/open-app) through createMinionPaneHost on the wrapped controller ----
+test("D65: the minion page's open-app with real_browser false on a paired node opens Trellis's own browser pane; with no real_browser it opens the real tab", async () => {
+  const { startMinionPages } = await import("./minion_pages.ts");
+  const { createMinionPaneHost } = await import("./wire_ui_minion.ts");
+  const openedByCtl: Array<Record<string, any>> = [];
+  const cdp = {
+    list: () => [],
+    open: async (p: Record<string, any>) => { openedByCtl.push(p); return { pane: { pane_id: "p-88", title: "Example" } }; },
+    close: async () => ({}),
+  };
+  const x = await extRig((ext) => ext.panes(cdp)); // the node's controller wrapped with the extension tabs, as panes.ts hands it
+  const asked: string[] = [];
+  x.ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "open_tab") {
+      asked.push(m.url);
+      const tab = { tab_id: 92, title: "Example", url: m.url };
+      x.ws.send(JSON.stringify({ type: "tab_attached", tab }));
+      x.ws.send(JSON.stringify({ type: "open_tab_result", req_id: m.req_id, ok: true, tab }));
+    }
+  };
+  x.ws.send(JSON.stringify({ type: "hello", ext_version: "0.11.4", browser: "Edge", caps: ["open_tab"] }));
+  const host = createMinionPaneHost({ panes: x.ext.panes(cdp) as never, core: { async call() { return {} as never; } }, agent: async () => "worker" });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d65-pages-"));
+  const h = await startMinionPages({ stateDir: dir, port: 0, join: async () => ({ state: "joined" }), login: () => "sam", nodeId: async () => "minion-9", panesHost: host, canvas: { cache: { listPanes: () => [] }, handle: async () => false } as never });
+  const post = async (body: unknown) => (await fetch(`http://127.0.0.1:${h.port}/mission/api/minion/open-app`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+  try {
+    await until(() => x.ext.paired(), "paired");
+    await new Promise((r) => setTimeout(r, 100)); // the hello with open_tab arrives
+    const own = await post({ url: "https://example.org/", real_browser: false });
+    assert.equal(own.opened_in, "trellis_browser", JSON.stringify(own));
+    assert.equal(own.pane_id, "p-88");
+    assert.deepEqual(asked, [], "no real browser tab was asked for");
+    assert.equal(openedByCtl.length, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(openedByCtl[0], "trellisOnly"), false, "the marker stops at the add-on wrapper");
+    const real = await post({ url: "https://example.org/" });
+    assert.equal(real.opened_in, "real_browser");
+    assert.match(real.pane_id, /^x-92-/);
+    assert.deepEqual(asked, ["https://example.org/"]);
+    assert.equal(openedByCtl.length, 1);
+  } finally { await h.close(); await x.close(); }
 });

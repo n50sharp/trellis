@@ -304,3 +304,22 @@ test("R101a rework: openTab(url, { waitMs }) gives up on an add-on that never co
     ext.service.close();
   }
 });
+
+// ---- D65 (v0.11.6): an explicit Trellis-browser open skips the R101a auto rule, even with the add-on paired ----
+test("D65: pane open with trellisOnly goes straight to the Trellis browser on a paired add-on: no real tab, no note; without it the real tab is still tried", async () => {
+  const r = agentRig({ openTabWaitMs: 60 });
+  try {
+    r.ext.service.pair(r.ext.service.issueTicket().ticket);
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.org/", trellisOnly: true });
+    assert.equal(r.opened.length, 1);
+    assert.equal(out.pane.pane_id, "p-1");
+    assert.equal(out.snapshot, "[e1] link Home", "no add-on note: the owner asked for Trellis's own browser");
+    assert.equal(Object.prototype.hasOwnProperty.call(r.opened[0], "trellisOnly"), false, "the marker is not handed on to the controller");
+    assert.equal(r.opened[0]!.url, "https://example.org/");
+    // without the marker the add-on is tried first (it never answers here), as before
+    const auto = await r.panes.open({ agentId: "ag", url: "https://example.org/" });
+    assert.match(auto.snapshot, /^The Trellis browser add-on did not answer on /);
+  } finally {
+    r.ext.service.close();
+  }
+});
