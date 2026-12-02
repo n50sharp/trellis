@@ -1028,7 +1028,7 @@ test("D41: Watch me mounts on the minion page with this machine's mode, and watc
   assert.equal(mounted.o.getPane().frame, d.frame, "the canvas frame is told the session (postMessage)");
   d.picker.value = "n-1\0x1";
   d.picker.dispatch("change");
-  assert.equal(mounted.o.getPane(), null, "a tab attached from the owner's Chrome has no pane controller behind it");
+  assert.deepEqual({ ...mounted.o.getPane(), frame: undefined }, { pane_id: "x1", label: "My Chrome tab", source: "browser_ext", frame: undefined }, "D59: a tab attached from Chrome returns its pane with source browser_ext");
   d.picker.value = "";
   d.picker.dispatch("change");
   assert.equal(mounted.o.getPane(), null, "no pane shown, nothing to watch");
@@ -1145,4 +1145,69 @@ test("R99b: localOpenAppFetch forwards real_browser true to /mission/api/minion/
 
   await f("/mission/api/missions/local/open-app", { method: "POST", body: JSON.stringify({ node_id: "n1", url: "https://mail.example/" }) });
   assert.deepEqual(posts[1], { url: "/mission/api/minion/open-app", body: { url: "https://mail.example/", title: "Mail" } });
+});
+
+test("D59 & D60: minion page Watch/Learn works on a browser_ext pane and matches overlord button highlights", async () => {
+  const { mountOpenApp } = await import("./open-app.mjs");
+  const { mountLearn } = await import("./learn.mjs");
+  const d = makeDom();
+  const panes = [
+    { pane_id: "x-42-tab", title: "Attached Tab", url: "https://app.example/", source: "browser_ext" },
+    { pane_id: "p-local", title: "Local App", url: "http://127.0.0.1:3000", source: "owner_open_app" },
+  ];
+  const f = fakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: FLOW }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", panes } }),
+    "GET /mission/api/minion/mode": () => ({ status: 200, body: { mode: "advisor", label: "Apprentice", mission_id: "m-1", rule: "r", run_approval: false } }),
+    "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [] } }),
+    "GET /mission/api/browser/learn/status": () => ({ status: 200, body: { attached: true, api: { learning: false, session: null }, rec: { recording: false, session: null } } }),
+    "POST /mission/api/browser/learn/rec/start": (b) => ({ status: 200, body: { session: { id: "lr-ext", name: b.name, state: "recording", steps: 0, secrets: 0 } } }),
+    "POST /mission/api/browser/learn/api/start": () => ({ status: 200, body: { session: { id: "la-ext", pane_id: "x-42-tab", state: "learning" } } }),
+    "POST /mission/api/browser/learn/rec/stop": () => ({ status: 200, body: { skill: { id: "s1", title: "Attached Tab: task", name: "task", app: { name: "Attached Tab", origin: "https://app.example" }, steps: 1 } } }),
+    "POST /mission/api/browser/learn/api/stop": () => ({ status: 200, body: { endpoints: [] } }),
+    "POST /mission/api/learn/start": (b) => ({ status: 200, body: { session: { id: "lr-loc", name: b.name, steps: 0, secrets: 0 } } }),
+    "POST /mission/api/learn/api/start": () => ({ status: 200, body: { session: { id: "la-loc", pane_id: "p-local" } } }),
+  });
+
+  const page = mountMinionOperate({
+    doc: d.doc,
+    fetch: f,
+    pollMs: 0,
+    mountOpenApp: (doc, slot, o) => mountOpenApp(doc, slot, o),
+    mountLearn: (doc, slot, o) => mountLearn(doc, slot, { ...o, pollMs: 0 }),
+  });
+  await page.ready;
+  await new Promise((r) => setTimeout(r, 0));
+
+  // D60: Open app button is plain until clicked, btn-primary while open, plain when closed
+  const openBtn = d.openSlot.querySelector(".open-app-btn");
+  assert.equal(openBtn.classList.contains("btn-primary"), false, "Open app starts plain");
+  openBtn.click();
+  assert.equal(openBtn.classList.contains("btn-primary"), true, "Open app highlighted while open");
+  d.openSlot.querySelector(".open-app-cancel").click();
+  assert.equal(openBtn.classList.contains("btn-primary"), false, "Open app plain when closed");
+
+  // D59: browser_ext pane selected -> Watch/Learn calls /mission/api/browser/learn/rec/start + api/start and highlights
+  const learnBtn = d.learnSlot.querySelector(".learn-toggle");
+  assert.equal(learnBtn.classList.contains("btn-primary"), false, "Watch/Learn starts plain");
+  learnBtn.click();
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/browser/learn/rec/start" && c.body.pane_id === "x-42-tab"));
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/browser/learn/api/start" && c.body.pane_id === "x-42-tab"));
+  assert.equal(learnBtn.classList.contains("btn-primary"), true, "Watch/Learn highlighted while recording");
+  assert.equal(learnBtn.classList.contains("learn-live"), true, "Watch/Learn has learn-live while recording");
+
+  // Stop recording -> returns to review; dismiss review, switch to local pane -> uses /mission/api/learn/start
+  d.learnSlot.querySelector(".learn-stop").click();
+  await new Promise((r) => setTimeout(r, 20));
+  d.learnSlot.querySelector(".learn-review-dismiss")?.click();
+  d.learnSlot.querySelector(".learn-toggle").click(); // close panel
+  d.picker.value = "n-1\0p-local";
+  d.picker.dispatch("change");
+  await new Promise((r) => setTimeout(r, 20));
+  learnBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(f.calls.some((c) => c.url === "/mission/api/learn/start" && c.body.pane_id === "p-local"), "local pane keeps old path");
+  page.close();
 });

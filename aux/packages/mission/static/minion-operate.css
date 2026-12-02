@@ -546,6 +546,19 @@ body {
     min-height: 100vh;
     overflow: auto;
   }
+  .canvas-bar {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .canvas-controls {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    flex: 1 1 100%;
+  }
+  .canvas-controls .btn {
+    white-space: nowrap;
+  }
 
   .topbar,
   .stepsbar {

@@ -500,14 +500,17 @@ test("R94: Watch/Learn button is plain at mount, highlighted with aria-pressed=t
   assert.equal(toggle.classList.contains("learn-live"), true);
   assert.equal(toggle.getAttribute("aria-pressed"), "true");
 
-  // Stop -> plain again and aria-pressed="false"
+  // Stop -> not live (aria-pressed="false"), highlighted while review panel stays open, plain once closed
   q(f.slot, ".learn-stop").click();
   await flush();
   await flush();
   await flush();
-  assert.equal(isHighlighted(), false, "plain after Stop");
   assert.equal(toggle.classList.contains("learn-live"), false);
   assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  assert.equal(isHighlighted(), true, "D61: highlighted while panel is open");
+  toggle.click();
+  await flush();
+  assert.equal(isHighlighted(), false, "plain after panel closed");
 
   // Start again, then simulate session ending on the server (refresh finds no live session)
   const f2 = fixture({ mode: "advisor", failStepStart: true });
@@ -524,8 +527,11 @@ test("R94: Watch/Learn button is plain at mount, highlighted with aria-pressed=t
   f2.server.apiSession = null;
   await f2.handle.refresh();
   await flush();
-  assert.equal(t2.classList.contains("btn-primary"), false, "plain after session-ended refresh");
+  assert.equal(t2.classList.contains("learn-live"), false, "not live after session-ended refresh");
   assert.equal(t2.getAttribute("aria-pressed"), "false");
+  t2.click();
+  await flush();
+  assert.equal(t2.classList.contains("btn-primary"), false, "plain after panel closed");
 });
 
 test("R94: step-recording poll clears highlight when state !== 'recording' or GET returns E_NOT_FOUND", async () => {
@@ -560,8 +566,11 @@ test("R94: step-recording poll clears highlight when state !== 'recording' or GE
   assert.equal(f1.handle.state().recording, null, "recording cleared on E_NOT_FOUND");
   assert.equal(cleared1.includes(1), true, "step poll timer cleared");
   assert.deepEqual(f1.told.at(-1), { m: { type: "trellis-learn", session: "lr-1", on: false }, origin: "http://ui" });
-  assert.equal(t1.classList.contains("btn-primary"), false, "plain after E_NOT_FOUND");
+  assert.equal(t1.classList.contains("learn-live"), false, "not live after E_NOT_FOUND");
   assert.equal(t1.getAttribute("aria-pressed"), "false");
+  t1.click();
+  await flush();
+  assert.equal(t1.classList.contains("btn-primary"), false, "plain after panel closed");
 
   // Case 2: poll returns state: "saved" (non-recording state)
   const timers2 = [];
@@ -586,8 +595,11 @@ test("R94: step-recording poll clears highlight when state !== 'recording' or GE
   assert.equal(f2.handle.state().recording, null, "recording cleared when state !== 'recording'");
   assert.equal(cleared2.includes(1), true, "step poll timer cleared");
   assert.deepEqual(f2.told.at(-1), { m: { type: "trellis-learn", session: "lr-1", on: false }, origin: "http://ui" });
-  assert.equal(t2.classList.contains("btn-primary"), false, "plain after state !== 'recording'");
+  assert.equal(t2.classList.contains("learn-live"), false, "not live after state !== 'recording'");
   assert.equal(t2.getAttribute("aria-pressed"), "false");
+  t2.click();
+  await flush();
+  assert.equal(t2.classList.contains("btn-primary"), false, "plain after panel closed");
 });
 
 test("R97: with alwaysShow the slot is visible in every mode and can start/stop; without it only in advisor mode", async () => {
@@ -626,4 +638,137 @@ test("R97: with alwaysShow the slot is visible in every mode and can start/stop;
   assert.equal(q(fNoPane.slot, ".learn-panel").hidden, false);
   assert.match(q(fNoPane.slot, ".learn-app").textContent, /Open an app on this machine in the canvas first/);
   assert.equal(q(fNoPane.slot, ".learn-start-btn").disabled, true);
+});
+
+test("D60 & D61: Watch/Learn button uses btn-small, is highlighted (btn-primary) while its panel is open or recording, and plain when closed", async () => {
+  const f = fixture({ mode: "advisor", pane: null });
+  await flush();
+  const toggle = q(f.slot, ".learn-toggle");
+  assert.equal(toggle.classList.contains("btn-small"), true, "uses btn-small like Open app");
+  assert.equal(toggle.classList.contains("btn-primary"), false, "plain at mount");
+  toggle.click();
+  await flush();
+  assert.equal(q(f.slot, ".learn-panel").hidden, false);
+  assert.equal(toggle.classList.contains("btn-primary"), true, "highlighted while open");
+  assert.equal(toggle.classList.contains("learn-live"), false, "not learn-live when only open");
+  toggle.click();
+  await flush();
+  assert.equal(q(f.slot, ".learn-panel").hidden, true);
+  assert.equal(toggle.classList.contains("btn-primary"), false, "plain when closed");
+  f.handle.destroy();
+});
+
+test("D59: Watch/Learn on a browser_ext pane uses /mission/api/browser/learn/* for start, poll, stop, cancel and review", async () => {
+  const calls = [];
+  const server = {
+    recSession: null,
+    apiSession: null,
+    nextSteps: 2,
+    skills: [],
+    review: null,
+  };
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+    if (url.endsWith("/learn/skills")) return json(200, { skills: server.skills });
+    if (url.endsWith("/assist/learn-reviews")) {
+      return json(200, { messages: server.review ? [{ msg_id: `lr-${server.review.id}`, role: "agent", text: "Review", at: server.review.at, review: server.review }] : [] });
+    }
+    if (url.endsWith("/assist/learn-review") && method === "POST") {
+      if (body.action === "keep") server.review.ops[0].choice = "keep";
+      if (body.action === "save") {
+        server.review.state = "saved";
+        server.review.saved = { kept: 1, message: "Saved 1 learned op." };
+      }
+      return json(200, { review: server.review });
+    }
+    if (url.includes("/browser/learn/status")) {
+      return json(200, {
+        attached: true,
+        pane_id: "x-11-abc",
+        mode: "advisor",
+        api: { learning: Boolean(server.apiSession), session: server.apiSession },
+        rec: { recording: Boolean(server.recSession), session: server.recSession },
+      });
+    }
+    if (url.endsWith("/browser/learn/rec/start") && method === "POST") {
+      server.recSession = { id: "lr-ext-1", name: body.name, state: "recording", steps: 0, secrets: 0, pane_id: body.pane_id };
+      return json(200, { session: server.recSession });
+    }
+    if (url.endsWith("/browser/learn/api/start") && method === "POST") {
+      server.apiSession = { id: "la-ext-1", pane_id: body.pane_id, app: { name: body.app_name || "Chrome tab" }, state: "learning" };
+      return json(200, { session: server.apiSession });
+    }
+    if (url.endsWith("/browser/learn/rec/stop") && method === "POST") {
+      server.recSession = null;
+      if (body.save === false) return json(200, { session: { state: "discarded" } });
+      const skill = { id: "learned-tab-task", title: "Chrome tab: task", name: "task", app: { name: "Chrome tab", origin: "https://ex" }, steps: 2 };
+      server.skills = [skill];
+      return json(200, { skill });
+    }
+    if (url.endsWith("/browser/learn/api/stop") && method === "POST") {
+      server.apiSession = null;
+      server.review = {
+        id: "rev-ext-1",
+        session_id: "la-ext-1",
+        at: "2026-12-02T00:00:00Z",
+        state: "pending",
+        app: { name: "Chrome tab", origin: "https://ex" },
+        ops: [{ id: "op-1", title: "List items", choice: "drop", verify: { state: "works" }, takes: [] }],
+        seen_not_saved: [],
+      };
+      return json(200, { review_id: "rev-ext-1" });
+    }
+    return json(404, { error: { message: "nope" } });
+  };
+  const timers = [];
+  const handle = mountLearn(doc, slot, {
+    fetch,
+    alwaysShow: true,
+    missionId: () => "minion",
+    getPane: () => ({ pane_id: "x-11-abc", label: "Chrome tab", source: "browser_ext" }),
+    pollMs: 0,
+    setInterval: (fn) => { timers.push(fn); return timers.length; },
+    clearInterval: () => {},
+  });
+  await flush();
+
+  const toggle = q(slot, ".learn-toggle");
+  toggle.click();
+  await flush();
+  await flush();
+
+  const recStart = calls.find((c) => c.url === "/mission/api/browser/learn/rec/start");
+  const apiStart = calls.find((c) => c.url === "/mission/api/browser/learn/api/start");
+  assert.ok(recStart, "calls browser/learn/rec/start");
+  assert.equal(recStart.body.pane_id, "x-11-abc");
+  assert.ok(apiStart, "calls browser/learn/api/start");
+  assert.equal(apiStart.body.pane_id, "x-11-abc");
+  assert.equal(calls.some((c) => c.url.endsWith("/learn/start")), false, "does not call local /learn/start");
+  assert.equal(toggle.classList.contains("btn-primary"), true);
+  assert.equal(toggle.classList.contains("learn-live"), true);
+
+  // Stop -> browser/learn/rec/stop + browser/learn/api/stop -> review card opens
+  q(slot, ".learn-stop").click();
+  await flush();
+  await flush();
+  await flush();
+  assert.ok(calls.some((c) => c.url === "/mission/api/browser/learn/rec/stop" && c.body.save === true));
+  assert.ok(calls.some((c) => c.url === "/mission/api/browser/learn/api/stop" && c.body.pane_id === "x-11-abc"));
+  assert.equal(q(slot, ".learn-review-card").hidden, false, "review card opens");
+
+  // Keep op + Save review works
+  q(slot, ".learn-op-keep").click();
+  await flush();
+  q(slot, ".learn-review-save").click();
+  await flush();
+  await flush();
+  assert.ok(calls.some((c) => c.url === "/mission/api/assist/learn-review" && c.body.action === "save"));
+  assert.equal(q(slot, ".learn-review-card").hidden, true);
+  handle.destroy();
 });

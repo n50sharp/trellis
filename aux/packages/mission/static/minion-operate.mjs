@@ -517,6 +517,7 @@ export function mountMinionOperate(opts = {}) {
     chosenNone = !selected;
     shareMain(selected);
     paintCanvas();
+    void learnHandle?.refresh?.();
   });
 
   if (dom.openSlot && opts.mountOpenApp && doFetch) {
@@ -530,8 +531,8 @@ export function mountMinionOperate(opts = {}) {
     });
   }
 
-  // R97: Watch/Learn is always shown on the minion page (even when no mission is running or in Operator/Supervisor mode).
-  // Only an app opened on THIS machine can be watched: a tab the owner attached from his own Chrome has no pane controller behind it.
+  // R97/D59: Watch/Learn is always shown on the minion page (even when no mission is running or in Operator/Supervisor mode).
+  // Attached Chrome tabs (source "browser_ext") use /mission/api/browser/learn/*; local panes use /mission/api/learn/*.
   let learnHandle = null;
   if (dom.learnSlot && opts.mountLearn && doFetch) {
     learnHandle = opts.mountLearn(doc, dom.learnSlot, {
@@ -541,8 +542,8 @@ export function mountMinionOperate(opts = {}) {
       alwaysShow: true,
       getPane: () => {
         const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
-        if (!p || p.source === "browser_ext") return null;
-        return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, frame: dom.frame };
+        if (!p) return null;
+        return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, ...(p.source ? { source: p.source } : {}), frame: dom.frame };
       },
     });
   }

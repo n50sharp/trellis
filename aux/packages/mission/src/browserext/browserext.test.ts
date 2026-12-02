@@ -427,3 +427,44 @@ test("D36: shot asks the extension for one picture at the given quality; an erro
     await r.close();
   }
 });
+
+test("D59: /mission/api/browser/learn/* accepts page-session requests with pane_id (no add-on token)", async () => {
+  const r = await rig();
+  const seen: string[] = [];
+  r.svc.setLearnHandler({
+    status: (paneId) => { seen.push(`status:${paneId}`); return { attached: true, pane_id: paneId, mode: "advisor", api: { learning: false, session: null }, rec: { recording: false, session: null }, approvals: [] }; },
+    startApi: async (paneId, appName) => { seen.push(`startApi:${paneId}:${appName ?? ""}`); return { session: { id: "la-1", pane_id: paneId } }; },
+    stopApi: async (paneId) => { seen.push(`stopApi:${paneId}`); return { endpoints: [] }; },
+    startRec: async (paneId, name, appName) => { seen.push(`startRec:${paneId}:${name}:${appName ?? ""}`); return { session: { id: "lr-1", name, state: "recording" } }; },
+    stopRec: async (paneId, save) => { seen.push(`stopRec:${paneId}:${String(save)}`); return { skill: { id: "s-1", title: "Skill" } }; },
+    decideApproval: () => true,
+  });
+  try {
+    const x = await fakeExt(r);
+    x.attach(77, "Example", "https://example.com/");
+    await x.until(() => r.svc.list().length === 1);
+    const paneId = r.svc.list()[0]!.pane_id;
+
+    const stRes = await fetch(`http://${r.base}/mission/api/browser/learn/status?pane_id=${encodeURIComponent(paneId)}`);
+    assert.equal(stRes.status, 200);
+    const recStart = await post(r.base, "/mission/api/browser/learn/rec/start", { pane_id: paneId, name: "Do thing", app_name: "Example" });
+    assert.equal(recStart.status, 200);
+    const apiStart = await post(r.base, "/mission/api/browser/learn/api/start", { pane_id: paneId, app_name: "Example" });
+    assert.equal(apiStart.status, 200);
+    const recStop = await post(r.base, "/mission/api/browser/learn/rec/stop", { pane_id: paneId, save: true });
+    assert.equal(recStop.status, 200);
+    const apiStop = await post(r.base, "/mission/api/browser/learn/api/stop", { pane_id: paneId });
+    assert.equal(apiStop.status, 200);
+
+    assert.deepEqual(seen, [
+      `status:${paneId}`,
+      `startRec:${paneId}:Do thing:Example`,
+      `startApi:${paneId}:Example`,
+      `stopRec:${paneId}:true`,
+      `stopApi:${paneId}`,
+    ]);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});

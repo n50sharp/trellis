@@ -90,7 +90,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   let unsubMode = null;
 
   const root = el(doc, "span", "learn");
-  const toggle = el(doc, "button", "btn sm learn-toggle", "Watch/Learn");
+  const toggle = el(doc, "button", "btn btn-small learn-toggle", "Watch/Learn");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-pressed", "false");
@@ -464,7 +464,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     toggle.setAttribute("aria-expanded", String(st.open && visible));
     toggle.setAttribute("aria-pressed", String(live));
     panel.hidden = !(st.open && visible);
-    toggle.className = `btn sm learn-toggle${live ? " btn-primary learn-live" : ""}`;
+    toggle.className = `btn btn-small learn-toggle${live ? " btn-primary learn-live" : st.open ? " btn-primary" : ""}`;
     toggle.textContent = live ? "Watching/Learning…" : "Watch/Learn";
     toggle.disabled = st.busy || st.apiBusy;
     const pane = paneNow();
@@ -545,15 +545,22 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
+  const isExtPane = (p) => p?.source === "browser_ext";
+
   async function refreshApiStatus() {
     if (!doFetch || destroyed || !isVisible()) return;
     const pane = paneNow();
     try {
-      const qs = pane?.pane_id ? `?pane_id=${encodeURIComponent(pane.pane_id)}` : "";
-      const data = await api(doFetch, `${apiBase}/learn/api/status${qs}`);
-      const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
-      const match = pane?.pane_id ? sessions.find((s) => s.pane_id === pane.pane_id) : sessions[0];
-      st.apiRec = match || null;
+      if (isExtPane(pane)) {
+        const data = await api(doFetch, `${apiBase}/browser/learn/status?pane_id=${encodeURIComponent(pane.pane_id)}`);
+        st.apiRec = data?.api?.learning && data?.api?.session ? { ...data.api.session, source: "browser_ext" } : null;
+      } else {
+        const qs = pane?.pane_id ? `?pane_id=${encodeURIComponent(pane.pane_id)}` : "";
+        const data = await api(doFetch, `${apiBase}/learn/api/status${qs}`);
+        const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+        const match = pane?.pane_id ? sessions.find((s) => s.pane_id === pane.pane_id) : sessions[0];
+        st.apiRec = match || null;
+      }
       if (!st.apiRec) endApiTimer();
     } catch {
       // keep current badge state
@@ -756,8 +763,9 @@ export function mountLearn(doc, slot, ctx = {}) {
   async function pollRec() {
     if (!st.rec || !doFetch || destroyed) return;
     try {
-      const data = await api(doFetch, `${apiBase}/learn/${encodeURIComponent(st.rec.id)}`);
-      const s = data?.session;
+      const s = isExtPane(st.rec)
+        ? await api(doFetch, `${apiBase}/browser/learn/status?pane_id=${encodeURIComponent(st.rec.pane_id)}`).then((d) => (d?.rec?.recording ? d.rec.session : null))
+        : (await api(doFetch, `${apiBase}/learn/${encodeURIComponent(st.rec.id)}`))?.session;
       if (!s || s.state !== "recording") {
         endStepRec();
         return;
@@ -799,15 +807,18 @@ export function mountLearn(doc, slot, ctx = {}) {
     st.editingOp = "";
     render();
 
+    const ext = isExtPane(pane);
     const apiBody = { pane_id: pane.pane_id, ...(pane.label ? { app_name: pane.label } : {}) };
     const [stepRes, apiRes] = await Promise.allSettled([
-      api(doFetch, `${apiBase}/learn/start`, { method: "POST", body: JSON.stringify({ name, pane_id: pane.pane_id }) }),
-      api(doFetch, `${apiBase}/learn/api/start`, { method: "POST", body: JSON.stringify(apiBody) }),
+      ext
+        ? api(doFetch, `${apiBase}/browser/learn/rec/start`, { method: "POST", body: JSON.stringify({ pane_id: pane.pane_id, name, ...(pane.label ? { app_name: pane.label } : {}) }) })
+        : api(doFetch, `${apiBase}/learn/start`, { method: "POST", body: JSON.stringify({ name, pane_id: pane.pane_id }) }),
+      api(doFetch, `${apiBase}${ext ? "/browser/learn/api/start" : "/learn/api/start"}`, { method: "POST", body: JSON.stringify(apiBody) }),
     ]);
 
     if (stepRes.status === "fulfilled") {
       const s = stepRes.value.session;
-      st.rec = { id: s.id, name: s.name, steps: 0, secrets: 0, pane_id: pane.pane_id, frame: pane.frame };
+      st.rec = { id: s.id, name: s.name, steps: 0, secrets: 0, pane_id: pane.pane_id, ...(ext ? { source: "browser_ext" } : {}), frame: pane.frame };
       tellCanvas(s.id, true);
       if (startTimer) {
         recTimer = startTimer(() => void pollRec(), 1000);
@@ -815,7 +826,7 @@ export function mountLearn(doc, slot, ctx = {}) {
       }
     }
     if (apiRes.status === "fulfilled") {
-      st.apiRec = apiRes.value.session;
+      st.apiRec = ext ? { ...apiRes.value.session, source: "browser_ext" } : apiRes.value.session;
       if (startTimer && pollMs > 0 && apiTimer === null) {
         apiTimer = startTimer(() => void refreshApiStatus().then(() => { if (!destroyed) render(); }), Math.min(pollMs, 2000));
         if (typeof apiTimer === "object") apiTimer?.unref?.();
@@ -852,7 +863,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     if (rec) {
       try {
         await pollRec();
-        const data = await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: true }) });
+        const data = isExtPane(rec)
+          ? await api(doFetch, `${apiBase}/browser/learn/rec/stop`, { method: "POST", body: JSON.stringify({ pane_id: rec.pane_id, save: true }) })
+          : await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: true }) });
         stepSkill = data?.skill || null;
       } catch (e) {
         stepErr = e;
@@ -865,10 +878,12 @@ export function mountLearn(doc, slot, ctx = {}) {
 
     if (apiRec) {
       try {
-        const data = await api(doFetch, `${apiBase}/learn/api/stop`, {
-          method: "POST",
-          body: JSON.stringify({ session_id: apiRec.id, pane_id: apiRec.pane_id }),
-        });
+        const data = isExtPane(apiRec)
+          ? await api(doFetch, `${apiBase}/browser/learn/api/stop`, { method: "POST", body: JSON.stringify({ pane_id: apiRec.pane_id }) })
+          : await api(doFetch, `${apiBase}/learn/api/stop`, {
+              method: "POST",
+              body: JSON.stringify({ session_id: apiRec.id, pane_id: apiRec.pane_id }),
+            });
         if (data?.review_id || (Array.isArray(data?.endpoints) && data.endpoints.length > 0)) {
           const msgs = await fetchReviews();
           const match = msgs.find((m) => m?.review && (m.review.id === data?.review_id || m.review.session_id === apiRec.id));
@@ -922,7 +937,11 @@ export function mountLearn(doc, slot, ctx = {}) {
     render();
     if (rec) {
       try {
-        await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: false }) });
+        if (isExtPane(rec)) {
+          await api(doFetch, `${apiBase}/browser/learn/rec/stop`, { method: "POST", body: JSON.stringify({ pane_id: rec.pane_id, save: false }) });
+        } else {
+          await api(doFetch, `${apiBase}/learn/${encodeURIComponent(rec.id)}/stop`, { method: "POST", body: JSON.stringify({ save: false }) });
+        }
       } catch {
         // already gone on the server: fine
       }
@@ -932,10 +951,14 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
     if (apiRec) {
       try {
-        await api(doFetch, `${apiBase}/learn/api/stop`, {
-          method: "POST",
-          body: JSON.stringify({ session_id: apiRec.id, pane_id: apiRec.pane_id }),
-        });
+        if (isExtPane(apiRec)) {
+          await api(doFetch, `${apiBase}/browser/learn/api/stop`, { method: "POST", body: JSON.stringify({ pane_id: apiRec.pane_id }) });
+        } else {
+          await api(doFetch, `${apiBase}/learn/api/stop`, {
+            method: "POST",
+            body: JSON.stringify({ session_id: apiRec.id, pane_id: apiRec.pane_id }),
+          });
+        }
       } catch {
         // already gone on the server: fine
       }
