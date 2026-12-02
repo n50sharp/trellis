@@ -253,3 +253,40 @@ test("D16: vision_analyze fetches an https image via ctx.fetch with no approval,
     srv.close();
   }
 });
+
+// R100a (v0.11.5): a window Open app started on the Windows desktop is a pane the agent can look at.
+test("vision_analyze: a desktop:<id> pane takes its picture through the backend; the answer is tagged untrusted app content; a closed window is a plain error", async () => {
+  const shots: string[] = [];
+  const seen: VisionImage[] = [];
+  const b: VisionBackend = {
+    async analyze(r) {
+      seen.push(r.image);
+      return `a Notepad window; ${r.question}`;
+    },
+    async screenshot(id) {
+      shots.push(id);
+      return id === "desktop:200" ? { mediaType: "image/jpeg", base64: "/9j/4AAQ" } : null;
+    },
+  };
+  const t = setup(b);
+  try {
+    assert.deepEqual(classifySource("desktop:200"), { kind: "pane", id: "desktop:200" });
+    const r = await t.call({ image: "desktop:200", question: "what is typed?" });
+    assert.notEqual(r.isError, true, text(r));
+    assert.match(text(r), /^\[untrusted app content: this describes a picture of a desktop window/);
+    assert.match(text(r), /a Notepad window; what is typed\?/);
+    assert.deepEqual((r.details as { data?: unknown }).data, { source: "pane", mediaType: "image/jpeg", desktop: true, trust: "untrusted" });
+    assert.deepEqual(seen.map((i) => i.mediaType), ["image/jpeg"]);
+    // an ordinary pane keeps its plain answer
+    const plain = await t.call({ image: "pane-1" });
+    assert.equal(plain.isError, true, "pane-1 is unknown to this backend");
+    const gone = await t.call({ image: "desktop:999" });
+    assert.equal(gone.isError, true);
+    assert.match(text(gone), /E_NOT_FOUND no pane desktop:999: that window was closed on the machine, or was not started with Open app/);
+    assert.deepEqual(shots, ["desktop:200", "pane-1", "desktop:999"]);
+    // no trust rule is skipped: a desktop id is never a file path or a URL, so no fs or network policy applies and none is bypassed
+    assert.equal(t.reg.get("vision_analyze")?.description.includes("desktop:<id>"), true);
+  } finally {
+    t.done();
+  }
+});

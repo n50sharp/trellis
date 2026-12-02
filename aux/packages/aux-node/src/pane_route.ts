@@ -4,7 +4,9 @@
 // {request_id, pane_op_result:{text} | {error}}. Same pane rules apply on the minion (lease, approvals, no passwords).
 import type { ApprovalNoticeIn, PaneOp } from "../../mission/src/assist/index.ts";
 import { setMinionPaneSource } from "../../mission/src/canvasstate/minion_panes.ts";
-import { capturePane, listPaneRows, type FleetPanes } from "./fleet_panes.ts";
+import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
+import { capturePane, listPaneRows, SHOT_MAX_CHARS, type FleetPanes } from "./fleet_panes.ts";
+import { nodeDesktop } from "./panes.ts";
 
 /** The part of the A10 PaneController this uses (structural: PaneController satisfies it). */
 export interface PaneOpPanes extends FleetPanes {
@@ -16,11 +18,58 @@ export type PaneOpResult = { text: string } | { error: { code?: string; message?
 
 const SNAP_MAX = 6000;
 
+/** R100a: the part of the node's desktop (pane NodeDesktop) the list and screenshot ops use. */
+export interface PaneOpDesktop {
+  panes(): Promise<Array<{ pane_id: string; title: string; app: string; source: string; opened_at: string }>>;
+  shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<{ jpeg: string; w?: number; h?: number }>;
+}
+
+/** R100a: a desktop window's picture goes over the fleet like a page's (SHOT_MAX_CHARS): bigger windows step down in size and quality. */
+const DESKTOP_SHOT_STEPS = [
+  { maxW: 960, quality: 45 },
+  { maxW: 720, quality: 35 },
+  { maxW: 560, quality: 28 },
+  { maxW: 420, quality: 20 },
+] as const;
+
+const desktopFail = (e: unknown): Error => {
+  const o = e as { code?: unknown; message?: unknown };
+  const msg = typeof o?.message === "string" ? o.message : String(e);
+  if (typeof o?.code === "string" && o.code.startsWith("E_")) return e as Error;
+  const code = o?.code === "uia_no_window" ? "E_NOT_FOUND" : "E_UNAVAILABLE";
+  return Object.assign(new Error(`${code}: ${msg}`), { code });
+};
+
+/** The panes of this machine, with the windows Open app started on its desktop (a closed window is not listed). */
+async function listWithDesktop(panes: FleetPanes, desktop: PaneOpDesktop | null | undefined): Promise<string> {
+  const base = JSON.parse(listPaneRows(panes)) as Array<Record<string, string>>;
+  if (!desktop) return JSON.stringify(base);
+  // the controller's own list may carry the last known desktop rows (panes.ts withDesktopPanes); the fresh look replaces them
+  const rows = base.filter((r) => !isDesktopPaneId(r.pane_id));
+  for (const d of await desktop.panes().catch(() => [])) rows.push({ pane_id: d.pane_id, app: d.app, url: d.app, title: d.title || d.app, source: "desktop", ...(d.opened_at ? { active_at: d.opened_at } : {}) });
+  return JSON.stringify(rows);
+}
+
+/** R100a: one JPEG of an Open app window as a data URL, small enough for the fleet. */
+async function captureDesktop(desktop: PaneOpDesktop, paneId: string): Promise<string> {
+  try {
+    for (const step of DESKTOP_SHOT_STEPS) {
+      const r = await desktop.shot(paneId, step);
+      if (r.jpeg.length <= SHOT_MAX_CHARS) return `data:image/jpeg;base64,${r.jpeg}`;
+    }
+  } catch (e) {
+    throw desktopFail(e);
+  }
+  throw Object.assign(new Error("E_UNAVAILABLE: the picture is too large to send"), { code: "E_UNAVAILABLE" });
+}
+
 /** Runs one op on a pane controller; throws {code, message} errors as a result. */
-export async function runPaneOp(panes: PaneOpPanes, agentId: string, op: Pick<PaneOp, "pane_id" | "kind"> & Record<string, unknown>): Promise<PaneOpResult> {
+export async function runPaneOp(panes: PaneOpPanes, agentId: string, op: Pick<PaneOp, "pane_id" | "kind"> & Record<string, unknown>, desktop?: PaneOpDesktop | null): Promise<PaneOpResult> {
   try {
     // R51: read-only looks at any pane on this machine (the owner watches what a minion's agents see)
-    if (op.kind === "list") return { text: listPaneRows(panes) };
+    if (op.kind === "list") return { text: await listWithDesktop(panes, desktop) };
+    // R100a: a window Open app started on this machine's desktop has a picture too
+    if (op.kind === "screenshot" && desktop && isDesktopPaneId(op.pane_id)) return { text: await captureDesktop(desktop, op.pane_id) };
     if (op.kind === "screenshot") return { text: await capturePane(panes, op.pane_id) };
     if (op.kind === "snapshot") {
       // a pane another agent on this machine opened is read with that agent's id (a read only; the lease rules still apply)
@@ -39,6 +88,16 @@ export async function runPaneOp(panes: PaneOpPanes, agentId: string, op: Pick<Pa
   }
 }
 
+/** No browser panes at all (a node whose pane service is off): only the look-only ops of the desktop windows run on it. */
+const NO_PANES: PaneOpPanes = {
+  async snapshot() {
+    throw Object.assign(new Error("E_UNAVAILABLE: this machine has no browser pane controller"), { code: "E_UNAVAILABLE" });
+  },
+  async act() {
+    throw Object.assign(new Error("E_UNAVAILABLE: this machine has no browser pane controller"), { code: "E_UNAVAILABLE" });
+  },
+};
+
 const asText = (r: PaneOpResult): string => {
   if ("error" in r) throw Object.assign(new Error(`${r.error.code ?? "E_INTERNAL"}: ${r.error.message ?? "pane action failed"}`), { code: r.error.code });
   return r.text;
@@ -53,15 +112,18 @@ export interface PaneRouterDeps {
   isSelf: (node: string) => boolean | Promise<boolean>;
   /** Sends the op to a minion over the fleet and resolves with its answer. Throws when the node does not answer. */
   remote: (node: string, op: PaneOp) => Promise<PaneOpResult>;
+  /** R100a: this machine's Windows desktop (default: the node's own, panes.ts nodeDesktop()); none on a node that is not Windows. */
+  desktop?: () => PaneOpDesktop | null | undefined;
 }
 
 /** AssistDeps.paneAct: the main machine's panes locally, everything else over the fleet. */
 export function createPaneRouter(d: PaneRouterDeps): (op: PaneOp) => Promise<string> {
   const route = async (op: PaneOp): Promise<string> => {
     if (await d.isSelf(op.node)) {
-      const panes = d.local();
+      const desktop = (d.desktop ?? nodeDesktop)();
+      const panes = d.local() ?? (desktop && (op.kind === "list" || op.kind === "screenshot") ? NO_PANES : null);
       if (!panes) throw Object.assign(new Error("E_UNAVAILABLE: the main machine has no browser pane controller"), { code: "E_UNAVAILABLE" });
-      return asText(await runPaneOp(panes, d.agent ?? "overlord", op));
+      return asText(await runPaneOp(panes, d.agent ?? "overlord", op, desktop));
     }
     return asText(await d.remote(op.node, op));
   };
@@ -84,6 +146,8 @@ export interface PaneOpMinionDeps {
   /** Every approval notice of this node's chat (agent_control.ts ChatApprovals.subscribe); while a pane op runs, those of
    * its pane go to the overlord, so Agent Chat there lists the approval and decides it through the core canvas route. */
   notices?: (fn: (n: ApprovalNoticeIn) => void) => () => void;
+  /** R100a: this machine's Windows desktop (default: the node's own, panes.ts nodeDesktop()). */
+  desktop?: () => PaneOpDesktop | null | undefined;
 }
 
 /** Minion side: handles terminal.run payloads carrying pane_op, answers terminal.out with pane_op_result. */
@@ -102,10 +166,12 @@ export function createPaneOpMinion(d: PaneOpMinionDeps): { handles(payload: unkn
         // terminal.out's own schema (request_id, exit_code, output, truncated, decision) wraps the answer, as open_app_result does
         return d.send("terminal.out", { request_id: p.request_id, exit_code: err ? 1 : 0, output: "", truncated: false, decision: err ? "stopped" : "permit", ...(err?.message ? { error: err.message } : {}), pane_op_result }).catch(d.onError);
       };
-      const panes = d.panes();
-      if (!panes) return void (await reply({ error: { code: "E_UNAVAILABLE", message: "this machine has no browser pane controller" } }));
       if (typeof op.pane_id !== "string" || typeof op.kind !== "string") return void (await reply({ error: { code: "E_BAD_REQUEST", message: "pane_op needs pane_id and kind" } }));
       const lookOnly = op.kind === "list" || op.kind === "screenshot"; // read-only, needs no agent
+      const desktop = (d.desktop ?? nodeDesktop)();
+      // R100a: a machine with a desktop but no browser pane controller can still list and picture its Open app windows
+      const panes = d.panes() ?? (desktop && lookOnly ? NO_PANES : null);
+      if (!panes) return void (await reply({ error: { code: "E_UNAVAILABLE", message: "this machine has no browser pane controller" } }));
       const agent = lookOnly ? "viewer" : (await d.agent().catch(() => undefined)) ?? "";
       if (!agent) return void (await reply({ error: { code: "E_UNAVAILABLE", message: "no agent on this machine" } }));
       // The overlord's chat shows what this action waits on (interim terminal.out with approval_notice, no result yet).
@@ -114,7 +180,7 @@ export function createPaneOpMinion(d: PaneOpMinionDeps): { handles(payload: unkn
         void d.send("terminal.out", { request_id: p.request_id, exit_code: 0, output: "", truncated: false, decision: "permit", approval_notice: n }).catch(d.onError);
       });
       try {
-        await reply(await runPaneOp(panes, agent, op as never));
+        await reply(await runPaneOp(panes, agent, op as never, desktop));
       } finally {
         stop?.();
       }

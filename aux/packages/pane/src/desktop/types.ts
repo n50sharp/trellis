@@ -118,6 +118,13 @@ export interface UiaLaunchRequest {
   title?: string;
 }
 
+/** R100a: one picture of a window: a JPEG as base64, and its size in pixels. */
+export interface UiaShot {
+  jpeg: string;
+  w: number;
+  h: number;
+}
+
 /** What the desktop source needs of Windows UI Automation. Every call can throw a UiaError. */
 export interface UiaLayer {
   windows(): Promise<UiaWindow[]>;
@@ -133,10 +140,14 @@ export interface UiaLayer {
   apps?(): Promise<UiaStartApp[]>;
   /** R81: starts an app in the signed-in user's session and returns its new window (uia_no_window when none appeared). */
   launch?(req: UiaLaunchRequest): Promise<UiaWindow>;
+  /** R100a: one JPEG of the window (read only: it never moves, restores or clicks it). Absent on a layer that cannot take pictures. */
+  capture?(win: UiaWindow, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
   /** Starts the event recording (Invoke, Value, Selection, Toggle, ExpandCollapse, TextChanged, Focus, Name). */
   record(win: UiaWindow, onEvent: (e: UiaEvent) => void): Promise<{ stop(): Promise<void> }>;
 }
 
+export const UIA_SHOT_MAX_W = 1280;
+export const UIA_SHOT_QUALITY = 70;
 export const UIA_MAX_NODES = 500;
 export const UIA_MAX_DEPTH = 24;
 /** Default pause after each step: Calculator dropped clicks at 150 ms and was exact at 350 ms (spike section 5). */

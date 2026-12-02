@@ -148,3 +148,109 @@ test("@trellis/pane/desktop exports the launch helpers", async () => {
   const m = await import("@trellis/pane/desktop");
   for (const k of ["launchDesktopApp", "resolveDesktopApp"]) assert.equal(typeof (m as Record<string, unknown>)[k], "function", k);
 });
+
+// R100a (v0.11.5): the windows Open app started are panes of the node, with a picture.
+import { FAKE_JPEG_B64 } from "./fake.ts";
+import { UiaError } from "./types.ts";
+
+function notepadNode(extra: Partial<Parameters<typeof createNodeDesktop>[0]> = {}) {
+  const uia = new FakeUia();
+  uia.launchable["notepad.exe"] = () => fakeNotepad();
+  let t = Date.parse("2026-12-02T10:00:00Z");
+  const d = createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined, now: () => t, ...extra });
+  return { uia, d, tick: (ms: number) => void (t += ms) };
+}
+
+test("R100a: a window Open app started is a pane row (desktop:<handle>, source desktop); the row drops out when the owner closes the window", async () => {
+  const { uia, d } = notepadNode();
+  assert.deepEqual(await d.panes(), [], "nothing started, no rows");
+  const r = await d.launch!("notepad");
+  const rows = await d.panes();
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0], {
+    pane_id: `desktop:${r.window.handle}`,
+    title: "owner-notes.txt - Notepad",
+    app: "desktop:notepad",
+    source: "desktop",
+    window_query: { name: "owner-notes.txt - Notepad", process: "Notepad" },
+    opened_at: "2026-12-02T10:00:00.000Z",
+  });
+  // the owner closes it on the machine
+  uia.wins.length = 0;
+  assert.deepEqual(await d.panes(), [], "a window that is gone drops out on the next look");
+  await assert.rejects(d.shot(rows[0]!.pane_id), (e: UiaError) => e.code === "uia_no_window");
+});
+
+test("R100a: the row follows the window's title; a frame host (Calculator) is found by title, not by process", async () => {
+  const { uia, d } = notepadNode();
+  uia.launchable["calc.exe"] = () => fakeCalculator();
+  await d.launch!("notepad");
+  await d.launch!("calc");
+  uia.wins.find((w) => w.win.process === "Notepad")!.win.title = "todo.txt - Notepad";
+  const rows = await d.panes();
+  assert.equal(rows.find((r) => r.app === "desktop:notepad")?.title, "todo.txt - Notepad");
+  assert.deepEqual(rows.find((r) => r.app === "desktop:calc")?.window_query, { name: "Calculator" });
+});
+
+test("R100a: a program path shows its file name as the app, not the whole command line", async () => {
+  const { uia, d } = notepadNode();
+  uia.launchable["c:\\apps\\edge\\msedge_proxy.exe"] = () => fakeNotepad();
+  await d.launch!('"C:\\Apps\\Edge\\msedge_proxy.exe" --app-id=abc');
+  assert.equal((await d.panes())[0]!.app, "desktop:msedge_proxy");
+});
+
+test("R100a: shot takes one JPEG of a started window through the layer; only windows Open app started can be pictured", async () => {
+  const { uia, d } = notepadNode();
+  const r = await d.launch!("notepad");
+  const id = `desktop:${r.window.handle}`;
+  const s = await d.shot(id);
+  assert.equal(s.jpeg, FAKE_JPEG_B64);
+  assert.deepEqual([s.w, s.h], [1280, 720], "scaled to at most 1280 wide");
+  const small = await d.shot(id, { maxW: 640, quality: 30 });
+  assert.deepEqual([small.w, small.h], [640, 360]);
+  assert.ok(uia.calls.some((c) => c === `capture ${r.window.handle} maxW=640 q=30`), uia.calls.join("|"));
+  // the owner's other windows are not offered
+  uia.addWindow(fakeCalculator());
+  await assert.rejects(d.shot("desktop:100"), (e: UiaError) => e.code === "uia_no_window" && /Open app/.test(e.message));
+  // a minimised window says so plainly and is not restored
+  uia.wins.find((w) => w.win.handle === r.window.handle)!.minimised = true;
+  await assert.rejects(d.shot(id), /minimised/);
+});
+
+test("R100a: a layer that cannot take pictures says it needs the newer helper; no helper session is a clean error", async () => {
+  const { uia, d } = notepadNode();
+  const r = await d.launch!("notepad");
+  (uia as { capture?: unknown }).capture = undefined;
+  await assert.rejects(d.shot(`desktop:${r.window.handle}`), (e: UiaError) => e.code === "uia_not_supported" && /newer helper/.test(e.message));
+  const off = createNodeDesktop({ layer: () => undefined, platform: "win32" });
+  assert.deepEqual(await off.panes(), []);
+  assert.deepEqual(off.known(), []);
+  await assert.rejects(off.shot("desktop:1"), (e: UiaError) => e.code === "uia_no_window");
+});
+
+test("R100a: known() answers at once with the last look and starts a new look when it is old; helper trouble keeps the rows", async () => {
+  const { uia, d, tick } = notepadNode();
+  await d.launch!("notepad");
+  assert.equal(d.known().length, 1);
+  uia.wins.length = 0;
+  assert.equal(d.known().length, 1, "still the last look inside two seconds");
+  tick(3_000);
+  assert.equal(d.known().length, 1, "this call answers the old rows and starts the look");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(d.known().length, 0, "the next call sees the window gone");
+  // a node whose windows() throws keeps what it knew
+  const b = notepadNode();
+  await b.d.launch!("notepad");
+  b.uia.windows = async () => {
+    throw new UiaError("uia_unavailable", "helper stopped");
+  };
+  assert.equal((await b.d.panes()).length, 1);
+});
+
+test("R100a: a node that is not Windows has no launch and no rows", async () => {
+  const uia = new FakeUia();
+  const d = createNodeDesktop({ layer: () => uia, platform: "linux" });
+  assert.equal(d.launch, undefined);
+  assert.deepEqual(await d.panes(), []);
+  assert.deepEqual(d.known(), []);
+});

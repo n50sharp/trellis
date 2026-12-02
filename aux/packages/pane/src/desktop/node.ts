@@ -12,11 +12,25 @@ import { fileURLToPath } from "node:url";
 import { DesktopDriver, DesktopOpRunner, type DesktopOpRunnerDeps } from "./driver.ts";
 import { UiaHelperHub, startHelper, type HelperExec, type StartedHelper } from "./helper.ts";
 import { launchDesktopApp } from "./launch.ts";
-import { UiaError, type UiaLayer, type UiaWindow } from "./types.ts";
+import { UiaError, type UiaLayer, type UiaShot, type UiaWindow } from "./types.ts";
 
 /** Only a Windows node has a desktop to drive (UI Automation); a Linux or macOS node refuses cleanly. */
 export function desktopSupported(platform: string = process.platform): boolean {
   return platform === "win32";
+}
+
+/** R100a: the Open app window as a pane of this node: what the pane list and the canvas show for it. */
+export interface DesktopPaneRow {
+  /** `desktop:<window handle>`, the id Open app answered. */
+  pane_id: string;
+  /** The window's title now (it follows the app: a document name changes it). */
+  title: string;
+  /** `desktop:<name>`, as the owner typed the app (a program path shows its file name). */
+  app: string;
+  source: "desktop";
+  /** The window to give desktop_snapshot / desktop_act. */
+  window_query: { name: string; process?: string };
+  opened_at: string;
 }
 
 /** The pieces a node serves: the op runner (rung 0, `desktop:<app>` ops) and the snapshot/act driver (rungs 2 and 1). */
@@ -28,6 +42,15 @@ export interface NodeDesktop {
    * its new window. Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
    */
   launch?(name: string): Promise<{ app: string; window: UiaWindow }>;
+  /**
+   * R100a: the windows Open app started and that are still open (one look at the desktop; a window the owner closed drops out here).
+   * On a node with no desktop session the last known rows are kept (not seeing a window is not the same as it being gone).
+   */
+  panes(): Promise<DesktopPaneRow[]>;
+  /** R100a: the same rows as of the last look, at once (a sync pane list needs this); a stale list starts a new look in the background. */
+  known(): DesktopPaneRow[];
+  /** R100a: one JPEG of a window Open app started, as base64. Only those windows: never an arbitrary window of the owner. */
+  shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
   /** Refreshes the node's learned ops (its skills folder), called before an op list or call. */
   refresh?(): Promise<void>;
   close(): Promise<void>;
@@ -36,24 +59,92 @@ export interface NodeDesktop {
 export interface NodeDesktopOptions extends DesktopOpRunnerDeps {
   /** Default: process.platform. A node where desktopSupported(platform) is false gets no `launch`. */
   platform?: string;
+  /** R100a: the clock for opened_at and for how old the known() rows may get (tests). */
+  now?: () => number;
   refresh?: () => Promise<void>;
   close?: () => Promise<void>;
 }
 
 /** One runner and one driver over the same layer, gate, approval and recorder. */
 export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
-  const { refresh, close, platform, ...deps } = o;
+  const { refresh, close, platform, now = Date.now, ...deps } = o;
+  // R100a: the windows Open app started (pane id -> window and what the pane list says about it)
+  const opened = new Map<string, { window: UiaWindow; row: DesktopPaneRow }>();
+  let lastLook = 0;
+  let looking: Promise<void> | undefined;
+  const rows = (): DesktopPaneRow[] => [...opened.values()].map((e) => ({ ...e.row, window_query: { ...e.row.window_query } }));
+  const look = (): Promise<void> => {
+    if (!looking) {
+      looking = (async () => {
+        try {
+          const layer = await deps.layer();
+          if (!layer) return;
+          const wins = await layer.windows();
+          for (const [id, e] of opened) {
+            const w = wins.find((x) => x.handle === e.window.handle && x.pid === e.window.pid);
+            if (!w) opened.delete(id);
+            else if (w.title && w.title !== e.row.title) e.row.title = w.title;
+          }
+        } catch {
+          /* could not look: keep what is known */
+        } finally {
+          lastLook = now();
+          looking = undefined;
+        }
+      })();
+    }
+    return looking;
+  };
   const launch = desktopSupported(platform)
     ? async (name: string) => {
         const layer = await deps.layer();
         if (!layer) throw new UiaError("uia_unavailable", "this node has no Windows desktop session to start an app in (the UI Automation helper is not running in the owner's session)");
-        return launchDesktopApp(layer, name);
+        const r = await launchDesktopApp(layer, name);
+        // R100a: keep the window as a pane. The query is the one Open app answers (a frame host's title finds the window, not its process).
+        const typed = name.trim().toLowerCase();
+        const w = r.window;
+        const title = w.title && w.title.trim() ? w.title : r.app;
+        const frame = /^applicationframehost$/i.test(w.process);
+        const pane_id = `desktop:${w.handle}`;
+        opened.set(pane_id, {
+          window: { ...w },
+          row: {
+            pane_id,
+            title,
+            app: `desktop:${/[\\/:"]/.test(typed) ? r.app.toLowerCase() : typed}`,
+            source: "desktop",
+            window_query: { name: title, ...(w.process && !frame ? { process: w.process } : {}) },
+            opened_at: new Date(now()).toISOString(),
+          },
+        });
+        return r;
       }
     : undefined;
   return {
     runner: new DesktopOpRunner(deps),
     driver: new DesktopDriver(deps),
     ...(launch ? { launch } : {}),
+    async panes() {
+      if (opened.size) await look();
+      return rows();
+    },
+    known() {
+      if (opened.size && !looking && now() - lastLook > 2_000) void look();
+      return rows();
+    },
+    async shot(paneId, opts = {}) {
+      const e = opened.get(paneId);
+      if (!e) throw new UiaError("uia_no_window", `no desktop window ${paneId} was started by Open app (or it was closed)`);
+      const layer = await deps.layer();
+      if (!layer) throw new UiaError("uia_unavailable", "this node has no Windows desktop session to take a picture in");
+      if (!layer.capture) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot take pictures (it needs the newer helper)");
+      const w = (await layer.windows()).find((x) => x.handle === e.window.handle && x.pid === e.window.pid);
+      if (!w) {
+        opened.delete(paneId);
+        throw new UiaError("uia_no_window", "that window was closed on the machine");
+      }
+      return layer.capture(w, opts);
+    },
     ...(refresh ? { refresh } : {}),
     async close() {
       await close?.();

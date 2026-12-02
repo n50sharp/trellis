@@ -205,3 +205,59 @@ test("a launch never asks for run-as, and only a command line (R98) gets an argu
   assert.match(ps, /'apps'\s*\{[^}]*Get-StartApps/);
   assert.match(ps, /'launch'\s*\{[^}]*LaunchApp/);
 });
+
+// R100a (v0.11.5): the read-only `capture` op, a JPEG of one window.
+import { spawnSync } from "node:child_process";
+import { FAKE_JPEG_B64 } from "./fake.ts";
+
+test("capture: sends the window and the size, reads {jpeg,w,h} back; a helper without the op says it needs the newer one", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: { m: string; p: Record<string, unknown> }[] = [];
+  const s = standIn(port, "t", (m, p) => {
+    seen.push({ m, p });
+    if (m === "capture" && p["handle"] === "5") return { jpeg: FAKE_JPEG_B64, w: 1280, h: 720 };
+    if (m === "capture" && p["handle"] === "6") throw new UiaError("uia_failed", "unknown method capture");
+    if (m === "capture" && p["handle"] === "7") throw new UiaError("uia_failed", "the window is minimised; restore it on the machine to see it");
+    if (m === "capture") return { w: 1, h: 1 };
+    return null;
+  });
+  const c = await hub.helper(2000);
+  const win = (handle: string) => ({ handle, title: "", className: "", pid: 1, process: "" });
+  assert.deepEqual(await c.capture(win("5")), { jpeg: FAKE_JPEG_B64, w: 1280, h: 720 });
+  await c.capture(win("5"), { maxW: 640, quality: 30 });
+  assert.deepEqual(seen.map((x) => x.p), [{ handle: "5", maxW: 1280, quality: 70 }, { handle: "5", maxW: 640, quality: 30 }]);
+  await assert.rejects(c.capture(win("6")), (e: UiaError) => e.code === "uia_not_supported" && /newer helper/.test(e.message));
+  await assert.rejects(c.capture(win("7")), (e: UiaError) => e.code === "uia_failed" && /minimised/.test(e.message));
+  await assert.rejects(c.capture(win("8")), (e: UiaError) => e.code === "uia_failed" && /no picture/.test(e.message));
+  s.destroy();
+  await hub.close();
+});
+
+test("capture in the fixed helper script: PrintWindow with flag 2, CopyFromScreen as the fallback, at most 1280 wide, JPEG 70, and nothing that moves or types", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const start = ps.indexOf("function Shot(");
+  assert.ok(start > 0, "the script has a Shot function");
+  const end = ps.indexOf("\nfunction ", start + 10);
+  const body = ps.slice(start, end > 0 ? end : undefined);
+  assert.match(body, /PrintWindow\(\$h, \$dc, 2\)/, "PW_RENDERFULLCONTENT");
+  assert.match(body, /if \(-not \$ok\) \{ \$g\.CopyFromScreen\(/, "PrintWindow returned 0: copy the rectangle from the screen");
+  assert.match(body, /\[Math\]::Min\(\$w, \$maxW\)/, "never scaled up");
+  assert.match(body, /image\/jpeg/);
+  assert.match(ps, /'capture' \{ return \(Shot .*else \{ 1280 \}.*else \{ 70 \}/, "defaults: 1280 wide, quality 70");
+  assert.doesNotMatch(body, /SendKeys|SetFocus|SetForeground|ShowWindow|MoveWindow|SetWindowPos|Invoke-Expression|iex\b|-EncodedCommand/i, "read only: no input, no move, no restore");
+  assert.match(body, /IsIconic/, "a minimised window is reported, not restored");
+  assert.match(ps, /System\.Drawing/);
+});
+
+test("the helper script parses clean in PowerShell (skipped where pwsh is not installed)", (t) => {
+  const script = new URL("./helper/uia-helper.ps1", import.meta.url).pathname;
+  const probe = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8", timeout: 60_000 });
+  if (probe.error || probe.status !== 0) return t.skip("pwsh is not installed here");
+  const r = spawnSync(
+    "pwsh",
+    ["-NoProfile", "-Command", `$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:TRELLIS_PS1,[ref]$t,[ref]$e); if ($e.Count) { $e | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }`],
+    { encoding: "utf8", timeout: 60_000, env: { ...process.env, TRELLIS_PS1: script } },
+  );
+  assert.equal(r.status, 0, `PowerShell parse errors: ${r.stdout}${r.stderr}`);
+});

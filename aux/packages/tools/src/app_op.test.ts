@@ -247,3 +247,12 @@ test("the desktop tools are hidden on a node without a desktop host", async () =
   for (const t of tools) assert.notEqual(await t.available(ctx), true);
   rmrf(ws);
 });
+
+// R100a (v0.11.5): the agent is told it can look at a desktop window's picture.
+test("desktop_snapshot's description says a window Open app started is a pane and can be looked at with vision_analyze", () => {
+  const specs = desktopTools(() => undefined, { toolset: "pane", policy: undefined, parallelSafe: false });
+  const snap = specs.find((t) => t.name === "desktop_snapshot")!;
+  assert.match(snap.description, /desktop:<id>/);
+  assert.match(snap.description, /vision_analyze/);
+  assert.match(snap.description, /untrusted app content/, "the trust note stays");
+});

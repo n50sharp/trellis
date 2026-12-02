@@ -7,7 +7,7 @@
 param([Parameter(Mandatory)][int]$Port, [string]$TokenFile = '', [string]$Token = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Token -and $TokenFile) { $Token = (Get-Content -Raw -Path $TokenFile).Trim(); Remove-Item -Path $TokenFile -ErrorAction SilentlyContinue }
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Windows.Forms, System.Drawing
 $AE = [System.Windows.Automation.AutomationElement]
 $uiaAsm = $AE.Assembly.Location; $typesAsm = [System.Windows.Automation.ControlType].Assembly.Location; $wbAsm = [System.Windows.Rect].Assembly.Location
 
@@ -57,6 +57,20 @@ public class TrellisUiaRec {
     Automation.AddAutomationFocusChangedEventHandler((s, a) => Add("focus", s, null, false));
   }
   public void Stop() { try { Automation.RemoveAllEventHandlers(); } catch { } }
+}
+'@
+}
+
+# R100a (v0.11.5): the pictures of a window. user32 only, no input is sent: PrintWindow asks the window to paint itself.
+if (-not ('TrellisUiaShotNative' -as [type])) {
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public class TrellisUiaShotNative {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
 }
 '@
 }
@@ -203,6 +217,42 @@ function LaunchApp($p) {
   UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
 }
 
+# R100a (v0.11.5): one JPEG of a window, for the canvas and for the agent. Read only: the window is never moved, restored or
+# focused. PrintWindow with PW_RENDERFULLCONTENT (flag 2) paints Edge/Chromium and other GPU windows too; when it returns 0 the
+# window's rectangle is copied from the screen instead. Scaled down to at most $maxW pixels wide, then encoded as JPEG.
+function Shot([string]$handle, [int]$maxW, [int]$quality) {
+  [void](FindWin $handle)
+  $h = [IntPtr][int64]$handle
+  if (-not [TrellisUiaShotNative]::IsWindow($h)) { UiaErr 'uia_no_window' "window $handle is gone" }
+  if ([TrellisUiaShotNative]::IsIconic($h)) { UiaErr 'uia_failed' 'the window is minimised; restore it on the machine to see it' }
+  $rc = New-Object 'TrellisUiaShotNative+RECT'
+  if (-not [TrellisUiaShotNative]::GetWindowRect($h, [ref]$rc)) { UiaErr 'uia_failed' 'could not read the window size' }
+  $w = $rc.Right - $rc.Left; $hh = $rc.Bottom - $rc.Top
+  if ($w -lt 8 -or $hh -lt 8 -or $w -gt 16384 -or $hh -gt 16384) { UiaErr 'uia_failed' "the window has no usable size ($w x $hh)" }
+  if ($maxW -lt 64) { $maxW = 64 }; if ($maxW -gt 2560) { $maxW = 2560 }
+  if ($quality -lt 5) { $quality = 5 }; if ($quality -gt 95) { $quality = 95 }
+  $full = New-Object System.Drawing.Bitmap($w, $hh, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  try {
+    $g = [System.Drawing.Graphics]::FromImage($full)
+    try {
+      $dc = $g.GetHdc(); $ok = $false
+      try { $ok = [TrellisUiaShotNative]::PrintWindow($h, $dc, 2) } finally { $g.ReleaseHdc($dc) }
+      if (-not $ok) { $g.CopyFromScreen($rc.Left, $rc.Top, 0, 0, (New-Object System.Drawing.Size($w, $hh))) }
+    } finally { $g.Dispose() }
+    $tw = [Math]::Min($w, $maxW); $th = [int][Math]::Max(1, [Math]::Round($hh * $tw / $w))
+    $out = New-Object System.Drawing.Bitmap($tw, $th, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    try {
+      $g2 = [System.Drawing.Graphics]::FromImage($out)
+      try { $g2.Clear([System.Drawing.Color]::White); $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g2.DrawImage($full, 0, 0, $tw, $th) } finally { $g2.Dispose() }
+      $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
+      $ms = New-Object System.IO.MemoryStream
+      try { $out.Save($ms, $codec, $ep); return [ordered]@{ jpeg = [Convert]::ToBase64String($ms.ToArray()); w = $tw; h = $th } } finally { $ms.Dispose() }
+    } finally { $out.Dispose() }
+  } finally { $full.Dispose() }
+}
+
 function Handle($req) {
   $p = $req.p
   switch ($req.m) {
@@ -211,6 +261,7 @@ function Handle($req) {
     'snapshot' { $w = FindWin ([string]$p.handle); return Snap $w ([int]($(if ($p.maxNodes) { $p.maxNodes } else { 500 }))) ([int]($(if ($p.maxDepth) { $p.maxDepth } else { 24 }))) }
     'apps' { return ,@(Get-StartApps | Sort-Object Name | ForEach-Object { [ordered]@{ name = [string]$_.Name; appId = [string]$_.AppID } }) }
     'launch' { return (LaunchApp $p) }
+    'capture' { return (Shot ([string]$p.handle) ([int]($(if ($p.maxW) { $p.maxW } else { 1280 }))) ([int]($(if ($p.quality) { $p.quality } else { 70 })))) }
     'isElevated' { $w = FindWin ([string]$p.handle); $e = [TrellisUiaNative]::Elevated([int]$w.Current.ProcessId); if ($e -eq -1) { return $null } else { return ($e -eq 1) } }
     'act' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); Act $el ([string]$p.verb) $p.value; return $null }
     'read' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); return [string](ReadOf $el ([string]$p.what)) }

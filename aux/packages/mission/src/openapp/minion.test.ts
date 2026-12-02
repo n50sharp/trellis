@@ -140,3 +140,25 @@ test("R99b: open_app with real_browser true calls openTab (without needing panes
   await mErr.handle({ request_id: "r11", open_app: { url: "https://accounts.google.com/", real_browser: true } });
   assert.deepEqual(sent[1]!.payload.open_app_result, { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
 });
+
+// R100a (v0.11.5): the window Open app starts is kept by the node's desktop as a pane, and the answer's pane id is its id.
+import { FakeUia, fakeNotepad } from "../../../pane/src/desktop/fake.ts";
+import { createNodeDesktop } from "../../../pane/src/desktop/index.ts";
+import { startDesktopApp } from "./minion.ts";
+
+test("R100a: Open app for a desktop app answers desktop:<handle> and the node lists that same id as a pane (source desktop) with the window query", async () => {
+  const uia = new FakeUia();
+  uia.launchable["notepad.exe"] = () => fakeNotepad();
+  const desktop = createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined });
+  const a = await startDesktopApp(desktop, "notepad");
+  const rows = await desktop.panes();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.pane_id, a.pane_id);
+  assert.equal(rows[0]!.source, "desktop");
+  assert.equal(rows[0]!.app, `desktop:${a.desktop_app.toLowerCase()}`);
+  assert.deepEqual(rows[0]!.window_query, a.window_query, "the agent gets the same window query from the answer and from the list");
+  // a machine that is not Windows: nothing started, nothing listed
+  const lin = createNodeDesktop({ layer: () => uia, platform: "linux" });
+  await assert.rejects(startDesktopApp(lin, "notepad"), /Windows only/);
+  assert.deepEqual(await lin.panes(), []);
+});

@@ -63,3 +63,84 @@ test("minion side: no controller or no agent answers an error, never silence", a
   assert.deepEqual(out.map((o) => (o.pane_op_result as { error: { code: string } }).error.code), ["E_UNAVAILABLE", "E_UNAVAILABLE"]);
   assert.deepEqual(out.map((o) => o.decision), ["stopped", "stopped"]);
 });
+
+// R100a (v0.11.5): a desktop window started by Open app is listed as a pane and has a picture (the R51 list / screenshot ops).
+import { FakeUia, fakeNotepad, FAKE_JPEG_B64 } from "../../pane/src/desktop/fake.ts";
+import { createNodeDesktop } from "../../pane/src/desktop/index.ts";
+import { startDesktopApp } from "../../mission/src/openapp/minion.ts";
+
+function winDesktop() {
+  const uia = new FakeUia();
+  uia.launchable["notepad.exe"] = () => fakeNotepad();
+  const desktop = createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined });
+  return { uia, desktop };
+}
+function minionOn(desktop: unknown, panes: PaneOpPanes | null = fakePanes().panes) {
+  const out: Array<Record<string, unknown>> = [];
+  const m = createPaneOpMinion({ panes: () => panes, desktop: () => desktop as never, agent: async () => "worker", send: async (_k, p) => void out.push(p), onError: (e) => { throw e; } });
+  let n = 0;
+  return {
+    async op(kind: "list" | "screenshot", pane_id: string): Promise<{ text: string } | { error: { code?: string; message?: string } }> {
+      await m.handle(paneOpCarrier(`r${++n}`, { node: "n", pane_id, kind }));
+      return out[out.length - 1]!.pane_op_result as never;
+    },
+  };
+}
+
+test("R100a: Open app starts notepad -> the pane list has desktop:<handle> (source desktop); its screenshot is a JPEG data URL; after the window closes the row is gone", async () => {
+  const { uia, desktop } = winDesktop();
+  const opened = await startDesktopApp(desktop, "notepad");
+  assert.equal(opened.pane_id, "desktop:200");
+  const m = minionOn(desktop);
+  const list = await m.op("list", "*");
+  const rows = JSON.parse((list as { text: string }).text) as Array<Record<string, string>>;
+  assert.deepEqual(rows.map((r) => [r.pane_id, r.source, r.app, r.title]), [["desktop:200", "desktop", "desktop:notepad", "owner-notes.txt - Notepad"]]);
+  assert.ok(rows[0]!.active_at, "the freshest-first order of the picker needs a time");
+  const shot = await m.op("screenshot", "desktop:200");
+  assert.equal((shot as { text: string }).text, `data:image/jpeg;base64,${FAKE_JPEG_B64}`);
+  // the owner closes it on the machine
+  uia.wins.length = 0;
+  assert.deepEqual(JSON.parse(((await m.op("list", "*")) as { text: string }).text), []);
+  assert.equal((await m.op("screenshot", "desktop:200") as { error: { code: string } }).error.code, "E_NOT_FOUND");
+});
+
+test("R100a: the picture steps down until it fits what the fleet carries; a window that is not Open app's, or no desktop, is E_NOT_FOUND", async () => {
+  const sizes: Array<number | undefined> = [];
+  const big = "A".repeat(100_001);
+  const desktop = {
+    panes: async () => [],
+    shot: async (_id: string, o?: { maxW?: number }) => (sizes.push(o?.maxW), { jpeg: sizes.length < 3 ? big : FAKE_JPEG_B64, w: 1, h: 1 }),
+  };
+  const m = minionOn(desktop);
+  assert.equal(((await m.op("screenshot", "desktop:5")) as { text: string }).text, `data:image/jpeg;base64,${FAKE_JPEG_B64}`);
+  assert.deepEqual(sizes, [960, 720, 560]);
+  const never = { panes: async () => [], shot: async () => ({ jpeg: big, w: 1, h: 1 }) };
+  assert.equal(((await minionOn(never).op("screenshot", "desktop:5")) as { error: { code: string } }).error.code, "E_UNAVAILABLE");
+  // Linux: no desktop, nothing breaks and no desktop row appears; a desktop id has no pane
+  const lin = minionOn(null);
+  assert.deepEqual(JSON.parse(((await lin.op("list", "*")) as { text: string }).text), []);
+  assert.equal(((await lin.op("screenshot", "desktop:5")) as { error: { code: string } }).error.code, "E_NOT_FOUND");
+});
+
+test("R100a: the desktop windows are listed and pictured even when the node has no browser pane controller; other ops still say so", async () => {
+  const { desktop } = winDesktop();
+  await startDesktopApp(desktop, "notepad");
+  const out: Array<Record<string, unknown>> = [];
+  const m = createPaneOpMinion({ panes: () => null, desktop: () => desktop, agent: async () => "w", send: async (_k, p) => void out.push(p), onError: () => {} });
+  await m.handle(paneOpCarrier("a", { node: "n", pane_id: "*", kind: "list" }));
+  await m.handle(paneOpCarrier("b", { node: "n", pane_id: "desktop:200", kind: "screenshot" }));
+  await m.handle(paneOpCarrier("c", { node: "n", pane_id: "p", kind: "click" }));
+  const res = out.map((o) => o.pane_op_result as Record<string, unknown>);
+  assert.match(String(res[0]!.text), /desktop:200/);
+  assert.match(String(res[1]!.text), /^data:image\/jpeg;base64,/);
+  assert.equal((res[2]!.error as { code: string }).code, "E_UNAVAILABLE");
+});
+
+test("R100a: the main machine's own router lists and pictures its desktop windows too (the overlord's minion-panes route)", async () => {
+  const { desktop } = winDesktop();
+  await startDesktopApp(desktop, "notepad");
+  const paneAct = createPaneRouter({ local: () => null, isSelf: () => true, remote: async () => ({ text: "" }), desktop: () => desktop });
+  assert.match(await paneAct({ node: "overlord", pane_id: "*", kind: "list" }), /"pane_id":"desktop:200"/);
+  assert.match(await paneAct({ node: "overlord", pane_id: "desktop:200", kind: "screenshot" }), /^data:image\/jpeg;base64,/);
+  await assert.rejects(paneAct({ node: "overlord", pane_id: "p", kind: "click" }), /no browser pane controller/);
+});

@@ -14,12 +14,15 @@ import net from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   UiaError,
+  UIA_SHOT_MAX_W,
+  UIA_SHOT_QUALITY,
   type UiaActVerb,
   type UiaErrorCode,
   type UiaEvent,
   type UiaLaunchRequest,
   type UiaLayer,
   type UiaReadWhat,
+  type UiaShot,
   type UiaSnapshot,
   type UiaStartApp,
   type UiaWindow,
@@ -159,6 +162,18 @@ export class UiaHelperClient implements UiaLayer {
     // R98: for a command line `exe` is a full program path and `args` its arguments (the helper tells it from a built-in by the path)
     const w = await this.request<UiaWindow>("launch", { ...(req.exe ? { exe: req.exe } : {}), ...(req.args ? { args: req.args.map(String) } : {}), ...(req.appId ? { appId: req.appId } : {}), ...(req.title ? { title: req.title } : {}) }, 40_000);
     return { ...w, pid: Number(w.pid), handle: String(w.handle) };
+  }
+  /** R100a: one JPEG of the window. A helper started before this op existed answers "unknown method capture". */
+  async capture(win: UiaWindow, opts: { maxW?: number; quality?: number } = {}): Promise<UiaShot> {
+    let r: { jpeg?: unknown; w?: unknown; h?: unknown } | null;
+    try {
+      r = await this.request("capture", { handle: win.handle, maxW: opts.maxW ?? UIA_SHOT_MAX_W, quality: opts.quality ?? UIA_SHOT_QUALITY }, 30_000);
+    } catch (e) {
+      if (e instanceof UiaError && /unknown method capture/.test(e.message)) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot take pictures (it needs the newer helper)");
+      throw e;
+    }
+    if (!r || typeof r.jpeg !== "string" || !r.jpeg) throw new UiaError("uia_failed", "the helper gave no picture of the window");
+    return { jpeg: r.jpeg, w: Number(r.w) || 0, h: Number(r.h) || 0 };
   }
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {
     const r = await this.request<boolean | null>("isElevated", { handle: win.handle });

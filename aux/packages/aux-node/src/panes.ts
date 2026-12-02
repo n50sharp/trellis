@@ -58,6 +58,7 @@ import { appOrigin, recordOpEvents, setNodeLearnedOps, type AppOpRequest, type L
 import type { OpFetch, OpLike } from "../../pane/src/driver/op_call.ts";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
 import { overlordVoiceUpgrade } from "./wire_voice.ts";
+import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { composeAppOpHosts, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
 import { askOwnerToRun, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
 import type { ModeGate } from "../../pane/src/index.ts";
@@ -752,6 +753,49 @@ function desktopOpHost(d: NodeDesktop): AppOpHost {
   };
 }
 
+/**
+ * R100a: one picture of a window Open app started (pane id desktop:<handle>), for the vision tool. Only those windows: the owner's other
+ * windows are never pictured. The picture is the app's own content (untrusted); nothing in it is redacted, as it is on the screen.
+ * {ok:true, screenshot:{media_type, base64}, w, h}; a failure is E_NOT_FOUND (no such window, or the owner closed it) or E_UNAVAILABLE.
+ */
+async function desktopShotRpc(desktop: NodeDesktop, paneId: string | undefined): Promise<unknown> {
+  if (!paneId || !isDesktopPaneId(paneId)) throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop shot: give the pane id of a desktop window, as pane_list shows it (desktop:<id>)");
+  try {
+    const r = await desktop.shot(paneId);
+    return { ok: true, screenshot: { media_type: "image/jpeg", base64: r.jpeg }, w: r.w, h: r.h, trust: "untrusted" };
+  } catch (e) {
+    const code = (e as { code?: unknown })?.code;
+    const msg = (e as Error)?.message ?? String(e);
+    throw new PaneRpcError(code === "uia_no_window" ? "E_NOT_FOUND" : "E_UNAVAILABLE", msg);
+  }
+}
+
+/**
+ * R100a: the controller's pane list plus the windows Open app started on this node's desktop (source "desktop", app "desktop:<name>"), so
+ * pane_list, the minion page and the canvas see them like any pane. The rows are the last look at the desktop (list is sync); a window
+ * the owner closed drops out on the next look. Without a desktop the controller comes back as it is.
+ */
+export function withDesktopPanes<T extends object>(base: T, desktop: NodeDesktop | null | undefined): T {
+  if (!desktop) return base;
+  const b = base as { list?: (agentId?: string) => unknown };
+  return new Proxy(base as object, {
+    get(t, p) {
+      if (p === "list") {
+        return (agentId?: string) => {
+          const rows = b.list ? b.list(agentId) : [];
+          const extra = desktop.known();
+          if (!Array.isArray(rows) || !extra.length) return rows;
+          const have = new Set((rows as Array<{ pane_id?: unknown }>).map((r) => r.pane_id));
+          // the agent's pane_list reads lease and stamp (Open app is the owner's doing: its stamp says so); the owner holds no lease on a window
+          return [...rows, ...extra.filter((x) => !have.has(x.pane_id)).map((x) => ({ ...x, url: x.app, lease: { state: "agent", holder: "" }, stamp: { source: "owner_open_app", title: x.title } }))];
+        };
+      }
+      const v = Reflect.get(t, p, t);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  }) as T;
+}
+
 const DESKTOP_VERBS = new Set(["invoke", "select", "toggle", "expand", "collapse", "focus", "setvalue"]);
 const strField = (o: unknown, k: string): string | undefined => {
   const v = o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined;
@@ -764,11 +808,12 @@ const strField = (o: unknown, k: string): string | undefined => {
  * {ok:false, code, message} (uia_no_window, uia_elevated...) because the model reads those codes. The snapshot is always redacted
  * (the owner's window titles and tabs stay hidden) and an act goes through the trust-mode gate and the owner's card on this node.
  */
-async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: string, rq: Record<string, unknown>): Promise<unknown> {
+async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: string, rq: Record<string, unknown>, paneId?: string): Promise<unknown> {
   const action = rq.action;
   if (action === "status") return { available: Boolean(desktop) };
-  if (action !== "snapshot" && action !== "act") throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: action must be status, snapshot or act");
+  if (action !== "snapshot" && action !== "act" && action !== "shot") throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: action must be status, snapshot, act or shot");
   if (!desktop) throw new PaneRpcError("E_UNAVAILABLE", NO_DESKTOP_MESSAGE);
+  if (action === "shot") return desktopShotRpc(desktop, strField(rq, "pane_id") ?? paneId);
   const w = rq.window && typeof rq.window === "object" && !Array.isArray(rq.window) ? rq.window : {};
   const window = { ...(strField(w, "name") ? { name: strField(w, "name")! } : {}), ...(strField(w, "cls") ? { cls: strField(w, "cls")! } : {}), ...(strField(w, "process") ? { process: strField(w, "process")! } : {}) };
   if (action === "snapshot") {
@@ -790,6 +835,8 @@ async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: stri
 }
 
 async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal, desktop?: NodeDesktop | null): Promise<unknown> {
+  // R100a: the node's pane list carries the desktop windows Open app started (idempotent: a list that has them already is left as it is)
+  ctl = withDesktopPanes(ctl, desktop);
   const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   // The core stamps agent_id from the caller's principal; the controller enforces pane ownership per agent.
   const agentId = paneStr(p, "agent_id", method)!;
@@ -833,7 +880,9 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
         return agentLearn({ action: rq.action, agent_id: agentId, pane_id: paneId, ...(typeof rq.app_name === "string" && rq.app_name ? { app_name: rq.app_name } : {}), signal });
       }
       if ((rq as { kind?: unknown }).kind === "app_op") return appOpRpc(ctl, agentId, paneId, req as Record<string, unknown>, signal, "pane.act app_op", desktop);
-      if ((rq as { kind?: unknown }).kind === "desktop") return desktopRpc(desktop, agentId, req as Record<string, unknown>);
+      if ((rq as { kind?: unknown }).kind === "desktop") return desktopRpc(desktop, agentId, req as Record<string, unknown>, paneId);
+      // R100a: the vision tool asks any pane for kind "screenshot"; a window Open app started answers from this node's desktop
+      if (desktop && isDesktopPaneId(paneId) && (rq as { kind?: unknown }).kind === "screenshot") return desktopShotRpc(desktop, paneId);
       const intent = paneStr(p, "intent", method, false);
       return ctl.act(paneId, agentId, req as Parameters<PaneController["act"]>[2], { ...(intent ? { intent } : {}), signal });
     }
@@ -1059,7 +1108,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
 
   return {
     role,
-    controller: controller ? withTabs(controller) : null,
+    controller: controller ? withDesktopPanes(withTabs(controller), desktop) : null,
     canvas,
     paneSocket,
     browserExt,

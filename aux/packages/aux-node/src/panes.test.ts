@@ -11,7 +11,7 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { desktopOpsFromSkills, learnedOpsFromSkills, startPaneSocket, startPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { desktopOpsFromSkills, learnedOpsFromSkills, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
 import { FakeUia, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
@@ -1082,5 +1082,131 @@ describe("desktop ops and tools through the production wiring (R75-8b)", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- R100a (v0.11.5): a desktop window has a picture and is a pane
+
+import { visionTools } from "../../tools/src/vision.ts";
+import { startDesktopApp } from "../../mission/src/openapp/minion.ts";
+import { FAKE_JPEG_B64 } from "../../pane/src/desktop/fake.ts";
+
+describe("a window Open app started is a pane the agent can see (R100a)", () => {
+  async function winChain(o: { desktop?: "off" | "on" } = {}) {
+    const dir = makeTempDir("trellis-desktop-shot-");
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const uia = new FakeUia();
+    uia.launchable["notepad.exe"] = () => fakeNotepad();
+    const desktop = o.desktop === "off" ? null : createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined });
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket(ctl, socketPath, { desktop });
+    const host = await probePaneHost(socketPaneCore(socketPath), "coder", { attempts: 1 });
+    assert.ok(host, "the node has panes");
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) reg.register(t);
+    // the same wiring loop.ts gives the vision tool: a pane screenshot is pane.act {kind:"screenshot"} through the pane host
+    const analyzed: Array<{ mediaType: string; base64: string; question: string }> = [];
+    const backend = {
+      hasModel: () => true,
+      analyze: async (r: { image: { mediaType: string; base64: string }; question: string }) => (analyzed.push({ ...r.image, question: r.question }), "a Notepad window"),
+      screenshot: async (paneId: string, agentId: string, signal?: AbortSignal) => {
+        let view: { ok?: boolean; screenshot?: { media_type?: string; base64?: string } };
+        try {
+          view = (await host.act(paneId, agentId, { kind: "screenshot" }, { intent: "look at the pane", ...(signal ? { signal } : {}) })) as typeof view;
+        } catch (e) {
+          if ((e as { code?: string })?.code === "E_NOT_FOUND") return null;
+          throw e;
+        }
+        return view.screenshot?.base64 && view.screenshot.media_type ? { mediaType: view.screenshot.media_type, base64: view.screenshot.base64 } : null;
+      },
+    };
+    for (const t of visionTools(() => backend)) reg.register(t);
+    const ctx = { agentId: "coder", sessionId: "s1", workspace: dir, home: dir } as never;
+    let n = 0;
+    return {
+      uia, desktop, host, reg, ctx, socketPath, analyzed,
+      run: (name: string, args: unknown) => reg.runTool(name, args, { ...(ctx as object), toolCallId: `tc-${++n}` } as never),
+      async done() {
+        await ctl.closeAll("stop");
+        await srv.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+  const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.map((c) => c.text ?? "").join("");
+
+  it("Open app starts notepad: pane.list has desktop:<handle> (source desktop); the vision tool gets its picture; when the window closes the row is gone", async () => {
+    const c = await winChain();
+    try {
+      const opened = await startDesktopApp(c.desktop, "notepad");
+      const listed = await paneCall(c.socketPath, "pane.list", { agent_id: "coder" });
+      const rows = (listed.result as { panes: Array<Record<string, unknown>> }).panes;
+      const row = rows.find((r) => r.pane_id === opened.pane_id);
+      assert.ok(row, JSON.stringify(rows));
+      assert.deepEqual([row.source, row.app, row.title], ["desktop", "desktop:notepad", "owner-notes.txt - Notepad"]);
+      // pane_list, the agent's own tool, shows it too
+      assert.match(text(await c.run("pane_list", {})), /desktop:200/);
+      // the agent looks at it
+      const look = await c.run("vision_analyze", { image: opened.pane_id, question: "what is open?" });
+      assert.match(text(look), /a Notepad window/);
+      assert.deepEqual(c.analyzed.map((a) => [a.mediaType, a.base64, a.question]), [["image/jpeg", FAKE_JPEG_B64, "what is open?"]]);
+      // the owner closes the window on the machine
+      c.uia.wins.length = 0;
+      await c.desktop!.panes();
+      const after = await paneCall(c.socketPath, "pane.list", { agent_id: "coder" });
+      assert.deepEqual((after.result as { panes: unknown[] }).panes, []);
+      const gone = await c.run("vision_analyze", { image: opened.pane_id });
+      assert.match(text(gone), /no pane desktop:200/);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("the desktop shot action returns the picture; only windows Open app started, and never an unknown or non-desktop id", async () => {
+    const c = await winChain();
+    try {
+      const opened = await startDesktopApp(c.desktop, "notepad");
+      const r = await paneCall(c.socketPath, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "shot", pane_id: opened.pane_id } });
+      assert.deepEqual(r.result, { ok: true, screenshot: { media_type: "image/jpeg", base64: FAKE_JPEG_B64 }, w: 1280, h: 720, trust: "untrusted" });
+      const other = await paneCall(c.socketPath, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "shot", pane_id: "desktop:999" } });
+      assert.equal(other.error?.data?.code, "E_NOT_FOUND");
+      const bad = await paneCall(c.socketPath, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "shot", pane_id: "p1" } });
+      assert.equal(bad.error?.data?.code, "E_BAD_REQUEST");
+      // the owner's other windows were never asked for a picture
+      assert.deepEqual(c.uia.calls.filter((x) => x.startsWith("capture")).length, 1);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("a node without a desktop (Linux): no desktop rows, the vision tool says there is no such pane, nothing breaks", async () => {
+    const c = await winChain({ desktop: "off" });
+    try {
+      const listed = await paneCall(c.socketPath, "pane.list", { agent_id: "coder" });
+      assert.deepEqual((listed.result as { panes: unknown[] }).panes, []);
+      assert.match(text(await c.run("vision_analyze", { image: "desktop:200" })), /no pane desktop:200/);
+      const shot = await paneCall(c.socketPath, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "shot", pane_id: "desktop:200" } });
+      assert.equal(shot.error?.data?.code, "E_UNAVAILABLE");
+    } finally {
+      await c.done();
+    }
+  });
+});
+
+describe("the controller list with desktop windows (R100a)", () => {
+  it("adds the Open app windows once, after the controller's own panes (the minion page's list); no desktop: the controller itself", async () => {
+    const uia = new FakeUia();
+    uia.launchable["notepad.exe"] = () => fakeNotepad();
+    const desktop = createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined });
+    await desktop.launch!("notepad");
+    const base = { list: () => [{ pane_id: "p1", app: "https://a.example", url: "https://a.example" }], marker: "kept" };
+    const wrapped = withDesktopPanes(base, desktop);
+    assert.deepEqual((wrapped.list() as Array<{ pane_id: string }>).map((r) => r.pane_id), ["p1", "desktop:200"]);
+    assert.deepEqual((withDesktopPanes(wrapped, desktop).list() as unknown[]).length, 2, "wrapped twice still lists the window once");
+    assert.equal(wrapped.marker, "kept");
+    const row = (wrapped.list() as Array<Record<string, unknown>>)[1]!;
+    assert.deepEqual([row.source, row.app, row.url, (row.lease as { state: string }).state], ["desktop", "desktop:notepad", "desktop:notepad", "agent"]);
+    assert.equal(withDesktopPanes(base, null), base);
   });
 });

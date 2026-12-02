@@ -10,6 +10,7 @@ import {
   type UiaLayer,
   type UiaNode,
   type UiaReadWhat,
+  type UiaShot,
   type UiaSnapshot,
   type UiaStartApp,
   type UiaWindow,
@@ -33,8 +34,14 @@ interface FakeNode extends FakeNodeInit {
   runtimeId: string;
 }
 
+/** A 1x1 JPEG (real file bytes), the picture the fake takes of every window. */
+export const FAKE_JPEG_B64 =
+  "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
 export class FakeWindowState {
   win: UiaWindow;
+  /** R100a: a minimised window cannot be pictured (the real helper says so and does not restore it). */
+  minimised = false;
   nodes: FakeNode[] = [];
   elevated = false;
   /** Called on every act; may change the tree (that is how the fake apps behave). */
@@ -168,6 +175,16 @@ export class FakeUia implements UiaLayer {
     if (!make) throw new UiaError("uia_no_window", "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)");
     const w = this.addWindow(make());
     return { ...w.win };
+  }
+
+  /** R100a: the picture the helper takes; `shotSize` is the window's size, scaled down to `maxW` like the real helper does. */
+  shotSize = { w: 1600, h: 900 };
+  async capture(win: UiaWindow, opts: { maxW?: number; quality?: number } = {}): Promise<UiaShot> {
+    this.calls.push(`capture ${win.handle} maxW=${opts.maxW ?? ""} q=${opts.quality ?? ""}`);
+    const w = this.state(win);
+    if (w.minimised) throw new UiaError("uia_failed", "the window is minimised; restore it on the machine to see it");
+    const tw = Math.min(this.shotSize.w, opts.maxW ?? 1280);
+    return { jpeg: FAKE_JPEG_B64, w: tw, h: Math.max(1, Math.round((this.shotSize.h * tw) / this.shotSize.w)) };
   }
 
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {
