@@ -188,3 +188,23 @@ test("R98: launchDesktopApp starts a command line with no Start menu list and th
   await assert.rejects(launchDesktopApp(uia, "C:\\Windows\\System32\\cmd.exe /c dir"), (e: UiaError) => e.code === "uia_not_supported");
   assert.equal(uia.calls.length, 1, "the refused line never reached the layer");
 });
+
+// ---- D67 (Kheira v1.0.1): extra arguments for a program line (a browser started ON an address) ----
+const BROWSER_EXE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+
+test("D67: launchDesktopApp adds extra arguments after the program line's own; a long address is fine (it is an argument, not the name)", async () => {
+  const uia = new FakeUia();
+  uia.launchable[BROWSER_EXE.toLowerCase()] = () => fakeNotepad();
+  const long = "https://accounts.example.com/signin?next=" + "a".repeat(900);
+  await launchDesktopApp(uia, `"${BROWSER_EXE}" --profile-directory=Default`, { args: [long] });
+  assert.deepEqual(uia.launches, [{ exe: BROWSER_EXE, args: ["--profile-directory=Default", long] }]);
+});
+
+test("D67: extra arguments are refused for a plain name or Start-menu app, and a control character or a huge total is refused", async () => {
+  const uia = new FakeUia();
+  uia.launchable[BROWSER_EXE.toLowerCase()] = () => fakeNotepad();
+  await assert.rejects(launchDesktopApp(uia, "notepad", { args: ["x"] }), (e: UiaError) => e.code === "uia_not_supported" && /extra arguments/.test(e.message));
+  await assert.rejects(launchDesktopApp(uia, `"${BROWSER_EXE}"`, { args: ["a\u0001b"] }), (e: UiaError) => e.code === "uia_failed");
+  await assert.rejects(launchDesktopApp(uia, `"${BROWSER_EXE}"`, { args: ["x".repeat(9000)] }), (e: UiaError) => e.code === "uia_failed");
+  assert.equal(uia.launches.length, 0, "nothing refused reached the layer");
+});

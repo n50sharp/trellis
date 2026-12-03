@@ -2,7 +2,9 @@
 // Real frames: JPEGs of a real page rendered in headless Chrome at 1280x800 (browser-ext/test/fixtures, q60 = the live
 // screencast quality), a real http server and a real WebSocket as the extension; no network beyond loopback.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
@@ -329,4 +331,164 @@ test("D65: pane open with trellisOnly goes straight to the Trellis browser on a 
   } finally {
     r.ext.service.close();
   }
+});
+
+// ---- D67 (Kheira v1.0.1): the browser is started ON the requested address, then that tab is attached ----
+const WIN = { platform: "win32", env: { "ProgramFiles(x86)": "C:\\Program Files (x86)", ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\o\\AppData\\Local" } } as const;
+const EDGE_EXE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const CHROME_EXE = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+
+test("D67: startRealBrowser with an address starts Edge with its program path and the address as the start argument (no empty page)", async () => {
+  const calls: Array<{ name: string; args?: string[] }> = [];
+  const r = await startRealBrowser(
+    { launch: async (name: string, opts?: { args?: string[] }) => { calls.push({ name, ...(opts?.args ? { args: opts.args } : {}) }); return {}; } },
+    { url: "https://accounts.example.com/signin?a=1", ...WIN, exists: (p) => p === EDGE_EXE || p === CHROME_EXE },
+  );
+  assert.deepEqual(calls, [{ name: `"${EDGE_EXE}"`, args: ["https://accounts.example.com/signin?a=1"] }]);
+  assert.deepEqual(r, { onAddress: true });
+});
+
+test("D67: no Edge program file: Chrome is started on the address; a window that shows late still counts as started", async () => {
+  const calls: string[] = [];
+  const r = await startRealBrowser(
+    { launch: async (name: string) => { calls.push(name); throw uiaErr("uia_no_window", "started but no window showed"); } },
+    { url: "https://a.example.com/", ...WIN, exists: (p) => p === CHROME_EXE },
+  );
+  assert.deepEqual(calls, [`"${CHROME_EXE}"`]);
+  assert.deepEqual(r, { onAddress: true });
+});
+
+test("D67: a program line that fails to start moves on to the next browser; none works -> the old start by name (onAddress false)", async () => {
+  const calls: string[] = [];
+  const r = await startRealBrowser(
+    { launch: async (name: string) => { calls.push(name); if (name.startsWith('"')) throw uiaErr("uia_failed", "could not start"); return {}; } },
+    { url: "https://a.example.com/", ...WIN, exists: () => true },
+  );
+  assert.equal(r.onAddress, false);
+  assert.deepEqual(calls.slice(-1), ["Microsoft Edge"], "last resort: the Start-menu name, as before");
+  assert.ok(calls.some((c) => c === `"${EDGE_EXE}"`) && calls.some((c) => c === `"${CHROME_EXE}"`));
+});
+
+test("D67: not Windows, or no browser file found: it starts by name exactly as before (no address argument)", async () => {
+  const calls: Array<{ name: string; args?: unknown }> = [];
+  const desk = { launch: async (name: string, opts?: unknown) => { calls.push({ name, args: opts }); return {}; } };
+  assert.deepEqual(await startRealBrowser(desk, { url: "https://a.example.com/", platform: "linux", exists: () => true }), { onAddress: false });
+  assert.deepEqual(await startRealBrowser(desk, { url: "https://a.example.com/", ...WIN, exists: () => false }), { onAddress: false });
+  assert.deepEqual(await startRealBrowser(desk, { ...WIN, exists: () => true }), { onAddress: false }, "no address given: by name");
+  assert.deepEqual(calls.map((c) => c.name), ["Microsoft Edge", "Microsoft Edge", "Microsoft Edge"]);
+  assert.ok(calls.every((c) => c.args === undefined));
+});
+
+test("D67: an address with a quote or a control character is never put on a command line", async () => {
+  const calls: string[] = [];
+  const desk = { launch: async (name: string) => { calls.push(name); return {}; } };
+  for (const url of ['https://a.example.com/"x', "https://a.example.com/\u0001"]) {
+    assert.deepEqual(await startRealBrowser(desk, { url, ...WIN, exists: () => true }), { onAddress: false });
+  }
+  assert.ok(calls.every((c) => !c.startsWith('"')));
+});
+
+test("D67: wiring.openTab on Windows with no add-on: the browser is started on the address and the add-on attaches that tab (no open_tab)", async () => {
+  const launched: Array<{ name: string; args?: string[] }> = [];
+  const ext = createBrowserExt({
+    nodeId: () => "ryzen",
+    core: { call: async () => [{ event_id: "e1" }] as never },
+    publisher: { publish: async () => ({}) } as never,
+    requestTimeoutMs: 2000,
+    stateDir: mkdtempSync(path.join(tmpdir(), "d67-")),
+    desktop: () => ({ launch: async (name: string, opts?: { args?: string[] }) => { launched.push({ name, ...(opts?.args ? { args: opts.args } : {}) }); setTimeout(() => connect(), 30); return {}; } }),
+    launchEnv: { ...WIN, exists: (p: string) => p === EDGE_EXE },
+    openTabWaitMs: 3000,
+  } as never);
+  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
+  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const asked: string[] = [];
+  let ws: WebSocket | undefined;
+  const connect = (): void => {
+    void (async () => {
+      const t = await post("/mission/api/browser/ticket");
+      const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+      ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+      ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: ["open_tab", "attach_tab"] }));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(String(e.data));
+        if (m.type !== "attach_tab" && m.type !== "open_tab") return;
+        asked.push(`${m.type} ${m.url}`);
+        if (m.type === "open_tab") return;
+        const tab = { tab_id: 12, title: "Sign in", url: m.url };
+        ws!.send(JSON.stringify({ type: "tab_attached", tab }));
+        ws!.send(JSON.stringify({ type: "attach_tab_result", req_id: m.req_id, ok: true, tab }));
+      };
+    })();
+  };
+  try {
+    const pane = await ext.openTab("https://accounts.google.com/");
+    assert.deepEqual(launched, [{ name: `"${EDGE_EXE}"`, args: ["https://accounts.google.com/"] }]);
+    assert.deepEqual(asked, ["attach_tab https://accounts.google.com/"], "the tab the browser started on is attached; none is opened");
+    assert.match(pane.pane_id, /^x-12-[0-9a-f]{6}$/);
+  } finally {
+    ws?.close();
+    ext.service.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("D67: wiring.openTab on Windows when the add-on never connects: the page stays open and the answer says the add-on did not connect", async () => {
+  const ext = createBrowserExt({
+    nodeId: () => "ryzen",
+    core: { call: async () => [] as never },
+    publisher: { publish: async () => ({}) } as never,
+    stateDir: mkdtempSync(path.join(tmpdir(), "d67-")),
+    desktop: () => ({ launch: async () => ({}) }),
+    launchEnv: { ...WIN, exists: (p: string) => p === EDGE_EXE },
+  } as never);
+  try {
+    await assert.rejects(ext.openTab("https://example.com/", { waitMs: 80 }), /page is open.*add-on did not connect/is);
+  } finally {
+    ext.service.close();
+  }
+});
+
+// ---- D64 (Kheira v1.0.1): the add-on's pairing survives a Kheira restart or update (kept in the node's state folder) ----
+test("D64: wiring.paired() is still true after the node restarts on the same state folder; the old session token is accepted again", () => {
+  const stateDir = mkdtempSync(path.join(tmpdir(), "d64-"));
+  const mk = () => createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null, stateDir });
+  const a = mk();
+  const paired = a.service.pair(a.service.issueTicket().ticket);
+  a.service.close(); // Kheira stops
+  const file = path.join(stateDir, "browser-pairing.json");
+  assert.ok(!readFileSync(file, "utf8").includes(paired.session_token), "only a hash of the secret is on disk");
+  const b = mk(); // Kheira starts again
+  try {
+    assert.equal(b.paired(), true);
+    assert.equal(b.service.canConnect(paired.session_token), true);
+  } finally {
+    b.service.close();
+  }
+});
+
+test("D64: a different state folder is a different pairing (nothing leaks between nodes)", () => {
+  const mk = (stateDir: string) => createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null, stateDir });
+  const one = mkdtempSync(path.join(tmpdir(), "d64-"));
+  const a = mk(one);
+  a.service.pair(a.service.issueTicket().ticket);
+  a.service.close();
+  const other = mk(mkdtempSync(path.join(tmpdir(), "d64-")));
+  assert.equal(other.paired(), false);
+  other.service.close();
+});
+
+test("D64: a state folder that cannot be written does not stop pairing (reported through onError, kept in memory)", () => {
+  const errors: unknown[] = [];
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "d64-")), "not-a-folder");
+  writeFileSync(file, "x");
+  const ext = createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null, stateDir: file, onError: (e) => errors.push(e) });
+  ext.service.pair(ext.service.issueTicket().ticket);
+  assert.equal(ext.paired(), true);
+  assert.ok(errors.length >= 1);
+  ext.service.close();
 });

@@ -6,8 +6,14 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { createBrowserExtHttp } from "./http.ts";
-import { BrowserExtService, sensitiveRefs, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
+import { createFilePairingStore, createMemoryPairingStore, hashToken } from "./pairing_store.ts";
+import { BrowserExtService, OPEN_TAB_ADDRESS_NOT_CONNECTED, sensitiveRefs, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
+import type { WsConn } from "./ws.ts";
 
 interface Rig {
   svc: BrowserExtService;
@@ -469,7 +475,7 @@ test("D59: /mission/api/browser/learn/* accepts page-session requests with pane_
   }
 });
 
-test("R101a: isPaired is false until a ticket is spent, true while the pairing lives (connected or not), false after the 12 h limit", async () => {
+test("R101a: isPaired is false until a ticket is spent, true while the pairing lives (connected or not), false after 7 days with no connection", async () => {
   const r = await rig();
   try {
     assert.equal(r.svc.isPaired(), false, "never paired");
@@ -478,9 +484,338 @@ test("R101a: isPaired is false until a ticket is spent, true while the pairing l
     const paired = await post(r.base, "/mission/api/browser/pair", { ticket: t.json.ticket });
     assert.equal(paired.status, 200);
     assert.equal(r.svc.isPaired(), true, "paired, the browser has not connected yet");
-    r.clock.t += 13 * 60 * 60 * 1000;
-    assert.equal(r.svc.isPaired(), false, "the pairing ran out");
+    r.clock.t += 7 * 24 * 60 * 60 * 1000 + 1000;
+    assert.equal(r.svc.isPaired(), false, "the pairing ran out (7 days with no connection)");
   } finally {
     await r.close();
   }
+});
+
+// ---- D67 (Kheira v1.0.1): Kheira starts the browser ON the address and attaches that tab (no empty page, no second tab) ----
+class SockStub implements WsConn {
+  closed = false;
+  sent: Array<Record<string, any>> = [];
+  private msg: ((t: string) => void) | null = null;
+  private cls: (() => void) | null = null;
+  onNode: (m: Record<string, any>, ws: SockStub) => void = () => {};
+  send(text: string): boolean {
+    const m = JSON.parse(text) as Record<string, any>;
+    this.sent.push(m);
+    queueMicrotask(() => this.onNode(m, this));
+    return true;
+  }
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.cls?.();
+  }
+  onMessage(fn: (t: string) => void): void { this.msg = fn; }
+  onClose(fn: () => void): void { this.cls = fn; }
+  say(o: unknown): void { this.msg?.(JSON.stringify(o)); }
+}
+
+/** An add-on that says hello with `caps`; it answers attach_tab from `existing` (tabs already open in the browser) and open_tab with a new tab. */
+function addon(svc: BrowserExtService, caps: string[], existing: Array<{ tab_id: number; url: string }> = []): SockStub {
+  const paired = svc.pair(svc.issueTicket().ticket);
+  const ws = new SockStub();
+  svc.connect(paired.session_token, ws);
+  ws.say({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps });
+  ws.onNode = (m, w) => {
+    if (m.type === "attach_tab") {
+      const hit = existing.find((t) => t.url === m.url);
+      if (!hit) return void w.say({ type: "attach_tab_result", req_id: m.req_id, ok: false, error: { code: "E_NOT_FOUND", message: "no tab with that address" } });
+      const tab = { tab_id: hit.tab_id, title: "Page", url: hit.url };
+      w.say({ type: "tab_attached", tab });
+      w.say({ type: "attach_tab_result", req_id: m.req_id, ok: true, tab });
+    } else if (m.type === "open_tab") {
+      const tab = { tab_id: 90, title: "Page", url: m.url };
+      w.say({ type: "tab_attached", tab });
+      w.say({ type: "open_tab_result", req_id: m.req_id, ok: true, tab });
+    }
+  };
+  return ws;
+}
+
+test("D67: openTab with no add-on connected starts the browser ON the address, then attaches that tab (attach_tab, no open_tab, no second tab)", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000 });
+  const got: string[] = [];
+  let ws: SockStub | undefined;
+  const pane = await svc.openTab("https://accounts.example.com/signin", {
+    launchBrowser: async (url) => {
+      got.push(url);
+      setTimeout(() => (ws = addon(svc, ["open_tab", "attach_tab"], [{ tab_id: 7, url: "https://accounts.example.com/signin" }])), 50);
+      return { started_on_address: true };
+    },
+    waitMs: 5000,
+  });
+  assert.deepEqual(got, ["https://accounts.example.com/signin"], "the launcher is handed the address to start on");
+  assert.deepEqual(ws!.sent.filter((m) => m.type === "attach_tab").map((m) => m.url), ["https://accounts.example.com/signin"]);
+  assert.equal(ws!.sent.filter((m) => m.type === "open_tab").length, 0, "no second tab is opened");
+  assert.match(pane.pane_id, /^x-7-[0-9a-f]{6}$/);
+  assert.equal(svc.list().length, 1, "one tab is attached, the one the browser started on");
+  svc.close();
+});
+
+test("D67: openTab when the add-on never connects: the page is already open, the answer says the add-on did not connect (a plain BrowserExtError, no hang)", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen" });
+  let asked = "";
+  await assert.rejects(
+    svc.openTab("https://accounts.example.com/signin", { launchBrowser: async (url) => { asked = url; return { started_on_address: true }; }, waitMs: 150 }),
+    (e: Error & { code?: string }) => e.name === "BrowserExtError" && e.code === "E_UNAVAILABLE" && e.message === OPEN_TAB_ADDRESS_NOT_CONNECTED,
+  );
+  assert.equal(asked, "https://accounts.example.com/signin");
+  assert.match(OPEN_TAB_ADDRESS_NOT_CONNECTED, /page is open/i);
+  assert.match(OPEN_TAB_ADDRESS_NOT_CONNECTED, /add-on did not connect/i);
+  svc.close();
+});
+
+test("D67: when the browser could not start on the address (started_on_address not set) the old way stays: open_tab once the add-on connects", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000 });
+  let ws: SockStub | undefined;
+  const pane = await svc.openTab("https://a.example.com/", {
+    launchBrowser: async () => {
+      setTimeout(() => (ws = addon(svc, ["open_tab", "attach_tab"])), 30);
+    },
+    waitMs: 5000,
+  });
+  assert.equal(ws!.sent.filter((m) => m.type === "attach_tab").length, 0);
+  assert.equal(ws!.sent.filter((m) => m.type === "open_tab").length, 1);
+  assert.match(pane.pane_id, /^x-90-/);
+  svc.close();
+});
+
+test("D67: an add-on without attach_tab (older) gets open_tab even after a start on the address", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000 });
+  let ws: SockStub | undefined;
+  await svc.openTab("https://a.example.com/", {
+    launchBrowser: async () => {
+      setTimeout(() => (ws = addon(svc, ["open_tab"])), 30);
+      return { started_on_address: true };
+    },
+    waitMs: 5000,
+  });
+  assert.equal(ws!.sent.filter((m) => m.type === "attach_tab").length, 0);
+  assert.equal(ws!.sent.filter((m) => m.type === "open_tab").length, 1);
+  svc.close();
+});
+
+test("D67: attach_tab finds no such tab (the owner closed it): it falls back to open_tab instead of failing", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000 });
+  let ws: SockStub | undefined;
+  const pane = await svc.openTab("https://a.example.com/", {
+    launchBrowser: async () => {
+      setTimeout(() => (ws = addon(svc, ["open_tab", "attach_tab"], [])), 30);
+      return { started_on_address: true };
+    },
+    waitMs: 5000,
+  });
+  assert.equal(ws!.sent.filter((m) => m.type === "attach_tab").length, 1);
+  assert.equal(ws!.sent.filter((m) => m.type === "open_tab").length, 1);
+  assert.match(pane.pane_id, /^x-90-/);
+  svc.close();
+});
+
+test("D67: with the add-on already connected nothing is launched and the tab is opened as before", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000 });
+  const ws = addon(svc, ["open_tab", "attach_tab"]);
+  let launched = 0;
+  await svc.openTab("https://a.example.com/", { launchBrowser: async () => void launched++ });
+  assert.equal(launched, 0);
+  assert.equal(ws.sent.filter((m) => m.type === "open_tab").length, 1);
+  svc.close();
+});
+
+// ---- D64 (Kheira v1.0.1): the pairing survives a Kheira restart or update; it ends only on unpair or after 7 days with no connection ----
+const DAY = 24 * 60 * 60 * 1000;
+function pairedSvc(file: string, clock: { t: number }, extra: { onError?: (e: unknown) => void } = {}) {
+  return new BrowserExtService({ nodeId: "ryzen", now: () => clock.t, requestTimeoutMs: 2000, store: createFilePairingStore(file), ...extra });
+}
+const tmpFile = (): string => path.join(mkdtempSync(path.join(tmpdir(), "d64-")), "browser-pairing.json");
+
+test("D64: after a restart the add-on's old session token is accepted and its tabs work again (the same pairing, no new ticket)", async () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  const first = new SockStub();
+  a.connect(paired.session_token, first);
+  first.say({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: ["open_tab"] });
+  first.say({ type: "tab_attached", tab: { tab_id: 4, title: "Mail", url: "https://mail.example.com/" } });
+  const paneBefore = a.list()[0]!.pane_id;
+  a.close(); // Kheira stops (restart or update)
+
+  clock.t += 3 * 60 * 1000;
+  const b = pairedSvc(file, clock); // Kheira starts again
+  assert.equal(b.isPaired(), true, "still paired right after the restart");
+  assert.equal(b.canConnect(paired.session_token), true, "the add-on's saved token is accepted");
+  const again = new SockStub();
+  b.connect(paired.session_token, again);
+  again.say({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: ["open_tab"] });
+  again.say({ type: "tab_attached", tab: { tab_id: 4, title: "Mail", url: "https://mail.example.com/" } });
+  assert.equal(b.list()[0]!.pane_id, paneBefore, "the same session id: the same pane id for the same tab");
+  assert.equal(b.status().connected, true);
+  b.close();
+});
+
+test("D64: a restart does not accept a token it never issued, and a used token cannot be taken twice at once", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  a.close();
+  const b = pairedSvc(file, clock);
+  assert.equal(b.canConnect("some-other-token"), false);
+  assert.equal(b.canConnect(""), false);
+  assert.equal(b.canConnect(paired.session_token), true);
+  const ws = new SockStub();
+  b.connect(paired.session_token, ws);
+  assert.equal(b.canConnect(paired.session_token), false, "one socket per pairing");
+  b.close();
+});
+
+test("D64: the file on disk has the hash of the secret, not the secret, and is readable by the owner only", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  const text = readFileSync(file, "utf8");
+  assert.ok(!text.includes(paired.session_token));
+  assert.ok(text.includes(hashToken(paired.session_token)));
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+  a.close();
+});
+
+test("D64: 7 days with no connection ends the pairing (after a restart too); the old token is refused and the file is cleaned", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  a.close();
+
+  clock.t += 7 * DAY - 60_000;
+  const early = pairedSvc(file, clock);
+  assert.equal(early.isPaired(), true, "just under 7 days: still paired");
+  assert.equal(early.canConnect(paired.session_token), true);
+  early.close();
+
+  clock.t += 2 * 60_000; // now past 7 days since the last time it was seen
+  const late = pairedSvc(file, clock);
+  assert.equal(late.isPaired(), false);
+  assert.equal(late.canConnect(paired.session_token), false, "refused: the owner pairs again");
+  late.issueTicket();
+  late.pair(late.issueTicket().ticket); // any later write drops the expired row
+  late.close();
+  assert.ok(!readFileSync(file, "utf8").includes(hashToken(paired.session_token)), "the expired pairing is gone from the file");
+});
+
+test("D64: the 7 days count from the last connection, not from the pairing: a browser that connects keeps its pairing alive", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  clock.t += 6 * DAY;
+  const ws = new SockStub();
+  a.connect(paired.session_token, ws);
+  ws.say({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: [] });
+  ws.close(); // the browser closed at day 6
+  a.close();
+  clock.t += 6 * DAY; // day 12: more than 7 days after pairing, 6 after the last connection
+  const b = pairedSvc(file, clock);
+  assert.equal(b.isPaired(), true);
+  assert.equal(b.canConnect(paired.session_token), true);
+  b.close();
+});
+
+test("D64: a pairing whose browser stays connected for days and then Kheira restarts is still good (activity renews it)", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  const ws = new SockStub();
+  a.connect(paired.session_token, ws);
+  ws.say({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: [] });
+  for (let d = 1; d <= 9; d++) {
+    clock.t += DAY;
+    ws.say({ type: "tab_attached", tab: { tab_id: 1, title: "x", url: "https://x.example.com/" } }); // traffic on day d
+  }
+  assert.equal(a.isPaired(), true);
+  a.close(); // the node stops with the socket up (never closed by the browser)
+  const b = pairedSvc(file, clock);
+  assert.equal(b.canConnect(paired.session_token), true, "last seen on day 9, not on day 0");
+  b.close();
+});
+
+test("D64: unpair ends the pairing, clears the file, and the old token is refused (also after a restart)", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const one = a.pair(a.issueTicket().ticket);
+  const two = a.pair(a.issueTicket().ticket);
+  const ws = new SockStub();
+  a.connect(one.session_token, ws);
+  assert.equal(a.unpair(), 2);
+  assert.equal(a.isPaired(), false);
+  assert.equal(ws.closed, true, "a connected browser is let go");
+  assert.equal(a.canConnect(one.session_token), false);
+  assert.equal(a.canConnect(two.session_token), false);
+  assert.deepEqual(createFilePairingStore(file).load(), []);
+  a.close();
+  const b = pairedSvc(file, clock);
+  assert.equal(b.isPaired(), false);
+  assert.equal(b.canConnect(one.session_token), false);
+  b.close();
+});
+
+test("D64: the add-on's unpair message (the owner unpaired in the add-on) ends that pairing on the node and in the file", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  const ws = new SockStub();
+  a.connect(paired.session_token, ws);
+  ws.say({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: [] });
+  ws.say({ type: "unpair" });
+  assert.equal(a.isPaired(), false);
+  assert.equal(a.canConnect(paired.session_token), false);
+  assert.deepEqual(createFilePairingStore(file).load(), []);
+  a.close();
+});
+
+test("D64: a browser closing its socket is not an unpair: the pairing and its file row stay", () => {
+  const file = tmpFile();
+  const clock = { t: 5_000_000 };
+  const a = pairedSvc(file, clock);
+  const paired = a.pair(a.issueTicket().ticket);
+  const ws = new SockStub();
+  a.connect(paired.session_token, ws);
+  ws.close();
+  assert.equal(a.isPaired(), true);
+  assert.equal(a.canConnect(paired.session_token), true);
+  assert.equal(createFilePairingStore(file).load().length, 1);
+  a.close();
+  assert.equal(createFilePairingStore(file).load().length, 1, "Kheira stopping keeps the pairing too");
+});
+
+test("D64: a store that cannot be written does not break pairing: the error is reported and the pairing works in memory", () => {
+  const errors: unknown[] = [];
+  const store = { load: () => [], save: () => { throw new Error("disk full"); } };
+  const svc = new BrowserExtService({ nodeId: "ryzen", store, onError: (e) => errors.push(e) });
+  const paired = svc.pair(svc.issueTicket().ticket);
+  assert.equal(svc.isPaired(), true);
+  assert.equal(svc.canConnect(paired.session_token), true);
+  assert.ok(errors.length >= 1);
+  svc.close();
+});
+
+test("D64: with no store (default) nothing is written and a restart forgets the pairing, as before", () => {
+  const a = new BrowserExtService({ nodeId: "ryzen" });
+  const paired = a.pair(a.issueTicket().ticket);
+  a.close();
+  const b = new BrowserExtService({ nodeId: "ryzen" });
+  assert.equal(b.canConnect(paired.session_token), false);
+  const m = createMemoryPairingStore();
+  const c = new BrowserExtService({ nodeId: "ryzen", store: m });
+  c.pair(c.issueTicket().ticket);
+  assert.equal(m.records().length, 1);
+  c.close();
 });

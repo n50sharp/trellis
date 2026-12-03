@@ -254,3 +254,10 @@ test("R100a: a node that is not Windows has no launch and no rows", async () => 
   assert.deepEqual(await d.panes(), []);
   assert.deepEqual(d.known(), []);
 });
+
+test("D67: NodeDesktop.launch hands extra arguments (the address a browser starts on) to the layer", async () => {
+  const { uia, d } = notepadNode();
+  uia.launchable["c:\\apps\\edge\\msedge.exe"] = () => fakeNotepad();
+  await d.launch!('"C:\\Apps\\Edge\\msedge.exe"', { args: ["https://example.com/"] });
+  assert.deepEqual(uia.launches, [{ exe: "C:\\Apps\\Edge\\msedge.exe", args: ["https://example.com/"] }]);
+});

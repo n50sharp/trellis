@@ -5,14 +5,21 @@
 // or one-time-code field is refused here, and every act is recorded like a pane action (audit + overlay).
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { hashToken, type PairingRecord, type PairingStore } from "./pairing_store.ts";
 import type { WsConn } from "./ws.ts";
 
 export const TICKET_TTL_MS = 30_000;
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+/** D64: a pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
+export const SESSION_IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_TTL_MS = SESSION_IDLE_TTL_MS;
+/** How often a busy session's "last seen" is written to disk (a restart then loses at most this much of it). */
+const PERSIST_EVERY_MS = 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** R99a: how long openTab waits for the extension of a just-started browser to connect. */
 export const OPEN_TAB_WAIT_MS = 45_000;
 export const OPEN_TAB_NOT_CONNECTED = "Started your browser, but the Kheira browser add-on did not connect. Install it and pair it once (Menu > Connect my browser), then try again.";
+/** D67: the browser was started on the address (the page is open) but the add-on never connected, so Kheira cannot use that tab. */
+export const OPEN_TAB_ADDRESS_NOT_CONNECTED = "The page is open in your browser, but the Kheira browser add-on did not connect, so Kheira cannot use it yet. Check that the add-on is installed and paired (Menu > Connect my browser), then try again.";
 export const OPEN_TAB_TOO_OLD = "Update the Kheira browser add-on (reload it) to use Open in my real browser.";
 export const SNAPSHOT_BUDGET = 6000;
 /** At most 2 frames a second reach the canvas (the extension caps itself; the node enforces it too). */
@@ -106,6 +113,8 @@ export interface BrowserExtOptions {
   missionOfAgent?: (agentId: string) => string | undefined;
   ticketTtlMs?: number;
   requestTimeoutMs?: number;
+  /** D64: where pairings are kept so they survive a restart (pairing_store.ts). Absent = memory only, as before. */
+  store?: PairingStore;
   now?: () => number;
   /** Records one act like a pane_action (ledger.append); resolves with the event id. */
   audit?: (agentId: string, payload: Record<string, unknown>) => Promise<string | undefined>;
@@ -134,7 +143,12 @@ interface WatchMeObserver {
 
 interface Session {
   id: string;
+  /** The session secret the add-on holds; "" for a pairing loaded from the store until the add-on presents it. */
   token: string;
+  /** SHA-256 of the token: what the store keeps. */
+  hash: string;
+  /** D64: when the browser was last connected or active, and the end of the pairing (last seen + 7 days). */
+  lastSeen: number;
   expiresAt: number;
   ws?: WsConn;
   browser?: string;
@@ -193,6 +207,10 @@ export class BrowserExtService {
   private readonly o: BrowserExtOptions;
   private readonly tickets = new Map<string, number>(); // normalized ticket -> expires at
   private readonly sessions = new Map<string, Session>(); // token -> session
+  /** D64: pairings read from the store whose token has not been presented since this start (hash -> session). */
+  private readonly dormant = new Map<string, Session>();
+  private lastPersist = 0;
+  private liveTimer: ReturnType<typeof setInterval> | undefined;
   private failures: number[] = [];
   private canvas: { main: string | null; second: string | null } = { main: null, second: null };
   private now: () => number;
@@ -203,6 +221,70 @@ export class BrowserExtService {
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
     this.now = opts.now ?? Date.now;
+    if (opts.store) {
+      try {
+        const t = this.now();
+        let dropped = false;
+        for (const r of opts.store.load()) {
+          if (r.last_seen + SESSION_IDLE_TTL_MS <= t) {
+            dropped = true; // 7 days with no connection: the pairing has ended
+            continue;
+          }
+          this.dormant.set(r.hash, this.newSession(r.sid, "", r.hash, r.last_seen));
+        }
+        if (dropped) this.persist();
+      } catch (e) {
+        opts.onError?.(e);
+      }
+      // a browser that stays connected for days must not look idle to the next start: renew the connected ones now and then
+      this.liveTimer = setInterval(() => this.renewConnected(), PERSIST_EVERY_MS / 2);
+      this.liveTimer.unref?.();
+    }
+  }
+
+  private newSession(id: string, token: string, hash: string, lastSeen: number): Session {
+    return { id, token, hash, lastSeen, expiresAt: lastSeen + SESSION_IDLE_TTL_MS, tabs: new Map(), pending: new Map(), netCaptures: new Map(), watchMe: new Map() };
+  }
+
+  /** Writes every pairing (live and dormant) to the store; a failure is reported and the pairing carries on in memory. */
+  private persist(): void {
+    const store = this.o.store;
+    if (!store) return;
+    this.lastPersist = this.now();
+    const rows: PairingRecord[] = [...this.sessions.values(), ...this.dormant.values()].map((s) => ({ sid: s.id, hash: s.hash, last_seen: s.lastSeen }));
+    try {
+      store.save(rows);
+    } catch (e) {
+      this.o.onError?.(e);
+    }
+  }
+
+  /** The browser was seen now: the pairing is good for 7 more days. Written to disk at most once an hour unless `force`. */
+  private touch(s: Session, force = false): void {
+    const t = this.now();
+    s.lastSeen = t;
+    s.expiresAt = t + SESSION_IDLE_TTL_MS;
+    if (force || t - this.lastPersist >= PERSIST_EVERY_MS) this.persist();
+  }
+
+  private renewConnected(): void {
+    let any = false;
+    for (const s of this.sessions.values()) if (s.ws && !s.ws.closed) (this.touch(s), (any = true));
+    if (any) this.persist();
+  }
+
+  /** The session of a token: a live one, or a pairing from the store that this token is the secret of (then it becomes live). */
+  private sessionFor(token: string): Session | undefined {
+    const live = this.sessions.get(token);
+    if (live) return live;
+    if (!token || this.dormant.size === 0) return undefined;
+    const h = hashToken(token);
+    const d = this.dormant.get(h);
+    if (!d) return undefined;
+    this.dormant.delete(h);
+    d.token = token;
+    this.sessions.set(token, d);
+    return d;
   }
 
   get nodeId(): string {
@@ -235,25 +317,27 @@ export class BrowserExtService {
     }
     this.pruneExpired();
     const token = randomBytes(24).toString("base64url");
-    const expiresAt = t + SESSION_TTL_MS;
-    this.sessions.set(token, { id: randomUUID().replace(/-/g, "").slice(0, 6), token, expiresAt, tabs: new Map(), pending: new Map(), netCaptures: new Map(), watchMe: new Map() });
-    return { session_token: token, node_id: this.nodeId, expires_at: new Date(expiresAt).toISOString() };
+    const s = this.newSession(randomUUID().replace(/-/g, "").slice(0, 6), token, hashToken(token), t);
+    this.sessions.set(token, s);
+    this.persist();
+    return { session_token: token, node_id: this.nodeId, expires_at: new Date(s.expiresAt).toISOString() };
   }
 
   /** True when the token names a live, unconnected session (the upgrade then goes ahead). */
   canConnect(token: string): boolean {
-    const s = this.sessions.get(token);
+    const s = this.sessionFor(token);
     return !!s && !s.ws && s.expiresAt > this.now();
   }
 
   /** Binds the WebSocket to the session. One session per pairing: it ends when the socket closes. */
   connect(token: string, ws: WsConn): void {
-    const s = this.sessions.get(token);
-    if (!s || s.ws) {
+    const s = this.sessionFor(token);
+    if (!s || s.ws || s.expiresAt <= this.now()) {
       ws.close(1008, "no session");
       return;
     }
     s.ws = ws;
+    this.touch(s, true);
     ws.onMessage((text) => {
       if (s.ws === ws) this.onMessage(s, text);
     });
@@ -295,7 +379,12 @@ export class BrowserExtService {
     } catch {
       return;
     }
+    this.touch(s);
     switch (m.type) {
+      case "unpair":
+        // D64: the owner unpaired in the add-on: this pairing ends here too
+        this.endSession(s, "unpaired");
+        return;
       case "hello":
         s.browser = str(m.browser, 80);
         s.extVersion = str(m.ext_version, 40);
@@ -330,6 +419,7 @@ export class BrowserExtService {
       case "act_result":
       case "shot_result":
       case "open_tab_result":
+      case "attach_tab_result":
       case "learn_api_start_result":
       case "learn_api_stop_result":
       case "learn_rec_start_result":
@@ -423,6 +513,9 @@ export class BrowserExtService {
   private endSession(s: Session, reason: string, resumable = false): void {
     if (this.sessions.get(s.token) !== s) return;
     if (!resumable) this.sessions.delete(s.token);
+    // D64: a closed connection counts as the last time the browser was seen; a pairing that never connected keeps its old time
+    if (resumable && s.ws) this.touch(s, true);
+    else if (!resumable) this.persist();
     for (const id of [...s.tabs.keys()]) this.dropTab(s, id, reason);
     for (const id of [...s.netCaptures.keys()]) s.netCaptures.delete(id);
     for (const id of [...s.watchMe.keys()]) s.watchMe.delete(id);
@@ -441,10 +534,26 @@ export class BrowserExtService {
     if (ws && !ws.closed) ws.close(1000, reason);
   }
 
-  /** Forgets pairings past their expiry (a resumable one that was never used again). */
+  /** Forgets pairings past their expiry (7 days with no connection). */
   private pruneExpired(): void {
     const t = this.now();
-    for (const s of [...this.sessions.values()]) if (s.expiresAt <= t && !s.ws) this.sessions.delete(s.token);
+    let gone = false;
+    for (const s of [...this.sessions.values()]) if (s.expiresAt <= t && !s.ws) (this.sessions.delete(s.token), (gone = true));
+    for (const [h, s] of [...this.dormant]) if (s.expiresAt <= t) (this.dormant.delete(h), (gone = true));
+    if (gone) this.persist();
+  }
+
+  /**
+   * D64: the owner unpairs: every pairing ends (connected browsers are let go), the store is cleared, and the old session
+   * tokens are refused from now on. Returns how many pairings ended.
+   */
+  unpair(): number {
+    const live = [...this.sessions.values()];
+    const n = live.length + this.dormant.size;
+    this.dormant.clear();
+    for (const s of live) this.endSession(s, "unpaired");
+    this.persist();
+    return n;
   }
 
   list(): ExtPaneView[] {
@@ -593,12 +702,13 @@ export class BrowserExtService {
 
   /**
    * R101a: true when this machine's add-on has been paired and the pairing is still good (a session that has not expired),
-   * whether or not the browser is connected right now. A node restart or the 12 h pairing limit makes it false again; the
-   * pairing is held in memory, there is no other store. Open app's auto choice reads this.
+   * whether or not the browser is connected right now. D64: a pairing survives a node restart (it is kept in the store) and ends
+   * only when the owner unpairs or after 7 days with no connection. Open app's auto choice reads this.
    */
   isPaired(): boolean {
     const t = this.now();
-    for (const s of this.sessions.values()) if (s.expiresAt > t) return true;
+    for (const s of this.sessions.values()) if (s.expiresAt > t || (s.ws && !s.ws.closed)) return true;
+    for (const s of this.dormant.values()) if (s.expiresAt > t) return true;
     return false;
   }
 
@@ -636,10 +746,17 @@ export class BrowserExtService {
 
   /**
    * R99a: opens `rawUrl` in a normal tab of the owner's real browser and attaches it; returns the new pane. A connected
-   * extension with the open_tab capability is asked at once. With none, `launchBrowser` starts the machine's browser and
+   * extension with the open_tab capability is asked at once. With none, `launchBrowser(url)` starts the machine's browser and
    * this waits (waitMs, 45 s) for the extension to connect. Only http and https are opened.
+   * D67: a launcher that starts the browser ON the address says so (`started_on_address`): the page is then already open, so
+   * when the extension connects it is asked to attach THAT tab (attach_tab, found by its address) instead of opening a second
+   * one; an extension without attach_tab, or one that finds no such tab, gets open_tab as before. If the extension never
+   * connects, the page stays open and the answer says the add-on did not connect.
    */
-  async openTab(rawUrl: string, opts: { launchBrowser?: () => Promise<void>; waitMs?: number } = {}): Promise<ExtPaneView> {
+  async openTab(
+    rawUrl: string,
+    opts: { launchBrowser?: (url: string) => Promise<void | { started_on_address?: boolean }>; waitMs?: number } = {},
+  ): Promise<ExtPaneView> {
     let url: string;
     try {
       const u = new URL(String(rawUrl ?? "").trim());
@@ -650,20 +767,32 @@ export class BrowserExtService {
     }
     this.pruneExpired();
     let s = this.openSession();
+    let onAddress = false;
     if (!s) {
       if (this.hasOldExtension()) throw new BrowserExtError("E_UNAVAILABLE", OPEN_TAB_TOO_OLD);
       if (opts.launchBrowser) {
         try {
-          await opts.launchBrowser();
+          const started = await opts.launchBrowser(url);
+          onAddress = started?.started_on_address === true;
         } catch (e) {
           if (e instanceof BrowserExtError) throw e;
           throw new BrowserExtError("E_UNAVAILABLE", e instanceof Error && e.message ? e.message : "Could not start the browser on this machine.");
         }
       }
       s = await this.waitForOpenSession(opts.waitMs ?? OPEN_TAB_WAIT_MS);
-      if (!s) throw new BrowserExtError("E_UNAVAILABLE", this.hasOldExtension() ? OPEN_TAB_TOO_OLD : OPEN_TAB_NOT_CONNECTED);
+      if (!s) throw new BrowserExtError("E_UNAVAILABLE", this.hasOldExtension() ? OPEN_TAB_TOO_OLD : onAddress ? OPEN_TAB_ADDRESS_NOT_CONNECTED : OPEN_TAB_NOT_CONNECTED);
     }
-    const m = await this.request(s, "", { type: "open_tab", url });
+    let m: Record<string, unknown> | undefined;
+    if (onAddress && s.caps?.has("attach_tab")) {
+      try {
+        m = await this.request(s, "", { type: "attach_tab", url });
+      } catch (e) {
+        // the tab is not there (the owner closed it, the page went elsewhere): open it the old way; any other failure is the answer
+        const code = e instanceof BrowserExtError ? e.code : "";
+        if (code !== "E_NOT_FOUND" && code !== "E_BAD_REQUEST") throw e;
+      }
+    }
+    m ??= await this.request(s, "", { type: "open_tab", url });
     const tab = (m.tab ?? {}) as Record<string, unknown>;
     const id = tab.tab_id === undefined || tab.tab_id === null ? "" : String(tab.tab_id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
     if (!id) throw new BrowserExtError("E_INTERNAL", "the browser opened the tab but did not say which one");
@@ -864,7 +993,9 @@ export class BrowserExtService {
 
   /** Ends every session (node shutdown). */
   close(): void {
-    for (const s of [...this.sessions.values()]) this.endSession(s, "node stopping");
+    if (this.liveTimer) clearInterval(this.liveTimer);
+    // D64: stopping Kheira (a restart or an update) is not an unpair: the pairings stay in the store
+    for (const s of [...this.sessions.values()]) this.endSession(s, "node stopping", true);
     this.tickets.clear();
   }
 }

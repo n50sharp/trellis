@@ -41,7 +41,7 @@ export interface NodeDesktop {
    * R81: starts a desktop app by plain name (notepad, calc, an installed program) in the signed-in user's session and returns
    * its new window. Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
    */
-  launch?(name: string): Promise<{ app: string; window: UiaWindow }>;
+  launch?(name: string, opts?: { args?: string[] }): Promise<{ app: string; window: UiaWindow }>;
   /**
    * R100a: the windows Open app started and that are still open (one look at the desktop; a window the owner closed drops out here).
    * On a node with no desktop session the last known rows are kept (not seeing a window is not the same as it being gone).
@@ -96,10 +96,10 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
     return looking;
   };
   const launch = desktopSupported(platform)
-    ? async (name: string) => {
+    ? async (name: string, opts?: { args?: string[] }) => {
         const layer = await deps.layer();
         if (!layer) throw new UiaError("uia_unavailable", "this node has no Windows desktop session to start an app in (the UI Automation helper is not running in the owner's session)");
-        const r = await launchDesktopApp(layer, name);
+        const r = await launchDesktopApp(layer, name, opts);
         // R100a: keep the window as a pane. The query is the one Open app answers (a frame host's title finds the window, not its process).
         const typed = name.trim().toLowerCase();
         const w = r.window;

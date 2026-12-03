@@ -1,7 +1,7 @@
 // Chrome MV3 service worker: pairing, WebSocket session, and chrome.debugger tab driver.
 
 import { type ChromeApiLike, DebuggerTabDriver } from "./debugger_driver.ts";
-import { openRealTab } from "./open_tab.ts";
+import { attachExistingTab, openRealTab } from "./open_tab.ts";
 import { type AttachedTabInfo } from "./protocol.ts";
 import { BrowserSessionClient, pairWithNode, type SessionStatus } from "./session_client.ts";
 
@@ -18,6 +18,9 @@ declare const chrome: ChromeApiLike & {
       ): void;
     };
     sendMessage(msg: unknown): Promise<void>;
+    /** D67: the browser just started (the service worker is woken for it, so the add-on says hello at once). */
+    onStartup?: { addListener(fn: () => void): void };
+    onInstalled?: { addListener(fn: () => void): void };
   };
   storage: {
     local: {
@@ -95,6 +98,7 @@ function startSession(cfg: StoredSession): void {
     onAct: (req) => driver.act(req.tab_id, req.action),
     onShot: (req) => driver.shot(req.tab_id, req.quality),
     onOpenTab: (req) => openRealTab(chrome, driver, req.url),
+    onAttachTab: (req) => attachExistingTab(chrome, driver, req.url),
     onLearnApiStart: (req) => driver.startNetCapture(req.tab_id, req.origin),
     onLearnApiStop: (req) => driver.stopNetCapture(req.tab_id),
     onLearnRecStart: (req) => driver.startWatchMe(req.tab_id),
@@ -108,20 +112,24 @@ function startSession(cfg: StoredSession): void {
   session.connect();
 }
 
+/**
+ * D64: the saved pairing is used as it is: the node decides when a pairing has ended (the owner unpaired, or 7 days with no
+ * connection), so the add-on never throws it away by its own clock and keeps retrying with the saved session after a node restart
+ * or update. D67: runs the moment the service worker starts (also on browser start), so a just-started browser says hello at once.
+ */
 async function restoreSession(): Promise<void> {
+  if (session && status !== "disconnected" && status !== "error") return;
   const res = await chrome.storage.local.get([STORAGE_KEY]);
   const s = res[STORAGE_KEY] as StoredSession | undefined;
   if (!s?.nodeOrigin || !s?.sessionToken) return;
-  if (s.expiresAt && Date.parse(s.expiresAt) <= Date.now()) {
-    await chrome.storage.local.remove([STORAGE_KEY]);
-    return;
-  }
   stored = s;
   startSession(s);
 }
 
 chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
 void restoreSession();
+chrome.runtime.onStartup?.addListener(() => void restoreSession());
+chrome.runtime.onInstalled?.addListener(() => void restoreSession());
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
@@ -147,7 +155,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case "disconnect": {
-        session?.disconnect();
+        // D64: the owner unpairs: tell the node to forget the pairing too (it would keep it for 7 days)
+        if (session) session.unpair();
         session = null;
         stored = null;
         status = "disconnected";

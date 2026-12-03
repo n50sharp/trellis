@@ -198,14 +198,31 @@ export function launchRequest(t: DesktopLaunchTarget): DesktopLaunchRequest {
   return { ...(t.exe ? { exe: t.exe } : { appId: t.appId! }), title: t.title };
 }
 
+/** D67: the longest total of extra arguments (a browser's start address); a command line itself stays within MAX_APP_NAME. */
+const MAX_EXTRA_ARGS_CHARS = 8000;
+
+/**
+ * D67: extra arguments (the address a browser starts on) go only to a program line (a full .exe path): a plain name or a Start
+ * menu app is started as it is. Arguments carry no control characters and are at most MAX_EXTRA_ARGS_CHARS in all.
+ */
+function checkExtraArgs(c: Classified, args: string[] | undefined): string[] {
+  if (!args || args.length === 0) return [];
+  if (c.kind !== "builtin" || !c.target.path) throw new UiaError("uia_not_supported", "Kheira can pass extra arguments only to a program started by its full path.");
+  const list = args.map(String);
+  if (list.some((a) => /[\u0000-\u001f]/.test(a))) throw new UiaError("uia_failed", "A program argument cannot contain a control character.");
+  if (list.reduce((n, a) => n + a.length, 0) > MAX_EXTRA_ARGS_CHARS) throw new UiaError("uia_failed", `The program arguments are at most ${MAX_EXTRA_ARGS_CHARS} characters in all.`);
+  return list;
+}
+
 /**
  * Starts the app in the owner's session and returns its new window. Throws a UiaError: `uia_not_supported` for a refused name
  * or a helper that cannot start apps, `uia_failed` for a name that matches none or several, `uia_no_window` when it started but
  * no window showed within the helper's wait.
  */
-export async function launchDesktopApp(layer: UiaLayer, name: string): Promise<{ app: string; window: UiaWindow }> {
+export async function launchDesktopApp(layer: UiaLayer, name: string, opts: { args?: string[] } = {}): Promise<{ app: string; window: UiaWindow }> {
   const c = classify(name);
   if (c.kind === "error") throw new UiaError(/shells and system tools/.test(c.message) ? "uia_not_supported" : "uia_failed", c.message);
+  const extra = checkExtraArgs(c, opts.args);
   if (!layer.launch) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot start apps (it needs the newer helper)");
   let r: ResolveDesktopApp;
   if (c.kind === "builtin") r = { ok: true, target: c.target };
@@ -214,6 +231,7 @@ export async function launchDesktopApp(layer: UiaLayer, name: string): Promise<{
     r = search(c.name, await layer.apps());
   }
   if (!r.ok) throw new UiaError(/shells and system tools/.test(r.message) ? "uia_not_supported" : "uia_failed", r.message);
-  const window = await layer.launch(launchRequest(r.target));
+  const target = extra.length && r.target.path ? { ...r.target, args: [...(r.target.args ?? []), ...extra] } : r.target;
+  const window = await layer.launch(launchRequest(target));
   return { app: r.target.label, window };
 }

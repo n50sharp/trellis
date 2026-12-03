@@ -21,6 +21,13 @@ import {
   type SnapshotRequestMsg,
 } from "./protocol.ts";
 
+/** D67: the node asks the add-on to attach the tab the browser was started on (found by its address); answered with attach_tab_result. */
+export interface AttachTabMsg {
+  type: "attach_tab";
+  req_id: string;
+  url: string;
+}
+
 export type SessionStatus = "disconnected" | "connecting" | "connected" | "error";
 
 export async function pairWithNode(
@@ -89,6 +96,8 @@ export interface BrowserSessionClientOptions {
   onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
   /** R99a: opens the address in a normal tab of this browser and attaches it; an extension without it answers E_BAD_REQUEST. */
   onOpenTab?: (req: OpenTabMsg) => Promise<AttachedTabInfo>;
+  /** D67: attaches the already-open tab whose address is asked for (no new tab); an extension without it answers E_BAD_REQUEST. */
+  onAttachTab?: (req: AttachTabMsg) => Promise<AttachedTabInfo>;
   onLearnApiStart?: (req: LearnApiStartMsg) => Promise<void>;
   onLearnApiStop?: (req: LearnApiStopMsg) => Promise<ExtApiCaptureSummary>;
   onLearnRecStart?: (req: LearnRecStartMsg) => Promise<void>;
@@ -143,9 +152,18 @@ export class BrowserSessionClient {
     this.setStatus("disconnected");
   }
 
-  send(msg: ExtToNodeMsg): void {
+  send(msg: ExtToNodeMsg | { type: "unpair" } | { type: "attach_tab_result"; req_id: string; ok: boolean; tab?: AttachedTabInfo; error?: { code: string; message: string } }): void {
     if (!this.ws || this.ws.readyState !== 1) return;
     this.ws.send(JSON.stringify(msg));
+  }
+
+  /**
+   * D64: the owner unpairs: the node is told to forget this pairing (it keeps one for 7 days otherwise), then the socket closes
+   * for good. With no connection it just disconnects; the node then forgets the pairing 7 days after the last connection.
+   */
+  unpair(): void {
+    this.send({ type: "unpair" });
+    this.disconnect();
   }
 
   private clearReconnect(): void {
@@ -173,6 +191,7 @@ export class BrowserSessionClient {
         ...(this.opts.onShot ? ["shot"] : []),
         ...(this.opts.onLearnApiStart ? ["learn"] : []),
         ...(this.opts.onOpenTab ? ["open_tab"] : []),
+        ...(this.opts.onAttachTab ? ["attach_tab"] : []),
       ];
       this.send({ type: "hello", ext_version: this.opts.extVersion, browser: "chrome", ...(caps.length ? { caps } : {}) });
       for (const tab of this.opts.getAttachedTabs()) {
@@ -214,9 +233,9 @@ export class BrowserSessionClient {
   }
 
   private async handleMessage(raw: string): Promise<void> {
-    let msg: NodeToExtMsg;
+    let msg: NodeToExtMsg | AttachTabMsg;
     try {
-      msg = JSON.parse(raw) as NodeToExtMsg;
+      msg = JSON.parse(raw) as NodeToExtMsg | AttachTabMsg;
     } catch {
       return;
     }
@@ -276,6 +295,22 @@ export class BrowserSessionClient {
       } catch (err) {
         this.send({
           type: "open_tab_result",
+          req_id: msg.req_id,
+          ok: false,
+          error: {
+            code: (err as { code?: string })?.code ?? "E_INTERNAL",
+            message: (err as Error)?.message ?? String(err),
+          },
+        });
+      }
+    } else if (msg.type === "attach_tab") {
+      try {
+        if (!this.opts.onAttachTab) throw new ExtError("E_BAD_REQUEST", "this extension cannot attach an open tab on request");
+        const tab = await this.opts.onAttachTab(msg);
+        this.send({ type: "attach_tab_result", req_id: msg.req_id, ok: true, tab });
+      } catch (err) {
+        this.send({
+          type: "attach_tab_result",
           req_id: msg.req_id,
           ok: false,
           error: {

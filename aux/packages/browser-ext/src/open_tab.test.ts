@@ -1,0 +1,78 @@
+// D67 (Kheira v1.0.1): the node started the browser ON an address; the add-on attaches THAT tab (found by its address)
+// instead of opening a second one. Fakes only: a fake chrome (tabs.query, tabs.get) and a fake driver; no live browser.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { attachExistingTab } from "./open_tab.ts";
+
+type FakeTab = { id: number; url?: string; pendingUrl?: string; title?: string; status?: string };
+
+function rig(looks: FakeTab[][], opts: { gets?: Record<number, FakeTab> } = {}) {
+  let n = 0;
+  const created: unknown[] = [];
+  const attached: number[] = [];
+  const chrome = {
+    tabs: {
+      async query() { return (looks[Math.min(n++, looks.length - 1)] ?? []).map((t) => ({ ...t })); },
+      async get(id: number) { const t = opts.gets?.[id] ?? looks.flat().find((x) => x.id === id)!; return { ...t, status: "complete" }; },
+      async create(p: unknown) { created.push(p); return { id: 999 }; },
+    },
+  };
+  const driver = { async attachTab(id: number) { attached.push(id); return { tab_id: id, title: "T", url: "u" }; } };
+  return { chrome: chrome as never, driver, created, attached, looks: () => n };
+}
+const noSleep = async (): Promise<void> => {};
+
+test("D67: attachExistingTab attaches the tab whose address is the one asked for, and creates no tab", async () => {
+  const r = rig([[{ id: 1, url: "https://mail.example.com/" }, { id: 2, url: "https://accounts.example.com/signin", status: "complete" }, { id: 3, url: "edge://newtab/" }]]);
+  const tab = await attachExistingTab(r.chrome, r.driver, "https://accounts.example.com/signin", { sleep: noSleep });
+  assert.deepEqual(r.attached, [2]);
+  assert.equal(tab.tab_id, 2);
+  assert.deepEqual(r.created, [], "no second tab");
+});
+
+test("D67: an address matches ignoring a trailing slash and #fragment, and by the tab's pending address while it loads", async () => {
+  const a = rig([[{ id: 4, url: "https://x.example.com/page/#top" }]]);
+  await attachExistingTab(a.chrome, a.driver, "https://x.example.com/page", { sleep: noSleep });
+  assert.deepEqual(a.attached, [4]);
+  const b = rig([[{ id: 5, url: "", pendingUrl: "https://x.example.com/p?q=1" }]]);
+  await attachExistingTab(b.chrome, b.driver, "https://x.example.com/p?q=1", { sleep: noSleep });
+  assert.deepEqual(b.attached, [5]);
+});
+
+test("D67: with two tabs on that address the newest one (highest id) is the one the browser started", async () => {
+  const r = rig([[{ id: 8, url: "https://x.example.com/" }, { id: 12, url: "https://x.example.com/" }]]);
+  await attachExistingTab(r.chrome, r.driver, "https://x.example.com/", { sleep: noSleep });
+  assert.deepEqual(r.attached, [12]);
+});
+
+test("D67: the tab is not there on the first look (the browser is still starting): it looks again", async () => {
+  const r = rig([[], [{ id: 1, url: "edge://newtab/" }], [{ id: 1, url: "https://x.example.com/" }]]);
+  await attachExistingTab(r.chrome, r.driver, "https://x.example.com/", { sleep: noSleep });
+  assert.equal(r.looks(), 3);
+  assert.deepEqual(r.attached, [1]);
+});
+
+test("D67: the page redirected (another path on the same site): after the looks run out the newest tab of that site is attached", async () => {
+  const r = rig([[{ id: 3, url: "https://www.example.com/login?next=1" }, { id: 9, url: "https://other.example.org/" }]]);
+  await attachExistingTab(r.chrome, r.driver, "https://example.com/start", { sleep: noSleep, findTimeoutMs: 300, pollMs: 100 });
+  assert.deepEqual(r.attached, [3]);
+});
+
+test("D67: no tab on that address or site: E_NOT_FOUND (the node then opens it the old way), nothing attached or created", async () => {
+  const r = rig([[{ id: 1, url: "https://mail.example.com/" }]]);
+  await assert.rejects(attachExistingTab(r.chrome, r.driver, "https://accounts.example.com/signin", { sleep: noSleep, findTimeoutMs: 300, pollMs: 100 }), (e: Error & { code?: string }) => e.code === "E_NOT_FOUND");
+  assert.deepEqual(r.attached, []);
+  assert.deepEqual(r.created, []);
+});
+
+test("D67: only http and https addresses are looked for", async () => {
+  const r = rig([[{ id: 1, url: "ftp://x.example.com/" }]]);
+  await assert.rejects(attachExistingTab(r.chrome, r.driver, "ftp://x.example.com/", { sleep: noSleep }), (e: Error & { code?: string }) => typeof e.code === "string");
+  assert.deepEqual(r.attached, []);
+});
+
+test("D67: a browser that cannot list tabs answers a plain error", async () => {
+  const chrome = { tabs: { async get() { return {}; } } } as never;
+  await assert.rejects(attachExistingTab(chrome, { async attachTab() { return { tab_id: 1, title: "", url: "" }; } }, "https://x.example.com/", { sleep: noSleep }), (e: Error & { code?: string }) => e.code === "E_BAD_REQUEST");
+});

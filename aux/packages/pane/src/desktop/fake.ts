@@ -69,6 +69,8 @@ export class FakeUia implements UiaLayer {
   readonly wins: FakeWindowState[] = [];
   /** Every call, in order: `snapshot`, `act invoke num7Button`, ... */
   readonly calls: string[] = [];
+  /** D67: every launch request the layer received (program path and arguments included). */
+  readonly launches: Array<UiaLaunchRequest & { args?: string[] }> = [];
   /** Throw `uia_stale` from the next N acts (a control that vanished mid-walk). */
   staleActs = 0;
   /** Events the next record() delivers when `emit` is called. */
@@ -169,7 +171,8 @@ export class FakeUia implements UiaLayer {
     return this.startApps.map((a) => ({ ...a }));
   }
 
-  async launch(req: UiaLaunchRequest): Promise<UiaWindow> {
+  async launch(req: UiaLaunchRequest & { args?: string[] }): Promise<UiaWindow> {
+    this.launches.push({ ...req });
     this.calls.push(`launch ${req.exe ? `exe=${req.exe}` : `appId=${req.appId ?? ""}`}`);
     const make = this.launchable[req.exe ? req.exe.toLowerCase() : (req.appId ?? "")];
     if (!make) throw new UiaError("uia_no_window", "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)");

@@ -2,7 +2,9 @@
 // the node: attached tabs become panes in the pane tools (list, snapshot, act answered over the extension session),
 // their screencast frames and nav items go to the canvas through live.publish like any pane, every act is a
 // pane_action in the ledger, and the HTTP routes and WebSocket upgrade are what panes.ts / minion pages mount.
+import { existsSync } from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import {
   BrowserExtService,
   createBrowserExtHttp,
@@ -10,11 +12,13 @@ import {
   type ExtPaneEvent,
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
+import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
 import { noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
 import { SHOT_MAX_CHARS, SHOT_QUALITIES } from "./fleet_panes.ts";
+import { resolveAuxStateDir } from "./memory.ts";
 
 /** The part of the core client the wiring uses (the pane CoreApi: ledger.append). */
 export interface BrowserExtCore {
@@ -42,29 +46,68 @@ export interface BrowserExtWiring {
 
 /** What startRealBrowser needs of the node's desktop (pane NodeDesktop.launch). */
 export interface BrowserLauncherDesktop {
-  launch?(name: string): Promise<unknown>;
+  launch?(name: string, opts?: { args?: string[] }): Promise<unknown>;
 }
 
 const NO_DESKTOP_BROWSER = "No desktop browser on this machine";
 const REAL_BROWSERS = ["Microsoft Edge", "Google Chrome"] as const;
+
+/** D67: where each real browser's program file lives on Windows (checked in this order), for starting it on an address. */
+function browserPrograms(env: Record<string, string | undefined>): Array<{ name: (typeof REAL_BROWSERS)[number]; paths: string[] }> {
+  const pf86 = env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  const pf = env.ProgramFiles || "C:\\Program Files";
+  const local = env.LOCALAPPDATA;
+  return [
+    { name: "Microsoft Edge", paths: [`${pf86}\\Microsoft\\Edge\\Application\\msedge.exe`, `${pf}\\Microsoft\\Edge\\Application\\msedge.exe`] },
+    { name: "Google Chrome", paths: [`${pf}\\Google\\Chrome\\Application\\chrome.exe`, `${pf86}\\Google\\Chrome\\Application\\chrome.exe`, ...(local ? [`${local}\\Google\\Chrome\\Application\\chrome.exe`] : [])] },
+  ];
+}
+
+export interface StartRealBrowserOptions {
+  /** D67: the address to start the browser ON (as its start argument), so there is never an empty start page. */
+  url?: string;
+  /** Test seams: the OS, its environment and the file check (defaults: this process). */
+  platform?: string;
+  env?: Record<string, string | undefined>;
+  exists?: (path: string) => boolean;
+}
 
 /**
  * R99a: starts this machine's real browser in the owner's desktop session through the desktop launcher (R81/R98): the
  * Start-menu name "Microsoft Edge", else "Google Chrome". A machine with no desktop (the Linux minion container) or with
  * neither browser answers "No desktop browser on this machine"; any other launcher failure keeps its own plain message.
  * A browser that started but showed no window in time counts as started (the add-on connects on its own).
+ * D67: with an address (web addresses only), on Windows, the browser's program file is started with the address as its start
+ * argument (Edge first, then Chrome), so the page opens at once and the add-on attaches that tab; `onAddress` says it worked.
+ * When no program file is found or none starts, it falls back to starting by name (onAddress false: the start page, as before).
  */
-export async function startRealBrowser(desktop: BrowserLauncherDesktop | null | undefined): Promise<void> {
+export async function startRealBrowser(desktop: BrowserLauncherDesktop | null | undefined, opts: StartRealBrowserOptions = {}): Promise<{ onAddress: boolean }> {
   const launch = desktop?.launch;
   if (!launch) throw new Error(NO_DESKTOP_BROWSER);
+  const url = opts.url;
+  if (url && /^https?:\/\//i.test(url) && !/["\u0000-\u001f]/.test(url) && (opts.platform ?? process.platform) === "win32") {
+    const exists = opts.exists ?? ((p: string) => existsSync(p));
+    for (const b of browserPrograms(opts.env ?? process.env)) {
+      for (const exe of b.paths) {
+        if (!exists(exe)) continue;
+        try {
+          await launch.call(desktop, `"${exe}"`, { args: [url] });
+          return { onAddress: true };
+        } catch (err) {
+          if ((err as { code?: string } | null)?.code === "uia_no_window") return { onAddress: true };
+          // this program did not start: try the next one, then the by-name way
+        }
+      }
+    }
+  }
   const errors: Array<Error & { code?: string }> = [];
   for (const name of REAL_BROWSERS) {
     try {
       await launch.call(desktop, name);
-      return;
+      return { onAddress: false };
     } catch (err) {
       const e = (err instanceof Error ? err : new Error(String(err))) as Error & { code?: string };
-      if (e.code === "uia_no_window") return;
+      if (e.code === "uia_no_window") return { onAddress: false };
       errors.push(e);
     }
   }
@@ -92,6 +135,15 @@ export interface BrowserExtWiringOptions {
   desktop?: () => BrowserLauncherDesktop | null | undefined;
   /** R99a: how long openTab waits for the add-on of a just-started browser to connect (default 45 s). */
   openTabWaitMs?: number;
+  /**
+   * D64: the node's state folder (default: the aux state dir, resolveAuxStateDir). The add-on's pairing is kept in
+   * <stateDir>/browser-pairing.json (a hash of the session secret, owner-only), so a restart or an update does not unpair it.
+   */
+  stateDir?: string;
+  /** D64: where the pairing is kept (default: the file above; tests pass a memory store). */
+  pairingStore?: PairingStore;
+  /** D67 test seam: the OS, environment and file check startRealBrowser uses to find the browser's program file. */
+  launchEnv?: Pick<StartRealBrowserOptions, "platform" | "env" | "exists">;
 }
 
 function originOf(url: string): string {
@@ -126,6 +178,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
 
   const service = new BrowserExtService({
     nodeId: o.nodeId,
+    store: o.pairingStore ?? createFilePairingStore(path.join(resolveAuxStateDir(o.stateDir), PAIRING_FILE)),
     ...(o.requestTimeoutMs ? { requestTimeoutMs: o.requestTimeoutMs } : {}),
     // one pane_action per act, like the pane controller writes (ledger.append, kind pane_action)
     audit: async (agentId, payload) => {
@@ -182,10 +235,12 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   // opts.waitMs (R101a rework): a caller that must answer within a deadline (a minion answering the overlord's open-app ask) waits less
   const openRealTab = (url: string, opts: { waitMs?: number } = {}): Promise<ExtPaneView> =>
     service.openTab(url, {
-      launchBrowser: async () => {
+      launchBrowser: async (address) => {
         // lazy: panes.ts imports this file, so its nodeDesktop is read at call time
         const desktop = o.desktop ? o.desktop() : (await import("./panes.ts")).nodeDesktop();
-        await startRealBrowser(desktop);
+        // D67: the browser starts ON the address, so the owner never sees an empty page while the add-on wakes
+        const r = await startRealBrowser(desktop, { url: address, ...(o.launchEnv ?? {}) });
+        return r.onAddress ? { started_on_address: true } : undefined;
       },
       ...(opts.waitMs ? { waitMs: opts.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
     });
