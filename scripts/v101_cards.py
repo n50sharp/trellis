@@ -10,6 +10,7 @@ import importlib.util, json, os, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CREATE = "--create" in sys.argv
+sys_argv0 = list(sys.argv)
 spec = importlib.util.spec_from_file_location("v0111", os.path.join(REPO, "scripts/v0111_cards.py"))
 sys.argv = ["x"]; m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 S = "aux/packages/mission/static"
@@ -125,6 +126,40 @@ CARDS = [
          "Run the unit tests in a subagent as your brief says. " + BRIDGE],
   test="msedge --profile-directory=Default --app-id=abc -> browser app; minion open-app unticked -> real browser + attach; no add-on -> opened with the not-reachable note; plain URL unticked -> trellis_browser",
   out="pairing persistence (card addon); approvals (card R106); any change on effibit01 or ryzen."),
+ dict(key="r108", who="t3-claude", pts=5, after=["r106"],
+  title="R108 (Kheira v1.0.1): an explore-an-app skill: the agent explores an app for 5-10 min from chat and saves skills",
+  owns=[f"{P}/tools/src/app_learn.ts", f"{P}/tools/src/app_learn.test.ts", f"{P}/tools/src/pane.ts", f"{P}/tools/src/pane.test.ts",
+        "skills/starter/explore-an-app/**", f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts",
+        f"{P}/aux-node/src/wire_learn.test.ts", f"{P}/agent-runtime/src/pane-host.ts", f"{P}/agent-runtime/src/pane-host.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/tools --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/agent-runtime --filter @trellis/skills test && echo accept-ok",
+  steps=["Why (the owner, 3 Dec): 'Is there a way for the agent to self explore the apps and make it a skill on it own? Like taking a 5-10 "
+         "mins running and understanding on the apps without human intervention?' then 'I think it should be a exploring skill rather "
+         "than building into the apps. I trigger it from the chat and the agent will use the skills to start it and record it like "
+         "watch/learn outputs.' " + ROW.format(ids="R108") + " Find code with Trail: trail skeleton aux/packages/tools/src/app_learn.ts, "
+         "trail ask 'watch learn recording steps saved skill', trail ask 'starter skills loader'.",
+         "Tool: the agent's app_learn tool today starts only the data-call learning. Add a way for the agent to start a full "
+         "Watch/Learn on one of its panes (steps + data calls together, ONE approval card, reusing the combined start that card R106 "
+         "merged), and to stop it with save, giving a skill name. The steps recording must record the AGENT's own clicks and typing on "
+         "that pane (the pane read/act path), not only the owner's, so the saved result is the same kind of skill and ops files "
+         "Watch/Learn makes and shows in the same Learned skills list. Apprentice mode and the approval rules stay as they are.",
+         "Safe exploring: while such a session is marked exploring, the agent's pane actions are limited to looking and moving around: "
+         "navigate within the app's own site, click links, tabs and menus, open and close dialogs, scroll, type into search boxes. "
+         "Refused with a plain reason: submitting forms that save or send, buttons named like save/send/submit/delete/remove/buy/pay/"
+         "confirm/publish, typing into password fields, leaving the app's site, downloads. A hard time limit (default 10 minutes, "
+         "at most 15) stops and saves the session by itself.",
+         "Skill: skills/starter/explore-an-app/SKILL.md (same format as skills/starter/save-a-workflow-as-a-skill). The owner says in "
+         "Agent Chat something like 'explore this app for 10 minutes'; the skill tells the agent to: pick the open app pane (pane_list), "
+         "start the exploring Watch/Learn (one approval), map the app (main menu, each section, search, filters, detail pages) with "
+         "the safe actions only, keep notes of what each screen is for, stop and save one skill per useful path found with a plain name "
+         "('Find an order by number', 'Open the monthly report'), then tell the owner in chat what it saved and that each skill can be "
+         "kept or deleted in Watch/Learn's Learned skills list. It never asks the owner for passwords; a sign-in page means it stops "
+         "and asks the owner to sign in first.",
+         "Tests first: the tool starts steps+data together with one approval; agent pane actions during the session are recorded as "
+         "steps; the exploring guard refuses a 'Delete' button click, a password field and an off-site link, and allows a menu click "
+         "and a search; the time limit stops and saves; the starter skill loads (skills loader test). Run the unit tests in a subagent "
+         "as your brief says. " + BRIDGE],
+  test="agent starts exploring Watch/Learn -> one approval, steps+calls recorded from its own actions; guard refuses delete/password/off-site, allows menu/search; time limit saves; starter skill explore-an-app loads",
+  out="the add-on's pairing and tab opening (card addon); Open app for browser apps (card R107); any change on effibit01 or ryzen; running a live exploration on a real machine."),
 ]
 
 def body(c):
@@ -155,7 +190,9 @@ def main():
     rc = m.run_card_mod()
     check()
     ids = {}
+    only = [a.split('=',1)[1] for a in sys_argv0 if a.startswith('--only=')]
     for c in CARDS:
+        if only and c['key'] not in only: continue
         b = body(c); o, a = rc.parse_card_fields(b)
         assert o == c["owns"] and a == c["accept"], (c["key"], o[:3], a[:60])
         assert rc.resolve_repo(b, "/x") == REPO, c["key"]
