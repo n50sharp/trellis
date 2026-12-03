@@ -696,13 +696,10 @@ test("D59: Watch/Learn on a browser_ext pane uses /mission/api/browser/learn/* f
         rec: { recording: Boolean(server.recSession), session: server.recSession },
       });
     }
-    if (url.endsWith("/browser/learn/rec/start") && method === "POST") {
+    if (url.endsWith("/browser/learn/watch/start") && method === "POST") {
       server.recSession = { id: "lr-ext-1", name: body.name, state: "recording", steps: 0, secrets: 0, pane_id: body.pane_id };
-      return json(200, { session: server.recSession });
-    }
-    if (url.endsWith("/browser/learn/api/start") && method === "POST") {
       server.apiSession = { id: "la-ext-1", pane_id: body.pane_id, app: { name: body.app_name || "Chrome tab" }, state: "learning" };
-      return json(200, { session: server.apiSession });
+      return json(200, { rec: { session: server.recSession }, api: { session: server.apiSession } });
     }
     if (url.endsWith("/browser/learn/rec/stop") && method === "POST") {
       server.recSession = null;
@@ -743,12 +740,11 @@ test("D59: Watch/Learn on a browser_ext pane uses /mission/api/browser/learn/* f
   await flush();
   await flush();
 
-  const recStart = calls.find((c) => c.url === "/mission/api/browser/learn/rec/start");
-  const apiStart = calls.find((c) => c.url === "/mission/api/browser/learn/api/start");
-  assert.ok(recStart, "calls browser/learn/rec/start");
-  assert.equal(recStart.body.pane_id, "x-11-abc");
-  assert.ok(apiStart, "calls browser/learn/api/start");
-  assert.equal(apiStart.body.pane_id, "x-11-abc");
+  const watchStarts = calls.filter((c) => c.url === "/mission/api/browser/learn/watch/start");
+  assert.equal(watchStarts.length, 1, "calls browser/learn/watch/start once");
+  assert.equal(watchStarts[0].body.pane_id, "x-11-abc");
+  assert.equal(calls.some((c) => c.url.endsWith("/browser/learn/rec/start")), false, "does not call browser/learn/rec/start");
+  assert.equal(calls.some((c) => c.url.endsWith("/browser/learn/api/start")), false, "does not call browser/learn/api/start");
   assert.equal(calls.some((c) => c.url.endsWith("/learn/start")), false, "does not call local /learn/start");
   assert.equal(toggle.classList.contains("btn-primary"), true);
   assert.equal(toggle.classList.contains("learn-live"), true);
@@ -770,5 +766,100 @@ test("D59: Watch/Learn on a browser_ext pane uses /mission/api/browser/learn/* f
   await flush();
   assert.ok(calls.some((c) => c.url === "/mission/api/assist/learn-review" && c.body.action === "save"));
   assert.equal(q(slot, ".learn-review-card").hidden, true);
+  handle.destroy();
+});
+
+test("R106: Watch/Learn on a browser_ext pane when watch/start rejects with 403 E_DENIED starts neither and shows the denial message", async () => {
+  const denyMsg = "the owner did not approve watching and learning this tab; nothing was recorded";
+  const calls = [];
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    calls.push({ url, method });
+    if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+    if (url.endsWith("/learn/skills")) return json(200, { skills: [] });
+    if (url.endsWith("/assist/learn-reviews")) return json(200, { messages: [] });
+    if (url.includes("/browser/learn/status")) {
+      return json(200, {
+        attached: true,
+        pane_id: "x-11-abc",
+        mode: "advisor",
+        api: { learning: false, session: null },
+        rec: { recording: false, session: null },
+      });
+    }
+    if (url.endsWith("/browser/learn/watch/start") && method === "POST") {
+      return json(403, { error: { code: "E_DENIED", message: denyMsg } });
+    }
+    return json(404, { error: { message: "nope" } });
+  };
+  const handle = mountLearn(doc, slot, {
+    fetch,
+    alwaysShow: true,
+    missionId: () => "minion",
+    getPane: () => ({ pane_id: "x-11-abc", label: "Chrome tab", source: "browser_ext" }),
+    pollMs: 0,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  });
+  await flush();
+
+  const toggle = q(slot, ".learn-toggle");
+  toggle.click();
+  await flush();
+  await flush();
+
+  assert.equal(calls.filter((c) => c.url === "/mission/api/browser/learn/watch/start").length, 1, "watch/start called once");
+  assert.equal(toggle.classList.contains("learn-live"), false, "toggle is not .learn-live");
+  assert.match(q(slot, ".learn-msg").textContent, /the owner did not approve watching and learning this tab; nothing was recorded/);
+  handle.destroy();
+});
+
+test("Watch/Learn on a browser_ext pane handles partial failure from watch/start when api fails", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("span");
+  doc.body.append(slot);
+  let recSession = null;
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+    if (url.endsWith("/learn/skills")) return json(200, { skills: [] });
+    if (url.endsWith("/assist/learn-reviews")) return json(200, { messages: [] });
+    if (url.includes("/browser/learn/status")) {
+      return json(200, {
+        attached: true,
+        pane_id: "x-11-abc",
+        mode: "advisor",
+        api: { learning: false, session: null },
+        rec: { recording: Boolean(recSession), session: recSession },
+      });
+    }
+    if (url.endsWith("/browser/learn/watch/start") && method === "POST") {
+      recSession = { id: "lr-ext-1", name: body.name, state: "recording", steps: 0, secrets: 0, pane_id: body.pane_id };
+      return json(200, { rec: { session: recSession }, api: null, api_error: "tab closed" });
+    }
+    return json(404, { error: { message: "nope" } });
+  };
+  const handle = mountLearn(doc, slot, {
+    fetch,
+    alwaysShow: true,
+    missionId: () => "minion",
+    getPane: () => ({ pane_id: "x-11-abc", label: "Chrome tab", source: "browser_ext" }),
+    pollMs: 0,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  });
+  await flush();
+
+  const toggle = q(slot, ".learn-toggle");
+  toggle.click();
+  await flush();
+  await flush();
+
+  assert.equal(toggle.classList.contains("learn-live"), true, "toggle is .learn-live");
+  assert.equal(q(slot, ".learn-msg").textContent, "Data calls could not start (tab closed); still watching steps.");
   handle.destroy();
 });

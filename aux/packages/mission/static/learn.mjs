@@ -827,13 +827,30 @@ export function mountLearn(doc, slot, ctx = {}) {
     render();
 
     const ext = isExtPane(pane);
-    const apiBody = { pane_id: pane.pane_id, ...(pane.label ? { app_name: pane.label } : {}) };
-    const [stepRes, apiRes] = await Promise.allSettled([
-      ext
-        ? api(doFetch, `${apiBase}/browser/learn/rec/start`, { method: "POST", body: JSON.stringify({ pane_id: pane.pane_id, name, ...(pane.label ? { app_name: pane.label } : {}) }) })
-        : api(doFetch, `${apiBase}/learn/start`, { method: "POST", body: JSON.stringify({ name, pane_id: pane.pane_id }) }),
-      api(doFetch, `${apiBase}${ext ? "/browser/learn/api/start" : "/learn/api/start"}`, { method: "POST", body: JSON.stringify(apiBody) }),
-    ]);
+    let stepRes;
+    let apiRes;
+    if (ext) {
+      try {
+        const res = await api(doFetch, `${apiBase}/browser/learn/watch/start`, {
+          method: "POST",
+          body: JSON.stringify({ pane_id: pane.pane_id, name, ...(pane.label ? { app_name: pane.label } : {}) }),
+        });
+        stepRes = res.rec
+          ? { status: "fulfilled", value: res.rec }
+          : { status: "rejected", reason: new Error(res.rec_error || "unavailable") };
+        apiRes = res.api
+          ? { status: "fulfilled", value: res.api }
+          : { status: "rejected", reason: new Error(res.api_error || "unavailable") };
+      } catch (err) {
+        stepRes = { status: "rejected", reason: err };
+        apiRes = { status: "rejected", reason: err };
+      }
+    } else {
+      const apiBody = { pane_id: pane.pane_id, ...(pane.label ? { app_name: pane.label } : {}) };
+      const recP = api(doFetch, `${apiBase}/learn/start`, { method: "POST", body: JSON.stringify({ name, pane_id: pane.pane_id }) });
+      const apiP = api(doFetch, `${apiBase}/learn/api/start`, { method: "POST", body: JSON.stringify(apiBody) });
+      [stepRes, apiRes] = await Promise.allSettled([recP, apiP]);
+    }
 
     if (stepRes.status === "fulfilled") {
       const s = stepRes.value.session;

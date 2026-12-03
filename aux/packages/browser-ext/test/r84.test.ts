@@ -34,11 +34,11 @@ test("R84: sidepanel.html has one Watch/Learn button, one skill-name input, one 
   assert.doesNotMatch(html, /Capture data calls \(JSON\)/);
 });
 
-test("R84: clicking Watch/Learn starts both rec and api captures for the attached tab", async () => {
+test("R84 / R106: clicking Watch/Learn starts both rec and api captures for the attached tab with ONE combined request", async () => {
   const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
   const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
-    return new Response(JSON.stringify({ ok: true }), {
+    return new Response(JSON.stringify({ rec: { recording: true }, api: { learning: true } }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -53,46 +53,27 @@ test("R84: clicking Watch/Learn starts both rec and api captures for the attache
   assert.equal(res.apiOk, true);
   assert.equal(res.error, "");
   assert.match(res.message, /Watch/i);
-  assert.equal(seen.length, 2);
-  assert.equal(seen[0]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/rec/start");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/watch/start");
   assert.deepEqual(seen[0]!.body, { tab_id: 11, name: "Check inbox" });
-  assert.equal(seen[1]!.url, "http://127.0.0.1:4480/mission/api/browser/learn/api/start");
-  assert.deepEqual(seen[1]!.body, { tab_id: 11 });
 });
 
-test("R84: if one of the two cannot start, Watch/Learn keeps the other and says so", async () => {
-  const fakeFetchApiFails = async (url: string | URL | Request) => {
-    if (String(url).endsWith("/learn/api/start")) {
-      return new Response(JSON.stringify({ error: { code: "E_CONFLICT", message: "API capture busy" } }), {
-        status: 409,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
-  };
+test("R84 / R106: if one of the two cannot start, Watch/Learn keeps the other and says so", async () => {
+  const answer = (body: Record<string, unknown>) => async () =>
+    new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 
   const res1 = await startWatchLearn(
     { nodeOrigin: "http://127.0.0.1:4480", sessionToken: "tok", tabId: 11, name: "Check inbox" },
-    fakeFetchApiFails as typeof fetch,
+    answer({ rec: { recording: true }, api: null, api_error: "API capture busy" }) as unknown as typeof fetch,
   );
   assert.equal(res1.recOk, true);
   assert.equal(res1.apiOk, false);
   assert.match(res1.message, /Watching this tab/);
   assert.match(res1.error, /API capture busy/);
 
-  const fakeFetchRecFails = async (url: string | URL | Request) => {
-    if (String(url).endsWith("/learn/rec/start")) {
-      return new Response(JSON.stringify({ error: { code: "E_FORBIDDEN", message: "Apprentice only" } }), {
-        status: 403,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
-  };
-
   const res2 = await startWatchLearn(
     { nodeOrigin: "http://127.0.0.1:4480", sessionToken: "tok", tabId: 11, name: "Check inbox" },
-    fakeFetchRecFails as typeof fetch,
+    answer({ rec: null, rec_error: "Apprentice only", api: { learning: true } }) as unknown as typeof fetch,
   );
   assert.equal(res2.recOk, false);
   assert.equal(res2.apiOk, true);

@@ -8,6 +8,7 @@ import { SkillStore, driversForApp, parseSkillText } from "@trellis/skills";
 import http from "node:http";
 import net from "node:net";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { runApprovalKind, runApprovalMessage } from "../../mission/src/assist/approvals.ts";
 import { startPaneSocket, type PaneRpcController } from "./panes.ts";
 import { startServices } from "./wire_services.ts";
 import { agentLearn, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController } from "./wire_learn.ts";
@@ -599,4 +600,121 @@ test("D41: run_skill reaches the learn service through the pane actor: an agent 
   const unknown = await real.act(paneId, "agent-a", { kind: "run_skill", name: "no such skill" } as never);
   assert.equal(unknown.ok, false);
   assert.equal(unknown.error?.code, "E_NOT_FOUND");
+});
+
+test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and approve/deny applies to both rec and api", async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r106-"));
+  const approvals = createRunApprovals();
+  let handler: {
+    status(paneId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
+    startApi(paneId: string, appName?: string): Promise<Record<string, unknown>>;
+    stopApi(paneId: string): Promise<Record<string, unknown>>;
+    startRec(paneId: string, name: string, appName?: string): Promise<Record<string, unknown>>;
+    stopRec(paneId: string, save?: boolean): Promise<Record<string, unknown>>;
+    decideApproval(id: string, decision: "approve" | "deny"): boolean;
+  } | null = null;
+
+  const fakeExt = {
+    isExtId: (id: string) => id.startsWith("x-"),
+    list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: "https://mail.example/inbox" }],
+    setLearnHandler: (h: typeof handler) => {
+      handler = h;
+    },
+    startWatchMe: async () => {},
+    stopWatchMe: async () => {},
+    startNetCapture: async () => {},
+    stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+    act: async () => ({ ok: true, result: "ok", summary: "done" }),
+  };
+
+  const w = createLearnWiring({
+    controller: null,
+    browserExt: fakeExt as never,
+    stateDir: state,
+    append: async () => {},
+    settleMs: 0,
+    approvals,
+    mode: () => "advisor",
+    machine: () => "ryzen",
+  })!;
+  assert.ok(w);
+  assert.ok(handler, "setLearnHandler was called");
+  const h = handler!;
+
+  const waitForPending = async () => {
+    for (let i = 0; i < 50 && approvals.pending().length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  };
+
+  try {
+    // 1. Concurrent startRec + startApi -> exactly ONE pending approval -> approve starts both
+    const recP = h.startRec("x-11", "Check inbox", "Inbox");
+    const apiP = h.startApi("x-11", "Inbox");
+    await waitForPending();
+
+    const pending1 = approvals.pending();
+    assert.equal(pending1.length, 1, "exactly one pending approval");
+    const st1 = (await h.status("x-11")) as {
+      rec: { recording: boolean };
+      api: { learning: boolean };
+      approvals: Array<{ id: string; what: string }>;
+    };
+    assert.equal(st1.approvals.length, 1, "status shows exactly one pending approval");
+    const ap1 = pending1[0]!;
+    assert.match(ap1.what, /Watch your steps and record this app's data calls on Inbox, ryzen, for up to 10 minutes/);
+    assert.ok(ap1.task_id.startsWith("learn-rec:x-11:"), `expected task_id to start with learn-rec:x-11:, got ${ap1.task_id}`);
+    assert.equal(runApprovalKind(ap1.task_id), "learn_api");
+    assert.ok(runApprovalMessage(ap1).text.includes("It waits until you answer"));
+
+    assert.equal(h.decideApproval(ap1.id, "approve"), true);
+    await Promise.all([recP, apiP]);
+
+    const stActive = (await h.status("x-11")) as { rec: { recording: boolean }; api: { learning: boolean } };
+    assert.equal(stActive.rec.recording, true);
+    assert.equal(stActive.api.learning, true);
+
+    await h.stopRec("x-11", false);
+    await h.stopApi("x-11");
+    const stStopped = (await h.status("x-11")) as { rec: { recording: boolean }; api: { learning: boolean } };
+    assert.equal(stStopped.rec.recording, false);
+    assert.equal(stStopped.api.learning, false);
+
+    // 2. Later separate startApi asks for approval AGAIN
+    const sepApiP = h.startApi("x-11", "Inbox");
+    await waitForPending();
+    const pendingSep = approvals.pending();
+    assert.equal(pendingSep.length, 1);
+    assert.match(pendingSep[0]!.what, /Record this app's data calls/);
+    assert.equal(h.decideApproval(pendingSep[0]!.id, "approve"), true);
+    await sepApiP;
+    await h.stopApi("x-11");
+
+    // 3. Concurrent startRec + startApi -> DENY -> rejects both with E_DENIED, neither runs
+    const recDenyP = h.startRec("x-11", "Check inbox", "Inbox");
+    const apiDenyP = h.startApi("x-11", "Inbox");
+    await waitForPending();
+    const pending2 = approvals.pending();
+    assert.equal(pending2.length, 1);
+    assert.equal(h.decideApproval(pending2[0]!.id, "deny"), true);
+
+    await assert.rejects(recDenyP, (e: { code?: string; message?: string }) => e.code === "E_DENIED" && /did not approve/i.test(e.message ?? ""));
+    await assert.rejects(apiDenyP, (e: { code?: string; message?: string }) => e.code === "E_DENIED" && /did not approve/i.test(e.message ?? ""));
+
+    const stDenied = (await h.status("x-11")) as { rec: { recording: boolean }; api: { learning: boolean } };
+    assert.equal(stDenied.rec.recording, false);
+    assert.equal(stDenied.api.learning, false);
+
+    // 4. Later separate startApi still asks for approval again
+    const sepApiAfterDenyP = h.startApi("x-11", "Inbox");
+    await waitForPending();
+    const pendingAfterDeny = approvals.pending();
+    assert.equal(pendingAfterDeny.length, 1);
+    assert.match(pendingAfterDeny[0]!.what, /Record this app's data calls/);
+    assert.equal(h.decideApproval(pendingAfterDeny[0]!.id, "deny"), true);
+    await assert.rejects(sepApiAfterDenyP, (e: { code?: string }) => e.code === "E_DENIED");
+  } finally {
+    w.close();
+  }
 });

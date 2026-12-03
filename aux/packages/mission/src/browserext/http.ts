@@ -138,6 +138,30 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
             send(res, 200, await handler.startRec(paneId, name, typeof b.app_name === "string" ? b.app_name : undefined));
             return true;
           }
+          if (sub === "learn/watch/start" && req.method === "POST") {
+            const name = typeof b.name === "string" ? b.name : "";
+            const appName = typeof b.app_name === "string" ? b.app_name : undefined;
+            let recFailedFast = false;
+            const recP = handler.startRec(paneId, name, appName).catch((err) => {
+              recFailedFast = true;
+              throw err;
+            });
+            await Promise.resolve();
+            const apiP = recFailedFast
+              ? Promise.reject(new BrowserExtError("E_DENIED", "watch did not start"))
+              : handler.startApi(paneId, appName);
+            const [recRes, apiRes] = await Promise.allSettled([recP, apiP]);
+            if (recRes.status === "rejected" && apiRes.status === "rejected") {
+              throw recRes.reason;
+            }
+            send(res, 200, {
+              rec: recRes.status === "fulfilled" ? recRes.value : null,
+              api: apiRes.status === "fulfilled" ? apiRes.value : null,
+              ...(recRes.status === "rejected" ? { rec_error: recRes.reason instanceof Error ? recRes.reason.message : String(recRes.reason) } : {}),
+              ...(apiRes.status === "rejected" ? { api_error: apiRes.reason instanceof Error ? apiRes.reason.message : String(apiRes.reason) } : {}),
+            });
+            return true;
+          }
           if (sub === "learn/rec/stop" && req.method === "POST") {
             send(res, 200, await handler.stopRec(paneId, b.save !== false));
             return true;

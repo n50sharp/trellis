@@ -1168,6 +1168,7 @@ test("D59 & D60: minion page Watch/Learn works on a browser_ext pane and matches
     "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [] } }),
     "GET /mission/api/browser/learn/status": () => ({ status: 200, body: { attached: true, api: { learning: false, session: null }, rec: { recording: false, session: null } } }),
     "POST /mission/api/browser/learn/rec/start": (b) => ({ status: 200, body: { session: { id: "lr-ext", name: b.name, state: "recording", steps: 0, secrets: 0 } } }),
+    "POST /mission/api/browser/learn/watch/start": () => ({ status: 200, body: { rec: { session: { id: "lr-ext", name: "task", state: "recording", steps: 0, secrets: 0 } }, api: { session: { id: "la-ext", pane_id: "x-42-tab", state: "learning" } } } }),
     "POST /mission/api/browser/learn/api/start": () => ({ status: 200, body: { session: { id: "la-ext", pane_id: "x-42-tab", state: "learning" } } }),
     "POST /mission/api/browser/learn/rec/stop": () => ({ status: 200, body: { skill: { id: "s1", title: "Attached Tab: task", name: "task", app: { name: "Attached Tab", origin: "https://app.example" }, steps: 1 } } }),
     "POST /mission/api/browser/learn/api/stop": () => ({ status: 200, body: { endpoints: [] } }),
@@ -1193,14 +1194,14 @@ test("D59 & D60: minion page Watch/Learn works on a browser_ext pane and matches
   d.openSlot.querySelector(".open-app-cancel").click();
   assert.equal(openBtn.classList.contains("btn-primary"), false, "Open app plain when closed");
 
-  // D59: browser_ext pane selected -> Watch/Learn calls /mission/api/browser/learn/rec/start + api/start and highlights
+  // D59 / R106: browser_ext pane selected -> Watch/Learn calls /mission/api/browser/learn/watch/start once and highlights
   const learnBtn = d.learnSlot.querySelector(".learn-toggle");
   assert.equal(learnBtn.classList.contains("btn-primary"), false, "Watch/Learn starts plain");
   learnBtn.click();
-  await new Promise((r) => setTimeout(r, 0));
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(f.calls.some((c) => c.url === "/mission/api/browser/learn/rec/start" && c.body.pane_id === "x-42-tab"));
-  assert.ok(f.calls.some((c) => c.url === "/mission/api/browser/learn/api/start" && c.body.pane_id === "x-42-tab"));
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+  // R106: one combined start request (one approval), not rec/start + api/start
+  assert.equal(f.calls.filter((c) => c.url === "/mission/api/browser/learn/watch/start" && c.body.pane_id === "x-42-tab").length, 1);
+  assert.equal(f.calls.some((c) => c.url === "/mission/api/browser/learn/rec/start" || c.url === "/mission/api/browser/learn/api/start"), false);
   assert.equal(learnBtn.classList.contains("btn-primary"), true, "Watch/Learn highlighted while recording");
   assert.equal(learnBtn.classList.contains("learn-live"), true, "Watch/Learn has learn-live while recording");
 

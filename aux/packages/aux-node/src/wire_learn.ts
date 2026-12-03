@@ -321,6 +321,11 @@ export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mi
   };
 }
 
+/** R106: The one approval card when Watch/Learn starts both steps recording and data-call capture. */
+export function watchLearnApprovalText(app: string, machine: string, minutes: number): string {
+  return `Watch your steps and record this app's data calls on ${app}, ${machine}, for up to ${minutes} minutes. Password fields are never recorded; data calls keep addresses, shape, and sample answers with secrets removed. Stop any time.`;
+}
+
 /** Raw capture store: <stateDir>/learn-api/<session>.json (0600), purged after 7 days. */
 async function purgeCaptures(dir: string, now: number): Promise<void> {
   let names: string[] = [];
@@ -383,11 +388,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const polls = new Set<ReturnType<typeof setInterval>>();
   void purgeCaptures(dir, now());
 
+  const preapprovedApi = new Set<string>();
+  const baseApiApprove = apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id });
   const ports: ApiLearnPorts = {
     mode: o.mode ?? (() => approvals.currentMode()?.mode),
     machine: o.machine ?? (() => "this machine"),
     app: (paneId) => panes.app(paneId),
-    approve: apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id }),
+    approve: async (req) => {
+      if (preapprovedApi.delete(req.pane_id)) return { approved: true };
+      return baseApiApprove(req);
+    },
     async openCapture(p): Promise<ApiCaptureHandle> {
       if (ext?.isExtId(p.pane_id)) {
         const startedAt = now();
@@ -501,6 +511,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   if (ext) {
     const capMs = o.capMs ?? API_LEARN_CAP_MS;
     const machineName = (o.machine ?? (() => "this machine"))();
+    type PendingWatchApproval = { promise: Promise<"approve" | "deny">; apiJoined: boolean };
+    const watchApprovals = new Map<string, PendingWatchApproval>();
     ext.setLearnHandler({
       status(paneId) {
         const apiSessions = api.status(paneId).sessions;
@@ -515,7 +527,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         }
         const pendingApprovals = approvals
           .pending()
-          .filter((a) => a.task_id.startsWith(`learn-api:${paneId}:`) || a.task_id.startsWith(`learn-rec:${paneId}:`));
+          .filter(
+            (a) =>
+              a.task_id.startsWith(`learn-api:${paneId}:`) ||
+              a.task_id.startsWith(`learn-rec:${paneId}:`),
+          );
         return {
           attached: true,
           pane_id: paneId,
@@ -527,6 +543,21 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         };
       },
       async startApi(paneId, appName) {
+        const pending = watchApprovals.get(paneId);
+        if (pending && !pending.apiJoined) {
+          pending.apiJoined = true;
+          const d = await pending.promise;
+          if (d !== "approve") {
+            throw new LearnError("E_DENIED", "the owner did not approve watching and learning this tab; nothing was recorded");
+          }
+          preapprovedApi.add(paneId);
+          try {
+            const session = await api.start({ pane_id: paneId, ...(appName ? { app_name: appName } : {}) });
+            return { session };
+          } finally {
+            preapprovedApi.delete(paneId);
+          }
+        }
         const session = await api.start({ pane_id: paneId, ...(appName ? { app_name: appName } : {}) });
         return { session };
       },
@@ -545,11 +576,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
           task_id: task,
           minion: machineName,
-          what: `Watch what you do on ${appLabel}, ${machineName}, for up to ${minutes} minutes to save a skill. Password fields are never recorded. Stop any time.`,
+          what: watchLearnApprovalText(appLabel, machineName, minutes),
         });
-        const d = await decision;
+        const promise = decision.then((d): "approve" | "deny" => (d === "approve" ? "approve" : "deny"));
+        const entry: PendingWatchApproval = { promise, apiJoined: false };
+        watchApprovals.set(paneId, entry);
+        const d = await promise.finally(() => {
+          if (watchApprovals.get(paneId) === entry) watchApprovals.delete(paneId);
+        });
         if (d !== "approve") {
-          throw new LearnError("E_DENIED", "the owner did not approve watching this tab; nothing was recorded");
+          throw new LearnError("E_DENIED", "the owner did not approve watching and learning this tab; nothing was recorded");
         }
         if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
         const session = await service.start({ name, pane_id: paneId, ...(appName ? { app_name: appName } : {}) });

@@ -413,6 +413,13 @@ export function isLearnCapReached(
   return false;
 }
 
+type WatchStartResponse = {
+  rec: { session: ExtRecSession; ends_at?: string } | null;
+  api: { session: ExtApiSession } | null;
+  rec_error?: string;
+  api_error?: string;
+};
+
 export async function startWatchLearn(
   opts: { nodeOrigin: string; sessionToken?: string; tabId: number; name: string; appName?: string },
   fetchImpl: typeof fetch = globalThis.fetch,
@@ -421,46 +428,61 @@ export async function startWatchLearn(
   if (!name) {
     throw new ExtError("E_BAD_REQUEST", "Enter a skill name first.");
   }
-  const [recRes, apiRes] = await Promise.allSettled([
-    startLearnRec({ ...opts, name }, fetchImpl),
-    startLearnApi(opts, fetchImpl),
-  ]);
-  const recOk = recRes.status === "fulfilled";
-  const apiOk = apiRes.status === "fulfilled";
-  if (recOk && apiOk) {
-    return {
-      recOk: true,
-      apiOk: true,
-      message: "Watching and learning this tab. Do the steps in Chrome, then click Stop.",
-      error: "",
-    };
-  }
-  if (recOk) {
-    const why = apiRes.status === "rejected" ? errMessage(apiRes.reason) : "Unknown error";
-    return {
-      recOk: true,
-      apiOk: false,
-      message: "Watching this tab. Do the steps in Chrome, then click Stop.",
-      error: `Data capture could not start: ${why}`,
-    };
-  }
-  if (apiOk) {
-    const why = recRes.status === "rejected" ? errMessage(recRes.reason) : "Unknown error";
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  try {
+    const res = (await learnJson(
+      `${origin}/mission/api/browser/learn/watch/start`,
+      {
+        method: "POST",
+        headers: authHeaders(opts.sessionToken),
+        body: JSON.stringify({
+          tab_id: opts.tabId,
+          name,
+          ...(opts.appName ? { app_name: opts.appName } : {}),
+        }),
+      },
+      fetchImpl,
+    )) as WatchStartResponse;
+    const recOk = Boolean(res.rec);
+    const apiOk = Boolean(res.api);
+    if (recOk && apiOk) {
+      return {
+        recOk: true,
+        apiOk: true,
+        message: "Watching and learning this tab. Do the steps in Chrome, then click Stop.",
+        error: "",
+      };
+    }
+    if (recOk) {
+      return {
+        recOk: true,
+        apiOk: false,
+        message: "Watching this tab. Do the steps in Chrome, then click Stop.",
+        error: `Data capture could not start: ${res.api_error ?? "Unknown error"}`,
+      };
+    }
+    if (apiOk) {
+      return {
+        recOk: false,
+        apiOk: true,
+        message: "Capturing this app's data calls. Use the app, then click Stop.",
+        error: `Watch could not start: ${res.rec_error ?? "Unknown error"}`,
+      };
+    }
     return {
       recOk: false,
-      apiOk: true,
-      message: "Capturing this app's data calls. Use the app, then click Stop.",
-      error: `Watch could not start: ${why}`,
+      apiOk: false,
+      message: "",
+      error: res.rec_error ?? res.api_error ?? "Unknown error",
+    };
+  } catch (err) {
+    return {
+      recOk: false,
+      apiOk: false,
+      message: "",
+      error: errMessage(err),
     };
   }
-  const recWhy = recRes.status === "rejected" ? errMessage(recRes.reason) : "Unknown error";
-  const apiWhy = apiRes.status === "rejected" ? errMessage(apiRes.reason) : "Unknown error";
-  return {
-    recOk: false,
-    apiOk: false,
-    message: "",
-    error: recWhy === apiWhy ? recWhy : `${recWhy}; ${apiWhy}`,
-  };
 }
 
 export async function stopWatchLearn(
