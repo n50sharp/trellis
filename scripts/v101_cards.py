@@ -160,6 +160,26 @@ CARDS = [
          "as your brief says. " + BRIDGE],
   test="agent starts exploring Watch/Learn -> one approval, steps+calls recorded from its own actions; guard refuses delete/password/off-site, allows menu/search; time limit saves; starter skill explore-an-app loads",
   out="the add-on's pairing and tab opening (card addon); Open app for browser apps (card R107); any change on effibit01 or ryzen; running a live exploration on a real machine."),
+ dict(key="d70", who="t3-agy", pts=3, after=[],
+  title="D70 (Kheira v1.0.1): a new mission never opens its apps before the owner presses Run",
+  owns=[f"{P}/mission/src/plan/**", f"{P}/mission/src/canvasstate/**", f"{P}/mission/src/runner/**", f"{P}/mission/src/web/**",
+        f"{P}/mission/src/store/**", f"{S}/operate.mjs", f"{S}/operate.html", f"{S}/mission-setup.mjs", f"{S}/mission-setup.html",
+        f"{S}/canvas-slots.mjs", f"{P}/mission/src/ui/**", f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/missions.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why (the owner, 3 Dec): 'when i create a new mission and the step involed opening a certain apps. When the mission get "
+         "created, the apps was opened before i issue run.' " + ROW.format(ids="D70") + " Already ruled out by reading code: the "
+         "planning turn has no tools (plan/turn.ts), and machine tasks are created only on mission.start (plan/fanout.ts). Find what "
+         "else opens an app between Create and Run with Trail: trail ask 'open app on mission create', trail callers openApp, "
+         "trail ask 'canvas restore mission apps', trail ask 'pane_open before start'. Candidates: the Operation page or canvas slots "
+         "restoring or pre-opening the mission's apps (mission.apps, step app_origin), the minion canvas state, an agent turn started "
+         "on create or on plan ready, the setup page saving with an app.",
+         "Write the failing test first: create a mission whose plan has a step with an app, let planning finish, load the Operation "
+         "page (fake fleet/API), and assert that no open-app request, pane_open or machine task happened before mission.start. Then fix "
+         "the cause so nothing opens until Run; pressing Run still opens the app as today. Say in the learning what the cause was.",
+         "If the cause turns out to be in a file outside your owns, stop and write it in your notes with the file and line; do not edit "
+         "it. Run the unit tests in a subagent as your brief says. " + BRIDGE],
+  test="mission with an app step: create + plan + load Operation page -> zero open-app calls, zero pane_open, zero tasks until mission.start; start -> the app opens",
+  out="Open app box behaviour for browser apps (card R107); Watch/Learn (cards R106, R108); any change on effibit01 or ryzen."),
 ]
 
 def body(c):
