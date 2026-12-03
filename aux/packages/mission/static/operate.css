@@ -1036,9 +1036,11 @@ select:focus-visible {
   overflow-y: auto;
 }
 
-/* D58 (v0.11.4): while the Open app box is open, lift its panel above the sibling panels (each .canvas-panel is its own
-   z-index:1 stacking context) and stop it clipping the box. Stays below the header/Menu (30), drawer (40) and dialogs (50/60). */
-.canvas-panel:has(.open-app-form:not([hidden])) {
+/* D58 (v0.11.4) + D68 (v1.0.1): while the Open app or Watch/Learn box is open, lift its panel above the sibling panels
+   (each .canvas-panel is its own z-index:1 stacking context) and stop it clipping the box. Stays below the header/Menu (30),
+   drawer (40) and dialogs (50/60). */
+.canvas-panel:has(.open-app-form:not([hidden])),
+.canvas-panel:has(.learn-panel:not([hidden])) {
   z-index: 25;
   overflow: visible;
 }

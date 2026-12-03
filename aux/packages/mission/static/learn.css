@@ -69,9 +69,10 @@
   flex-direction: column;
   gap: 8px;
   width: min(440px, calc(100% - 16px));
-  /* the canvas card clips what leaves it: the panel stays inside the card and scrolls */
-  max-height: min(620px, 78vh);
-  overflow: auto;
+  /* D68 (v1.0.1): stay within the window and scroll internally when the skills list is long */
+  max-height: min(620px, calc(100vh - 200px));
+  overflow-y: auto;
+  overflow-x: hidden;
   box-sizing: border-box;
   padding: 12px;
   border: 1px solid var(--border);

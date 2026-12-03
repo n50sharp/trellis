@@ -305,6 +305,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   }
 
   async function open() {
+    opts.onOpen?.();
     s.open = true;
     s.error = "";
     s.errorCode = "";

@@ -457,6 +457,22 @@ export function mountLearn(doc, slot, ctx = {}) {
     reviewCard.replaceChildren(head, body, footer);
   }
 
+  function fitPanel() {
+    if (!st.open || !isVisible() || !panel.style) return;
+    const vh = Number(win?.innerHeight) || 0;
+    if (vh <= 0) return;
+    const top = Number(panel.getBoundingClientRect?.().top);
+    const offset = Number.isFinite(top) && top > 0 ? top : 0;
+    const avail = Math.floor(vh - offset - 16);
+    if (avail > 0) panel.style.maxHeight = `${Math.min(620, Math.max(160, avail))}px`;
+  }
+
+  function closePanel() {
+    if (!st.open) return;
+    st.open = false;
+    render();
+  }
+
   function render() {
     const visible = isVisible();
     const live = Boolean(st.rec || st.apiRec);
@@ -464,6 +480,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     toggle.setAttribute("aria-expanded", String(st.open && visible));
     toggle.setAttribute("aria-pressed", String(live));
     panel.hidden = !(st.open && visible);
+    fitPanel();
     toggle.className = `btn btn-small learn-toggle${live ? " btn-primary learn-live" : st.open ? " btn-primary" : ""}`;
     toggle.textContent = live ? "Watching/Learning…" : "Watch/Learn";
     toggle.disabled = st.busy || st.apiBusy;
@@ -792,6 +809,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     if (st.busy || st.apiBusy || !doFetch) return;
     const pane = paneNow();
     if (!pane) {
+      ctx.onOpen?.();
       st.open = true;
       setMsg("Open an app on this machine in the canvas first.", "bad");
       render();
@@ -799,6 +817,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
     const typed = (nameInput.value || "").replace(/\s+/g, " ").trim();
     const name = typed || (pane.label ? `${pane.label} task` : "Learned task");
+    ctx.onOpen?.();
     st.busy = true;
     st.apiBusy = true;
     st.open = true;
@@ -1021,6 +1040,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     if (st.busy || st.apiBusy) return;
     if (st.rec || st.apiRec || st.review) {
       st.open = !st.open;
+      if (st.open) ctx.onOpen?.();
       render();
       if (st.open) void refreshSkills();
       return;
@@ -1034,10 +1054,12 @@ export function mountLearn(doc, slot, ctx = {}) {
       void start();
       return;
     }
+    ctx.onOpen?.();
     st.open = true;
     render();
     void refreshSkills();
   });
+  win?.addEventListener?.("resize", fitPanel);
   startBtn.addEventListener("click", () => void start());
   stopBtn.addEventListener("click", () => void stop());
   cancelBtn.addEventListener("click", () => void cancel());
@@ -1092,6 +1114,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   return {
     refresh: refreshMode,
     refreshSkills,
+    closePanel,
     state: () => ({
       mode: st.mode,
       open: st.open,
@@ -1103,6 +1126,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     }),
     destroy() {
       destroyed = true;
+      win?.removeEventListener?.("resize", fitPanel);
       endRecTimer();
       endApiTimer();
       unsubMode?.();

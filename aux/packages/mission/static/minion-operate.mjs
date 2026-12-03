@@ -529,6 +529,7 @@ export function mountMinionOperate(opts = {}) {
       getMissionId: () => "local",
       onOpened: (pane) => void onOpened(pane),
       onClose: () => void closeSelected(),
+      onOpen: () => learnHandle?.closePanel?.(),
     });
   }
 
@@ -541,6 +542,7 @@ export function mountMinionOperate(opts = {}) {
       fetch: doFetch,
       missionId: () => "minion",
       alwaysShow: true,
+      onOpen: () => openApp?.cancel?.(),
       getPane: () => {
         const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
         if (!p) return null;

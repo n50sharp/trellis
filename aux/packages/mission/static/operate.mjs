@@ -2085,6 +2085,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       onOpened: (pane) => void onAppOpened(pane),
       onFailed: (pane) => void onAppFailed(pane),
       onClose: () => void onAppClose(slot),
+      onOpen: () => { for (const h of Object.values(learnHandles)) h?.closePanel?.(); },
     });
   }
 
@@ -2096,6 +2097,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       fetch: doFetch,
       feed: pageFeed,
       missionId: () => (state.sampleMode ? "" : state.selectedId),
+      onOpen: () => { for (const h of Object.values(openAppHandles)) h?.cancel?.(); },
       getPane: () => {
         const key = shownKey[slot];
         if (!key || isMinionOnly(key)) return null; // a pane on another machine is watched, not taken over here
