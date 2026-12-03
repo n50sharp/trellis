@@ -136,6 +136,24 @@ CARDS = [
          "attached. Run the unit tests in a subagent as your brief says."],
   test="two installed-app windows: the started app's window is attached by id/start address; no match -> nothing attached, plain message",
   out="everything else; any change on effibit01 or ryzen."),
+ dict(key="ownopen", who="t3-claude", pts=2, after=[],
+  title="D78b (Kheira v1.0.3): owner's Open app works while the agent explores; a tab's skill uses its page title",
+  owns=[f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why (review of the D77/D78 card, approved scope of the owner's 3 Dec 'go'): while an exploring session runs, the guard patched onto "
+         "ctl.open in aux-node/src/wire_learn.ts refuses every open on that pane controller, and the minion page's own Open app calls "
+         "panes.open with the node's default agent id (mission/src/openapp/minion.ts), so the OWNER's Open app (and an overlord open_app) "
+         "is refused for up to 15 minutes with the agent-voice line 'I am exploring X for the owner right now'. Only the exploring "
+         "agent's own pane_open must be refused. Second: for an add-on tab the skill's app name comes only from the tab title; when that "
+         "title is address-like (127.0.0.1:42003) the page title from the add-on snapshot 'Page:' line must be used before the host. "
+         + ROW.format(ids="D78") + " Find code with Trail: trail ask 'explore guard ctl.open', trail callers appDisplayName.",
+         "Fix: tell the agent's pane_open apart from the owner's or overlord's open by the request's source (the pane tool path / "
+         "principal or an explicit source flag the owner's Open app path already passes), not by the agent id; refuse only the agent "
+         "path. Naming: prefer the snapshot page title when the tab title is address-like.",
+         "Tests first: exploring active -> owner Open app on the same machine opens; agent pane_open refused; tab titled 127.0.0.1:42003 "
+         "with page title God's Eye View -> skill under God's Eye View. Run the unit tests in a subagent as your brief says."],
+  test="exploring active: owner Open app opens, agent pane_open refused; address-like tab title + page title God's Eye View -> skill named God's Eye View",
+  out="the add-on side panel (card addon); pages (card expui); any change on effibit01 or ryzen."),
 ]
 
 def body(c):
