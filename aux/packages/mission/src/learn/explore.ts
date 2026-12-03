@@ -31,12 +31,48 @@ export type ExploreVerdict = { ok: true } | { ok: false; reason: string };
 /** Buttons named like these save, send, buy, delete or leave: never pressed while exploring. */
 const RISKY_NAME = /\b(save|send|submit|delete|remove|buy|pay|purchase|confirm|publish|checkout|check out|place order|order now|erase|destroy|discard|archive|approve|reject|transfer|apply changes|sign out|log out|logout|unsubscribe|subscribe|reset|merge|deploy|post|create|add to cart|download|export)\b/i;
 const DOWNLOAD_NAME = /\b(download|export)\b/i;
+const FILE_NAME = /\.(zip|gz|tgz|7z|rar|exe|msi|dmg|pkg|deb|rpm|iso|csv|xlsx?|docx?|pptx?|pdf)\s*(\(|$)/i;
 const DOWNLOAD_HREF = /\.(zip|gz|tgz|7z|rar|exe|msi|dmg|pkg|deb|rpm|iso|csv|xlsx?|docx?|pptx?|pdf)(\?|#|$)/i;
 const SEARCH_FIELD = /\b(search|find|filter|query|look ?up|go to|jump to)\b/i;
 const SAFE_KEYS = new Set(["Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Enter", " ", "Backspace"]);
 const KINDS = new Set(["click", "type", "key", "scroll", "navigate", "select", "wait", "screenshot", "batch"]);
 
 const refuse = (reason: string): ExploreVerdict => ({ ok: false, reason });
+
+/**
+ * D78: a tab of the owner's own browser (through the add-on) gives the page as text, one line per element: `[e12] link "Name" (flags)`,
+ * with `Page:`, `URL:` and `Viewport:` lines on top. This reads that text as the same view a Kheira pane gives (no boxes, no link
+ * addresses: the add-on's snapshot does not carry them). `fallback` fills what the text lacks (the tab's own address and title).
+ */
+export function exploreViewFromText(text: string, fallback: { url?: string; title?: string } = {}): ExploreView {
+  const lines = String(text ?? "").split(/\r?\n/);
+  let title = "";
+  let url = "";
+  let viewport = { w: 1280, h: 800 };
+  const refs: ExploreView["refs"] = [];
+  for (const line of lines) {
+    const page = /^Page:\s*(.*)$/.exec(line);
+    if (page) {
+      if (page[1] !== "(untitled)") title = page[1]!.trim();
+      continue;
+    }
+    const u = /^URL:\s*(\S+)/.exec(line);
+    if (u) {
+      url = u[1]!;
+      continue;
+    }
+    const vp = /^Viewport:\s*(\d+)x(\d+)/.exec(line);
+    if (vp) {
+      viewport = { w: Number(vp[1]), h: Number(vp[2]) };
+      continue;
+    }
+    const el = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(([^)]*)\))?\s*$/.exec(line);
+    if (!el) continue;
+    const name = (el[3] ?? "").replace(/\\"/g, '"');
+    refs.push({ ref: el[1]!, role: el[2]!.toLowerCase(), name, ...(name === "Sensitive field" ? { sensitive: true } : {}) });
+  }
+  return { url: url || fallback.url || "", title: title || fallback.title || "", viewport, refs };
+}
 
 function originOf(u: string): string {
   try {
@@ -108,6 +144,9 @@ function one(a: Record<string, unknown>, view: ExploreView, appOrigin: string): 
     if (typeof el.href === "string" && el.href !== "") {
       if (leavesSite(el.href, view, appOrigin)) return refuse(`"${label || "that link"}" leaves the app's site, and exploring stays inside the app`);
       if (DOWNLOAD_HREF.test(el.href)) return refuse(`"${label || "that link"}" is a file download, and exploring does not download files`);
+    } else if (el.role === "link" && FILE_NAME.test(label)) {
+      // D78: a tab of the owner's browser has no link addresses to look at, so a link named like a file is judged by its name
+      return refuse(`"${label}" looks like a file download, and exploring does not download files`);
     }
   } else if (typeof a["text"] === "string" && RISKY_NAME.test(a["text"])) {
     return refuse(`"${a["text"]}" could save, send, change or remove something, so exploring does not press it`);

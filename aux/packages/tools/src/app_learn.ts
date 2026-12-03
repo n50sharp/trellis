@@ -23,6 +23,8 @@ export interface AppLearnSessionView {
   seen: number;
   calls: number;
   writes: number;
+  /** D77: the node answered with a session that was already running (Kheira started exploring for the owner's chat), not a new one. */
+  already_running?: boolean;
 }
 
 /** R108: a skill a Watch/Learn session saved (it shows in Watch/Learn's Learned skills list). */
@@ -129,6 +131,14 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
         const full = a.explore === true || a.watch === true;
         const watch: AppLearnWatchRequest | undefined = full ? { explore: a.explore === true, ...(a.minutes !== undefined ? { minutes: a.minutes } : {}), ...(a.skill_name ? { skill_name: a.skill_name } : {}) } : undefined;
         const s = await h.start({ agentId: ctx.agentId, pane_id: a.pane_id, ...(a.app_name ? { app_name: a.app_name } : {}), ...(watch ? { watch } : {}), signal }).catch(err);
+        if (s.already_running) {
+          // D77: Kheira started exploring for the owner's chat (one approval); no second card was raised
+          const until = s.watch?.ends_at ?? s.ends_at;
+          return {
+            text: `Kheira already started the exploring session on ${line(s.app.name, 60)} (pane ${s.pane_id}, session ${s.id}) with the owner's one approval, and it runs until ${until}. Do not start another one: work on that pane, call app_learn save with a plain skill_name after each useful path, and app_learn stop when you have mapped the app.`,
+            details: { session: s },
+          };
+        }
         if (full) {
           const until = s.watch?.ends_at ?? s.ends_at;
           return {

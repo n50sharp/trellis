@@ -2,7 +2,7 @@
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
-import { createExploreChat, matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
+import { createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, type ExploreSessionPort } from "../../mission/src/assist/explore_chat.ts";
 import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
@@ -170,11 +170,12 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     if (req.session_id.startsWith("work:") || !matchExplore(splitCanvasHint(req.prompt).text)) return normalTurn(req);
     const session = nodeExploreSession();
     if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
+    const chatAgent = req.agent ?? (await deps.agent().catch(() => undefined));
     const done = await createExploreChat({
       session,
       turn: async (t) => ({ text: await ownTurn({ agent: req.agent, prompt: t.prompt, session_id: t.session_id }) }),
       skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
-    })({ text: req.prompt, session_id: req.session_id });
+    })({ text: req.prompt, session_id: req.session_id, ...(chatAgent ? { agent: chatAgent } : {}) });
     return done ?? normalTurn(req);
   };
   const agentTurn = createAgentTurnMinion({
@@ -272,6 +273,75 @@ export function createTaskTracker(deps: {
   };
 }
 
+/** What the browser add-on's side panel sends with a chat message (POST /mission/api/assist, screen "browser"): the tabs it has attached. */
+export interface AddonMessageContext {
+  active_tab?: { tab_id?: number | string; title?: string; url?: string } | null;
+  attached_tabs?: Array<{ tab_id?: number | string; title?: string; url?: string }>;
+}
+
+/** The add-on tab (a pane row the learn wiring lists) the owner means: the add-on's active tab, else its only attached one. */
+export function attachedTabPane(rows: readonly ExplorePaneRow[], ctx: AddonMessageContext): string | undefined {
+  const tabs = rows.filter((r) => r.via_addon === true);
+  if (tabs.length === 0) return undefined;
+  const same = (t: { tab_id?: number | string; url?: string } | null | undefined): ExplorePaneRow | undefined => {
+    if (!t) return undefined;
+    if (t.tab_id !== undefined && t.tab_id !== "") {
+      const id = String(t.tab_id);
+      const byId = tabs.find((r) => r.pane_id.startsWith(`x-${id}-`));
+      if (byId) return byId;
+    }
+    return t.url ? tabs.find((r) => r.url === t.url) : undefined;
+  };
+  const active = same(ctx.active_tab);
+  if (active) return active.pane_id;
+  const attached = (ctx.attached_tabs ?? []).map(same).filter((r): r is ExplorePaneRow => !!r);
+  if (attached.length === 1) return attached[0]!.pane_id;
+  return tabs.length === 1 ? tabs[0]!.pane_id : undefined;
+}
+
+/**
+ * D78: the add-on's side panel talks to this page server (POST /mission/api/assist). The page route hands the chat only the words, so
+ * this handler, put in front of it, keeps the rest of that message (which tabs are attached) for the chat and then gives the route its
+ * body back unchanged. It never answers anything itself.
+ */
+export function createAddonContextSniffer(o: { now?: () => number; maxAgeMs?: number } = {}): { handler: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => Promise<boolean>; take(text: string): AddonMessageContext | undefined } {
+  const clock = o.now ?? Date.now;
+  const maxAge = o.maxAgeMs ?? 15_000;
+  let last: { text: string; at: number; ctx: AddonMessageContext } | undefined;
+  return {
+    async handler(req, res) {
+      void res;
+      if (req.method !== "POST" || new URL(req.url ?? "/", "http://x").pathname !== "/mission/api/assist") return false;
+      const chunks: Buffer[] = [];
+      let size = 0;
+      try {
+        for await (const c of req) {
+          const b = Buffer.isBuffer(c) ? c : Buffer.from(c as string);
+          size += b.length;
+          if (size <= 1024 * 1024) chunks.push(b); // a body past the route's own limit (64 KiB) is still too large for it; the rest is only read, not kept
+        }
+      } finally {
+        const buf = Buffer.concat(chunks);
+        // the route reads the body again: give it back exactly as it came
+        Object.defineProperty(req, Symbol.asyncIterator, { configurable: true, value: async function* () { yield buf; } });
+        try {
+          const b = JSON.parse(buf.toString("utf8")) as { screen?: unknown; text?: unknown; context?: unknown };
+          if (b && b.screen === "browser" && typeof b.text === "string" && b.context && typeof b.context === "object") last = { text: b.text.trim(), at: clock(), ctx: b.context as AddonMessageContext };
+          else last = undefined;
+        } catch {
+          last = undefined;
+        }
+      }
+      return false;
+    },
+    take(text) {
+      const l = last;
+      last = undefined;
+      return l && l.text === text.trim() && clock() - l.at <= maxAge ? l.ctx : undefined;
+    },
+  };
+}
+
 /** Agent Chat of the minion page: the owner's text goes to the node's default agent as one turn. */
 export function createMinionChat(deps: {
   turns: () => Promise<Pick<AuxTurns, "turn">>;
@@ -288,6 +358,19 @@ export function createMinionChat(deps: {
   ownerNames?: () => readonly string[];
   /** R86: the short, fresh note of this machine's mission work; goes in front of the owner's words for the agent (the chat history keeps what the owner typed). */
   taskContext?: () => Promise<string>;
+  /**
+   * D78: "explore this app" typed in this chat (the page's chat, or the browser add-on's side panel, which talks to this page server) is run
+   * by Kheira in code, exactly like Agent Chat on the overlord: the safe exploring session starts first (ONE approval card), then the
+   * agent's turns run on the app the owner sees (the tab attached in the add-on, or the canvas app), never on a pane the agent opens.
+   */
+  explore?: {
+    session: () => ExploreSessionPort | null;
+    skillText?: () => string | undefined | Promise<string | undefined>;
+    /** What the add-on sent with this very message (its attached and active tabs), when it came from the add-on. */
+    incoming?: (text: string) => AddonMessageContext | undefined;
+    now?: () => number;
+    setTimer?: (fn: () => void, ms: number) => () => void;
+  };
 }): MinionChat {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 60;
@@ -298,6 +381,33 @@ export function createMinionChat(deps: {
   const push = (role: ChatMessage["role"], text: string): void => {
     log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
+  };
+  const exploreAsk = async (agent: string, text: string): Promise<string> => {
+    const ex = deps.explore!;
+    const session = ex.session();
+    if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
+    const ctx = ex.incoming?.(text);
+    const rows = await Promise.resolve(session.panes()).catch(() => [] as ExplorePaneRow[]);
+    const addonPane = ctx ? attachedTabPane(rows, ctx) : undefined;
+    const ask = createExploreChat({
+      session,
+      turn: async (t) => {
+        // every turn is the owner's own request: the agent's pane actions pass the trust-mode gate (as in a normal chat turn)
+        const turn = deps.ownerTurns?.begin(agent);
+        try {
+          const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
+          const out = await (await deps.turns()).turn(agent, withTaskContext(t.prompt, note, t.session_id, { plain: false }), { session_id: t.session_id });
+          return { text: cleanReply(out.text ?? "").trim(), ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) };
+        } finally {
+          turn?.end();
+        }
+      },
+      ...(ex.skillText ? { skillText: ex.skillText } : {}),
+      ...(ex.now ? { now: ex.now } : {}),
+      ...(ex.setTimer ? { setTimer: ex.setTimer } : {}),
+    });
+    const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
+    return said ?? "I could not tell what to explore.";
   };
   return {
     reset() {
@@ -311,6 +421,13 @@ export function createMinionChat(deps: {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
       push("owner", text);
+      // D78: an explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
+      if (deps.explore && matchExplore(text)) {
+        let say = await exploreAsk(agent, text);
+        if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+        push("agent", say);
+        return say;
+      }
       // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate
       // (owner_chat_request) and are reported back below.
       const turn = deps.ownerTurns?.begin(agent);
@@ -617,6 +734,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     findings: createFindingsFeed((p) => Promise.resolve(w.port.call("ledger.read", p)) as never),
     tools: (t) => toolFeed.list({ ...(t.mission_id ? { mission: t.mission_id } : {}), lite: true }).slice(-5).map((r) => `${r.tool} ${r.args_summary}`.trim() + ` (${r.state})`),
   });
+  const addonContext = createAddonContextSniffer();
   try {
     const handle = await startMinionPages({
       port: cfg.port,
@@ -624,7 +742,15 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       configDir: w.configDir,
       join: joinFromFleetStatus(w.port),
       tasks: tracker.tasks,
-      chat: createMinionChat({ turns: w.turns, agent, taskContext, agentName: () => readAgentName(w.stateDir), ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}) }),
+      chat: createMinionChat({
+        turns: w.turns,
+        agent,
+        taskContext,
+        agentName: () => readAgentName(w.stateDir),
+        ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}),
+        // D78: "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
+        explore: { session: nodeExploreSession, skillText: () => exploreSkillText(resolveAuxStateDir(w.stateDir)), incoming: (text) => addonContext.take(text) },
+      }),
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
       models,
       providerSetup,
@@ -633,7 +759,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       toolFeed,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
-      restart: composeHttp(createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
+      restart: composeHttp(addonContext.handler, createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
       onError: w.onError,
     });
     return {

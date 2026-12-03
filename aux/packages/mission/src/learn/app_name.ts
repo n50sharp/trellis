@@ -1,0 +1,44 @@
+// D74 / D78 (Kheira v1.0.3): the app's real name for a learned skill. A skill used to be filed under the pane's title, and a pane
+// whose page has no title (or whose title is still its own address) is titled "127.0.0.1:42003" or "ngom-virtualbox.taile6e66b.ts.net",
+// so the owner saw skills of "127.0.0.1:42003" instead of "God's Eye View" / "Mission Control".
+// The name, in this order: the name given at Open app, else the page title (when it is not just an address), else the host.
+
+/** Is this text just a web address or host name ("127.0.0.1:42003", "http://box.lan/", "ngom-virtualbox.taile6e66b.ts.net")? */
+export function looksLikeAddress(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const t = text.trim();
+  if (t === "") return false;
+  if (/\s/.test(t)) return false;
+  const bare = t.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#].*$/, "");
+  if (bare === "") return false;
+  if (/^\[[0-9a-f:.]+\](:\d+)?$/i.test(bare)) return true; // [::1]:8080
+  if (/^localhost(:\d+)?$/i.test(bare)) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(bare)) return true;
+  // a host name with dots (or a host:port): letters, digits and dashes in each label, and no spaces
+  if (/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(:\d+)?$/i.test(bare)) return true;
+  if (/^[a-z0-9][a-z0-9-]*:\d+$/i.test(bare)) return true;
+  return false;
+}
+
+function hostOf(url: string | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The name to show and file a skill under. `given` is the name the owner gave at Open app, `title` the pane's or page's title, `url`
+ * the app's address (the host is the last resort). Never an address-like title while a real one exists; at most 60 characters.
+ */
+export function appDisplayName(o: { given?: string | undefined; title?: string | undefined; pageTitle?: string | undefined; url?: string | undefined }): string {
+  const clean = (s: string | undefined): string => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "");
+  const given = clean(o.given);
+  if (given) return given.slice(0, 60);
+  for (const t of [clean(o.title), clean(o.pageTitle)]) if (t && !looksLikeAddress(t)) return t.slice(0, 60);
+  const host = hostOf(o.url);
+  if (host) return host.slice(0, 60);
+  return (clean(o.title) || clean(o.pageTitle) || clean(o.url) || "this app").slice(0, 60);
+}

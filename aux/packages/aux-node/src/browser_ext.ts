@@ -124,6 +124,53 @@ export async function startRealBrowser(desktop: BrowserLauncherDesktop | null | 
   throw new Error(real.message || NO_DESKTOP_BROWSER);
 }
 
+// D78 (Kheira v1.0.3): exploring runs on the tab the owner attached in the add-on. Two hooks for that, kept here because every agent action
+// on an attached tab, and every pane_open of an agent, goes through this file's pane proxy (BrowserExtWiring.panes):
+//  - wrapExtAct: while an exploring session runs on a tab, its guard and its step recording wrap that tab's pane_act, the way
+//    wire_learn.ts wraps a Kheira pane's actor (hookActor). Several wires of one node share the registry (one process, one node).
+//  - setPaneOpenGuard: while an exploring session runs for an agent, that agent's pane_open is refused with a plain reason, so it
+//    cannot open a hidden copy of the app and explore there out of the owner's sight.
+export interface ExtActCall {
+  paneId: string;
+  agentId: string;
+  request: Record<string, unknown>;
+  opts: { intent?: string; signal?: AbortSignal } | undefined;
+  /** Runs the act on the tab (the request as given, or another one such as a navigate back). */
+  run(request?: Record<string, unknown>): Promise<unknown>;
+}
+export type ExtActWrap = (call: ExtActCall) => Promise<unknown>;
+const extActWraps = new Map<string, ExtActWrap>();
+const extSnapshotTaps = new Map<string, (text: string, url: string) => void>();
+/**
+ * Wraps the pane_act of one attached tab until the returned function is called. A second wrap on the same tab replaces the first.
+ * `onSnapshot` hears each page text the agent reads of that tab (pane_snapshot), so the guard judges the page the agent's refs belong to.
+ */
+export function wrapExtAct(paneId: string, wrap: ExtActWrap, onSnapshot?: (text: string, url: string) => void): () => void {
+  extActWraps.set(paneId, wrap);
+  if (onSnapshot) extSnapshotTaps.set(paneId, onSnapshot);
+  return () => {
+    if (extActWraps.get(paneId) === wrap) {
+      extActWraps.delete(paneId);
+      extSnapshotTaps.delete(paneId);
+    }
+  };
+}
+/** The wrap of a tab, if its pane_act is wrapped now. */
+export function extActWrapFor(paneId: string): ExtActWrap | undefined {
+  return extActWraps.get(paneId);
+}
+
+let paneOpenGuard: ((agentId: string) => string | undefined) | null = null;
+/** The reason an agent may not open a pane now (a plain sentence), or undefined. Null removes the guard. */
+export function setPaneOpenGuard(guard: ((agentId: string) => string | undefined) | null): void {
+  paneOpenGuard = guard;
+}
+/** Throws the guard's refusal (code E_FORBIDDEN) for this agent, if there is one. */
+export function assertPaneOpenAllowed(agentId: unknown): void {
+  const why = typeof agentId === "string" && agentId ? paneOpenGuard?.(agentId) : undefined;
+  if (why) throw Object.assign(new Error(why), { code: "E_FORBIDDEN" });
+}
+
 /** The node's browser extension, for the fleet pane_op path (list + screenshot work with no CDP pane controller). Set by main.ts. */
 let nodeExt: BrowserExtWiring | null = null;
 export function setNodeBrowserExt(w: BrowserExtWiring | null): void {
@@ -313,6 +360,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
         // D65: an explicit Trellis-browser open (trellisOnly) skips the real browser even if real_browser is true; the marker
         // is not handed on.
         open: async (p) => {
+          assertPaneOpenAllowed(p.agentId ?? p.agent_id);
           if (p.trellisOnly === true) {
             if (!b.open) throw unavailable("pane_open");
             const { trellisOnly: _own, real_browser: _rb, ...rest } = p;
@@ -347,6 +395,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             return b.snapshot(paneId, agentId, opts);
           }
           const r = await service.snapshot(paneId, opts);
+          extSnapshotTaps.get(paneId)?.(r.text, r.url);
           return { text: fenceUntrustedPageText(r.text), url: r.url };
         },
         async act(paneId, agentId, request, opts) {
@@ -354,7 +403,10 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             if (!b.act) throw unavailable("pane_act");
             return b.act(paneId, agentId, request, opts);
           }
-          const r = await service.act(paneId, agentId, request, opts);
+          const wrap = extActWraps.get(paneId);
+          const r = wrap
+            ? ((await wrap({ paneId, agentId, request, opts, run: (req) => service.act(paneId, agentId, req ?? request, opts) })) as Awaited<ReturnType<typeof service.act>>)
+            : await service.act(paneId, agentId, request, opts);
           return r.snapshot ? { ...r, snapshot: { text: fenceUntrustedPageText(r.snapshot.text) } } : r;
         },
         async yieldLease(paneId, agentId, reason) {

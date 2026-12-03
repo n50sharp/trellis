@@ -4,9 +4,10 @@
 //  - upgradeOldToolsets: every overlord/assist/worker/missioner profile gets each missing default toolset on start
 //    (union, audited; `toolsets_locked = true` opts out).
 //  - sharedSkillsDir / installStarterSkills: one skills folder per node (<state>/skills), starter skills copied
-//    into it once and never overwritten.
+//    into it once; D77: a shipped text that changed replaces the machine's copy unless the owner edited that copy.
 // Prototype rule (Cheng): no new allow-lists or approval gates; terminal still asks per command as before.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -131,10 +132,50 @@ export function starterSkillsSource(): string | null {
 
 const MARKER = ".starter-installed.json";
 
+/** One spelling of a skill file for hashing: line ends and trailing blanks do not make a copy "edited" (a Windows checkout has CRLF). */
+const normText = (t: string): string => t.replace(/\r\n/g, "\n").trimEnd();
+const hashText = (t: string): string => createHash("sha256").update(normText(t)).digest("hex");
+
+/**
+ * D77: the texts of starter skills shipped BEFORE the marker kept a hash of what it copied (the marker was only a list of names), by
+ * skill name. A machine's copy that still equals one of these was never edited by the owner, so a newer shipped text replaces it.
+ */
+const SHIPPED_BEFORE_HASHES: Record<string, readonly string[]> = {
+  // Kheira v1.0.1 (R108: "call app_learn start yourself") and v1.0.2 (D73: Kheira starts it)
+  "explore-an-app": ["f18a77a138bc362fab287205cfbcde5d5e82de13532572378a86dce88635a86c", "7e6308879d45165bc170a58829df10fb4ebb4487487be173487e68b0e77bafac"],
+};
+
+/** What the marker file says about each starter skill: the hash of the shipped text that was copied ("" = unknown: an older marker, or a copy that was already there). */
+function readMarker(markerFile: string): Map<string, string> {
+  const done = new Map<string, string>();
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(markerFile, "utf8"));
+    if (Array.isArray(parsed)) {
+      for (const x of parsed) if (typeof x === "string") done.set(x, "");
+    } else if (parsed && typeof parsed === "object") {
+      const skills = (parsed as { skills?: unknown }).skills;
+      if (skills && typeof skills === "object" && !Array.isArray(skills)) for (const [k, v] of Object.entries(skills as Record<string, unknown>)) done.set(k, typeof v === "string" ? v : "");
+    }
+  } catch {
+    // no marker yet
+  }
+  return done;
+}
+
+const readSkillText = (file: string): string | undefined => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Copies each starter skill that is missing into `sharedDir`. A skill is copied once: names are recorded in
- * `.starter-installed.json`, so one the owner deleted does not come back and one the owner edited is never
- * touched. Returns the names copied now.
+ * `.starter-installed.json` with the hash of the shipped text, so one the owner deleted does not come back.
+ * D77 (Kheira v1.0.3): when the shipped text of a skill changed since the machine's copy was made, the machine's copy is replaced,
+ * unless the owner edited it (its text is neither the text that was copied nor a text shipped before the marker kept hashes).
+ * An owner-edited copy is never touched. Returns the names written now (copied or refreshed).
  */
 export function installStarterSkills(sharedDir: string, source: string | null = starterSkillsSource()): string[] {
   if (!source) return [];
@@ -146,26 +187,51 @@ export function installStarterSkills(sharedDir: string, source: string | null = 
   }
   fs.mkdirSync(sharedDir, { recursive: true });
   const markerFile = path.join(sharedDir, MARKER);
-  let done: string[] = [];
-  try {
-    const parsed = JSON.parse(fs.readFileSync(markerFile, "utf8"));
-    if (Array.isArray(parsed)) done = parsed.filter((x): x is string => typeof x === "string");
-  } catch {
-    done = [];
-  }
-  const copied: string[] = [];
+  const done = readMarker(markerFile);
+  const before = JSON.stringify([...done.entries()].sort());
+  const written: string[] = [];
   for (const name of entries) {
-    if (done.includes(name)) continue;
-    done.push(name);
+    const shippedText = readSkillText(path.join(source, name, "SKILL.md"));
+    if (shippedText === undefined) continue;
+    const shipped = hashText(shippedText);
     const dest = path.join(sharedDir, name);
-    if (fs.existsSync(dest)) continue; // never overwrite
+    const have = readSkillText(path.join(dest, "SKILL.md"));
+    if (!done.has(name)) {
+      if (have !== undefined) {
+        // already there (the owner's own, or an older install): never overwrite; an identical copy is a starter copy
+        done.set(name, hashText(have) === shipped ? shipped : "");
+        continue;
+      }
+      if (fs.existsSync(dest)) {
+        done.set(name, "");
+        continue;
+      }
+      fs.cpSync(path.join(source, name), dest, { recursive: true, errorOnExist: true, force: false });
+      done.set(name, shipped);
+      written.push(name);
+      continue;
+    }
+    if (have === undefined) continue; // the owner deleted it: it stays gone
+    const mine = hashText(have);
+    const recorded = done.get(name) ?? "";
+    if (mine === shipped) {
+      done.set(name, shipped);
+      continue;
+    }
+    if (recorded === shipped) continue; // the shipped text did not change since the copy: what differs is the owner's edit
+    const untouched = recorded !== "" ? mine === recorded || (SHIPPED_BEFORE_HASHES[name] ?? []).includes(mine) : (SHIPPED_BEFORE_HASHES[name] ?? []).includes(mine);
+    if (!untouched) continue; // the owner edited their copy: it stays
+    fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(path.join(source, name), dest, { recursive: true, errorOnExist: true, force: false });
-    copied.push(name);
+    done.set(name, shipped);
+    written.push(name);
   }
-  if (copied.length || !fs.existsSync(markerFile)) {
-    fs.writeFileSync(markerFile, JSON.stringify([...done].sort(), null, 2) + "\n");
+  if (written.length || !fs.existsSync(markerFile) || JSON.stringify([...done.entries()].sort()) !== before) {
+    const skills: Record<string, string> = {};
+    for (const k of [...done.keys()].sort()) skills[k] = done.get(k) ?? "";
+    fs.writeFileSync(markerFile, JSON.stringify({ version: 2, skills }, null, 2) + "\n");
   }
-  return copied;
+  return written;
 }
 
 /**

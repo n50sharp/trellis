@@ -10,20 +10,28 @@
 // Design: docs/learn-mode.md; tests: explore_chat.test.ts.
 
 import { exploreMark } from "../../../agent-runtime/src/types.ts";
+import { looksLikeAddress } from "../learn/app_name.ts";
 
 /** The minutes asked for; default 10, at most 15 (the same limits as mission/src/learn/explore.ts exploreLimitMs). */
 export const EXPLORE_CHAT_DEFAULT_MINUTES = 10;
 export const EXPLORE_CHAT_MAX_MINUTES = 15;
 
-const ASKS = [/\bexplor(e|ing)\b/i, /\blook(ing)? around\b/i, /\blearn(ing)? (about )?(this|the|that|my|our)( open)? (app|page|screen|tool|site|dashboard)\b/i];
+const ASKS = [
+  /\bexplor(e|ing)\b/i, // "explore this app", "use exploring skill to explore the god eye view", "use the explore-an-app skill"
+  /\blook(ing)? around\b/i,
+  /\b(go|walk|click) through (this|the|that|my|our)( open)? (app|page|screen|tool|site|dashboard)\b/i,
+  /\blearn(ing)? (about )?(this|the|that|my|our)( open)? (app|page|screen|tool|site|dashboard)\b/i,
+];
 const QUESTION_START = /^\s*(what|why|how|does|do|is|are|can you tell|could you explain)\b/i;
+/** "stop exploring", "do not explore this": not a request to start one. */
+const NOT_NOW = /^\s*(stop|cancel|end|quit|abort|don'?t|do not|never|no longer|please stop|please don'?t)\b|\b(stop|cancel|quit) (the )?(exploring|explore)\b|\bnot (to )?explor/i;
 const MINUTES = /(\d+(?:\.\d+)?)\s*(?:-\s*)?min(?:ute)?s?\b/i;
 
 /** Does this chat message ask to explore an app? The minutes come back clamped to 1..15 (10 when none are given). */
 export function matchExplore(text: unknown): { minutes: number } | null {
   if (typeof text !== "string") return null;
   const t = text.replace(CANVAS_HINT_RE, " ").trim();
-  if (t === "" || t.length > 600 || QUESTION_START.test(t)) return null;
+  if (t === "" || t.length > 600 || QUESTION_START.test(t) || NOT_NOW.test(t)) return null;
   if (!ASKS.some((re) => re.test(t))) return null;
   const m = MINUTES.exec(t);
   const n = m ? Number(m[1]) : NaN;
@@ -55,12 +63,44 @@ export interface ExplorePaneRow {
   owner_opened: boolean;
   /** Shown in an Operation canvas right now. */
   in_canvas?: boolean;
+  /** D78: a tab of the owner's own browser, attached through the Kheira add-on (not a Kheira app pane). */
+  via_addon?: boolean;
 }
 
 const nameOf = (r: ExplorePaneRow): string => (r.title?.trim() || r.app || r.pane_id).slice(0, 60);
 
-/** The app to explore, or the plain chat line to answer with when there is no single one. */
-export function chooseExplorePane(rows: readonly ExplorePaneRow[], canvasPane?: string): { pane: ExplorePaneRow } | { say: string } {
+/** The words of a name or a sentence, lower case, no apostrophes, a trailing plural "s" dropped ("God's Eye View" and "the god eye view" read the same). */
+const words = (s: string): string[] =>
+  s
+    .toLowerCase()
+    .replace(/['\u2019]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w));
+const NAME_NOISE = new Set(["app", "page", "the", "a", "an", "of", "my", "our"]);
+
+/** Does the owner's sentence name this app? (every real word of the app's name is in the sentence). Address-like names never match. */
+function namedIn(ask: string, r: ExplorePaneRow): boolean {
+  const title = r.title?.trim() ?? "";
+  if (title === "" || looksLikeAddress(title)) return false;
+  const want = words(title).filter((w) => !NAME_NOISE.has(w));
+  if (want.length === 0) return false;
+  const have = new Set(words(ask));
+  return want.every((w) => have.has(w));
+}
+
+/**
+ * The app to explore, or the plain chat line to answer with when there is no single one. In this order: the one app the owner's
+ * words name; the tab the owner attached in the browser add-on (`addonPane`, when the add-on chat asked); the canvas app (`canvasPane`);
+ * the only app the owner opened; the only one shown in a canvas.
+ */
+export function chooseExplorePane(rows: readonly ExplorePaneRow[], canvasPane?: string, ask?: string, addonPane?: string): { pane: ExplorePaneRow } | { say: string } {
+  if (ask) {
+    const named = rows.filter((r) => namedIn(ask, r));
+    if (named.length === 1) return { pane: named[0]! };
+  }
+  const attached = addonPane ? rows.find((r) => r.pane_id === addonPane) : undefined;
+  if (attached) return { pane: attached };
   const hinted = canvasPane ? rows.find((r) => r.pane_id === canvasPane) : undefined;
   if (hinted) return { pane: hinted };
   const owned = rows.filter((r) => r.owner_opened);
@@ -98,8 +138,11 @@ export interface ExploreEnded {
 export interface ExploreSessionPort {
   /** The apps open on this machine. */
   panes(): ExplorePaneRow[] | Promise<ExplorePaneRow[]>;
-  /** Starts the exploring session on that pane: ONE approval card for the owner, then the guard is on. Throws an error with code E_DENIED when the owner says no. */
-  start(p: { pane_id: string; minutes: number; signal?: AbortSignal }): Promise<ExploreStarted>;
+  /**
+   * Starts the exploring session on that pane: ONE approval card for the owner, then the guard is on. Throws an error with code E_DENIED
+   * when the owner says no. `agent` is the agent that runs the chat's turns: it is the one the session guards (its own pane_open is refused).
+   */
+  start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string }): Promise<ExploreStarted>;
   /** Is it still running, and how many steps it has recorded so far. */
   status(session_id: string): { active: boolean; steps: number };
   /** Ends it when it still runs (saving what was recorded as a skill named after the app) and says what it saved. */
@@ -181,7 +224,7 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
  * The chat side of exploring. Returns null when the message is not an explore request (the caller runs its normal turn), else the
  * plain line to show the owner. The agent turn starts only after the session has started, so no pane action is ever unguarded.
  */
-export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; session_id: string; canvasPane?: string; signal?: AbortSignal }) => Promise<string | null> {
+export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; session_id: string; canvasPane?: string; addonPane?: string; agent?: string; signal?: AbortSignal }) => Promise<string | null> {
   const now = deps.now ?? Date.now;
   const timer = deps.setTimer ?? plainTimer;
   return async (i) => {
@@ -190,13 +233,13 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     const want = matchExplore(ask);
     if (!want) return null;
     const rows = await Promise.resolve(deps.session.panes()).catch(() => [] as ExplorePaneRow[]);
-    const picked = chooseExplorePane(rows, hint.pane ?? i.canvasPane);
+    const picked = chooseExplorePane(rows, hint.pane ?? i.canvasPane, ask, i.addonPane);
     if ("say" in picked) return picked.say;
     const name = nameOf(picked.pane);
     // (b) the ONE approval card, before anything else: denied or failed -> a plain line and no turn at all
     let s: ExploreStarted;
     try {
-      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(i.signal ? { signal: i.signal } : {}) });
+      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(i.agent ? { agent: i.agent } : {}), ...(i.signal ? { signal: i.signal } : {}) });
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === "E_DENIED") return `You did not approve exploring ${name}, so I did not start, and nothing was recorded.`;
