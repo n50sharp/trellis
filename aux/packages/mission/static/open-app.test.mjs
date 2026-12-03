@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { browserLineUrl, canOpen, hostKeyOf, mountOpenApp, needsAllow } from "./open-app.mjs";
+import { browserAppLine, browserLineUrl, canOpen, hostKeyOf, mountOpenApp, needsAllow } from "./open-app.mjs";
 
 const MACHINES = [
   { node_id: "m1", host: "build-box", online: true, state: "active" },
@@ -520,19 +520,18 @@ test("R103: typing https://example.com shows tick box unticked; Open sends real_
   assert.equal(r.opened[1].pane_id, "x-1");
   assert.equal(r.opened[1].source, "browser_ext");
 
-  // Edge --app line also starts unticked and sends real_browser: false (or true if ticked)
+  // R107: on a minion an Edge --app line is a browser app: no tick box, it always goes to the real browser with the add-on
   const note = "The Trellis browser add-on is not set up on build-box, so this opened in Trellis's own browser.";
   const rNote = rig({
     open: true,
     post: (b) => ({
       status: 200,
-      body: { pane_id: "p-fb", node_id: b.node_id, url: "https://gods-eye.example/", title: "Gods Eye", source: "owner_open_app", opened_in: "trellis_browser", note },
+      body: { pane_id: "x-fb", node_id: b.node_id, url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext", opened_in: "real_browser", note },
     }),
   });
   await rNote.h.open();
   rNote.type('"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --app=https://gods-eye.example/');
-  assert.equal(rNote.q("open-app-real").hidden, false, "Edge --app line shows the real-browser tick box");
-  assert.equal(rNote.q("open-app-real-box").checked, false, "R103: Edge --app line starts unticked by default");
+  assert.equal(rNote.q("open-app-real").hidden, true, "R107: a browser app on a minion has no real-browser box");
   assert.equal(rNote.h.state().allowVisible, false, "Edge --app line needs no allow box");
   assert.equal(rNote.q("open-app-open").disabled, false);
   rNote.q("open-app-open").click();
@@ -540,9 +539,102 @@ test("R103: typing https://example.com shows tick box unticked; Open sends real_
   const post3 = rNote.calls.find((c) => c.init?.method === "POST");
   const body3 = JSON.parse(post3.init.body);
   assert.equal(body3.desktop_app, '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --app=https://gods-eye.example/');
-  assert.equal(body3.real_browser, false);
+  assert.equal(body3.real_browser, true, "R107: always the real browser on a minion");
   assert.equal(rNote.q("open-app-started").hidden, false);
   assert.equal(rNote.q("open-app-started").textContent, note);
   assert.equal(rNote.opened.length, 1, "Edge --app line selects the opened web pane on the canvas");
-  assert.equal(rNote.opened[0].pane_id, "p-fb");
+  assert.equal(rNote.opened[0].pane_id, "x-fb");
+});
+
+// ---- R107 (Kheira v1.0.1): a browser app on a minion always opens in the real browser with the add-on ----
+const EDGE_APP = "msedge --profile-directory=Default --app-id=abc";
+
+test("R107: browserAppLine reads --app-id, --app=URL and an address; a program or a bare browser is none", () => {
+  assert.deepEqual(browserAppLine(EDGE_APP), { url: null, appId: "abc" });
+  assert.deepEqual(browserAppLine("msedge --app=https://x.example/"), { url: "https://x.example/", appId: null });
+  assert.equal(browserAppLine("notepad"), null);
+  assert.equal(browserAppLine("msedge --profile-directory=Default"), null);
+  assert.equal(browserLineUrl(EDGE_APP), null);
+});
+
+test("R107: an --app-id line on a minion shows 'Opens in your browser with the add-on', no box, and sends real_browser true", async () => {
+  const r = rig({ post: (b) => ({ status: 200, body: { pane_id: "x-5-s1", node_id: b.node_id, url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext", opened_in: "real_browser" } }) });
+  await r.h.open();
+  r.q("open-app-machine").value = "m1";
+  r.type(EDGE_APP);
+  assert.equal(r.q("open-app-real").hidden, true);
+  assert.equal(r.q("open-app-browser-note").hidden, false);
+  assert.equal(r.q("open-app-browser-note").textContent, "Opens in your browser with the add-on");
+  assert.equal(r.q("open-app-open").disabled, false);
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  const body = JSON.parse(r.calls.find((c) => c.init?.method === "POST").init.body);
+  assert.deepEqual(body, { node_id: "m1", desktop_app: EDGE_APP, canvas: "main", real_browser: true });
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.opened[0].pane_id, "x-5-s1");
+  assert.equal(r.opened[0].opened_in, "real_browser");
+  // typing something else takes the line away again
+  r.type("https://example.com");
+  assert.equal(r.q("open-app-browser-note").hidden, true);
+  assert.equal(r.q("open-app-real").hidden, false, "R103: a plain address keeps the box (unticked)");
+  assert.equal(r.q("open-app-real-box").checked, false);
+});
+
+test("R107: an --app-id line that opened but cannot be reached shows the answer's plain note", async () => {
+  const note = "This app opened on build-box, but Kheira cannot reach it until the Kheira browser add-on is set up there.";
+  const r = rig({ post: () => ({ status: 200, body: { pane_id: "desktop:0x1", node_id: "m1", title: "Gods Eye", desktop_app: EDGE_APP, window: { title: "Gods Eye", process: "msedge", pid: 5 }, source: "owner_open_app", note } }) });
+  await r.h.open();
+  r.q("open-app-machine").value = "m1";
+  r.type(EDGE_APP);
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(r.q("open-app-error").hidden, true);
+  assert.equal(r.q("open-app-started").hidden, false);
+  assert.ok(r.q("open-app-started").textContent.includes(note), r.q("open-app-started").textContent);
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.opened[0].pane_id, "desktop:0x1");
+});
+
+test("R107: on the main machine (overlord) an Edge --app=URL line keeps the box and the unticked default (R103); the note is not shown", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    return init.method === "POST" ? { ok: true, status: 200, json: async () => ({ pane_id: "p-1", node_id: "ov", url: "https://x.example/" }) } : { ok: true, status: 200, json: async () => ({ apps: [] }) };
+  };
+  const h = mountOpenApp(doc, slot, { canvas: "main", getMissionId: () => "mis1", fetch, machines: async () => [{ node_id: "ov", host: "main-box", online: true, state: "active", role: "overlord" }], onOpened: () => {} });
+  const q = (cls) => slot.querySelector(`.${cls}`);
+  await h.open();
+  q("open-app-url").value = "msedge --app=https://x.example/";
+  q("open-app-url").dispatch("input");
+  assert.equal(q("open-app-real").hidden, false);
+  assert.equal(q("open-app-browser-note").hidden, true);
+  q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(JSON.parse(calls.find((c) => c.init?.method === "POST").init.body).real_browser, false);
+});
+
+test("R107: on the main machine (overlord) an --app-id line the add-on attached still reaches the canvas as a pane, not a dropped desktop window", async () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("div");
+  doc.body.appendChild(slot);
+  const opened = [];
+  const fetch = async (url, init = {}) =>
+    init.method === "POST"
+      ? { ok: true, status: 200, json: async () => ({ pane_id: "x-9-s1", node_id: "ov", url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext", opened_in: "real_browser" }) }
+      : { ok: true, status: 200, json: async () => ({ apps: [] }) };
+  const h = mountOpenApp(doc, slot, { canvas: "main", getMissionId: () => "mis1", fetch, machines: async () => [{ node_id: "ov", host: "main-box", online: true, state: "active", role: "overlord" }], onOpened: (p) => opened.push(p) });
+  const q = (cls) => slot.querySelector(`.${cls}`);
+  await h.open();
+  q("open-app-url").value = EDGE_APP;
+  q("open-app-url").dispatch("input");
+  q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].pane_id, "x-9-s1");
+  assert.equal(opened[0].opened_in, "real_browser");
+  assert.equal(opened[0].desktop_app, undefined, "a pane, not a desktop window");
+  assert.ok(!q("open-app-started").textContent.includes("started on"), q("open-app-started").textContent);
 });

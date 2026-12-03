@@ -5,6 +5,7 @@
 // Host and Origin are checked so a web page in the person's browser cannot drive the loopback API (DNS rebinding, CSRF).
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +13,8 @@ import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
-import { browserLineUrl, browserMode } from "../../mission/src/openapp/auto.ts";
+import { browserAppLine, browserMode } from "../../mission/src/openapp/auto.ts";
+import { openBrowserApp, type AttachApp } from "../../mission/src/openapp/browser_app.ts";
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
 import { sendStaticFile } from "../../mission/src/web/static_send.ts";
@@ -150,6 +152,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   browserExt?: import("../../mission/src/browserext/index.ts").BrowserExtHttp;
   /** R99b / R101b: open a web address in this machine's real browser via BrowserExtService.openTab (defaults to nodeBrowserExt()?.openTab). */
   openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url: string; title: string; source?: string; opened_by?: string }>;
+  /** R107: attaches the add-on to the app window an installed browser app (--app-id) opened (defaults to nodeBrowserExt()?.attachApp). */
+  attachApp?: AttachApp;
   /** R101b: whether this machine's browser add-on is paired (defaults to nodeBrowserExt()?.paired() ?? null; null = no extension service). */
   isPaired?: () => boolean | null;
   /** R101b: machine name for fallback notes (defaults to os.hostname()). */
@@ -297,15 +301,35 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   /** R103: open-app handler (real_browser: true -> real browser, false or absent -> Trellis's own browser). */
   const handleMinionOpenApp = async (body: Record<string, unknown>, res: http.ServerResponse, host?: MinionPaneHost): Promise<boolean> => {
     const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
-    const lineUrl = body.desktop_app !== undefined && body.desktop_app !== null ? browserLineUrl(body.desktop_app) : null;
+    const appLine = body.desktop_app !== undefined && body.desktop_app !== null ? browserAppLine(body.desktop_app) : null;
+    const lineUrl = appLine?.url ?? null;
     if (body.desktop_app !== undefined && body.desktop_app !== null && lineUrl === null) {
       if (!host) return false;
+      // R107: an installed browser app (--app-id, no address) always opens in the real browser with the add-on, whatever the box says
+      if (appLine) {
+        const ext = (): Promise<import("./browser_ext.ts").BrowserExtWiring | null> => import("./browser_ext.ts").then((m) => m.nodeBrowserExt()).catch(() => null);
+        const out = await openBrowserApp({
+          start: () => host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" }).then((r) => ({ ...r })),
+          appId: appLine.appId,
+          paired: async () => (opts.isPaired ? opts.isPaired() === true : ((await ext())?.paired() ?? false)),
+          attach: opts.attachApp ?? (async (o) => {
+            const e = await ext();
+            if (!e) throw new Error("this machine has no browser extension service");
+            return e.attachApp(o);
+          }),
+          machine: (opts.machineName ?? os.hostname)(),
+          by: "owner",
+        });
+        sendJson(res, 200, { ...out, node_id: nodeId, source: out.opened_in === "real_browser" ? "browser_ext" : "owner_open_app", opened_by: "owner" });
+        return true;
+      }
       const out = await host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" });
       sendJson(res, 200, { ...out, node_id: nodeId, source: "owner_open_app", opened_by: "owner" });
       return true;
     }
     const rawUrl = lineUrl ?? body.url;
-    const mode = browserMode(body.real_browser);
+    // R107: a browser line with an address is a browser app: always the real browser (else Kheira cannot reach it); a plain address follows the box (R103)
+    const mode = lineUrl !== null ? "real" : browserMode(body.real_browser);
     let targetUrl = String(rawUrl ?? "");
     if (lineUrl !== null || mode === "real") {
       const v = validateAppUrl(rawUrl);

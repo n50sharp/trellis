@@ -12,7 +12,7 @@ export function browserMode(v: unknown): BrowserMode {
 export const notSetUpNote = (machine: string): string => `The Kheira browser add-on is not set up on ${machine}, so this opened in Kheira's own browser.`;
 export const noAnswerNote = (machine: string): string => `The Kheira browser add-on did not answer on ${machine}, so this opened in Kheira's own browser.`;
 
-const BROWSER_PROGRAMS = new Set(["msedge", "chrome", "brave", "firefox"]);
+const BROWSER_PROGRAMS = new Set(["msedge", "msedge_proxy", "chrome", "chrome_proxy", "brave", "firefox"]);
 
 /** Splits the rest of a command line into arguments, keeping quoted parts together (quotes dropped). */
 function splitArgs(s: string): string[] {
@@ -64,6 +64,51 @@ export function browserLineUrl(line: unknown): string | null {
     if (/^https?:\/\//i.test(v)) urls.add(v);
   }
   return urls.size === 1 ? [...urls][0]! : null;
+}
+
+/** R107: what a browser line carries: its web address (or null) and the installed-app id of --app-id=<id> (or null). */
+export interface BrowserAppLine {
+  url: string | null;
+  appId: string | null;
+}
+
+/**
+ * R107: a line that starts a known browser (msedge, chrome, brave, firefox) with --app-id=<id>, --app=URL or a web address is a
+ * BROWSER APP: on a minion it always opens in the real browser with the add-on attached, whatever the real-browser box says.
+ * An installed Edge/Chrome app starts as `msedge.exe --profile-directory=Default --app-id=<id>` and carries no address (url null).
+ * Returns null for anything else (a program, a local file, a browser with nothing to open).
+ */
+export function browserAppLine(line: unknown): BrowserAppLine | null {
+  if (typeof line !== "string" || line.trim() === "") return null;
+  const { program, rest } = splitProgram(line);
+  const file = program.split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");
+  if (!BROWSER_PROGRAMS.has(file)) return null;
+  let appId: string | null = null;
+  const urls = new Set<string>();
+  for (const a of splitArgs(rest)) {
+    const id = /^--?app-id=(.+)$/i.exec(a);
+    if (id) appId ??= id[1]!;
+    const v = a.replace(/^--?app=/i, "");
+    if (/^https?:\/\//i.test(v)) urls.add(v);
+  }
+  const url = urls.size === 1 ? [...urls][0]! : null;
+  return appId === null && url === null ? null : { url, appId };
+}
+
+/** R107: the Open app box says this for a browser app on a minion. */
+export const BROWSER_APP_NOTE = "Opens in your browser with the add-on";
+
+/** R107: the app opened as a plain window because the add-on is not paired on that machine. */
+export const appNotReachableNotSetUp = (machine: string): string =>
+  `This app opened on ${machine}, but Kheira cannot reach it until the Kheira browser add-on is set up there.`;
+/** R107: the add-on is paired but did not connect or find the app window in time. */
+export const appNotReachableNoAnswer = (machine: string): string =>
+  `This app opened on ${machine}, but the Kheira browser add-on did not answer in time, so Kheira cannot reach it until the add-on is connected there.`;
+
+/** R107: the address the node hands the add-on to mean "attach the app window opened just now" (the add-on has its own copy of this name). */
+export const APP_WINDOW_HOST = "kheira-app-window.invalid";
+export function appWindowMarker(since: number, appId?: string | null): string {
+  return `https://${APP_WINDOW_HOST}/attach?since=${Math.max(0, Math.floor(since))}${appId ? `&app=${encodeURIComponent(appId)}` : ""}`;
 }
 
 /**

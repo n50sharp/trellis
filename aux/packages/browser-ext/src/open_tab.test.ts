@@ -76,3 +76,69 @@ test("D67: a browser that cannot list tabs answers a plain error", async () => {
   const chrome = { tabs: { async get() { return {}; } } } as never;
   await assert.rejects(attachExistingTab(chrome, { async attachTab() { return { tab_id: 1, title: "", url: "" }; } }, "https://x.example.com/", { sleep: noSleep }), (e: Error & { code?: string }) => e.code === "E_BAD_REQUEST");
 });
+
+// ---- R107 (Kheira v1.0.1): attach the app window an installed Edge/Chrome app opened after the node started it ----
+import { APP_WINDOW_HOST, attachAppWindow, parseAppWindowRequest } from "./open_tab.ts";
+
+type AppTab = { id: number; url?: string; status?: string };
+
+function appRig(byType: Record<string, AppTab[][]>) {
+  const looks: Record<string, number> = {};
+  const attached: number[] = [];
+  const queries: Array<Record<string, unknown>> = [];
+  const chrome = {
+    tabs: {
+      async query(q: { windowType?: string }) {
+        queries.push(q);
+        const t = q.windowType ?? "";
+        const seq = byType[t] ?? [[]];
+        const n = looks[t] ?? 0;
+        looks[t] = n + 1;
+        return (seq[Math.min(n, seq.length - 1)] ?? []).map((x) => ({ ...x }));
+      },
+      async get(id: number) { return { id, status: "complete" }; },
+    },
+  };
+  const driver = { async attachTab(id: number) { attached.push(id); return { tab_id: id, title: "App", url: "https://app.example/" }; } };
+  return { chrome: chrome as never, driver, attached, queries };
+}
+const MARK = `https://${APP_WINDOW_HOST}/attach?since=5000&app=abc`;
+
+test("R107: the marker address is read as 'attach the app window opened since 5000'; a normal address is not a marker", () => {
+  assert.deepEqual(parseAppWindowRequest(MARK), { since: 5000, appId: "abc" });
+  assert.equal(parseAppWindowRequest("https://example.com/"), null);
+  assert.equal(parseAppWindowRequest("not a url"), null);
+});
+
+test("R107: the newest app-window tab created after the launch is attached; no tab is created", async () => {
+  const r = appRig({ app: [[{ id: 4, url: "https://old.example/" }, { id: 11, url: "https://app.example/" }]] });
+  const created = new Map<number, number>([[4, 1000], [11, 6000]]);
+  const tab = await attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, createdAt: (id) => created.get(id) });
+  assert.deepEqual(r.attached, [11]);
+  assert.equal(tab.tab_id, 11);
+  assert.equal(r.queries[0]!.windowType, "app");
+});
+
+test("R107: the window is not there on the first look (the browser is still showing it): it looks again", async () => {
+  const r = appRig({ app: [[], [], [{ id: 9, url: "https://app.example/" }]] });
+  await attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, createdAt: () => 7000 });
+  assert.deepEqual(r.attached, [9]);
+});
+
+test("R107: an app that was already open (no new window) is the newest app-window tab, still attached", async () => {
+  const r = appRig({ app: [[{ id: 3, url: "https://app.example/" }, { id: 6, url: "https://other.example/" }]] });
+  await attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 1000 });
+  assert.deepEqual(r.attached, [6]);
+});
+
+test("R107: no app window at all -> E_NOT_FOUND (the node then says Kheira cannot reach the app)", async () => {
+  const r = appRig({ app: [[]], popup: [[]] });
+  await assert.rejects(attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100 }), (e: { code?: string }) => e.code === "E_NOT_FOUND");
+  assert.deepEqual(r.attached, []);
+});
+
+test("R107: a popup-type window opened after the launch counts too (some browsers type an app window as popup), but only if new", async () => {
+  const r = appRig({ app: [[]], popup: [[{ id: 8, url: "https://app.example/" }, { id: 2, url: "https://old.example/" }]] });
+  await attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: (id) => (id === 8 ? 9000 : 100) });
+  assert.deepEqual(r.attached, [8]);
+});

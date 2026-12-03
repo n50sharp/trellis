@@ -1,7 +1,7 @@
 // Chrome MV3 service worker: pairing, WebSocket session, and chrome.debugger tab driver.
 
 import { type ChromeApiLike, DebuggerTabDriver } from "./debugger_driver.ts";
-import { attachExistingTab, openRealTab } from "./open_tab.ts";
+import { attachAppWindow, attachExistingTab, createTabClock, openRealTab, parseAppWindowRequest } from "./open_tab.ts";
 import { type AttachedTabInfo } from "./protocol.ts";
 import { BrowserSessionClient, pairWithNode, type SessionStatus } from "./session_client.ts";
 
@@ -47,6 +47,9 @@ let stored: StoredSession | null = null;
 let session: BrowserSessionClient | null = null;
 let status: SessionStatus = "disconnected";
 let statusDetail = "";
+
+// R107: when each tab was created, registered at the top so the browser wakes the worker for a tab opened while it slept
+const tabClock = createTabClock(chrome);
 
 const driver = new DebuggerTabDriver({
   chrome,
@@ -97,8 +100,9 @@ function startSession(cfg: StoredSession): void {
     onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
     onAct: (req) => driver.act(req.tab_id, req.action),
     onShot: (req) => driver.shot(req.tab_id, req.quality),
-    onOpenTab: (req) => openRealTab(chrome, driver, req.url),
-    onAttachTab: (req) => attachExistingTab(chrome, driver, req.url),
+    // R107: the node's marker address means "attach the app window opened just now" (an installed Edge/Chrome app), never a new tab
+    onOpenTab: (req) => (parseAppWindowRequest(req.url) ? attachAppWindow(chrome, driver, req.url, { createdAt: tabClock.createdAt }) : openRealTab(chrome, driver, req.url)),
+    onAttachTab: (req) => (parseAppWindowRequest(req.url) ? attachAppWindow(chrome, driver, req.url, { createdAt: tabClock.createdAt }) : attachExistingTab(chrome, driver, req.url)),
     onLearnApiStart: (req) => driver.startNetCapture(req.tab_id, req.origin),
     onLearnApiStop: (req) => driver.stopNetCapture(req.tab_id),
     onLearnRecStart: (req) => driver.startWatchMe(req.tab_id),

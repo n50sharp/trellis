@@ -1,0 +1,14 @@
+---
+title: "R107 browser apps: the main machine takes the same path"
+author: Heng
+date: 2026-12-03
+branch: sf/trellis-harness/t_db0b8b09
+cost: { minutes: 1, tokens: 42915 }
+id: l-264e0b30
+scope: repo
+status: active
+replaces: l-8e03504a
+src: agent
+---
+
+Decided: a line that starts a known browser with --app-id=<id>, --app=URL or an address is a BROWSER APP (browserAppLine in mission/src/openapp/auto.ts and static/open-app.mjs). It ignores the real-browser box on a minion (service.ts mode, minion.ts, minion_pages.ts handleMinionOpenApp); a plain address still follows the box (R103). An --app-id line has no address, so openBrowserApp (openapp/browser_app.ts) starts the line as given, then asks the add-on to attach the app window opened after the launch: BrowserExtWiring.attachApp (aux-node/browser_ext.ts) sends a marker address https://kheira-app-window.invalid/attach?since=<ms>&app=<id>, and open_tab.ts attachAppWindow (wired in background.ts) attaches the newest app/popup window tab created after since. No add-on or no answer: the app stays open and the answer carries a plain note (appNotReachableNotSetUp / appNotReachableNoAnswer); the Open app box shows 'Opens in your browser with the add-on' (BROWSER_APP_NOTE) with no tick box for such a line on a minion. THE MAIN MACHINE (OVERLORD) CHANGES TOO: service.openDesktop -> askLocalDesktop -> localMinion (createOpenAppMinion, wire_ui_overlord.ts) reaches the same openBrowserApp path, so an --app-id line on the overlord now starts the app and attaches the add-on (answer opened_in real_browser, pane_id x-...) or gives the not-reachable note when the add-on is not paired, instead of the old plain desktop window. Because of that, static/open-app.mjs decides 'attached app' from the answer alone (opened_in real_browser and a pane_id not starting with desktop:), never from the picked machine's role; with the role check the overlord answer was treated as a desktop window and operate.mjs onAppOpened dropped the pane (app opened, never on the canvas). Ruled out: editing BrowserExtService/protocol (older add-ons would break); auto-attaching every app window in the add-on (would grab the owner's own windows); matching the tab by address (an installed app line has none). Watch out: the marker host is duplicated in auto.ts and open_tab.ts; an add-on without this change would open a junk tab on the marker host, so attachApp checks the returned pane url and says the add-on is older; app-window detection uses tabs.query windowType app then popup and was tested with fakes only, not a live Edge; the service retries open_tab after attach_tab E_NOT_FOUND, so a missing window waits twice (about 12 s); a not-reachable desktop answer on the overlord still goes through onAppOpened's desktop_app return (the note shows in the box status, no pane), as for any desktop app there; msedge_proxy.exe is a known browser file name.

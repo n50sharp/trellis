@@ -2,8 +2,10 @@
 // (the same PaneController.open the mission tasks use through paneAppHost) and answers the overlord.
 // Carrier: fleet kind terminal.run with payload {request_id, open_app|close_app}; the answer is terminal.out with
 // payload {request_id, open_app_result}. Errors keep the controller's own message so a Windows defect reads plainly.
+import os from "node:os";
 import { validateAppUrl } from "./url.ts";
-import { browserLineUrl, browserMode } from "./auto.ts";
+import { browserAppLine, browserMode } from "./auto.ts";
+import { openBrowserApp, type AttachApp } from "./browser_app.ts";
 
 export interface OpenAppPanes {
   /** trellisOnly (D65): an explicit Trellis-browser open; a node controller wrapped with the add-on's tabs must not turn it into a real tab. */
@@ -67,6 +69,8 @@ export interface OpenAppMinionDeps {
   desktop?: () => OpenAppDesktop | null | undefined;
   /** R99b: opens a web address in this machine's real browser via BrowserExtService.openTab. */
   openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>;
+  /** R107: attaches the add-on to the app window that opened after a browser app (--app-id) was started (default: the node's browser extension wiring). */
+  attachApp?: AttachApp;
   /** R101a: true when this machine's browser add-on was paired (default: the node's browser extension wiring). */
   isPaired?: () => boolean;
   /** R101a rework: test hook, the cut-off for the whole auto attempt (default AUTO_OPEN_TAB_TOTAL_MS). */
@@ -116,14 +120,29 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
       try {
         const open0 = obj(p.open_app);
         // R101a: a program line that starts a known browser with one web address is that web address (the overlord already sends it as url)
-        const lineUrl = open0 && open0.desktop_app !== undefined ? browserLineUrl(open0.desktop_app) : null;
+        const appLine = open0 && open0.desktop_app !== undefined ? browserAppLine(open0.desktop_app) : null;
+        const lineUrl = appLine?.url ?? null;
+        // R107: an installed browser app (--app-id, no address) always opens in the real browser with the add-on, whatever the box says
+        if (open0 && appLine && lineUrl === null) {
+          const line = String(open0.desktop_app);
+          const ext = () => import("../../../aux-node/src/browser_ext.ts").then((m) => m.nodeBrowserExt()).catch(() => null);
+          return void (await reply(await openBrowserApp({
+            start: () => startDesktopApp(d.desktop?.(), line).then((r) => ({ ...r })),
+            appId: appLine.appId,
+            paired: async () => (d.isPaired ? d.isPaired() : ((await ext())?.paired() ?? false)),
+            attach: d.attachApp ?? (async (o) => ((await ext())?.attachApp ?? (() => Promise.reject(new Error("no browser extension service"))))(o)),
+            machine: (d.machine ?? os.hostname)(),
+            ...(typeof open0.by === "string" ? { by: open0.by } : {}),
+          })));
+        }
         // R81: a desktop app has no address and needs no browser pane controller
         if (open0 && open0.desktop_app !== undefined && lineUrl === null) {
           return void (await reply({ ...(await startDesktopApp(d.desktop?.(), open0.desktop_app)) }));
         }
         // R99b / R103: real_browser true = the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller, no
         // fallback); false or absent = Trellis's own browser (no note).
-        if (open0 && browserMode(open0.real_browser) === "real") {
+        // R107: a browser line with an address (--app=URL or a bare address) is a browser app: always the real browser here
+        if (open0 && (browserMode(open0.real_browser) === "real" || lineUrl !== null)) {
           const v = validateAppUrl(lineUrl ?? open0.url);
           if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
           const tabOpener = d.openTab ?? await import("../../../aux-node/src/browser_ext.ts").then((m) => {

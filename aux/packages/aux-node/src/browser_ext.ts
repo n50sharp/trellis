@@ -13,7 +13,7 @@ import {
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
 import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
-import { noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
+import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
@@ -42,6 +42,12 @@ export interface BrowserExtWiring {
   openTab(url: string, opts?: { waitMs?: number }): Promise<ExtPaneView>;
   /** R101a: true when this machine's browser add-on was paired and the pairing is still good (connected or not). Open app's auto choice. */
   paired(): boolean;
+  /**
+   * R107: attaches the add-on to the app window an installed Edge/Chrome app (`msedge --app-id=<id>`) opened after `since` (ms,
+   * this machine's clock; the caller started the app just before). Starts no browser. Waits up to `waitMs` for the add-on to
+   * connect. Throws a BrowserExtError with a plain message when it cannot (not connected, no such window, too old an add-on).
+   */
+  attachApp(o: { since: number; appId?: string; waitMs?: number }): Promise<ExtPaneView>;
 }
 
 /** What startRealBrowser needs of the node's desktop (pane NodeDesktop.launch). */
@@ -245,11 +251,29 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
       ...(opts.waitMs ? { waitMs: opts.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
     });
 
+  // R107: the add-on is handed a marker address that means "attach the app window opened since then" (it never opens a tab for it)
+  const attachApp = async (a: { since: number; appId?: string; waitMs?: number }): Promise<ExtPaneView> => {
+    const pane = await service.openTab(appWindowMarker(a.since, a.appId), {
+      // the app is already started: no browser to start; with no add-on connected yet, wait for it (then attach_tab is used)
+      launchBrowser: async () => ({ started_on_address: true }),
+      ...(a.waitMs ? { waitMs: a.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
+    });
+    let host = "";
+    try {
+      host = new URL(pane.url).hostname;
+    } catch {
+      /* no address: not the marker */
+    }
+    if (host === APP_WINDOW_HOST) throw Object.assign(new Error("The Kheira browser add-on on this machine is older and cannot attach an app window; update the add-on."), { code: "E_UNAVAILABLE" });
+    return pane;
+  };
+
   return {
     service,
     http: createBrowserExtHttp(service),
     paired: () => service.isPaired(),
     openTab: openRealTab,
+    attachApp,
     async shot(paneId) {
       if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
       // D36: the live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask

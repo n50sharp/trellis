@@ -492,3 +492,76 @@ test("D64: a state folder that cannot be written does not stop pairing (reported
   assert.ok(errors.length >= 1);
   ext.service.close();
 });
+
+// ---- R107 (Kheira v1.0.1): attachApp asks the add-on to attach the app window opened since the launch ----
+async function appExtRig(o: { caps: string[]; reply?: (m: any) => { tab?: Record<string, unknown>; error?: { code: string; message: string } } }) {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => { throw new Error("attachApp must not start a browser"); }, requestTimeoutMs: 2000, openTabWaitMs: 400 });
+  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
+  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const asked: Array<{ type: string; url: string }> = [];
+  let ws: WebSocket | undefined;
+  return {
+    ext, asked,
+    async pair() { return (await post("/mission/api/browser/pair", { ticket: (await post("/mission/api/browser/ticket")).ticket })).session_token as string; },
+    async connect(token: string) {
+      ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${token}`]);
+      ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "1.0.1", browser: "Edge", caps: o.caps }));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(String(e.data));
+        if (m.type !== "open_tab" && m.type !== "attach_tab") return;
+        asked.push({ type: m.type, url: m.url });
+        const r = o.reply ? o.reply(m) : { tab: { tab_id: 55, title: "Gods Eye", url: "https://gods-eye.example/" } };
+        if (r.tab) ws!.send(JSON.stringify({ type: "tab_attached", tab: r.tab }));
+        ws!.send(JSON.stringify({ type: `${m.type}_result`, req_id: m.req_id, ok: !r.error, ...(r.tab ? { tab: r.tab } : {}), ...(r.error ? { error: r.error } : {}) }));
+      };
+      await new Promise((x) => setTimeout(x, 120));
+    },
+    async close() { ws?.close(); ext.service.close(); server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); },
+  };
+}
+
+test("R107: attachApp with the add-on connected asks it for the app window (marker address, since the launch) and returns that tab as a pane; it starts no browser", async () => {
+  const r = await appExtRig({ caps: ["open_tab", "attach_tab"] });
+  try {
+    await r.connect(await r.pair());
+    const since = Date.now() - 50;
+    const pane = await r.ext.attachApp({ since, appId: "abc", waitMs: 1000 });
+    assert.equal(r.asked.length, 1);
+    const u = new URL(r.asked[0]!.url);
+    assert.equal(u.hostname, "kheira-app-window.invalid");
+    assert.equal(u.searchParams.get("since"), String(since));
+    assert.equal(u.searchParams.get("app"), "abc");
+    assert.match(pane.pane_id, /^x-55-[0-9a-f]{6}$/);
+    assert.ok(r.ext.service.list().some((p) => p.pane_id === pane.pane_id), "the app shows with the other attached tabs");
+  } finally { await r.close(); }
+});
+
+test("R107: attachApp when the add-on is paired but never connects gives up after the short wait with a plain message", async () => {
+  const r = await appExtRig({ caps: ["open_tab"] });
+  try {
+    await r.pair();
+    const t0 = Date.now();
+    await assert.rejects(r.ext.attachApp({ since: Date.now(), waitMs: 120 }), /add-on|browser/i);
+    assert.ok(Date.now() - t0 < 2000);
+    assert.equal(r.asked.length, 0);
+  } finally { await r.close(); }
+});
+
+test("R107: an older add-on that opened the marker address as a real tab (no app-window support) is reported as not able to attach", async () => {
+  const r = await appExtRig({ caps: ["open_tab"], reply: (m) => ({ tab: { tab_id: 56, title: "This site can't be reached", url: m.url } }) });
+  try {
+    await r.connect(await r.pair());
+    await assert.rejects(r.ext.attachApp({ since: Date.now(), waitMs: 500 }), /older|update/i);
+  } finally { await r.close(); }
+});
+
+test("R107: attachApp when the add-on finds no app window passes its answer on (E_NOT_FOUND)", async () => {
+  const r = await appExtRig({ caps: ["open_tab"], reply: () => ({ error: { code: "E_NOT_FOUND", message: "the browser has no app window to attach" } }) });
+  try {
+    await r.connect(await r.pair());
+    await assert.rejects(r.ext.attachApp({ since: Date.now(), waitMs: 500 }), /no app window/);
+  } finally { await r.close(); }
+});

@@ -277,3 +277,99 @@ test("R103: real_browser true keeps the full wait on openTab (absent real_browse
   assert.equal(waits.length, 1, "absent real_browser did not call openTab");
   assert.equal(waits[0], undefined, "the owner insisted on the real browser: the default (long) wait");
 });
+
+// ---- R107 (Kheira v1.0.1): a browser app on a minion always opens in the real browser with the add-on ----
+const EDGE_APP = '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --profile-directory=Default --app-id=abc';
+
+function appRig(o: { paired: boolean; attach?: (a: { since: number; appId?: string; waitMs?: number }) => Promise<any> }) {
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const launched: string[] = [];
+  const tabs: string[] = [];
+  const attached: Array<{ since: number; appId?: string; waitMs?: number }> = [];
+  const opened: any[] = [];
+  const m = createOpenAppMinion({
+    panes: () => ({ open: async (p: any) => { opened.push(p); return { pane: { pane_id: "p-own" } }; }, close: async () => {} }),
+    desktop: () => ({
+      launch: async (line: string) => {
+        launched.push(line);
+        return { app: "Edge app", window: { handle: "0x1", title: "Gods Eye", pid: 5, process: "msedge" } };
+      },
+    }),
+    openTab: async (url) => { tabs.push(url); return { pane_id: "x-1-s1", url, title: "Gods Eye", source: "browser_ext" }; },
+    attachApp: o.attach ?? (async (a) => { attached.push(a); return { pane_id: "x-5-s1", url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext" }; }),
+    isPaired: () => o.paired,
+    machine: () => "build-box",
+    agent: async () => "ag1",
+    send: async (kind, payload) => { sent.push({ kind, payload }); },
+    onError: (e) => { throw e; },
+  });
+  return { m, sent, launched, tabs, attached, opened };
+}
+
+test("R107: an --app-id line with real_browser unticked starts as given, then attaches the add-on to the new app window (real browser)", async () => {
+  const r = appRig({ paired: true });
+  const before = Date.now();
+  await r.m.handle({ request_id: "b1", open_app: { mission_id: "mis1", desktop_app: EDGE_APP, by: "alice", real_browser: false } });
+  assert.deepEqual(r.launched, [EDGE_APP], "the line is started as given");
+  assert.equal(r.attached.length, 1, "the add-on is asked to attach the app window");
+  assert.equal(r.attached[0]!.appId, "abc");
+  assert.ok(r.attached[0]!.since >= before - 5 && r.attached[0]!.since <= Date.now(), "only a window opened after the launch counts");
+  assert.ok((r.attached[0]!.waitMs ?? 0) > 0 && (r.attached[0]!.waitMs ?? 0) <= 15_000, "stays inside the overlord's 30 s");
+  assert.equal(r.tabs.length, 0);
+  assert.equal(r.opened.length, 0, "never Kheira's own browser");
+  assertSchema(r.sent[0]!.payload);
+  const out = r.sent[0]!.payload.open_app_result;
+  assert.equal(out.pane_id, "x-5-s1");
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.source, "browser_ext");
+  assert.equal(out.opened_by, "alice");
+  assert.equal(out.note, undefined);
+});
+
+test("R107: the same line with real_browser absent behaves the same (the box does not matter for a browser app)", async () => {
+  const r = appRig({ paired: true });
+  await r.m.handle({ request_id: "b2", open_app: { desktop_app: "msedge --profile-directory=Default --app-id=abc" } });
+  assert.equal(r.attached.length, 1);
+  assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "real_browser");
+});
+
+test("R107: add-on not paired -> the app still opens (a plain window) and the answer says Kheira cannot reach it until the add-on is set up", async () => {
+  const r = appRig({ paired: false });
+  await r.m.handle({ request_id: "b3", open_app: { desktop_app: EDGE_APP, by: "alice", real_browser: false } });
+  assert.deepEqual(r.launched, [EDGE_APP]);
+  assert.equal(r.attached.length, 0, "no wait for an add-on that was never set up");
+  assertSchema(r.sent[0]!.payload);
+  const out = r.sent[0]!.payload.open_app_result;
+  assert.equal(out.error, undefined, "the app opened: not an error");
+  assert.match(out.pane_id, /^desktop:/);
+  assert.equal(out.note, "This app opened on build-box, but Kheira cannot reach it until the Kheira browser add-on is set up there.");
+});
+
+test("R107: add-on paired but not connecting (or finding no window) -> opened, with the 'did not answer in time' note", async () => {
+  const r = appRig({ paired: true, attach: async () => { throw Object.assign(new Error("The Kheira browser add-on did not connect"), { code: "E_UNAVAILABLE" }); } });
+  await r.m.handle({ request_id: "b4", open_app: { desktop_app: EDGE_APP, real_browser: false } });
+  const out = r.sent[0]!.payload.open_app_result;
+  assert.equal(out.error, undefined);
+  assert.match(out.pane_id, /^desktop:/);
+  assert.match(out.note, /^This app opened on build-box, but the Kheira browser add-on did not answer in time, so Kheira cannot reach it/);
+});
+
+test("R107: an --app=URL line with the box unticked goes to the real browser through openTab (not Kheira's own browser)", async () => {
+  const r = appRig({ paired: true });
+  await r.m.handle({ request_id: "b5", open_app: { desktop_app: "msedge --app=https://gods-eye.example/", by: "alice", real_browser: false } });
+  assert.deepEqual(r.tabs, ["https://gods-eye.example/"]);
+  assert.equal(r.opened.length, 0);
+  assert.equal(r.launched.length, 0);
+  assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "real_browser");
+});
+
+test("R107: a plain address with the box unticked stays in Kheira's own browser (R103 kept); a program is still a program", async () => {
+  const r = appRig({ paired: true });
+  await r.m.handle({ request_id: "b6", open_app: { url: "https://example.com/", real_browser: false } });
+  assert.equal(r.tabs.length, 0);
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
+  await r.m.handle({ request_id: "b7", open_app: { desktop_app: "notepad" } });
+  assert.deepEqual(r.launched, ["notepad"]);
+  assert.equal(r.attached.length, 0);
+});

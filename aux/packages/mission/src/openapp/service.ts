@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { validateAppUrl, type AppUrl } from "./url.ts";
-import { browserLineUrl, browserMode, type OpenedIn } from "./auto.ts";
+import { browserAppLine, browserMode, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 
 export class OpenAppError extends Error {
@@ -120,6 +120,8 @@ export interface OpenDesktopResult {
   window_query: { name: string; process?: string };
   source: "owner_open_app";
   opened_by: string;
+  /** R107: a browser app that opened but Kheira cannot reach (the add-on is not set up or did not answer): what to tell the owner */
+  note?: string;
 }
 
 export interface KnownApp {
@@ -180,7 +182,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
 
   const NOT_WINDOWS = (m: MachineInfo): string => `Desktop apps are Windows only; ${m.name} is not a Windows machine.`;
   // R81: a desktop app has no address and no host to allow (the owner's click is the approval); the machine must be online.
-  async function openDesktop(i: { mission_id: string; node_id: string; desktop_app?: unknown; canvas?: unknown; by: string }): Promise<OpenDesktopResult> {
+  async function openDesktop(i: { mission_id: string; node_id: string; desktop_app?: unknown; canvas?: unknown; by: string }): Promise<OpenAppResult | OpenDesktopResult> {
     const name = typeof i.desktop_app === "string" ? i.desktop_app.trim() : "";
     if (!name) throw new OpenAppError("E_BAD_REQUEST", 400, "Say which app to start, for example notepad.");
     await mission(i.mission_id);
@@ -201,6 +203,18 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       if (answer.error.code === "E_NOT_SUPPORTED" && /^Desktop apps are Windows only/.test(answer.error.message ?? "")) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
       throw failure(m, answer);
     }
+    // R107: a browser app (--app-id) the minion attached to the add-on answers as a real-browser tab, not a desktop window
+    if (answer.pane_id && answer.opened_in === "real_browser" && !answer.window) {
+      const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : name;
+      const url = typeof answer.url === "string" ? answer.url : "";
+      const by = typeof answer.opened_by === "string" && answer.opened_by ? answer.opened_by : i.by;
+      await d.append([{
+        kind: "pane_opened",
+        sensitivity: "internal",
+        payload: { mission_id: i.mission_id, pane_id: answer.pane_id, title, node_id: m.node_id, machine: m.name, app: url || name, url, by: i.by, source: "browser_ext", opened_in: "real_browser", note: `${i.by} opened the app ${name} on ${m.name}; it opened in the real browser with the add-on` },
+      }]);
+      return { pane_id: answer.pane_id, node_id: m.node_id, url, title, source: "browser_ext", opened_by: by, opened_in: "real_browser" };
+    }
     if (!answer.pane_id || !answer.window) throw failure(m, answer);
     const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim() : answer.window.title;
     const app = typeof answer.app === "string" && answer.app ? answer.app : name;
@@ -211,12 +225,13 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       payload: {
         mission_id: i.mission_id, pane_id: answer.pane_id, agent_id: i.by, task_id: "", reason: "owner_open_app", title, node_id: m.node_id, machine: m.name,
         app: `desktop:${name.toLowerCase()}`, desktop: true, window_title: answer.window.title, window_process: answer.window.process, by: i.by, source: "owner_open_app",
-        note: `${i.by} started ${app} on ${m.name}`,
+        note: `${i.by} started ${app} on ${m.name}${typeof answer.note === "string" && answer.note.trim() ? `. ${answer.note.trim()}` : ""}`,
       },
     }]);
     return {
       pane_id: answer.pane_id, node_id: m.node_id, title, desktop_app: typeof answer.desktop_app === "string" && answer.desktop_app ? answer.desktop_app : name,
       window: answer.window, window_query: answer.window_query ?? { name: title }, source: "owner_open_app", opened_by: by,
+      ...(typeof answer.note === "string" && answer.note.trim() ? { note: answer.note.trim() } : {}),
     };
   }
 
@@ -228,7 +243,8 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       let rawUrl: unknown = i.url;
       let fromLine = false;
       if (i.desktop_app !== undefined && i.desktop_app !== null) {
-        const u = browserLineUrl(i.desktop_app);
+        // R107: a browser line with --app-id has no address: it goes to the machine as a program line and the minion attaches the add-on
+        const u = browserAppLine(i.desktop_app)?.url ?? null;
         if (u === null) return openDesktop(i);
         rawUrl = u;
         fromLine = true;
@@ -236,9 +252,10 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       const v = validateAppUrl(rawUrl);
       if (!v.ok) throw new OpenAppError("E_BAD_REQUEST", 400, v.message);
       const app = v.value;
-      const mode = browserMode(i.real_browser);
       const apps = await mission(i.mission_id);
       const m = await online(i.node_id, false);
+      // R107: on a minion a browser app always opens in the real browser (else Kheira cannot reach it); a plain address follows the box (R103)
+      const mode = fromLine && !m.overlord ? "real" : browserMode(i.real_browser);
       const allowedByMission = hostsOf(apps).has(app.key);
       const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);
       const ticked = i.allow === true;

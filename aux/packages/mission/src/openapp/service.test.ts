@@ -495,3 +495,34 @@ test("R103: absent real_browser on the main machine stays in Kheira's own browse
   assert.equal(out.pane_id, "p-own");
   assert.equal(out.note, undefined);
 });
+
+// ---- R107 (Kheira v1.0.1): on a minion a browser app always opens in the real browser (so Kheira can reach it) ----
+test("R107: an Edge --app=URL line for a minion with the box unticked is sent as real_browser true (a plain address still false)", async () => {
+  const r = autoRig({ minionAnswer: { pane_id: "x-3-s1", url: "http://127.0.0.1:42003/", title: "T", source: "browser_ext", opened_in: "real_browser" } as MinionAnswer });
+  const edge = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", desktop_app: "msedge --app=http://127.0.0.1:42003/", real_browser: false, by: "alice" })) as any;
+  assert.equal(r.asked[0]!.msg.open_app.real_browser, true);
+  assert.equal(edge.opened_in, "real_browser");
+  await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", real_browser: false, by: "alice" });
+  assert.equal(r.asked[1]!.msg.open_app.real_browser, false, "R103 kept for a plain address");
+});
+
+test("R107: an --app-id line for a minion goes to the machine as a program line; the add-on tab it answers is a real-browser pane", async () => {
+  const line = "msedge --profile-directory=Default --app-id=abc";
+  const r = autoRig({ minionAnswer: { pane_id: "x-5-s1", url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext", opened_in: "real_browser", opened_by: "alice" } as MinionAnswer });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", desktop_app: line, real_browser: false, by: "alice" })) as any;
+  assert.equal(r.asked[0]!.msg.open_app.desktop_app, line);
+  assert.equal(out.pane_id, "x-5-s1");
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.source, "browser_ext");
+  assert.equal(out.node_id, "m1.test");
+  assert.equal(r.events[0].payload.opened_in, "real_browser");
+});
+
+test("R107: an --app-id line the minion could not attach: it opened as a window and the answer carries the not-reachable note", async () => {
+  const note = "This app opened on build-box, but Kheira cannot reach it until the Kheira browser add-on is set up there.";
+  const r = autoRig({ minionAnswer: { pane_id: "desktop:0x1", title: "Gods Eye", desktop_app: "msedge --app-id=abc", app: "Edge", window: { title: "Gods Eye", process: "msedge", pid: 5 }, note } as MinionAnswer });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", desktop_app: "msedge --app-id=abc", by: "alice" })) as any;
+  assert.equal(out.note, note);
+  assert.equal(out.pane_id, "desktop:0x1");
+  assert.match(r.events[0].payload.note, /Kheira cannot reach it/);
+});

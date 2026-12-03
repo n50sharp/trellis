@@ -38,3 +38,32 @@ test("other programs, lines with no address, several addresses and local files s
   assert.equal(browserLineUrl(undefined), null);
   assert.equal(browserLineUrl(42), null);
 });
+
+// ---- R107 (Kheira v1.0.1): a browser line with --app-id, --app=URL or an address is a browser app ----
+import { appWindowMarker, browserAppLine } from "./auto.ts";
+
+test("R107: msedge --profile-directory=Default --app-id=abc is a browser app with that id and no address", () => {
+  assert.deepEqual(browserAppLine("msedge --profile-directory=Default --app-id=abc"), { url: null, appId: "abc" });
+  // the Start-menu shortcut of an installed Edge app starts msedge_proxy.exe, which is the same browser
+  assert.deepEqual(browserAppLine('"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge_proxy.exe" --profile-directory="Profile 1" --app-id=pjkljhegncpnkpknbcohdijeoejaedia --app-url=http://x/'), { url: null, appId: "pjkljhegncpnkpknbcohdijeoejaedia" });
+  assert.deepEqual(browserAppLine('"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --app-id=pjkl --profile-directory="Profile 1"'), { url: null, appId: "pjkl" });
+  assert.deepEqual(browserAppLine("chrome.exe --app-id=zzz"), { url: null, appId: "zzz" });
+});
+
+test("R107: --app=URL and a bare address are browser apps with that address; browserLineUrl still gives only the address", () => {
+  assert.deepEqual(browserAppLine("msedge --app=https://x.example/a"), { url: "https://x.example/a", appId: null });
+  assert.deepEqual(browserAppLine("chrome https://x.example/"), { url: "https://x.example/", appId: null });
+  assert.equal(browserLineUrl("msedge --profile-directory=Default --app-id=abc"), null, "R101a: an app-id line has no address to open");
+});
+
+test("R107: a program, a bare browser, a local file and a non-browser are not browser apps", () => {
+  for (const line of ["notepad", "msedge.exe", "msedge.exe --profile-directory=Default", "chrome file:///C:/x/index.html", "notepad --app-id=abc", "", "  ", undefined, 7]) assert.equal(browserAppLine(line), null, String(line));
+});
+
+test("R107: the marker address the node hands the add-on says 'attach the app window opened since then'", () => {
+  const u = new URL(appWindowMarker(1234.9, "ab c"));
+  assert.equal(u.protocol, "https:");
+  assert.equal(u.hostname, "kheira-app-window.invalid");
+  assert.equal(u.searchParams.get("since"), "1234");
+  assert.equal(u.searchParams.get("app"), "ab c");
+});

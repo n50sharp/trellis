@@ -607,19 +607,19 @@ test("R103: POST /mission/api/minion/open-app defaults to Kheira's own browser w
   assert.equal("note" in j1, false);
   assert.equal(tabCalls.length, 0);
 
-  // 2. Edge --app line with absent real_browser + paired -> Kheira's own browser with extracted URL
+  // 2. R107: an Edge --app line is a browser app: on a minion it opens in the real browser even with real_browser absent
   const r2 = await post({ desktop_app: '"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe" --app=https://gods-eye.example/' });
   assert.equal(r2.status, 200);
   const j2 = await r2.json();
-  assert.equal(j2.opened_in, "trellis_browser");
-  assert.equal(hostCalls[1]?.url, "https://gods-eye.example/");
-  assert.equal(tabCalls.length, 0);
+  assert.equal(j2.opened_in, "real_browser");
+  assert.equal(hostCalls.length, 1, "Kheira's own browser was not asked for the Edge line");
+  assert.deepEqual(tabCalls, ["https://gods-eye.example/"]);
 
   // 3. real_browser: true + paired -> real browser
   const r3 = await post({ url: "https://example.com/", real_browser: true });
   assert.equal(r3.status, 200);
   assert.equal((await r3.json()).opened_in, "real_browser");
-  assert.deepEqual(tabCalls, ["https://example.com/"]);
+  assert.deepEqual(tabCalls, ["https://gods-eye.example/", "https://example.com/"]);
 
   // 4. real_browser: true + paired + openTab fails -> errors plainly (no silent fallback)
   shouldFail = true;
@@ -635,4 +635,54 @@ test("R103: POST /mission/api/minion/open-app defaults to Kheira's own browser w
   assert.equal(j5.opened_in, "trellis_browser");
   assert.equal("note" in j5, false);
   assert.equal(tabCalls.length, beforeTabs);
+});
+
+// ---- R107 (Kheira v1.0.1): an installed browser app (--app-id) on the minion page always opens in the real browser ----
+async function appPage(o: { paired: boolean; attach?: () => Promise<any> }) {
+  const started: Array<Record<string, unknown>> = [];
+  const attached: Array<Record<string, unknown>> = [];
+  const h = await startMinionPages({
+    stateDir: tmp(), port: 0, join: async () => ({ state: "joined" }), login: () => "sam", nodeId: async () => "minion-9", machineName: () => "win-box", isPaired: () => o.paired,
+    attachApp: o.attach ?? (async (a) => { attached.push(a as never); return { pane_id: "x-7-s1", url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext" }; }),
+    panesHost: {
+      list: () => [],
+      open: async (input) => { started.push(input as Record<string, unknown>); return { pane_id: "desktop:0x9", title: "Gods Eye", desktop_app: String(input.desktop_app), window: { title: "Gods Eye", process: "msedge", pid: 3 } }; },
+      close: async () => {}, lease: async () => ({ ok: true }), input: async () => ({ ok: true, events: 0 }),
+    },
+    canvas: { cache: { listPanes: () => [] }, handle: async () => false } as never,
+  });
+  open.push(h);
+  const post = (body: Record<string, unknown>) => fetch(`http://127.0.0.1:${h.port}/mission/api/minion/open-app`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return { post, started, attached };
+}
+const EDGE_APP_LINE = "msedge.exe --profile-directory=Default --app-id=abc";
+
+test("R107: POST open-app with an --app-id line (box unticked) starts the line as given, then attaches the add-on to the app window", async () => {
+  const r = await appPage({ paired: true });
+  const res = await r.post({ desktop_app: EDGE_APP_LINE, real_browser: false });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(r.started[0]!.desktop_app, EDGE_APP_LINE);
+  assert.equal(r.attached.length, 1);
+  assert.equal(r.attached[0]!.appId, "abc");
+  assert.equal(j.pane_id, "x-7-s1");
+  assert.equal(j.opened_in, "real_browser");
+  assert.equal(j.source, "browser_ext");
+  assert.equal(j.node_id, "minion-9");
+  assert.equal("note" in j, false);
+});
+
+test("R107: --app-id line with the add-on not set up: the app opened and the answer says Kheira cannot reach it until the add-on is set up", async () => {
+  const r = await appPage({ paired: false });
+  const j = await (await r.post({ desktop_app: EDGE_APP_LINE })).json();
+  assert.equal(r.attached.length, 0);
+  assert.equal(j.pane_id, "desktop:0x9");
+  assert.equal(j.note, "This app opened on win-box, but Kheira cannot reach it until the Kheira browser add-on is set up there.");
+});
+
+test("R107: --app-id line with a paired add-on that does not answer: opened, with the 'did not answer in time' note", async () => {
+  const r = await appPage({ paired: true, attach: async () => { throw new Error("The Kheira browser add-on did not connect"); } });
+  const res = await r.post({ desktop_app: EDGE_APP_LINE });
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).note, /did not answer in time, so Kheira cannot reach it/);
 });
