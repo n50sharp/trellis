@@ -281,13 +281,15 @@ test("R103: real_browser true keeps the full wait on openTab (absent real_browse
 // ---- R107 (Kheira v1.0.1): a browser app on a minion always opens in the real browser with the add-on ----
 const EDGE_APP = '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --profile-directory=Default --app-id=abc';
 
-function appRig(o: { paired: boolean; attach?: (a: { since: number; appId?: string; waitMs?: number }) => Promise<any> }) {
+function appRig(o: { paired: boolean; attach?: (a: { since: number; appId?: string; startUrl?: string; waitMs?: number }) => Promise<any> }) {
+  const released: string[] = [];
   const sent: Array<{ kind: string; payload: any }> = [];
   const launched: string[] = [];
   const tabs: string[] = [];
-  const attached: Array<{ since: number; appId?: string; waitMs?: number }> = [];
+  const attached: Array<{ since: number; appId?: string; startUrl?: string; waitMs?: number }> = [];
   const opened: any[] = [];
   const m = createOpenAppMinion({
+    releasePane: async (id) => void released.push(id),
     panes: () => ({ open: async (p: any) => { opened.push(p); return { pane: { pane_id: "p-own" } }; }, close: async () => {} }),
     desktop: () => ({
       launch: async (line: string) => {
@@ -303,7 +305,7 @@ function appRig(o: { paired: boolean; attach?: (a: { since: number; appId?: stri
     send: async (kind, payload) => { sent.push({ kind, payload }); },
     onError: (e) => { throw e; },
   });
-  return { m, sent, launched, tabs, attached, opened };
+  return { m, sent, launched, tabs, attached, opened, released };
 }
 
 test("R107: an --app-id line with real_browser unticked starts as given, then attaches the add-on to the new app window (real browser)", async () => {
@@ -324,6 +326,38 @@ test("R107: an --app-id line with real_browser unticked starts as given, then at
   assert.equal(out.source, "browser_ext");
   assert.equal(out.opened_by, "alice");
   assert.equal(out.note, undefined);
+});
+
+test("D72: an --app-id line with a start address: the add-on is told it; another app's pane is let go, nothing attached, plain note", async () => {
+  const r = appRig({ paired: true, attach: async (a) => { r.attached.push(a); return { pane_id: "x-9-s1", url: "https://other.example/", title: "Other", source: "browser_ext" }; } });
+  await r.m.handle({ request_id: "d1", open_app: { desktop_app: EDGE_APP, url: "https://app.example/start", by: "alice" } });
+  assert.equal(r.attached[0]!.startUrl, "https://app.example/start");
+  assert.equal(r.attached[0]!.appId, "abc");
+  assert.deepEqual(r.released, ["x-9-s1"]);
+  assertSchema(r.sent[0]!.payload);
+  const out = r.sent[0]!.payload.open_app_result;
+  assert.equal(out.pane_id === undefined || String(out.pane_id).startsWith("desktop:"), true, "the wrong add-on pane is not the answer's pane");
+  assert.notEqual(out.pane_id, "x-9-s1");
+  assert.equal(out.opened_in, undefined);
+  assert.match(out.note, /could not tell which window is this app's/);
+});
+
+test("D72: an --app-id line with a start address and the right-site pane -> attached, releasePane not called", async () => {
+  const r = appRig({ paired: true, attach: async (a) => { r.attached.push(a); return { pane_id: "x-8-s1", url: "https://app.example/home", title: "App", source: "browser_ext" }; } });
+  await r.m.handle({ request_id: "d2", open_app: { desktop_app: EDGE_APP, url: "https://app.example/start", by: "alice" } });
+  assert.equal(r.attached[0]!.startUrl, "https://app.example/start");
+  assert.deepEqual(r.released, []);
+  const out = r.sent[0]!.payload.open_app_result;
+  assert.equal(out.pane_id, "x-8-s1");
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.note, undefined);
+});
+
+test("D72: a url that is not an http(s) address is not passed as the start address", async () => {
+  const r = appRig({ paired: true });
+  await r.m.handle({ request_id: "d3", open_app: { desktop_app: EDGE_APP, url: "file:///C:/x/index.html" } });
+  assert.equal(r.attached.length, 1);
+  assert.equal(r.attached[0]!.startUrl, undefined);
 });
 
 test("R107: the same line with real_browser absent behaves the same (the box does not matter for a browser app)", async () => {

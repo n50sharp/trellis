@@ -16,6 +16,7 @@ import {
   normalizeNodeOrigin,
   type NodeToExtMsg,
   type OpenTabMsg,
+  type DetachTabMsg,
   type PairResult,
   type ShotRequestMsg,
   type SnapshotRequestMsg,
@@ -96,6 +97,8 @@ export interface BrowserSessionClientOptions {
   onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
   /** R99a: opens the address in a normal tab of this browser and attaches it; an extension without it answers E_BAD_REQUEST. */
   onOpenTab?: (req: OpenTabMsg) => Promise<AttachedTabInfo>;
+  /** D72: the node lets go of a tab it was handed by mistake; no answer. */
+  onDetachTab?: (req: DetachTabMsg) => Promise<void>;
   /** D67: attaches the already-open tab whose address is asked for (no new tab); an extension without it answers E_BAD_REQUEST. */
   onAttachTab?: (req: AttachTabMsg) => Promise<AttachedTabInfo>;
   onLearnApiStart?: (req: LearnApiStartMsg) => Promise<void>;
@@ -302,6 +305,13 @@ export class BrowserSessionClient {
             message: (err as Error)?.message ?? String(err),
           },
         });
+      }
+    } else if (msg.type === "detach_tab") {
+      // D72: best effort; an extension without onDetachTab just ignores it (the node has already dropped the pane)
+      try {
+        await this.opts.onDetachTab?.(msg);
+      } catch {
+        /* nothing to answer */
       }
     } else if (msg.type === "attach_tab") {
       try {

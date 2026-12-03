@@ -154,6 +154,8 @@ export interface MinionPagesOptions extends MinionUiDeps {
   openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url: string; title: string; source?: string; opened_by?: string }>;
   /** R107: attaches the add-on to the app window an installed browser app (--app-id) opened (defaults to nodeBrowserExt()?.attachApp). */
   attachApp?: AttachApp;
+  /** D72: lets go of a pane attached to the wrong app window (defaults to nodeBrowserExt()?.releasePane). */
+  releasePane?: (paneId: string) => Promise<unknown>;
   /** R101b: whether this machine's browser add-on is paired (defaults to nodeBrowserExt()?.paired() ?? null; null = no extension service). */
   isPaired?: () => boolean | null;
   /** R101b: machine name for fallback notes (defaults to os.hostname()). */
@@ -311,6 +313,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
         const out = await openBrowserApp({
           start: () => host.open({ desktop_app: body.desktop_app, by: opts.login?.() || "owner" }).then((r) => ({ ...r })),
           appId: appLine.appId,
+          // D72: the app's start address, when the request carries one (a second way to tell its window)
+          startUrl: typeof body.url === "string" && /^https?:\/\//i.test(body.url.trim()) ? body.url.trim() : null,
+          detach: opts.releasePane ?? (async (paneId) => (await ext())?.releasePane(paneId)),
           paired: async () => (opts.isPaired ? opts.isPaired() === true : ((await ext())?.paired() ?? false)),
           attach: opts.attachApp ?? (async (o) => {
             const e = await ext();

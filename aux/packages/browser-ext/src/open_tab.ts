@@ -135,12 +135,13 @@ export async function attachExistingTab(
  */
 export const APP_WINDOW_HOST = "kheira-app-window.invalid";
 
-export function parseAppWindowRequest(rawUrl: string): { since: number; appId: string | null } | null {
+export function parseAppWindowRequest(rawUrl: string): { since: number; appId: string | null; startUrl: string | null } | null {
   try {
     const u = new URL(rawUrl);
     if (u.hostname !== APP_WINDOW_HOST) return null;
     const since = Number(u.searchParams.get("since"));
-    return { since: Number.isFinite(since) && since > 0 ? since : 0, appId: u.searchParams.get("app") || null };
+    const start = u.searchParams.get("start") || null;
+    return { since: Number.isFinite(since) && since > 0 ? since : 0, appId: u.searchParams.get("app") || null, startUrl: start && /^https?:\/\//i.test(start) ? start : null };
   } catch {
     return null;
   }
@@ -164,11 +165,25 @@ export interface AttachAppWindowOptions extends AttachExistingTabOptions {
   createdAt?: (tabId: number) => number | undefined;
 }
 
+/** D72: the same site (scheme, host, port) as the app's start address. */
+const sameSite = (a: string | undefined, b: string): boolean => {
+  try {
+    return !!a && new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Attaches the tab of the app window the browser opened after `since` (an installed Edge/Chrome app: its window is of type
  * "app", some browsers say "popup"), exactly as the owner's own "attach" does. Looks again while the window may still be
- * showing. If no new window shows up (the app was already open and only came to the front) the newest app-window tab is
- * attached. Creates no tab. No app window at all answers E_NOT_FOUND.
+ * showing. Creates no tab.
+ *
+ * D72: an app window of ANOTHER app is never attached. The browser's tab list names no app id, so the window is told by the
+ * app's start address when the node sent one (`start` in the marker): only windows on that site count, and when none is new
+ * the app was already open and its own window (same site) is the one meant. Without a start address the window cannot be told
+ * apart, so only exactly one new window counts; two new windows, or none new (it could be any app's), answer E_NOT_FOUND and
+ * attach nothing. No fitting app window at all answers E_NOT_FOUND too.
  */
 export async function attachAppWindow(
   chrome: ChromeApiLike,
@@ -188,17 +203,21 @@ export async function attachAppWindow(
     const at = opts.createdAt && typeof t.id === "number" ? opts.createdAt(t.id) : undefined;
     return opts.createdAt ? at !== undefined && at >= req.since - 2_000 : true;
   };
+  const ofApp = (t: TabRow): boolean => (req.startUrl ? sameSite(t.url, req.startUrl) : true);
   let found: TabRow | undefined;
   let appTabs: TabRow[] = [];
   for (let i = 0; i < looks && !found; i++) {
     appTabs = await query.call(chrome.tabs, { windowType: "app" });
     const popups = await query.call(chrome.tabs, { windowType: "popup" });
-    found = newest([...appTabs, ...popups].filter(isNew));
+    const fresh = [...appTabs, ...popups].filter(isNew).filter(ofApp);
+    // no start address: one new window is the started app's; two cannot be told apart
+    found = req.startUrl ? newest(fresh) : fresh.length === 1 ? fresh[0] : undefined;
+    if (!found && fresh.length > 1 && !req.startUrl) throw new ExtError("E_NOT_FOUND", "more than one new app window opened, so the add-on cannot tell which is the started app's");
     if (!found && i < looks - 1) await sleep(pollMs);
   }
-  // no new window: the app was already open, so the newest app window is the one meant
-  found ??= newest(appTabs);
-  if (!found || typeof found.id !== "number") throw new ExtError("E_NOT_FOUND", "the browser has no app window to attach");
+  // no new window: the app was already open, so its own window (same site as its start address) is the one meant
+  if (!found && req.startUrl) found = newest(appTabs.filter(ofApp));
+  if (!found || typeof found.id !== "number") throw new ExtError("E_NOT_FOUND", "the browser has no app window of that app to attach");
   const tabId = found.id;
 
   const deadline = Date.now() + (opts.loadTimeoutMs ?? OPEN_TAB_LOAD_TIMEOUT_MS);

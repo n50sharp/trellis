@@ -103,9 +103,13 @@ function appRig(byType: Record<string, AppTab[][]>) {
   return { chrome: chrome as never, driver, attached, queries };
 }
 const MARK = `https://${APP_WINDOW_HOST}/attach?since=5000&app=abc`;
+const MARK_START = `${MARK}&start=${encodeURIComponent("https://app.example/start")}`;
 
 test("R107: the marker address is read as 'attach the app window opened since 5000'; a normal address is not a marker", () => {
-  assert.deepEqual(parseAppWindowRequest(MARK), { since: 5000, appId: "abc" });
+  assert.deepEqual(parseAppWindowRequest(MARK), { since: 5000, appId: "abc", startUrl: null });
+  assert.deepEqual(parseAppWindowRequest(MARK_START), { since: 5000, appId: "abc", startUrl: "https://app.example/start" });
+  // D72: a start address that is not http(s) is ignored
+  assert.equal(parseAppWindowRequest(`https://${APP_WINDOW_HOST}/attach?since=5000&start=${encodeURIComponent("file:///etc/passwd")}`)!.startUrl, null);
   assert.equal(parseAppWindowRequest("https://example.com/"), null);
   assert.equal(parseAppWindowRequest("not a url"), null);
 });
@@ -125,10 +129,49 @@ test("R107: the window is not there on the first look (the browser is still show
   assert.deepEqual(r.attached, [9]);
 });
 
-test("R107: an app that was already open (no new window) is the newest app-window tab, still attached", async () => {
+test("D72: no start address and no new window (the app was already open) -> E_NOT_FOUND, nothing attached (it could be any app's)", async () => {
   const r = appRig({ app: [[{ id: 3, url: "https://app.example/" }, { id: 6, url: "https://other.example/" }]] });
-  await attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 1000 });
-  assert.deepEqual(r.attached, [6]);
+  await assert.rejects(
+    attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 1000 }),
+    (e: { code?: string }) => e.code === "E_NOT_FOUND",
+  );
+  assert.deepEqual(r.attached, []);
+});
+
+test("D72: no start address and two new windows -> E_NOT_FOUND, nothing attached", async () => {
+  const r = appRig({ app: [[{ id: 5, url: "https://a.example/" }, { id: 7, url: "https://b.example/" }]] });
+  await assert.rejects(
+    attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 7000 }),
+    (e: { code?: string }) => e.code === "E_NOT_FOUND",
+  );
+  assert.deepEqual(r.attached, []);
+});
+
+test("D72: two app windows open (different sites): the started app is picked by its start address, not the newest", async () => {
+  const r = appRig({ app: [[{ id: 5, url: "https://app.example/inbox" }, { id: 9, url: "https://other.example/" }]] });
+  await attachAppWindow(r.chrome, r.driver, MARK_START, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 7000 });
+  assert.deepEqual(r.attached, [5]);
+});
+
+test("D72: the started app was already open (not new): its own same-site window is attached, never the other app's newer one", async () => {
+  const r = appRig({ app: [[{ id: 3, url: "https://app.example/" }, { id: 12, url: "https://other.example/" }]] });
+  await attachAppWindow(r.chrome, r.driver, MARK_START, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 1000 });
+  assert.deepEqual(r.attached, [3]);
+});
+
+test("D72: a new window of ANOTHER site is not the started app's: the old same-site window wins", async () => {
+  const r = appRig({ app: [[{ id: 3, url: "https://app.example/" }, { id: 12, url: "https://other.example/" }]] });
+  await attachAppWindow(r.chrome, r.driver, MARK_START, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: (id) => (id === 12 ? 7000 : 1000) });
+  assert.deepEqual(r.attached, [3]);
+});
+
+test("D72: no window of the start address's site -> E_NOT_FOUND and the driver is never asked to attach", async () => {
+  const r = appRig({ app: [[{ id: 3, url: "https://other.example/" }, { id: 12, url: "https://third.example/" }]], popup: [[]] });
+  await assert.rejects(
+    attachAppWindow(r.chrome, r.driver, MARK_START, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: () => 7000 }),
+    (e: { code?: string }) => e.code === "E_NOT_FOUND",
+  );
+  assert.deepEqual(r.attached, []);
 });
 
 test("R107: no app window at all -> E_NOT_FOUND (the node then says Kheira cannot reach the app)", async () => {

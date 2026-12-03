@@ -144,6 +144,12 @@ export interface OpenTabMsg {
   url: string;
 }
 
+/** D72: the node let go of a tab it was handed by mistake (an app window that is not the started app's): detach it, no answer needed. */
+export interface DetachTabMsg {
+  type: "detach_tab";
+  tab_id: number;
+}
+
 export type NodeToExtMsg =
   | SnapshotRequestMsg
   | ActRequestMsg
@@ -152,7 +158,8 @@ export type NodeToExtMsg =
   | LearnApiStopMsg
   | LearnRecStartMsg
   | LearnRecStopMsg
-  | OpenTabMsg;
+  | OpenTabMsg
+  | DetachTabMsg;
 
 export type ExtToNodeMsg =
   /** caps: what this extension answers beyond snapshot/act ("shot" = D36 one-off picture on request, "learn" = R79, "open_tab" = R99a open and attach a tab on request). An older one sends none. */

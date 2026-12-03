@@ -196,3 +196,22 @@ test("openTab: the browser closing while the tab opens fails the call (not a han
   await assert.rejects(svc.openTab("https://a.example.com/"), (e: Error & { code?: string }) => e.code === "detached");
   svc.close();
 });
+
+test("D72: releasePane asks the add-on to detach the tab (tab_id a number) and drops the pane; an unknown pane is false", async () => {
+  const { svc, events } = newSvc();
+  const ws = connectExt(svc, { caps: ["open_tab"], tabId: 52 });
+  const pane = await svc.openTab("https://app.example/start");
+  assert.equal(svc.list().length, 1);
+  assert.equal(svc.releasePane(pane.pane_id), true);
+  const det = ws.sent.filter((m) => m.type === "detach_tab");
+  assert.equal(det.length, 1);
+  assert.equal(det[0]!.tab_id, 52);
+  assert.equal(typeof det[0]!.tab_id, "number");
+  assert.deepEqual(svc.list(), []);
+  const gone = events.filter((e) => e.type === "detached");
+  assert.equal(gone.length, 1);
+  assert.deepEqual(gone[0], { type: "detached", pane_id: pane.pane_id, reason: "released" });
+  assert.equal(svc.releasePane(pane.pane_id), false, "already released");
+  assert.equal(svc.releasePane("x-1-nope"), false);
+  svc.close();
+});

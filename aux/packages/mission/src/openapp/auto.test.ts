@@ -66,4 +66,17 @@ test("R107: the marker address the node hands the add-on says 'attach the app wi
   assert.equal(u.hostname, "kheira-app-window.invalid");
   assert.equal(u.searchParams.get("since"), "1234");
   assert.equal(u.searchParams.get("app"), "ab c");
+  assert.equal(u.searchParams.get("start"), null, "no start address, no start parameter");
+});
+
+test("D72: the marker carries the app's start address, encoded, so the add-on can tell its window", () => {
+  const start = "https://app.example/start?x=1&y=a b";
+  const m = appWindowMarker(10, "abc", start);
+  assert.ok(m.endsWith(`&start=${encodeURIComponent(start)}`), m);
+  const u = new URL(m);
+  assert.equal(u.searchParams.get("start"), start);
+  assert.equal(u.searchParams.get("app"), "abc");
+  assert.equal(u.searchParams.get("y"), null, "the start address's own query does not leak into the marker's");
+  assert.equal(new URL(appWindowMarker(10, null, start)).searchParams.get("start"), start);
+  assert.equal(new URL(appWindowMarker(10, "abc", null)).searchParams.get("start"), null);
 });

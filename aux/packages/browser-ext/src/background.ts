@@ -103,6 +103,7 @@ function startSession(cfg: StoredSession): void {
     // R107: the node's marker address means "attach the app window opened just now" (an installed Edge/Chrome app), never a new tab
     onOpenTab: (req) => (parseAppWindowRequest(req.url) ? attachAppWindow(chrome, driver, req.url, { createdAt: tabClock.createdAt }) : openRealTab(chrome, driver, req.url)),
     onAttachTab: (req) => (parseAppWindowRequest(req.url) ? attachAppWindow(chrome, driver, req.url, { createdAt: tabClock.createdAt }) : attachExistingTab(chrome, driver, req.url)),
+    onDetachTab: (req) => driver.detachTab(req.tab_id, "node_released"),
     onLearnApiStart: (req) => driver.startNetCapture(req.tab_id, req.origin),
     onLearnApiStop: (req) => driver.stopNetCapture(req.tab_id),
     onLearnRecStart: (req) => driver.startWatchMe(req.tab_id),

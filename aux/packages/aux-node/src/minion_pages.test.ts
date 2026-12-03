@@ -638,12 +638,14 @@ test("R103: POST /mission/api/minion/open-app defaults to Kheira's own browser w
 });
 
 // ---- R107 (Kheira v1.0.1): an installed browser app (--app-id) on the minion page always opens in the real browser ----
-async function appPage(o: { paired: boolean; attach?: () => Promise<any> }) {
+async function appPage(o: { paired: boolean; attach?: (a: Record<string, unknown>) => Promise<any> }) {
+  const released: string[] = [];
   const started: Array<Record<string, unknown>> = [];
   const attached: Array<Record<string, unknown>> = [];
   const h = await startMinionPages({
     stateDir: tmp(), port: 0, join: async () => ({ state: "joined" }), login: () => "sam", nodeId: async () => "minion-9", machineName: () => "win-box", isPaired: () => o.paired,
-    attachApp: o.attach ?? (async (a) => { attached.push(a as never); return { pane_id: "x-7-s1", url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext" }; }),
+    releasePane: async (id) => void released.push(id),
+    attachApp: async (a) => { attached.push(a as never); if (o.attach) return o.attach(a as never); return { pane_id: "x-7-s1", url: "https://gods-eye.example/", title: "Gods Eye", source: "browser_ext" }; },
     panesHost: {
       list: () => [],
       open: async (input) => { started.push(input as Record<string, unknown>); return { pane_id: "desktop:0x9", title: "Gods Eye", desktop_app: String(input.desktop_app), window: { title: "Gods Eye", process: "msedge", pid: 3 } }; },
@@ -653,7 +655,7 @@ async function appPage(o: { paired: boolean; attach?: () => Promise<any> }) {
   });
   open.push(h);
   const post = (body: Record<string, unknown>) => fetch(`http://127.0.0.1:${h.port}/mission/api/minion/open-app`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { post, started, attached };
+  return { post, started, attached, released };
 }
 const EDGE_APP_LINE = "msedge.exe --profile-directory=Default --app-id=abc";
 
@@ -669,6 +671,28 @@ test("R107: POST open-app with an --app-id line (box unticked) starts the line a
   assert.equal(j.opened_in, "real_browser");
   assert.equal(j.source, "browser_ext");
   assert.equal(j.node_id, "minion-9");
+  assert.equal("note" in j, false);
+});
+
+test("D72: --app-id line with a start address: the other app's pane is let go, nothing attached, plain note", async () => {
+  const r = await appPage({ paired: true, attach: async () => ({ pane_id: "x-9-s1", url: "https://other.example/", title: "Other", source: "browser_ext" }) });
+  const res = await r.post({ desktop_app: EDGE_APP_LINE, url: "https://app.example/start" });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(r.attached[0]!.startUrl, "https://app.example/start");
+  assert.deepEqual(r.released, ["x-9-s1"]);
+  assert.notEqual(j.pane_id, "x-9-s1");
+  assert.equal(j.opened_in, undefined);
+  assert.match(j.note, /could not tell which window is this app's/);
+});
+
+test("D72: --app-id line with a start address and the right-site pane -> attached, releasePane not called", async () => {
+  const r = await appPage({ paired: true, attach: async () => ({ pane_id: "x-8-s1", url: "https://app.example/home", title: "App", source: "browser_ext" }) });
+  const j = await (await r.post({ desktop_app: EDGE_APP_LINE, url: "https://app.example/start" })).json();
+  assert.equal(r.attached[0]!.startUrl, "https://app.example/start");
+  assert.deepEqual(r.released, []);
+  assert.equal(j.pane_id, "x-8-s1");
+  assert.equal(j.opened_in, "real_browser");
   assert.equal("note" in j, false);
 });
 

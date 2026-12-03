@@ -47,7 +47,9 @@ export interface BrowserExtWiring {
    * this machine's clock; the caller started the app just before). Starts no browser. Waits up to `waitMs` for the add-on to
    * connect. Throws a BrowserExtError with a plain message when it cannot (not connected, no such window, too old an add-on).
    */
-  attachApp(o: { since: number; appId?: string; waitMs?: number }): Promise<ExtPaneView>;
+  attachApp(o: { since: number; appId?: string; startUrl?: string; waitMs?: number }): Promise<ExtPaneView>;
+  /** D72: lets go of a pane attached to the wrong app window (the browser detaches the tab; the pane is dropped). */
+  releasePane(paneId: string): Promise<void>;
 }
 
 /** What startRealBrowser needs of the node's desktop (pane NodeDesktop.launch). */
@@ -252,8 +254,8 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     });
 
   // R107: the add-on is handed a marker address that means "attach the app window opened since then" (it never opens a tab for it)
-  const attachApp = async (a: { since: number; appId?: string; waitMs?: number }): Promise<ExtPaneView> => {
-    const pane = await service.openTab(appWindowMarker(a.since, a.appId), {
+  const attachApp = async (a: { since: number; appId?: string; startUrl?: string; waitMs?: number }): Promise<ExtPaneView> => {
+    const pane = await service.openTab(appWindowMarker(a.since, a.appId, a.startUrl), {
       // the app is already started: no browser to start; with no add-on connected yet, wait for it (then attach_tab is used)
       launchBrowser: async () => ({ started_on_address: true }),
       ...(a.waitMs ? { waitMs: a.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
@@ -274,6 +276,9 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     paired: () => service.isPaired(),
     openTab: openRealTab,
     attachApp,
+    async releasePane(paneId) {
+      service.releasePane(paneId);
+    },
     async shot(paneId) {
       if (!service.list().some((p) => p.pane_id === paneId)) return undefined;
       // D36: the live screencast frame (JPEG q60, 1280x800) is 110k-175k chars on a real page, over the fleet limit, so ask

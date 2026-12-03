@@ -638,6 +638,25 @@ export class BrowserExtService {
     return null;
   }
 
+  /**
+   * D72: lets go of a pane that was attached to the wrong window: the browser is asked to detach the tab (no answer awaited) and
+   * the pane is dropped here at once, so nothing is listed or usable. False when there is no such pane.
+   */
+  releasePane(paneId: string): boolean {
+    const f = this.find(paneId);
+    if (!f) return false;
+    const ws = f.s.ws;
+    if (ws && !ws.closed) {
+      try {
+        ws.send(JSON.stringify({ type: "detach_tab", tab_id: tabIdOut(f.tabId) }));
+      } catch {
+        /* the pane is dropped here anyway */
+      }
+    }
+    this.dropTab(f.s, f.tabId, "released");
+    return true;
+  }
+
   /** The Operation page reports which pane each canvas shows. */
   setCanvas(slots: { main?: string | null; second?: string | null }): void {
     this.canvas = { main: slots.main ?? null, second: slots.second ?? null };

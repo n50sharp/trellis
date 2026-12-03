@@ -138,3 +138,31 @@ test("D64: unpair with no connection just disconnects", () => {
   r.c.unpair();
   assert.equal(r.c.getStatus(), "disconnected");
 });
+
+test("D72: detach_tab is handed to onDetachTab with its tab id and nothing is answered; a throwing or missing handler is swallowed", async () => {
+  const seen: number[] = [];
+  const r = rig({ onDetachTab: async (req: { tab_id: number }) => { seen.push(req.tab_id); } });
+  r.c.connect();
+  r.sockets[0]!.open();
+  const before = r.sockets[0]!.out().length;
+  r.sockets[0]!.say({ type: "detach_tab", tab_id: 41 });
+  await new Promise((x) => setTimeout(x, 10));
+  assert.deepEqual(seen, [41]);
+  assert.equal(r.sockets[0]!.out().length, before, "no reply");
+
+  const bad = rig({ onDetachTab: async () => { throw new Error("tab already gone"); } });
+  bad.c.connect();
+  bad.sockets[0]!.open();
+  bad.sockets[0]!.say({ type: "detach_tab", tab_id: 5 });
+  await new Promise((x) => setTimeout(x, 10));
+  assert.equal(bad.c.getStatus(), "connected", "an error does not break the session");
+
+  const none = rig();
+  none.c.connect();
+  none.sockets[0]!.open();
+  const n = none.sockets[0]!.out().length;
+  none.sockets[0]!.say({ type: "detach_tab", tab_id: 5 });
+  await new Promise((x) => setTimeout(x, 10));
+  assert.equal(none.sockets[0]!.out().length, n);
+  assert.equal(none.c.getStatus(), "connected");
+});

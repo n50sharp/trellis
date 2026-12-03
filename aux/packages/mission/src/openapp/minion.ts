@@ -71,6 +71,8 @@ export interface OpenAppMinionDeps {
   openTab?: (url: string, opts?: { waitMs?: number }) => Promise<{ pane_id: string; url?: string; title?: string; source?: string; opened_by?: string }>;
   /** R107: attaches the add-on to the app window that opened after a browser app (--app-id) was started (default: the node's browser extension wiring). */
   attachApp?: AttachApp;
+  /** D72: lets go of a pane attached to the wrong app window (default: the node's browser extension wiring). */
+  releasePane?: (paneId: string) => Promise<unknown>;
   /** R101a: true when this machine's browser add-on was paired (default: the node's browser extension wiring). */
   isPaired?: () => boolean;
   /** R101a rework: test hook, the cut-off for the whole auto attempt (default AUTO_OPEN_TAB_TOTAL_MS). */
@@ -129,6 +131,9 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           return void (await reply(await openBrowserApp({
             start: () => startDesktopApp(d.desktop?.(), line).then((r) => ({ ...r })),
             appId: appLine.appId,
+            // D72: the app's start address, when the request carries one (a second way to tell its window)
+            startUrl: typeof open0.url === "string" && /^https?:\/\//i.test(open0.url.trim()) ? open0.url.trim() : null,
+            detach: d.releasePane ?? (async (paneId) => (await ext())?.releasePane(paneId)),
             paired: async () => (d.isPaired ? d.isPaired() : ((await ext())?.paired() ?? false)),
             attach: d.attachApp ?? (async (o) => ((await ext())?.attachApp ?? (() => Promise.reject(new Error("no browser extension service"))))(o)),
             machine: (d.machine ?? os.hostname)(),

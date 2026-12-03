@@ -105,10 +105,14 @@ export const appNotReachableNotSetUp = (machine: string): string =>
 export const appNotReachableNoAnswer = (machine: string): string =>
   `This app opened on ${machine}, but the Kheira browser add-on did not answer in time, so Kheira cannot reach it until the add-on is connected there.`;
 
+/** D72: no app window could be told to be the started app's (or the one that came back was another app's); nothing stays attached. */
+export const appWindowNotIdentified = (machine: string): string =>
+  `This app opened on ${machine}, but Kheira could not tell which window is this app's, so it did not connect to any window.`;
+
 /** R107: the address the node hands the add-on to mean "attach the app window opened just now" (the add-on has its own copy of this name). */
 export const APP_WINDOW_HOST = "kheira-app-window.invalid";
-export function appWindowMarker(since: number, appId?: string | null): string {
-  return `https://${APP_WINDOW_HOST}/attach?since=${Math.max(0, Math.floor(since))}${appId ? `&app=${encodeURIComponent(appId)}` : ""}`;
+export function appWindowMarker(since: number, appId?: string | null, startUrl?: string | null): string {
+  return `https://${APP_WINDOW_HOST}/attach?since=${Math.max(0, Math.floor(since))}${appId ? `&app=${encodeURIComponent(appId)}` : ""}${startUrl ? `&start=${encodeURIComponent(startUrl)}` : ""}`;
 }
 
 /**

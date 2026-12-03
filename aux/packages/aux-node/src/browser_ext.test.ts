@@ -502,15 +502,17 @@ async function appExtRig(o: { caps: string[]; reply?: (m: any) => { tab?: Record
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
   const asked: Array<{ type: string; url: string }> = [];
+  const detachAsked: number[] = [];
   let ws: WebSocket | undefined;
   return {
-    ext, asked,
+    ext, asked, detachAsked,
     async pair() { return (await post("/mission/api/browser/pair", { ticket: (await post("/mission/api/browser/ticket")).ticket })).session_token as string; },
     async connect(token: string) {
       ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${token}`]);
       ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "1.0.1", browser: "Edge", caps: o.caps }));
       ws.onmessage = (e) => {
         const m = JSON.parse(String(e.data));
+        if (m.type === "detach_tab") detachAsked.push(m.tab_id);
         if (m.type !== "open_tab" && m.type !== "attach_tab") return;
         asked.push({ type: m.type, url: m.url });
         const r = o.reply ? o.reply(m) : { tab: { tab_id: 55, title: "Gods Eye", url: "https://gods-eye.example/" } };
@@ -534,8 +536,42 @@ test("R107: attachApp with the add-on connected asks it for the app window (mark
     assert.equal(u.hostname, "kheira-app-window.invalid");
     assert.equal(u.searchParams.get("since"), String(since));
     assert.equal(u.searchParams.get("app"), "abc");
+    assert.equal(u.searchParams.get("start"), null, "no start address given, none in the marker");
     assert.match(pane.pane_id, /^x-55-[0-9a-f]{6}$/);
     assert.ok(r.ext.service.list().some((p) => p.pane_id === pane.pane_id), "the app shows with the other attached tabs");
+  } finally { await r.close(); }
+});
+
+test("D72: attachApp puts the app's start address into the marker (start=...)", async () => {
+  const r = await appExtRig({ caps: ["open_tab", "attach_tab"] });
+  try {
+    await r.connect(await r.pair());
+    await r.ext.attachApp({ since: Date.now() - 50, appId: "abc", startUrl: "https://app.example/start?a=1", waitMs: 1000 });
+    const u = new URL(r.asked[0]!.url);
+    assert.equal(u.searchParams.get("start"), "https://app.example/start?a=1");
+    assert.equal(u.searchParams.get("app"), "abc");
+  } finally { await r.close(); }
+});
+
+test("D72: releasePane tells the add-on to detach the tab and drops the pane; an unknown pane is harmless", async () => {
+  const r = await appExtRig({ caps: ["open_tab", "attach_tab"] });
+  try {
+    await r.connect(await r.pair());
+    const pane = await r.ext.attachApp({ since: Date.now() - 50, waitMs: 1000 });
+    assert.ok(r.ext.service.list().some((p) => p.pane_id === pane.pane_id));
+    await r.ext.releasePane(pane.pane_id);
+    await new Promise((x) => setTimeout(x, 100));
+    assert.deepEqual(r.detachAsked, [55]);
+    assert.equal(r.ext.service.list().some((p) => p.pane_id === pane.pane_id), false);
+    await r.ext.releasePane("x-1-nope");
+  } finally { await r.close(); }
+});
+
+test("D72: the E_NOT_FOUND from the add-on keeps its code through attachApp (openBrowserApp reads it)", async () => {
+  const r = await appExtRig({ caps: ["open_tab"], reply: () => ({ error: { code: "E_NOT_FOUND", message: "the browser has no app window of that app to attach" } }) });
+  try {
+    await r.connect(await r.pair());
+    await assert.rejects(r.ext.attachApp({ since: Date.now(), startUrl: "https://app.example/", waitMs: 500 }), (e: Error & { code?: string }) => e.code === "E_NOT_FOUND");
   } finally { await r.close(); }
 });
 
