@@ -9,6 +9,7 @@ import {
   type LearnedApp,
   type LearnedSkillData,
   type LearnedSkillInfo,
+  type LearnStep,
   type LearnPanePort,
   type LearnStorePort,
   type ReplayAs,
@@ -41,6 +42,9 @@ export interface LearnServiceDeps {
 interface Live {
   info: LearnSession;
   rec: Recorder;
+  /** R108: how many recorded steps earlier skills (cut) already took, and the page the next one starts on. */
+  cutAt: number;
+  cutUrl: string | undefined;
 }
 
 function originOf(u: string): string {
@@ -85,7 +89,7 @@ export class LearnService {
       throw new LearnError("E_NOT_FOUND", `cannot look at the app: ${(e as Error).message}`);
     }
     const info: LearnSession = { id, pane_id: paneId, name, app: learned, started_at: this.now().toISOString(), state: "recording", steps: 0, secrets: 0 };
-    this.live.set(id, { info, rec });
+    this.live.set(id, { info, rec, cutAt: 0, cutUrl: undefined });
     return { ...info };
   }
 
@@ -126,27 +130,59 @@ export class LearnService {
     return this.status(id);
   }
 
-  /** Stop and save as a skill tied to the app's origin (or discard). */
-  async stop(id: string, save = true): Promise<{ session: LearnSession; skill?: LearnedSkillInfo }> {
-    const l = this.session(id);
-    if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
-    const steps = await l.rec.finish();
-    if (!save) {
-      l.info.state = "discarded";
-      this.live.delete(id);
-      return { session: { ...l.info, steps: steps.length } };
-    }
-    if (steps.length === 0) throw new LearnError("E_BAD_REQUEST", "nothing was recorded: do the task by hand in the app, then stop");
-    const data: LearnedSkillData = { v: 1, app: l.info.app, name: l.info.name, start_url: l.rec.startUrl, steps };
+  /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
+  private async saveSteps(l: Live, steps: LearnStep[], nameRaw: unknown): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData }> {
+    const name = cleanName(nameRaw);
+    const data: LearnedSkillData = { v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps };
     const sid = skillId(data.app, data.name);
     const existing = (await this.all()).find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
     if (existing) throw new LearnError("E_CONFLICT", `"${existing.info.title}" already exists: pick another name, or delete it first`);
     await this.deps.store.create(sid, buildSkillText(data));
+    this.deps.audit?.("learn_saved", { skill: sid, app: data.app.origin, steps: steps.length });
+    return { skill: { id: sid, title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length }, data };
+  }
+
+  /**
+   * R108: save the steps recorded since the last save as a skill with this name and keep recording (an exploring agent saves one
+   * skill per useful path it finds). The next skill starts on the page the app is on now.
+   */
+  async cut(id: string, name: unknown): Promise<{ session: LearnSession; skill: LearnedSkillInfo }> {
+    const l = this.session(id);
+    if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
+    const all = await l.rec.finish();
+    const fresh = all.slice(l.cutAt);
+    if (fresh.length === 0) throw new LearnError("E_BAD_REQUEST", "nothing new was recorded since the last saved skill: do the path in the app, then save it");
+    const { skill } = await this.saveSteps(l, fresh, name);
+    l.cutAt = all.length;
+    try {
+      l.cutUrl = (await this.deps.panes.view(l.info.pane_id)).url;
+    } catch {
+      l.cutUrl = undefined;
+    }
+    return { session: this.status(id), skill };
+  }
+
+  /** Stop and save as a skill tied to the app's origin (or discard). `name` (R108) names the last skill; steps earlier cuts took are not saved twice. */
+  async stop(id: string, save = true, name?: unknown): Promise<{ session: LearnSession; skill?: LearnedSkillInfo }> {
+    const l = this.session(id);
+    if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
+    const all = await l.rec.finish();
+    const steps = all.slice(l.cutAt);
+    if (!save) {
+      l.info.state = "discarded";
+      this.live.delete(id);
+      return { session: { ...l.info, steps: all.length } };
+    }
+    if (steps.length === 0 && l.cutAt > 0) {
+      l.info.state = "saved";
+      this.live.delete(id);
+      return { session: { ...l.info, steps: all.length } };
+    }
+    if (steps.length === 0) throw new LearnError("E_BAD_REQUEST", "nothing was recorded: do the task by hand in the app, then stop");
+    const { skill } = await this.saveSteps(l, steps, name ?? l.info.name);
     l.info.state = "saved";
     this.live.delete(id);
-    this.deps.audit?.("learn_saved", { skill: sid, app: data.app.origin, steps: steps.length });
-    const info: LearnedSkillInfo = { id: sid, title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length };
-    return { session: { ...l.info, steps: steps.length }, skill: info };
+    return { session: { ...l.info, steps: all.length }, skill };
   }
 
   private async all(): Promise<Array<{ info: LearnedSkillInfo; data: LearnedSkillData }>> {

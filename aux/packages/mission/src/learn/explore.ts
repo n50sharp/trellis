@@ -1,0 +1,200 @@
+// R108 (Kheira v1.0.1) explore-an-app. Two pure helpers for a Watch/Learn session the AGENT runs on one of its panes:
+//   - exploreCheck: the safe-actions guard. While a session is marked exploring the agent may only look and move around the
+//     app (navigate inside the app's own site, click links / tabs / menus, open and close dialogs, scroll, type into search
+//     boxes). Anything that saves, sends, buys, deletes, signs out, downloads, types a password or leaves the site is refused
+//     with a plain reason the agent can read back to the owner.
+//   - agentEvents: the agent's own pane actions as the recorder's input events, so what the agent clicks and types is recorded
+//     as the same steps the owner's hands make (Recorder, skillfile.ts). The element is named from the view taken BEFORE the
+//     action (a hint on the event), because the page has already changed when the recorder would look.
+// Design: docs/learn-mode.md. Wiring: aux-node/src/wire_learn.ts (agent Watch/Learn).
+
+import { secretField, secretText } from "./redact.ts";
+import { elementAt, type RecInputEvent } from "./recorder.ts";
+import type { PaneView } from "./types.ts";
+
+/** The longest an exploring session runs when the agent does not say: 10 minutes. */
+export const EXPLORE_DEFAULT_MS = 10 * 60_000;
+/** The most it may run, whatever the agent asks for: 15 minutes. */
+export const EXPLORE_MAX_MS = 15 * 60_000;
+
+/** The time limit in ms for a requested number of minutes: default 10, at most 15. */
+export function exploreLimitMs(minutes: unknown): number {
+  if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 1) return EXPLORE_DEFAULT_MS;
+  return Math.min(EXPLORE_MAX_MS, Math.round(minutes * 60_000));
+}
+
+/** A pane view; a link's ref says where it goes (href: absolute http/https), as the pane driver's snapshot gives it (pane/src/driver/snapshot.ts linkTarget). */
+export type ExploreView = Omit<PaneView, "refs"> & { refs: Array<PaneView["refs"][number] & { href?: string }> };
+
+export type ExploreVerdict = { ok: true } | { ok: false; reason: string };
+
+/** Buttons named like these save, send, buy, delete or leave: never pressed while exploring. */
+const RISKY_NAME = /\b(save|send|submit|delete|remove|buy|pay|purchase|confirm|publish|checkout|check out|place order|order now|erase|destroy|discard|archive|approve|reject|transfer|apply changes|sign out|log out|logout|unsubscribe|subscribe|reset|merge|deploy|post|create|add to cart|download|export)\b/i;
+const DOWNLOAD_NAME = /\b(download|export)\b/i;
+const DOWNLOAD_HREF = /\.(zip|gz|tgz|7z|rar|exe|msi|dmg|pkg|deb|rpm|iso|csv|xlsx?|docx?|pptx?|pdf)(\?|#|$)/i;
+const SEARCH_FIELD = /\b(search|find|filter|query|look ?up|go to|jump to)\b/i;
+const SAFE_KEYS = new Set(["Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Enter", " ", "Backspace"]);
+const KINDS = new Set(["click", "type", "key", "scroll", "navigate", "select", "wait", "screenshot", "batch"]);
+
+const refuse = (reason: string): ExploreVerdict => ({ ok: false, reason });
+
+function originOf(u: string): string {
+  try {
+    return new URL(u).origin;
+  } catch {
+    return "";
+  }
+}
+
+type Ref = ExploreView["refs"][number];
+
+/** The element an action names: by ref, by its visible words, or by the point. */
+function target(view: ExploreView, a: Record<string, unknown>): Ref | undefined {
+  if (typeof a["ref"] === "string") return view.refs.find((r) => r.ref === a["ref"]);
+  if (typeof a["text"] === "string" && a["kind"] === "click") {
+    const want = a["text"].trim().toLowerCase();
+    if (want === "") return undefined;
+    return view.refs.find((r) => r.name.trim().toLowerCase() === want) ?? view.refs.find((r) => r.name.toLowerCase().includes(want));
+  }
+  if (typeof a["x"] === "number" && typeof a["y"] === "number") return elementAt(view.refs, a["x"], a["y"]) as Ref | undefined;
+  return undefined;
+}
+
+function leavesSite(href: string, view: ExploreView, appOrigin: string): boolean {
+  let abs: string;
+  try {
+    abs = new URL(href, view.url).href;
+  } catch {
+    return true;
+  }
+  if (!/^https?:/i.test(abs)) return !/^about:blank$/i.test(abs) && !/^#/.test(href);
+  return originOf(abs) !== appOrigin;
+}
+
+function one(a: Record<string, unknown>, view: ExploreView, appOrigin: string): ExploreVerdict {
+  const kind = a["kind"];
+  if (typeof kind !== "string" || !KINDS.has(kind)) return refuse(`while exploring I only look and move around, so "${String(kind)}" is not allowed`);
+  if (kind === "wait" || kind === "screenshot") return { ok: true };
+  if (kind === "navigate") {
+    const url = typeof a["url"] === "string" ? a["url"] : "";
+    if (!/^https?:\/\//i.test(url)) return refuse("that address is not a web page of the app");
+    if (originOf(url) !== appOrigin) return refuse("that address is outside the app's site, and exploring stays inside the app");
+    return { ok: true };
+  }
+  if (kind === "key") {
+    const mods = Array.isArray(a["modifiers"]) ? a["modifiers"] : [];
+    const key = typeof a["key"] === "string" ? a["key"] : "";
+    if (mods.some((m) => m === "Control" || m === "Meta" || m === "Alt")) return refuse("shortcuts can change things, so exploring does not press them");
+    if (!SAFE_KEYS.has(key)) return refuse(`the ${key || "that"} key is not part of looking around`);
+    return { ok: true };
+  }
+  if (kind === "scroll") return { ok: true };
+  const el = target(view, a);
+  const label = el?.name?.trim() ?? "";
+  if (kind === "type") {
+    if (el && (secretField(el) || /password|passcode|one[- ]time|\bpin\b|\botp\b/i.test(label))) return refuse("that is a password or secret field: exploring never types there, and I never ask for passwords");
+    if (typeof a["text"] === "string" && secretText(a["text"])) return refuse("that text looks like a password or key, so I will not type it");
+    if (!el) return refuse("exploring types only into a search box, and I could not find which field that is");
+    if (!(el.role === "searchbox" || SEARCH_FIELD.test(label))) return refuse(`exploring types only into search boxes, and "${label || "that field"}" is not one`);
+    return { ok: true };
+  }
+  // click / select
+  if (el) {
+    if (secretField(el)) return refuse("that is a password or secret field: exploring never uses it");
+    if (RISKY_NAME.test(label)) {
+      if (DOWNLOAD_NAME.test(label)) return refuse(`"${label}" starts a download, and exploring does not download files`);
+      return refuse(`"${label}" could save, send, change or remove something, so exploring does not press it`);
+    }
+    if (typeof el.href === "string" && el.href !== "") {
+      if (leavesSite(el.href, view, appOrigin)) return refuse(`"${label || "that link"}" leaves the app's site, and exploring stays inside the app`);
+      if (DOWNLOAD_HREF.test(el.href)) return refuse(`"${label || "that link"}" is a file download, and exploring does not download files`);
+    }
+  } else if (typeof a["text"] === "string" && RISKY_NAME.test(a["text"])) {
+    return refuse(`"${a["text"]}" could save, send, change or remove something, so exploring does not press it`);
+  }
+  return { ok: true };
+}
+
+/**
+ * Is this pane action one an exploring agent may do? `view` is the pane as it is now; `appOrigin` the app's own site.
+ * A batch is refused whole when any step is.
+ */
+export function exploreCheck(req: unknown, ctx: { view: ExploreView; appOrigin: string }): ExploreVerdict {
+  if (!req || typeof req !== "object") return refuse("that is not a pane action");
+  const here = originOf(ctx.view.url);
+  const appOrigin = originOf(ctx.appOrigin) || ctx.appOrigin;
+  const a = req as Record<string, unknown>;
+  if (here && appOrigin && here !== appOrigin && a["kind"] !== "navigate") return refuse("the page is outside the app's site now, so I stop acting here; the owner can sign in or go back first");
+  const steps = a["kind"] === "batch" && Array.isArray(a["actions"]) ? (a["actions"] as Array<Record<string, unknown>>) : [a];
+  for (const s of steps) {
+    if (!s || typeof s !== "object") return refuse("that is not a pane action");
+    const v = one(s, ctx.view, appOrigin);
+    if (!v.ok) return v;
+  }
+  return { ok: true };
+}
+
+const mid = (b: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: Math.round(b.x + b.w / 2), y: Math.round(b.y + b.h / 2) });
+
+function hint(r: Ref | undefined): { role?: string; name?: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number } } | undefined {
+  return r ? { role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}) } : undefined;
+}
+
+function pointOf(r: Ref | undefined, view: ExploreView, a: Record<string, unknown>): { x: number; y: number } {
+  if (r?.box) return mid(r.box);
+  if (r?.point) return r.point;
+  if (typeof a["x"] === "number" && typeof a["y"] === "number") return { x: a["x"], y: a["y"] };
+  return { x: Math.round(view.viewport.w / 2), y: Math.round(view.viewport.h / 2) };
+}
+
+/** The recorder's input events for what the agent did; `view` was taken before the action ran. */
+export function agentEvents(req: unknown, view: ExploreView): RecInputEvent[] {
+  if (!req || typeof req !== "object") return [];
+  const a = req as Record<string, unknown>;
+  if (a["kind"] === "batch" && Array.isArray(a["actions"])) return (a["actions"] as unknown[]).flatMap((s) => agentEvents(s, view));
+  const ctx = { vw: view.viewport.w, vh: view.viewport.h, url: view.url };
+  switch (a["kind"]) {
+    case "click":
+    case "select": {
+      const el = target(view, a);
+      if (!el && !(typeof a["x"] === "number")) return []; // nothing to name: not a step a replay could find
+      const p = pointOf(el, view, a);
+      const t = hint(el);
+      const clicks = typeof a["clickCount"] === "number" && a["clickCount"] > 1 ? a["clickCount"] : undefined;
+      return [{ type: "tap", ...p, ...(clicks ? { clicks } : {}), ...(t ? { target: t } : {}), ...ctx }];
+    }
+    case "type": {
+      const text = typeof a["text"] === "string" ? a["text"] : "";
+      const el = target(view, a);
+      const t = hint(el);
+      const secret = (el ? secretField(el) : false) || secretText(text);
+      const out: RecInputEvent[] = [];
+      if (el || typeof a["x"] === "number") out.push({ type: "tap", ...pointOf(el, view, a), ...(t ? { target: t } : {}), ...ctx });
+      out.push({ type: "text", text: secret ? "" : text, ...(secret ? { secret: true, chars: Array.from(text).length } : {}), ...(t ? { target: t } : {}), ...ctx });
+      if (a["submit"] === true) out.push({ type: "key_down", key: "Enter", code: "Enter" }, { type: "key_up", key: "Enter", code: "Enter" });
+      return out;
+    }
+    case "key": {
+      const key = typeof a["key"] === "string" ? a["key"] : "";
+      if (!key) return [];
+      const mods = Array.isArray(a["modifiers"]) ? (a["modifiers"] as string[]).reduce((m, n) => m | (n === "Alt" ? 1 : n === "Control" ? 2 : n === "Meta" ? 4 : n === "Shift" ? 8 : 0), 0) : 0;
+      return [{ type: "key_down", key, code: key, mods }, { type: "key_up", key, code: key, mods }];
+    }
+    case "scroll": {
+      const el = target(view, a);
+      const p = pointOf(el, view, a);
+      let dx = typeof a["dx"] === "number" ? a["dx"] : 0;
+      let dy = typeof a["dy"] === "number" ? a["dy"] : 0;
+      if (dx === 0 && dy === 0 && typeof a["direction"] === "string") {
+        const amt = typeof a["amount"] === "number" ? a["amount"] : 400;
+        if (a["direction"] === "down") dy = amt;
+        else if (a["direction"] === "up") dy = -amt;
+        else if (a["direction"] === "right") dx = amt;
+        else if (a["direction"] === "left") dx = -amt;
+      }
+      return dx === 0 && dy === 0 ? [] : [{ type: "wheel", ...p, dx, dy }];
+    }
+    default:
+      return []; // navigate: the recorder sees the new address on the next event's url; wait, screenshot: nothing to replay
+  }
+}

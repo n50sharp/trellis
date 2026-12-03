@@ -85,6 +85,11 @@ export class CorePaneHost implements PaneToolHost {
   }
 }
 
+// R108: the explore-an-app shapes, read off the tool's host (the package index exports the host, not each view)
+type AppLearnWatchRequest = NonNullable<Parameters<AppLearnHost["start"]>[0]["watch"]>;
+type AppLearnWatchView = NonNullable<Awaited<ReturnType<AppLearnHost["start"]>>["watch"]>;
+type AppLearnSaveView = Awaited<ReturnType<NonNullable<AppLearnHost["save"]>>>;
+
 /**
  * app_learn over the core: pane.act with {kind:"app_learn", action}. The node answers from its learn service (Apprentice only, one
  * approval card), so start waits for the owner's decision (up to the pane.act timeout) and a refusal arrives as E_NEEDS_APPRENTICE.
@@ -101,15 +106,31 @@ export class CoreAppLearnHost implements AppLearnHost {
     return this.core.call<R>("pane.act", { agent_id: agentId, pane_id: paneId || "*", request: { kind: "app_learn", ...request } }, { timeoutMs: TIMEOUT_MS.act, ...(signal ? { signal } : {}) });
   }
 
-  start(p: { agentId: string; pane_id: string; app_name?: string; signal?: AbortSignal }): Promise<AppLearnSessionView> {
-    return this.call(p.agentId, p.pane_id, { action: "start", ...(p.app_name ? { app_name: p.app_name } : {}) }, p.signal);
+  /**
+   * R108: what the tool adds to a plain start / stop (explore, minutes, a skill name, keep) rides in app_name as "wl1:" + JSON: the
+   * core and the node's pane socket pass only action, pane_id and app_name through. The node (aux-node wire_learn.ts) unpacks it.
+   */
+  private static hint(h: Record<string, unknown>): string {
+    return `wl1:${JSON.stringify(h)}`;
   }
 
-  stop(p: { agentId: string; pane_id?: string }): Promise<AppLearnStopView> {
-    return this.call(p.agentId, p.pane_id, { action: "stop" });
+  start(p: { agentId: string; pane_id: string; app_name?: string; watch?: AppLearnWatchRequest; signal?: AbortSignal }): Promise<AppLearnSessionView & { watch?: AppLearnWatchView }> {
+    const appName = p.watch
+      ? CoreAppLearnHost.hint({ ...(p.watch.explore ? { explore: true } : {}), ...(p.watch.minutes !== undefined ? { minutes: p.watch.minutes } : {}), ...(p.watch.skill_name ? { skill: p.watch.skill_name } : {}), ...(p.app_name ? { app: p.app_name } : {}) })
+      : p.app_name;
+    return this.call(p.agentId, p.pane_id, { action: "start", ...(appName ? { app_name: appName } : {}) }, p.signal);
   }
 
-  status(p: { agentId: string; pane_id?: string }): Promise<{ learning: boolean; sessions: AppLearnSessionView[] }> {
+  save(p: { agentId: string; pane_id?: string; skill_name: string }): Promise<AppLearnSaveView> {
+    return this.call(p.agentId, p.pane_id, { action: "stop", app_name: CoreAppLearnHost.hint({ keep: true, skill: p.skill_name }) });
+  }
+
+  stop(p: { agentId: string; pane_id?: string; skill_name?: string; save?: boolean }): Promise<AppLearnStopView> {
+    const extra = { ...(p.skill_name ? { skill: p.skill_name } : {}), ...(p.save === false ? { save: false } : {}) };
+    return this.call(p.agentId, p.pane_id, { action: "stop", ...(Object.keys(extra).length ? { app_name: CoreAppLearnHost.hint(extra) } : {}) });
+  }
+
+  status(p: { agentId: string; pane_id?: string }): ReturnType<AppLearnHost["status"]> {
     return this.call(p.agentId, p.pane_id, { action: "status" });
   }
 }

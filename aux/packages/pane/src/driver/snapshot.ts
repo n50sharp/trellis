@@ -52,6 +52,8 @@ export interface SnapshotElementInput {
   autocomplete?: string;
   placeholder?: string;
   formAction?: string;
+  /** Where a link goes: absolute http(s) only (see linkTarget). R108: lets the exploring guard see a link leave the site or point at a file. */
+  href?: string;
   buttonText?: string;
   disabled?: boolean;
   focused?: boolean;
@@ -80,6 +82,7 @@ export interface BoundRef {
   autocomplete?: string;
   placeholder?: string;
   formAction?: string;
+  href?: string;
   disabled?: boolean;
   focused?: boolean;
   editable?: boolean;
@@ -97,6 +100,8 @@ export interface RenderedRef {
   name: string;
   sensitive?: boolean;
   frameId?: string;
+  /** A link's address (absolute http/https, no credentials); only links carry it. */
+  href?: string;
   box?: Box;
   point?: Point;
 }
@@ -286,6 +291,7 @@ export class RefStore {
       if (node.autocomplete) bound.autocomplete = compactText(node.autocomplete, 120);
       if (node.placeholder) bound.placeholder = compactText(node.placeholder, 200);
       if (node.formAction) bound.formAction = compactText(node.formAction, 300);
+      if (node.href) bound.href = node.href;
       if (node.disabled === true) bound.disabled = true;
       if (node.focused === true) bound.focused = true;
       if (node.editable === true) bound.editable = true;
@@ -486,6 +492,27 @@ function excerptText(
   return { text: kept.join("\n"), cut: false };
 }
 
+/**
+ * R108: a link's target as the exploring guard needs it: the absolute http(s) address, trimmed, with secrets in the query
+ * removed. Anything else (javascript:, mailto:, an address with a password in it, or a relative one with no page to resolve
+ * against) is dropped, so a ref either carries a real address or none.
+ */
+export function linkTarget(raw: string | undefined, base: string): string | undefined {
+  const t = String(raw ?? "").trim();
+  if (!t) return undefined;
+  let u: URL;
+  try {
+    u = new URL(t, base || undefined);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
+  if (u.username || u.password) return undefined;
+  u.hash = "";
+  const out = u.href.length > 600 ? u.origin + u.pathname : u.href;
+  return redactSensitiveText(out);
+}
+
 export function sanitizePageUrl(value: string): string {
   const raw = compactText(value, 2_000);
   if (!raw) return "";
@@ -542,6 +569,7 @@ export function renderSnapshot(
       name: renderedName,
       ...(node.sensitive ? { sensitive: true } : {}),
       ...(node.frameId !== scope.frameId ? { frameId: node.frameId } : {}),
+      ...(node.href && !node.sensitive ? { href: node.href } : {}),
       ...(node.box ? { box: node.box } : {}),
       ...(node.point ? { point: node.point } : {}),
     };
@@ -966,6 +994,7 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
     let autocomplete = typeof axProp(node, "autocomplete") === "string" ? String(axProp(node, "autocomplete")) : undefined;
     let placeholder = typeof axProp(node, "placeholder") === "string" ? String(axProp(node, "placeholder")) : undefined;
     let formAction: string | undefined;
+    let href: string | undefined;
     let tagName: string | undefined;
 
     if (backendNodeId !== undefined && backendNodeId > 0) {
@@ -983,6 +1012,8 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
         if (!autocomplete && attrs.autocomplete) autocomplete = attrs.autocomplete;
         if (!placeholder && attrs.placeholder) placeholder = attrs.placeholder;
         if (attrs.formaction) formAction = attrs.formaction;
+        // a link in another frame resolves against that frame's own page, which is not known here: only an absolute address counts
+        if ((tagName === "a" || tagName === "area") && attrs.href) href = linkTarget(attrs.href, frameId === scope.frameId ? url : "");
       }
     }
 
@@ -1016,6 +1047,7 @@ export async function captureSnapshot(options: CaptureSnapshotOptions): Promise<
       autocomplete,
       placeholder,
       formAction,
+      ...(href ? { href } : {}),
       disabled,
       focused,
       editable,

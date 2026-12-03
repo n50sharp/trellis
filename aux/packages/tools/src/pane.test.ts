@@ -257,3 +257,10 @@ test("desktop tools (R75-8b): offered next to the pane tools when the host has a
   off.done();
   rmrf(ws);
 });
+
+// R108: the agent is told what an exploring session refuses, in the tool's own words.
+test("R108: pane_act's description says an exploring session only allows looking around and names the refusal code", () => {
+  const spec = paneTools(() => undefined as never).find((t) => t.name === "pane_act")!;
+  assert.match(spec.description, /app_learn explore/);
+  assert.match(spec.description, /E_EXPLORE_REFUSED/);
+});

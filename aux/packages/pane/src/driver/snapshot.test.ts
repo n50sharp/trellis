@@ -7,6 +7,7 @@ import {
   RefStore,
   SNAPSHOT_BUDGETS,
   captureSnapshot,
+  linkTarget,
   renderSnapshot,
   type CdpAxNode,
   type RefScope,
@@ -255,5 +256,50 @@ describe("snapshot & RefStore", () => {
       assert.ok(view.text.endsWith("\n</untrusted>"));
       assert.equal(view.truncated, true);
     }
+  });
+});
+
+describe("R108: a link's address on the snapshot refs", () => {
+  const scope: RefScope = { paneId: "p-01HREF", leaseId: "lease-1", frameId: "main", documentGeneration: 1 };
+
+  test("links carry their absolute http(s) address (relative ones resolved against the page); buttons and unusable addresses carry none", async () => {
+    const link = (id: number, name: string): CdpAxNode => ({ nodeId: String(id), role: { type: "role", value: "link" }, name: { type: "computedString", value: name }, backendDOMNodeId: id });
+    const axNodes: CdpAxNode[] = [
+      { nodeId: "1", role: { type: "role", value: "RootWebArea" }, name: { type: "computedString", value: "Shop" } },
+      link(201, "Orders"),
+      link(202, "Monthly report (PDF)"),
+      link(203, "Docs"),
+      link(204, "Mail us"),
+      link(205, "Run script"),
+      { nodeId: "6", role: { type: "role", value: "button" }, name: { type: "computedString", value: "Delete" }, backendDOMNodeId: 206 },
+    ];
+    const domMeta: Record<number, MockNodeMeta> = {
+      201: { quad: quad(10, 10, 80, 20), tagName: "A", attributes: ["href", "/orders?page=2#top"] },
+      202: { quad: quad(10, 40, 80, 20), tagName: "A", attributes: ["href", " files/report.pdf "] },
+      203: { quad: quad(10, 70, 80, 20), tagName: "A", attributes: ["href", "https://other.example/docs"] },
+      204: { quad: quad(10, 100, 80, 20), tagName: "A", attributes: ["href", "mailto:help@shop.example"] },
+      205: { quad: quad(10, 130, 80, 20), tagName: "A", attributes: ["href", "javascript:void(0)"] },
+      206: { quad: quad(10, 160, 80, 20), tagName: "BUTTON", attributes: ["href", "/should/not/count"] },
+    };
+    const { cdp } = setupCdpFixture({ url: "https://shop.example/orders/list", axNodes, domMeta });
+    const snap = await captureSnapshot({ cdp, refs: new RefStore(), scope, budget: "snapshot", url: "https://shop.example/orders/list" });
+    const by = (name: string) => snap.refs.find((r) => r.name === name)!;
+    assert.equal(by("Orders").href, "https://shop.example/orders?page=2");
+    assert.equal(by("Monthly report (PDF)").href, "https://shop.example/orders/files/report.pdf");
+    assert.equal(by("Docs").href, "https://other.example/docs");
+    assert.equal(by("Mail us").href, undefined);
+    assert.equal(by("Run script").href, undefined);
+    assert.equal(by("Delete").href, undefined, "only links carry an address");
+    assert.ok(!snap.text.includes("other.example"), "the address is on the ref, not in the text the model reads");
+    cdp.close();
+  });
+
+  test("linkTarget keeps http(s) only, drops credentials, trims, and cuts a very long query", () => {
+    assert.equal(linkTarget("  /a/b ", "https://x.test/c/"), "https://x.test/a/b");
+    assert.equal(linkTarget("https://u:p@x.test/", "https://x.test/"), undefined);
+    assert.equal(linkTarget("ftp://x.test/f", "https://x.test/"), undefined);
+    assert.equal(linkTarget("", "https://x.test/"), undefined);
+    assert.equal(linkTarget("/relative", ""), undefined, "no page to resolve against");
+    assert.equal(linkTarget("https://x.test/p?q=" + "a".repeat(900), "")?.length, "https://x.test/p".length);
   });
 });

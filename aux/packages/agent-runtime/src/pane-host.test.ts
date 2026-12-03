@@ -213,6 +213,54 @@ test("app_learn is offered with the core-backed host and reaches the node as pan
   }
 });
 
+// R108 (Kheira v1.0.1) explore-an-app: the full Watch/Learn rides the same pane.act {kind:"app_learn"} request (the core forwards only
+// what the node's pane socket already takes: action, pane_id, app_name), with what the tool adds packed into app_name as "wl1:" + JSON.
+test("R108: app_learn explore / save / stop-with-a-name reach the node as the same app_learn request, the extras packed in app_name (wl1:)", async () => {
+  const sess = { id: "la-1", pane_id: "p1", app: { name: "Shop", origin: "http://shop.test" }, state: "learning", started_at: "2026-12-03T10:00:00Z", ends_at: "2026-12-03T10:10:00Z", seen: 0, calls: 0, writes: 0 };
+  const core = await fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [] } };
+    if (method !== "pane.act") return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+    const req = params.request as { kind: string; action: string; app_name?: string };
+    if (req.action === "start") return { result: { ...sess, watch: { explore: true, ends_at: "2026-12-03T10:07:00Z", steps: 0, refused: 0 } } };
+    if (req.action === "stop" && /"keep":true/.test(req.app_name ?? "")) return { result: { saved: { title: "Shop: Open the monthly report", name: "Open the monthly report", steps: 3 }, steps: 3, ends_at: "2026-12-03T10:07:00Z", message: "ok" } };
+    if (req.action === "stop") return { result: { session: { ...sess, state: "stopped", calls: 2 }, reason: "owner", duration_ms: 5, endpoints: [], linked: 0, capture: null, message: "Stopped learning Shop's API.", watch: { saved: [{ title: "Shop: Find an order", name: "Find an order", steps: 2 }], steps: 2, explore: true, refused: 1 } } };
+    return { result: { learning: false, sessions: [] } };
+  });
+  try {
+    const host = await probePaneHost(paneCoreFrom(core.client), "coder", { delayMs: 1 });
+    const reg = new Registry();
+    for (const t of agentAppLearnTools(host)) reg.register(t);
+    const c = ctx();
+    const started = text(await reg.runTool("app_learn", { action: "start", pane_id: "p1", explore: true, minutes: 7 }, c));
+    assert.match(started, /exploring Shop on pane p1/);
+    const sent = actCalls(core).at(-1)!.params as { pane_id: string; request: { kind: string; action: string; app_name: string } };
+    assert.equal(sent.pane_id, "p1");
+    assert.equal(sent.request.kind, "app_learn");
+    assert.equal(sent.request.action, "start");
+    assert.deepEqual(JSON.parse(sent.request.app_name.slice(4)), { explore: true, minutes: 7 });
+    assert.ok(sent.request.app_name.startsWith("wl1:"));
+
+    const saved = text(await reg.runTool("app_learn", { action: "save", skill_name: "Open the monthly report" }, c));
+    assert.match(saved, /saved "Open the monthly report"/);
+    const save = actCalls(core).at(-1)!.params as { pane_id: string; request: { action: string; app_name: string } };
+    assert.equal(save.pane_id, "*");
+    assert.equal(save.request.action, "stop", "a save is a stop that keeps going, so the core and the pane socket need nothing new");
+    assert.deepEqual(JSON.parse(save.request.app_name.slice(4)), { keep: true, skill: "Open the monthly report" });
+
+    const stopped = text(await reg.runTool("app_learn", { action: "stop", skill_name: "Find an order" }, c));
+    assert.match(stopped, /"Find an order"/);
+    assert.deepEqual(JSON.parse((actCalls(core).at(-1)!.params as { request: { app_name: string } }).request.app_name.slice(4)), { skill: "Find an order" });
+    await reg.runTool("app_learn", { action: "stop", save: false }, c);
+    assert.deepEqual(JSON.parse((actCalls(core).at(-1)!.params as { request: { app_name: string } }).request.app_name.slice(4)), { save: false });
+
+    // an old plain start is unchanged: no wl1 hint, the app name goes as it was
+    await reg.runTool("app_learn", { action: "start", pane_id: "p1", app_name: "World map" }, c);
+    assert.equal((actCalls(core).at(-1)!.params as { request: { app_name: string } }).request.app_name, "World map");
+  } finally {
+    await core.close();
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------------- R75-4 app_op
 
 test("app_op is visible on a node with panes (it was hidden) and every call is a pane.act {kind:\"app_op\"} carrying the agent id, never a function", async () => {

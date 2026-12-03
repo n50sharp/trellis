@@ -13,6 +13,7 @@ import { startPaneSocket, type PaneRpcController } from "./panes.ts";
 import { startServices } from "./wire_services.ts";
 import { agentLearn, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController } from "./wire_learn.ts";
 import { PaneController } from "../../pane/src/index.ts";
+import { RefStore, linkTarget, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { fakeCore } from "../../pane/src/controller/fake.ts";
 
 interface Box { x: number; y: number; w: number; h: number }
@@ -717,4 +718,300 @@ test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and
   } finally {
     w.close();
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// R108 (Kheira v1.0.1) explore-an-app: the agent starts a full Watch/Learn (steps + data calls, ONE approval) on its own pane,
+// its own clicks and typing are recorded as steps, the exploring guard holds, skills are saved by name, the time limit saves.
+
+const hint = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
+
+/**
+ * An app pane the agent drives: a menu, a search box, a Delete button, a password box, links (to another site, to a PDF, to a
+ * page that answers with a file) and one with no known address that leaves the site. The snapshot is the REAL pane driver
+ * output shape (RefStore + renderSnapshot), so a link only has an address here when the driver gives it one.
+ */
+function exploringPane(o: { noDownloadBlock?: boolean } = {}) {
+  const handlers = new Map<string, Set<Handler>>();
+  const bodies = new Map<string, string>();
+  const acts: unknown[] = [];
+  const sent: Array<{ m: string; p: Record<string, unknown> }> = [];
+  let seq = 0;
+  let url = "http://shop.test:8080/orders";
+  const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+  const store = new RefStore();
+  const box = (x: number): { x: number; y: number; w: number; h: number } => ({ x, y: 10, w: 60, h: 30 });
+  const nodes: SnapshotElementInput[] = [
+    { backendDOMNodeId: 1, role: "menuitem", name: "Reports", box: box(10), point: { x: 40, y: 25 } },
+    { backendDOMNodeId: 2, role: "searchbox", name: "Search orders", box: box(110) },
+    { backendDOMNodeId: 3, role: "button", name: "Delete", box: box(330) },
+    { backendDOMNodeId: 4, role: "textbox", name: "Password", inputType: "password", tagName: "input", box: box(410) },
+    { backendDOMNodeId: 5, role: "link", name: "Docs", tagName: "a", href: linkTarget("https://other.example/docs", url), box: box(530) },
+    { backendDOMNodeId: 6, role: "link", name: "Elsewhere", tagName: "a", box: box(610) },
+    { backendDOMNodeId: 7, role: "link", name: "Monthly report (PDF)", tagName: "a", href: linkTarget("/files/report.pdf", url), box: box(690) },
+    { backendDOMNodeId: 8, role: "link", name: "Quarterly numbers", tagName: "a", href: linkTarget("/reports/q3", url), box: box(770) },
+  ];
+  const refOf = (n: number): string => `e${n}`;
+  const emit = (m: string, p: Record<string, unknown>): void => void handlers.get(m)?.forEach((h) => h(p));
+  const page = {
+    send: async (m: string, p: Record<string, unknown> = {}): Promise<unknown> => {
+      sent.push({ m, p });
+      if (o.noDownloadBlock && /setDownloadBehavior$/.test(m)) throw new Error("unsupported");
+      return m === "Network.getResponseBody" ? { body: bodies.get(String(p["requestId"])) ?? "", base64Encoded: false } : {};
+    },
+    on: (m: string, h: Handler): (() => void) => {
+      if (!handlers.has(m)) handlers.set(m, new Set());
+      handlers.get(m)!.add(h);
+      return () => void handlers.get(m)?.delete(h);
+    },
+  };
+  const actor = {
+    driver: {
+      snapshot: async () => {
+        const minted = store.replace(scope, nodes);
+        if (!minted.ok) throw new Error("no refs");
+        return renderSnapshot({ url, title: "Orders", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+      },
+    },
+    act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }> => {
+      acts.push(req);
+      if ((req as { kind?: string }).kind === "navigate") url = (req as { url: string }).url.endsWith("/sso") ? "https://sso.example/login" : (req as { url: string }).url; // /sso redirects to another site
+      if ((req as { ref?: string }).ref === refOf(6)) url = "https://elsewhere.example/home"; // a link with no known address that leaves the site
+      if ((req as { ref?: string }).ref === refOf(8)) emit("Page.downloadWillBegin", { url: "http://shop.test:8080/reports/q3", suggestedFilename: "q3.csv" }); // answers with a file
+      return { ok: true, result: "ok", summary: "done" };
+    },
+  };
+  const pane = { app: "http://shop.test:8080", actor, page };
+  const ctl: LearnPaneController = { list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Shop" }]), get: (id) => (id === "p1" ? pane : undefined) };
+  const xhr = (u: string): void => {
+    const id = `r${++seq}`;
+    bodies.set(id, "{\"orders\":[]}");
+    emit("Network.requestWillBeSent", { requestId: id, type: "XHR", request: { url: u, method: "GET", headers: {} } });
+    emit("Network.responseReceived", { requestId: id, response: { status: 200, mimeType: "application/json", headers: {} } });
+    emit("Network.loadingFinished", { requestId: id, encodedDataLength: 12 });
+  };
+  return { ctl, actor, original: actor.act, acts, sent, xhr, setUrl: (u: string) => void (url = u) };
+}
+
+function exploreSetup(o: { capMs?: number; noDownloadBlock?: boolean } = {}) {
+  delete process.env["TRELLIS_SHARED_SKILLS_DIR"]; // an earlier test's startServices may have left it: this one reads its own state dir only
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-explore-"));
+  const ledger: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const pane = exploringPane({ ...(o.noDownloadBlock ? { noDownloadBlock: true } : {}) });
+  const approvals = createRunApprovals();
+  const w = createLearnWiring({
+    controller: pane.ctl,
+    downloadWaitMs: 20,
+    stateDir: state,
+    append: async (e) => void ledger.push(...e),
+    settleMs: 0,
+    approvals,
+    mode: () => "advisor",
+    machine: () => "effibit01",
+    closePollMs: 20,
+    ...(o.capMs !== undefined ? { capMs: o.capMs } : {}),
+  })!;
+  return { state, ledger, pane, approvals, w };
+}
+
+test("R108: the agent starts a full Watch/Learn with ONE approval card, its own clicks and typing are recorded as steps, and stop saves a skill by name", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 5 }) });
+  const what = await decide(t.approvals, "approve");
+  assert.match(what, /Explore Shop on effibit01/);
+  assert.match(what, /never saves, sends, buys or deletes/);
+  assert.match(what, /up to 5 minutes/);
+  const s = (await go) as { state: string; watch: { explore: boolean; ends_at: string } };
+  assert.equal(s.state, "learning"); // the data-call side runs too
+  assert.equal(s.watch.explore, true);
+  assert.equal(t.approvals.pending().length, 0, "one card only");
+
+  await t.pane.actor.act({ kind: "click", ref: "e1" });
+  t.pane.xhr("http://shop.test:8080/api/reports");
+  await t.pane.actor.act({ kind: "type", ref: "e2", text: "1042" });
+  await settle();
+  const st = (await agentLearn({ action: "status", agent_id: "coder", pane_id: "*" })) as { learning: boolean; sessions: Array<{ calls: number; watch?: { steps: number } }> };
+  assert.equal(st.learning, true);
+  assert.equal(st.sessions[0]!.calls, 1);
+  assert.equal(st.sessions[0]!.watch?.steps, 3, "select (menu), click (search box), type");
+
+  const out = (await agentLearn({ action: "stop", agent_id: "coder", pane_id: "*", app_name: hint({ skill: "Find an order by number" }) })) as { session: { state: string; calls: number }; watch: { saved: Array<{ title: string; steps: number }> } };
+  assert.equal(out.session.state, "stopped");
+  assert.equal(out.session.calls, 1);
+  assert.equal(out.watch.saved.length, 1);
+  assert.equal(out.watch.saved[0]!.title, "Shop: Find an order by number");
+  assert.equal(out.watch.saved[0]!.steps, 3);
+  // the same Learned skills list Watch/Learn shows, and the pane's own act is back to normal
+  assert.deepEqual((await t.w.service.list()).map((x) => x.title), ["Shop: Find an order by number"]);
+  assert.equal(t.pane.actor.act, t.pane.original);
+  t.w.close();
+});
+
+test("R108: a denied card records nothing and the pane's actions are not watched; outside Apprentice it is refused with no card", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "deny");
+  await assert.rejects(go, (e: { code?: string }) => e.code === "E_DENIED");
+  assert.equal(t.pane.actor.act, t.pane.original);
+  assert.equal((await agentLearn({ action: "status", agent_id: "coder" }) as { learning: boolean }).learning, false);
+  t.w.close();
+  const o = fs.mkdtempSync(path.join(os.tmpdir(), "learn-explore-"));
+  const approvals = createRunApprovals();
+  const w = createLearnWiring({ controller: exploringPane().ctl, stateDir: o, append: async () => {}, settleMs: 0, approvals, mode: () => "operator" })!;
+  await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }), (e: { code?: string }) => e.code === "E_NEEDS_APPRENTICE");
+  assert.equal(approvals.pending().length, 0);
+  w.close();
+});
+
+test("R108: while exploring, a Delete click, a password field and an off-site link are refused with a plain reason and never reach the page; a menu click and a search go through", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await go;
+  const del = await t.pane.actor.act({ kind: "click", ref: "e3" });
+  assert.equal(del.ok, false);
+  assert.equal(del.error?.code, "E_EXPLORE_REFUSED");
+  assert.match(del.summary, /Delete/);
+  const pw = await t.pane.actor.act({ kind: "type", ref: "e4", text: "hunter2" });
+  assert.equal(pw.ok, false);
+  assert.match(pw.summary, /password/i);
+  const off = await t.pane.actor.act({ kind: "click", ref: "e5" });
+  assert.equal(off.ok, false);
+  assert.match(off.summary, /site/);
+  const nav = await t.pane.actor.act({ kind: "navigate", url: "https://evil.example/" });
+  assert.equal(nav.ok, false);
+  assert.deepEqual(t.pane.acts, [], "nothing refused reached the page");
+  assert.equal((await t.pane.actor.act({ kind: "click", ref: "e1" })).ok, true);
+  assert.equal((await t.pane.actor.act({ kind: "type", ref: "e2", text: "1042" })).ok, true);
+  assert.equal(t.pane.acts.length, 2);
+  // a refused step is not a recorded step
+  const st = (await agentLearn({ action: "status", agent_id: "coder" })) as { sessions: Array<{ watch?: { steps: number; refused: number } }> };
+  assert.equal(st.sessions[0]!.watch?.steps, 3);
+  assert.equal(st.sessions[0]!.watch?.refused, 4);
+  await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ skill: "Find an order" }) });
+  t.w.close();
+});
+
+test("R108: a link that turns out to leave the site is undone (the pane goes back) and the step is not recorded", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await go;
+  const r = await t.pane.actor.act({ kind: "click", ref: "e6" });
+  assert.equal(r.ok, false);
+  assert.match(r.summary, /site/);
+  assert.deepEqual(t.pane.acts.at(-1), { kind: "navigate", url: "http://shop.test:8080/orders" });
+  const st = (await agentLearn({ action: "status", agent_id: "coder" })) as { sessions: Array<{ watch?: { steps: number } }> };
+  assert.equal(st.sessions[0]!.watch?.steps, 0);
+  await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({}) }).catch(() => {});
+  t.w.close();
+});
+
+test("R108: a same-site link to a file is refused from the address the pane driver gives; the browser itself refuses a download the page only starts at click time, and that step is not recorded", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await go;
+  // the browser stops downloads for the whole session
+  assert.ok(t.pane.sent.some((x) => x.m === "Page.setDownloadBehavior" && x.p["behavior"] === "deny"));
+  const pdf = await t.pane.actor.act({ kind: "click", ref: "e7" });
+  assert.equal(pdf.ok, false);
+  assert.match(pdf.summary, /download/i);
+  assert.deepEqual(t.pane.acts, [], "the PDF link never reached the page");
+  // a link whose address looks like a page but answers with a file: the browser blocks it and the agent is told, plainly
+  const q3 = await t.pane.actor.act({ kind: "click", ref: "e8" });
+  assert.equal(q3.ok, false);
+  assert.equal(q3.error?.code, "E_EXPLORE_REFUSED");
+  assert.match(q3.summary, /download/i);
+  const st = (await agentLearn({ action: "status", agent_id: "coder" })) as { sessions: Array<{ watch?: { steps: number; refused: number } }> };
+  assert.equal(st.sessions[0]!.watch?.steps, 0, "a blocked download is not a recorded step");
+  assert.equal(st.sessions[0]!.watch?.refused, 2);
+  // ending the session puts the browser's own download behavior back
+  await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({}) }).catch(() => {});
+  assert.ok(t.pane.sent.some((x) => x.m === "Page.setDownloadBehavior" && x.p["behavior"] === "default"));
+  t.w.close();
+});
+
+test("R108: the off-site undo also covers a navigate that ends on another site (a redirect): the pane goes back to the app page it came from", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await go;
+  const r = await t.pane.actor.act({ kind: "navigate", url: "http://shop.test:8080/sso" }); // same site, so allowed; the app then redirects to a sign-in elsewhere
+  assert.equal(r.ok, false);
+  assert.match(r.summary, /site/);
+  assert.deepEqual(t.pane.acts.at(-1), { kind: "navigate", url: "http://shop.test:8080/orders" });
+  const st = (await agentLearn({ action: "status", agent_id: "coder" })) as { sessions: Array<{ watch?: { steps: number } }> };
+  assert.equal(st.sessions[0]!.watch?.steps, 0);
+  await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({}) }).catch(() => {});
+  t.w.close();
+});
+
+test("R108: when the browser cannot block downloads, exploring does not start (nothing is recorded, the pane's act is untouched)", async () => {
+  const t = exploreSetup({ noDownloadBlock: true });
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await assert.rejects(go, (e: { code?: string; message?: string }) => e.code === "E_UNAVAILABLE" && /download/i.test(e.message ?? ""));
+  assert.equal(t.pane.actor.act, t.pane.original);
+  assert.equal((await agentLearn({ action: "status", agent_id: "coder" }) as { learning: boolean }).learning, false);
+  t.w.close();
+});
+
+test("R108: one session saves one skill per path (save keeps going), a taken name is refused before anything changes", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await decide(t.approvals, "approve");
+  await go;
+  await t.pane.actor.act({ kind: "click", ref: "e1" });
+  const a = (await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ keep: true, skill: "Open the monthly report" }) })) as { watch: { saved: Array<{ name: string }>; running: boolean } };
+  assert.equal(a.watch.running, true);
+  assert.equal(a.watch.saved[0]!.name, "Open the monthly report");
+  await assert.rejects(agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ keep: true }) }), (e: { code?: string }) => e.code === "E_BAD_REQUEST");
+  await t.pane.actor.act({ kind: "type", ref: "e2", text: "7" });
+  await assert.rejects(agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ skill: "Open the monthly report" }) }), (e: { code?: string }) => e.code === "E_CONFLICT");
+  assert.equal((await agentLearn({ action: "status", agent_id: "coder" }) as { learning: boolean }).learning, true, "still running after the refused name");
+  const out = (await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ skill: "Find an order by number" }) })) as { watch: { saved: Array<{ name: string }> } };
+  assert.equal(out.watch.saved[0]!.name, "Find an order by number");
+  assert.equal((await t.w.service.list()).length, 2);
+  t.w.close();
+});
+
+test("R108: the time limit stops the session by itself and saves what it recorded; status then tells the agent what was saved", async () => {
+  const t = exploreSetup({ capMs: 120 });
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 15 }) });
+  await decide(t.approvals, "approve");
+  await go;
+  await t.pane.actor.act({ kind: "click", ref: "e1" });
+  await new Promise((r) => setTimeout(r, 400));
+  const st = (await agentLearn({ action: "status", agent_id: "coder" })) as { learning: boolean; finished?: { reason: string; saved: Array<{ name: string }> } };
+  assert.equal(st.learning, false);
+  assert.equal(st.finished?.reason, "time_limit");
+  assert.equal(st.finished?.saved.length, 1);
+  assert.equal((await t.w.service.list()).length, 1);
+  assert.equal(t.pane.actor.act, t.pane.original);
+  t.w.close();
+});
+
+test("R108: a plain (not exploring) agent Watch/Learn records the agent's actions but does not hold it back from a Save button", async () => {
+  const t = exploreSetup();
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({}) });
+  const what = await decide(t.approvals, "approve");
+  assert.match(what, /Watch your steps and record this app's data calls on Shop, effibit01/);
+  await go;
+  assert.equal((await t.pane.actor.act({ kind: "click", ref: "e3" })).ok, true);
+  await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ skill: "Delete one" }) });
+  t.w.close();
+});
+
+test("R108: the starter skill explore-an-app ships, loads, and tells the agent the whole way (pane_list, one approval, safe actions only, one skill per path, never passwords)", async () => {
+  const { starterSkillsSource } = await import("./skills_home.ts");
+  const { loadSkills } = await import("@trellis/skills");
+  const src = starterSkillsSource();
+  assert.ok(src);
+  const all = await loadSkills(src!);
+  assert.equal(all.invalid.length, 0);
+  const s = all.skills.find((x) => x.name === "explore-an-app");
+  assert.ok(s, "explore-an-app is a starter skill");
+  const body = fs.readFileSync(path.join(src!, "explore-an-app", "SKILL.md"), "utf8");
+  for (const word of ["pane_list", "app_learn", "explore", "one skill per", "Learned skills", "password", "sign"]) assert.match(body, new RegExp(word, "i"), word);
 });

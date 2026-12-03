@@ -125,3 +125,106 @@ test("app_learn is exported from the package index so a node can register it", a
   assert.equal(typeof idx.appLearnTools, "function");
   assert.deepEqual(idx.appLearnTools(() => undefined).map((t) => t.name), ["app_learn"]);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// R108 (Kheira v1.0.1) explore-an-app: the agent starts a full Watch/Learn (steps + data calls, one approval) on its own pane,
+// saves a skill per path by name, and stops; the node (not the tool) guards what an exploring agent may do.
+
+function watchHost() {
+  const calls: Array<{ m: string; args: Record<string, unknown> }> = [];
+  const host: AppLearnHost = {
+    async start(p) {
+      calls.push({ m: "start", args: { pane_id: p.pane_id, app_name: p.app_name, watch: p.watch, signal: !!p.signal } });
+      return { ...session({ pane_id: p.pane_id }), watch: { id: "lr-1", explore: p.watch?.explore === true, ends_at: "2026-12-03T10:10:00.000Z", steps: 0, refused: 0 } };
+    },
+    async save(p) {
+      calls.push({ m: "save", args: p as never });
+      return { saved: { id: "learned-orders-console-open-the-monthly-report", title: "Orders console: Open the monthly report", name: p.skill_name, steps: 3 }, steps: 3, ends_at: "2026-12-03T10:10:00.000Z", message: "saved" };
+    },
+    async stop(p) {
+      calls.push({ m: "stop", args: p as never });
+      return {
+        session: session({ state: "stopped", calls: 4 }),
+        reason: "owner",
+        duration_ms: 1000,
+        endpoints: [{ method: "GET", host: "app.test", path: "/api/orders", count: 4, write: false, step: 1 }],
+        linked: 1,
+        capture: null,
+        message: "Stopped learning Orders console's API (you stopped it): 4 data calls captured.",
+        watch: { saved: [{ id: "learned-orders-console-find-an-order-by-number", title: "Orders console: Find an order by number", name: "Find an order by number", steps: 2 }], steps: 5, explore: true, refused: 2 },
+      };
+    },
+    async status(p) {
+      calls.push({ m: "status", args: p as never });
+      return { learning: false, sessions: [], finished: { reason: "time_limit", saved: [{ title: "Orders console: Look around", name: "Look around", steps: 6 }], message: "The 10-minute limit was reached, so exploring stopped and saved what it found." } };
+    },
+  };
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws);
+  let i = 0;
+  return { calls, call: (a: unknown) => reg.runTool("app_learn", a, { ...ctx, toolCallId: `tc-${++i}` }), done: () => rmrf(ws) };
+}
+
+test("R108: start with explore asks the node for ONE full Watch/Learn (steps and data calls together) with the safe-actions guard and the time limit", async () => {
+  const t = watchHost();
+  const r = await t.call({ action: "start", pane_id: "p-1", explore: true, minutes: 7 });
+  assert.ok(!r.isError, text(r));
+  assert.deepEqual(t.calls.map((c) => c.m), ["start"], "one start, not a steps start plus a data-call start");
+  assert.deepEqual(t.calls[0]!.args["watch"], { explore: true, minutes: 7 });
+  const txt = text(r);
+  assert.match(txt, /exploring/i);
+  assert.match(txt, /steps/i);
+  assert.match(txt, /data calls/i);
+  assert.match(txt, /2026-12-03T10:10:00/);
+  assert.match(txt, /safe/i);
+  t.done();
+});
+
+test("R108: watch:true is a full Watch/Learn without the exploring guard; no flag keeps the data-call learning as it was", async () => {
+  const t = watchHost();
+  await t.call({ action: "start", pane_id: "p-1", watch: true });
+  assert.deepEqual(t.calls[0]!.args["watch"], { explore: false });
+  await t.call({ action: "start", pane_id: "p-1" });
+  assert.equal(t.calls[1]!.args["watch"], undefined);
+  t.done();
+});
+
+test("R108: save puts the steps so far under a plain name and keeps exploring; it needs a name", async () => {
+  const t = watchHost();
+  const bad = await t.call({ action: "save", pane_id: "p-1" });
+  assert.ok(bad.isError);
+  const r = await t.call({ action: "save", skill_name: "Open the monthly report" });
+  assert.ok(!r.isError, text(r));
+  assert.deepEqual(t.calls.at(-1)!.args, { agentId: "agent-test", skill_name: "Open the monthly report" });
+  assert.match(text(r), /Open the monthly report/);
+  assert.match(text(r), /still exploring/i);
+  assert.match(text(r), /Learned skills/);
+  t.done();
+});
+
+test("R108: stop with a skill name saves the rest as that skill and tells the agent what was saved and what was refused", async () => {
+  const t = watchHost();
+  const r = await t.call({ action: "stop", skill_name: "Find an order by number" });
+  assert.ok(!r.isError, text(r));
+  assert.deepEqual(t.calls[0]!.args, { agentId: "agent-test", skill_name: "Find an order by number" });
+  const txt = text(r);
+  assert.match(txt, /Find an order by number/);
+  assert.match(txt, /4 data calls/);
+  assert.match(txt, /refused 2/i);
+  assert.match(txt, /Learned skills/);
+  assert.match(txt, /kept or deleted/i);
+  const d = await t.call({ action: "stop", save: false });
+  assert.deepEqual(t.calls[1]!.args, { agentId: "agent-test", save: false });
+  assert.ok(!d.isError);
+  t.done();
+});
+
+test("R108: status after the time limit says what exploring saved by itself", async () => {
+  const t = watchHost();
+  const r = await t.call({ action: "status" });
+  assert.match(text(r), /time limit|10-minute limit/i);
+  assert.match(text(r), /Look around/);
+  t.done();
+});
