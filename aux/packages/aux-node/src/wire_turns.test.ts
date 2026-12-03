@@ -173,7 +173,7 @@ test("D27: missing overlord-assist account warns once, and the next assist turn 
   assert.match(warnings[0]!, /overlord-assist.*not ready|no core account/);
 });
 
-test("D32: planning turns (profile overlord-plan) never run on overlord; without the planner profile they use the chat helper, else they fail", async () => {
+test("D32+D70: planning turns (profile overlord-plan) run only on overlord-plan and never fall back to overlord-assist or overlord", async () => {
   const calls: string[] = [];
   const mk = (names: string[]): Pick<AuxTurns, "turn" | "listAgents"> => ({
     async listAgents() { return names; },
@@ -181,13 +181,14 @@ test("D32: planning turns (profile overlord-plan) never run on overlord; without
   });
   const req = { mission_id: "m1", prompt: "plan", attempt: 1, profile: "overlord-plan" } as never;
   await overlordRunTurn(mk(["overlord", "overlord-plan", "overlord-assist"]), "overlord")(req);
-  await overlordRunTurn(mk(["overlord", "overlord-assist"]), "overlord")(req);
-  assert.deepEqual(calls, ["overlord-plan", "overlord-assist"]);
+  assert.deepEqual(calls, ["overlord-plan"]);
+  await assert.rejects(overlordRunTurn(mk(["overlord", "overlord-assist"]), "overlord")(req), /planner is not ready/);
   await assert.rejects(overlordRunTurn(mk(["overlord"]), "overlord")(req), /planner is not ready/);
+  assert.equal(calls.includes("overlord-assist"), false);
   assert.equal(calls.includes("overlord"), false);
 });
 
-test("D32 rework: a planner profile with no core account falls back to overlord-assist, never to overlord", async () => {
+test("D32+D70: a planner profile with no core account rejects with planner not ready, warns once, and never falls back to overlord-assist or overlord", async () => {
   const calls: string[] = [];
   const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
     async listAgents() { return ["overlord", "overlord-plan", "overlord-assist"]; },
@@ -200,8 +201,10 @@ test("D32 rework: a planner profile with no core account falls back to overlord-
   const warnings: string[] = [];
   const run = overlordRunTurn(turns, "overlord", (m) => warnings.push(m));
   const req = { mission_id: "m1", prompt: "plan", attempt: 1, profile: "overlord-plan" } as never;
-  await run(req);
-  await run(req);
-  assert.deepEqual(calls, ["overlord-plan", "overlord-assist", "overlord-assist"], "the missing planner is tried once, then skipped");
+  await assert.rejects(run(req), /planner is not ready/);
+  await assert.rejects(run(req), /planner is not ready/);
+  assert.deepEqual(calls, ["overlord-plan"], "the missing planner is tried once, then skipped with no fallback");
+  assert.equal(calls.includes("overlord-assist"), false);
+  assert.equal(calls.includes("overlord"), false);
   assert.equal(warnings.length, 1);
 });

@@ -33,11 +33,16 @@ func (f *fakeAcc) Create(_ context.Context, n string) (accounts.Agent, error) {
 func TestEnsureAssistAccount(t *testing.T) {
 	var buf bytes.Buffer
 	f := &fakeAcc{names: []string{"overlord"}}
-	if !ensureAssistAccount(context.Background(), f, &buf) || len(f.created) != 1 || f.created[0] != "overlord-assist" {
-		t.Fatalf("want overlord-assist created, got %v", f.created)
+	if !ensureAssistAccount(context.Background(), f, &buf) || len(f.created) != 2 || f.created[0] != "overlord-assist" || f.created[1] != "overlord-plan" {
+		t.Fatalf("want overlord-assist and overlord-plan created, got %v", f.created)
+	}
+	// partial: overlord-assist exists, overlord-plan missing
+	fPartial := &fakeAcc{names: []string{"overlord", "overlord-assist"}}
+	if !ensureAssistAccount(context.Background(), fPartial, &buf) || len(fPartial.created) != 1 || fPartial.created[0] != "overlord-plan" {
+		t.Fatalf("want only overlord-plan created, got %v", fPartial.created)
 	}
 	// already there: nothing
-	f2 := &fakeAcc{names: []string{"overlord", "overlord-assist"}}
+	f2 := &fakeAcc{names: []string{"overlord", "overlord-assist", "overlord-plan"}}
 	if ensureAssistAccount(context.Background(), f2, &buf) || len(f2.created) != 0 {
 		t.Fatal("must not create twice")
 	}

@@ -635,3 +635,54 @@ test("D32: an answer with a fenced json block and leading prose is a plan", asyn
     await h.close();
   }
 });
+
+test("D70: planning a mission with an app does not create tasks or open panes until startMission", async () => {
+  const core = new FakeCore("overlord");
+  const stateDir = tmp();
+  const reqs: Array<{ profile?: string; prompt: string; attempt: number }> = [];
+  const runTurn = async (req: { profile?: string; prompt: string; attempt: number }) => {
+    reqs.push(req);
+    return {
+      text: JSON.stringify({
+        steps: [{ instruction: "check app status", assignee: "capability:web", app_origin: "https://app.test", criterion_refs: [] }],
+      }),
+    };
+  };
+  const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000, runTurn: runTurn as never })) as MissionsHandle;
+  const web = h.web as any;
+  try {
+    const id = ((await web.createMission({ text: "Open https://app.test and check status", fields: { apps: ["https://app.test"] } }, "human:owner")) as { mission: { mission_id: string } }).mission.mission_id;
+    for (let i = 0; i < 100 && web.getPlan(id).mission.state === "draft"; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(web.getPlan(id).mission.state, "planned");
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0]!.profile, "overlord-plan");
+
+    assert.equal(
+      core.calls.filter((c) => c.method === "task.create" || c.method === "tasks").length,
+      0,
+      "no task.create/tasks calls before startMission",
+    );
+    assert.equal(
+      core.calls.filter((c) => c.method === "pane.open" || c.method === "pane_open" || c.method === "open-app").length,
+      0,
+      "no pane.open/pane_open/open-app calls before startMission",
+    );
+    assert.equal(
+      core.ledger.filter((e) => e.kind === "task_assigned" || e.kind === "pane_opened").length,
+      0,
+      "no task_assigned or pane_opened ledger events before startMission",
+    );
+
+    const started = (await web.startMission(id, "human:owner")) as { mission_id: string; state: string; task_ids: string[] };
+    assert.equal(started.state, "running");
+    assert.equal(started.task_ids.length, 1);
+
+    const created = core.ledger.filter((e) => e.kind === "task_assigned");
+    assert.equal(created.length, 1, "machine task created after startMission");
+    const taskPayload = created[0]!.payload as { body?: string; app?: { origin?: string; url?: string } };
+    assert.equal(taskPayload.app?.origin ?? taskPayload.app?.url, "https://app.test");
+    assert.match(taskPayload.body ?? "", /https:\/\/app\.test/);
+  } finally {
+    await h.close();
+  }
+});

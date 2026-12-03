@@ -15,6 +15,7 @@ import (
 const (
 	plannerAccount = "overlord"
 	assistAccount  = "overlord-assist"
+	planAccount    = "overlord-plan"
 )
 
 type accountEnsurer interface {
@@ -22,29 +23,32 @@ type accountEnsurer interface {
 	Create(ctx context.Context, name string) (accounts.Agent, error)
 }
 
-// ensureAssistAccount reports whether it created the account.
+// ensureAssistAccount ensures the overlord's helper accounts (overlord-assist and overlord-plan)
+// exist whenever the overlord account exists, returning whether any account was created.
 func ensureAssistAccount(ctx context.Context, mgr accountEnsurer, stderr io.Writer) bool {
 	list, err := mgr.List(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: %s account check: %v\n", assistAccount, err)
 		return false
 	}
-	havePlanner := false
+	have := make(map[string]bool, len(list))
 	for _, a := range list {
-		if a.Name == assistAccount {
-			return false
-		}
-		if a.Name == plannerAccount {
-			havePlanner = true
-		}
+		have[a.Name] = true
 	}
-	if !havePlanner {
+	if !have[plannerAccount] {
 		return false
 	}
-	if _, err := mgr.Create(ctx, assistAccount); err != nil {
-		fmt.Fprintf(stderr, "trellisd serve: create agent %s: %v (Agent Chat falls back to %s)\n", assistAccount, err, plannerAccount)
-		return false
+	createdAny := false
+	for _, name := range []string{assistAccount, planAccount} {
+		if have[name] {
+			continue
+		}
+		if _, err := mgr.Create(ctx, name); err != nil {
+			fmt.Fprintf(stderr, "trellisd serve: create agent %s: %v\n", name, err)
+			continue
+		}
+		fmt.Fprintf(stderr, "trellisd serve: created agent %s\n", name)
+		createdAny = true
 	}
-	fmt.Fprintf(stderr, "trellisd serve: created agent %s for Agent Chat\n", assistAccount)
-	return true
+	return createdAny
 }

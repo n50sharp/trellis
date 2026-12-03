@@ -235,19 +235,18 @@ export function overlordRunTurn(turns: Pick<AuxTurns, "turn" | "listAgents">, pr
       }
     }
     if (profile === PLANNER_PROFILE) {
-      // D32: planning never runs on a profile with terminal or code tools, not even when the planner profile is missing.
-      const candidates = [PLANNER_PROFILE, "overlord-assist"].filter((n) => names.includes(n) && !missing.has(n));
-      for (const safe of candidates) {
+      // D32 + D70: planning NEVER runs on a profile with pane, terminal, file or code tools (not even overlord-assist).
+      if (names.includes(PLANNER_PROFILE) && !missing.has(PLANNER_PROFILE)) {
         try {
-          const out = await turns.turn(safe, req.prompt, opts);
+          const out = await turns.turn(PLANNER_PROFILE, req.prompt, opts);
           return { text: out.text ?? "", stop_reason: out.stop_reason };
         } catch (err) {
-          // the profile file exists but the core has no account for it: try the next tool-less profile
           if (!isMissingAgent(err)) throw err;
-          warnOnce(safe, candidates.find((c) => c !== safe));
+          warnOnce(PLANNER_PROFILE, "overlord-assist");
         }
+      } else {
+        warnOnce(PLANNER_PROFILE, "overlord-assist");
       }
-      warnOnce(PLANNER_PROFILE, "overlord");
       throw new Error("the mission planner is not ready (no overlord-plan agent profile); restart Kheira so it can start");
     }
     const wanted = profile && names.includes(profile) && !missing.has(profile) ? profile : undefined;

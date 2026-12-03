@@ -25,6 +25,7 @@ export const PLANNER_TOOLSETS: readonly string[] = Object.freeze(["memory", "his
 /** D12/D16: Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
 export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision"]);
 const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart"];
+const PLANNER_FORBIDDEN = [...ASSIST_FORBIDDEN, PANE_TOOLSET];
 
 export const ASSIST_PERSONA =
   "You are the Kheira assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
@@ -74,13 +75,13 @@ function writeAtomic(file: string, text: string): void {
  * D12: the assist profile keeps only the chat's tools. files and terminal are removed whenever found (the older setup
  * and upgradeOldToolsets gave it all defaults), and `toolsets_locked = true` keeps upgradeOldToolsets from adding them back.
  */
-export function restrictAssistToolsets(text: string, safe: readonly string[] = ASSIST_TOOLSETS): string {
+export function restrictAssistToolsets(text: string, safe: readonly string[] = ASSIST_TOOLSETS, forbidden: readonly string[] = ASSIST_FORBIDDEN): string {
   let next = text;
   const re = /^([ \t]*toolsets[ \t]*=[ \t]*)\[([^\]]*)\]/m;
   const m = re.exec(next);
   if (m) {
     const items = m[2]!.split(",").map((x) => x.trim()).filter(Boolean);
-    const kept = items.filter((x) => !ASSIST_FORBIDDEN.includes(x.replace(/^["']|["']$/g, "")));
+    const kept = items.filter((x) => !forbidden.includes(x.replace(/^["']|["']$/g, "")));
     if (kept.length !== items.length) next = next.replace(re, `${m[1]}[${kept.join(", ")}]`);
   }
   if (!/^[ \t]*toolsets[ \t]*=/m.test(next)) {
@@ -352,7 +353,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
     if (text === null) return;
     let next = name === PLANNER_PROFILE ? text : withToolset(text, PANE_TOOLSET); // the planner has no pane tools
     if (name === ASSIST_PROFILE) next = restrictAssistToolsets(withToolset(next, "vision"));
-    if (name === PLANNER_PROFILE) next = restrictAssistToolsets(next, PLANNER_TOOLSETS);
+    if (name === PLANNER_PROFILE) next = restrictAssistToolsets(next, PLANNER_TOOLSETS, PLANNER_FORBIDDEN);
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {
       auditEntries.push({

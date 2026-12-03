@@ -236,3 +236,19 @@ test("D32 rework: the planner profile follows the overlord's model on every star
     fs.rmSync(cfg, { recursive: true, force: true });
   }
 });
+
+test("D70: pane is stripped from an existing overlord-plan.toml", () => {
+  const cfg = dirWith({
+    overlord: 'model = "m1"\ntoolsets = ["memory", "pane"]\n',
+    "overlord-plan": 'model = "m1"\ntoolsets = ["memory", "history", "pane", "terminal"]\n',
+  });
+  try {
+    ensureOverlordAgentProfiles(cfg);
+    const p = loadAgentProfile(cfg, "overlord-plan")!;
+    assert.ok(!p.toolsets.includes("pane"), "pane must be stripped from overlord-plan");
+    assert.ok(!p.toolsets.includes("terminal"), "terminal must be stripped from overlord-plan");
+    assert.deepEqual(p.toolsets, ["memory", "history"]);
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
