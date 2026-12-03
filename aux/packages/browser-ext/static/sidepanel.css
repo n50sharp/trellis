@@ -289,6 +289,42 @@
   white-space: pre-wrap;
 }
 
+/* D76 + R109: approvals inside the chat, and the "Thinking…" line (same look as Agent Chat on the Kheira pages) */
+.assist-msg-approval {
+  border-color: var(--accent);
+}
+
+.assist-approval-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.assist-approval-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.assist-approve,
+.assist-deny {
+  font-weight: 600;
+}
+
+.assist-approve:disabled,
+.assist-deny:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.assist-thinking {
+  align-self: flex-start;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-dim, var(--muted, inherit));
+  padding: 2px 4px;
+}
+
 .assist-error {
   flex: 0 0 auto;
   margin: 0;

@@ -1210,3 +1210,42 @@ describe("the controller list with desktop windows (R100a)", () => {
     assert.equal(withDesktopPanes(base, null), base);
   });
 });
+
+// ---- D71 (Kheira v1.0.3): the add-on pairing file goes in the folder given with --aux-state ----
+describe("D71: the add-on pairing file is kept in the node's own state folder", () => {
+  const handles: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    while (handles.length > 0) await handles.pop()!();
+  });
+
+  it("main.ts hands the aux API server's state folder (the --aux-state one) to startPanes, so the real node path writes the pairing there", () => {
+    const src = fs.readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+    const call = /startPanes\(\{[\s\S]*?\n  \}\);/.exec(src);
+    assert.ok(call, "main.ts calls startPanes({...})");
+    assert.match(call[0], /stateDir:\s*auxApiServer\.stateDir/, "startPanes gets stateDir from the aux API server (it resolves --aux-state)");
+  });
+
+  it("startPanes passes ctx.stateDir to the browser add-on service: the pairing is written there, not in the default aux state folder", async () => {
+    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    handles.push(() => coreSrv.close());
+    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    handles.push(() => client.close());
+    const sockDir = makeTempDir("trellis-d71-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const stateDir = makeTempDir("trellis-d71-state-");
+    const defaultDir = makeTempDir("trellis-d71-default-");
+    handles.push(async () => { fs.rmSync(stateDir, { recursive: true, force: true }); fs.rmSync(defaultDir, { recursive: true, force: true }); });
+    const prev = process.env.TRELLIS_AUX_STATE;
+    process.env.TRELLIS_AUX_STATE = defaultDir; // what the node uses when --aux-state is not given
+    handles.push(async () => { if (prev === undefined) delete process.env.TRELLIS_AUX_STATE; else process.env.TRELLIS_AUX_STATE = prev; });
+
+    const h = (await startPanes({ core: client, paneSocketPath: path.join(sockDir, "pane.sock"), stateDir })) as PanesHandle;
+    handles.push(() => h.close());
+    const paired = h.browserExt.service.pair(h.browserExt.service.issueTicket().ticket);
+    assert.ok(paired.session_token);
+
+    const inState = fs.readdirSync(stateDir).filter((f) => /pairing/.test(f));
+    assert.equal(inState.length, 1, `the pairing file is in the folder given with --aux-state (found: ${fs.readdirSync(stateDir).join(", ") || "nothing"})`);
+    assert.deepEqual(fs.readdirSync(defaultDir).filter((f) => /pairing/.test(f)), [], "nothing is written to the default aux state folder");
+  });
+});

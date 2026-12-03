@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { createBrowserExtHttp } from "./http.ts";
 import { createFilePairingStore, createMemoryPairingStore, hashToken } from "./pairing_store.ts";
-import { BrowserExtService, OPEN_TAB_ADDRESS_NOT_CONNECTED, sensitiveRefs, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
+import { BrowserExtService, CURRENT_EXT_VERSION, OPEN_TAB_ADDRESS_NOT_CONNECTED, sensitiveRefs, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
 import type { WsConn } from "./ws.ts";
 
 interface Rig {
@@ -818,4 +818,45 @@ test("D64: with no store (default) nothing is written and a restart forgets the 
   c.pair(c.issueTicket().ticket);
   assert.equal(m.records().length, 1);
   c.close();
+});
+
+// ---- D63 (Kheira v1.0.3): an out-of-date add-on that does not answer is told to update, not "did not answer" ----
+test("D63: an old add-on (no open_tab, or an older version) that does not answer is told: the add-on is out of date, update it", async () => {
+  const r = await rig({ requestTimeoutMs: 60 });
+  try {
+    const x = await fakeExt(r, { act: () => ({ ok: true }) }); // hello 0.1.0, no caps: out of date
+    x.ws.onmessage = null;
+    x.attach(3);
+    await x.until(() => r.svc.list().length === 1);
+    const res = await r.svc.act(r.svc.list()[0]!.pane_id, "overlord", { kind: "scroll", direction: "down" });
+    assert.equal(res.error!.code, "timeout");
+    assert.equal(res.error!.message, "The browser add-on is out of date: update it");
+    assert.doesNotMatch(res.error!.message, /did not answer/);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("D63: a current add-on that does not answer keeps the plain 'did not answer' text", async () => {
+  const r = await rig({ requestTimeoutMs: 60 });
+  try {
+    const x = await fakeExt(r, { act: () => ({ ok: true }) });
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: CURRENT_EXT_VERSION, browser: "Edge", caps: ["open_tab", "shot", "attach_tab"] }));
+    await new Promise((ok) => setTimeout(ok, 30));
+    x.ws.onmessage = null;
+    x.attach(4);
+    await x.until(() => r.svc.list().length === 1);
+    const res = await r.svc.act(r.svc.list()[0]!.pane_id, "overlord", { kind: "scroll", direction: "down" });
+    assert.equal(res.error!.code, "timeout");
+    assert.match(res.error!.message, /did not answer/);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});
+
+test("D63: the version the node knows as current is the one in the add-on's manifest.json", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../browser-ext/static/manifest.json", import.meta.url), "utf8")) as { version: string };
+  assert.equal(CURRENT_EXT_VERSION, manifest.version);
 });

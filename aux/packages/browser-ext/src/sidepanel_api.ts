@@ -2,11 +2,25 @@
 
 import { type AttachedTabInfo, ExtError, normalizeNodeOrigin } from "./protocol.ts";
 
+/** D76: the approval of a chat message (the node's assist/approvals.ts ChatApproval, the fields the panel reads). */
+export interface ChatApprovalInfo {
+  request_id: string;
+  state: string;
+  summary?: string;
+  label?: string;
+  late?: boolean;
+  decided_by?: string;
+  decided_at?: string;
+  expires_at?: string;
+}
+
 export interface AssistChatMessage {
   msg_id: string;
   role: "owner" | "agent";
   text: string;
   at: string;
+  /** D76: set on an approval the agent waits on; the chat draws Approve and Deny inside it. */
+  approval?: ChatApprovalInfo;
 }
 
 export interface AssistMission {
@@ -121,7 +135,7 @@ export function resetAssistSessionId(storage: StorageLike | null | undefined, mi
 export async function fetchAssistView(
   opts: { nodeOrigin: string; sessionToken?: string; missionId?: string | null; sessionId?: string | null },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null }> {
+): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean }> {
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
   const qs = new URLSearchParams({ screen: "browser" });
   if (opts.missionId) qs.set("mission_id", opts.missionId);
@@ -133,6 +147,7 @@ export async function fetchAssistView(
   const data = (await res.json().catch(() => ({}))) as {
     messages?: AssistChatMessage[];
     mission?: AssistMission | null;
+    working?: boolean;
     error?: { code?: string; message?: string };
   };
   if (!res.ok) {
@@ -141,6 +156,7 @@ export async function fetchAssistView(
   return {
     messages: Array.isArray(data.messages) ? data.messages : [],
     mission: data.mission && typeof data.mission.id === "string" && data.mission.id ? data.mission : null,
+    working: data.working === true,
   };
 }
 
@@ -156,13 +172,15 @@ export async function pollAssistMission(
     storage?: StorageLike | null;
   },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[] }> {
+): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean } }> {
   const v = await fetchAssistView(
     { nodeOrigin: opts.nodeOrigin, sessionToken: opts.sessionToken },
     fetchImpl,
   );
+  // D76/R109: the same read tells the chat which approvals wait and whether the agent works
+  const view = { messages: v.messages, working: v.working };
   const changed = (v.mission?.id ?? "") !== (opts.currentMission?.id ?? "");
-  if (!changed) return { mission: v.mission, changed: false };
+  if (!changed) return { mission: v.mission, changed: false, view };
   const nextSid = getAssistSessionId(opts.storage, v.mission?.id ?? null);
   if (nextSid) {
     const nextView = await fetchAssistView(
@@ -174,9 +192,9 @@ export async function pollAssistMission(
       },
       fetchImpl,
     );
-    return { mission: v.mission, changed: true, messages: nextView.messages };
+    return { mission: v.mission, changed: true, messages: nextView.messages, view };
   }
-  return { mission: v.mission, changed: true, messages: v.messages };
+  return { mission: v.mission, changed: true, messages: v.messages, view };
 }
 
 export async function sendAssistMessage(
@@ -213,6 +231,156 @@ export async function sendAssistMessage(
     throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Assist failed (${res.status})`);
   }
   return data;
+}
+
+// ---- D76 + R109 (Kheira v1.0.3): approvals and the Thinking line in the side panel chat ----
+
+/** The same two-digit clock the Kheira pages use ("Approved by you at 10:05"). */
+function clockOf(at: string | undefined): string {
+  const d = new Date(at ?? "");
+  if (!at || Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function whoWords(by: string | undefined): string {
+  const v = String(by ?? "").trim();
+  return !v || v === "owner" || v === "me" ? "you" : v.replace(/^human:/, "");
+}
+
+/** The line under an approval message: who answered and when, or that the request ran out of time (same words as the pages). */
+export function approvalNote(a: ChatApprovalInfo, nowMs: number): string {
+  if (a.state === "approved" || a.state === "denied") {
+    const t = clockOf(a.decided_at);
+    return t ? `${a.state === "approved" ? "Approved" : "Denied"} by ${whoWords(a.decided_by)} at ${t}` : "";
+  }
+  if (a.state === "pending" && !a.late && a.expires_at) {
+    const ms = Date.parse(a.expires_at);
+    if (Number.isFinite(ms) && nowMs >= ms) return "This request ran out of time. You can still answer it; I will be told.";
+  }
+  return "";
+}
+
+/** One line of the chat, ready to draw. */
+export interface ChatItem {
+  key: string;
+  role: "owner" | "agent" | "thinking";
+  text: string;
+  note?: string;
+  /** Present only on a pending approval: the buttons to draw. */
+  approval?: { request_id: string; busy: boolean; actions: Array<{ decision: "approve" | "deny"; label: string }> };
+}
+
+/**
+ * The chat as lines to draw. An approval message that waits for the owner carries Approve and Deny; a decided one carries
+ * "Approved by ... at HH:MM" / "Denied by ...". `thinking` adds the "Thinking…" line (the agent is answering).
+ */
+export function buildChatItems(
+  messages: AssistChatMessage[],
+  opts: { thinking: boolean; deciding?: ReadonlySet<string>; nowMs?: number },
+): ChatItem[] {
+  const now = opts.nowMs ?? Date.now();
+  const items: ChatItem[] = messages.map((m) => {
+    const item: ChatItem = { key: m.msg_id, role: m.role === "owner" ? "owner" : "agent", text: m.text };
+    const a = m.role === "agent" ? m.approval : undefined;
+    if (a && typeof a === "object") {
+      const note = approvalNote(a, now);
+      if (note) item.note = note;
+      if (a.state === "pending") {
+        item.approval = {
+          request_id: a.request_id,
+          busy: opts.deciding?.has(a.request_id) ?? false,
+          actions: [
+            { decision: "approve", label: "Approve" },
+            { decision: "deny", label: "Deny" },
+          ],
+        };
+      }
+    }
+    return item;
+  });
+  if (opts.thinking) items.push({ key: "thinking", role: "thinking", text: "Thinking…" });
+  return items;
+}
+
+/** The message text right after the owner's click (the next poll brings the node's own wording). */
+function decidedText(m: AssistChatMessage, state: string): string {
+  if (m.approval?.late) return m.text;
+  const what = m.approval?.summary || m.approval?.label || "this";
+  return state === "approved" ? `Approved: ${what}.` : state === "denied" ? `Denied: ${what}. I did not run it.` : m.text;
+}
+
+/** Shows the owner's own answer at once: the message becomes decided (so the buttons go away) before the next poll. */
+export function applyApprovalDecision(
+  messages: AssistChatMessage[],
+  requestId: string,
+  result: { state: string; decided_by?: string; decided_at?: string },
+  nowIso: string = new Date().toISOString(),
+): void {
+  const m = messages.find((x) => x.approval?.request_id === requestId);
+  if (!m?.approval) return;
+  m.approval = {
+    ...m.approval,
+    state: result.state,
+    decided_at: result.decided_at ?? nowIso,
+    ...(result.decided_by ? { decided_by: result.decided_by } : {}),
+  };
+  m.text = decidedText(m, result.state);
+}
+
+/**
+ * Takes the approval messages of a poll into the chat (new ones added, known ones updated: an answer given on a Kheira page
+ * shows here too). The first answer wins: a poll that still reads the old pending row never brings the buttons back.
+ * Other lines of the poll are not taken: the add-on adds its own messages and the agent's reply itself.
+ * Answers whether the chat changed and whether the node says the agent is working on something this panel does not wait on.
+ */
+export function mergeAssistPoll(
+  messages: AssistChatMessage[],
+  data: { messages?: AssistChatMessage[]; working?: boolean },
+  waiting = false,
+): { messages: AssistChatMessage[]; changed: boolean; working: boolean } {
+  const next = [...messages];
+  let changed = false;
+  for (const m of (Array.isArray(data.messages) ? data.messages : []).filter((x) => x?.approval && x.msg_id)) {
+    const i = next.findIndex((x) => x.msg_id === m.msg_id);
+    if (i < 0) {
+      next.push(m);
+      changed = true;
+      continue;
+    }
+    const old = next[i]!;
+    const differs = old.approval?.state !== m.approval!.state || old.text !== m.text || (m.approval!.state !== "pending" && old.approval?.decided_by !== m.approval!.decided_by);
+    if (!differs) continue;
+    if (m.approval!.state === "pending" && old.approval?.state && old.approval.state !== "pending") continue;
+    next[i] = m;
+    changed = true;
+  }
+  if (changed) next.sort((x, y) => String(x.at ?? "").localeCompare(String(y.at ?? "")));
+  return { messages: next, changed, working: data.working === true && !waiting };
+}
+
+/**
+ * D76: Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token.
+ * The first answer wins: when a Kheira page answered first the node refuses (409) and says so.
+ */
+export async function decideChatApproval(
+  opts: { nodeOrigin: string; sessionToken?: string; requestId: string; decision: "approve" | "deny" },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ state: string; decided_by?: string; decided_at?: string }> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  const res = await fetchImpl(`${origin}/mission/api/assist/approval`, {
+    method: "POST",
+    headers: authHeaders(opts.sessionToken),
+    body: JSON.stringify({ request_id: opts.requestId, decision: opts.decision }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { state?: string; decided_by?: string; decided_at?: string; error?: { code?: string; message?: string } };
+  if (!res.ok) {
+    throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `The answer was not accepted (${res.status})`);
+  }
+  return {
+    state: typeof data.state === "string" && data.state ? data.state : opts.decision === "approve" ? "approved" : "denied",
+    ...(typeof data.decided_by === "string" ? { decided_by: data.decided_by } : {}),
+    ...(typeof data.decided_at === "string" ? { decided_at: data.decided_at } : {}),
+  };
 }
 
 /** "Mission: <name>" or "No mission selected" (the line under the connection status). */

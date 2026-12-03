@@ -163,6 +163,8 @@ async function main(): Promise<void> {
   const panes = await startPanes({
     core: auxCoreClient,
     agentControl,
+    // D71: the add-on pairing file goes in the folder given with --aux-state (the aux API server resolved it)
+    ...(auxApiServer?.stateDir ? { stateDir: auxApiServer.stateDir } : {}),
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
   });

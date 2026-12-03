@@ -77,6 +77,8 @@ export interface MinionChat {
   ask(text: string): Promise<string>;
   /** New chat: forget the shown history and start a fresh agent session; returns the new session id. */
   reset?(): string;
+  /** R109: true while the agent answers something this page does not wait on itself (shown as "Thinking…" in the chat). */
+  working?(): boolean;
 }
 
 export interface MinionUiDeps {
@@ -193,6 +195,8 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const staticDir = deps.staticDir ?? STATIC_DIR;
   const voice = deps.voice ?? createVoiceServer();
   const now = deps.now ?? (() => new Date());
+  /** R109: messages of this page being answered right now (GET /mission/api/assist says `working` while it is above 0). */
+  let asking = 0;
   const login = deps.login ?? (() => {
     try {
       return os.userInfo().username;
@@ -464,7 +468,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const have = deps.chat?.history() ?? [];
         const seen = new Set(have.map((x) => x.msg_id));
         const runs = (deps.runApprovals ?? nodeRunApprovals).list().map(runApprovalMessage).filter((x) => !seen.has(x.msg_id));
-        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)) }), true;
+        // R109: `working` makes the shared Agent Chat panel draw its "Thinking…" line (a message of this page, or of another window, is being answered)
+        const working = asking > 0 || deps.chat?.working?.() === true;
+        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)), ...(working ? { working: true } : {}) }), true;
       }
       // R80: Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
       if (p === "/mission/api/assist/approval" && m === "POST") {
@@ -486,7 +492,13 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         const text = String((await readBody(req)).text ?? "").trim();
         if (!text) throw err("E_BAD_REQUEST", "text is required");
         if (!deps.chat) throw err("E_UNAVAILABLE", "No agent is running on this machine yet.");
-        const say = await deps.chat.ask(text);
+        asking++;
+        let say: string;
+        try {
+          say = await deps.chat.ask(text);
+        } finally {
+          asking--;
+        }
         return json(res, 200, { msg_id: `m-${Date.now()}`, say, patch: null }), true;
       }
       if (p === "/ops/setup/provider" && m === "GET") {

@@ -6,12 +6,16 @@ import {
   type AssistMission,
   type ExtLearnStatus,
   type PermissionsApiLike,
+  applyApprovalDecision,
+  buildChatItems,
+  decideChatApproval,
   decideLearnApproval,
   fetchAssistView,
   fetchLearnStatus,
   formatWatchLearnTimer,
   getAssistSessionId,
   isLearnCapReached,
+  mergeAssistPoll,
   missionLabel,
   pollAssistMission,
   requestNodeHostPermission,
@@ -113,6 +117,12 @@ let currentState: BgState = {
 };
 let activeTab: AttachedTabInfo | null = null;
 let chatMessages: AssistChatMessage[] = [];
+/** R109: a message of this panel is being answered (the "Thinking…" line shows until the answer lands). */
+let waiting = false;
+/** R109: the node says the agent works on something this panel does not wait on (an approval asked, a second window). */
+let remoteWorking = false;
+/** D76: approvals this panel is sending an answer for (their buttons are off meanwhile). */
+const deciding = new Set<string>();
 let historyLoadedFor = "";
 let learnStatus: ExtLearnStatus | null = null;
 
@@ -258,19 +268,90 @@ async function refreshLearnStatus(): Promise<void> {
 
 function renderChat(): void {
   chatLog.textContent = "";
-  if (chatMessages.length === 0) {
+  const items = buildChatItems(chatMessages, { thinking: waiting || remoteWorking, deciding });
+  if (items.length === 0) {
     const welcome = el("div", "assist-msg assist-msg-agent");
     welcome.append(el("p", "assist-msg-text", "Attach a tab and ask me to read or act on it."));
     chatLog.append(welcome);
   } else {
-    for (const m of chatMessages) {
-      const bubble = el("div", `assist-msg assist-msg-${m.role === "owner" ? "owner" : "agent"}`);
-      bubble.append(el("p", "assist-msg-text", m.text));
+    for (const it of items) {
+      if (it.role === "thinking") {
+        chatLog.append(el("div", "assist-thinking", it.text));
+        continue;
+      }
+      const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}`);
+      bubble.append(el("p", "assist-msg-text", it.text));
+      if (it.note) bubble.append(el("p", "assist-approval-note", it.note));
+      if (it.approval) {
+        const row = el("div", "assist-approval-actions");
+        for (const action of it.approval.actions) {
+          const btn = el("button", `sp-btn sp-btn-sm ${action.decision === "approve" ? "sp-btn-primary assist-approve" : "assist-deny"}`, action.label);
+          btn.type = "button";
+          btn.disabled = it.approval.busy;
+          const id = it.approval.request_id;
+          btn.addEventListener("click", () => void decideApprovalInChat(id, action.decision));
+          row.append(btn);
+        }
+        bubble.append(row);
+      }
       chatLog.append(bubble);
     }
   }
   chatLog.scrollTop = chatLog.scrollHeight;
 }
+
+/** D76: Approve / Deny of an approval message, decided through the node's own approval route with the add-on's session token. */
+async function decideApprovalInChat(requestId: string, decision: "approve" | "deny"): Promise<void> {
+  if (!currentState.nodeOrigin || !currentState.sessionToken || deciding.has(requestId)) return;
+  deciding.add(requestId);
+  chatError.textContent = "";
+  renderChat();
+  try {
+    const out = await decideChatApproval({ nodeOrigin: currentState.nodeOrigin, sessionToken: currentState.sessionToken, requestId, decision });
+    applyApprovalDecision(chatMessages, requestId, out);
+  } catch (err) {
+    // the first answer wins: a page may have answered already, the next read shows what it chose
+    chatError.textContent = (err as Error).message;
+  }
+  deciding.delete(requestId);
+  renderChat();
+  await pollChat();
+}
+
+/** Takes what the node says into the chat: approvals that wait or were answered elsewhere, and whether the agent works. */
+function applyPoll(view: { messages: AssistChatMessage[]; working: boolean }): void {
+  const r = mergeAssistPoll(chatMessages, view, waiting);
+  chatMessages = r.messages;
+  if (r.changed || r.working !== remoteWorking) {
+    remoteWorking = r.working;
+    renderChat();
+  }
+}
+
+let pollInFlight = false;
+async function pollChat(): Promise<void> {
+  if (!currentState.nodeOrigin || !currentState.sessionToken || currentState.status !== "connected" || pollInFlight) return;
+  pollInFlight = true;
+  try {
+    applyPoll(
+      await fetchAssistView({
+        nodeOrigin: currentState.nodeOrigin,
+        sessionToken: currentState.sessionToken,
+        missionId: currentMission?.id ?? null,
+        sessionId: getAssistSessionId(extStorage, currentMission?.id ?? null),
+      }),
+    );
+  } catch {
+    /* the next poll tries again */
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+// While the agent works or an approval waits, ask the node every 1.5 s so Approve / Deny show up before the answer arrives.
+setInterval(() => {
+  if (waiting || remoteWorking || chatMessages.some((m) => m.approval?.state === "pending")) void pollChat();
+}, 1500);
 
 async function refreshActiveTab(): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -301,6 +382,7 @@ async function refreshMission(): Promise<void> {
     if (res.changed && res.messages) chatMessages = res.messages;
     renderMission();
     if (res.changed) renderChat();
+    applyPoll(res.view); // an approval that appears while the chat is idle shows up here (every 5 s)
   } catch {
     /* the next poll tries again */
   }
@@ -459,6 +541,7 @@ disconnectBtn.addEventListener("click", async () => {
   if (res?.state) currentState = res.state;
   historyLoadedFor = "";
   chatMessages = [];
+  remoteWorking = false;
   renderState();
   renderChat();
 });
@@ -496,6 +579,7 @@ chatForm.addEventListener("submit", async (e) => {
     text,
     at: new Date().toISOString(),
   });
+  waiting = true; // R109: "Thinking…" until the answer lands
   renderChat();
 
   try {
@@ -521,11 +605,12 @@ chatForm.addEventListener("submit", async (e) => {
       text: reply.say,
       at: new Date().toISOString(),
     });
-    renderChat();
   } catch (err) {
     chatError.textContent = (err as Error).message;
   } finally {
+    waiting = false;
     chatSend.disabled = false;
+    renderChat();
   }
 });
 

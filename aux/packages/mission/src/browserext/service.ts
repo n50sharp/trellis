@@ -21,7 +21,24 @@ export const OPEN_TAB_NOT_CONNECTED = "Started your browser, but the Kheira brow
 /** D67: the browser was started on the address (the page is open) but the add-on never connected, so Kheira cannot use that tab. */
 export const OPEN_TAB_ADDRESS_NOT_CONNECTED = "The page is open in your browser, but the Kheira browser add-on did not connect, so Kheira cannot use it yet. Check that the add-on is installed and paired (Menu > Connect my browser), then try again.";
 export const OPEN_TAB_TOO_OLD = "Update the Kheira browser add-on (reload it) to use Open in my real browser.";
+/** D63: what a request to an out-of-date add-on says when it does not answer (instead of "did not answer"). */
+export const EXT_OUT_OF_DATE = "The browser add-on is out of date: update it";
+/** D63: the add-on version this Kheira ships (static/manifest.json of @trellis/browser-ext; a test keeps the two equal). */
+export const CURRENT_EXT_VERSION = "1.0.3";
 export const SNAPSHOT_BUDGET = 6000;
+
+/** D63: true when `v` is a dotted version older than `current` (a missing or odd version is not compared). */
+function versionOlder(v: string | undefined, current: string): boolean {
+  const a = (v ?? "").trim().replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10));
+  if (a.length === 0 || a.some((n) => !Number.isFinite(n))) return false;
+  const b = current.split(".").map((n) => Number.parseInt(n, 10));
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
 /** At most 2 frames a second reach the canvas (the extension caps itself; the node enforces it too). */
 const FRAME_MIN_GAP_MS = 500;
 const FRAME_MAX_BYTES = 1_500_000;
@@ -682,7 +699,9 @@ export class BrowserExtService {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         s.pending.delete(reqId);
-        reject(new BrowserExtError("timeout", `the browser did not answer in ${Math.round((this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000)} s`));
+        // D63: an add-on that is out of date (it said hello without open_tab, or with an older version) is told to update
+        const old = !s.caps?.has("open_tab") || versionOlder(s.extVersion, CURRENT_EXT_VERSION);
+        reject(new BrowserExtError("timeout", old ? EXT_OUT_OF_DATE : `the browser did not answer in ${Math.round((this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000)} s`));
       }, this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
       timer.unref?.();
       s.pending.set(reqId, { paneId, resolve, reject, timer });

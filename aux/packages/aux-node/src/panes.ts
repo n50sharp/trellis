@@ -1033,7 +1033,8 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
 
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
   const publisher = new SerialPublisher(coreApi);
-  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.onError ? { onError: ctx.onError } : {}) });
+  // D71: the pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
+  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}) });
   // Attached tabs belong to a mission (card t_88ec307b): a mission's agent meets only its mission's tabs.
   const withTabs = <T extends object>(base: T | null): T =>
     scopePanesToMission(browserExt.panes<T>(base), { missionOfAgent: (a) => browserExt.service.missionOfAgent(a), isExtId: (id) => browserExt.service.isExtId(id) });
