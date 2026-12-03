@@ -126,3 +126,13 @@ test("agentEvents fed to the Recorder make the same steps as the owner's clicks 
   assert.equal(menu.target.name, "Reports");
   assert.equal((steps[2] as { text?: string }).text, "1042");
 });
+
+test("guard refuses a ref from an earlier page or a point with nothing under it (stale refs are never healed into a click)", () => {
+  const stale = check({ kind: "click", ref: "e999" });
+  assert.equal(stale.ok, false);
+  assert.match((stale as { reason: string }).reason, /cannot find that on the page as it is now/);
+  const nothing = check({ kind: "click", x: 99999, y: 99999 });
+  assert.equal(nothing.ok, false);
+  const unknownText = check({ kind: "click", text: "zzz not on this page" });
+  assert.equal(unknownText.ok, false);
+});

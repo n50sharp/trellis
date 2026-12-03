@@ -111,6 +111,10 @@ function one(a: Record<string, unknown>, view: ExploreView, appOrigin: string): 
     }
   } else if (typeof a["text"] === "string" && RISKY_NAME.test(a["text"])) {
     return refuse(`"${a["text"]}" could save, send, change or remove something, so exploring does not press it`);
+  } else {
+    // R108 review: a ref from an earlier page (or a point/text with nothing under it) cannot be checked, and the pane
+    // driver's stale-ref heal could match it to a different element (for example a Delete button), so it is refused.
+    return refuse("I cannot find that on the page as it is now, so I do not press it; I take a fresh look at the page first");
   }
   return { ok: true };
 }
