@@ -1,7 +1,7 @@
 // Contrast gate for Ember Dusk theme tokens (docs/spec/05-design.md section 11.1, R29 v0.10.1).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 function parseRootVars(css) {
@@ -172,4 +172,29 @@ test("R67: ember.css defines new tokens, aliases, glass recipe with fallbacks, t
   assert.match(css, /\.btn:active/);
   assert.match(css, /\.btn:focus-visible/);
   assert.match(css, /\.btn:disabled/);
+});
+
+test("R102: ember.css uses pyramid background (startup.jpg) with light overlay (alpha <= 0.45)", () => {
+  const css = readFileSync(fileURLToPath(new URL("./ember.css", import.meta.url)), "utf8");
+  const bodyBeforeMatch = css.match(/body::before\s*\{([^}]*)\}/s);
+  assert.ok(bodyBeforeMatch, "body::before rule block must exist in ember.css");
+  const bodyBefore = bodyBeforeMatch[1];
+
+  const urlMatch = bodyBefore.match(/url\(\s*["']?([^"')]*startup\.jpg)["']?\s*\)/);
+  assert.ok(urlMatch, "body::before must reference startup.jpg");
+  const assetPath = fileURLToPath(new URL(`./${urlMatch[1]}`, import.meta.url));
+  assert.ok(existsSync(assetPath), `referenced asset ${urlMatch[1]} must exist on disk`);
+  assert.doesNotMatch(css, /bg-shapes-final\.webp/, "ember.css must not reference bg-shapes-final.webp");
+
+  const bgMatch = bodyBefore.match(/background\s*:\s*([^;]+);/s);
+  assert.ok(bgMatch, "body::before must define a background property");
+  const rgbaMatches = [...bgMatch[1].matchAll(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9]*\.?[0-9]+)\s*\)/g)];
+  assert.ok(rgbaMatches.length > 0, "body::before background must include rgba() color stops");
+  for (const match of rgbaMatches) {
+    const alpha = parseFloat(match[1]);
+    assert.ok(
+      Number.isFinite(alpha) && alpha <= 0.45,
+      `body::before background rgba alpha ${alpha} must be <= 0.45`,
+    );
+  }
 });

@@ -1,7 +1,7 @@
-/* Trellis ember theme + shape backdrop (owner decision, Cheng 2026-11-23; R67 v0.10.14).
-   Source of truth: docs/spec/05-design.md section 11 (tokens 11.1, backdrop rules 11.2) and R67 spec sections 1-4.
+/* Trellis ember theme + pyramid backdrop (R67 v0.10.14; R102 v1.0.3).
+   Source of truth: docs/spec/05-design.md section 11 (tokens 11.1, backdrop rules 11.2) and R67/R102.
    Every Trellis page and side panel links this file first: <link rel="stylesheet" href="theme/ember.css">
-   Chosen backdrop: shape candidate 1 "Translucent polyhedra", assets/bg-shapes-final.webp. */
+   Chosen backdrop: pyramid picture, assets/startup.jpg under a light overlay (alpha <= 0.45). */
 :root {
   /* ---- R67 ember deep scale ---- */
   --bg-ink: #1c120d;
@@ -90,10 +90,10 @@ body::before {
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(1100px 520px at 82% 108%, rgba(224, 122, 79, 0.14), transparent 66%),
-    radial-gradient(900px 500px at 12% -8%, rgba(242, 180, 94, 0.10), transparent 62%),
-    linear-gradient(rgba(74, 56, 47, 0.62), rgba(66, 50, 42, 0.80)),
-    url("assets/bg-shapes-final.webp") center/cover no-repeat fixed;
+    radial-gradient(1100px 520px at 82% 108%, rgba(224, 122, 79, 0.12), transparent 66%),
+    radial-gradient(900px 500px at 12% -8%, rgba(242, 180, 94, 0.08), transparent 62%),
+    linear-gradient(rgba(28, 18, 13, 0.24), rgba(20, 12, 8, 0.36)),
+    url("assets/startup.jpg") center/cover no-repeat fixed;
 }
 
 body::after {
