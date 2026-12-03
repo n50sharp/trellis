@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { exploreClosing } from "../../mission/src/assist/explore_chat.ts";
-import { assertPaneOpenAllowed, extActWrapFor, type ExtActCall } from "./browser_ext.ts";
+import { extActWrapFor, type ExtActCall } from "./browser_ext.ts";
 import { agentLearn, createLearnWiring, learnPanePort, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, linkTarget, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 
@@ -182,8 +182,8 @@ test("D77: a second start on the same pane joins the first (one card)", async ()
 
 const EXT_TEXT = 'Page: God\'s Eye View\nURL: http://127.0.0.1:42003/\nViewport: 1280x800 CSS px\n\nInteractive elements:\n[e1] link "Machines"\n[e2] button "Delete all"\n[e3] link "report.pdf"\n[e4] searchbox "Search"';
 
-function fakeExt() {
-  const tab = { pane_id: "x-7-abcdef", title: "God's Eye View", app: "127.0.0.1", url: "http://127.0.0.1:42003/", in_canvas: "none" as const };
+function fakeExt(title = "God's Eye View") {
+  const tab = { pane_id: "x-7-abcdef", title, app: "127.0.0.1", url: "http://127.0.0.1:42003/", in_canvas: "none" as const };
   const ext = {
     isExtId: (id: string) => /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(id),
     list: () => [tab],
@@ -270,7 +270,27 @@ test("D78: exploring on an add-on tab: one card, the tab's pane_act is wrapped (
   }
 });
 
-test("D78: while exploring runs for the chat's agent its pane_open is refused (also by the browser_ext guard); others may open; all put back after", async () => {
+test("D78b: an add-on tab titled by its address (127.0.0.1:42003) is filed under the page title of the snapshot, not the host", async () => {
+  const f = fakeExt("127.0.0.1:42003");
+  const t = setup({ controller: null, browserExt: f.ext });
+  try {
+    const go = t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
+    const cards = await t.waitCard();
+    assert.match(cards[0]!.what, /God's Eye View/);
+    assert.doesNotMatch(cards[0]!.what, /127\.0\.0\.1:42003/);
+    assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+    const st = await go;
+    assert.equal(st.app, "God's Eye View");
+    await extActWrapFor("x-7-abcdef")!({ paneId: "x-7-abcdef", agentId: "missioner", request: { kind: "click", ref: "e1" }, opts: undefined, run: async () => ({ ok: true, step: 1, kind: "click", summary: "done" }) });
+    const end = await t.port.finish(st.session_id);
+    assert.ok(end.saved.length >= 1 && end.saved.every((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
+    for (const x of await t.w.service.list()) assert.equal(x.app.name, "God's Eye View");
+  } finally {
+    t.w.close();
+  }
+});
+
+test("D78: while exploring runs for the chat's agent its pane_open is refused ; the owner's Open app is not refused; others may open; all put back after", async () => {
   const base = appPane();
   const opened: unknown[] = [];
   const ctl = { ...base.ctl, open: async (p: Record<string, unknown>) => (opened.push(p), { pane: { pane_id: "p9" } }) } as LearnPaneController & { open(p: Record<string, unknown>): Promise<unknown> };
@@ -284,15 +304,19 @@ test("D78: while exploring runs for the chat's agent its pane_open is refused (a
     assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
     const st = await go;
     await assert.rejects(ctl.open({ agentId: "missioner", url: "http://x" }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /exploring/.test(e.message ?? "") && (e.message ?? "").includes("p1"));
-    assert.throws(() => assertPaneOpenAllowed("missioner"), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /exploring/.test(e.message ?? "") && (e.message ?? "").includes("p1"));
+    assert.equal(opened.length, 0);
+    // D78b: the OWNER's Open app (and an overlord open_app) carries the owner stamp: it opens on the same machine while exploring runs
+    await ctl.open({ agentId: "missioner", url: "http://x", stamp: { source: "owner_open_app", url: "http://x", title: "x", opened_by: "owner" }, trellisOnly: true });
+    assert.equal(opened.length, 1);
+    opened.length = 0;
+    // a stamp the agent writes itself that is not the owner's does not lift the refusal
+    await assert.rejects(ctl.open({ agentId: "missioner", url: "http://x", stamp: { source: "mission_task" } }), (e: { code?: string }) => e.code === "E_FORBIDDEN");
     assert.equal(opened.length, 0);
     await ctl.open({ agentId: "other", url: "http://x" });
     assert.equal(opened.length, 1);
-    assert.doesNotThrow(() => assertPaneOpenAllowed("other"));
     await t.port.finish(st.session_id);
     await ctl.open({ agentId: "missioner", url: "http://x" });
     assert.equal(opened.length, 2);
-    assert.doesNotThrow(() => assertPaneOpenAllowed("missioner"));
     t.w.close();
     closed = true;
     assert.equal(ctl.open, originalOpen);

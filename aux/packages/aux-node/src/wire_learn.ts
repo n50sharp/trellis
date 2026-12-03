@@ -34,6 +34,7 @@ import {
   exploreLimitMs,
   exploreViewFromText,
   handleLearnHttp,
+  looksLikeAddress,
   type ApiCall,
   type ApiCaptureHandle,
   type ApiLearnApproval,
@@ -58,7 +59,7 @@ import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
-import { nodeBrowserExt, setPaneOpenGuard, wrapExtAct } from "./browser_ext.ts";
+import { nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
@@ -452,7 +453,15 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           if (!ext.isExtId(paneId)) return basePanes.view(paneId);
           const tab = ext.list().find((t) => t.pane_id === paneId);
           if (!tab) throw new Error("pane is closed");
-          return { url: tab.url, title: tab.title, viewport: { w: 1280, h: 800 }, refs: [] };
+          // D78b: a tab titled by its address ("127.0.0.1:42003") has the app's real name in the page title of the add-on snapshot ("Page:" line)
+          let title = tab.title;
+          if (!title || looksLikeAddress(title)) {
+            const snap = await ext.snapshot(paneId).catch(() => undefined);
+            const m = typeof snap?.text === "string" ? /^Page:[ \t]*(.*)$/m.exec(snap.text) : null;
+            const page = m?.[1]?.trim();
+            if (page && page !== "(untitled)") title = page;
+          }
+          return { url: tab.url, title, viewport: { w: 1280, h: 800 }, refs: [] };
         },
         app(paneId) {
           const local = basePanes.app(paneId);
@@ -1049,18 +1058,24 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
     },
   };
-  // D78: while exploring runs for an agent, its pane_open is refused (it could open a hidden copy of the app and explore there out of the owner's sight)
+  // D78 / D78b: while exploring runs for an agent, THAT AGENT's pane_open is refused (it could open a hidden copy of the app and explore
+  // there out of the owner's sight). The owner's Open app and an overlord open_app open on the same agent id (the node's default one), so the
+  // id cannot tell them apart; the request's stamp does: they carry source "owner_open_app", the agent's pane tool never sends a stamp.
+  // The guard sits on ctl.open only (not on browser_ext's global setPaneOpenGuard, which sees an agent id and nothing else).
   const openRefusal = (agentId: string): string | undefined => {
     const w = [...watches.values()].find((x) => x.explore && x.agents.has(agentId));
     return w ? `I am exploring ${w.app.name} for the owner right now, so I do not open another app pane. Work on the one being explored (pane ${w.paneId}); a second copy would be out of the owner's sight.` : undefined;
   };
-  setPaneOpenGuard(openRefusal);
+  const isOwnerOpen = (params: Record<string, unknown> | undefined): boolean => {
+    const stamp = params?.["stamp"];
+    return typeof stamp === "object" && stamp !== null && (stamp as Record<string, unknown>)["source"] === "owner_open_app";
+  };
   const rawOpen = ctl.open;
   const ownOpen = typeof rawOpen === "function" ? Object.prototype.hasOwnProperty.call(ctl, "open") : false;
   if (typeof rawOpen === "function") {
     ctl.open = async function guardedOpen(this: unknown, params: Record<string, unknown>): Promise<unknown> {
       const a = params?.["agentId"] ?? params?.["agent_id"];
-      const why = typeof a === "string" ? openRefusal(a) : undefined;
+      const why = typeof a === "string" && !isOwnerOpen(params) ? openRefusal(a) : undefined;
       if (why) throw Object.assign(new Error(why), { code: "E_FORBIDDEN" });
       return rawOpen.call(ctl, params);
     };
@@ -1211,7 +1226,6 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
       if (exploreSession === explorePort) exploreSession = null;
-      setPaneOpenGuard(null);
       if (typeof rawOpen === "function") {
         if (ownOpen) ctl.open = rawOpen;
         else delete (ctl as { open?: unknown }).open;
