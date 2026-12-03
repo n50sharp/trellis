@@ -2,6 +2,8 @@
 // calls the node's own core term.run and answers the overlord with terminal.out. Reached from fleet.ts startFleet
 // (minion branch) next to wireTailMinion.
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
+import { createExploreChat, matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
+import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
@@ -161,8 +163,22 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     const note = deps.taskContext && !req.session_id.startsWith("work:") ? await deps.taskContext().catch(() => "") : "";
     return deps.chatTurn({ agent, prompt: note ? withTaskContext(req.prompt, note, req.session_id) : withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
   };
+  // D73: "explore this app" is run by Kheira in code on this machine: the safe exploring session starts first (one approval card
+  // here), and only then the agent's turns run, until the time is up, saved to Learned skills
+  const normalTurn = fastRoute ? fastRoute.wrap(ownTurn) : ownTurn;
+  const exploringTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
+    if (req.session_id.startsWith("work:") || !matchExplore(splitCanvasHint(req.prompt).text)) return normalTurn(req);
+    const session = nodeExploreSession();
+    if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
+    const done = await createExploreChat({
+      session,
+      turn: async (t) => ({ text: await ownTurn({ agent: req.agent, prompt: t.prompt, session_id: t.session_id }) }),
+      skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
+    })({ text: req.prompt, session_id: req.session_id });
+    return done ?? normalTurn(req);
+  };
   const agentTurn = createAgentTurnMinion({
-    runTurn: fastRoute ? fastRoute.wrap(ownTurn) : ownTurn,
+    runTurn: exploringTurn,
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });

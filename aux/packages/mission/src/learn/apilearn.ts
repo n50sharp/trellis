@@ -210,11 +210,11 @@ export class ApiLearnService {
   }
 
   /** Starts a session on a pane. Apprentice only; one approval; capture on the pane's existing pipe. */
-  async start(p: { pane_id: unknown; app_name?: unknown; signal?: AbortSignal }): Promise<ApiLearnSession> {
+  async start(p: { pane_id: unknown; app_name?: unknown; signal?: AbortSignal; /** D73: an exploring session (the owner asked and approves; the guard allows only looking around) works in every mode */ anyMode?: boolean }): Promise<ApiLearnSession> {
     const ports = this.deps.ports;
     const paneId = typeof p.pane_id === "string" ? p.pane_id.trim() : "";
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required: say which open app to learn");
-    if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+    if (p.anyMode !== true && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
     const found = ports.app(paneId);
     if (!found) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
     if (this.liveForPane(paneId) || this.starting.has(paneId)) throw new LearnError("E_CONFLICT", "already learning this app's API; stop that one first");
@@ -233,7 +233,7 @@ export class ApiLearnService {
       const machine = ports.machine?.() || "this machine";
       const ans = await ports.approve({ pane_id: paneId, app, what: approvalText(app.name, machine, minutes), minutes, ...(p.signal ? { signal: p.signal } : {}) });
       if (!ans.approved) throw new LearnError("E_DENIED", ans.message || "the owner did not approve learning this app's API; nothing was recorded");
-      if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE); // the owner switched mode while the card was open
+      if (p.anyMode !== true && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE); // the owner switched mode while the card was open
       const id = this.deps.newId?.() ?? `la-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
       const startedMs = this.now();
       const links = new Map<number, { index: number; kind: string; at: number }>();

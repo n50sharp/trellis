@@ -12,6 +12,7 @@ import type { ChatTaskInfo } from "../chat/project.ts";
 import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { CANVAS_APP_RULE } from "../runner/canvas_rule.ts";
+import { canvasHint, matchExplore } from "./explore_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
 
 export type AssistScreen = "mission" | "team" | "operate" | "browser";
@@ -110,6 +111,13 @@ export interface AssistDeps {
   machines?: () => Promise<TalkMachine[]> | TalkMachine[];
   /** R49: one real agent turn on a machine (the fleet agent_turn route). `session_id` keeps that chat's context there. Throws when it does not answer. */
   machineTurn?: (node: string, text: string, session_id: string) => Promise<string>;
+  /**
+   * D73 (Kheira v1.0.2): "explore this app" for the machine whose agent is on THIS node (the main machine). Kheira starts the safe
+   * exploring session and runs the agent turns itself (explore_chat.ts); it gives the plain line to show the owner, or null when the
+   * message is not an explore request (or the machine is not this one) and the ordinary turn goes on. `canvas` lists the apps the
+   * owner is looking at, the main canvas pane first. Another machine gets the same request through machineTurn, with the app in a hint line.
+   */
+  exploreChat?: (i: { node: string; text: string; session_id: string; canvas: Array<{ node: string; pane_id: string }> }) => Promise<string | null>;
   /** R55: the mission's own context for the mission agent: objective, sub objectives, apps, plan steps with machines, task states, recent findings. */
   missionBrief?: (mission_id: string) => Promise<string> | string;
   /** R86: each machine's task state for the mission (Trellis records). Every Chat agent turn for a mission starts with a short block made from it. */
@@ -760,7 +768,19 @@ export function createAssist(deps: AssistDeps): Assist {
         } else {
           try {
             const withWork = !!(deps.work && input.mission_id);
-            const raw = (await deps.machineTurn(m.node, withWork ? `${workPreamble()}\n\nOwner: ${text}` : text, `chat:${sid}:${m.node}`)).trim();
+            // D73: "explore this app" is run by Kheira in code: a machine of this node (the main machine) through exploreChat, another machine
+            // through its own node, which gets the app the owner looks at in a hint line
+            const asksExplore = !!matchExplore(text);
+            const looking: Array<{ node: string; pane_id: string }> = [];
+            if (asksExplore) {
+              const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
+              if (main?.node_id && main.pane_id) looking.push({ node: main.node_id, pane_id: main.pane_id });
+              for (const c of input.canvas ?? []) if (!looking.some((l) => l.node === c.node && l.pane_id === c.pane_id)) looking.push({ node: c.node, pane_id: c.pane_id });
+            }
+            const explored = asksExplore && deps.exploreChat ? await deps.exploreChat({ node: m.node, text, session_id: `chat:${sid}:${m.node}`, canvas: looking }) : null;
+            const onThatMachine = looking.find((l) => l.node === m.node);
+            const sent = asksExplore && onThatMachine ? `${text}\n${canvasHint(onThatMachine.pane_id)}` : text;
+            const raw = explored !== null ? explored.trim() : (await deps.machineTurn(m.node, withWork ? `${workPreamble()}\n\nOwner: ${sent}` : sent, `chat:${sid}:${m.node}`)).trim();
             say = raw || `${label} had nothing to say`;
             if (withWork) {
               let parsed: { say?: unknown; take_work?: unknown } | null = null;

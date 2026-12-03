@@ -90,6 +90,8 @@ import {
   type TurnRunResult,
   type TurnStopReason,
   type TurnUsageSummary,
+  EXPLORE_SKILL_REFUSAL,
+  parseExploreMark,
 } from "./types.ts";
 import { loadRules } from "./default_rules.ts";
 import { addTurnUsage, computeCallUsage, emptyTurnUsage, estimateMessagesChars } from "./usage.ts";
@@ -157,6 +159,8 @@ interface ActiveTurnState {
   wallCapHit: boolean;
   /** R87: this turn's wall-time limit in seconds: `turn.run` wall_s when the caller gave one, else the profile's caps.wall_s. */
   wallS?: number;
+  /** D73: the safe exploring session this turn runs in (Kheira started it; see types.ts exploreMark). */
+  explore?: { id: string; until: number };
   capHit?: { reason: "turn_cap" | "tool_cap" | "token_cap" | "wall_cap"; detail: string };
   clarifyText?: string;
   errorResult?: { code: string; class?: string; message: string; hint: string; details?: Record<string, unknown> };
@@ -997,7 +1001,17 @@ export class AgentRuntime {
           turn.capHit = { reason: "wall_cap", detail: `wall time cap (${turn.wallS}s) reached` };
           return { block: true, reason: `E_CAP_REACHED wall time cap (${turn.wallS}s) reached`, terminate: true };
         }
-        if (caps?.tool_calls !== undefined && turn.toolCallsStarted >= caps.tool_calls) {
+        // D73: inside an exploring session the turn runs by time, not by steps: no tool_calls cap, a hard stop at the session's limit,
+        // and the agent's own skill tool is refused (what it finds is saved with app_learn save, into Learned skills)
+        if (turn.explore) {
+          if (Date.now() >= turn.explore.until) {
+            turn.wallCapHit = true;
+            turn.capHit = { reason: "wall_cap", detail: "the exploring time is over" };
+            return { block: true, reason: "E_CAP_REACHED the exploring time is over", terminate: true };
+          }
+          if (toolCall.name === "skill_manage") return { block: true, reason: EXPLORE_SKILL_REFUSAL };
+        }
+        if (caps?.tool_calls !== undefined && !turn.explore && turn.toolCallsStarted >= caps.tool_calls) {
           turn.capHit = {
             reason: "tool_cap",
             detail: `tool_calls cap (${caps.tool_calls}) reached before ${toolCall.name}`,
@@ -1537,6 +1551,7 @@ export class AgentRuntime {
       startedAt: Date.now(),
       // R87: a turn.run wall_s (a mission task sizes it to its steps) wins over the profile's flat caps.wall_s.
       wallS: typeof params.wall_s === "number" && Number.isFinite(params.wall_s) ? params.wall_s : this.profile.caps?.wall_s,
+      ...(parseExploreMark(params.text) ? { explore: parseExploreMark(params.text)! } : {}),
       abortController: new AbortController(),
       effectiveModel,
       turnsUsed: 0,

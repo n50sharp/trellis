@@ -782,7 +782,7 @@ function exploringPane(o: { noDownloadBlock?: boolean } = {}) {
     },
   };
   const pane = { app: "http://shop.test:8080", actor, page };
-  const ctl: LearnPaneController = { list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Shop" }]), get: (id) => (id === "p1" ? pane : undefined) };
+  const ctl: LearnPaneController = { list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Shop", app: "http://shop.test:8080", agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]), get: (id) => (id === "p1" ? pane : undefined) };
   const xhr = (u: string): void => {
     const id = `r${++seq}`;
     bodies.set(id, "{\"orders\":[]}");
@@ -847,7 +847,7 @@ test("R108: the agent starts a full Watch/Learn with ONE approval card, its own 
   t.w.close();
 });
 
-test("R108: a denied card records nothing and the pane's actions are not watched; outside Apprentice it is refused with no card", async () => {
+test("R108 + D73: a denied card records nothing and the pane's actions are not watched; exploring works in every mode, plain Watch/Learn still needs Apprentice", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
   await decide(t.approvals, "deny");
@@ -857,9 +857,15 @@ test("R108: a denied card records nothing and the pane's actions are not watched
   t.w.close();
   const o = fs.mkdtempSync(path.join(os.tmpdir(), "learn-explore-"));
   const approvals = createRunApprovals();
-  const w = createLearnWiring({ controller: exploringPane().ctl, stateDir: o, append: async () => {}, settleMs: 0, approvals, mode: () => "operator" })!;
-  await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }), (e: { code?: string }) => e.code === "E_NEEDS_APPRENTICE");
+  const w = createLearnWiring({ controller: exploringPane().ctl, stateDir: o, append: async () => {}, settleMs: 0, approvals, mode: () => "operator", machine: () => "effibit01" })!;
+  // plain Watch/Learn (not exploring) keeps its Apprentice-only rule: no card
+  await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({}) }), (e: { code?: string }) => e.code === "E_NEEDS_APPRENTICE");
   assert.equal(approvals.pending().length, 0);
+  // D73: exploring is allowed in operator mode: the owner asked and approves, and the guard allows only looking around
+  const go2 = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  assert.match(await decide(approvals, "approve"), /Explore Shop on effibit01/);
+  assert.equal(((await go2) as { watch: { explore: boolean } }).watch.explore, true);
+  await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ save: false }) });
   w.close();
 });
 
@@ -1014,4 +1020,112 @@ test("R108: the starter skill explore-an-app ships, loads, and tells the agent t
   assert.ok(s, "explore-an-app is a starter skill");
   const body = fs.readFileSync(path.join(src!, "explore-an-app", "SKILL.md"), "utf8");
   for (const word of ["pane_list", "app_learn", "explore", "one skill per", "Learned skills", "password", "sign"]) assert.match(body, new RegExp(word, "i"), word);
+});
+
+// D73 (Kheira v1.0.2): Kheira starts the exploring session herself (nodeExploreSession), in any mode, one approval, guard on from the
+// first click; the agent saves with app_learn save; Kheira ends it and saves what is left as a skill named after the app.
+
+import { nodeExploreSession } from "./wire_learn.ts";
+
+test("D73: Kheira starts exploring in operator mode with ONE card; the guard is on before the first click; the agent's save and Kheira's last save both land in Learned skills", async () => {
+  const t = exploreSetup();
+  const s = nodeExploreSession()!;
+  assert.ok(s);
+  assert.deepEqual(s.panes().map((p) => [p.pane_id, p.owner_opened, p.in_canvas]), [["p1", true, true]]);
+  const go = s.start({ pane_id: "p1", minutes: 5 });
+  assert.match(await decide(t.approvals, "approve"), /Explore Shop on effibit01 by itself for up to 5 minutes/);
+  const st = await go;
+  assert.equal(st.pane_id, "p1");
+  assert.equal(t.approvals.pending().length, 0, "one card only");
+  assert.deepEqual(s.status(st.session_id), { active: true, steps: 0 });
+  // the guard is already on: a Delete click is refused, a menu click goes through
+  assert.equal((await t.pane.actor.act({ kind: "click", ref: "e3" })).error?.code, "E_EXPLORE_REFUSED");
+  assert.equal((await t.pane.actor.act({ kind: "click", ref: "e1" })).ok, true);
+  // the agent (which owns the pane) saves one path by name with app_learn save
+  const kept = (await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: hint({ keep: true, skill: "Open the reports" }) })) as { saved: { title: string } };
+  assert.equal(kept.saved.title, "Shop: Open the reports");
+  await t.pane.actor.act({ kind: "type", ref: "e2", text: "1042" });
+  await settle();
+  // Kheira ends it: what was left is saved as a skill named after the app
+  const end = await s.finish(st.session_id);
+  assert.equal(end.refused, 1);
+  assert.deepEqual(end.saved.map((x) => x.title).sort(), ["Shop: Open the reports", "Shop: Shop"]);
+  assert.deepEqual((await t.w.service.list()).map((x) => x.title).sort(), ["Shop: Open the reports", "Shop: Shop"]);
+  assert.deepEqual(s.status(st.session_id).active, false);
+  assert.equal(t.pane.actor.act, t.pane.original);
+  t.w.close();
+  assert.equal(nodeExploreSession(), null);
+});
+
+test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; finish after the time limit still reports what the limit saved", async () => {
+  const t = exploreSetup({ capMs: 150 });
+  const s = nodeExploreSession()!;
+  const no = s.start({ pane_id: "p1", minutes: 5 });
+  await decide(t.approvals, "deny");
+  await assert.rejects(no, (e: { code?: string }) => e.code === "E_DENIED");
+  assert.equal(t.pane.actor.act, t.pane.original);
+  const go = s.start({ pane_id: "p1", minutes: 5 });
+  await decide(t.approvals, "approve");
+  const st = await go;
+  await t.pane.actor.act({ kind: "click", ref: "e1" });
+  await new Promise((r) => setTimeout(r, 450)); // the 150 ms limit ends and saves it by itself
+  assert.equal(s.status(st.session_id).active, false);
+  const end = await s.finish(st.session_id);
+  assert.deepEqual(end.saved.map((x) => x.title), ["Shop: Shop"]);
+  t.w.close();
+});
+
+// D73: the minion's Agent Chat. The overlord's agent_turn arrives with "explore this app for 5 minutes": Kheira starts the exploring
+// session on THIS machine first (one card, approved here), and only then the agent's turns run; the closing message names the Learned skills.
+import { wireUiMinion } from "./wire_ui_minion.ts";
+import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
+
+test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFORE the first agent turn, no tool cap needed, Learned skill named in the reply; denied -> no turn", async () => {
+  const t = exploreSetup({ capMs: 5_000 });
+  const handlers: Array<(d: FleetDelivery) => void> = [];
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const port = {
+    call: async (method: string, params: any) => { if (method === "fleet.send") sent.push(params); return {}; },
+    subscribe: (_k: string[], cb: (d: FleetDelivery) => void) => { handlers.push(cb); return () => {}; },
+  } as unknown as FleetCorePort;
+  const turns: Array<{ prompt: string; active: boolean; refused?: string }> = [];
+  const un = wireUiMinion({
+    port, agent: async () => "coder", onError: (e) => { throw e; },
+    chatTurn: async (r) => {
+      const sess = [...(await agentLearn({ action: "status", agent_id: "coder" }) as { sessions: Array<{ watch?: { id: string } }> }).sessions][0]?.watch?.id ?? "";
+      const row = { prompt: r.prompt, active: nodeExploreSession()!.status(sess).active } as { prompt: string; active: boolean; refused?: string };
+      if (turns.length === 0) {
+        row.refused = (await t.pane.actor.act({ kind: "click", ref: "e3" })).error?.code; // a Delete button, refused by the guard from the very first action
+        await t.pane.actor.act({ kind: "click", ref: "e1" });
+      }
+      turns.push(row);
+      return "I looked at the menu.";
+    },
+  });
+  const send = (id: string, prompt: string): void => { for (const h of handlers) h({ from: "overlord", envelope: { kind: "terminal.run", payload: { request_id: id, command: "agent_turn", approved_by: "human:owner", agent_turn: { prompt, session_id: `chat-${id}` } } } }); };
+
+  send("d1", "explore this app for 5 minutes\n[canvas-pane: p1]");
+  const card = await decide(t.approvals, "deny");
+  assert.match(card, /Explore Shop on effibit01 by itself for up to \d+ minutes/);
+  await settle();
+  await settle();
+  assert.equal(turns.length, 0, "denied: no agent turn at all");
+  const denied = sent.find((s) => s.kind === "terminal.out" && s.payload.request_id === "d1");
+  assert.match(denied.payload.agent_turn_result.text, /did not approve/i);
+
+  send("d2", "explore this app for 5 minutes\n[canvas-pane: p1]");
+  await decide(t.approvals, "approve");
+  for (let i = 0; i < 60 && !sent.some((s) => s.payload?.request_id === "d2"); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(turns.length >= 1);
+  assert.equal(turns[0]!.active, true, "the session was running when the agent's first turn began");
+  assert.match(turns[0]!.prompt, /\[kheira-explore \S+ until=\d+\]/);
+  assert.match(turns[0]!.prompt, /Do NOT call app_learn start/);
+  assert.equal(turns[0]!.refused, "E_EXPLORE_REFUSED");
+  assert.ok(turns.slice(1).every((r) => /Keep exploring, \d+ minutes? left/.test(r.prompt)), "follow-up turns keep the agent going");
+  const out = sent.find((s) => s.payload?.request_id === "d2")!;
+  assert.match(out.payload.agent_turn_result.text, /Learned skills/);
+  assert.match(out.payload.agent_turn_result.text, /Shop: Shop/);
+  assert.deepEqual((await t.w.service.list()).map((x) => x.title), ["Shop: Shop"]);
+  await un();
+  t.w.close();
 });

@@ -4,6 +4,28 @@
 import type { Model } from "@earendil-works/pi-ai";
 import type { McpServerConfig } from "@trellis/tools";
 
+/**
+ * D73 (Kheira v1.0.2): the line Kheira puts at the start of every turn it runs for an exploring session ("explore this app for 10
+ * minutes" in Agent Chat). The runtime is its own process, so this line is how a turn learns it runs inside a safe exploring session
+ * that Kheira already started: the profile's tool_calls cap is lifted (the session's time limit rules instead), the agent's own
+ * skill_manage is refused (findings are saved with app_learn save, into Learned skills), and every tool call after the session's
+ * time limit is refused. It only ever relaxes a count; the guard on the pane itself is the node's (wire_learn.ts).
+ */
+export function exploreMark(sessionId: string, untilMs: number): string {
+  return `[kheira-explore ${sessionId} until=${Math.round(untilMs)}]`;
+}
+
+const EXPLORE_MARK = /\[kheira-explore ([A-Za-z0-9._:-]{1,128}) until=(\d{10,16})\]/;
+
+/** The exploring session a turn's text says it runs in, or undefined. */
+export function parseExploreMark(text: string | undefined): { id: string; until: number } | undefined {
+  if (typeof text !== "string") return undefined;
+  const m = EXPLORE_MARK.exec(text);
+  return m ? { id: m[1]!, until: Number(m[2]) } : undefined;
+}
+
+export const EXPLORE_SKILL_REFUSAL = "E_EXPLORE_REFUSED while exploring you do not write skills yourself: save it with app_learn save (action save, a plain skill_name), and Kheira keeps it in Learned skills";
+
 export type SupportedApi = "anthropic-messages" | "openai-completions";
 
 export interface AgentCaps {

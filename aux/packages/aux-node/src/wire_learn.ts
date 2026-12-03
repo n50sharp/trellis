@@ -15,6 +15,7 @@
 // Design: docs/learn-mode.md. Specification: PRD E16-S07 (app drivers as skills), E16-S20 (learned ops).
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type http from "node:http";
@@ -46,6 +47,7 @@ import {
   type ReplayAs,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
+import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
@@ -54,11 +56,12 @@ import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
 import { nodeBrowserExt } from "./browser_ext.ts";
+import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
   /** All open panes, or (with an agent id) the panes that agent owns. */
-  list(agentId?: string): Array<{ pane_id: string; title?: string }>;
+  list(agentId?: string): Array<{ pane_id: string; title?: string; /** the app's own site */ app?: string; url?: string; /** the agent that holds the pane */ agent_id?: string; /** D73: owner_open_app = the owner's Open app */ source?: string; in_canvas?: string }>;
   get(paneId: string):
     | {
         app: string;
@@ -263,7 +266,34 @@ export interface AgentLearnCall {
   signal?: AbortSignal;
 }
 
+/** The explore-an-app skill text Kheira puts in the agent's first exploring prompt (the starter skill of this build, else the node's own copy), without its frontmatter. */
+export function exploreSkillText(stateDir?: string): string | undefined {
+  const files: string[] = [];
+  const src = starterSkillsSource();
+  if (src) files.push(path.join(src, "explore-an-app", SKILL_FILE));
+  if (stateDir) files.push(path.join(sharedSkillsDir(stateDir), "explore-an-app", SKILL_FILE));
+  for (const f of files) {
+    try {
+      const text = readFileSync(f, "utf8");
+      return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() || undefined;
+    } catch {
+      // try the next place
+    }
+  }
+  return undefined;
+}
+
 let agentLearnHandler: ((c: AgentLearnCall) => Promise<unknown>) | null = null;
+let exploreSession: ExploreSessionPort | null = null;
+
+/**
+ * D73 (Kheira v1.0.2): the exploring session as Agent Chat starts it. KHEIRA starts it (one approval card, guard on) before the
+ * agent's turn runs, ends it when the time is up or the agent stops, and saves what was recorded as a Learned skill named after
+ * the app. Null when this node has no learn wiring.
+ */
+export function nodeExploreSession(): ExploreSessionPort | null {
+  return exploreSession;
+}
 
 /** The node's agent entry for app_learn: panes.ts routes the agent's request here. E_UNAVAILABLE when this node has no learn wiring. */
 export async function agentLearn(c: AgentLearnCall): Promise<unknown> {
@@ -525,7 +555,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const api = new ApiLearnService({ ports, now, ...(o.capMs !== undefined ? { capMs: o.capMs } : {}) });
   // The agent's tool (app_learn): the same service, but an agent only reaches its own panes and sessions.
   const mine = (agent: string): Set<string> =>
-    new Set([...ctl.list(agent).map((p) => p.pane_id), ...(ext ? ext.listFor(ext.missionOfAgent(agent)).map((p) => p.pane_id) : [])]);
+    new Set([...ctl.list(agent).map((p) => p.pane_id), ...(ext ? ext.listFor(ext.missionOfAgent(agent)).map((p) => p.pane_id) : []), ...[...watches.values()].filter((w) => w.agent === agent).map((w) => w.paneId)]);
   // R108: the agent's own Watch/Learn (and explore) sessions. One per pane. While one runs, the pane actor's act is wrapped: an exploring
   // session refuses what is not looking around (explore.ts), and every action that worked is fed to the recorder as the same steps the
   // owner's hands make. The pane's own act is put back when the session ends.
@@ -541,9 +571,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     /** downloads the browser refused during this session (exploring only) */
     blocked: number;
     app: { name: string; origin: string };
+    /** skills the agent saved with app_learn save while it ran (the last one comes with the end) */
+    kept: LearnedSkillInfo[];
   }
   const watches = new Map<string, AgentWatch>();
   const finished = new Map<string, Record<string, unknown>>();
+  /** D73: how each Watch/Learn session ended, by session id: every skill it saved (the agent's own saves and the last one), for the chat's closing message */
+  const ended = new Map<string, ExploreEnded>();
   const watchApprovalsAgent = approvals;
   let watchSeq = 0;
   const norm = (v: string): string => v.replace(/\s+/g, " ").trim().toLowerCase();
@@ -632,7 +666,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
 
   /** Ends one agent session: the data calls first (they link to the steps), then the steps, saved as a skill under `skill`. */
-  const endWatch = async (w: AgentWatch, o: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" }): Promise<Record<string, unknown>> => {
+  const endWatch = async (w: AgentWatch, o: { skill?: string; save: boolean; reason: "owner" | "time_limit" | "node_stop" | "kheira" }): Promise<Record<string, unknown>> => {
     let skill = o.skill?.trim() || undefined;
     if (o.save && o.reason === "owner" && skill && (await nameTaken(w.app.origin, skill))) {
       throw new LearnError("E_CONFLICT", `"${skill}" already exists in this app: pick another name`);
@@ -642,7 +676,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     watches.delete(w.paneId);
     let apiRes: Record<string, unknown>;
     try {
-      apiRes = (await api.stop(w.paneId, o.reason === "owner" ? "owner" : o.reason === "node_stop" ? "node_stop" : "cap")) as unknown as Record<string, unknown>;
+      apiRes = (await api.stop(w.paneId, o.reason === "owner" || o.reason === "kheira" ? "owner" : o.reason === "node_stop" ? "node_stop" : "cap")) as unknown as Record<string, unknown>;
     } catch {
       apiRes = { session: { id: "", pane_id: w.paneId, app: w.app, state: "stopped", started_at: "", ends_at: w.endsAt, seen: 0, calls: 0, writes: 0, dropped: {} }, reason: "cap", duration_ms: 0, endpoints: [], linked: 0, capture: null, message: `Stopped watching ${w.app.name}.` };
     }
@@ -658,13 +692,16 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (!(e instanceof LearnError && e.code === "E_BAD_REQUEST")) throw e;
     }
     const watch = { saved, steps, explore: w.explore, refused: w.refused };
+    ended.set(w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused });
     const said = saved.length ? ` Saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.map((x) => x.title).join("; ")}.` : " No steps were saved.";
     return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}`.trim(), watch };
   };
 
   const startWatch = async (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined): Promise<unknown> => {
     if (ext?.isExtId(paneId)) throw new LearnError("E_UNAVAILABLE", "exploring works on the app panes you open, not on browser tabs");
-    if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+    // D73: exploring works in every mode (the owner asked for it and approves it, and the guard allows only looking around); Watch/Learn and Learn API keep Apprentice only
+    const anyMode = hint.explore === true;
+    if (!anyMode && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
     if (watches.has(paneId) || service.stepTimeline(paneId).length > 0 || api.status(paneId).learning) throw new LearnError("E_CONFLICT", "already watching this app; stop that one first");
     const found = panes.app(paneId);
     if (!found) throw new LearnError("E_NOT_FOUND", `no open pane ${paneId}`);
@@ -689,7 +726,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       throw new LearnError("E_DENIED", "stopped waiting for the owner's approval; nothing was recorded");
     }
     if (d !== "approve") throw new LearnError("E_DENIED", "the owner did not approve learning this app; nothing was recorded. Do not ask again for the same thing.");
-    if (ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+    if (!anyMode && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
     // exploring: the browser itself refuses file downloads on this pane for the whole session (put back when it ends); when it cannot, nothing starts
     let entry: AgentWatch | undefined;
     let dl: DownloadGuard | undefined;
@@ -711,7 +748,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     let apiSession;
     preapprovedApi.add(paneId);
     try {
-      apiSession = await api.start({ pane_id: paneId, app_name: app.name });
+      apiSession = await api.start({ pane_id: paneId, app_name: app.name, ...(anyMode ? { anyMode: true } : {}) });
     } catch (e) {
       await service.stop(session.id, false).catch(() => undefined);
       await dl?.restore();
@@ -741,7 +778,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         })();
       }, limit);
       timer.unref?.();
-      entry = { paneId, agent, sessionId: session.id, explore: hint.explore === true, endsAt, timer, restore, refused: 0, blocked: 0, app };
+      entry = { paneId, agent, sessionId: session.id, explore: hint.explore === true, endsAt, timer, restore, refused: 0, blocked: 0, app, kept: [] };
       watches.set(paneId, entry);
     } catch (e) {
       await api.stop(paneId, "owner").catch(() => undefined);
@@ -786,6 +823,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (!skill) throw new LearnError("E_BAD_REQUEST", "give the skill a plain name, for example: Find an order by number");
         if (await nameTaken(w.app.origin, skill)) throw new LearnError("E_CONFLICT", `"${skill}" already exists in this app: pick another name`);
         const r = await service.cut(w.sessionId, skill);
+        w.kept.push(r.skill);
         return { saved: r.skill, steps: r.session.steps, ends_at: w.endsAt, watch: { saved: [r.skill], steps: r.session.steps, running: true, explore: w.explore, ends_at: w.endsAt }, message: `Saved "${r.skill.title}" (${r.skill.steps} step${r.skill.steps === 1 ? "" : "s"}); still exploring until ${w.endsAt}.` };
       }
       return endWatch(w, { ...(hint?.skill ? { skill: hint.skill } : {}), save: hint?.save !== false, reason: "owner" });
@@ -796,6 +834,44 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return api.stop(sessions[0]!.id, "owner");
   };
   agentLearnHandler = handler;
+  const explorePort: ExploreSessionPort = {
+    panes() {
+      return ctl.list().map(
+        (p): ExplorePaneRow => ({
+          pane_id: p.pane_id,
+          app: p.app ?? "",
+          ...(p.title ? { title: p.title } : {}),
+          ...(p.url ? { url: p.url } : {}),
+          owner_opened: p.source === "owner_open_app",
+          in_canvas: p.in_canvas !== undefined && p.in_canvas !== "none",
+        }),
+      );
+    },
+    async start({ pane_id, minutes, signal }): Promise<ExploreStarted> {
+      const row = ctl.list().find((p) => p.pane_id === pane_id);
+      if (!row) throw new LearnError("E_NOT_FOUND", `no open pane ${pane_id}`);
+      // the skill is named after the app, so what Kheira saves at the end reads as "<app>: <app>" in Learned skills
+      const name = (row.title?.trim() || row.app || pane_id).slice(0, 60);
+      const r = (await startWatch(row.agent_id ?? "overlord", pane_id, { explore: true, minutes, skill: name }, undefined, signal)) as { watch: { id: string; ends_at: string }; app?: { name: string } };
+      const w = [...watches.values()].find((x) => x.sessionId === r.watch.id);
+      return { session_id: r.watch.id, pane_id, app: w?.app.name ?? name, ends_at: r.watch.ends_at, minutes };
+    },
+    status(sessionId) {
+      const w = [...watches.values()].find((x) => x.sessionId === sessionId);
+      if (!w) return { active: false, steps: ended.get(sessionId)?.steps ?? 0 };
+      try {
+        return { active: true, steps: service.status(sessionId).steps };
+      } catch {
+        return { active: false, steps: 0 };
+      }
+    },
+    async finish(sessionId) {
+      const w = [...watches.values()].find((x) => x.sessionId === sessionId);
+      if (w) await endWatch(w, { skill: w.app.name, save: true, reason: "kheira" });
+      return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
+    },
+  };
+  exploreSession = explorePort;
   const unStop = o.onStop?.(() => {
     // the node's Stop: nothing is saved, the agent's pane acts normally again (R108)
     for (const w of [...watches.values()]) void endWatch(w, { save: false, reason: "node_stop" }).catch(() => {});
@@ -940,6 +1016,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
+      if (exploreSession === explorePort) exploreSession = null;
       if (nodeWiring === wiring) nodeWiring = null;
       ext?.setLearnHandler(null);
       for (const live of extRec.values()) clearTimeout(live.timer);

@@ -7,9 +7,13 @@ version: 1
 
 Use this when the owner says something like "explore this app for 10 minutes". You look around the app on your own, with no clicks from them, and keep what you find as skills they can reuse.
 
-1. Find the app: call `pane_list` and pick the open app pane. If several are open, ask the owner which one. If none is open, say so and stop.
-2. Start exploring: call `app_learn` with `action: "start"`, that `pane_id`, `explore: true` and `minutes` (the owner's number; 10 if they gave none; never more than 15). This asks the owner to approve ONCE. If they say no, stop and do not ask again. If the node says it needs Apprentice mode, tell the owner and offer to switch it on.
-3. Check the first screen with `pane_snapshot`. If it is a sign-in page, stop right away (`app_learn` stop, `save: false`) and ask the owner to sign in first. Never ask for a password, never type one, never look for one.
+**Kheira has already started the exploring session.** When the owner asks you to explore in Agent Chat, Kheira picks the app, asks the owner to approve ONCE, and only then hands the work to you. The session is already on: every action you take on that app pane is checked, and only looking around is allowed. So you do NOT call `app_learn` with `action: "start"`, you do not ask the owner for approval, and you do not need Apprentice mode. If Kheira could not start it (the owner said no, or no single app was open), she tells the owner herself and you are not asked to explore. If you are ever asked to explore an app and no session was started for you, do not start one: tell the owner to ask again in Agent Chat.
+
+The session runs by time, not by steps: Kheira keeps you going ("keep exploring, N minutes left") until the time limit or until you stop. Your own skill tool is switched off for this session, so do not write skills yourself: save them with `app_learn` `save`, and they land in the owner's Learned skills.
+
+1. The app pane and its `pane_id` are in your instructions (`pane_list` lists it too). If the owner said no number of minutes, the limit is 10; it is never more than 15.
+2. Look at the first screen with `pane_snapshot` before you do anything else.
+3. If the first screen is a sign-in page, stop right away (`app_learn` stop, `save: false`) and ask the owner to sign in first. Never ask for a password, never type one, never look for one.
 4. Map the app with safe actions only: the main menu, then each section in turn, the search box, filters, and one or two detail pages. Click links, tabs and menus, open and close dialogs, scroll, type into search boxes. Nothing else: exploring refuses buttons named like save, send, submit, delete, remove, buy, pay, confirm or publish, any form that saves, password fields, links that leave the app's site, and downloads. If a step is refused, read the reason, do not try to get around it, and carry on elsewhere.
 5. Keep short notes as you go: what each screen is for, and the path that got you there (menu, then section, then search).
 6. Save one skill per useful path you found, as you finish each one: call `app_learn` with `action: "save"` and a plain `skill_name` that says what the path does ("Find an order by number", "Open the monthly report"). The session keeps going for the next path. Do not save a path that was only wandering.

@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
+import { createExploreChat } from "../../mission/src/assist/explore_chat.ts";
+import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
 import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
 import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE, readFastToday } from "../../agent-runtime/src/fast.ts";
@@ -234,7 +236,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   disposers.push(() => { for (const w of paneOpPending.values()) w.resolve({ error: { code: "E_UNAVAILABLE", message: "the overlord is shutting down" } }); paneOpPending.clear(); });
 
   // R49/R55: Agent Chat talks to a machine's own agent over the same terminal.run / terminal.out path (agent_turn).
-  const agentTurn = createAgentTurnRemote({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })) });
+  // D73: an exploring turn on a minion runs up to 15 minutes (plus the owner's approval), so the wait is longer than the 10 minutes of an ordinary turn
+  const agentTurn = createAgentTurnRemote({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })), timeoutMs: 20 * 60_000 });
   disposers.push(() => agentTurn.dispose());
   const talkMachines = async (): Promise<Array<{ node: string; name?: string; online: boolean }>> => {
     const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
@@ -526,6 +529,19 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
       machineTurn,
+      // D73: "explore this app" for the main machine's own agent is run by Kheira in code: the safe exploring session starts first
+      exploreChat: async ({ node, text, session_id, canvas }) => {
+        if (!(await isSelf(node)) || !runTurn) return null;
+        const session = nodeExploreSession();
+        if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
+        let canvasPane: string | undefined;
+        for (const c of canvas) if (await isSelf(c.node)) { canvasPane = c.pane_id; break; }
+        return createExploreChat({
+          session,
+          turn: async (req) => { const out = await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord" } as never); return { text: out.text, ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) }; },
+          skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
+        })({ text, session_id, ...(canvasPane ? { canvasPane } : {}) });
+      },
       missionBrief,
       paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
