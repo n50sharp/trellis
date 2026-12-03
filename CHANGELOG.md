@@ -215,7 +215,8 @@ installed).
 
 ### Kheira v1.0.1 - collecting (build waits for Cheng's go)
 - D67: Open app with the real browser never leaves an empty Edge page when Edge has to be started first.
-- Also waiting from earlier (not yet confirmed for v1.0.1): D63 add-on out-of-date note wording, D64 add-on stays paired after a restart/update, R102 brighter pyramid background on the canvas page.
+- D64: the browser add-on stays paired after a Kheira restart or update (Cheng chose it for v1.0.1, 3 Dec).
+- Still waiting, not in v1.0.1: D63 add-on out-of-date note wording, R102 brighter pyramid background on the canvas page.
 
 ### Kheira v1.0.0 (formerly Trellis) - released 2 Dec (tag v1.0.0 = 3721361d, local only, not on GitHub); installed on ryzen, the Linux minion and effibit01 (effibit01 on 3 Dec after it came back online, 20 min, smoke PASS). Live check on ryzen: a new mission's Operation page loaded in ~6 s, plan ready in ~13 s, no stuck "Connecting", no slow requests over 3 min; test mission deleted.
 - D66: a new mission's Operation page no longer hangs on "Connecting... slow to answer": one live stream per page instead of four, and a closed app's picture stream ends at once (the browser's 6-connection limit was used up).
