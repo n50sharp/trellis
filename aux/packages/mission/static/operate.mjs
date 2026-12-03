@@ -23,6 +23,7 @@ import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
 import { paneLabel } from "./pane-label.mjs";
 import { createTabRegistry } from "./tabs.mjs";
+import { isAgentOpenedPane, sameAppPane } from "./canvas-slots.mjs";
 
 const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
@@ -581,6 +582,11 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId)}/canvas-state`;
   const shownKey = { main: "", second: "" };
+  let agentMissionId = "";
+  let seededAgentPanes = false;
+  const seenAgentKeys = new Set();
+  const autoAgentKey = { main: "", second: "" };
+  let lastServerSlots = { main: undefined, second: undefined };
   function applyCanvasView(v) {
     state.canvasServer = true;
     state.canvasRev = v.rev;
@@ -1660,10 +1666,30 @@ export function mountOperate(rootOrDoc, opts = {}) {
     populate(el.panePickerMain);
     populate(el.panePickerSecond);
 
-    renderStalePanes([...livePanes, ...[...minionGroups.values()].flat()], labelOpts);
+    const allKnownPanes = [...livePanes, ...[...minionGroups.values()].flat()];
+    renderStalePanes(allKnownPanes, labelOpts);
+
+    if (agentMissionId !== state.selectedId) {
+      agentMissionId = state.selectedId;
+      seededAgentPanes = false;
+      seenAgentKeys.clear();
+      autoAgentKey.main = "";
+      autoAgentKey.second = "";
+      lastServerSlots = { main: undefined, second: undefined };
+    }
+    for (const sl of ["main", "second"]) {
+      if (state.serverSlots[sl] !== lastServerSlots[sl]) {
+        lastServerSlots[sl] = state.serverSlots[sl];
+        autoAgentKey[sl] = "";
+      }
+    }
 
     const keys = livePanes.map(paneOptionKey);
     const minionKeys = [...minionGroups.values()].flat().map(paneOptionKey);
+    const hasPaneKey = (k) => Boolean(k) && (keys.includes(k) || minionKeys.includes(k));
+    if (autoAgentKey.main && !hasPaneKey(autoAgentKey.main)) autoAgentKey.main = "";
+    if (autoAgentKey.second && !hasPaneKey(autoAgentKey.second)) autoAgentKey.second = "";
+
     // R44: the slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
     const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
     const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
@@ -1682,10 +1708,37 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const autoSecond = staying("second") || autoKeys.find((k) => k !== defaultMain) || "";
     const defaultSecond = keys.length > 1 ? keys[1] : autoSecond;
 
-    const mainKey =
-      savedMain === "__none__" ? "" : savedMain ? (keys.includes(savedMain) || minionKeys.includes(savedMain) ? savedMain : "") : defaultMain;
-    const secondKey =
-      savedSecond === "__none__" ? "" : savedSecond ? (keys.includes(savedSecond) || minionKeys.includes(savedSecond) ? savedSecond : "") : defaultSecond;
+    let mainKey = autoAgentKey.main ||
+      (savedMain === "__none__" ? "" : savedMain ? (hasPaneKey(savedMain) ? savedMain : "") : defaultMain);
+    let secondKey = autoAgentKey.second ||
+      (savedSecond === "__none__" ? "" : savedSecond ? (hasPaneKey(savedSecond) ? savedSecond : "") : defaultSecond);
+
+    // D78: any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app.
+    const allAgentPanes = allKnownPanes.filter(isAgentOpenedPane);
+    const newAgentPanes = [];
+    if (!seededAgentPanes) {
+      seededAgentPanes = true;
+      for (const p of allAgentPanes) seenAgentKeys.add(paneOptionKey(p));
+    } else {
+      for (const p of allAgentPanes) {
+        const k = paneOptionKey(p);
+        if (k && !seenAgentKeys.has(k)) {
+          seenAgentKeys.add(k);
+          newAgentPanes.push(p);
+        }
+      }
+    }
+    const findPaneByKey = (k) => (k ? allKnownPanes.find((p) => paneOptionKey(p) === k) ?? null : null);
+    for (const p of newAgentPanes) {
+      const k = paneOptionKey(p);
+      if (!mainKey || sameAppPane(findPaneByKey(mainKey), p)) {
+        mainKey = k;
+        autoAgentKey.main = k;
+      } else if (!secondKey || sameAppPane(findPaneByKey(secondKey), p)) {
+        secondKey = k;
+        autoAgentKey.second = k;
+      }
+    }
 
     await Promise.all([
       applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep),
@@ -2110,6 +2163,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function wirePaneControl(slot, picker, frame, emptyEl) {
     const commit = () => {
       const val = picker?.value || "";
+      autoAgentKey[slot] = "";
       if (state.canvasServer) {
         state.serverSlots = { ...state.serverSlots, [slot]: val };
         void postCanvas({ op: "slot", slot, key: val });

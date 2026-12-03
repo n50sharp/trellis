@@ -18,6 +18,33 @@ const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", block
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
 
 const FINISHED_SHOWN = 20; // R83: finished tasks on screen at once
+
+function isAgentOpenedPane(pane) {
+  return Boolean(pane && (pane.source === "mission_task" || pane.source === "agent"));
+}
+
+function paneOriginOf(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin.toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
+function sameAppPane(a, b) {
+  if (!a || !b) return false;
+  const oa = paneOriginOf(a.url) || paneOriginOf(a.origin) || paneOriginOf(a.app);
+  const ob = paneOriginOf(b.url) || paneOriginOf(b.origin) || paneOriginOf(b.app);
+  if (oa && ob) return oa === ob;
+  const appA = typeof a.app === "string" ? a.app.trim().toLowerCase() : "";
+  const appB = typeof b.app === "string" ? b.app.trim().toLowerCase() : "";
+  if (appA && appB) return appA === appB;
+  const titleA = typeof a.title === "string" ? a.title.trim().toLowerCase() : "";
+  const titleB = typeof b.title === "string" ? b.title.trim().toLowerCase() : "";
+  return Boolean(titleA && titleB && titleA === titleB);
+}
 const isFinished = (t) => t.state === "done" || t.state === "blocked";
 
 export function taskStateLabel(state) {
@@ -280,6 +307,8 @@ export function mountMinionOperate(opts = {}) {
   let selected = ""; // pane key; "" = nothing chosen yet
   let chosenNone = false;
   let paintedSig = "";
+  let seededAgentPanes = false;
+  const seenAgentKeys = new Set();
   let openApp = null;
   let tasks = [];
   let showOlder = false; // R83: false = at most FINISHED_SHOWN finished tasks on screen
@@ -472,6 +501,26 @@ export function mountMinionOperate(opts = {}) {
     if (data?.node_id) nodeId = data.node_id;
     for (const p of panes) if (!p.node_id) p.node_id = nodeId;
     await loadSharedCanvas();
+    const newAgentPanes = [];
+    if (!seededAgentPanes) {
+      seededAgentPanes = true;
+      for (const p of panes) if (isAgentOpenedPane(p)) seenAgentKeys.add(paneKey(p));
+    } else {
+      for (const p of panes) {
+        const k = paneKey(p);
+        if (isAgentOpenedPane(p) && k && !seenAgentKeys.has(k)) {
+          seenAgentKeys.add(k);
+          newAgentPanes.push(p);
+        }
+      }
+    }
+    for (const p of newAgentPanes) {
+      const current = selected ? panes.find((x) => paneKey(x) === selected) ?? null : null;
+      if (!selected || sameAppPane(current, p)) {
+        selected = paneKey(p);
+        chosenNone = false;
+      }
+    }
     paintCanvas();
   }
 

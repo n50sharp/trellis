@@ -523,6 +523,15 @@ export function mountLearn(doc, slot, ctx = {}) {
   async function refreshMode() {
     const id = ctx.missionId?.() ?? "";
     if (!doFetch || destroyed || !id) {
+      if (alwaysShow && doFetch && !destroyed) {
+        if (!loadedOnce) {
+          loadedOnce = true;
+          await refreshSkills();
+        }
+        await refreshApiStatus();
+        if (!destroyed) render();
+        return;
+      }
       if (st.mode !== "") {
         st.mode = "";
         render();
@@ -533,6 +542,13 @@ export function mountLearn(doc, slot, ctx = {}) {
       const data = await api(doFetch, MODE_URL(apiBase, id));
       await applyModeData(data);
     } catch {
+      if (alwaysShow && !destroyed) {
+        if (!loadedOnce) {
+          loadedOnce = true;
+          await refreshSkills();
+        }
+        await refreshApiStatus();
+      }
       // keep what is shown
       if (!destroyed) render();
     }
@@ -564,13 +580,34 @@ export function mountLearn(doc, slot, ctx = {}) {
 
   const isExtPane = (p) => p?.source === "browser_ext";
 
+  function ensureApiTimer() {
+    if (!startTimer || pollMs <= 0 || apiTimer !== null || destroyed) return;
+    apiTimer = startTimer(() => void refreshApiStatus().then(() => { if (!destroyed) render(); }), Math.min(pollMs, 2000));
+    if (typeof apiTimer === "object") apiTimer?.unref?.();
+  }
+
+  function ensureRecTimer() {
+    if (!startTimer || recTimer !== null || destroyed) return;
+    recTimer = startTimer(() => void pollRec(), 1000);
+    if (typeof recTimer === "object") recTimer?.unref?.();
+  }
+
   async function refreshApiStatus() {
     if (!doFetch || destroyed || !isVisible()) return;
     const pane = paneNow();
+    const hadApiRec = Boolean(st.apiRec);
     try {
       if (isExtPane(pane)) {
         const data = await api(doFetch, `${apiBase}/browser/learn/status?pane_id=${encodeURIComponent(pane.pane_id)}`);
         st.apiRec = data?.api?.learning && data?.api?.session ? { ...data.api.session, source: "browser_ext" } : null;
+        if (data?.rec?.recording && data?.rec?.session && !st.rec) {
+          const s = data.rec.session;
+          st.rec = { id: s.id, name: s.name, steps: s.steps ?? 0, secrets: s.secrets ?? 0, pane_id: pane.pane_id, source: "browser_ext", frame: pane.frame };
+          tellCanvas(s.id, true);
+          ensureRecTimer();
+        } else if (!data?.rec?.recording && st.rec && isExtPane(st.rec)) {
+          endStepRec();
+        }
       } else {
         const qs = pane?.pane_id ? `?pane_id=${encodeURIComponent(pane.pane_id)}` : "";
         const data = await api(doFetch, `${apiBase}/learn/api/status${qs}`);
@@ -578,7 +615,12 @@ export function mountLearn(doc, slot, ctx = {}) {
         const match = pane?.pane_id ? sessions.find((s) => s.pane_id === pane.pane_id) : sessions[0];
         st.apiRec = match || null;
       }
-      if (!st.apiRec) endApiTimer();
+      if (st.apiRec) {
+        ensureApiTimer();
+      } else {
+        endApiTimer();
+        if (hadApiRec) await refreshSkills();
+      }
     } catch {
       // keep current badge state
     }
@@ -775,6 +817,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     endRecTimer();
     if (endedId) tellCanvas(endedId, false);
     render();
+    if (endedId) void refreshSkills();
   }
 
   async function pollRec() {
@@ -856,17 +899,11 @@ export function mountLearn(doc, slot, ctx = {}) {
       const s = stepRes.value.session;
       st.rec = { id: s.id, name: s.name, steps: 0, secrets: 0, pane_id: pane.pane_id, ...(ext ? { source: "browser_ext" } : {}), frame: pane.frame };
       tellCanvas(s.id, true);
-      if (startTimer) {
-        recTimer = startTimer(() => void pollRec(), 1000);
-        if (typeof recTimer === "object") recTimer?.unref?.();
-      }
+      ensureRecTimer();
     }
     if (apiRes.status === "fulfilled") {
       st.apiRec = ext ? { ...apiRes.value.session, source: "browser_ext" } : apiRes.value.session;
-      if (startTimer && pollMs > 0 && apiTimer === null) {
-        apiTimer = startTimer(() => void refreshApiStatus().then(() => { if (!destroyed) render(); }), Math.min(pollMs, 2000));
-        if (typeof apiTimer === "object") apiTimer?.unref?.();
-      }
+      ensureApiTimer();
     }
 
     if (stepRes.status === "fulfilled" && apiRes.status === "fulfilled") {
