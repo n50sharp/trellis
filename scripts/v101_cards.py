@@ -20,7 +20,7 @@ F = "cd aux && pnpm install --frozen-lockfile && pnpm --workspace-concurrency=1 
 MTEST = f"{F} --filter @trellis/mission test && echo accept-ok"
 ALL = f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/browser-ext --filter @trellis/pane test && echo accept-ok"
 LTEST = f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/browser-ext test && echo accept-ok"
-ROW = "Read the owner's words and the cause found so far: grep -n -E '^\\\\| ({ids}) ' CHANGELOG.md."
+ROW = "Read the owner's words and the cause found so far: grep -n -E '^[|] ({ids}) ' CHANGELOG.md."
 BRIDGE = ("A new static/*.test.mjs needs a one-line bridge src/ui/<name>.static.test.ts (the package test glob runs only "
           "src/**/*.test.ts), like src/ui/d66.static.test.ts. Tests that already exist outside your owns and assert old behaviour: "
           "list them in your notes instead of leaving them red.")
