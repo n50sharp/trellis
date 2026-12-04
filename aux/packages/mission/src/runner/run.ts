@@ -194,6 +194,25 @@ export function appKeyOf(app: RunnerApp): string {
   return app.source === "web" ? app.origin : `desktop:${app.command}`;
 }
 
+const SENSITIVE_STEP_RE = /\b(save|saving|send|sending|delete|deleting|buy|buying|purchase|purchasing|upload|uploading)\b/i;
+
+/** R112c: true when any step in the task saves, sends, deletes, buys or uploads (still asks even after plan approval). */
+export function taskNeedsStepApproval(body: Body): boolean {
+  const texts: string[] = [];
+  const steps = strList(body["steps"]);
+  if (steps.length > 0) texts.push(...steps);
+  else {
+    const inst = str(body["instruction"]) ?? str(body["text"]);
+    if (inst) texts.push(inst);
+  }
+  const meta = Array.isArray(body["steps_meta"]) ? (body["steps_meta"] as Array<Record<string, unknown>>) : [];
+  for (const m of meta) {
+    if (typeof m?.instruction === "string") texts.push(m.instruction);
+    if (typeof m?.goal === "string") texts.push(m.goal);
+  }
+  return texts.some((t) => SENSITIVE_STEP_RE.test(t));
+}
+
 export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Array<{ pane_id: string; app: string }> = []): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const objective = str(body["objective"]) ?? str(run.task["objective"]);
@@ -281,7 +300,10 @@ export class MissionRunner {
     // `mode` (stamped at fan-out) is the fallback, so a queued task still follows an owner who switched to Apprentice meanwhile.
     const mode = runApprovals.modeOf(mission_id) ?? str(body["mode"]);
     if (needsRunApproval(mode)) {
-      if ((await this.#approval(task, mission_id, body, mode!)) === "deny") return { block: BLOCK_OWNER_DENIED };
+      const planApproved = body["plan_approved"] === true;
+      if (!planApproved || taskNeedsStepApproval(body)) {
+        if ((await this.#approval(task, mission_id, body, mode!)) === "deny") return { block: BLOCK_OWNER_DENIED };
+      }
     } else this.#approved.delete(mission_id);
     const chatWork = body["chat_work"] === true; // R50: work taken from Agent Chat has no planned app; the agent opens what it needs
     const cleanup = body["cleanup"] === true; // R68: a clean-up step opens no app

@@ -78,6 +78,12 @@ export interface PlanStep {
   app_origin?: string;
   criterion_refs?: number[];
   task_id?: string;
+  goal?: string;
+  done_when?: string;
+  kind?: "once" | "watch";
+  every_s?: number;
+  for_min?: number;
+  way_hint?: "direct" | "agent" | { skill: string; inputs: Record<string, string> };
 }
 
 export interface MissionPlan {

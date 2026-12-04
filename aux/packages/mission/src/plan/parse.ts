@@ -37,6 +37,12 @@ export interface MissionStepRow {
   app_id?: string | null;
   instruction: string;
   criterion_refs?: number[];
+  goal?: string;
+  done_when?: string;
+  kind?: "once" | "watch";
+  every_s?: number;
+  for_min?: number;
+  way_hint?: "direct" | "agent" | { skill: string; inputs: Record<string, string> };
 }
 
 /** What plan/ needs from the T102 mission store (`Missions` fits). */

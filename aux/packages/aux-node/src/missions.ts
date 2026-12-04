@@ -666,15 +666,43 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       return node;
     }
   };
+  const planAndPost = async (missionId: string): Promise<void> => {
+    const runTurn = ctx.runTurn;
+    if (!runTurn) return;
+    const out = await planMission({ ...(planDeps as never), runTurn, planned_by: "overlord" }, missionId);
+    if (out.state === "planned" && ctx.chatApprovals?.postPlan) {
+      const { mission, tasks: rows } = missions.get({ mission_id: missionId });
+      ctx.chatApprovals.postPlan({
+        mission_id: missionId,
+        revision: mission.plan_revision,
+        title: mission.name || mission.objective || mission.text,
+        steps: [...rows].sort((a, b) => a.step_no - b.step_no),
+      });
+    }
+  };
+  ctx.chatApprovals?.setPlanHandler?.(async ({ mission_id, decision, by, note }) => {
+    const actor = by ? (by.startsWith("human:") ? by : `human:${by}`) : "owner";
+    if (decision === "approve") {
+      await missionStart(planDeps as never, { mission_id, by: actor, plan_approved: true });
+      return;
+    }
+    if (decision === "change") {
+      const cur = missions.get({ mission_id }).mission;
+      const nextText = `${cur.text}\n\nOwner change: ${note ?? ""}`.trim();
+      await missions.update({ mission_id, text: nextText, by: actor });
+      await planAndPost(mission_id);
+      return;
+    }
+    await missions.archive({ mission_id, by: actor, reason: "cancelled by owner" });
+  });
   const web: MissionWebService = {
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => withBlock(m as never)) as never,
     async createMission(input, actor) {
       try {
         const created = await missions.create({ text: input.text, name: input.name, fields: input.fields as never, by: actor });
         // Spec 009: create -> the overlord agent plans (mission_planned) -> owner reviews -> start. Fire and forget.
-        const runTurn = ctx.runTurn;
         const id = (created as { mission?: { mission_id?: string } }).mission?.mission_id;
-        if (runTurn && id) planMission({ ...(planDeps as never), runTurn, planned_by: "overlord" }, id).catch(onError);
+        if (id) planAndPost(id).catch(onError);
         return created as never;
       } catch (err) {
         return webErr(err);
@@ -851,9 +879,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       // D29: save the setup page's edits. A planned mission goes back to draft, so the planner runs again (as after create).
       try {
         const updated = await missions.update({ mission_id: missionId, ...input, by: actor } as never);
-        const runTurn = ctx.runTurn;
-        if (runTurn && (updated as { mission?: { state?: string } }).mission?.state === "draft") {
-          planMission({ ...(planDeps as never), runTurn, planned_by: "overlord" }, missionId).catch(onError);
+        if ((updated as { mission?: { state?: string } }).mission?.state === "draft") {
+          planAndPost(missionId).catch(onError);
         }
         return updated as never;
       } catch (err) {

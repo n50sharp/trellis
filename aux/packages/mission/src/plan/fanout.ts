@@ -42,6 +42,8 @@ export interface PlanEditParams {
 export interface StartParams {
   mission_id: string;
   by?: string;
+  /** R112c: true when started by approving the plan in Agent Chat (covers look-and-click steps). */
+  plan_approved?: boolean;
 }
 
 export interface StartedStep {
@@ -112,10 +114,23 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
   for (const row of ordered) groups.set(row.assignee, [...(groups.get(row.assignee) ?? []), row]);
   for (const [assignee, list] of groups) groups.set(assignee, [...list.filter((r) => !isCleanupStep(r.instruction)), ...list.filter((r) => isCleanupStep(r.instruction))]);
 
-  const trustOf = (assignee: string): Record<string, unknown> => {
+    const trustOf = (assignee: string): Record<string, unknown> => {
     const minion = assignee.startsWith("minion:") ? assignee.slice("minion:".length) : undefined;
-    return deps.modes ? { mode: deps.modes.effective(mission_id, minion), sop_allow: deps.modes.allow(mission_id, minion) } : {};
+    return {
+      ...(deps.modes ? { mode: deps.modes.effective(mission_id, minion), sop_allow: deps.modes.allow(mission_id, minion) } : {}),
+      ...(params.plan_approved === true ? { plan_approved: true } : {}),
+    };
   };
+  const stepMetaOf = (r: MissionStepRow): Record<string, unknown> => ({
+    step_no: r.step_no,
+    instruction: r.instruction,
+    ...(r.goal !== undefined ? { goal: r.goal } : {}),
+    ...(r.done_when !== undefined ? { done_when: r.done_when } : {}),
+    ...(r.kind !== undefined ? { kind: r.kind } : {}),
+    ...(r.every_s !== undefined ? { every_s: r.every_s } : {}),
+    ...(r.for_min !== undefined ? { for_min: r.for_min } : {}),
+    ...(r.way_hint !== undefined ? { way_hint: r.way_hint } : {}),
+  });
   const create = async (title: string, body: Record<string, unknown>, assignee: string, key: string, app_origin: string) =>
     deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify(body), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin) });
 
@@ -129,14 +144,30 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     const hasWork = list.some((r) => !isCleanupStep(r.instruction));
     if (hasCleanup) cleaned.add(assignee);
     const key = stepKey(mission_id, Math.min(...list.map((r) => r.step_no)));
+    const hasMeta = list.some(
+      (r) =>
+        r.goal !== undefined ||
+        r.done_when !== undefined ||
+        r.kind !== undefined ||
+        r.every_s !== undefined ||
+        r.for_min !== undefined ||
+        r.way_hint !== undefined,
+    );
+    const metaField = hasMeta ? { steps_meta: list.map(stepMetaOf) } : {};
     let res;
     if (list.length === 1) {
-      res = await create(`${mission_id} step ${first.step_no}: ${first.instruction.slice(0, 80)}`, { mission_id, app_origin, instruction: first.instruction, ...(isCleanupStep(first.instruction) ? { cleanup: true } : {}), ...trustOf(assignee) }, assignee, key, app_origin);
+      res = await create(
+        `${mission_id} step ${first.step_no}: ${first.instruction.slice(0, 80)}`,
+        { mission_id, app_origin, instruction: first.instruction, ...metaField, ...(isCleanupStep(first.instruction) ? { cleanup: true } : {}), ...trustOf(assignee) },
+        assignee,
+        key,
+        app_origin,
+      );
     } else {
       const steps = list.map((r) => r.instruction);
       res = await create(
         `${mission_id} steps ${list.map((r) => r.step_no).sort((a, b) => a - b).join(", ")}: ${first.instruction.slice(0, 60)}`,
-        { mission_id, app_origin, instruction: ORDERED_STEPS_INSTRUCTION, steps, ...(hasCleanup && hasWork ? { cleanup_last: true } : {}), ...(hasCleanup && !hasWork ? { cleanup: true } : {}), ...trustOf(assignee) },
+        { mission_id, app_origin, instruction: ORDERED_STEPS_INSTRUCTION, steps, ...metaField, ...(hasCleanup && hasWork ? { cleanup_last: true } : {}), ...(hasCleanup && !hasWork ? { cleanup: true } : {}), ...trustOf(assignee) },
         assignee,
         key,
         app_origin,
@@ -164,6 +195,12 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
         assignee: r.assignee,
         ...(r.app_origin ? { app_origin: r.app_origin } : {}),
         ...(r.app_id ? { app_id: r.app_id } : {}),
+        ...(r.goal !== undefined ? { goal: r.goal } : {}),
+        ...(r.done_when !== undefined ? { done_when: r.done_when } : {}),
+        ...(r.kind !== undefined ? { kind: r.kind } : {}),
+        ...(r.every_s !== undefined ? { every_s: r.every_s } : {}),
+        ...(r.for_min !== undefined ? { for_min: r.for_min } : {}),
+        ...(r.way_hint !== undefined ? { way_hint: r.way_hint } : {}),
         criterion_refs: r.criterion_refs ?? [],
         task_id: ids.get(r.step_no),
       })),

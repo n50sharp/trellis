@@ -8,7 +8,7 @@
 
 import { canTransition, isMissionState } from "./states.ts";
 import type { MissionRole } from "./ui_fields.ts";
-import type { AppRecord, MissionEdit, MissionStore, ModeSop, MissionTask, TimeWindow } from "./store.ts";
+import type { AppRecord, MissionEdit, MissionStore, ModeSop, MissionTask, StepWayHint, TimeWindow } from "./store.ts";
 
 export { canTransition } from "./states.ts";
 
@@ -118,7 +118,21 @@ function stepRow(s: unknown): Omit<MissionTask, "mission_id"> {
     app_id ??= app.app_id;
     if (app.source === "web" && app.origin) app_origin ??= app.origin;
   }
-  return { step_no: st.step_no, task_id: str(st, "task_id") ?? null, assignee, app_id, app_origin, app, instruction };
+  return {
+    step_no: st.step_no,
+    task_id: str(st, "task_id") ?? null,
+    assignee,
+    app_id,
+    app_origin,
+    app,
+    instruction,
+    ...(str(st, "goal") !== undefined ? { goal: str(st, "goal")! } : {}),
+    ...(str(st, "done_when") !== undefined ? { done_when: str(st, "done_when")! } : {}),
+    ...(st.kind === "once" || st.kind === "watch" ? { kind: st.kind } : {}),
+    ...(typeof st.every_s === "number" && Number.isFinite(st.every_s) ? { every_s: st.every_s } : {}),
+    ...(typeof st.for_min === "number" && Number.isFinite(st.for_min) ? { for_min: st.for_min } : {}),
+    ...(st.way_hint !== undefined ? { way_hint: st.way_hint as StepWayHint } : {}),
+  };
 }
 
 export class MissionProjection {

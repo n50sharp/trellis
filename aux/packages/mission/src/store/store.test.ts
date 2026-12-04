@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { CoreError, type LedgerAppendEventInput, type LedgerAppendReceipt } from "@trellis/aux-sdk";
 import { MissionStore } from "./store.ts";
 import { MissionProjection, canTransition, type MissionEvent } from "./projection.ts";
@@ -307,6 +308,114 @@ test("delete removes the mission from list and includeArchived, keeps a mission_
   });
 });
 
+test("R112a/R112c: a planned step with goal, done_when, kind, every_s, for_min and way_hint reads back with them", async () => {
+  await withApi(async (api, core, dir) => {
+    const { mission: m } = await api.create({ text: "track any aircraft leaving Changi" });
+    await api.record("mission_planned", {
+      mission_id: m.mission_id,
+      revision: 1,
+      steps: [
+        {
+          step_no: 1,
+          instruction: "Go to Changi Airport",
+          assignee: "minion:ryzen",
+          app_origin: "https://map.example.test",
+          goal: "Centre the map on Changi Airport",
+          done_when: "The map's place readout shows Changi",
+          kind: "once",
+          way_hint: { skill: "Go to [place]", inputs: { place: "Changi Airport" } },
+        },
+        {
+          step_no: 2,
+          instruction: "Follow the selected aircraft for 10 minutes",
+          assignee: "minion:ryzen",
+          app_origin: "https://map.example.test",
+          goal: "Watch the aircraft leaving Changi",
+          done_when: "Its details panel shows a fresh position at each check",
+          kind: "watch",
+          every_s: 30,
+          for_min: 10,
+          way_hint: "direct",
+        },
+      ],
+      by: "overlord",
+    });
+    const got = api.get({ mission_id: m.mission_id });
+    assert.equal(got.tasks.length, 2);
+    assert.equal(got.tasks[0]!.goal, "Centre the map on Changi Airport");
+    assert.equal(got.tasks[0]!.done_when, "The map's place readout shows Changi");
+    assert.equal(got.tasks[0]!.kind, "once");
+    assert.equal(got.tasks[0]!.every_s, undefined);
+    assert.equal(got.tasks[0]!.for_min, undefined);
+    assert.deepEqual(got.tasks[0]!.way_hint, { skill: "Go to [place]", inputs: { place: "Changi Airport" } });
+    assert.equal(got.tasks[1]!.goal, "Watch the aircraft leaving Changi");
+    assert.equal(got.tasks[1]!.done_when, "Its details panel shows a fresh position at each check");
+    assert.equal(got.tasks[1]!.kind, "watch");
+    assert.equal(got.tasks[1]!.every_s, 30);
+    assert.equal(got.tasks[1]!.for_min, 10);
+    assert.equal(got.tasks[1]!.way_hint, "direct");
+    const rebuilt = new MissionStore(join(dir, "rebuilt-r112.db"));
+    try {
+      new MissionProjection(rebuilt).rebuild(core.events);
+      assert.deepEqual(rebuilt.dump(), api.store.dump());
+    } finally {
+      rebuilt.close();
+    }
+  });
+});
+
+test("R112c: migrating an older mission_tasks table without spec_json keeps existing rows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mission-mig-"));
+  const dbPath = join(dir, "old.db");
+  const raw = new DatabaseSync(dbPath);
+  raw.exec(`
+    CREATE TABLE missions (
+      mission_id TEXT PRIMARY KEY,
+      text TEXT NOT NULL,
+      objective TEXT,
+      success_criteria TEXT NOT NULL DEFAULT '[]',
+      scope TEXT,
+      area_asset TEXT,
+      apps TEXT NOT NULL DEFAULT '[]',
+      time_window TEXT,
+      constraints TEXT NOT NULL DEFAULT '[]',
+      interests TEXT NOT NULL DEFAULT '[]',
+      sub_objectives TEXT NOT NULL DEFAULT '[]',
+      roles TEXT NOT NULL DEFAULT '[]',
+      state TEXT NOT NULL,
+      plan_revision INTEGER NOT NULL DEFAULT 0,
+      planned_by TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE mission_tasks (
+      mission_id TEXT NOT NULL,
+      step_no INTEGER NOT NULL,
+      task_id TEXT,
+      assignee TEXT NOT NULL,
+      app_id TEXT,
+      app_origin TEXT,
+      app_json TEXT,
+      instruction TEXT NOT NULL,
+      PRIMARY KEY (mission_id, step_no)
+    );
+    INSERT INTO missions(mission_id, text, state, created_at, updated_at) VALUES ('m-old', 'old mission', 'planned', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+    INSERT INTO mission_tasks(mission_id, step_no, task_id, assignee, app_id, app_origin, app_json, instruction) VALUES ('m-old', 1, 't-1', 'minion:ryzen', NULL, 'https://a.test', NULL, 'old step');
+  `);
+  raw.close();
+  const store = new MissionStore(dbPath);
+  try {
+    const tasks = store.tasks("m-old");
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]!.instruction, "old step");
+    assert.equal(tasks[0]!.task_id, "t-1");
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("delete also removes the mission's plan steps and modes, and a running mission is refused", async () => {
   await withApi(async (api) => {
     const { mission: a } = await api.create({ text: "planned then deleted" });
@@ -374,3 +483,4 @@ test("archive works for a mission stuck in judging: it moves to failed, then is 
     }
   });
 });
+

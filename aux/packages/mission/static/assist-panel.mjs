@@ -97,9 +97,10 @@ function whoWords(by) {
 
 /** R80: the line under an approval message: the choice with who and when, or that the request ran out of time (same message). */
 function approvalNote(a, nowMs) {
-  if (a.state === "approved" || a.state === "denied") {
+  if (a.state === "approved" || a.state === "denied" || a.state === "changed" || (a.state === "cancelled" && a.decided_at)) {
     const t = clock(a.decided_at);
-    return t ? `${a.state === "approved" ? "Approved" : "Denied"} by ${whoWords(a.decided_by)} at ${t}` : "";
+    const verb = a.state === "approved" ? "Approved" : a.state === "changed" ? "Change requested" : a.state === "cancelled" ? "Cancelled" : "Denied";
+    return t ? `${verb} by ${whoWords(a.decided_by)} at ${t}` : "";
   }
   if (a.state === "pending" && !a.late && a.expires_at) {
     const ms = Date.parse(a.expires_at);
@@ -432,17 +433,65 @@ export function mountAssist(el, opts = {}) {
       if (msg.approval.state === "pending") {
         const row = node(doc, "div", "assist-approval-actions");
         const busy = deciding.has(msg.approval.request_id);
-        for (const [decision, label, cls] of [["approve", "Approve", "assist-approve"], ["deny", "Deny", "assist-deny"]]) {
-          const b = node(doc, "button", `btn ${cls}`, label);
-          b.type = "button";
-          b.disabled = busy;
-          b.addEventListener("click", (ev) => {
+        if (msg.approval.kind === "plan") {
+          const approveBtn = node(doc, "button", "btn assist-approve", "Approve");
+          approveBtn.type = "button";
+          approveBtn.disabled = busy;
+          approveBtn.addEventListener("click", (ev) => {
             ev.preventDefault?.();
-            void decideApproval(msg, decision);
+            void decideApproval(msg, "approve");
           });
-          row.append(b);
+          const changeBtn = node(doc, "button", "btn assist-change", "Change");
+          changeBtn.type = "button";
+          changeBtn.disabled = busy;
+          const cancelBtn = node(doc, "button", "btn assist-cancel", "Cancel");
+          cancelBtn.type = "button";
+          cancelBtn.disabled = busy;
+          cancelBtn.addEventListener("click", (ev) => {
+            ev.preventDefault?.();
+            void decideApproval(msg, "cancel");
+          });
+          row.append(approveBtn, changeBtn, cancelBtn);
+          item.append(row);
+
+          const changeForm = node(doc, "form", "assist-change-form");
+          changeForm.hidden = true;
+          const changeInput = doc.createElement("input");
+          changeInput.type = "text";
+          changeInput.className = "assist-change-input";
+          changeInput.placeholder = "What should change?";
+          const sendBtn = node(doc, "button", "btn assist-change-send", "Send");
+          sendBtn.type = "submit";
+          sendBtn.disabled = busy;
+          changeForm.append(changeInput, sendBtn);
+          changeBtn.addEventListener("click", (ev) => {
+            ev.preventDefault?.();
+            changeForm.hidden = !changeForm.hidden;
+            if (!changeForm.hidden) changeInput.focus?.();
+          });
+          changeForm.addEventListener("submit", (ev) => {
+            ev.preventDefault?.();
+            const note = String(changeInput.value || "").trim();
+            if (!note) {
+              errorLine.textContent = "Please say what should change.";
+              return;
+            }
+            void decideApproval(msg, "change", note);
+          });
+          item.append(changeForm);
+        } else {
+          for (const [decision, label, cls] of [["approve", "Approve", "assist-approve"], ["deny", "Deny", "assist-deny"]]) {
+            const b = node(doc, "button", `btn ${cls}`, label);
+            b.type = "button";
+            b.disabled = busy;
+            b.addEventListener("click", (ev) => {
+              ev.preventDefault?.();
+              void decideApproval(msg, decision);
+            });
+            row.append(b);
+          }
+          item.append(row);
         }
-        item.append(row);
       }
     }
 
@@ -512,8 +561,8 @@ export function mountAssist(el, opts = {}) {
     updateSend();
   }
 
-  /** Approve / Deny of an approval message: the core canvas route first, the node-local /assist/approval as fallback. */
-  async function decideApproval(msg, decision) {
+  /** Approve / Deny / Change / Cancel of an approval message: the core canvas route first, the node-local /assist/approval as fallback. */
+  async function decideApproval(msg, decision, note) {
     const id = msg.approval?.request_id;
     if (!id || !doFetch || deciding.has(id)) return;
     deciding.add(id);
@@ -523,11 +572,11 @@ export function mountAssist(el, opts = {}) {
       // The owner's decision goes first through the core canvas route (it decides as human:<login>, the only
       // principal the core lets decide an approval; the node's own aux socket is refused). Where the page has no
       // such route (a bare minion page: 404, or 405 for a POST to an unknown path) the node-local route is the fallback.
-      const state = decision === "approve" ? "approved" : "denied";
+      const state = decision === "approve" ? "approved" : decision === "change" ? "changed" : decision === "cancel" ? "cancelled" : "denied";
       const body = { decision };
       if (msg.approval.node) body.node = msg.approval.node;
-      // R80: run:<n> (an Apprentice task, a Learn API session) is this node's own approval, not a core one: the node route decides it.
-      const nodeOwn = String(id).startsWith("run:");
+      // R80 / R112c: run:<n> and plan:<id> are this node's own approvals, not core ones: the node route decides them.
+      const nodeOwn = String(id).startsWith("run:") || String(id).startsWith("plan:");
       const canvas = nodeOwn ? { ok: false, status: 404 } : await doFetch(`/canvas/approvals/${encodeURIComponent(id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -543,7 +592,7 @@ export function mountAssist(el, opts = {}) {
         const res = await doFetch(`${base}/assist/approval`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ request_id: id, decision }),
+          body: JSON.stringify({ request_id: id, decision, ...(note ? { note } : {}) }),
         });
         if (!res.ok) {
           const errBody = await res.json().catch(() => null);
@@ -986,6 +1035,8 @@ export function mountAssist(el, opts = {}) {
     return state === "pending" ? `I need your approval to do this: ${what}.`
       : state === "approved" ? `Approved: ${what}.`
       : state === "denied" ? `Denied: ${what}. I did not run it.`
+      : state === "changed" ? `Changing the plan: ${what}.` // R112c review: a plan the owner asked to change
+      : state === "cancelled" ? `Cancelled: ${what}. Nothing was run.`
       : `The approval expired before it was used, so I did not run: ${what}.`;
   }
 

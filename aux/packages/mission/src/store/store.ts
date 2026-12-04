@@ -77,6 +77,8 @@ export interface Mission {
   updated_at: string;
 }
 
+export type StepWayHint = "direct" | "agent" | { skill: string; inputs: Record<string, string> };
+
 export interface MissionTask {
   mission_id: string;
   step_no: number;
@@ -87,6 +89,12 @@ export interface MissionTask {
   app_origin: string | null;
   app: AppRecord | null;
   instruction: string;
+  goal?: string;
+  done_when?: string;
+  kind?: "once" | "watch";
+  every_s?: number;
+  for_min?: number;
+  way_hint?: StepWayHint;
 }
 
 const BASE_SQL = `
@@ -150,6 +158,7 @@ CREATE TABLE IF NOT EXISTS mission_tasks (
   app_origin TEXT,
   app_json TEXT,
   instruction TEXT NOT NULL,
+  spec_json TEXT,
   PRIMARY KEY (mission_id, step_no)
 );
 CREATE INDEX IF NOT EXISTS mission_tasks_task ON mission_tasks(task_id);
@@ -212,6 +221,7 @@ function toMission(r: Row): Mission {
 }
 
 function toMissionTask(r: Row): MissionTask {
+  const spec = json<Record<string, unknown> | null>(r.spec_json, null);
   return {
     mission_id: String(r.mission_id),
     step_no: Number(r.step_no),
@@ -221,6 +231,12 @@ function toMissionTask(r: Row): MissionTask {
     app_origin: strOrNull(r.app_origin),
     app: json(r.app_json, null),
     instruction: String(r.instruction),
+    ...(typeof spec?.goal === "string" ? { goal: spec.goal } : {}),
+    ...(typeof spec?.done_when === "string" ? { done_when: spec.done_when } : {}),
+    ...(spec?.kind === "once" || spec?.kind === "watch" ? { kind: spec.kind } : {}),
+    ...(typeof spec?.every_s === "number" ? { every_s: spec.every_s } : {}),
+    ...(typeof spec?.for_min === "number" ? { for_min: spec.for_min } : {}),
+    ...(spec?.way_hint !== undefined ? { way_hint: spec.way_hint as StepWayHint } : {}),
   };
 }
 
@@ -308,6 +324,8 @@ export class MissionStore {
     ] as const) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE missions ADD COLUMN ${c} ${ddl}`);
     }
+    const taskCols = (this.db.prepare("PRAGMA table_info(mission_tasks)").all() as Row[]).map((c) => String(c.name));
+    if (!taskCols.includes("spec_json")) this.db.exec("ALTER TABLE mission_tasks ADD COLUMN spec_json TEXT");
     this.db.exec(MIGRATED_INDEX_SQL);
   }
 
@@ -477,11 +495,28 @@ export class MissionStore {
     );
     this.stmt("DELETE FROM mission_tasks WHERE mission_id = ?").run(missionId);
     const ins = this.stmt(
-      `INSERT INTO mission_tasks(mission_id, step_no, task_id, assignee, app_id, app_origin, app_json, instruction)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO mission_tasks(mission_id, step_no, task_id, assignee, app_id, app_origin, app_json, instruction, spec_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const s of steps) {
-      ins.run(missionId, s.step_no, s.task_id, s.assignee, s.app_id, s.app_origin, s.app ? JSON.stringify(s.app) : null, s.instruction);
+      const spec: Record<string, unknown> = {};
+      if (s.goal !== undefined) spec.goal = s.goal;
+      if (s.done_when !== undefined) spec.done_when = s.done_when;
+      if (s.kind !== undefined) spec.kind = s.kind;
+      if (s.every_s !== undefined) spec.every_s = s.every_s;
+      if (s.for_min !== undefined) spec.for_min = s.for_min;
+      if (s.way_hint !== undefined) spec.way_hint = s.way_hint;
+      ins.run(
+        missionId,
+        s.step_no,
+        s.task_id,
+        s.assignee,
+        s.app_id,
+        s.app_origin,
+        s.app ? JSON.stringify(s.app) : null,
+        s.instruction,
+        Object.keys(spec).length > 0 ? JSON.stringify(spec) : null,
+      );
     }
   }
 

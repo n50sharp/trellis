@@ -15,7 +15,37 @@ import type http from "node:http";
 
 import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals } from "../trust/run_approvals.ts";
 
-export type ChatApprovalState = "pending" | "approved" | "denied" | "expired" | "timeout" | "cancelled";
+export type ChatApprovalState = "pending" | "approved" | "denied" | "changed" | "expired" | "timeout" | "cancelled";
+export type ChatApprovalDecision = "approve" | "deny" | "change" | "cancel";
+
+export interface PlanApprovalStep {
+  step_no: number;
+  instruction: string;
+  assignee: string;
+  app_id?: string | null;
+  app_origin?: string | null;
+  app?: { name?: string | null; origin?: string | null; app_id?: string | null } | string | null;
+  goal?: string;
+  done_when?: string;
+  kind?: "once" | "watch";
+  every_s?: number;
+  for_min?: number;
+}
+
+export interface PlanApprovalInput {
+  mission_id: string;
+  revision: number;
+  title?: string;
+  steps: PlanApprovalStep[];
+}
+
+export type PlanDecisionHandler = (p: {
+  mission_id: string;
+  revision: number;
+  decision: "approve" | "change" | "cancel";
+  by?: string;
+  note?: string;
+}) => void | Promise<void>;
 
 /** What the pane controller reports (pane/src/controller/owner_turns.ts ApprovalNotice, structurally). */
 export interface ApprovalNoticeIn {
@@ -51,6 +81,9 @@ export interface ChatApproval {
   decided_at?: string;
   /** R80: ISO time the agent stops waiting; absent for a run / Learn API approval (it waits until the owner answers). */
   expires_at?: string;
+  /** R112c: mission and plan revision for a plan approval message. */
+  mission_id?: string;
+  revision?: number;
 }
 
 /** A chat message that carries an approval; the Agent Chat panel draws Approve / Deny on a pending one. */
@@ -78,7 +111,11 @@ export interface ChatApprovals {
   /** One message per approval, oldest first. */
   messages(): ChatApprovalMessage[];
   /** Approve or deny a pending approval: asks the core, answers the new state. */
-  decide(requestId: string, decision: "approve" | "deny", by?: string): Promise<{ request_id: string; state: ChatApprovalState }>;
+  decide(requestId: string, decision: ChatApprovalDecision, by?: string, note?: string): Promise<{ request_id: string; state: ChatApprovalState; decided_by?: string; decided_at?: string }>;
+  /** R112c: post the mission's plan as one plain approval message with Approve / Change / Cancel. */
+  postPlan(p: PlanApprovalInput): ChatApprovalMessage;
+  /** R112c: wire the handler that runs on Approve / Change / Cancel for a plan approval. */
+  setPlanHandler(fn: PlanDecisionHandler): void;
   /** A waiting action on this node asks to hear the owner's decision made here (terminal OK, D14); absent when the node has none. */
   watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
   /** R111b: the requests still waiting for the owner, with what each waits on (the clean-up finder checks that it still exists). */
@@ -97,8 +134,37 @@ export interface ChatApprovalsDeps {
   watch?: (requestId: string) => { done: Promise<"approve" | "deny">; stop(): void };
   /** The owner answered a request the agent had stopped waiting for: tell the agent (for example to try again). Never throws into the chat. */
   onLate?: (a: ChatApproval, decision: "approve" | "deny") => void | Promise<void>;
+  /** R112c: called when the owner clicks Approve / Change / Cancel on a plan approval message. */
+  onPlanDecision?: PlanDecisionHandler;
   now?: () => Date;
   max?: number;
+}
+
+function machineWords(assignee: string): string {
+  if (assignee.startsWith("minion:")) return assignee.slice("minion:".length);
+  if (assignee.startsWith("capability:")) return `any ${assignee.slice("capability:".length)} machine`;
+  return assignee;
+}
+
+function appWords(s: PlanApprovalStep): string {
+  if (s.app && typeof s.app === "object" && s.app.name) return s.app.name;
+  if (typeof s.app === "string" && s.app) return s.app;
+  return s.app_origin || s.app_id || "";
+}
+
+/** R112c: plain-words summary of a planned mission for the Agent Chat approval message. */
+export function formatPlanSummary(p: PlanApprovalInput): string {
+  const head = `Plan for ${p.title ? p.title.trim().slice(0, 80) : p.mission_id} (${p.steps.length} step${p.steps.length === 1 ? "" : "s"}):`;
+  const lines = [...p.steps]
+    .sort((a, b) => a.step_no - b.step_no)
+    .map((s, i) => {
+      const app = appWords(s);
+      const where = `on ${machineWords(s.assignee)}${app ? `, ${app}` : ""}`;
+      const done = s.done_when || s.goal || s.instruction;
+      const watch = s.kind === "watch" && typeof s.for_min === "number" ? `; watch every ${s.every_s ?? 30} s for ${s.for_min} min` : "";
+      return `${s.step_no || i + 1}. ${s.instruction} (${where}) — done when: ${done}${watch}`;
+    });
+  return [head, ...lines].join("\n");
 }
 
 function words(a: ChatApproval): string {
@@ -108,6 +174,22 @@ function words(a: ChatApproval): string {
 /** The text of the message for the state it is in. */
 export function approvalText(a: ChatApproval): string {
   const what = words(a);
+  if (a.kind === "plan") {
+    const title = what.split("\n")[0] || what;
+    switch (a.state) {
+      case "pending":
+        return `${what}\n\nApprove to run, Change to revise, or Cancel to stop.`;
+      case "approved":
+        return `Approved: ${title} Running now.`;
+      case "changed":
+        return `Change requested: ${title} Re-planning.`;
+      case "cancelled":
+      case "denied":
+        return `Cancelled: ${title} Mission ended.`;
+      default:
+        return what;
+    }
+  }
   switch (a.state) {
     case "pending":
       if (a.late) return `I still need your approval to do this: ${what}. I stopped waiting, so nothing has run. This stays open until you answer or the run is stopped.`;
@@ -117,6 +199,8 @@ export function approvalText(a: ChatApproval): string {
       return a.late ? `Approved: ${what}. I had stopped waiting, so it has not run yet. Ask me to try again.` : `Approved: ${what}.`;
     case "denied":
       return `Denied: ${what}. I did not run it.`;
+    case "changed":
+      return `Change requested: ${what}.`;
     case "cancelled":
       return `Cancelled: the run was stopped, so I did not run: ${what}.`;
     // never shown as an ending: createChatApprovals keeps these open (late); kept for a message built by older callers
@@ -153,6 +237,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   const max = deps.max ?? 50;
   const items = new Map<string, { at: string; a: ChatApproval; pane_id?: string }>();
   const subs = new Set<(n: ApprovalNoticeIn) => void>();
+  let planHandler: PlanDecisionHandler | undefined = deps.onPlanDecision;
 
   const message = (id: string, e: { at: string; a: ChatApproval }): ChatApprovalMessage => ({ msg_id: `ap-${id}`, role: "agent", text: approvalText(e.a), at: e.at, approval: { ...e.a } });
   const decidedNow = (by?: string): { decided_at: string; decided_by?: string } => ({ decided_at: now().toISOString(), ...(by ? { decided_by: by } : {}) });
@@ -227,11 +312,40 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       }
       return n;
     },
-    async decide(requestId, decision, by) {
-      if (decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
+    setPlanHandler(fn) {
+      planHandler = fn;
+    },
+    postPlan(p) {
+      const request_id = `plan:${p.mission_id}:r${p.revision}`;
+      for (const [, entry] of items) {
+        if (entry.a.kind === "plan" && entry.a.mission_id === p.mission_id && entry.a.state === "pending") {
+          entry.a = { ...entry.a, state: "cancelled" };
+        }
+      }
+      const a: ChatApproval = {
+        request_id,
+        state: "pending",
+        label: "",
+        summary: formatPlanSummary(p),
+        kind: "plan",
+        wait_s: 0,
+        deadline: 0,
+        mission_id: p.mission_id,
+        revision: p.revision,
+      };
+      const entry = { at: now().toISOString(), a };
+      items.set(request_id, entry);
+      while (items.size > max) items.delete(items.keys().next().value as string);
+      return message(request_id, entry);
+    },
+    async decide(requestId, decision, by, note) {
+      if (decision !== "approve" && decision !== "deny" && decision !== "change" && decision !== "cancel") {
+        throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, deny, change or cancel");
+      }
       const e = items.get(requestId);
       const run = !e && runs ? runs.get(requestId) : undefined;
       if (run && runs) {
+        if (decision !== "approve" && decision !== "deny") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
         // a run / Learn API approval of this node: deciding releases the task that waits on it
         if (run.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${run.state}`);
         if (!runs.decide(requestId, decision, by)) throw new ChatApprovalError("E_CONFLICT", "this approval is not waiting any more");
@@ -239,6 +353,29 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       }
       if (!e) throw new ChatApprovalError("E_NOT_FOUND", "no such approval in this chat");
       if (e.a.state !== "pending") throw new ChatApprovalError("E_CONFLICT", `this approval is already ${e.a.state}`);
+      if (e.a.kind === "plan") {
+        const planDecision = decision === "deny" ? "cancel" : decision;
+        const trimmed = typeof note === "string" ? note.trim() : "";
+        if (planDecision === "change" && !trimmed) {
+          throw new ChatApprovalError("E_BAD_REQUEST", "Please say what should change");
+        }
+        if (planHandler && e.a.mission_id !== undefined && e.a.revision !== undefined) {
+          await planHandler({
+            mission_id: e.a.mission_id,
+            revision: e.a.revision,
+            decision: planDecision,
+            ...(by ? { by } : {}),
+            ...(trimmed ? { note: trimmed } : {}),
+          });
+        }
+        const state: ChatApprovalState = planDecision === "approve" ? "approved" : planDecision === "change" ? "changed" : "cancelled";
+        const stamps = decidedNow(by);
+        e.a = { ...e.a, state, ...stamps };
+        return { request_id: requestId, state, ...stamps };
+      }
+      if (decision !== "approve" && decision !== "deny") {
+        throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");
+      }
       if (e.a.late) {
         // the waiting action is gone, so there is nothing to release: record the answer and tell the agent
         await Promise.resolve(deps.decide(requestId, decision)).catch(() => undefined);
@@ -283,13 +420,14 @@ export async function handleChatApprovalHttp(approvals: ChatApprovals, req: http
     } catch {
       throw new ChatApprovalError("E_BAD_REQUEST", "JSON body must be an object");
     }
-    if (body.decision === "cancel") {
+    if (body.decision === "cancel" && !(typeof body.request_id === "string" && body.request_id.startsWith("plan:"))) {
       if (body.all === true) return send(200, { cancelled: approvals.cancelAll() }), true;
       if (typeof body.request_id !== "string" || !body.request_id) throw new ChatApprovalError("E_BAD_REQUEST", "request_id is required");
       return send(200, { cancelled: approvals.cancel(body.request_id) ? 1 : 0 }), true;
     }
     if (typeof body.request_id !== "string" || !body.request_id) throw new ChatApprovalError("E_BAD_REQUEST", "request_id is required");
-    send(200, await approvals.decide(body.request_id, body.decision as "approve" | "deny", by?.()));
+    const note = typeof body.note === "string" ? body.note : undefined;
+    send(200, await approvals.decide(body.request_id, body.decision as ChatApprovalDecision, by?.(), note));
   } catch (e) {
     const code = (e as { code?: string }).code ?? "E_INTERNAL";
     send(STATUS[code] ?? 502, { error: { code, message: (e as Error).message } });
