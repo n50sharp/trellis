@@ -46,7 +46,9 @@ import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { wireVoiceOverlord } from "./wire_voice.ts";
-import { onlineMinions, planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
+import { collectAppAbilities, onlineMinions, type AppRecord, type MinionInfo, planEdit, missionStart, planMission, takeWork as takeWorkTask, type AskSkills } from "../../mission/src/plan/index.ts";
+import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
+import type { StepPort } from "../../mission/src/runner/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
 import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
@@ -113,12 +115,35 @@ export interface MissionsContext {
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
   /** Minion: mission agent turns (used by a TaskRunner wrapped with runner.agents()). */
   missionAgent?: MissionAgentPort;
+  /** Minion: how a planned once step runs and is confirmed (default: this node's learning service, wire_learn.ts nodeStepPort). */
+  missionSteps?: StepPort;
+  /** Overlord: overrides how another machine is asked for its learned skills of an app (tests). Absent: the fleet channel (plan/skills_remote.ts, terminal.run cleanup_op op skills). */
+  minionSkills?: AskSkills;
+  /** Overlord: how long planning waits for a machine's answer about its learned skills (default 3.5 s; a silent machine is left out; tests shorten it). */
+  abilitiesTimeoutMs?: number;
   /** Minion: pane frames and text for mission.finding evidence. */
   pane?: FindingPane;
   /** Overlord: runs the goal judgement turn when a mission reaches judging. */
   runTurn?: RunTurnFn;
   /** Overlord ledger poll and degraded tick (default 1 s). */
   pollMs?: number;
+}
+
+/**
+ * R112d (the R112b review fix): how the overlord asks a machine for its learned skills of an app, for the planner's app card. The main
+ * machine answers from its own learning service; another machine through `remote` when the node has one. No way to ask = no answer
+ * (the planner then plans without skill names for that machine, as before).
+ */
+export function overlordAskSkills(d: {
+  isSelf: (node: string) => boolean | Promise<boolean>;
+  local: (app: string) => ReturnType<typeof nodeLearnSkillCard>;
+  remote?: AskSkills;
+}): AskSkills {
+  return async (node, app) => {
+    if (await d.isSelf(node)) return { skills: await d.local(app) };
+    if (!d.remote) throw new Error(`no way to ask ${node} for its skills`);
+    return d.remote(node, app);
+  };
 }
 
 export interface MissionsConfig {
@@ -252,6 +277,8 @@ function localMissionRunner(
     // Steer answers and step progress of mission tasks are task.* too: ledger first, as the TaskRunner's (fleet.ts).
     sender: sender as never,
     onError,
+    // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
+    steps: ctx.missionSteps ?? nodeStepPort(),
   });
 
   // Capture the inner AgentsPort's cancelTurn when startFleet wraps it, so archiving a running mission can cancel
@@ -597,6 +624,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // R73: the trust wiring (wireTrustOverlord, below) owns the modes; fan-out and chat work read them through this late binding
   // so EVERY task body carries the mission's effective mode (the minion cannot learn a mode chosen before any task existed otherwise).
   let trustModes: Modes | undefined;
+  // R112d: another machine's learned skills come over the fleet channel (plan/skills_remote.ts; wire_ui_overlord.ts owns the ask, wire_ui_minion.ts the answer).
+  // ctx.minionSkills overrides it (tests). The handle is bound late: wireUiOverlord runs further down.
+  let uiAskSkills: AskSkills | null = null;
+  const askSkills: AskSkills = ctx.minionSkills ?? ((node, app) => (uiAskSkills ? uiAskSkills(node, app) : Promise.reject(new Error("the fleet is not ready"))));
   const planDeps = {
     missions: missions as never,
     get modes() {
@@ -604,6 +635,22 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
     fleetStatus: planningFleetStatus({ fleetStatus: () => port.call("fleet.status", {}), hello: () => port.call("core.hello", {}), hasPanes: () => !!ctx.localPanes }),
     tasks: tasks as never,
+    // R112b review fix: the planner sees each machine's working skills (name, inputs, goal) for the mission's apps
+    // a machine that does not answer is left out and the owner is told so once, in plain words (the plan goes on without its skills)
+    appAbilities: (p: { apps: AppRecord[]; minions: MinionInfo[]; mission_id?: string }) =>
+      collectAppAbilities(
+        overlordAskSkills({
+          isSelf: async (node: string) => node === "overlord" || node === (await getSelfId()),
+          local: (app) => nodeLearnSkillCard(app),
+          remote: askSkills,
+        }),
+        {
+          ...(ctx.abilitiesTimeoutMs ? { timeoutMs: ctx.abilitiesTimeoutMs } : {}),
+          onSilent: (m) => {
+            if (p.mission_id && ctx.stateDir) void postMissionChatLine(ctx.stateDir, p.mission_id, `I could not ask ${m.name || m.node_id} what it has learned (it did not answer), so I planned this without its saved skills.`).catch(() => {});
+          },
+        },
+      )(p),
     // D28/D32: a failed plan's reason goes into the mission's chat history, once
     say: async (mission_id: string, text: string) => {
       if (ctx.stateDir) await postMissionChatLine(ctx.stateDir, mission_id, text);
@@ -1200,10 +1247,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   void unwireTrust.sweepEnded().catch(onError); // D48: panes left by missions that ended before this start close too
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
-  const unwireUi = wireUiOverlord({ port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
+  const unwireUi = wireUiOverlord({ ...(ctx.abilitiesTimeoutMs ? { skillsTimeoutMs: ctx.abilitiesTimeoutMs } : {}), port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), config: loadTailConfig(ctx.configDir), onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
     ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}) }); // spec 015 T211
+  uiAskSkills = unwireUi.askSkills;
   const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
   const unwireVoice = wireVoiceOverlord({ onError }); // R77: /mission/api/voice/{status,assets}; the socket upgrades in panes.ts
 

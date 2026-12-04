@@ -198,7 +198,7 @@ export interface PlanToolDeps {
   missions: MissionsPort;
   fleetStatus: FleetStatusFn;
   /** R112a: the working skills and feature list of the mission's apps on the online machines (optional; planning works without). */
-  appAbilities?: (p: { apps: AppRecord[]; minions: MinionInfo[] }) => Promise<AppAbilities[]> | AppAbilities[];
+  appAbilities?: (p: { apps: AppRecord[]; minions: MinionInfo[]; mission_id?: string }) => Promise<AppAbilities[]> | AppAbilities[];
 }
 
 /** mission.plan {mission_id}: the planning context for one mission. */
@@ -209,7 +209,7 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
   const minions = onlineMinions(await deps.fleetStatus());
   let app_abilities: AppAbilities[] = [];
   try {
-    app_abilities = (await deps.appAbilities?.({ apps: m.apps ?? [], minions })) ?? [];
+    app_abilities = (await deps.appAbilities?.({ apps: m.apps ?? [], minions, mission_id: id })) ?? [];
   } catch {
     /* a skills store that is down must not stop planning: the planner then plans without skill names */
   }

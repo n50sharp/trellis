@@ -34,6 +34,8 @@ import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
 import { cleanupMinionHook } from "./cleanup_hook.ts";
 import { isCleanupOp } from "../../mission/src/cleanup/remote.ts";
 import { nodeBrowserExt } from "./browser_ext.ts";
+import { createSkillsMinion, isSkillsOp, type SkillsCard } from "../../mission/src/plan/skills_remote.ts";
+import { nodeLearnSkillCard } from "./wire_learn.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
 import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
@@ -64,6 +66,8 @@ export interface UiMinionDeps {
   taskContext?: () => Promise<string>;
   /** R76 (jevroute): where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
   stateDir?: string;
+  /** R112d: this machine's learned skills of an app, for the planner (tests; default: this node's learning service). */
+  skillCard?: (app: string) => Promise<SkillsCard["skills"]>;
   /** R76: the core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
   coreEndpoint?: string;
   /** R76: tests. settings replaces fast.json; decider replaces the JEV client. */
@@ -257,7 +261,17 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
     onError: deps.onError,
   });
+  // R112d: the overlord's planner asks for this machine's learned skills (read-only); answered here, never run as a command
+  const skillsMinion = createSkillsMinion({
+    card: async (app) => ({ skills: await (deps.skillCard ?? nodeLearnSkillCard)(app) }),
+    send: (kind, payload) => deps.port.call("fleet.send", { kind, payload }),
+    onError: deps.onError,
+  });
   const unsub = deps.port.subscribe(["terminal.run"], (d) => {
+    if (isSkillsOp(d.envelope.payload)) {
+      skillsMinion.handle(d.envelope.payload).catch(deps.onError);
+      return;
+    }
     if (agentTurn.handles(d.envelope.payload)) {
       agentTurn.handle(d.envelope.payload).catch(deps.onError);
       return;

@@ -255,6 +255,30 @@ export class LearnService {
     return plannerSkillCard(await this.all(), appOrigin);
   }
 
+  /** R112d: the skill list for the planner with each skill's test status (working / not_working / untested): the planner is told only working ones. */
+  async skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>> {
+    const all = (await this.all()).filter((s) => !appOrigin || s.info.app.origin === appOrigin);
+    const card = plannerSkillCard(all);
+    return card.map((c, i) => ({ ...c, status: all[i]!.data.test?.status ?? "untested" }));
+  }
+
+  /**
+   * R112d: the page structure of the pane now, one line per named element (`switch "Live Flights: ON" [on]`), never pixels. A mission step's
+   * done-when is checked against these lines. Password-like fields are left out.
+   */
+  async look(paneId: string): Promise<string[]> {
+    const v = await this.deps.panes.view(paneId, { refs: true });
+    const lines: string[] = [];
+    if (v.title) lines.push(`page "${v.title.slice(0, 80)}"`);
+    for (const r of v.refs) {
+      if (r.sensitive || !r.name) continue;
+      const on = r.checked === true || r.pressed === true ? " [on]" : r.checked === false || r.pressed === false ? " [off]" : "";
+      lines.push(`${r.role} "${r.name.replace(/\s+/g, " ").slice(0, 80)}"${on}`);
+      if (lines.length >= 120) break;
+    }
+    return lines;
+  }
+
   async get(id: string): Promise<{ info: LearnedSkillInfo; data: LearnedSkillData }> {
     const s = (await this.all()).find((x) => x.info.id === id);
     if (!s) throw new LearnError("E_NOT_FOUND", `no learned skill ${id}`);

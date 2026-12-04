@@ -25,6 +25,8 @@ export interface ResultSummary {
   summary: string;
   /** R68: the panes a clean-up step closed. */
   closed?: string[];
+  /** R112d: what each planned once step ended with (way used, confirmed or not, short page evidence), for the report. */
+  step_results?: unknown[];
 }
 
 /** The summary JSON stored as the task.result blob. */

@@ -26,10 +26,11 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
+import { confirmDoneWhen, pausedQuestion, replyOf, specsOf, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
-import type { AgentStep, AppHost, MissionAgentPort, RunnerApp, Steer, TaskAssign, TaskSteer } from "./types.ts";
+import type { AgentStep, AppHost, MissionAgentPort, MissionTurnOutcome, RunnerApp, Steer, TaskAssign, TaskSteer, TurnIO } from "./types.ts";
 
 /** Tools a mission agent gets (registry names): the five pane tools plus mission_finding (T108). */
 export const MISSION_TOOLS = ["pane_open", "pane_snapshot", "pane_act", "pane_lease", "pane_list", "mission_finding"] as const;
@@ -41,7 +42,13 @@ export const BLOCK_AGENT_CRASH = "agent_crash";
 export const BLOCK_CAPABILITY_GAP = "capability_gap";
 /** R73: the owner said no to a run in Apprentice mode (on this machine's page, or in Agent Chat on the overlord). */
 export const BLOCK_OWNER_DENIED = "owner_denied";
+/** R112d: a once step could not be confirmed after the agent's try, and the owner did not answer in time: the task ends blocked on that step (Continue works). */
+export const BLOCK_STEP_UNCONFIRMED = "step_unconfirmed";
+/** R112d: the owner answered Stop to the paused step's question. */
+export const BLOCK_OWNER_STOPPED = "owner_stopped";
 export const NOT_RUNNING_NOTE = "not running, note kept";
+/** R112d: how long a paused step waits for the owner's Retry / Skip / Stop before the task ends blocked (default 30 minutes). */
+export const DEFAULT_PAUSE_WAIT_MS = 30 * 60_000;
 /** D39: the longest answer text carried in task.result (generous: a full machine answer, not a clip). */
 const ANSWER_CAP = 60_000;
 
@@ -73,6 +80,10 @@ export interface MissionRunnerOptions {
   cleanupWaitMs?: number;
   /** R87: the agent's own turn time limit in seconds (its toml caps.wall_s); a mission task never gets less. Default 600. */
   agentWallS?: number;
+  /** R112d: how a planned once step is run and confirmed (skill, direct way, page look). Absent: the task runs as one agent turn as before. */
+  steps?: StepPort;
+  /** R112d: how long a paused step waits for the owner's answer (ms; default 30 minutes). */
+  pauseWaitMs?: number;
 }
 
 /** R87: a mission task gets about 10 minutes per step. */
@@ -134,6 +145,10 @@ interface Run {
   /** The agent and session of the running turn (set by #runMission): owner steers go straight to it. */
   agent?: string;
   session_id?: string;
+  /** R112d: set while a step waits for the owner's Retry / Skip / Stop (the task is paused; nothing else runs). */
+  asking?: { step: number; answer(r: OwnerReply): void };
+  /** R112d: what each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
+  stepResults?: StepResult[];
 }
 
 type Body = Record<string, unknown>;
@@ -254,6 +269,22 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
     `Use the tools ${MISSION_TOOLS.join(", ")}. Record anything you find with mission_finding. ` +
       `If a step needs a tool you do not have, stop and say what you need in plain words.`,
   );
+  return lines.join("\n");
+}
+
+/** R112d: the turn text for ONE planned step: its goal and done-when (the agent works the page until the page shows it). */
+function stepTurnText(run: Run, body: Body, spec: StepSpec): string {
+  const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
+  const objective = str(body["objective"]) ?? str(run.task["objective"]);
+  if (objective) lines.push(`Mission objective: ${objective}`);
+  const where = run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
+  lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}. Use that pane (pane_snapshot, pane_act); never open the same app a second time.`);
+  lines.push(`Do ONLY this step now: ${spec.instruction}`);
+  if (spec.goal !== spec.instruction) lines.push(`Its goal: ${spec.goal}`);
+  lines.push(`Done when: ${spec.done_when}. Look at the page (pane_snapshot) after your last action; stop when the page shows this, and say what it shows. If it cannot be reached, say what the page shows instead.`);
+  lines.push(CANVAS_APP_RULE);
+  lines.push(PLAIN_REPLY);
+  lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}. If this step needs a tool you do not have, stop and say what you need in plain words.`);
   return lines.join("\n");
 }
 
@@ -485,6 +516,16 @@ export class MissionRunner {
   /** O2M task.steer: a running mission task gets it after the current tool batch; otherwise the note is kept. */
   async steer(payload: TaskSteer): Promise<"steered" | "kept"> {
     const run = this.#byTask.get(payload.task_id);
+    if (run?.asking) {
+      // R112d: the task is paused on an unconfirmed step: the owner's reply is the answer (Retry / Skip / Stop), not a note for an agent
+      const reply = replyOf(payload.text);
+      if (reply) {
+        run.asking.answer(reply);
+        return "steered";
+      }
+      await this.#reporter(run)("I did not understand that. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).");
+      return "steered";
+    }
     if (run?.running) {
       // Straight to the running turn: the agent ledgers kind steer on receipt and adds it before its next model call
       // (a turn waiting on a long model call would otherwise not see it until the next tool batch).
@@ -568,18 +609,23 @@ export class MissionRunner {
     const startedAt = Date.now();
     // R87: the turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
     const wall_s = missionWallSeconds(missionStepCount(chatBodyOf(run.task)), this.#o.agentWallS);
+    // R112d: a plan's once steps run one by one (skill, direct way, agent on the page), each confirmed against its done-when
+    const specs = this.#o.steps && run.pane_id && !run.watch ? specsOf(chatBodyOf(run.task)) : [];
     try {
-      out = await this.#o.agent.runTurn(
-        {
-          ...req,
-          ...(wall_s !== undefined ? { wall_s } : {}),
-          tools: [...MISSION_TOOLS],
-          pane_id: run.pane_id,
-          mission_id: run.mission_id,
-          task_id: run.task.task_id,
-        },
-        io,
-      );
+      out =
+        specs.length > 0
+          ? await this.#runSteps(run, req, io, specs)
+          : await this.#o.agent.runTurn(
+              {
+                ...req,
+                ...(wall_s !== undefined ? { wall_s } : {}),
+                tools: [...MISSION_TOOLS],
+                pane_id: run.pane_id,
+                mission_id: run.mission_id,
+                task_id: run.task.task_id,
+              },
+              io,
+            );
     } catch (err) {
       this.#onError(err);
       out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
@@ -611,6 +657,7 @@ export class MissionRunner {
         pane_id: run.pane_id,
         steps: run.steps,
         summary: said,
+        ...(run.stepResults && run.stepResults.length > 0 ? { step_results: run.stepResults } : {}),
       });
       return { stop_reason: "end", text: summary };
     }
@@ -620,6 +667,162 @@ export class MissionRunner {
     if (line) run.detail = line;
     else if (out.detail) run.detail = clip(out.detail, 500);
     return { stop_reason: reason };
+  }
+
+  /** The turn request for one agent turn of this task (the pane tools, this task's ids). */
+  #turnOf(run: Run, req: minion.TurnRequest, text: string, wall_s?: number) {
+    return {
+      ...req,
+      text,
+      ...(wall_s !== undefined ? { wall_s } : {}),
+      tools: [...MISSION_TOOLS],
+      pane_id: run.pane_id,
+      mission_id: run.mission_id,
+      task_id: run.task.task_id,
+    };
+  }
+
+  /**
+   * R112d: runs the task's planned once steps in order. Each step is tried the best way, in this order: the way_hint skill with its
+   * inputs (replay with its own goal check), the app's direct way (hint "direct"), then the machine's agent on the page with the
+   * step's goal and done-when. After each try the done-when is checked from page structure. Confirmed: next step. Not confirmed
+   * after the agent's try: the task pauses and the owner gets ONE plain question (Retry / Skip / Stop); nothing else runs meanwhile.
+   * A watch step (R112e) and the steps after it go to the agent as one turn, as before.
+   */
+  async #runSteps(run: Run, req: minion.TurnRequest, io: TurnIO, specs: StepSpec[]): Promise<MissionTurnOutcome> {
+    const port = this.#o.steps!;
+    const body = chatBodyOf(run.task);
+    const report = this.#reporter(run);
+    const total = specs.length;
+    const results: StepResult[] = (run.stepResults = []);
+    const wall_s = missionWallSeconds(1, this.#o.agentWallS);
+    let i = missionResumeStep(body) - 1;
+    while (i < total) {
+      const spec = specs[i]!;
+      if (spec.kind === "watch") break;
+      run.stepNow = spec.n;
+      await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
+      const tried = await this.#tryStep(run, req, io, port, spec, wall_s);
+      if ("out" in tried) return tried.out;
+      const r = tried.result;
+      if (r.confirmed) {
+        results.push(r);
+        await report(clip(`Step ${spec.n} of ${total} confirmed (${r.way}): ${r.evidence}`));
+        i++;
+        continue;
+      }
+      run.capStep = { step: spec.n, steps: total };
+      const question = pausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, done_when: spec.done_when, tried: r.tried, evidence: r.evidence });
+      const answer = await this.#pause(run, spec.n, question);
+      if (answer === "retry") continue;
+      if (answer === "skip") {
+        results.push({ ...r, skipped: true });
+        await report(clip(`Skipping step ${spec.n} of ${total} as you said.`));
+        delete run.capStep;
+        i++;
+        continue;
+      }
+      if (answer === "stop") return { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at step ${spec.n} of ${total}: ${spec.instruction}`, 500) };
+      return { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) };
+    }
+    delete run.capStep;
+    const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.confirmed ? `done (${r.way})` : "not confirmed"}. ${r.evidence}`);
+    if (i < total) {
+      // the rest (a timed watch and what follows it) is one agent turn, told which steps are done
+      const text = turnTextFor(run, { ...body, resume_from_step: i + 1 }, [], []);
+      let out: MissionTurnOutcome;
+      try {
+        out = await this.#o.agent.runTurn(this.#turnOf(run, req, text, missionWallSeconds(total - i, this.#o.agentWallS)), io);
+      } catch (err) {
+        this.#onError(err);
+        out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
+      }
+      if (out.stop_reason !== "end") return out;
+      return { stop_reason: "end", text: [...lines, out.text ?? ""].filter(Boolean).join("\n") };
+    }
+    return { stop_reason: "end", text: lines.join("\n") };
+  }
+
+  /** R112d: one once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop (a crash or a gap). */
+  async #tryStep(run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined): Promise<{ result: StepResult } | { out: MissionTurnOutcome }> {
+    const tried: StepWay[] = [];
+    const hint = spec.way_hint;
+    const result = (way: StepWay | "none", confirmed: boolean, evidence: string): { result: StepResult } => ({ result: { step: spec.n, instruction: spec.instruction, way, tried: [...tried], confirmed, evidence: clip(evidence, 160) } });
+    const check = async (res?: StepSkillResult): Promise<{ confirmed: boolean; evidence: string }> => {
+      let page: string[] = [];
+      try {
+        page = await port.look(run.pane_id);
+      } catch (err) {
+        this.#onError(err);
+      }
+      const base = confirmDoneWhen(spec.done_when, page);
+      let confirmed = base.confirmed;
+      if (port.confirm) {
+        try {
+          confirmed = await port.confirm(spec, page);
+        } catch (err) {
+          this.#onError(err);
+        }
+      }
+      // a skill whose own end state the replay SAW is confirmed by that, even when the step's words name it differently
+      if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
+      return { confirmed, evidence: base.evidence };
+    };
+    if (hint && typeof hint === "object" && port.runSkill) {
+      tried.push("skill");
+      let res: StepSkillResult;
+      try {
+        res = await port.runSkill({ pane_id: run.pane_id, name: hint.skill, inputs: hint.inputs });
+      } catch (err) {
+        this.#onError(err);
+        res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
+      }
+      if (res.status === "done") {
+        const c = await check(res);
+        if (c.confirmed) return result("skill", true, c.evidence);
+      }
+    }
+    if (hint === "direct" && port.direct) {
+      tried.push("direct");
+      let res: StepSkillResult;
+      try {
+        res = await port.direct({ pane_id: run.pane_id, step: spec });
+      } catch (err) {
+        this.#onError(err);
+        res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
+      }
+      if (res.status === "done") {
+        const c = await check(res);
+        if (c.confirmed) return result("direct", true, c.evidence);
+      }
+    }
+    tried.push("agent");
+    let out: MissionTurnOutcome;
+    try {
+      out = await this.#o.agent.runTurn(this.#turnOf(run, req, stepTurnText(run, chatBodyOf(run.task), spec), wall_s), io);
+    } catch (err) {
+      this.#onError(err);
+      out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
+    }
+    if (out.capability_gap || out.stop_reason !== "end") return { out };
+    const c = await check();
+    return result("agent", c.confirmed, c.evidence);
+  }
+
+  /** R112d: the task is paused: ONE chat message with the question, then it waits for the owner's Retry / Skip / Stop (steer), or the wait runs out. */
+  async #pause(run: Run, step: number, question: string): Promise<OwnerReply | "timeout"> {
+    await this.#reporter(run)(question);
+    const wait = this.#o.pauseWaitMs ?? DEFAULT_PAUSE_WAIT_MS;
+    return await new Promise<OwnerReply | "timeout">((resolve) => {
+      const timer = setTimeout(() => done("timeout"), wait);
+      timer.unref?.();
+      const done = (r: OwnerReply | "timeout"): void => {
+        clearTimeout(timer);
+        if (run.asking?.step === step) run.asking = undefined;
+        resolve(r);
+      };
+      run.asking = { step, answer: (r) => done(r) };
+    });
   }
 
   /** R87: the plain line for a task that stopped on a cap or an error, on the step the agent named last; sets run.capStep. */

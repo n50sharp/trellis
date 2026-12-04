@@ -82,6 +82,7 @@ test("R112c: createMission posts one plan approval message; Change re-plans; App
     stateDir: dir,
     configDir: dir,
     pollMs: 60_000,
+    abilitiesTimeoutMs: 20, // the fake minion never answers the skills question; planning must not wait the full default for it
     runTurn: runTurn as never,
     chatApprovals,
     onError: (e) => errors.push(e),

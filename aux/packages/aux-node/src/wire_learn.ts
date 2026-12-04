@@ -69,6 +69,7 @@ import { normRef } from "../../mission/src/browserext/service.ts";
 import { nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
+import type { StepPort } from "../../mission/src/runner/steps.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
@@ -367,6 +368,8 @@ export interface LearnWiring {
   runSkill(io: SkillRunIO): Promise<SkillRunResult>;
   /** R112b: learned skills formatted for the planner's app card (`AppAbilities.skills`), including inputs. */
   abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>>;
+  /** R112d: the same list with each skill's test status, for the overlord's planner (it is told only the working ones). */
+  skillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>>;
   close(): void;
 }
 
@@ -1568,6 +1571,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     api,
     runSkill,
     abilities: (appOrigin?: string) => service.abilities(appOrigin),
+    skillCard: (appOrigin?: string) => service.skillCard(appOrigin),
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
@@ -1608,4 +1612,29 @@ export function nodeLearnHttp(): LearnWiring["http"] | null {
 /** R112b: learned skills formatted for the planner's app card on this node, or [] when learn wiring is not active. */
 export async function nodeLearnAbilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
   return (await nodeWiring?.abilities(appOrigin)) ?? [];
+}
+
+/** R112d: this node's learned skills with their test status (working / not_working / untested); empty when the learning service is off. */
+export async function nodeLearnSkillCard(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }>> {
+  return (await nodeWiring?.skillCard(appOrigin)) ?? [];
+}
+
+/**
+ * R112d: what the mission runner needs to run a planned once step on this node: run a learned skill by name with its inputs (replay with
+ * its goal check; its direct way is part of it) and look at the page structure. Looks the node's learning service up at call time,
+ * so it can be handed to the runner before the learning service starts. The skill runs as the agent, as an agent's run_skill does.
+ */
+export function nodeStepPort(): StepPort {
+  return {
+    async runSkill(p) {
+      const w = nodeWiring;
+      if (!w) throw new Error("this machine's learning service is not running");
+      const res = await w.service.replay(p.name, p.pane_id, "agent", p.signal, undefined, p.inputs);
+      return { status: res.status, message: res.message, ...(res.confirmed ? { confirmed: res.confirmed } : {}), ...(res.page ? { page: res.page } : {}) };
+    },
+    async look(paneId) {
+      const w = nodeWiring;
+      return w ? w.service.look(paneId) : [];
+    },
+  };
 }

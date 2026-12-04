@@ -6,6 +6,8 @@ export {
   BLOCK_CAPABILITY_GAP,
   BLOCK_ORIGIN_NOT_ALLOWED,
   BLOCK_OWNER_DENIED,
+  BLOCK_OWNER_STOPPED,
+  BLOCK_STEP_UNCONFIRMED,
   MISSION_TOOLS,
   MissionRunner,
   NOT_RUNNING_NOTE,
@@ -13,5 +15,6 @@ export {
   createMissionRunner,
   type MissionRunnerOptions,
 } from "./run.ts";
+export { confirmDoneWhen, pausedQuestion, replyOf, specsOf, type OwnerReply, type StepPort, type StepResult, type StepSkillCall, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
 export { PROGRESS_MAX, clip, progressLine, resultJson, type ResultSummary } from "./progress.ts";
 export type * from "./types.ts";

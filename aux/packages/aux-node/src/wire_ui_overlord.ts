@@ -25,6 +25,8 @@ import { createTeam, handleTeam } from "../../mission/src/team/index.ts";
 import { createTerminalService, createToolFeed, handleTerminal, observeMissionSessions, type TerminalState } from "../../mission/src/terminal/index.ts";
 import { createFlow, createIsolationController, createWelcome, handleWelcome } from "../../mission/src/welcome/index.ts";
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
+import { createSkillsRemote } from "../../mission/src/plan/skills_remote.ts";
+import type { AskSkills } from "../../mission/src/plan/abilities.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
@@ -105,6 +107,8 @@ export interface UiOverlordDeps {
   publish?: (ev: { event: "terminal"; request_id: string; state: TerminalState }) => void;
   /** R50: the clock and the job file of Agent Chat's watch jobs (tests use a fake clock and an in-memory store). */
   work?: { now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void; store?: WorkStore; /** D38: how long a hand-off waits for the machine agent's answer (default 10 minutes). */ resultWaitMs?: number; /** D38: how often the main machine's own task results are looked up in the ledger (default 1500). */ selfPollMs?: number };
+  /** R112d: how long the planner waits for a machine's answer about its learned skills (default 3.5 s). */
+  skillsTimeoutMs?: number;
   /** R33 card 5: override isolation config file path (tests). */
   isolationFile?: string;
   /** R76: the fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
@@ -114,6 +118,8 @@ export interface UiOverlordDeps {
 export interface UiOverlordHandle extends Disposer {
   /** The UI routes; true when one answered. */
   http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+  /** R112d: asks one machine for its learned skills of an app over terminal.run / terminal.out (read-only; rejects when it does not answer in time). */
+  askSkills: AskSkills;
 }
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
@@ -269,6 +275,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   // D73: an exploring turn on a minion runs up to the explore maximum (plus the owner's approval), so it waits longer (EXPLORE_TURN_WAIT_MS) than an ordinary turn (AGENT_TURN_WAIT_MS)
   const agentTurn = createChatAgentTurns({ sendRun: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })) });
   disposers.push(() => agentTurn.dispose());
+  // R112d: the planner asks a machine for its learned skills (plan/skills_remote.ts); the answer comes back on terminal.out as skills_result
+  const skillsRemote = createSkillsRemote({
+    send: (node, payload) => Promise.resolve(port.call("fleet.send", { kind: "terminal.run", to: node, payload })),
+    ...(deps.skillsTimeoutMs ? { timeoutMs: deps.skillsTimeoutMs } : {}),
+  });
+  disposers.push(() => skillsRemote.dispose());
   const talkMachines = async (): Promise<Array<{ node: string; name?: string; online: boolean }>> => {
     const st = ((await Promise.resolve(deps.fleetStatus()).catch(() => undefined)) ?? {}) as { nodes?: Array<{ node_id?: string; state?: string; name?: string }>; health?: Array<{ node_id?: string; state?: string }> };
     const down = new Set((st.health ?? []).filter((h) => h.state === "unhealthy").map((h) => h.node_id));
@@ -639,6 +651,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       return;
     }
     if (agentTurn.onOut(d.envelope.payload, d.from)) return;
+    if ((po as { skills_result?: unknown } | null)?.skills_result !== undefined) { // R112d
+      skillsRemote.onOut(d.envelope.payload, d.from || d.envelope.sender);
+      return;
+    }
     if ((po as { cleanup_result?: unknown } | null)?.cleanup_result !== undefined) { // R111: missions.ts takes the minion's clean-up answers (cleanup_hook.ts)
       cleanupOutHook()?.(d.envelope.payload, d.from || d.envelope.sender);
       return;
@@ -861,6 +877,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
 
   const dispose: Disposer = async () => { for (const d of disposers.splice(0)) d(); };
   return Object.assign(dispose, {
+    askSkills: skillsRemote.ask,
     async http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
       const p = new URL(req.url ?? "/", "http://x").pathname;
       if (!p.startsWith("/mission/api/") && p !== "/ops/restart") return false;
