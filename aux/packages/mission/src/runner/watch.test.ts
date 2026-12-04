@@ -260,3 +260,71 @@ test("rework: the last check by the agent gets a fixed 45 s to read, starts that
   assert.ok(!/could not read/i.test(lines.at(-1)!), "the last line reports the target, not a failed read");
   assert.equal(r.clock.now - 1_000_000, 120_000, "the watch still ends exactly at 2:00");
 });
+
+test("R112e review: owner Stop during a running agent-read watch check cancels the turn and ends the watch within 5 s", async () => {
+  const cancelled: Array<{ agent: string; session_id: string }> = [];
+  let releaseTurn: ((out: { stop_reason: string; text?: string }) => void) | undefined;
+  const sent: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const sender = { send: async (kind: string, payload: Record<string, unknown>) => { sent.push({ kind, payload }); } };
+  const clock = { now: 1_000_000 };
+  const mr = createMissionRunner({
+    host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
+    agent: {
+      runTurn: () => new Promise((res) => { releaseTurn = res; }),
+    },
+    allowOrigin: () => true,
+    storeBlob: async () => "sha256:x",
+    sender,
+    steps: { look: async () => [], snap: async () => "snap:0" },
+    watchClock: { now: () => clock.now, sleep: async (ms) => void (clock.now += ms) },
+  });
+  const runner = new minion.TaskRunner({
+    sender: mr.sender(sender),
+    agents: mr.agents({
+      listAgents: async () => [{ agent: "m1" }],
+      runTurn: async () => ({ stop_reason: "end", text: "plain" }),
+      cancelTurn: async (agent, session_id) => {
+        cancelled.push({ agent, session_id });
+        releaseTurn?.({ stop_reason: "cancelled" });
+      },
+    }),
+    defaultAgent: "m1",
+    storeResult: mr.storeResult(async () => "sha256:plain"),
+    scheduleEvery: () => () => undefined,
+  });
+  mr.install(runner);
+  const t0 = Date.now();
+  await runner.assign({
+    task_id: "t1",
+    run_id: "run-t1",
+    mission_id: "mis-1",
+    app_id: "app-1",
+    app: { app_id: "app-1", source: "web", origin, name: "Map" },
+    body: JSON.stringify({ mission_id: "mis-1", app_origin: origin, instruction: "watch", steps_meta: [{ ...watchStep, for_min: 5 }] }),
+  } as never);
+  await until(() => Boolean(releaseTurn), "the agent-read watch check turn starts");
+  await mr.steer({ task_id: "t1", text: "stop", by: "owner" });
+  await runner.idle();
+  assert.ok(Date.now() - t0 < 5_000, "watch ends within 5 s");
+  assert.equal(cancelled.length, 1, "cancelTurn was called for the running check turn");
+  assert.equal(cancelled[0]!.agent, "m1");
+  const blocked = sent.find((s) => s.kind === "task.blocked");
+  assert.ok(blocked, "task.blocked was sent");
+  assert.equal(blocked!.payload["block_reason"], BLOCK_OWNER_STOPPED);
+});
+
+test("R112f: a watch step records target spans with from/to times and what changed in step_results", async () => {
+  const r = rig({ read: flights });
+  await r.assign({ instruction: "do the steps", steps_meta: [watchStep] });
+  await r.runner.idle();
+  const w = resultOf(r).step_results[0]!["watch"] as { targets: Array<{ target: string; from_s: number; to_s: number; summary: string }> };
+  assert.ok(Array.isArray(w.targets) && w.targets.length === 2, "two target spans recorded");
+  assert.equal(w.targets[0]!.target, "UAL12");
+  assert.equal(w.targets[0]!.from_s, 0);
+  assert.equal(w.targets[0]!.to_s, 270);
+  assert.match(w.targets[0]!.summary, /3000 ft.*5700 ft/);
+  assert.equal(w.targets[1]!.target, "SQ21");
+  assert.equal(w.targets[1]!.from_s, 300);
+  assert.equal(w.targets[1]!.to_s, 600);
+  assert.match(w.targets[1]!.summary, /5200 ft/);
+});

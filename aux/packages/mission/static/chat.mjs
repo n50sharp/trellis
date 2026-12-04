@@ -252,6 +252,22 @@ export function renderChatMessages(feedEl, messages, opts = {}) {
     }
     card.append(node(doc, "p", "chat-msg-body", msg.text ?? ""));
 
+    if (typeof msg.msg_id === "string" && msg.msg_id.startsWith("report:") && typeof msg.text === "string") {
+      const picLines = msg.text.split("\n").map((l) => /^- (.+?): (\S+)$/.exec(l.trim())).filter(Boolean);
+      if (picLines.length > 0) {
+        const pics = node(doc, "div", "chat-report-pictures");
+        for (const m of picLines) {
+          const fig = node(doc, "figure", "chat-report-figure");
+          const img = node(doc, "img", "chat-report-img");
+          img.src = opts.blobHref ? opts.blobHref(m[2]) : `/mission/api/blobs/${encodeURIComponent(m[2])}`;
+          img.alt = m[1];
+          fig.append(img, node(doc, "figcaption", "chat-report-caption", m[1]));
+          pics.append(fig);
+        }
+        card.append(pics);
+      }
+    }
+
     const actions = msg.type === "judgement" && !buttons ? [] : messageActions(msg, missionState);
     if (actions.length > 0) {
       const bar = node(doc, "div", "chat-msg-actions");

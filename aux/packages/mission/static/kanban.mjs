@@ -103,7 +103,63 @@ function renderCard(doc, board, card, column, navigate) {
   return el;
 }
 
-/** Render a board ({columns, minions}) into el, replacing only el's own children. */
+function blobUrl(ref, opts) {
+  return opts?.blobHref ? opts.blobHref(ref) : `/mission/api/blobs/${encodeURIComponent(ref)}`;
+}
+
+function renderReportCard(doc, report, opts) {
+  const card = node(doc, "article", "card kanban-report-card");
+  card.dataset.missionId = report.mission_id || "";
+  card.dataset.state = report.state || "";
+
+  const head = node(doc, "header", "kanban-report-head");
+  head.append(
+    node(doc, "h3", "kanban-report-title", "Mission report"),
+    node(doc, "span", `status-pill state-${report.state || "done"}`, report.state || "done"),
+    node(doc, "span", `kanban-report-verdict ${report.met ? "met" : "unmet"}`, report.verdict || ""),
+  );
+  card.append(head);
+
+  if (report.objective) {
+    const obj = node(doc, "p", "kanban-report-objective");
+    obj.append(node(doc, "strong", "", "Objective: "), report.objective);
+    card.append(obj);
+  }
+
+  if (Array.isArray(report.steps) && report.steps.length > 0) {
+    const list = node(doc, "ol", "kanban-report-steps");
+    for (const s of report.steps) {
+      const li = node(doc, "li", "kanban-report-step");
+      const status = s.skipped ? "skipped" : s.confirmed ? "confirmed" : "not confirmed";
+      li.append(node(doc, "span", "kanban-report-step-line", `${s.step}. ${s.instruction} — way: ${s.way}, ${status}${s.evidence ? ` (${s.evidence})` : ""}`));
+      if (Array.isArray(s.targets) && s.targets.length > 0) {
+        const ul = node(doc, "ul", "kanban-report-targets");
+        for (const t of s.targets) {
+          ul.append(node(doc, "li", "kanban-report-target", `${t.target} (${t.from} to ${t.to}): ${t.summary}`));
+        }
+        li.append(ul);
+      }
+      list.append(li);
+    }
+    card.append(list);
+  }
+
+  if (Array.isArray(report.pictures) && report.pictures.length > 0) {
+    const pics = node(doc, "div", "kanban-report-pictures");
+    for (const p of report.pictures) {
+      const fig = node(doc, "figure", "kanban-report-figure");
+      const img = node(doc, "img", "kanban-report-img");
+      img.src = blobUrl(p.ref, opts);
+      img.alt = p.label || p.why || "Mission picture";
+      fig.append(img, node(doc, "figcaption", "kanban-report-caption", p.label || p.ref));
+      pics.append(fig);
+    }
+    card.append(pics);
+  }
+  return card;
+}
+
+/** Render a board ({columns, minions, report?}) into el, replacing only el's own children. */
 export function renderBoard(el, board, opts = {}) {
   const doc = opts.doc ?? el.ownerDocument;
   const navigate = opts.navigate ?? defaultNavigate;
@@ -126,7 +182,11 @@ export function renderBoard(el, board, opts = {}) {
     for (const c of cards) col.append(renderCard(doc, board, c, key, navigate));
     cols.append(col);
   }
-  el.replaceChildren(strip, cols);
+  if (board.report) {
+    el.replaceChildren(strip, renderReportCard(doc, board.report, opts), cols);
+  } else {
+    el.replaceChildren(strip, cols);
+  }
 }
 
 /**

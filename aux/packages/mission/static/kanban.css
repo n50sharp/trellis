@@ -79,3 +79,67 @@
   border: 2px solid transparent;
   background-clip: padding-box;
 }
+
+.kanban-report-card {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2, #181a1f);
+}
+.kanban-report-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.kanban-report-title {
+  margin: 0;
+  font-size: 14px;
+}
+.kanban-report-verdict {
+  font-size: 12px;
+  color: var(--ok-text, #8bd49c);
+}
+.kanban-report-verdict.unmet {
+  color: var(--attn-text, #f0b27a);
+}
+.kanban-report-objective {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.kanban-report-steps {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
+  display: grid;
+  gap: 4px;
+}
+.kanban-report-targets {
+  margin: 3px 0 0;
+  padding-left: 16px;
+  color: var(--muted, #a7b0be);
+}
+.kanban-report-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.kanban-report-figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.kanban-report-img {
+  width: 160px;
+  height: 100px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+.kanban-report-caption {
+  font-size: 11px;
+  color: var(--muted, #a7b0be);
+}

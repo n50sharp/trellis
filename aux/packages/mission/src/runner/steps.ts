@@ -51,6 +51,14 @@ export interface WatchReading {
   detail: string;
 }
 
+/** R112f: one target followed during a watch step, with from/to times and what changed. */
+export interface WatchTargetSpan {
+  target: string;
+  from_s: number;
+  to_s: number;
+  summary: string;
+}
+
 /** R112e: what a finished watch step keeps for the report. */
 export interface WatchResult {
   checks: number;
@@ -58,10 +66,12 @@ export interface WatchResult {
   lines: string[];
   /** A small picture at the start, on each target change and at the end (`ref` as the port's snap gave it). */
   pictures: Array<{ at_s: number; why: "start" | "change" | "end"; ref: string }>;
-  /** time = it ran to for_min; skipped = the owner chose Skip on the unreadable-page question. */
-  ended: "time" | "skipped";
+  /** time = it ran to for_min; skipped = the owner chose Skip on the unreadable-page question; stopped = owner stopped. */
+  ended: "time" | "skipped" | "stopped";
   /** The target being followed at the end (none when nothing fit). */
   target?: string;
+  /** R112f: targets followed with from/to times (seconds from watch start) and what changed. */
+  targets?: WatchTargetSpan[];
 }
 
 export interface StepSkillCall {

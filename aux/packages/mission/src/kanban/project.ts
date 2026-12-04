@@ -9,6 +9,7 @@
 // The app of a card is whatever the task's app record names; no app is known here.
 
 import { capDetail } from "../runner/cap_text.ts";
+import type { MissionReport } from "./report.ts";
 
 export const COLUMNS = ["todo", "assigned", "in_progress", "needs_you", "done"] as const;
 export type Column = (typeof COLUMNS)[number];
@@ -54,6 +55,8 @@ export interface KanbanBoard {
   minion?: string;
   columns: Columns;
   minions: MinionStatus[];
+  /** R112f: one plain report kept on the mission's board card once the mission ends. */
+  report?: MissionReport;
 }
 
 /** The part of a ledger event the projection reads (a LedgerEvent from @trellis/aux-sdk fits). */
@@ -120,6 +123,7 @@ export class KanbanProjection {
   private readonly openActions = new Map<string, Map<string, string>>();
   private readonly approvalTask = new Map<string, string>();
   private readonly endedMissions = new Set<string>();
+  private readonly reports = new Map<string, MissionReport>();
   private readonly listeners = new Set<(missionId: string) => void>();
   private readonly now: () => number;
   readonly heartbeatTimeoutMs: number;
@@ -141,6 +145,7 @@ export class KanbanProjection {
     this.openActions.clear();
     this.approvalTask.clear();
     this.endedMissions.clear();
+    this.reports.clear();
     const sorted = [...events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     for (const ev of sorted) this.apply(ev);
   }
@@ -303,6 +308,16 @@ export class KanbanProjection {
         else this.endedMissions.delete(mission_id);
         return mission_id;
       }
+      case "mission_msg": {
+        const mission_id = s(p, "mission_id");
+        const msg_id = s(p, "msg_id");
+        if (!mission_id || !msg_id?.startsWith("report:")) return null;
+        if (p.report && typeof p.report === "object" && !Array.isArray(p.report)) {
+          this.reports.set(mission_id, p.report as MissionReport);
+          return mission_id;
+        }
+        return null;
+      }
     }
     return null;
   }
@@ -385,7 +400,8 @@ export class KanbanProjection {
 
   /** Every task of one mission in exactly one column, plus its minions. */
   board(missionId: string): KanbanBoard {
-    return { mission_id: missionId, ...this.boardOf([...this.tasks.values()].filter((t) => t.mission_id === missionId)) };
+    const report = this.reports.get(missionId);
+    return { mission_id: missionId, ...this.boardOf([...this.tasks.values()].filter((t) => t.mission_id === missionId)), ...(report ? { report } : {}) };
   }
 
   /** One minion's cards across missions (the side panel); minion is a node id or the assignee form minion:<id>. */

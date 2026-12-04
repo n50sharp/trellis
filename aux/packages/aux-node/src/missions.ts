@@ -22,10 +22,11 @@ import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { MissionStore, Missions } from "../../mission/src/index.ts";
-import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner } from "../../mission/src/runner/index.ts";
+import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner, type StepResult } from "../../mission/src/runner/index.ts";
 import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { KanbanProjection } from "../../mission/src/kanban/project.ts";
+import { buildMissionReport } from "../../mission/src/kanban/report.ts";
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
 import { MissionChat, handleChatHttp, type ChatTask } from "../../mission/src/chat/api.ts";
@@ -322,6 +323,7 @@ function localMissionRunner(
   config: MissionsConfig,
   onError: (err: unknown) => void,
   sender: { send(kind: string, payload: Record<string, unknown>): Promise<unknown> },
+  onStepResults?: (missionId: string, taskId: string, stepResults: StepResult[]) => void,
 ): { runner: MissionRunner; hook: TaskHook; handlers: Record<string, Handler>; cancelTask: (taskId: string) => Promise<void>; stop: () => void } {
   const runner = createMissionRunner({
     host: ctx.appHost ?? noHost,
@@ -347,6 +349,25 @@ function localMissionRunner(
       return r.sha256.startsWith("sha256:") ? r.sha256 : `sha256:${r.sha256}`;
     }),
   });
+
+  // Capture step_results from local tasks (selfRunner -> selfSender -> consumeTaskEvent drops step_results before the ledger).
+  if (onStepResults) {
+    const origSender = runner.sender.bind(runner);
+    runner.sender = (inner) =>
+      origSender({
+        send: async (kind, payload) => {
+          if (
+            (kind === "task.result" || kind === "task.blocked") &&
+            typeof payload["task_id"] === "string" &&
+            typeof payload["mission_id"] === "string" &&
+            Array.isArray(payload["step_results"])
+          ) {
+            onStepResults(payload["mission_id"], payload["task_id"], payload["step_results"] as StepResult[]);
+          }
+          return inner.send(kind, payload);
+        },
+      });
+  }
 
   // Capture the inner AgentsPort's cancelTurn when startFleet wraps it, so archiving a running mission can cancel
   // steps running on the overlord's own TaskRunner (fleet.ts selfSend does not subscribe to task.cancel on the bus).
@@ -583,7 +604,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   // Steps assigned to the main machine run on the overlord's own TaskRunner (fleet.ts); with an app host (a pane
   // controller) they run through the same T107 mission runner as a minion's: the app opens in a pane, the agent gets
   // the pane, approvals and findings of the mission. Progress of those steps has no minion to be sent to.
-  const local = ctx.appHost ? localMissionRunner(ctx, port, config, onError, { send: async () => ({ msg_id: "self" }) }) : null;
+  let onLocalStepResults: ((missionId: string, taskId: string, stepResults: StepResult[]) => void) | null = null;
+  const local = ctx.appHost
+    ? localMissionRunner(ctx, port, config, onError, { send: async () => ({ msg_id: "self" }) }, (mid, tid, sr) => onLocalStepResults?.(mid, tid, sr))
+    : null;
   // The same mission.db and fleet.db files the T106 fleet services keep (a second connection each).
   const missionStore = new MissionStore(dbPath(ctx.stateDir, "mission.db"));
   const missions = new Missions({ store: missionStore, append });
@@ -1122,6 +1146,28 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     ).catch(onError);
   };
 
+  // R112f: per-mission step results, judge outcome and ended-mission deduplication for the single end report.
+  const reportedMissions = new Set<string>();
+  const stepResultsByMission = new Map<string, Map<string, StepResult[]>>();
+  const recordStepResults = (missionId: string, taskId: string, stepResults: StepResult[], persist: boolean): void => {
+    if (!missionId || !taskId || stepResults.length === 0) return;
+    let byTask = stepResultsByMission.get(missionId);
+    if (!byTask) stepResultsByMission.set(missionId, (byTask = new Map()));
+    byTask.set(taskId, stepResults);
+    if (persist) {
+      void append([
+        {
+          kind: "mission_step_results" as LedgerAppendEventInput["kind"],
+          payload: { mission_id: missionId, task_id: taskId, step_results: stepResults },
+          sensitivity: "internal",
+        },
+      ]).catch(onError);
+    }
+  };
+  onLocalStepResults = (mid, tid, sr) => recordStepResults(mid, tid, sr, true);
+  const lastOutcomeByMission = new Map<string, { met: boolean; verdict: string }>();
+  let endedCandidates: Array<{ mission_id: string; state: "done" | "failed" | "stopped"; reason?: string; at?: string }> = [];
+
   const applyEvent = async (ev: MissionLedgerEvent) => {
     {
       const q = (ev.payload ?? {}) as Record<string, unknown>;
@@ -1153,6 +1199,22 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     projection.apply(ev);
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     if (typeof p.task_id === "string") eventTask.set(ev.event_id, p.task_id);
+    if (
+      (ev.kind === "mission_step_results" || ev.kind === "task_result" || ev.kind === "task_blocked") &&
+      typeof p.task_id === "string" &&
+      Array.isArray(p.step_results)
+    ) {
+      const mid = typeof p.mission_id === "string" ? p.mission_id : taskStore.get(p.task_id)?.mission_id;
+      if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[], false);
+    }
+    if (ev.kind === "mission_msg" && typeof p.msg_id === "string" && p.msg_id.startsWith("report:") && typeof p.mission_id === "string") {
+      reportedMissions.add(p.mission_id);
+    }
+    if (ev.kind === "mission_goal_confirmed" && typeof p.mission_id === "string") {
+      const met = p.outcome === "done";
+      const verdict = met ? (p.by === "overlord" ? "Objective met." : "Objective met (confirmed by owner).") : "Objective not met.";
+      lastOutcomeByMission.set(p.mission_id, { met, verdict });
+    }
     if (ev.imported !== 1) {
       if (ev.kind === "mission_capability_gap" && typeof p.task_id === "string") {
         gapsRaised.add(p.task_id);
@@ -1200,7 +1262,17 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     await chat.apply(ev as never);
     // D48: the mission ended (done, failed, archived): every machine that ran its tasks closes the mission's panes.
     const ended = ev.imported !== 1 ? endedMissionOf(ev) : undefined;
-    if (ended) void unwireTrust.missionEnded(ended).catch(onError);
+    if (ended) {
+      void unwireTrust.missionEnded(ended).catch(onError);
+      const reason = typeof p.reason === "string" ? p.reason : undefined;
+      const state: "done" | "failed" | "stopped" =
+        ev.kind === "mission_archived" || (reason && /\b(archiv|stop|cancel)\b/i.test(reason))
+          ? "stopped"
+          : p.to === "done"
+            ? "done"
+            : "failed";
+      endedCandidates.push({ mission_id: ended, state, ...(reason ? { reason } : {}), ...(ev.ts ? { at: ev.ts } : {}) });
+    }
     if ((JUDGE_EVENT_KINDS as readonly string[]).includes(ev.kind)) {
       judge.book.apply({ kind: ev.kind, event_id: ev.event_id, seq: ev.seq, payload: (ev.payload ?? {}) as Record<string, unknown> });
     }
@@ -1231,6 +1303,47 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       gapsRaised.add(c.task_id);
       if (c.minion) openGaps.set(c.minion, { mission_id: c.mission_id, task_id: c.task_id });
       await gap.onTaskBlocked(c).catch(onError);
+    }
+    // R112f: post one plain report in Agent Chat and keep it on the mission's board card after the batch (so replay sees existing report:* msgs first).
+    const endedBatch = endedCandidates;
+    endedCandidates = [];
+    for (const c of endedBatch) {
+      if (reportedMissions.has(c.mission_id)) continue;
+      reportedMissions.add(c.mission_id);
+      let objective = "";
+      try {
+        const m = missions.get({ mission_id: c.mission_id }).mission;
+        objective = m.objective ?? m.text ?? "";
+      } catch {
+        /* mission may not exist in store */
+      }
+      const stepResults = [...(stepResultsByMission.get(c.mission_id)?.values() ?? [])].flat();
+      const fallbackSteps = stepResults.length === 0 ? taskStore.list({ mission_id: c.mission_id }).map((t) => ({ title: t.title, state: t.state })) : [];
+      const outcome =
+        c.state === "done"
+          ? (lastOutcomeByMission.get(c.mission_id) ?? { met: true, verdict: "Objective met." })
+          : c.state === "stopped"
+            ? { met: false, verdict: c.reason ? `Stopped (${c.reason}).` : "Stopped by owner." }
+            : { met: false, verdict: c.reason ? `Objective not met: ${c.reason}` : "Objective not met." };
+      const report = buildMissionReport({
+        mission_id: c.mission_id,
+        state: c.state,
+        objective,
+        met: outcome.met,
+        verdict: outcome.verdict,
+        stepResults,
+        fallbackSteps,
+        ...(c.at ? { at: c.at } : {}),
+      });
+      const payload = { mission_id: c.mission_id, msg_id: `report:${c.mission_id}`, from: "overlord", text: report.text, report, at: report.at };
+      try {
+        const [r] = await append([{ kind: "mission_msg", payload, sensitivity: "internal" }]);
+        const ev = { event_id: r?.event_id ?? `report-${c.mission_id}`, seq: r?.seq ?? cursor + 1, kind: "mission_msg", ts: report.at, payload };
+        await chat.apply(ev as never);
+        projection.apply(ev as never);
+      } catch (err) {
+        onError(err);
+      }
     }
     if (!port.ledgerReadImported) return;
     for (;;) {
@@ -1279,6 +1392,15 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     lastSeen[from] = Date.now();
     projection.noteHeartbeat(`minion:${from}`);
     if (d.envelope.kind === "task.progress") rollout.onMinionReport(from);
+    // R112f: fleet/src/dispatch/consume.ts strips extra fields when writing task_result / task_blocked to the
+    // overlord ledger, so capture step_results directly from the delivered fleet envelope and persist them.
+    if (d.envelope.kind === "task.result" || d.envelope.kind === "task.blocked") {
+      const p = d.envelope.payload as Record<string, unknown> | undefined;
+      if (p && typeof p.task_id === "string" && Array.isArray(p.step_results)) {
+        const mid = typeof p.mission_id === "string" ? p.mission_id : taskStore.get(p.task_id)?.mission_id;
+        if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[], true);
+      }
+    }
   });
   const offlineBlocked = new Set<string>();
   const degradedTick = async () => {

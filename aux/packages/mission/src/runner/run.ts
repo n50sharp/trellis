@@ -26,7 +26,7 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
-import { checkLine, clockText, confirmDoneWhen, pausedQuestion, readingOf, replyOf, specsOf, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult } from "./steps.ts";
+import { checkLine, clockText, confirmDoneWhen, pausedQuestion, readingOf, replyOf, specsOf, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -317,6 +317,8 @@ export class MissionRunner {
   #onError: (err: unknown) => void;
   /** The inner agents port's turn.steer (agents()): a steer reaches the running turn at once, not after the batch. */
   #steerTurn?: (agent: string, session_id: string, text: string, by: string) => Promise<void>;
+  /** R112e review: the inner agents port's cancelTurn (agents()): owner Stop cancels a running watch check's agent turn at once. */
+  #cancelTurn?: (agent: string, session_id: string) => Promise<void>;
 
   constructor(opts: MissionRunnerOptions) {
     this.#o = opts;
@@ -461,6 +463,7 @@ export class MissionRunner {
   /** Wraps the agents port: mission turns go through the MissionAgentPort, others pass through. */
   agents(inner: minion.AgentsPort): minion.AgentsPort {
     if (inner.steerTurn) this.#steerTurn = (agent, session_id, text, by) => inner.steerTurn!(agent, session_id, text, by);
+    this.#cancelTurn = (agent, session_id) => inner.cancelTurn(agent, session_id);
     return {
       listAgents: () => inner.listAgents(),
       cancelTurn: (agent, session_id) => inner.cancelTurn(agent, session_id),
@@ -505,6 +508,7 @@ export class MissionRunner {
         if (kind === "task.result" && answer && p["text"] === undefined) p["text"] = answer;
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
         if (kind === "task.blocked" && run.capStep) Object.assign(p, run.capStep); // R87: step and steps as numbers beside the plain line
+        if ((kind === "task.result" || kind === "task.blocked") && run.stepResults && run.stepResults.length > 0) p["step_results"] = run.stepResults;
         // R68: a task's end closes nothing: the apps stay open until the owner's clean-up step (or the owner) closes them.
         if (kind === "task.blocked" || kind === "task.result") this.#forget(run);
         const sent = await inner.send(kind, p);
@@ -772,11 +776,20 @@ export class MissionRunner {
     const deadline = t0 + forMs;
     const sec = (): number => Math.min(forMs, Math.max(0, clock.now() - t0)) / 1000;
     let stopped = false;
+    let readingTurn = false;
     let wake: (() => void) | undefined;
     const stopP = new Promise<void>((res) => (wake = res));
-    run.watching = { stop: () => { stopped = true; wake?.(); } };
+    const stopWatch = (): void => {
+      stopped = true;
+      wake?.();
+      if (readingTurn && this.#cancelTurn && run.agent && run.session_id) {
+        void this.#cancelTurn(run.agent, run.session_id).catch(this.#onError);
+      }
+    };
+    run.watching = { stop: stopWatch };
     const lines: string[] = [];
     const pictures: WatchResult["pictures"] = [];
+    const spans: Array<{ target: string; from_s: number; to_s: number; first_detail: string; last_detail: string }> = [];
     let n = 0;
     let target: string | undefined;
     let prev: { target?: string; detail: string } | undefined;
@@ -784,6 +797,27 @@ export class MissionRunner {
     let lastDetail = "";
     let k = 0;
     let ended: WatchResult["ended"] = "time";
+    const targetsOf = (): WatchTargetSpan[] =>
+      spans.map((s) => ({
+        target: s.target,
+        from_s: s.from_s,
+        to_s: s.to_s,
+        summary: clip(s.first_detail !== s.last_detail ? `${s.first_detail} -> ${s.last_detail}` : s.last_detail, 120),
+      }));
+    const recordStopped = async (): Promise<void> => {
+      if (n > 0 && pictures.at(-1)?.why !== "end") await picture("end");
+      const targets = targetsOf();
+      const evidence = prev ? `${target ? `following ${target}: ` : ""}${prev.detail}` : lastDetail || `stopped at ${clockText(sec())}`;
+      run.stepResults?.push({
+        step: spec.n,
+        instruction: spec.instruction,
+        way: "agent",
+        tried: ["agent"],
+        confirmed: false,
+        evidence: clip(evidence, 160),
+        watch: { checks: n, lines, pictures, ended: "stopped", ...(target ? { target } : {}), ...(targets.length > 0 ? { targets } : {}) },
+      });
+    };
     const picture = async (why: "start" | "change" | "end"): Promise<void> => {
       if (!port.snap) return;
       const at_s = Math.round(sec());
@@ -812,7 +846,16 @@ export class MissionRunner {
         n++;
         let reading: WatchReading;
         try {
-          reading = port.watchRead ? await port.watchRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) }) : await this.#watchViaAgent(run, req, spec, target, final ? WATCH_FINAL_READ_S : Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - reserve - clock.now()) / 1000))));
+          if (port.watchRead) {
+            reading = await port.watchRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) });
+          } else {
+            readingTurn = true;
+            try {
+              reading = await this.#watchViaAgent(run, req, spec, target, final ? WATCH_FINAL_READ_S : Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - reserve - clock.now()) / 1000))));
+            } finally {
+              readingTurn = false;
+            }
+          }
         } catch (err) {
           this.#onError(err);
           reading = { readable: false, detail: err instanceof Error ? err.message : String(err) };
@@ -825,6 +868,16 @@ export class MissionRunner {
         if (reading.readable) {
           misses = 0;
           if (n > 1 && reading.target !== undefined && reading.target !== target) await picture("change");
+          if (reading.target) {
+            const at_s = Math.round(sec());
+            const cur = spans.at(-1);
+            if (cur && cur.target === reading.target) {
+              cur.to_s = at_s;
+              cur.last_detail = reading.detail;
+            } else {
+              spans.push({ target: reading.target, from_s: at_s, to_s: at_s, first_detail: reading.detail, last_detail: reading.detail });
+            }
+          }
           target = reading.target;
           prev = { ...(reading.target ? { target: reading.target } : {}), detail: reading.detail };
           lastDetail = reading.detail;
@@ -836,10 +889,13 @@ export class MissionRunner {
             const question = watchPausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, at_s: sec(), detail: lastDetail });
             run.watching = undefined; // the owner's reply is the answer now (steer's asking branch), not a watch Stop
             const answer = await this.#pause(run, spec.n, question);
-            run.watching = { stop: () => { stopped = true; wake?.(); } };
+            run.watching = { stop: stopWatch };
             delete run.capStep;
             misses = 0;
-            if (answer === "stop") return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+            if (answer === "stop") {
+              await recordStopped();
+              return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+            }
             if (answer === "timeout") return { out: { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) } };
             if (answer === "skip") {
               ended = "skipped";
@@ -852,19 +908,24 @@ export class MissionRunner {
         k++;
       }
       if (stopped) {
+        await recordStopped();
         await report(clip(`Watch stopped as you said at ${clockText(sec())}.`));
         return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
       }
       if (ended === "time") {
         await wait(deadline - clock.now()); // a grid that does not end on for_min: the watch still ends exactly at it
-        if (stopped) return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+        if (stopped) {
+          await recordStopped();
+          return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+        }
       }
       await picture("end");
     } finally {
       run.watching = undefined;
     }
     const readable = lines.length > 0 && prev !== undefined;
-    const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}) };
+    const targets = targetsOf();
+    const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}), ...(targets.length > 0 ? { targets } : {}) };
     const evidence = prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
     await report(clip(`Watch done after ${n} check${n === 1 ? "" : "s"}${ended === "skipped" ? " (ended early as you said)" : ""}. ${evidence}`));
     return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: readable, evidence: clip(evidence, 160), ...(ended === "skipped" ? { skipped: true } : {}), watch } };
