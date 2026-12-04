@@ -96,6 +96,7 @@ export class FixturePane implements LearnPanePort {
     else if (a.kind === "navigate") {
       this.navigated.push(a.url);
       this.url = a.url;
+      this.menuOpen = false; // D96: opening an address loads the page fresh: the menu is closed again
     }
     return { ok: true };
   }

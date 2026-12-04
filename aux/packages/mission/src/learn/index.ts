@@ -6,6 +6,7 @@ export { appDisplayName, looksLikeAddress } from "./app_name.ts";
 export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, sweepFeatures, sweepMessage, type Feature, type SweepResult, type ExploreVerdict, type ExploreView } from "./explore.ts";
 export { deriveGoal, endWords, switchLabels, switchPlan } from "./goal.ts";
 export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } from "./replay.ts";
+export { outcomeOfReplay, testAdvice, testWords, unsafeReason } from "./skilltest.ts";
 export { buildSkillText, parseSkillText, renamePatches, skillId, slug, stepWords, titleOf, cleanName, LEARNED_PREFIX } from "./skillfile.ts";
 export { LearnService, type LearnServiceDeps, type LearnSession } from "./service.ts";
 export { handleLearnHttp } from "./http.ts";

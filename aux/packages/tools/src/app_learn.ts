@@ -33,6 +33,8 @@ export interface AppLearnSavedSkill {
   title: string;
   name: string;
   steps: number;
+  /** D96: how the skill's one test run went, in the owner's words ("working", "not working yet: ...", "untested: may change data") */
+  test_words?: string;
 }
 
 export interface AppLearnWatchRequest {
@@ -184,7 +186,7 @@ export function appLearnTools(host: (ctx: ToolContext) => AppLearnHost | undefin
       const saved = w
         ? [
             w.saved.length
-              ? `Skills saved: ${w.saved.map((x) => `"${line(x.name, 60)}" (${x.steps} step${x.steps === 1 ? "" : "s"})`).join(", ")}. Tell the owner: each one can be kept or deleted in Watch/Learn's Learned skills list.`
+              ? `Skills saved: ${w.saved.map((x) => `"${line(x.name, 60)}" (${x.steps} step${x.steps === 1 ? "" : "s"}${x.test_words ? `, ${line(x.test_words, 120)}` : ""})`).join(", ")}. Tell the owner: each one can be kept or deleted in Watch/Learn's Learned skills list.`
               : "No skill was saved (no steps were recorded, or you chose not to keep them).",
             ...(w.refused ? [`The node refused ${w.refused} action${w.refused === 1 ? "" : "s"} that were not safe while exploring.`] : []),
           ]

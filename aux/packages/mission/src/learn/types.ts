@@ -56,6 +56,15 @@ export interface DirectWay {
   prefix?: string;
 }
 
+/** D96: the one test run a saved skill gets. working = the goal was met; not_working = it ran and did not (the reason says where); untested = never run (unsafe, or no time left). */
+export interface SkillTest {
+  status: "working" | "not_working" | "untested";
+  /** plain words: which step failed and what the page showed, or why it was not run */
+  reason?: string;
+  /** ISO time of the run */
+  at?: string;
+}
+
 /** What a learned skill holds (the JSON block of its SKILL.md). */
 export interface LearnedSkillData {
   v: 1;
@@ -68,6 +77,8 @@ export interface LearnedSkillData {
   goal?: LearnGoal;
   /** D95: set when the switch step changed the address and the end state showed afterwards */
   direct?: DirectWay;
+  /** D96: the result of the skill's test run (absent = not tested) */
+  test?: SkillTest;
 }
 
 /** A learned skill as the owner's list shows it. */
@@ -80,6 +91,9 @@ export interface LearnedSkillInfo {
   steps: number;
   updated_at?: string;
   read_ops?: unknown[];
+  /** D96: the test run result, and the same in plain words ("working", "not working yet: ...", "untested: ...") */
+  test?: SkillTest;
+  test_words?: string;
 }
 
 export interface PaneRef {
@@ -125,7 +139,8 @@ export interface ExecNote {
 
 export interface LearnPanePort {
   /** Fresh look at the pane (the owner's click has not been delivered yet). Throws when the pane is gone. */
-  view(paneId: string): Promise<PaneView>;
+  /** `refs: true` asks for the named elements (a replay needs them to find its targets); a port that gets them for free may always give them. */
+  view(paneId: string, o?: { refs?: boolean }): Promise<PaneView>;
   /** Label and origin of the app in the pane, or null when no such pane. */
   app(paneId: string): { name: string; origin: string } | null;
   exec(paneId: string, action: ExecAction, as: ReplayAs, note?: ExecNote): Promise<ExecResult>;

@@ -4,7 +4,8 @@
 // Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
 
 import { directWords } from "./direct.ts";
-import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type StoredSkill } from "./types.ts";
+import { testAdvice, testWords } from "./skilltest.ts";
+import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type SkillTest, type StoredSkill } from "./types.ts";
 
 export const LEARNED_PREFIX = "learned-";
 const NAME_MAX = 64;
@@ -93,6 +94,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "",
     ...(data.goal ? [`Goal: ${data.goal.text}`, ...(data.goal.end ? [`End state to confirm: "${data.goal.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []), "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.", ""] : []),
     ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
+    ...(data.test ? [testLine(data.test), ""] : []),
     "## Steps",
     "",
     words || "(no steps)",
@@ -104,6 +106,20 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "```",
     "",
   ].join("\n");
+}
+
+/** D96: the line of the skill file that says how its test run went and what an agent may do with it. */
+function testLine(t: SkillTest): string {
+  return `Test run: ${testWords(t)}. ${testAdvice(t)}`;
+}
+
+/** D96: the exact pieces to patch to record a test result (the machine steps, and the Test run line). */
+export function testPatches(data: LearnedSkillData, test: SkillTest): Array<{ from: string; to: string }> {
+  const next: LearnedSkillData = { ...data, test };
+  return [
+    { from: JSON.stringify(data), to: JSON.stringify(next) },
+    data.test ? { from: `${testLine(data.test)}\n`, to: `${testLine(test)}\n` } : { from: "## Steps\n", to: `${testLine(test)}\n\n## Steps\n` },
+  ];
 }
 
 function skillIdOf(d: LearnedSkillData): string {
@@ -167,6 +183,8 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     app: data.app,
     steps: data.steps.length,
     read_ops: extractReadOps(m[1]!),
+    ...(data.test ? { test: data.test } : {}),
+    test_words: testWords(data.test),
     ...(s.updated_at ? { updated_at: s.updated_at } : {}),
   };
   return { info, data };

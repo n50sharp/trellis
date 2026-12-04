@@ -34,6 +34,8 @@ import {
   exploreViewFromText,
   handleLearnHttp,
   looksLikeAddress,
+  testWords,
+  unsafeReason,
   type ApiCall,
   type ApiCaptureHandle,
   type ApiLearnApproval,
@@ -42,16 +44,19 @@ import {
   type ExecNote,
   type ExecResult,
   type ExploreView,
+  type LearnedSkillData,
   type LearnedSkillInfo,
   type LearnPanePort,
   type LearnStorePort,
+  type PaneRef,
   type PaneView,
   type ReplayResult,
   type ReplayAs,
+  type SkillTest,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, featureVisitor, sweepFeatures, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
-import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted } from "../../mission/src/assist/explore_chat.ts";
+import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
@@ -168,6 +173,34 @@ function ownerWords(a: ExecAction): { kind: string; what: string; label?: string
       return { kind: "navigate", what: `open ${where}` };
     }
   }
+}
+
+/**
+ * D96: the named elements of an add-on tab, read from its snapshot text: each line under "Interactive elements:" is
+ * `[e12] role "name" (flag, flag)`. Only that block is read (the later "Text:" part is page text, never elements).
+ */
+export function extPaneRefs(text: string): PaneRef[] {
+  const out: PaneRef[] = [];
+  let inList = false;
+  for (const line of text.split("\n")) {
+    if (!inList) {
+      inList = /^Interactive elements:/.test(line);
+      continue;
+    }
+    if (/^Text:/.test(line)) break;
+    const m = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(([^)]*)\))?\s*$/.exec(line);
+    if (!m) continue;
+    const flags = (m[4] ?? "").split(",").map((f) => f.trim());
+    const name = (m[3] ?? "").replace(/\\(.)/g, "$1");
+    out.push({
+      ref: m[1]!,
+      role: m[2]!,
+      name,
+      ...(name === "Sensitive field" ? { sensitive: true } : {}),
+      ...(flags.includes("checked") ? { checked: true as const } : flags.includes("mixed") ? { checked: "mixed" as const } : {}),
+    });
+  }
+  return out;
 }
 
 /** The pane controller as the learn service sees a pane. `login` names the owner in the ledger (human:<login>). */
@@ -459,19 +492,31 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const panes: LearnPanePort = ext
     ? {
         ...basePanes,
-        async view(paneId) {
-          if (!ext.isExtId(paneId)) return basePanes.view(paneId);
+        async view(paneId, vo) {
+          if (!ext.isExtId(paneId)) return basePanes.view(paneId, vo);
           const tab = ext.list().find((t) => t.pane_id === paneId);
           if (!tab) throw new Error("pane is closed");
-          // D78b: a tab titled by its address ("127.0.0.1:42003") has the app's real name in the page title of the add-on snapshot ("Page:" line)
+          // D96: the add-on's page text lists the named elements ("[e1] button "Compose""); a replay and the test run of a saved skill
+          // find their targets in it (an empty list made every skill saved on a tab "not found")
+          // Only a replay asks for them ({ refs: true }): recording does not wait on a page read it does not need.
+          const wantRefs = vo?.refs === true;
           let title = tab.title;
-          if (!title || looksLikeAddress(title)) {
-            const snap = await ext.snapshot(paneId).catch(() => undefined);
-            const m = typeof snap?.text === "string" ? /^Page:[ \t]*(.*)$/m.exec(snap.text) : null;
+          const needTitle = !title || looksLikeAddress(title);
+          const snap = wantRefs || needTitle
+            ? await Promise.resolve()
+                .then(() => ext.snapshot(paneId))
+                .catch(() => undefined)
+            : undefined;
+          const text = typeof snap?.text === "string" ? snap.text : "";
+          // D78b: a tab titled by its address ("127.0.0.1:42003") has the app's real name in the page title of the add-on snapshot ("Page:" line)
+          if (needTitle) {
+            const m = /^Page:[ \t]*(.*)$/m.exec(text);
             const page = m?.[1]?.trim();
             if (page && page !== "(untitled)") title = page;
           }
-          return { url: tab.url, title, viewport: { w: 1280, h: 800 }, refs: [] };
+          const vp = /Viewport: (\d+)x(\d+) CSS px/.exec(text);
+          const url = typeof snap?.url === "string" && snap.url ? snap.url : tab.url;
+          return { url, title, viewport: vp ? { w: Number(vp[1]), h: Number(vp[2]) } : { w: 1280, h: 800 }, refs: wantRefs ? extPaneRefs(text) : [] };
         },
         app(paneId) {
           const local = basePanes.app(paneId);
@@ -619,6 +664,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const finished = new Map<string, Record<string, unknown>>();
   /** D73: how each Watch/Learn session ended, by session id: every skill it saved (the agent's own saves and the last one), for the chat's closing message */
   const ended = new Map<string, ExploreEnded>();
+  /** D96: the pane each ended session ran on (its saved skills get their one test run there) */
+  const endedPane = new Map<string, string>();
+  /** D96: the most one skill's test run may take when the owner or the agent stops a Watch/Learn (ms) */
+  const TEST_RUN_MS = 30_000;
   const watchApprovalsAgent = approvals;
   let watchSeq = 0;
   const norm = (v: string): string => v.replace(/\s+/g, " ").trim().toLowerCase();
@@ -755,9 +804,18 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       await service.stop(w.sessionId, false).catch(() => undefined);
       if (!(e instanceof LearnError && e.code === "E_BAD_REQUEST")) throw e;
     }
+    endedPane.set(w.sessionId, w.paneId);
+    // D96: a Watch/Learn that is not exploring (the agent's own) tests what it saved now; an exploring session is tested by the chat
+    // after its sweep, in the time that is left (explorePort.verify)
+    if (!w.explore && o.save && o.reason !== "node_stop") {
+      for (const sk of [...w.kept, ...saved]) {
+        const t = await service.verify(sk.id, w.paneId, { limitMs: TEST_RUN_MS }).catch(() => undefined);
+        if (t) Object.assign(sk, { test: t, test_words: testWords(t) });
+      }
+    }
     const watch = { saved, steps, explore: w.explore, refused: w.refused };
-    ended.set(w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused });
-    const said = saved.length ? ` Saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.map((x) => x.title).join("; ")}.` : " No steps were saved.";
+    ended.set(w.sessionId, { saved: [...w.kept, ...saved].map((x) => ({ id: x.id, title: x.title, name: x.name, steps: x.steps })), steps: w.kept.reduce((n, x) => n + x.steps, 0) + steps, refused: w.refused });
+    const said = saved.length ? ` Saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.map((x) => `${x.title}${x.test_words ? ` (${x.test_words})` : ""}`).join("; ")}.` : " No steps were saved.";
     return { ...apiRes, message: `${String(apiRes["message"] ?? "")}${said}`.trim(), watch };
   };
 
@@ -1186,6 +1244,40 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (w) await endWatch(w, { skill: w.app.name, save: true, reason: "kheira" });
       return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
     },
+    /**
+     * D96: the one test run of every skill the explore session saved, in the same pane, from the skill's start. The session has ended, so
+     * the pane's own act is back (nothing is guarded or recorded now). A skill that could change data is never run. When the time is
+     * used up the skills not reached stay untested.
+     */
+    async verify(sessionId, limitMs): Promise<SkillTestRun[]> {
+      const saved = ended.get(sessionId)?.saved ?? [];
+      const paneId = endedPane.get(sessionId);
+      const t0 = now();
+      const out: SkillTestRun[] = [];
+      for (const sk of saved) {
+        const left = limitMs - (now() - t0);
+        const row = (t: SkillTest): SkillTestRun => ({ title: sk.title, status: t.status, words: testWords(t) });
+        if (!sk.id || !paneId) {
+          out.push(row({ status: "untested", reason: "I could not find it again to test" }));
+          continue;
+        }
+        let data: LearnedSkillData | undefined;
+        try {
+          data = (await service.get(sk.id)).data;
+        } catch {
+          // gone (the owner deleted it already)
+        }
+        if (!data) continue;
+        // an unsafe skill is never run, and says so even when the time is up
+        if (left <= 0 && !unsafeReason(data)) {
+          out.push(row({ status: "untested", reason: "the time was up" }));
+          continue;
+        }
+        const t = await service.verify(sk.id, paneId, { limitMs: Math.max(1, left) }).catch((e: unknown) => ({ status: "untested" as const, reason: `the test run could not start (${(e as Error)?.message ?? String(e)})` }));
+        out.push(row(t));
+      }
+      return out;
+    },
   };
   // D78 / D78b: while exploring runs for an agent, THAT AGENT's pane_open is refused (it could open a hidden copy of the app and explore
   // there out of the owner's sight). The owner's Open app and an overlord open_app open on the same agent id (the node's default one), so the
@@ -1226,6 +1318,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     clearTimeout(live.timer);
     if (ext) await ext.stopWatchMe(paneId).catch(() => {});
     const res = await service.stop(live.sessionId, save);
+    // D96: the saved skill gets its one test run on the same tab
+    if (res.skill) {
+      const t = await service.verify(res.skill.id, paneId, { limitMs: TEST_RUN_MS }).catch(() => undefined);
+      if (t) return { ...res, skill: { ...res.skill, test: t, test_words: testWords(t) } } as unknown as Record<string, unknown>;
+    }
     return res as unknown as Record<string, unknown>;
   };
 

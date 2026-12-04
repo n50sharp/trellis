@@ -68,6 +68,11 @@ export interface RecorderState {
   last: string;
 }
 
+/** D96: how long after a switch click the recorder keeps looking for the address change (ms), how often, and the most looks. */
+export const DIRECT_LOOK_WINDOW_MS = 1500;
+const DIRECT_LOOK_EVERY_MS = 300;
+const DIRECT_LOOK_MAX = 6;
+
 export class Recorder {
   readonly steps: LearnStep[] = [];
   /** Epoch ms each kept step was recorded at (parallel to steps); the Learn API session links captured calls to steps by it (R75-2). */
@@ -84,16 +89,18 @@ export class Recorder {
   /** D95: the direct way (one address parameter) of a switch step whose end state showed afterwards, by step index. */
   readonly direct = new Map<number, DirectWay>();
   /** D95: a switch step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
-  private pending: { index: number; before: string; plan: SwitchPlan; target: LearnTarget } | undefined;
+  private pending: { index: number; before: string; plan: SwitchPlan; target: LearnTarget; at: number } | undefined;
 
   private readonly port: LearnPanePort;
   private readonly paneId: string;
   private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
 
-  constructor(port: LearnPanePort, paneId: string, now: () => number = Date.now) {
+  constructor(port: LearnPanePort, paneId: string, now: () => number = Date.now, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))) {
     this.port = port;
     this.paneId = paneId;
     this.now = now;
+    this.sleep = sleep;
   }
 
   /** Starts: remembers the page the owner starts on (the replay goes there first when it is elsewhere). */
@@ -144,12 +151,18 @@ export class Recorder {
    * D95: did the switch step change the address in one spot while the page then showed the end state? Then that address change is
    * the skill's direct way. Looks at the page structure only (the end state by role, name and on/off state, never pixels).
    */
-  private async checkPending(final = false): Promise<void> {
+  private async checkPending(_final = false): Promise<void> {
     const p = this.pending;
     if (!p) return;
     this.pending = undefined;
-    for (let n = 0; n < (final ? 3 : 1); n++) {
-      if (n > 0) await new Promise((r) => setTimeout(r, 150));
+    // D96 (D95 review): an app may change its address a moment after the click, and the next input can come right away. So the
+    // looking goes on for up to DIRECT_LOOK_WINDOW_MS after the click (a few short looks) before deciding there is no direct way.
+    // A look count caps it as well, so a frozen clock cannot spin.
+    for (let n = 0; n < DIRECT_LOOK_MAX; n++) {
+      if (n > 0) {
+        if (this.now() - p.at >= DIRECT_LOOK_WINDOW_MS) return;
+        await this.sleep(DIRECT_LOOK_EVERY_MS);
+      }
       let v: PaneView;
       try {
         v = await this.port.view(this.paneId);
@@ -246,7 +259,7 @@ export class Recorder {
     const had = this.steps.length;
     if (CHOICE_ROLES.has(target.role) && target.name) this.push({ kind: "select", target });
     else this.push({ kind: "click", target, ...(button ? { button } : {}), ...(clicks > 1 ? { clicks } : {}) });
-    if (plan && before && this.steps.length > had) this.pending = { index: had, before, plan, target };
+    if (plan && before && this.steps.length > had) this.pending = { index: had, before, plan, target, at: this.now() };
   }
 
   private select(ev: Extract<RecInputEvent, { type: "select" }>): void {

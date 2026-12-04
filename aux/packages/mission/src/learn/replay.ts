@@ -226,7 +226,7 @@ export async function replaySkill(
 
   // start where the owner started, unless the pane is already on that page
   try {
-    const v = await port.view(paneId);
+    const v = await port.view(paneId, { refs: true });
     if (skill.data.start_url && !sameLocation(v.url, skill.data.start_url) && !skill.data.steps.some((s) => s.kind === "navigate")) {
       const r = await port.exec(paneId, { kind: "navigate", url: skill.data.start_url }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: skill.data.steps.length });
       if (!r.ok) return done("failed", `Could not open the start page: ${r.error}`);
@@ -245,7 +245,7 @@ export async function replaySkill(
     const dplan = switchPlan(gs.target);
     if (dplan && !o.signal?.aborted) {
       try {
-        const v0 = await port.view(paneId);
+        const v0 = await port.view(paneId, { refs: true });
         const next = showsEnd(dplan, gs.target, v0) ? null : applyDirect(v0.url, way);
         if (next && next !== v0.url) {
           const ex = await port.exec(paneId, { kind: "navigate", url: next }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: steps.length });
@@ -254,7 +254,7 @@ export async function replaySkill(
             for (let waited = 0; waited <= (o.directWaitMs ?? 5000) && !seen; waited += DIRECT_LOOK_MS) {
               if (waited > 0) await sleep(DIRECT_LOOK_MS);
               try {
-                seen = showsEnd(dplan, gs.target, await port.view(paneId));
+                seen = showsEnd(dplan, gs.target, await port.view(paneId, { refs: true }));
               } catch {
                 break;
               }
@@ -278,7 +278,7 @@ export async function replaySkill(
   const skipClose = new Set<number>();
   const look = async (i: number, step: LearnStep): Promise<PaneView | ReplayResult> => {
     try {
-      return await port.view(paneId);
+      return await port.view(paneId, { refs: true });
     } catch (e) {
       return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
     }
@@ -378,7 +378,7 @@ export async function replaySkill(
   }
   if (pendingEnd) {
     try {
-      if (showsEnd(pendingEnd.plan, pendingEnd.t, await port.view(paneId))) {
+      if (showsEnd(pendingEnd.plan, pendingEnd.t, await port.view(paneId, { refs: true }))) {
         confirmed = pendingEnd.plan.endLabel || `${label0(pendingEnd.t)} (${pendingEnd.plan.endWord})`;
         pendingEnd = undefined;
       }

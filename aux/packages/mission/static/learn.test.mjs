@@ -328,6 +328,22 @@ test("leaving Apprentice mode while recording ends both recordings without savin
   assert.equal(f.slot.hidden, true);
 });
 
+test("D96: the Learned skills list shows each skill's test status in plain words", async () => {
+  const f = fixture();
+  const app = { name: "World map", origin: "http://m" };
+  f.server.skills = [
+    { id: "a", title: "World map: show flights", name: "show flights", app, steps: 1, test: { status: "working" }, test_words: "working" },
+    { id: "b", title: "World map: show weather", name: "show weather", app, steps: 1, test: { status: "not_working" }, test_words: "not working yet: Step 1: Weather not found on the page" },
+    { id: "c", title: "World map: upload files", name: "upload files", app, steps: 1, test: { status: "untested" }, test_words: "untested: may change data (it uploads)" },
+    { id: "d", title: "World map: old one", name: "old one", app, steps: 2 },
+  ];
+  await flush();
+  q(f.slot, ".learn-toggle").click();
+  await flush();
+  const words = f.slot.querySelectorAll ? [...f.slot.querySelectorAll(".learn-test")].map((n) => n.textContent) : [];
+  assert.deepEqual(words, ["working", "not working yet: Step 1: Weather not found on the page", "untested: may change data (it uploads)", "untested"]);
+});
+
 test("list rows: Replay runs it in this pane, Rename sends the new name, Delete asks twice", async () => {
   const f = fixture({ pane: null });
   f.server.skills = [{ id: "learned-world-map-show-cloud-layer", title: "World map: show cloud layer", name: "show cloud layer", app: { name: "World map", origin: "http://m" }, steps: 3 }];

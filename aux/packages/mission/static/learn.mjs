@@ -199,6 +199,9 @@ export function mountLearn(doc, slot, ctx = {}) {
       }
       const title = el(doc, "span", "learn-title", s.title);
       const meta = el(doc, "span", "learn-meta", stepsText(s.steps));
+      // D96: the skill's one test run, in plain words: working / not working yet: <reason> / untested: may change data
+      const test = el(doc, "span", "learn-test", typeof s.test_words === "string" && s.test_words ? s.test_words : "untested");
+      test.setAttribute("data-test", s.test?.status ?? "untested");
       const acts = el(doc, "span", "learn-item-actions");
       const replay = el(doc, "button", "btn sm learn-replay", "Replay");
       replay.type = "button";
@@ -216,7 +219,7 @@ export function mountLearn(doc, slot, ctx = {}) {
       if (st.confirmDelete === s.id) del.classList.add("btn-danger");
       del.addEventListener("click", () => void remove(s));
       acts.append(replay, ren, del);
-      li.append(title, meta, acts);
+      li.append(title, meta, test, acts);
       return li;
     });
     if (rows.length === 0) {

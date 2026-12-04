@@ -207,10 +207,15 @@ test("HTTP: start, events, status, stop, list, rename, run, delete", async () =>
     const stop = await call("POST", `/${id}/stop`, {});
     assert.equal(stop.body.skill.title, "World map: show cloud layer");
     const skillId1 = stop.body.skill.id as string;
+    // D96: the stop gave the saved skill its one test run (as an agent, in the same pane), and says how it went
+    assert.equal(stop.body.skill.test.status, "working", JSON.stringify(stop.body.skill.test));
+    assert.equal(stop.body.skill.test_words.startsWith("working"), true);
     assert.equal((await call("GET", "/skills")).body.skills.length, 1);
+    assert.equal((await call("GET", "/skills")).body.skills[0].test_words.startsWith("working"), true);
     assert.equal((await call("POST", `/skills/${skillId1}/rename`, { name: "clouds on" })).body.skill.title, "World map: clouds on");
     pane.menuOpen = false;
     pane.clicked = [];
+    pane.execAs = [];
     const run = await call("POST", "/run", { name: "clouds on", pane_id: "p1", as: "agent" });
     assert.equal(run.body.status, "done");
     assert.deepEqual(pane.clicked, ["Layers", "Cloud layer"]);

@@ -16,6 +16,9 @@ import { LearnError } from "./types.ts";
 import type { LearnService } from "./service.ts";
 import type { ApiLearnService } from "./apilearn.ts";
 
+/** D96: the most a saved skill's test run may take before the owner's Stop answers (ms). */
+const TEST_LIMIT_MS = 30_000;
+
 const STATUS: Record<string, number> = { E_BAD_REQUEST: 400, E_NOT_FOUND: 404, E_CONFLICT: 409, E_FORBIDDEN: 403, E_NEEDS_APPRENTICE: 403, E_DENIED: 403 };
 const MAX_BODY = 256 * 1024;
 
@@ -85,7 +88,13 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
       if (parts[1] === "events" && parts.length === 2 && m === "POST") return send(200, { session: await svc.events(id, (await body(req)).events) }), true;
       if (parts[1] === "stop" && parts.length === 2 && m === "POST") {
         const b = await body(req);
-        return send(200, await svc.stop(id, b.save !== false)), true;
+        const res = await svc.stop(id, b.save !== false);
+        // D96: the saved skill gets its one test run in the same pane (answered with the result; "test": false skips it)
+        if (res.skill && b.test !== false) {
+          const t = await svc.verify(res.skill.id, res.session.pane_id, { limitMs: TEST_LIMIT_MS }).catch(() => undefined);
+          if (t) return send(200, { ...res, skill: { ...res.skill, test: t, test_words: svc.testWords(t) } }), true;
+        }
+        return send(200, res), true;
       }
     }
     send(404, { error: { code: "E_NOT_FOUND", message: "not found" } });

@@ -4,7 +4,8 @@
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
-import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, stepWords, titleOf } from "./skillfile.ts";
+import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
+import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import {
   LearnError,
   type LearnedApp,
@@ -15,6 +16,7 @@ import {
   type LearnStorePort,
   type ReplayAs,
   type ReplayResult,
+  type SkillTest,
 } from "./types.ts";
 
 export interface LearnSession {
@@ -260,7 +262,68 @@ export class LearnService {
       ...(signal ? { signal } : {}),
     });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
+    // D96: a skill whose test run did not work (or never ran) says so, so the agent tells the owner and does not trust it blindly
+    const t = s.data.test;
+    if (t && t.status !== "working" && as === "agent") {
+      const note = t.status === "not_working" ? `Note: this skill's test run did not work yet (${t.reason ?? "no reason kept"}): tell the owner you used a skill that is not working yet, and check the result yourself.` : `Note: this skill was never test-run${t.reason ? ` (${t.reason})` : ""}: tell the owner, and check the result yourself.`;
+      return { ...res, message: `${res.message} ${note}` };
+    }
     return res;
+  }
+
+  /**
+   * D96: the one test run of a saved skill, in the same pane, from the skill's start address (a fresh start, not wherever the pane is).
+   * A skill that could change data (its words or what its steps touch) or types into a password field is never run: "untested: may
+   * change data". Otherwise the skill is replayed once and marked "working" only when its goal was met (its end state was seen on the
+   * page), else "not working yet" with the plain reason. The result is written into the skill's file. Never throws for a failed run.
+   * `port` runs the steps instead of the service's own pane port; `limitMs` stops the run between steps when the time is used up.
+   */
+  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal } = {}): Promise<SkillTest> {
+    const s = await this.get(id);
+    const at = this.now().toISOString();
+    const unsafe = unsafeReason(s.data);
+    let result: SkillTest;
+    if (unsafe) {
+      result = { status: "untested", reason: `may change data (${unsafe})`, at };
+    } else {
+      const app = this.deps.panes.app(paneId);
+      if (!app || s.info.app.origin !== originOf(app.origin)) {
+        result = { status: "untested", reason: "the app was not open in that pane, so I could not test it", at };
+      } else {
+        const port = o.port ?? this.deps.panes;
+        const timer = o.limitMs !== undefined ? AbortSignal.timeout(Math.max(1, o.limitMs)) : undefined;
+        const signal = o.signal && timer ? AbortSignal.any([o.signal, timer]) : (o.signal ?? timer);
+        try {
+          // fresh start: the skill's own start address, even when the pane is on it already (a panel may be open, a switch already flipped)
+          if (s.data.start_url && !s.data.steps.some((x) => x.kind === "navigate")) {
+            const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
+            if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
+            await (this.deps.sleep ?? ((ms: number) => new Promise<void>((r2) => setTimeout(r2, ms))))(this.deps.settleMs ?? 250);
+          }
+          const res = await replaySkill(port, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
+            as: "agent",
+            ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+            ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+            ...(signal ? { signal } : {}),
+          });
+          result = outcomeOfReplay(res, s.data, at);
+        } catch (e) {
+          result = { status: "not_working", reason: `the test run stopped: ${(e as Error).message}`.slice(0, 300), at };
+        }
+      }
+    }
+    try {
+      for (const p of testPatches(s.data, result)) await this.deps.store.patch(id, p.from, p.to);
+    } catch {
+      // the result is still returned; the file keeps its old status
+    }
+    this.deps.audit?.("learn_tested", { skill: id, status: result.status });
+    return result;
+  }
+
+  /** D96: the words for a test result, for a message or a list ("working", "not working yet: ...", "untested: ..."). */
+  testWords(t: SkillTest | undefined): string {
+    return testWords(t);
   }
 }
 
