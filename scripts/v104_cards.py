@@ -315,6 +315,29 @@ CARDS = [
          "explore <url> approval text and pane are the url's. Run the unit tests in a subagent, one at a time under nice -n 19."],
   test="agent stop during explore returns ok and the sweep saves skills; 'explore https://example.com' explores a new example.com pane and its approval names it",
   out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="skillstate", who="t3-claude", pts=3, after=[],
+  title="D94 (Kheira v1.0.4): learned skills check the screen first: no re-click of an open panel, a switch already ON is done",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/tools/src/learn*.ts",
+        f"{P}/tools/src/app_learn*.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools test && echo accept-ok",
+  steps=["Why (Cheng 4 Dec: 'why turning on live flight still sometime not able to do it'): the learned skill 'God's Eye View: Turn on "
+         "live flight' on effibit01 is a plain recorded click list: (1) go to the start url, (2) click button 'DATA LAYERS', (3) click "
+         "button 'Live Flights: OFF', (4) click 'DATA LAYERS'. Replay fails whenever the screen is not exactly as when it was recorded: "
+         "if the layers panel is already open, step 2 closes it and step 3 finds nothing; if Live Flights is already ON there is no "
+         "'Live Flights: OFF' button and the run ends 'failed' although the goal is met (seen in the v1.0.4 test A11). This is general, not "
+         "God's Eye View specific (Cheng: God's Eye View is only a test app; never hard-code an app). " + ROW.format(ids="D94") +
+         " Find code with Trail: trail ask 'learned skill replay click target', trail callers runLearned, trail ask 'learn record toggle "
+         "label', trail skeleton mission/src/learn.",
+         "Fix in replay (and record what replay needs): (a) before clicking an opener step (a click whose only effect was to reveal the "
+         "next step's target), first look for the next target; if it is already visible, skip the opener; skip the matching closer when the "
+         "panel was already open. (b) a switch whose recorded label changes state (text like 'X: OFF' -> 'X: ON', aria-pressed/checked "
+         "false -> true): if the screen already shows the end state, the step is done (status ok, note 'already on'); if it shows the start "
+         "state, click it; after clicking, check the end state appears. (c) a run reports plainly which step failed and what the screen "
+         "showed instead. Old skills keep working (no re-record needed).",
+         "Tests first, with a fake page: layers panel already open; switch already ON (run ok, nothing clicked); switch OFF (clicked, end "
+         "state checked); target missing (plain failure naming the step). Run the unit tests in a subagent, one at a time under nice -n 19."],
+  test="replay skips an opener when its target is already visible; a switch already ON ends ok without a click; a missing target fails naming the step",
+  out="page buttons; any change on effibit01 or ryzen; anything God's Eye View specific."),
 ]
 
 def body(c):
