@@ -338,6 +338,49 @@ CARDS = [
          "state checked); target missing (plain failure naming the step). Run the unit tests in a subagent, one at a time under nice -n 19."],
   test="replay skips an opener when its target is already visible; a switch already ON ends ok without a click; a missing target fails naming the step",
   out="page buttons; any change on effibit01 or ryzen; anything God's Eye View specific."),
+ dict(key="skilldirect", who="t3-claude", pts=3, after=["skillstate"],
+  title="D95 (Kheira v1.0.4): a learned skill uses the app's direct way (an address setting) first; clicks are the fallback",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/tools/src/learn*.ts", f"{P}/tools/src/app_learn*.ts", f"{P}/mission/src/assist/explore_chat.ts", f"{P}/mission/src/assist/explore_chat*.test.ts", f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", LEARN], accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 4 Dec approved a better way for ALL learned skills (owner-taught and saved by exploring): skills are goals, the app's direct way first, a test run when saved, and self-repair. Card skillstate (D94, merged before this) made a skill store its goal + end state, check page structure (never pixels) and hand a mismatch to the agent (needs_agent). Never hard-code any app (God's Eye View is only a test app). Read the D94 learning first. Find code with Trail: trail ask 'learned skill goal end state', trail callers runLearned, trail ask 'explore save skill', trail ask 'read_ops data calls recorded'. " + ROW.format(ids="D95") + "",
+         "At record time (owner Watch/Learn and exploring), when a step changes the page address in a stable way (a query or hash "
+         "parameter appears or changes, e.g. a layer flag) and the goal's end state is then confirmed, store that as the skill's direct "
+         "way: the address change to apply. At run time: if the skill has a direct way, apply it (navigate the same pane to the current "
+         "address with only that parameter changed, keeping everything else) and confirm the end state from page structure; if not "
+         "confirmed within 5 s, fall back to the steps, then to the agent (needs_agent). Never use recorded data calls that write; only "
+         "address changes count as a direct way.",
+         "Tests first with a fake app whose switch also changes a hash parameter: record stores the direct way; run applies it, keeps the "
+         "other parameters, confirms the end state without clicks; a direct way that does not confirm falls back to the steps. Unit tests "
+         "in a subagent, one at a time under nice -n 19."],
+  test="a skill whose switch changes the address runs by address change and confirms the end state; failed direct way falls back to steps",
+  out="page buttons; any change on effibit01 or ryzen; anything app specific; data calls that write."),
+ dict(key="skillverify", who="t3-claude", pts=3, after=["skilldirect"],
+  title="D96 (Kheira v1.0.4): each skill saved by exploring or Watch/Learn gets one test run; marked working only if goal met",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/tools/src/learn*.ts", f"{P}/tools/src/app_learn*.ts", f"{P}/mission/src/assist/explore_chat.ts", f"{P}/mission/src/assist/explore_chat*.test.ts", f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", LEARN], accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 4 Dec approved a better way for ALL learned skills (owner-taught and saved by exploring): skills are goals, the app's direct way first, a test run when saved, and self-repair. Card skillstate (D94, merged before this) made a skill store its goal + end state, check page structure (never pixels) and hand a mismatch to the agent (needs_agent). Never hard-code any app (God's Eye View is only a test app). Read the D94 learning first. Find code with Trail: trail ask 'learned skill goal end state', trail callers runLearned, trail ask 'explore save skill', trail ask 'read_ops data calls recorded'. " + ROW.format(ids="D96") + "",
+         "After a skill is saved (exploring sweep or owner Watch/Learn), run it once in the same pane from the skill's start (fresh "
+         "start: its start address), unless it is unsafe: a skill whose steps or names save, send, submit, buy, pay, delete, remove, "
+         "upload or type into a password field is never test-run (status 'untested: may change data'). Result per skill in its file: "
+         "'working' (goal confirmed), or 'not working yet' with the plain reason (which step, what the page showed). Exploring's closing "
+         "message and the learn list show this status; the agent only uses 'working' skills without asking, and says so when it uses "
+         "one that is 'not working yet'. The test runs count inside the explore time limit (sweep first, then tests while time is left; "
+         "the rest stay 'untested').",
+         "Tests first: a safe skill is test-run and marked working; a failing one is marked not working yet with the reason; an unsafe one "
+         "is never run; the closing message lists the statuses. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="safe new skills are test-run once and marked working / not working yet with reason; unsafe skills never run; statuses shown",
+  out="page buttons; any change on effibit01 or ryzen; anything app specific."),
+ dict(key="skillrepair", who="t3-claude", pts=3, after=["skillverify"],
+  title="D97 (Kheira v1.0.4): when the agent finishes a skill's goal another way, the skill's steps are updated (old kept)",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/tools/src/learn*.ts", f"{P}/tools/src/app_learn*.ts", f"{P}/mission/src/assist/explore_chat.ts", f"{P}/mission/src/assist/explore_chat*.test.ts", f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", LEARN], accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: Cheng 4 Dec approved a better way for ALL learned skills (owner-taught and saved by exploring): skills are goals, the app's direct way first, a test run when saved, and self-repair. Card skillstate (D94, merged before this) made a skill store its goal + end state, check page structure (never pixels) and hand a mismatch to the agent (needs_agent). Never hard-code any app (God's Eye View is only a test app). Read the D94 learning first. Find code with Trail: trail ask 'learned skill goal end state', trail callers runLearned, trail ask 'explore save skill', trail ask 'read_ops data calls recorded'. " + ROW.format(ids="D97") + "",
+         "When a run returns needs_agent and the agent then reaches the goal (end state confirmed), record the agent's pane actions of "
+         "that turn (as Watch/Learn records) and save them as the skill's new steps, version + 1; keep the previous version in the skill "
+         "folder; the next run takes the new fast path. Tell the owner in one plain line ('I updated the skill X: the page had changed'). "
+         "Never repair from a run whose goal was not confirmed, and never from actions that save, send, delete or type passwords. A skill "
+         "marked 'not working yet' becomes 'working' after a confirmed repair.",
+         "Tests first: needs_agent + confirmed goal -> new steps saved, version bumped, old kept, next run uses them; unconfirmed goal -> "
+         "no change. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="a confirmed agent finish rewrites the skill steps (old version kept) and the next run uses them; no repair without a confirmed goal",
+  out="page buttons; any change on effibit01 or ryzen; anything app specific."),
 ]
 
 def body(c):
