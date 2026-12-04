@@ -93,6 +93,9 @@ type Config struct {
 	Stop           *stop.Store     // minion: local stop for node.pause and node.kill
 	MaxObjectBytes int64           // largest object over the link; default 64 MiB
 	ReplEvery      time.Duration   // minion: ledger push interval; default 1 s
+	TailnetWait    time.Duration   // minion: longest wait for the tailnet node at start; default 15 s (D87)
+	RejoinEvery    time.Duration   // minion: least time between two tailnet node rebuilds; default 60 s (D87)
+	RejoinAfter    int             // minion: failed sessions in a row before the tailnet node is rebuilt; default 5
 }
 
 // Runtime is one core's fleet runtime.
@@ -120,7 +123,10 @@ type Runtime struct {
 	kick    chan struct{}
 	peer    atomic.Value // tailnet.Peer of the overlord
 	up      atomic.Bool
-	ro      atomic.Uint64 // commands refused while read-only
+	wasUp   atomic.Bool            // a session reached "linked" since the loop last looked (resets the redial backoff)
+	sn      *swapNode              // minion: r.node, rebuildable (rejoin.go)
+	ntc     atomic.Pointer[string] // minion: why the tailnet node is not joined, or nil
+	ro      atomic.Uint64          // commands refused while read-only
 
 	dedupe *fleet.Dedupe
 	repl   *ReplServer // overlord: ledger.batch receiver (replicate_wire.go)
@@ -185,6 +191,8 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	cfg.CredTTLS, cfg.KeyRotateDays = cmp.Or(cfg.CredTTLS, 3600), cmp.Or(cfg.KeyRotateDays, 90)
 	cfg.LeaseS, cfg.MaxObjectBytes = cmp.Or(cfg.LeaseS, 90), cmp.Or(cfg.MaxObjectBytes, 64<<20)
+	cfg.TailnetWait, cfg.RejoinEvery = cmp.Or(cfg.TailnetWait, defaultTailnetWait), cmp.Or(cfg.RejoinEvery, defaultRejoinEvery)
+	cfg.RejoinAfter = cmp.Or(cfg.RejoinAfter, defaultRejoinAfter)
 	if cfg.NewNode == nil {
 		cfg.NewNode = func(c tailnet.Config) (tailnet.Node, error) { return tailnet.NewTSNet(c) }
 	}
@@ -197,16 +205,30 @@ func New(cfg Config) (*Runtime, error) {
 // foreign-realm overlord exists and ForceRealm is false (scenario 6).
 func (r *Runtime) Start(ctx context.Context) error {
 	ctx, r.cancel = context.WithCancel(ctx)
-	node, err := r.cfg.NewNode(r.cfg.Tailnet)
-	if err != nil {
-		return err
+	var err error
+	if r.cfg.Role == realm.RoleMinion {
+		// D87: a minion that cannot join the tailnet still starts its local side; startMinion keeps trying.
+		r.sn = &swapNode{}
+		r.node = r.sn
+		r.onClose(func() { _ = r.sn.Close() })
+		if n, jerr := r.startTailnet(ctx); jerr != nil {
+			r.cfg.Logf("fleetd: not connected to the overlord (tailnet): %v", jerr)
+			r.setNotConnected("not connected to the overlord: this machine has not joined the tailnet yet; trying again")
+		} else {
+			r.sn.set(n)
+		}
+	} else {
+		node, err := r.cfg.NewNode(r.cfg.Tailnet)
+		if err != nil {
+			return err
+		}
+		if err := node.Start(ctx); err != nil {
+			_ = node.Close()
+			return fmt.Errorf("fleetd: tailnet start: %w", err)
+		}
+		r.node = node
+		r.onClose(func() { _ = node.Close() })
 	}
-	if err := node.Start(ctx); err != nil {
-		_ = node.Close()
-		return fmt.Errorf("fleetd: tailnet start: %w", err)
-	}
-	r.node = node
-	r.onClose(func() { _ = node.Close() })
 	if r.dedupe, err = fleet.OpenDedupe(r.cfg.StateDir, nil); err != nil {
 		r.Close()
 		return err

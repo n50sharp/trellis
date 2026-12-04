@@ -95,6 +95,30 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * Settles within ms even when the underlying call never does (a dead pipe that neither answers nor
+ * errors), so the heartbeat loop can never hang on one call (D87).
+ */
+function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new CoreError({ code: "E_UNAVAILABLE", message: `${what} timed out after ${ms}ms`, retryable: true }),
+      );
+    }, ms);
+    work.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
 function normalizePositiveNumber(value: number | undefined, fallback: number, name: string): number {
   const v = value ?? fallback;
   if (!Number.isFinite(v) || v <= 0) {
@@ -170,9 +194,13 @@ export function startNode(opts: StartNodeOptions): NodeHandle {
     while (!abortController.signal.aborted) {
       try {
         if (!helloDone) {
-          const helloRes = await client.hello(
-            { client_version: clientVersion, api: ["core.v1"] },
-            { signal: abortController.signal, timeoutMs: callTimeoutMs },
+          const helloRes = await withDeadline(
+            client.hello(
+              { client_version: clientVersion, api: ["core.v1"] },
+              { signal: abortController.signal, timeoutMs: callTimeoutMs },
+            ),
+            callTimeoutMs + 1000,
+            "core.hello",
           );
           helloDone = true;
           logEvent("info", "core hello ok", {
@@ -184,9 +212,13 @@ export function startNode(opts: StartNodeOptions): NodeHandle {
         }
 
         loopSeq += 1;
-        const pingRes = await client.healthPing(
-          { loop_seq: loopSeq, status: "ok" },
-          { signal: abortController.signal, timeoutMs: callTimeoutMs },
+        const pingRes = await withDeadline(
+          client.healthPing(
+            { loop_seq: loopSeq, status: "ok" },
+            { signal: abortController.signal, timeoutMs: callTimeoutMs },
+          ),
+          callTimeoutMs + 1000,
+          "health.ping",
         );
         if (!pingRes || pingRes.ok !== true) {
           throw new CoreError({
@@ -221,6 +253,9 @@ export function startNode(opts: StartNodeOptions): NodeHandle {
 
         failures += 1;
         state = "degraded";
+        // The core may have restarted: its new process knows nothing of our old connection, so the next
+        // attempt reconnects and says core.hello again before any health.ping (D87).
+        helloDone = false;
         const errCode = err instanceof CoreError ? err.code : undefined;
         const errMessage = err instanceof Error ? err.message : String(err);
 

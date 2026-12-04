@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -102,6 +103,7 @@ type TSNetNode struct {
 	lc          *local.Client
 	self        Peer
 	upAttempted bool
+	keepKey     bool // a fresh key came from the pending file: keep it sealed next to the state after login
 	started     bool
 	closed      bool
 }
@@ -117,6 +119,7 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 		return nil, fmt.Errorf("tailnet: create state dir %q: %w", dir, err)
 	}
 	var authKey string
+	fromPending := false
 	if keyPath := strings.TrimSpace(cfg.AuthKey); keyPath != "" {
 		raw, err := os.ReadFile(keyPath)
 		if err != nil {
@@ -124,6 +127,8 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 			// already holds its tailnet state must therefore start without the key instead of failing.
 			if errors.Is(err, os.ErrNotExist) && loggedIn(dir) {
 				raw, err = nil, nil
+			} else if errors.Is(err, os.ErrNotExist) && keptKey(dir) != "" {
+				raw, err = nil, nil // D87: the node was dropped before the first login finished; the kept key logs it in again
 			} else {
 				return nil, fmt.Errorf("tailnet: read auth key file %q: %w", keyPath, err)
 			}
@@ -133,7 +138,14 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 			if authKey == "" {
 				return nil, errs.New(errs.EBadRequest, "tailnet: auth key file is empty")
 			}
+			fromPending = true
 		}
+	}
+	if authKey == "" {
+		// D87: the pending key file is gone (the core deletes it after the first login) but the tailnet may have
+		// dropped this node while the machine was off the network. tsnet only uses the key when it must log in
+		// again, so offering the kept one costs nothing when the saved login is still good.
+		authKey = keptKey(dir)
 	}
 	ring := NewLogRing(defaultLogRingCap, authKey)
 	srv := &tsnet.Server{
@@ -145,7 +157,7 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 		Logf:       ring.Logf,
 		UserLogf:   ring.Logf,
 	}
-	return &TSNetNode{cfg: cfg, dir: dir, log: ring, srv: srv, backend: srv}, nil
+	return &TSNetNode{cfg: cfg, dir: dir, log: ring, srv: srv, backend: srv, keepKey: authKey != "" && fromPending}, nil
 }
 
 // Dir returns <StateDir>/tailnet.
@@ -192,7 +204,13 @@ func (n *TSNetNode) Start(ctx context.Context) error {
 		return errs.New(errs.EStopped, "tailnet: node is closed")
 	}
 	n.lc, n.self, n.started = lc, self, true
+	keep := n.keepKey
 	n.mu.Unlock()
+	if keep {
+		if err := keepAuthKey(n.dir, n.srv.AuthKey); err != nil {
+			n.log.Logf("tailnet: could not keep the rejoin key: %v", err) // never includes the key
+		}
+	}
 	return nil
 }
 
@@ -367,4 +385,42 @@ func peerFromNode(n *tailcfg.Node) Peer {
 func loggedIn(dir string) bool {
 	info, err := os.Stat(filepath.Join(dir, "tailscaled.state"))
 	return err == nil && info.Size() > 0
+}
+
+// rejoinKeyFile is the sealed copy of the auth key a node logged in with (mode 0600, inside the private tailnet
+// state dir, like the other secrets there). It is never printed or logged (LogRing redacts it).
+const rejoinKeyFile = "rejoin.key"
+
+// keptKey returns the kept rejoin key, or "" when there is none.
+func keptKey(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, rejoinKeyFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// keepAuthKey stores key as <dir>/rejoin.key (atomic, 0600) so a dropped node can log in again by itself.
+func keepAuthKey(dir, key string) error {
+	if strings.TrimSpace(key) == "" {
+		return nil
+	}
+	tmp, err := os.CreateTemp(dir, ".rejoin-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(key + "\n"); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, filepath.Join(dir, rejoinKeyFile))
 }

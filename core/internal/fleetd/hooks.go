@@ -62,6 +62,10 @@ func (r *Runtime) fillStatus(st *Status) {
 	if r.ext.orphan {
 		st.Degraded = append(st.Degraded, r.leaseHealth())
 	}
+	if why := r.NotConnectedReason(); why != "" {
+		st.NotConnected = why
+		st.Degraded = append(st.Degraded, audit.Health{What: "overlord", Since: stamp(r.ext.start), Detail: why})
+	}
 	if r.cfg.PolicySource == "none" {
 		st.Degraded = append(st.Degraded, audit.Health{What: "policy", Since: stamp(r.ext.start),
 			Detail: "no policy bundle: built-in safe set in force"})

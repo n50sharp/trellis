@@ -46,7 +46,9 @@ func (r *Runtime) startMinion(ctx context.Context) error {
 		return err
 	}
 	r.mnx.key.Store(&r.key)
-	r.removeAuthKey()
+	if r.sn.ready() {
+		r.removeAuthKey() // only after a login: a key that never logged in must stay for the next try (D87)
+	}
 	r.loadScopes()
 	if c, err := cred.LoadCred(r.cfg.StateDir); err == nil {
 		r.mnx.cred.Store(&c)
@@ -71,20 +73,55 @@ func (r *Runtime) startMinion(ctx context.Context) error {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		for ctx.Err() == nil {
-			if err := r.session(ctx); errors.Is(err, errStopped) {
-				r.cfg.Logf("fleetd: minion stopped: %v", err)
-				return
-			} else if err != nil && ctx.Err() == nil {
-				r.cfg.Logf("fleetd: minion session: %v", err)
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(r.cfg.RetryEvery):
-			}
-		}
+		r.minionLoop(ctx)
 	}()
 	return nil
+}
+
+// minionLoop keeps this minion joined to its overlord: it joins the tailnet when that has not happened, runs
+// one session at a time, redials with growing waits, and rebuilds the tailnet node after RejoinAfter failed
+// sessions in a row (D87). It returns when ctx ends or the node is denied or revoked.
+func (r *Runtime) minionLoop(ctx context.Context) {
+	sleep := func(d time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	}
+	fails := 0
+	var lastRebuild time.Time
+	for ctx.Err() == nil {
+		if !r.sn.ready() {
+			if err := r.rejoinTailnet(ctx); err != nil {
+				sleep(max(r.cfg.RetryEvery, r.cfg.RejoinEvery))
+				continue
+			}
+			r.removeAuthKey()
+		}
+		err := r.session(ctx)
+		if errors.Is(err, errStopped) {
+			r.cfg.Logf("fleetd: minion stopped: %v", err)
+			return
+		} else if err != nil && ctx.Err() == nil {
+			r.cfg.Logf("fleetd: minion session: %v", err)
+		}
+		if r.wasUp.Swap(false) {
+			fails = 0 // the link was good: the next failure starts a fresh count
+		}
+		if err != nil {
+			fails++
+		}
+		if fails >= r.cfg.RejoinAfter && time.Since(lastRebuild) >= r.cfg.RejoinEvery && ctx.Err() == nil {
+			fails, lastRebuild = 0, time.Now()
+			if err := r.rejoinTailnet(ctx); err != nil {
+				sleep(max(r.cfg.RetryEvery, r.cfg.RejoinEvery))
+			} else {
+				r.removeAuthKey()
+			}
+			continue
+		}
+		sleep(r.redialWait(fails))
+	}
 }
 
 func (r *Runtime) minionPins() envelope.Pins {
@@ -234,6 +271,7 @@ func (r *Runtime) session(ctx context.Context) error {
 		defer func() { _ = sub.Unsubscribe() }()
 	}
 	r.up.Store(true)
+	r.wasUp.Store(true)
 	defer r.up.Store(false)
 	r.setNATS(nc)
 	defer r.setNATS(nil)
@@ -498,6 +536,8 @@ func (r *Runtime) minionState() string {
 	switch {
 	case r.mnx.st.Load() != nil && r.mnx.st.Load()[0] != "":
 		return r.mnx.st.Load()[0]
+	case r.NotConnectedReason() != "":
+		return StateNotConnected
 	case r.pins.Load() == nil:
 		return StateUnpinned
 	case r.signerp.Load() != nil && r.signerp.Load().ReadOnly():

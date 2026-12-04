@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -376,5 +377,53 @@ func TestTSNetWhoIsLogin(t *testing.T) {
 	_ = node.Close()
 	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.EStopped) {
 		t.Fatalf("WhoIsLogin after Close err = %v, want %s", err, errs.EStopped)
+	}
+}
+
+// D87: the sealed rejoin key. A node whose control record is gone (ephemeral node dropped while the machine
+// was off the network) must log in again with the key it kept, after the pending key file is deleted.
+func TestTSNetKeepsRejoinKeyAndReusesItAfterPendingFileIsGone(t *testing.T) {
+	state := t.TempDir()
+	keyFile := filepath.Join(t.TempDir(), "authkey")
+	const secret = "tskey-auth-SECRETVALUE123"
+	if err := os.WriteFile(keyFile, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{StateDir: state, Hostname: "trellis-m-x", AuthKey: keyFile}
+	n, err := NewTSNet(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &stubTSNetBackend{status: &ipnstate.Status{TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.9")}}}
+	n.backend = stub
+	if err := n.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	p := filepath.Join(n.Dir(), "rejoin.key")
+	b, err := os.ReadFile(p)
+	if err != nil || strings.TrimSpace(string(b)) != secret {
+		t.Fatalf("rejoin key not kept: %v %q", err, b)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+			t.Fatalf("rejoin key mode %v", fi.Mode().Perm())
+		}
+	}
+	for _, l := range n.Logs() {
+		if strings.Contains(l, secret) {
+			t.Fatalf("auth key leaked into logs: %q", l)
+		}
+	}
+	// the installed core deletes the pending file; the tailnet state says logged in; control dropped the node
+	_ = os.Remove(keyFile)
+	if err := os.WriteFile(filepath.Join(n.Dir(), "tailscaled.state"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n2, err := NewTSNet(cfg)
+	if err != nil {
+		t.Fatalf("restart without pending key: %v", err)
+	}
+	if n2.srv.AuthKey != secret {
+		t.Fatal("restarted node did not pick up the kept key")
 	}
 }

@@ -282,7 +282,12 @@ async function main(): Promise<void> {
       }
       fatalExited = true;
       cleanupListeners();
+      // The core pipe is gone, so closing our own servers can stall on it: exit anyway after a short
+      // grace so the launcher restarts us instead of leaving a hung process (D87).
+      const forceExit = setTimeout(() => exitAfterStderrFlush(info.exitCode), 1500);
+      forceExit.unref();
       void closeAuxApi().finally(() => {
+        clearTimeout(forceExit);
         exitAfterStderrFlush(info.exitCode);
       });
     },

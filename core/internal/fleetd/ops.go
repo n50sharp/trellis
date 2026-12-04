@@ -21,7 +21,7 @@ type Status struct {
 	Role         string                `json:"role"`
 	RealmID      string                `json:"realm_id,omitempty"`
 	Epoch        int64                 `json:"epoch"`
-	State        string                `json:"state"` // active|standby|refused|demoted (overlord); unpinned|connecting|connected|read-only (minion)
+	State        string                `json:"state"` // active|standby|refused|demoted (overlord); unpinned|not-connected|connecting|connected|read-only (minion)
 	NodeID       string                `json:"node_id,omitempty"`
 	NodeKey      string                `json:"node_key,omitempty"` // own tailnet node key
 	NodePub      string                `json:"node_pub,omitempty"` // minion: give to `trellisd node add`
@@ -36,6 +36,7 @@ type Status struct {
 	LeaseExpires time.Time             `json:"lease_expires,omitzero"`   // minion: end of the current lease (spec 007 decision 11)
 	Orphan       bool                  `json:"orphan,omitempty"`         // minion: no valid lease for 2 x lease_s
 	Degraded     []audit.Health        `json:"degraded,omitempty"`       // conditions in force {what, since, detail}: lease, policy
+	NotConnected string                `json:"not_connected,omitempty"`  // minion: plain-words reason it has not joined the tailnet (D87)
 }
 
 // Status returns fleet.status.
