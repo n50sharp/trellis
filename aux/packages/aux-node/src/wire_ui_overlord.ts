@@ -7,6 +7,7 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
+import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
 import { createExploreChat } from "../../mission/src/assist/explore_chat.ts";
 import { exploreSkillText, nodeExploreSession } from "./wire_learn.ts";
@@ -93,6 +94,8 @@ export interface UiOverlordDeps {
   localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** Attached browser tabs of the main machine, for Agent Chat's prompt (browser extension, card t_67ea0d28). */
   browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
+  /** D100 (Kheira v1.0.4): connected browser add-on version status for Agent Chat (default: getRegisteredBrowserStatus). */
+  browserStatus?: () => ExtStatusSummary | null | undefined;
   /** Approvals Agent Chat lists with Approve / Deny (card t_340f7b05): the overlord's own panes announce into it and a
    * minion's notices arrive over the fleet while its pane action waits. The page decides through the core canvas route. */
   approvals?: ChatApprovals;
@@ -571,6 +574,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       },
       missionBrief,
       paneAct: createPaneRouter({ local: localPanes, isSelf, remote: remotePane }),
+      browserStatus: deps.browserStatus ?? getRegisteredBrowserStatus,
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });

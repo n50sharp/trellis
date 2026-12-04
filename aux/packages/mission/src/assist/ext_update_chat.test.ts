@@ -1,0 +1,180 @@
+// D100 (Kheira v1.0.4): in chat, an out-of-date add-on is named plainly when asked about the add-on or when an add-on action fails; same version shows nothing.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { createAssist } from "./assist.ts";
+import { BrowserExtService, CURRENT_EXT_VERSION } from "../browserext/service.ts";
+import type { acceptWebSocket } from "../browserext/ws.ts";
+
+class FakeSocket {
+  sent: string[] = [];
+  closed = false;
+  private msgCb: ((text: string) => void) | null = null;
+  private closeCb: ((code: number) => void) | null = null;
+  onMessage(fn: (text: string) => void): void {
+    this.msgCb = fn;
+  }
+  onClose(fn: (code: number) => void): void {
+    this.closeCb = fn;
+  }
+  say(msg: unknown): void {
+    this.msgCb?.(JSON.stringify(msg));
+  }
+  send(text: string): boolean {
+    if (this.closed) return false;
+    this.sent.push(text);
+    return true;
+  }
+  close(code = 1000): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.closeCb?.(code);
+  }
+}
+
+test("D100: chat prompt includes the plain update line when add-on version differs, and omits it when matching", async () => {
+  const prompts: string[] = [];
+  const mismatchAssist = createAssist({
+    runTurn: async (p) => {
+      prompts.push(p);
+      return '{"say":"Your Edge add-on is 1.0.3, Kheira is 1.0.4: open Edge\'s extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)","patch":null}';
+    },
+    browserStatus: () => ({
+      connected: true,
+      browser: "Edge",
+      ext_version: "1.0.3",
+      current_ext_version: "1.0.4",
+      download: "/get/trellis-browser-ext.zip",
+    }),
+  });
+  const r1 = await mismatchAssist.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
+  assert.match(
+    prompts[0]!,
+    /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
+  );
+  assert.match(
+    r1.say,
+    /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
+  );
+
+  const matchPrompts: string[] = [];
+  const matchAssist = createAssist({
+    runTurn: async (p) => {
+      matchPrompts.push(p);
+      return '{"say":"Your add-on is up to date.","patch":null}';
+    },
+    browserStatus: () => ({
+      connected: true,
+      browser: "Edge",
+      ext_version: "1.0.4",
+      current_ext_version: "1.0.4",
+      download: "/get/trellis-browser-ext.zip",
+    }),
+  });
+  await matchAssist.ask({ screen: "operate", text: "what version is my add-on?" });
+  assert.doesNotMatch(matchPrompts[0]!, /extensions page and press Reload/);
+});
+
+test("D100: when a browser add-on action fails in chat while version differs, the reply names the out-of-date add-on and how to update", async () => {
+  const a = createAssist({
+    runTurn: async () => JSON.stringify({
+      say: "Clicking Save.",
+      patch: null,
+      pane_act: { node: "effibit01", pane_id: "x-7-s1", kind: "click", ref: "e1" },
+    }),
+    browserTabs: () => [{ node: "effibit01", pane_id: "x-7-s1", app: "example", url: "https://example.com", title: "Example" }],
+    browserStatus: () => ({
+      connected: true,
+      browser: "Edge",
+      ext_version: "1.0.3",
+      current_ext_version: "1.0.4",
+      download: "/get/trellis-browser-ext.zip",
+    }),
+    paneAct: async () => {
+      throw new Error("click failed");
+    },
+  });
+  const r = await a.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
+  assert.match(
+    r.say,
+    /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
+  );
+  assert.match(r.say, /\/get\/trellis-browser-ext\.zip/);
+
+  // Same version: no update message appended on failure
+  const b = createAssist({
+    runTurn: async () => JSON.stringify({
+      say: "Clicking Save.",
+      patch: null,
+      pane_act: { node: "effibit01", pane_id: "x-7-s1", kind: "click", ref: "e1" },
+    }),
+    browserTabs: () => [{ node: "effibit01", pane_id: "x-7-s1", app: "example", url: "https://example.com", title: "Example" }],
+    browserStatus: () => ({
+      connected: true,
+      browser: "Edge",
+      ext_version: "1.0.4",
+      current_ext_version: "1.0.4",
+      download: "/get/trellis-browser-ext.zip",
+    }),
+    paneAct: async () => {
+      throw new Error("click failed");
+    },
+  });
+  const r2 = await b.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
+  assert.doesNotMatch(r2.say, /extensions page and press Reload/);
+});
+
+test("D100: createAssist without deps.browserStatus reads the active BrowserExtService registered in mission/browserext", async () => {
+  assert.equal(CURRENT_EXT_VERSION, "1.0.4");
+  const svc = new BrowserExtService({ nodeId: "effibit01" });
+  try {
+    const { ticket } = svc.issueTicket();
+    const { session_token } = svc.pair(ticket);
+    const ws = new FakeSocket();
+    svc.connect(session_token, ws as unknown as ReturnType<typeof acceptWebSocket>);
+    ws.say({ type: "hello", browser: "Edge", ext_version: "1.0.3", tabs: [] });
+
+    const prompts: string[] = [];
+    const a1 = createAssist({
+      runTurn: async (p) => {
+        prompts.push(p);
+        return '{"say":"ok","patch":null}';
+      },
+      paneAct: async () => {
+        throw new Error("click failed");
+      },
+    });
+    await a1.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
+    assert.match(
+      prompts[0]!,
+      /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
+    );
+
+    const a2 = createAssist({
+      runTurn: async () =>
+        JSON.stringify({
+          say: "Clicking Save.",
+          patch: null,
+          pane_act: { node: "effibit01", pane_id: "x-7-s1", kind: "click", ref: "e1" },
+        }),
+      paneAct: async () => {
+        throw new Error("click failed");
+      },
+    });
+    const r = await a2.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
+    assert.match(r.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4:/);
+    assert.match(r.say, /\/get\/trellis-browser-ext\.zip/);
+
+    svc.close();
+    const afterClosePrompts: string[] = [];
+    await createAssist({
+      runTurn: async (p) => {
+        afterClosePrompts.push(p);
+        return '{"say":"ok","patch":null}';
+      },
+    }).ask({ screen: "operate", text: "why is my Edge add-on not working?" });
+    assert.doesNotMatch(afterClosePrompts[0]!, /extensions page and press Reload/);
+  } finally {
+    svc.close();
+  }
+});

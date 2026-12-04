@@ -173,6 +173,26 @@ body {
   color: var(--block-text);
 }
 
+.ext-update-banner {
+  margin: 8px 24px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--accent, var(--border));
+}
+
+.ext-update-banner[hidden] {
+  display: none;
+}
+
+.ext-update-banner a {
+  color: var(--accent, inherit);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 /* R67: buttons come from the shared theme (.btn, .btn-small, .btn-primary, .ghost, .danger in ember.css). */
 .topbar .btn {
   white-space: nowrap;

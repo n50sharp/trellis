@@ -920,3 +920,65 @@ test("D38: a hand-off to the main machine itself waits for its task result from 
     assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000, "the main machine's answer is whole");
   } finally { await rig.close(); }
 });
+
+test("D100: wireUiOverlord Agent Chat reads the connected add-on status through the real BrowserExt wiring (no injected browserStatus)", async () => {
+  const { createBrowserExt } = await import("./browser_ext.ts");
+  const ext = createBrowserExt({ nodeId: () => "ov.example.test", core: { async call() { return [] as never; } }, publisher: { async publish() {} } as never });
+  const extSrv = http.createServer((req, res) => void ext.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
+  extSrv.on("upgrade", (req, sock, head) => void (ext.http.upgrade(req, sock, head) || sock.destroy()));
+  await new Promise<void>((r) => extSrv.listen(0, "127.0.0.1", r));
+  const extBase = `127.0.0.1:${(extSrv.address() as { port: number }).port}`;
+  const extPost = async (p: string, body: unknown) => (await fetch(`http://${extBase}${p}`, { method: "POST", body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+  const paired = await extPost("/mission/api/browser/pair", { ticket: (await extPost("/mission/api/browser/ticket", {})).ticket });
+  const ws = new WebSocket(`ws://${extBase}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+  await new Promise<void>((r) => (ws.onopen = () => r()));
+  ws.send(JSON.stringify({ type: "hello", ext_version: "1.0.3", browser: "Edge", tabs: [] }));
+  for (let i = 0; i < 200 && !ext.service.status().connected; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ext.service.status().connected, true);
+
+  const core = new Core();
+  const prompts: string[] = [];
+  let turnIdx = 0;
+  const runTurn = async (a: { prompt: string }) => {
+    prompts.push(a.prompt);
+    if (turnIdx++ === 0) {
+      return { text: '{"say":"Your Edge add-on is 1.0.3, Kheira is 1.0.4: open Edge\'s extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)","patch":null}' };
+    }
+    return { text: JSON.stringify({ say: "Clicking Save.", patch: null, pane_act: { node: "ov.example.test", pane_id: "x-7-s1", kind: "click", ref: "e1" } }) };
+  };
+  const ui = wireUiOverlord({
+    port: core,
+    append: async () => [],
+    router: {},
+    ledger: core,
+    fleetStatus: () => core.call("fleet.status"),
+    config: {},
+    onError: (e) => { throw e; },
+    runTurn: runTurn as never,
+    localPanes: ext.panes(null) as never,
+  });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  try {
+    const r1 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "why is my Edge add-on not working?" }) });
+    assert.equal(r1.status, 200, await r1.clone().text());
+    const b1 = (await r1.json()) as { say: string };
+    assert.match(prompts[0]!, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
+    assert.match(b1.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
+
+    const r2 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Save in my tab", mission_id: "m1" }) });
+    assert.equal(r2.status, 200, await r2.clone().text());
+    const b2 = (await r2.json()) as { say: string };
+    assert.match(b2.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
+    assert.match(b2.say, /\/get\/trellis-browser-ext\.zip/);
+  } finally {
+    ws.close();
+    extSrv.closeAllConnections();
+    await new Promise<void>((r) => extSrv.close(() => r()));
+    ext.service.close();
+    server.close();
+    await ui();
+  }
+});

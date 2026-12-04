@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkedLine, evidenceNote } from "./evidence.ts";
+import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../browserext/service.ts";
 import type { ChatTaskInfo } from "../chat/project.ts";
 import { formatCanvasContext, formatMachinesBlock, normalizeCanvasContext, type OperateCanvasContext } from "./context.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
@@ -105,6 +106,8 @@ export interface AssistDeps {
    * The operate and browser screens list them, so "click X in my tab" acts on one through paneAct.
    */
   browserTabs?: () => Promise<BrowserTab[]> | BrowserTab[];
+  /** D100 (Kheira v1.0.4): connected browser add-on version status so chat names an out-of-date add-on plainly. */
+  browserStatus?: () => Promise<ExtStatusSummary | null | undefined> | ExtStatusSummary | null | undefined;
   /** R31 rule 4: the agent's own name (Welcome page). Default: the name in <stateDir>/welcome.json, else "Trellis". "" = no prefix (tests of other behaviour). */
   agentName?: () => string;
   /** R49: the machines the owner can talk to (main machine included), with whether each is online now. */
@@ -326,6 +329,8 @@ export interface PromptExtras {
   named?: string[];
   /** R86: the machines block (formatMachinesBlock); the prompt starts with it. */
   machinesBlock?: string;
+  /** D100: plain one-line notice when the connected browser add-on's version differs from Kheira's. */
+  extUpdateNotice?: string;
 }
 
 export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[], extras?: PromptExtras): string {
@@ -356,6 +361,9 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     );
   } else if (screen === "browser" || screen === "operate") {
     lines.push("No browser tab is attached (Menu, Connect my browser, then attach a tab in the extension).");
+  }
+  if (extras?.extUpdateNotice) {
+    lines.push("", `Browser add-on update notice (if the owner asks about the browser add-on or why it did not work, tell them this exact line): ${extras.extUpdateNotice}`);
   }
   if (screen === "browser" && pageText) lines.push("The newest attached tab, read just now (snapshot; the refs work for a click or typing now):", pageText.slice(0, PAGE_CHARS));
   if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
@@ -944,10 +952,14 @@ export function createAssist(deps: AssistDeps): Assist {
     const brief = (screen === "operate" || screen === "browser") && input.mission_id && deps.missionBrief ? String(await Promise.resolve(deps.missionBrief(input.mission_id)).catch(() => "")) : "";
     const fleet = deps.work && input.mission_id && (screen === "operate" || screen === "browser") && deps.machines ? await Promise.resolve(deps.machines()).catch(() => []) : [];
     const machinesBlock = (screen === "operate" || screen === "browser") && input.mission_id ? await machinesBlockFor(input.mission_id) : "";
+    const statusFn = deps.browserStatus ?? getRegisteredBrowserStatus;
+    const bStatus = await Promise.resolve(statusFn()).catch(() => null);
+    const extUpdateNotice = extUpdateMessage(bStatus, true) ?? "";
     const extras: PromptExtras = {
       ...(machinesBlock ? { machinesBlock } : {}),
       ...(brief ? { brief } : {}),
       ...(fleet.length ? { machines: fleet.map((m) => `${friendlyMachineName(m.name, m.node)} (${m.online ? "online" : "offline"})`), named: namedMachines(`${brief}\n${text}`, fleet).map((m) => friendlyMachineName(m.name, m.node)) } : {}),
+      ...(extUpdateNotice ? { extUpdateNotice } : {}),
     };
     const plainPrompt = assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, undefined, tabs, extras);
     const prompt = pageText ? assistPrompt(screen, text, input.form, snapshot, input.canvas, input.context, memory, pageText, tabs, extras) : plainPrompt;
@@ -1036,6 +1048,10 @@ export function createAssist(deps: AssistDeps): Assist {
     if (done.length) {
       const lines = done.map((d) => `${d.ok ? "Done" : "Could not do it"}: ${d.op.kind} on ${d.op.node}.${d.op.kind === "snapshot" && d.ok ? "" : ` ${shortResult(d.result)}`}`);
       parsed = { ...parsed, say: `${parsed.say}\n\n${lines.join("\n")}`.trim() };
+      const addonFailed = extUpdateNotice && done.some((d) => !d.ok && (d.op.pane_id.startsWith("x-") || tabs.some((t) => t.pane_id === d.op.pane_id)));
+      if (addonFailed && !parsed.say.includes(extUpdateNotice)) {
+        parsed = { ...parsed, say: `${parsed.say}\n\n${extUpdateNotice}`.trim() };
+      }
     }
     if (checked) parsed = { ...parsed, say: `${parsed.say}\n${checked}` };
     if (note) parsed = { ...parsed, say: `${parsed.say}\n\n${note}` };

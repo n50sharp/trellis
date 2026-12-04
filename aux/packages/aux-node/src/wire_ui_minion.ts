@@ -16,6 +16,7 @@ import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../missio
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
 import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
 import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import { reportLines } from "./agent_control.ts";
 import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle, type MinionPaneHost, type MinionPaneRow } from "./minion_pages.ts";
@@ -438,6 +439,8 @@ export function createMinionChat(deps: {
   taskContext?: () => Promise<string>;
   /** O9: the node's JEV watch (minionFastRoute). Every finished owner turn of this chat is recorded once; the answer is the turn's own. */
   fast?: Pick<FastRoute, "wrap"> | null;
+  /** D100 (Kheira v1.0.4): connected browser add-on version status so minion chat names an out-of-date add-on plainly. */
+  browserStatus?: () => ExtStatusSummary | null | undefined;
   /**
    * D78: "explore this app" typed in this chat (the page's chat, or the browser add-on's side panel, which talks to this page server) is run
    * by Kheira in code, exactly like Agent Chat on the overlord: the safe exploring session starts first (ONE approval card), then the
@@ -462,6 +465,7 @@ export function createMinionChat(deps: {
     log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
   };
+  const currentExtNotice = (): string => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "";
   // O9: the owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
   // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
   const ownerTurn = async (agent: string, text: string, forSession?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
@@ -469,8 +473,12 @@ export function createMinionChat(deps: {
     let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
     const run = async (req: { prompt: string; session_id: string }): Promise<string> => {
       const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
+      const extNotice = currentExtNotice();
+      const fullNote = extNotice
+        ? `${note ? `${note}\n\n` : ""}Browser add-on update notice (if the owner asks about the browser add-on or why it did not work, tell them this exact line): ${extNotice}`
+        : note;
       const onEvent = deps.fast ? chatOnEvent(req.session_id) : undefined;
-      out = await (await deps.turns()).turn(agent, withTaskContext(req.prompt, note, req.session_id, { plain: false }), { session_id: req.session_id, ...(onEvent ? { onEvent } : {}) });
+      out = await (await deps.turns()).turn(agent, withTaskContext(req.prompt, fullNote, req.session_id, { plain: false }), { session_id: req.session_id, ...(onEvent ? { onEvent } : {}) });
       return out.text ?? "";
     };
     if (!deps.fast) {
@@ -542,6 +550,10 @@ export function createMinionChat(deps: {
       // D12: the reply is checked against the pane steps this turn really ran (only when the turn is observed).
       const note = turn ? evidenceNote(text, say, turn.reports.map((r) => ({ ok: r.ok, kind: /^\W*(snapshot|read)\b/i.test(r.summary) ? "snapshot" : "act" }))) : "";
       if (note) say += `\n\n${note}`;
+      const extNotice = currentExtNotice();
+      if (extNotice && turn && turn.reports.some((r) => !r.ok) && !say.includes(extNotice)) {
+        say += `\n\n${extNotice}`;
+      }
       push("agent", say);
       return say;
     },
@@ -861,6 +873,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
         taskContext,
         fast: fastRoute,
         agentName: () => readAgentName(w.stateDir),
+        browserStatus: w.browserExt?.status ? () => w.browserExt!.status!() : getRegisteredBrowserStatus,
         ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}),
         // D78: "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
         explore: { session: nodeExploreSession, skillText: () => exploreSkillText(resolveAuxStateDir(w.stateDir)), incoming: (text) => addonContext.take(text) },

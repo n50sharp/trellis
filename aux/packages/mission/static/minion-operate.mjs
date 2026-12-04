@@ -281,6 +281,7 @@ export function mountMinionOperate(opts = {}) {
     clearBtn: byId("tasks-clear"),
     older: byId("tasks-older"),
     assistSlot: byId("assist-slot"),
+    extUpdateBanner: byId("ext-update-banner"),
     browserBackdrop: byId("browser-dialog-backdrop"),
     browserAddress: byId("browser-address"),
     browserTicket: byId("browser-ticket"),
@@ -699,8 +700,35 @@ export function mountMinionOperate(opts = {}) {
     if (left <= 0 && dom.browserTicket) dom.browserTicket.textContent = "—";
   }
 
+  function renderExtUpdateBanner(bannerEl, status) {
+    if (!bannerEl || !status?.connected) {
+      if (bannerEl) { bannerEl.textContent = ""; bannerEl.hidden = true; }
+      return;
+    }
+    const ext = typeof status.ext_version === "string" ? status.ext_version.trim() : "";
+    const cur = typeof status.current_ext_version === "string" ? status.current_ext_version.trim() : "";
+    if (!ext || !cur || ext === cur) {
+      bannerEl.textContent = "";
+      bannerEl.hidden = true;
+      return;
+    }
+    const rawBrowser = typeof status.browser === "string" ? status.browser.trim() : "";
+    const [bName, bPoss] = /\bedge\b/i.test(rawBrowser) ? ["Edge", "Edge's"]
+      : /\bchrome\b/i.test(rawBrowser) ? ["Chrome", "Chrome's"]
+      : rawBrowser ? [rawBrowser, `${rawBrowser}'s`] : ["browser", "your browser's"];
+    const prefix = doc.createElement("span");
+    prefix.textContent = `Your ${bName} add-on is ${ext}, Kheira is ${cur}: open ${bPoss} extensions page and press Reload on the Kheira add-on, or get the new one `;
+    const link = doc.createElement("a");
+    link.href = (typeof status.download === "string" && status.download.trim()) || "/get/trellis-browser-ext.zip";
+    link.setAttribute?.("download", "");
+    link.textContent = "here";
+    bannerEl.replaceChildren(prefix, link);
+    bannerEl.hidden = false;
+  }
+
   function renderBrowserStatus(status) {
     const tabs = Array.isArray(status?.tabs) ? status.tabs : [];
+    renderExtUpdateBanner(dom.extUpdateBanner, status);
     if (dom.browserStatus) {
       dom.browserStatus.textContent = status?.connected
         ? `Connected${status.browser ? ` (${status.browser})` : ""}: ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"} attached.`
@@ -712,8 +740,8 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  async function pollBrowserStatus() {
-    if (!doFetch || !browserUi.open || doc?.visibilityState === "hidden") return;
+  async function pollBrowserStatus(force = false) {
+    if (!doFetch || (!force && !browserUi.open) || doc?.visibilityState === "hidden") return;
     try {
       const res = await doFetch("/mission/api/browser/status", { headers: { Accept: "application/json" } });
       if (res?.ok) renderBrowserStatus(await res.json());
@@ -838,7 +866,7 @@ export function mountMinionOperate(opts = {}) {
   }
 
   paintTasks();
-  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode()])).then(() => {});
+  const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)])).then(() => {});
   const pollMs = opts.pollMs ?? 8000;
   let timer = null;
   let pollInFlight = false;
@@ -846,7 +874,7 @@ export function mountMinionOperate(opts = {}) {
     if (pollInFlight || doc?.visibilityState === "hidden") return;
     pollInFlight = true;
     try {
-      await Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode()]);
+      await Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)]);
     } finally {
       pollInFlight = false;
     }

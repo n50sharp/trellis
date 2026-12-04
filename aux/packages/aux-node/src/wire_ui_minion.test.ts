@@ -859,3 +859,64 @@ test("D65: the minion page's open-app with real_browser false on a paired node o
     assert.equal(openedByCtl.length, 2);
   } finally { await h.close(); await x.close(); }
 });
+
+test("D100: wireMinionPages / createMinionChat reads the connected add-on status through the real BrowserExt wiring (no injected browserStatus)", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const { createChatApprovals } = await import("../../mission/src/assist/approvals.ts");
+  const x = await extRig(null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d100-wmp-"));
+  let w: Awaited<ReturnType<typeof wireMinionPages>> = null;
+  try {
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: "1.0.3", browser: "Edge" }));
+    await until(() => x.ext.service.status().connected === true, "connected");
+
+    const configDir = path.join(dir, "config");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+
+    const core = new FakeCore([]);
+    core.call = (async (method: string) => (method === "fleet.status" ? { state: "connected", overlord: "ov-1" } : method === "ledger.read" ? { events: [] } : {})) as never;
+    const prompts: string[] = [];
+    const currentReports: Array<{ ok: boolean; summary: string }> = [];
+    const approvals = createChatApprovals({ decide: async () => {} });
+
+    w = await wireMinionPages({
+      port: core,
+      runner: null,
+      turns: async () => ({
+        turn: async (_agent: string, prompt: string) => {
+          prompts.push(prompt);
+          return { stop_reason: "end", text: "Clicking Save." };
+        },
+        listAgents: async () => ["worker"],
+      }),
+      stateDir: path.join(dir, "state"),
+      configDir,
+      onError: (e: unknown) => { throw e; },
+      control: { ownerTurns: { begin: () => ({ end() {}, reports: currentReports }) }, approvals },
+    } as never);
+    assert.ok(w);
+
+    const postAssist = async (text: string) => {
+      const res = await fetch(`http://127.0.0.1:${w!.handle.port}/mission/api/assist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      return (await res.json()) as { say: string };
+    };
+
+    const expectedLine = "Your Edge add-on is 1.0.3, Kheira is 1.0.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)";
+    await postAssist("why is my Edge add-on not working?");
+    assert.ok(prompts[0]?.includes(expectedLine), `expected prompt to include update line, got: ${prompts[0]}`);
+
+    currentReports.push({ ok: false, summary: "click failed" });
+    const r2 = await postAssist("click Save in my tab");
+    assert.ok(r2.say.includes(expectedLine), `expected reply to include update line, got: ${r2.say}`);
+  } finally {
+    await w?.close();
+    await x.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

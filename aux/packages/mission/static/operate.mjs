@@ -6,6 +6,7 @@ import { pageEventSource } from "./shared-es.mjs";
 import { connectionBudget } from "./connection-budget.mjs";
 import { getPageFeed } from "./live-feed.mjs";
 import { mountCardSize } from "./card-size.mjs";
+import { renderExtUpdateBanner } from "./ext-update.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { missionLabel } from "./mission-label.mjs";
 import { renderAudit } from "./audit-tab.mjs";
@@ -483,6 +484,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     cleanupCancelBtn: getById("cleanup-cancel-btn"),
     cleanupConfirmBtn: getById("cleanup-confirm-btn"),
     browserBackdrop: getById("browser-dialog-backdrop"),
+    extUpdateBanner: getById("ext-update-banner"),
     browserAddress: getById("browser-address"),
     browserTicket: getById("browser-ticket"),
     browserTimer: getById("browser-timer"),
@@ -688,6 +690,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   let unsubCanvas = null;
   let unsubMachines = null;
+  let unsubBrowserStatus = null;
   let testCanvasTimer = null;
   function startCanvasPoll() {
     stopCanvasPoll();
@@ -722,6 +725,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
           if (changed) await renderPanePickers({ keep: true });
         },
       });
+      unsubBrowserStatus = pageFeed.subscribe({
+        key: `${apiBase}/browser/status`,
+        url: `${apiBase}/browser/status`,
+        intervalMs: effectiveMinionMs,
+        fetch: doFetch,
+        onData: (s) => {
+          if (!state.sampleMode) renderBrowserStatus(s);
+        },
+      });
     }
     if (typeof opts.canvasSetInterval === "function" && !opts.now) {
       testCanvasTimer = opts.canvasSetInterval(
@@ -738,6 +750,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     unsubCanvas = null;
     unsubMachines?.();
     unsubMachines = null;
+    unsubBrowserStatus?.();
+    unsubBrowserStatus = null;
     if (testCanvasTimer !== null && typeof opts.canvasClearInterval === "function") {
       opts.canvasClearInterval(testCanvasTimer);
     }
@@ -1381,6 +1395,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
   function renderBrowserStatus(status) {
     const tabs = Array.isArray(status?.tabs) ? status.tabs : [];
+    renderExtUpdateBanner(doc, el.extUpdateBanner, status);
     if (el.browserStatus) {
       el.browserStatus.textContent = status?.connected
         ? `Connected${status.browser ? ` (${status.browser})` : ""}: ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"} attached.`
@@ -1395,8 +1410,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       }
     }
   }
-  async function pollBrowserStatus() {
-    if (!doFetch || !browserUi.open || doc.visibilityState === "hidden") return;
+  async function pollBrowserStatus(force = false) {
+    if (!doFetch || (!force && !browserUi.open) || doc.visibilityState === "hidden") return;
     try {
       renderBrowserStatus(await apiJson(doFetch, `${apiBase}/browser/status`, { headers: { Accept: "application/json" } }));
     } catch {
@@ -2037,6 +2052,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
               visible[0]?.mission_id ||
               "";
         await selectMission(targetId);
+        await pollBrowserStatus(true);
       } catch (err) {
         state.sampleMode = true;
         setFeedback(err instanceof Error ? err.message : String(err));

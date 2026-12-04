@@ -343,6 +343,26 @@ select:focus-visible {
   border: 1px solid var(--border);
 }
 
+.ext-update-banner {
+  margin: 8px 24px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--accent, var(--border));
+}
+
+.ext-update-banner[hidden] {
+  display: none;
+}
+
+.ext-update-banner a {
+  color: var(--accent, inherit);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 /* R66: two grid areas only. LEFT span 8 (.operate-left, a nested grid: Main Canvas on top, the bottom row below) and
    RIGHT span 4 = #assist-panel, rows 1 / -1, full height down to the 24px page padding. Nothing else enters the right
    column. minmax(0, 1fr) rows so a tall bottom panel can never open a third row under the rail. */

@@ -27,6 +27,48 @@ export const EXT_OUT_OF_DATE = "The browser add-on is out of date: update it";
 export const CURRENT_EXT_VERSION = "1.0.4";
 export const SNAPSHOT_BUDGET = 6000;
 
+export interface ExtStatusSummary {
+  connected?: boolean;
+  browser?: string;
+  ext_version?: string;
+  current_ext_version?: string;
+  download?: string;
+}
+
+/** D100: plain browser name and possessive for update messages. */
+export function extBrowserLabel(browser: string | undefined): { name: string; possessive: string } {
+  const raw = (browser ?? "").trim();
+  if (/\bedge\b/i.test(raw)) return { name: "Edge", possessive: "Edge's" };
+  if (/\bchrome\b/i.test(raw)) return { name: "Chrome", possessive: "Chrome's" };
+  if (raw) return { name: raw, possessive: `${raw}'s` };
+  return { name: "browser", possessive: "your browser's" };
+}
+
+let registeredBrowserStatus: (() => ExtStatusSummary | null | undefined) | null = null;
+
+/** D100: registers the active node's browser-ext status supplier so createAssist reads it without wiring in aux-node. */
+export function registerBrowserStatusSupplier(fn: (() => ExtStatusSummary | null | undefined) | null): void {
+  registeredBrowserStatus = fn;
+}
+
+/** D100: reads the registered node browser-ext status supplier, or null when none is registered. */
+export function getRegisteredBrowserStatus(): ExtStatusSummary | null {
+  return registeredBrowserStatus ? (registeredBrowserStatus() ?? null) : null;
+}
+
+/** D100: plain one-line notice when a connected add-on's version differs from Kheira's; null when matching or disconnected. */
+export function extUpdateMessage(status: ExtStatusSummary | null | undefined, includeUrl = false): string | null {
+  if (!status?.connected) return null;
+  const ext = (status.ext_version ?? "").trim();
+  const cur = (status.current_ext_version ?? CURRENT_EXT_VERSION).trim();
+  if (!ext || !cur || ext === cur) return null;
+  const { name, possessive } = extBrowserLabel(status.browser);
+  const base = `Your ${name} add-on is ${ext}, Kheira is ${cur}: open ${possessive} extensions page and press Reload on the Kheira add-on, or get the new one here`;
+  if (!includeUrl) return base;
+  const dl = (status.download ?? "").trim() || "/get/trellis-browser-ext.zip";
+  return `${base} (${dl})`;
+}
+
 /** D63: true when `v` is a dotted version older than `current` (a missing or odd version is not compared). */
 function versionOlder(v: string | undefined, current: string): boolean {
   const a = (v ?? "").trim().replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10));
@@ -234,10 +276,12 @@ export class BrowserExtService {
   private learn: BrowserExtLearnHandler | null = null;
   /** R99a: openTab calls waiting for an extension session with open_tab to say hello. */
   private readonly waiters = new Set<() => void>();
+  private readonly statusSupplier = (): ExtStatusSummary => this.status();
 
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
     this.now = opts.now ?? Date.now;
+    registerBrowserStatusSupplier(this.statusSupplier);
     if (opts.store) {
       try {
         const t = this.now();
@@ -679,7 +723,7 @@ export class BrowserExtService {
     this.canvas = { main: slots.main ?? null, second: slots.second ?? null };
   }
 
-  status(): { connected: boolean; browser?: string; ext_version?: string; tabs: ExtPaneView[] } {
+  status(): { connected: boolean; browser?: string; ext_version?: string; current_ext_version: string; tabs: ExtPaneView[] } {
     let browser: string | undefined;
     let ext: string | undefined;
     let connected = false;
@@ -689,7 +733,7 @@ export class BrowserExtService {
       browser = s.browser || browser;
       ext = s.extVersion || ext;
     }
-    return { connected, ...(browser ? { browser } : {}), ...(ext ? { ext_version: ext } : {}), tabs: this.list() };
+    return { connected, ...(browser ? { browser } : {}), ...(ext ? { ext_version: ext } : {}), current_ext_version: CURRENT_EXT_VERSION, tabs: this.list() };
   }
 
   private request(s: Session, paneId: string, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -972,7 +1016,14 @@ export class BrowserExtService {
       const code = typeof be.code === "string" ? be.code : "E_INTERNAL";
       // D83: a socket error word (EPIPE, ECONNRESET) never reaches the agent or the owner as it is: it says what happened in plain words
       const raw = typeof be.message === "string" ? be.message : String(e);
-      error = { code, message: /\b(EPIPE|ECONNRESET|ECONNABORTED|socket hang up)\b/i.test(raw) ? "the link to the browser dropped while this ran; the page may or may not have changed, so read it again before the next step" : raw };
+      let msg = /\b(EPIPE|ECONNRESET|ECONNABORTED|socket hang up)\b/i.test(raw)
+        ? "the link to the browser dropped while this ran; the page may or may not have changed, so read it again before the next step"
+        : raw;
+      const mismatch = msg !== EXT_OUT_OF_DATE
+        ? extUpdateMessage({ connected: true, browser: s.browser, ext_version: s.extVersion, current_ext_version: CURRENT_EXT_VERSION })
+        : null;
+      if (mismatch) msg = `${msg}\n${mismatch}`;
+      error = { code, message: msg };
       result = code === "E_FORBIDDEN" || code === "approval_denied" ? "denied" : "failed";
     }
     const view: ExtActView = { ok, step, kind, summary: outSummary, result, ...(error ? { error } : {}), ...(snapshot ? { snapshot } : {}) };
@@ -1033,6 +1084,7 @@ export class BrowserExtService {
 
   /** Ends every session (node shutdown). */
   close(): void {
+    if (registeredBrowserStatus === this.statusSupplier) registeredBrowserStatus = null;
     if (this.liveTimer) clearInterval(this.liveTimer);
     // D64: stopping Kheira (a restart or an update) is not an unpair: the pairings stay in the store
     for (const s of [...this.sessions.values()]) this.endSession(s, "node stopping", true);

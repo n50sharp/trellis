@@ -6,7 +6,7 @@
 import type http from "node:http";
 import type { Duplex } from "node:stream";
 
-import { BrowserExtError, type BrowserExtService, type ExtPaneView } from "./service.ts";
+import { BrowserExtError, type BrowserExtService, type ExtPaneView, type ExtStatusSummary } from "./service.ts";
 import { acceptWebSocket } from "./ws.ts";
 
 const PREFIX = "/mission/api/browser/";
@@ -66,11 +66,14 @@ export interface BrowserExtHttp {
   upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean;
   /** Attached browser-extension panes on this node. */
   list?(): ExtPaneView[];
+  /** D100: live browser add-on connection and version status. */
+  status?(): ExtStatusSummary;
 }
 
 export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
   return {
     list: () => svc.list(),
+    status: () => ({ ...svc.status(), download: EXT_DOWNLOAD_PATH }),
     async handle(req, res) {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       if (!path.startsWith(PREFIX)) return false;
@@ -87,7 +90,7 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
           return true;
         }
         if (sub === "status" && req.method === "GET") {
-          send(res, 200, svc.status());
+          send(res, 200, { ...svc.status(), download: EXT_DOWNLOAD_PATH });
           return true;
         }
         if (sub.startsWith("learn/")) {
