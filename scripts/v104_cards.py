@@ -381,6 +381,52 @@ CARDS = [
          "no change. Unit tests in a subagent, one at a time under nice -n 19."],
   test="a confirmed agent finish rewrites the skill steps (old version kept) and the next run uses them; no repair without a confirmed goal",
   out="page buttons; any change on effibit01 or ryzen; anything app specific."),
+ dict(key="extlink2", who="t3-claude", pts=3, after=["skillrepair"],
+  title="D98 (Kheira v1.0.4): the add-on link to Kheira stops dropping every few minutes (frame/overlay read EPIPE)",
+  owns=[f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts", f"{P}/mission/src/browserext/**", f"{P}/browser-ext/src/**",
+        f"{P}/browser-ext/test/**", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/mission --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why (effibit01 v1.0.4 aux log, 4 Dec 20:56-21:06): 'browser extension: the link to Trellis on this machine is down (frame: "
+         "read EPIPE)' then '... is back' about every 30 s to 5 min while one add-on tab is attached (God's Eye View, frames streaming), "
+         "and earlier 'overlay: read EPIPE'. D86 made the errors plain and the link recover, but the drops themselves remain and they cut "
+         "the live picture (D92). " + ROW.format(ids="D98") + " Find code with Trail: trail ask 'browser extension frame EPIPE link down', "
+         "trail callers wireBrowserExt, trail skeleton aux-node/src/browser_ext.ts.",
+         "Find the cause (which side closes the pipe/socket and why: write after close, back-pressure on large frames, a timeout, a "
+         "keep-alive gap, the side panel or service worker being suspended by the browser) with a test that reproduces it, then fix it so "
+         "a steady attached tab streams for 30 minutes with no link drop. Keep the plain recovery for real drops.",
+         "Tests first (reproduce the drop, then prove it gone). Unit tests in a subagent, one at a time under nice -n 19."],
+  test="an attached tab streaming frames for a long simulated run has no link drop; real drops still recover plainly",
+  out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="ovpoll", who="t3-agy", pts=2, after=[],
+  title="D99 (Kheira v1.0.4): the overlord page asks Kheira for updates at most 3 times a second (was 3.7)",
+  owns=[f"{P}/mission/static/**", f"{P}/mission/src/ui/**", LEARN],
+  accept=f"{F} --filter @trellis/mission test && echo accept-ok",
+  steps=["Why (v1.0.4 test A2 on the overlord Operation page, 3 min, effibit01 tab attached): 3.71 requests/s, limit 3 (the minion page "
+         "is 1.6 after D86). " + ROW.format(ids="D99") + " Find code with Trail: trail ask 'operate page poll interval', trail ask "
+         "'setInterval fetch mission api', trail skeleton mission/static/operate.mjs.",
+         "List every repeating request of the overlord Operation page (static/*.mjs) with its interval; merge duplicates (the same URL "
+         "polled by two panels), slow the ones that do not need sub-second updates, and pause polling while the page is hidden, so the "
+         "page stays under 2.5 requests/s with one minion and one attached tab, without making approvals or chat slower to show.",
+         "Test: a static test that counts the page's timers/requests per second with fake timers. Unit tests in a subagent, one at a "
+         "time under nice -n 19. Screenshot not needed (no visible change)."],
+  test="the overlord Operation page makes at most 2.5 requests/s with one minion and one attached tab; hidden page polls nothing",
+  out="any change on effibit01 or ryzen; visible layout changes."),
+ dict(key="extupdate", who="t3-agy", pts=2, after=["ovpoll"],
+  title="D100 (Kheira v1.0.4): an out-of-date Edge add-on is named plainly with how to update it, on the page and in chat",
+  owns=[f"{P}/mission/src/browserext/**", f"{P}/mission/static/**", f"{P}/mission/src/minionui/**", f"{P}/mission/src/assist/**", LEARN],
+  accept=f"{F} --filter @trellis/mission test && echo accept-ok",
+  steps=["Why (4 Dec): after installing Kheira 1.0.4 on effibit01 the owner's Edge kept running add-on 1.0.3 (loaded unpacked from the "
+         "Downloads folder), so the D84 fix inside the add-on did not apply and the owner saw the old bug; nothing told him. The node "
+         "knows the add-on's version (browser/status ext_version) and its own (CURRENT_EXT_VERSION). " + ROW.format(ids="D100") +
+         " Find code with Trail: trail ask 'CURRENT_EXT_VERSION ext_version mismatch', trail skeleton mission/src/browserext/service.ts.",
+         "When a connected add-on's version differs from Kheira's: the minion page and the overlord show one plain line ('Your Edge "
+         "add-on is 1.0.3, Kheira is 1.0.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here') "
+         "with a link to download the matching add-on zip from the node; the agent answers the same when asked about the add-on or when "
+         "an add-on action fails; the side panel shows it too if it is within owns (otherwise state that in the learning).",
+         "Tests first: mismatch shows the line and link; match shows nothing. Unit tests in a subagent, one at a time under nice -n 19. "
+         "One screenshot of the line on the minion page under docs/ux/v104/."],
+  test="a connected add-on with another version is named plainly with how to update on the page and in chat; same version shows nothing",
+  out="any change on effibit01 or ryzen; automatic install into the owner's browser."),
 ]
 
 def body(c):
