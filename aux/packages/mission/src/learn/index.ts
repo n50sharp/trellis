@@ -62,3 +62,4 @@ export { synthesizeOps, renameCandidate, isValueSegment, humanize, type OpCandid
 export { verifyAll, exampleArgs, outcomeOf, type VerifyOutcome, type VerifyState, type PageSession } from "./ops_verify.ts";
 export { LearnOpsService, reviewText, bumpPatch, type LearnOpsDeps, type LearnOpsPorts, type LearnReview, type LearnReviewMessage, type ReviewOp, type StoppedSession } from "./ops_review.ts";
 export { bindLearnOps, synthSummary, type LearnOpsWireDeps, type LearnOpsWiring } from "./ops_wire.ts";
+export { collectSeed, parseToolList, parseOpenApi, scanScript, seedText, seedPromptLine, seedFileStore, pickSeed, kindOfName, type SeedList, type SeedItem, type SeedKind, type SeedSource, type SeedProbe, type SeedStore, type PageFacts, type SeedOptions } from "./seed.ts";

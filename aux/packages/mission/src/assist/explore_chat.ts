@@ -141,6 +141,8 @@ export interface ExploreStarted {
   /** ISO time the session ends by itself (its hard limit). */
   ends_at: string;
   minutes: number;
+  /** R114: one short line of the candidate abilities read from the app's own files (before exploring began); empty or missing when none were found. */
+  seed?: string;
 }
 
 export interface ExploreSkillInfo {
@@ -193,6 +195,11 @@ export interface ExploreSessionPort {
    * run), and answers how each went. It stops when `limitMs` is used up; the skills it did not reach stay untested. Never throws for one skill.
    */
   verify?(session_id: string, limitMs: number): Promise<SkillTestRun[]>;
+  /**
+   * R114: the feature seed list (what Kheira read in the app's own files before exploring) in plain words. The agent reaches it through
+   * the app_learn tool (action seed_list), so it works on every chat path; no chat regex. `ask` may name the app. Always answers in words.
+   */
+  seedList?(ask: string): Promise<string> | string;
 }
 
 export interface ExplorePromptInput {
@@ -206,6 +213,8 @@ export interface ExplorePromptInput {
   minutes_left: number;
   /** What the owner wrote (the hint line removed). */
   ask: string;
+  /** R114: the candidate abilities read from the app's own files (first prompt only). */
+  seed?: string;
 }
 
 export interface ExploreChatDeps {
@@ -243,7 +252,8 @@ export function explorePrompt(i: ExplorePromptInput, skill = BUILT_IN_SKILL): st
   if (i.kind === "again") {
     return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find, call app_learn stop.`;
   }
-  return `${mark}\n${head}\n\nHow to explore (the explore-an-app skill):\n${skill.trim()}\n\nThe owner asked: ${i.ask}`;
+  const seed = i.seed?.trim() ? `\n\n${i.seed.trim()}` : "";
+  return `${mark}\n${head}${seed}\n\nHow to explore (the explore-an-app skill):\n${skill.trim()}\n\nThe owner asked: ${i.ask}`;
 }
 
 const plainTimer = (fn: () => void, ms: number): (() => void) => {
@@ -300,7 +310,9 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     const hint = splitCanvasHint(i.text);
     const ask = hint.text;
     const want = matchExplore(ask);
-    if (!want) return null;
+    if (!want) {
+      return null;
+    }
     // D93: an address in the owner's words is the app to explore: it is opened in a new pane first. Only a sentence without an address
     // or an app name falls back to the attached tab / the canvas app.
     const url = extractExploreUrl(ask);
@@ -332,7 +344,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     // R110b: the agent maps the app in the first half of the time (more when it stops sooner); the rest goes to the feature sweep, which
     // saves one skill per clickable feature it saw. A port without a sweep gives the agent all of the time, as before.
     const agentUntil = deps.session.sweep ? Math.min(until, now() + Math.floor((until - now()) / 2)) : until;
-    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until: agentUntil, minutes: s.minutes, ask };
+    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until: agentUntil, minutes: s.minutes, ask, ...(s.seed ? { seed: s.seed } : {}) };
     const skill = (await Promise.resolve(deps.skillText?.()).catch(() => undefined)) || undefined;
     const left = (): number => Math.max(1, Math.ceil((agentUntil - now()) / 60_000));
     let stopped = false;

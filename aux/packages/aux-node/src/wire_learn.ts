@@ -56,6 +56,8 @@ import {
   type SkillTest,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
+import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
+import { cdpSeedProbe, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, featureVisitor, sweepFeatures, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
@@ -450,6 +452,8 @@ export interface LearnHint {
   /** D102: the agent's skill check-up (app = which app, merge:false = do not merge duplicates) */
   checkup?: boolean;
   merge?: boolean;
+  /** R114: the agent shows the owner the feature seed list (app = which app); reads nothing new, changes nothing */
+  seed_list?: boolean;
 }
 
 export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint; app_name?: string } {
@@ -470,6 +474,7 @@ export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint
     ...(r["save"] === false ? { save: false } : {}),
     ...(r["checkup"] === true ? { checkup: true } : {}),
     ...(r["merge"] === false ? { merge: false } : {}),
+    ...(r["seed_list"] === true ? { seed_list: true } : {}),
   };
   return { hint, ...(typeof r["app"] === "string" && r["app"].trim() ? { app_name: r["app"] } : {}) };
 }
@@ -1125,6 +1130,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     if (c.action === "start" && typeof c.app_name === "string" && c.app_name.startsWith(LEARN_HINT_PREFIX)) {
       const d = decodeLearnHint(c.app_name);
       if (d.hint?.checkup) return runCheckup(c, d.app_name, d.hint.merge !== false);
+      // R114: "show me the feature list" is the agent's tool call (any chat path): what was read in the app's own files, stored with the app
+      if (d.hint?.seed_list) return { seed_list: true, text: seedAnswer(d.app_name ?? "") };
     }
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
@@ -1199,7 +1206,36 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return api.stop(sessions[0]!.id, "owner");
   };
   agentLearnHandler = handler;
+  // R114: before exploring, the app's own files are read into a seed list (mission/src/learn/seed.ts). Read-only, same site only, bounded; a
+  // page that cannot be read never stops exploring. Kept in memory for this run (even when empty, so the owner is told) and stored with the app.
+  const seedStore = seedFileStore(path.join(stateDir, "learn-seeds"));
+  const seedsNow = new Map<string, SeedList>();
+  const readShippedApp = async (paneId: string, isExt: boolean, origin: string, pageUrl: string): Promise<SeedList | undefined> => {
+    try {
+      const pane = isExt ? undefined : ctl.get(paneId);
+      const probe = isExt ? fetchSeedProbe(origin, pageUrl, (u, i) => fetch(u, i as RequestInit)) : pane ? cdpSeedProbe(pane.page as SeedSession, origin) : undefined;
+      if (!probe) return undefined;
+      const list = await collectSeed(probe, { now });
+      seedsNow.set(origin, list);
+      if (list.items.length > 0) {
+        try {
+          seedStore.save(list);
+        } catch {
+          // the list is still used for this session
+        }
+      }
+      return list;
+    } catch {
+      return undefined;
+    }
+  };
+  const seedAnswer = (ask: string): string => {
+    const lists = [...seedsNow.values(), ...seedStore.all().filter((l) => !seedsNow.has(l.origin))].sort((a, b) => String(b.taken_at).localeCompare(String(a.taken_at)));
+    const pick = pickSeed(lists, ask);
+    return pick ? seedText(pick) : "I have not read any app's own files yet. Ask me to explore an app and I will read its scripts, address keys and tool list first, then show you what I found.";
+  };
   const explorePort: ExploreSessionPort = {
+    seedList: seedAnswer,
     panes() {
       const rows = ctl.list().map(
         (p): ExplorePaneRow => ({
@@ -1242,7 +1278,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
       const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(row?.agent_id ? [row.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
       const w = [...watches.values()].find((x) => x.sessionId === r.watch.id);
-      return { session_id: r.watch.id, pane_id, app: w?.app.name ?? appDisplayName({ title: row?.title ?? tab?.title, url: row?.app ?? tab?.url }), ends_at: r.watch.ends_at, minutes };
+      // R114: read the shipped app first (the session's own guard is already on; this only reads)
+      const seed = w ? await readShippedApp(pane_id, !row, w.app.origin, row?.url ?? tab?.url ?? w.app.origin) : undefined;
+      const seedLine = seed ? seedPromptLine(seed) : "";
+      return { session_id: r.watch.id, pane_id, app: w?.app.name ?? appDisplayName({ title: row?.title ?? tab?.title, url: row?.app ?? tab?.url }), ends_at: r.watch.ends_at, minutes, ...(seedLine ? { seed: seedLine } : {}) };
     },
     /**
      * R110b: the feature sweep of a running explore session. The agent's own steps are saved first (under the app's name), then each
