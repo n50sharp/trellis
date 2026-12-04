@@ -77,6 +77,8 @@ export interface MinionChat {
   ask(text: string): Promise<string>;
   /** New chat: forget the shown history and start a fresh agent session; returns the new session id. */
   reset?(): string;
+  /** D101: the id of the chat session now shown (it changes with New chat); the poll tells every window, so each starts empty too. */
+  session?(): string;
   /** R109: true while the agent answers something this page does not wait on itself (shown as "Thinking…" in the chat). */
   working?(): boolean;
 }
@@ -197,6 +199,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
   const now = deps.now ?? (() => new Date());
   /** R109: messages of this page being answered right now (GET /mission/api/assist says `working` while it is above 0). */
   let asking = 0;
+  // D101: New chat. Approvals asked before it are not part of the new chat: an answered one never comes back, one still waiting stays.
+  let chatSince = "";
+  let chatSession = "minion-page";
   const login = deps.login ?? (() => {
     try {
       return os.userInfo().username;
@@ -465,12 +470,15 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       // R80: the Apprentice run approvals and the Learn API approval are Agent Chat messages (Approve / Deny inside), not a panel.
       // Ones the chat history already lists (it merges the node's ChatApprovals) are not listed twice.
       if (p === "/mission/api/assist" && m === "GET") {
-        const have = deps.chat?.history() ?? [];
+        // D101: an approval from before New chat shows only while it still waits; the history and the run approvals alike
+        const current = (x: ChatMessage): boolean => !x.approval || (x.approval as { state?: string }).state === "pending" || x.at >= chatSince;
+        const have = (deps.chat?.history() ?? []).filter(current);
         const seen = new Set(have.map((x) => x.msg_id));
-        const runs = (deps.runApprovals ?? nodeRunApprovals).list().map(runApprovalMessage).filter((x) => !seen.has(x.msg_id));
+        const runs = (deps.runApprovals ?? nodeRunApprovals).list().map(runApprovalMessage).filter((x) => !seen.has(x.msg_id) && current(x));
         // R109: `working` makes the shared Agent Chat panel draw its "Thinking…" line (a message of this page, or of another window, is being answered)
         const working = asking > 0 || deps.chat?.working?.() === true;
-        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)), ...(working ? { working: true } : {}) }), true;
+        const session_id = deps.chat?.session?.() ?? chatSession;
+        return json(res, 200, { messages: runs.length === 0 ? have : [...have, ...runs].sort((a, b) => a.at.localeCompare(b.at)), session_id, ...(working ? { working: true } : {}) }), true;
       }
       // R80: Approve / Deny of a run approval message (a page without agent control; with it, minion_pages answers this route first).
       if (p === "/mission/api/assist/approval" && m === "POST") {
@@ -486,7 +494,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       }
       if (p === "/mission/api/assist/new" && m === "POST") {
         if (!deps.chat?.reset) throw err("E_NOT_FOUND", "New chat is not supported on this page.");
-        return json(res, 200, { session_id: deps.chat.reset() }), true;
+        chatSession = deps.chat.reset();
+        chatSince = now().toISOString();
+        return json(res, 200, { session_id: chatSession }), true;
       }
       if (p === "/mission/api/assist" && m === "POST") {
         const text = String((await readBody(req)).text ?? "").trim();

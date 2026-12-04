@@ -14,9 +14,9 @@ import {
   fetchAssistView,
   fetchLearnStatus,
   formatWatchLearnTimer,
+  applyChatPoll,
   getAssistSessionId,
   isLearnCapReached,
-  mergeAssistPoll,
   missionLabel,
   pollAssistMission,
   requestNodeHostPermission,
@@ -118,6 +118,8 @@ let currentState: BgState = {
 };
 let activeTab: AttachedTabInfo | null = null;
 let chatMessages: AssistChatMessage[] = [];
+/** D101: the node's chat session as the last poll or New chat told us (a change = New chat pressed elsewhere: start empty too). */
+let seenChatSession: string | null = null;
 /** R109: a message of this panel is being answered (the "Thinking…" line shows until the answer lands). */
 let waiting = false;
 /** R109: the node says the agent works on something this panel does not wait on (an approval asked, a second window). */
@@ -359,9 +361,10 @@ async function decideApprovalInChat(requestId: string, decision: "approve" | "de
 }
 
 /** Takes what the node says into the chat: approvals that wait or were answered elsewhere, and whether the agent works. */
-export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean }): void {
-  const r = mergeAssistPoll(chatMessages, view, waiting);
+export function applyPoll(view: { messages: AssistChatMessage[]; working: boolean; session_id?: string }): void {
+  const r = applyChatPoll({ messages: chatMessages, seen: seenChatSession }, view, waiting);
   chatMessages = r.messages;
+  seenChatSession = r.seen;
   const workingChanged = r.working !== remoteWorking;
   remoteWorking = r.working;
   const items = buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
@@ -515,6 +518,7 @@ async function loadChatHistory(): Promise<void> {
       });
     }
     chatMessages = v.messages;
+    if (v.session_id) seenChatSession = v.session_id; // D101
     renderMission();
     chatError.textContent = "";
     renderChat();
@@ -523,7 +527,9 @@ async function loadChatHistory(): Promise<void> {
   }
 }
 
+let chatGeneration = 0;
 newChatBtn?.addEventListener("click", async () => {
+  chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
   if (currentState.nodeOrigin) {
     try {
       const res = await startNewAssistChat({
@@ -538,6 +544,7 @@ newChatBtn?.addEventListener("click", async () => {
         return;
       }
       if (res.session_id) {
+        seenChatSession = res.session_id; // D101: our own New chat is not a change another window made
         setAssistSessionId(extStorage, currentMission?.id ?? null, res.session_id);
       } else {
         resetAssistSessionId(extStorage, currentMission?.id ?? null);
@@ -627,6 +634,7 @@ chatForm.addEventListener("submit", async (e) => {
 
   try {
     await refreshActiveTab();
+    const gen = chatGeneration;
     const reply = await sendAssistMessage({
       nodeOrigin: currentState.nodeOrigin,
       sessionToken: currentState.sessionToken,
@@ -642,6 +650,7 @@ chatForm.addEventListener("submit", async (e) => {
       currentMission = reply.mission?.id ? { ...reply.mission, name: reply.mission.name ?? currentMission?.name } : null;
       renderMission();
     }
+    if (gen !== chatGeneration) return; // D101 review: New chat was pressed while this turn ran
     chatMessages.push({
       msg_id: reply.msg_id,
       role: "agent",

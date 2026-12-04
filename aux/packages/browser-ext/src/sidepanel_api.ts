@@ -135,7 +135,7 @@ export function resetAssistSessionId(storage: StorageLike | null | undefined, mi
 export async function fetchAssistView(
   opts: { nodeOrigin: string; sessionToken?: string; missionId?: string | null; sessionId?: string | null },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean }> {
+): Promise<{ messages: AssistChatMessage[]; mission: AssistMission | null; working: boolean; session_id?: string }> {
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
   const qs = new URLSearchParams({ screen: "browser" });
   if (opts.missionId) qs.set("mission_id", opts.missionId);
@@ -148,6 +148,7 @@ export async function fetchAssistView(
     messages?: AssistChatMessage[];
     mission?: AssistMission | null;
     working?: boolean;
+    session_id?: string;
     error?: { code?: string; message?: string };
   };
   if (!res.ok) {
@@ -157,6 +158,7 @@ export async function fetchAssistView(
     messages: Array.isArray(data.messages) ? data.messages : [],
     mission: data.mission && typeof data.mission.id === "string" && data.mission.id ? data.mission : null,
     working: data.working === true,
+    ...(typeof data.session_id === "string" && data.session_id ? { session_id: data.session_id } : {}),
   };
 }
 
@@ -172,13 +174,13 @@ export async function pollAssistMission(
     storage?: StorageLike | null;
   },
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean } }> {
+): Promise<{ mission: AssistMission | null; changed: boolean; messages?: AssistChatMessage[]; view: { messages: AssistChatMessage[]; working: boolean; session_id?: string } }> {
   const v = await fetchAssistView(
     { nodeOrigin: opts.nodeOrigin, sessionToken: opts.sessionToken },
     fetchImpl,
   );
   // D76/R109: the same read tells the chat which approvals wait and whether the agent works
-  const view = { messages: v.messages, working: v.working };
+  const view = { messages: v.messages, working: v.working, ...(v.session_id ? { session_id: v.session_id } : {}) };
   const changed = (v.mission?.id ?? "") !== (opts.currentMission?.id ?? "");
   if (!changed) return { mission: v.mission, changed: false, view };
   const nextSid = getAssistSessionId(opts.storage, v.mission?.id ?? null);
@@ -356,6 +358,22 @@ export function mergeAssistPoll(
   }
   if (changed) next.sort((x, y) => String(x.at ?? "").localeCompare(String(y.at ?? "")));
   return { messages: next, changed, working: data.working === true && !waiting };
+}
+
+/**
+ * D101: one poll of the node taken into the side panel's chat. When the node names a chat session that differs from the one this
+ * panel last saw (New chat pressed on the Kheira page or in another window), the panel starts empty too and then takes the
+ * approvals that still wait. A node that names none (the overlord) never empties the chat.
+ */
+export function applyChatPoll(
+  state: { messages: AssistChatMessage[]; seen: string | null },
+  view: { messages?: AssistChatMessage[]; working?: boolean; session_id?: string },
+  waiting = false,
+): { messages: AssistChatMessage[]; changed: boolean; working: boolean; seen: string | null } {
+  const sid = typeof view.session_id === "string" && view.session_id ? view.session_id : null;
+  const cleared = sid !== null && state.seen !== null && state.seen !== sid && state.messages.length > 0;
+  const r = mergeAssistPoll(cleared ? [] : state.messages, view, waiting);
+  return { messages: r.messages, changed: r.changed || cleared, working: r.working, seen: sid ?? state.seen };
 }
 
 /**

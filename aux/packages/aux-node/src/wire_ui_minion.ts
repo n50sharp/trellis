@@ -461,6 +461,8 @@ export function createMinionChat(deps: {
   // One continuing agent session for the minion page; New chat (POST /mission/api/assist/new) starts another.
   let generation = 0;
   let sessionId = "minion-page";
+  // D101: approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
+  let since = "";
   const push = (role: ChatMessage["role"], text: string): void => {
     log.push({ msg_id: `c${log.length}-${Date.now()}`, role, text, at: now().toISOString() });
     if (log.length > max) log.splice(0, log.length - max);
@@ -520,18 +522,24 @@ export function createMinionChat(deps: {
       generation += 1;
       sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
       log.splice(0, log.length);
+      since = now().toISOString();
       return sessionId;
     },
-    history: () => (deps.approvals ? [...log, ...deps.approvals.messages()].sort((a, b) => a.at.localeCompare(b.at)) : log.slice()),
+    session: () => sessionId,
+    history: () =>
+      deps.approvals
+        ? [...log, ...deps.approvals.messages().filter((m) => m.approval.state === "pending" || m.at >= since)].sort((a, b) => a.at.localeCompare(b.at))
+        : log.slice(),
     async ask(text) {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
+      const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
       push("owner", text);
       // D78: an explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
       if (deps.explore && matchExplore(text)) {
         let say = await exploreAsk(agent, text);
         if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
-        push("agent", say);
+        if (asked === generation) push("agent", say);
         return say;
       }
       // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate
@@ -554,7 +562,7 @@ export function createMinionChat(deps: {
       if (extNotice && turn && turn.reports.some((r) => !r.ok) && !say.includes(extNotice)) {
         say += `\n\n${extNotice}`;
       }
-      push("agent", say);
+      if (asked === generation) push("agent", say);
       return say;
     },
   };

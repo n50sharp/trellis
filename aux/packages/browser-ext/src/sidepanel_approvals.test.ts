@@ -148,7 +148,7 @@ test("D76 + R109: sidepanel.ts wires the pieces (buttons call the node route; Th
   const src = fs.readFileSync(path.join(here, "sidepanel.ts"), "utf8");
   assert.match(src, /buildChatItems\(/);
   assert.match(src, /decideChatApproval\(/);
-  assert.match(src, /mergeAssistPoll\(/);
+  assert.match(src, /applyChatPoll\(/);
   assert.match(src, /waiting = true/);
   assert.match(src, /waiting = false/);
   const css = fs.readFileSync(path.join(here, "../static/sidepanel.css"), "utf8");

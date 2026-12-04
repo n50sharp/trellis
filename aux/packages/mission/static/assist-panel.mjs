@@ -158,6 +158,9 @@ export function mountAssist(el, opts = {}) {
   let closed = false;
   // D24: another screen's agent turn is running (the server says so with the history)
   let remoteWorking = false;
+  // D101: the node's chat session as the last poll or New chat told us. When it changes under us (New chat pressed in another
+  // window or in the browser add-on) this window starts empty too; a node that names none (the overlord) never clears anything.
+  let seenChatSession = null;
   const deciding = new Set();
 
   function isApplied(msg) {
@@ -843,10 +846,19 @@ export function mountAssist(el, opts = {}) {
   async function applyAssistPoll(data) {
     if (closed) return;
     try {
+      const chatSession = typeof data?.session_id === "string" && data.session_id ? data.session_id : null;
+      let cleared = false;
+      if (chatSession) {
+        if (seenChatSession && seenChatSession !== chatSession && messages.length > 0) {
+          messages = [];
+          cleared = true;
+        }
+        seenChatSession = chatSession;
+      }
       const fresh = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.approval) : [];
       const chatData = screen === "operate" && missionId ? await fetchMissionChat() : undefined;
       for (const m of orderRowMessagesFromData(chatData ?? null, fresh)) fresh.push(m);
-      let changed = false;
+      let changed = cleared;
       const rw = data?.working === true && !waiting;
       if (rw !== remoteWorking) {
         remoteWorking = rw;
@@ -1346,6 +1358,7 @@ export function mountAssist(el, opts = {}) {
       }
       const data = await res.json();
       messages = Array.isArray(data?.messages) ? data.messages : [];
+      if (typeof data?.session_id === "string" && data.session_id) seenChatSession = data.session_id; // D101
       if (screen === "operate" && missionId) {
         messages.push(...orderRowMessagesFromData(await fetchMissionChat(), messages));
       }
@@ -1497,9 +1510,11 @@ export function mountAssist(el, opts = {}) {
     draw();
   }
 
+  let chatGeneration = 0;
   async function submitPrompt(overrideText, { spoken = false, to = null } = {}) {
     const text = typeof overrideText === "string" ? overrideText.trim() : (input.value?.trim?.() ?? "");
     if (!text || sending || !doFetch) return;
+    const gen = chatGeneration;
     if (!spoken) closeMentions();
 
     pendingSpokenReply = Boolean(spoken);
@@ -1580,6 +1595,7 @@ export function mountAssist(el, opts = {}) {
       const data = await res.json();
       waiting = false;
       sending = false;
+      if (gen !== chatGeneration) { emitAgentBusy(remoteWorking); return; } // D101 review: New chat was pressed while this turn ran
       emitAgentBusy(remoteWorking);
       if (data && "tool" in data) emitToolStatus(data.tool);
       if (!spoken) {
@@ -1663,6 +1679,7 @@ export function mountAssist(el, opts = {}) {
   });
 
   async function newChat() {
+    chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
     let nextMessages = [];
     if (doFetch) {
       try {
@@ -1684,7 +1701,10 @@ export function mountAssist(el, opts = {}) {
           return currentSessionId();
         }
         const data = await res.json().catch(() => null);
-        if (typeof data?.session_id === "string" && data.session_id) customSessionId = data.session_id;
+        if (typeof data?.session_id === "string" && data.session_id) {
+          customSessionId = data.session_id;
+          seenChatSession = data.session_id; // D101: our own New chat is not a change another window made
+        }
         if (data?.message && typeof data.message.text === "string") {
           nextMessages = [data.message];
         } else if (typeof data?.agent === "string" || typeof data?.model === "string") {
