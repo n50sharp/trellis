@@ -550,7 +550,11 @@ function fileStore(dir: string): AssistStore {
     },
     async write(data) {
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(file, JSON.stringify(data));
+      // Write a temp file and rename it over assist.json: a read that lands mid-write used to see half a file,
+      // read() turned that into {} and the next write saved only the new message, wiping the chat history.
+      const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(data));
+      await fs.rename(tmp, file);
     },
   };
 }
