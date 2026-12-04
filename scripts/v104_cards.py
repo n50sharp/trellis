@@ -293,6 +293,28 @@ CARDS = [
          "nice -n 19 (never in parallel)."],
   test="frames reach /canvas/<node>/<pane>/stream again within 5 s after the add-on link drops and returns; a late stream gets the latest frame",
   out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="explorefix", who="t3-claude", pts=3, after=[],
+  title="D93 (Kheira v1.0.4): the agent's stop works during exploring; 'explore <url>' explores that page, not the attached tab",
+  owns=[f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/mission/src/assist/explore_chat.ts",
+        f"{P}/mission/src/assist/explore_chat*.test.ts", f"{P}/mission/src/learn/**", f"{P}/tools/src/app_learn*.ts", f"{P}/tools/src/learn*.ts",
+        f"{P}/aux-node/src/wire_ui_minion.ts", f"{P}/aux-node/src/wire_ui_minion*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/mission --filter @trellis/tools test && echo accept-ok",
+  steps=["Why (found live on effibit01 with v1.0.4, 4 Dec 21:06-21:14, God's Eye View attached through the Edge add-on): (a) owner chat "
+         "'explore the God's Eye View app for 8 minutes ...' ran and saved 6-7 skills, but the agent said 'The explore session's stop call "
+         "is hitting an internal error, but the session auto-ends at the time limit' - the agent's own stop (app_learn stop on a Kheira "
+         "explore watch, changed by R110b to set wrapUp and keep the session so the sweep runs) answers an error; nothing about it is in "
+         "the aux log. (b) owner chat 'explore https://example.com for 2 minutes' was approved as 'Explore God's Eye View on EffiBit01' and "
+         "ran on the attached God's Eye View tab; the agent said opening a new pane is refused while exploring. " + ROW.format(ids="D93") +
+         " Read the R110b learnings first. Find code with Trail: trail ask 'app_learn stop wrapUp explore', trail callers exploreAsk, "
+         "trail ask 'explore approval text pane', trail skeleton aux-node/src/wire_learn.ts.",
+         "Fix (a): the agent's stop during a Kheira explore succeeds (ends looking, runs the feature sweep, saves skills, reports what was "
+         "skipped) and never answers an internal error; any error is logged in the aux log with its cause. Fix (b): 'explore <url>' opens "
+         "that url in a new pane first (as Open app does) and explores it; the approval names that app; only 'explore' without a url or app "
+         "name uses the attached/current pane.",
+         "Tests first, through the real wiring (wireLearn + the explore chat path): agent stop mid-explore returns ok and the sweep runs; "
+         "explore <url> approval text and pane are the url's. Run the unit tests in a subagent, one at a time under nice -n 19."],
+  test="agent stop during explore returns ok and the sweep saves skills; 'explore https://example.com' explores a new example.com pane and its approval names it",
+  out="page buttons; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
