@@ -172,3 +172,15 @@ test("R73: the HTTP route cancels one or every open request", async () => {
     srv.close();
   }
 });
+
+test("R111b: open() lists the pending requests with the pane each waits on, and leaves decided and cancelled ones out", async () => {
+  const a = createChatApprovals({ decide: async () => ({}), runApprovals: null });
+  a.notice(notice({ request_id: "r-a", pane_id: "p-a" }));
+  a.notice(notice({ request_id: "r-b", pane_id: "p-b" }));
+  a.notice(notice({ request_id: "r-c", pane_id: "p-c" }));
+  await a.decide("r-b", "approve");
+  assert.equal(a.cancel("r-c"), true);
+  assert.deepEqual(a.open!(), [{ request_id: "r-a", pane_id: "p-a" }]);
+  a.notice(notice({ request_id: "r-a", pane_id: "" })); // a later notice without a pane keeps the one it had
+  assert.deepEqual(a.open!(), [{ request_id: "r-a", pane_id: "p-a" }]);
+});

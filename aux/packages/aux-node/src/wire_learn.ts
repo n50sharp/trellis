@@ -61,6 +61,7 @@ import type { InputEvent } from "../../pane/src/index.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
 import { nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
+import { setCleanupStore } from "./cleanup_hook.ts";
 
 /** The slice of PaneController the learn wiring uses (structural, so tests pass a small fake). */
 export interface LearnPaneController {
@@ -1302,6 +1303,23 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     });
   }
 
+  // R111b: exploring / watching sessions the clean-up finder may judge (cleanup_hook.ts): each with its window and the time its limit ran out.
+  const unSessions = setCleanupStore("sessions", {
+    sessions: () => [
+      ...[...watches.values()].map((w) => ({ session_id: w.sessionId, kind: w.explore ? ("explore" as const) : ("watch" as const), pane_id: w.paneId, ends_ms: Date.parse(w.endsAt) })),
+      ...[...extRec].map(([pane_id, r]) => ({ session_id: r.sessionId, kind: "watch" as const, pane_id, ends_ms: Date.parse(r.endsAt) })),
+    ].filter((x) => Number.isFinite(x.ends_ms)),
+    async end(session_id) {
+      const w = [...watches.values()].find((x) => x.sessionId === session_id);
+      if (w) {
+        await endWatch(w, { save: false, reason: "node_stop" });
+        return;
+      }
+      const rec = [...extRec].find(([, r]) => r.sessionId === session_id);
+      if (rec) await stopExtRec(rec[0], false);
+    },
+  });
+
   const wiring: LearnWiring = {
     service,
     api,
@@ -1314,6 +1332,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         else delete (ctl as { open?: unknown }).open;
       }
       if (nodeWiring === wiring) nodeWiring = null;
+      unSessions();
       ext?.setLearnHandler(null);
       for (const live of extRec.values()) clearTimeout(live.timer);
       extRec.clear();

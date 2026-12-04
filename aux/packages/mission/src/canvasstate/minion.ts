@@ -4,6 +4,8 @@
 export interface MinionCanvas {
   get(): { main?: string };
   setMain(key: string): void;
+  /** R111b: forgets the chosen pane (the page goes back to the newest one). */
+  clear(): void;
 }
 
 export function createMinionCanvas(): MinionCanvas {
@@ -12,6 +14,9 @@ export function createMinionCanvas(): MinionCanvas {
     get: () => (main === undefined ? {} : { main }),
     setMain(key) {
       main = key;
+    },
+    clear() {
+      main = undefined;
     },
   };
 }

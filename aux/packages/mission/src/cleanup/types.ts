@@ -43,6 +43,16 @@ export interface MissionCardRef {
   pane_live?: boolean | null;
 }
 
+/** A stored reference to a window: a canvas slot or a pane row. `label` says where it lives, in plain words. */
+export interface PaneRef {
+  /** Stable within one listing; the node maps it back to the stored slot or row. */
+  slot_id?: string;
+  row_id?: string;
+  pane_id: string;
+  pane_live?: boolean | null;
+  label?: string;
+}
+
 /** Reads of the node's own stores. Every reader is optional: a node without that store has no such leftovers. */
 export interface LeftoverSources {
   machine: string;
@@ -51,8 +61,10 @@ export interface LeftoverSources {
   livePanes(): Set<string> | Promise<Set<string>>;
   /** Mission kanban cards that still carry a pane id. `finished`: the card or its mission is over. */
   missionCards?(): MissionCardRef[] | Promise<MissionCardRef[]>;
-  canvasSlots?(): Array<{ slot_id: string; pane_id: string }> | Promise<Array<{ slot_id: string; pane_id: string }>>;
-  paneRows?(): Array<{ row_id: string; pane_id: string }> | Promise<Array<{ row_id: string; pane_id: string }>>;
+  /** Canvas slots that name a pane. `pane_live`: as on MissionCardRef (left out = this machine's own windows; null = that machine did not answer, never judged). */
+  canvasSlots?(): PaneRef[] | Promise<PaneRef[]>;
+  /** The window rows kept for a machine (the owner's apps on a minion). Judged like canvas slots. */
+  paneRows?(): PaneRef[] | Promise<PaneRef[]>;
   sessions?(): Array<{ session_id: string; kind: "explore" | "watch"; pane_id?: string; started_ms: number; limit_ms: number }> | Promise<Array<{ session_id: string; kind: "explore" | "watch"; pane_id?: string; started_ms: number; limit_ms: number }>>;
   approvals?(): Array<{ request_id: string; ended: boolean }> | Promise<Array<{ request_id: string; ended: boolean }>>;
   chats?(): Array<{ chat_id: string; working: boolean; running_turn: boolean }> | Promise<Array<{ chat_id: string; working: boolean; running_turn: boolean }>>;

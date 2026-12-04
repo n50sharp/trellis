@@ -29,7 +29,7 @@ import type { Disposer } from "./wire_trust_minion.ts";
 import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
 import { matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
-import { cleanupOutHook } from "./cleanup_hook.ts";
+import { cleanupOutHook, setCleanupStore } from "./cleanup_hook.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
@@ -551,7 +551,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         status: (mission_id, node) => cw.status(mission_id, node),
       };
     }
-    const assist = createAssist({
+    const baseAssist = createAssist({
       ...(work ? { work } : {}),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       machines: talkMachines,
@@ -574,6 +574,41 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
       ...(runTurn ? { runTurn: async (prompt: string, opts: { session_id: string }) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1 })).text } : {}),
     });
+    // R111b: which chats are marked "working" and since when (assist.ts keeps that flag private). A turn that ran past the limit has
+    // nothing running behind it; clearing takes the mark off (the late answer, if it ever comes, still lands in the history).
+    const chatTurns = new Map<string, Map<symbol, number>>();
+    const clearedChats = new Set<string>();
+    const sidOf = (screen: Parameters<typeof baseAssist.history>[0], mission?: string, session?: string): Promise<string> =>
+      (baseAssist.currentSessionId as (s: typeof screen, m?: string, e?: string) => Promise<string>)(screen, mission, session).catch(() => "");
+    const assist: typeof baseAssist = {
+      ...baseAssist,
+      async ask(input) {
+        const sid = await sidOf(input.screen, input.mission_id, input.session_id);
+        const token = Symbol("turn");
+        if (sid) {
+          clearedChats.delete(sid);
+          if (!chatTurns.has(sid)) chatTurns.set(sid, new Map());
+          chatTurns.get(sid)!.set(token, (deps.work?.now ?? Date.now)());
+        }
+        try {
+          return await baseAssist.ask(input);
+        } finally {
+          const turns = chatTurns.get(sid);
+          if (turns) {
+            turns.delete(token);
+            if (turns.size === 0) chatTurns.delete(sid);
+          }
+        }
+      },
+      async working(screen, mission, session) {
+        const on = (await baseAssist.working?.(screen, mission, session)) ?? false;
+        return on && !clearedChats.has(await sidOf(screen, mission, session));
+      },
+    };
+    disposers.push(setCleanupStore("chats", {
+      working: () => [...chatTurns].filter(([sid]) => !clearedChats.has(sid)).map(([chat_id, t]) => ({ chat_id, since_ms: Math.min(...t.values()) })),
+      clear: (chat_id) => { chatTurns.delete(chat_id); clearedChats.add(chat_id); },
+    }));
     assistRef = assist;
     return (req, res) => handleAssist({ assist, owner, ...(deps.approvals ? { approvals: deps.approvals } : {}), selectedMission: () => (deps.router as { selection?: { get(): { id: string; name: string } | null } } | undefined)?.selection?.get() ?? null }, req, res);
   });
@@ -770,6 +805,19 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       const sel = (deps.router as { selection?: { get(): { id: string } | null } } | undefined)?.selection?.get();
       if (!sel?.id) return;
       void resolveSelf().then((node) => state.setSlot(sel.id, e.slot, `${node || "overlord"}\0${e.pane_id}`)).catch(onError);
+    }));
+    // R111b: the clean-up finder reads the slots and window rows from here (cleanup_hook.ts); a slot or row of a window that is gone is a dead reference
+    disposers.push(setCleanupStore("canvas", {
+      slots: () => state.slotRefs().map((s) => ({ id: `${s.mission_id}/${s.slot}`, mission_id: s.mission_id, slot: s.slot, node_id: s.node_id, pane_id: s.pane_id })),
+      rows: () => state.rowRefs().map((r) => ({ id: `${r.mission_id}\0${r.key}`, mission_id: r.mission_id, node_id: r.node_id, pane_id: r.pane_id, ...(r.title ? { title: r.title } : {}) })),
+      clearSlot: async (id) => {
+        const at = id.lastIndexOf("/");
+        await state.clearSlot(id.slice(0, at), id.slice(at + 1) === "second" ? "second" : "main");
+      },
+      clearRow: async (id) => {
+        const at = id.indexOf("\0");
+        await state.removeOwnerPane(id.slice(0, at), id.slice(at + 1));
+      },
     }));
     return (req, res) => handleCanvasState({ state, owner }, req, res);
   });

@@ -83,6 +83,12 @@ export interface CanvasState {
   setSlot(missionId: string, slot: SlotName, key: string): Promise<void>;
   addOwnerPane(missionId: string, row: CanvasPaneRow, slot?: SlotName): Promise<void>;
   removeOwnerPane(missionId: string, key: string): Promise<void>;
+  /** R111b: every slot that names a pane (an empty or never-chosen slot names none). */
+  slotRefs(): Array<{ mission_id: string; slot: SlotName; key: string; node_id: string; pane_id: string }>;
+  /** R111b: every pane row the owner's Open app kept. */
+  rowRefs(): Array<{ mission_id: string; key: string; node_id: string; pane_id: string; title?: string }>;
+  /** R111b: forgets the choice of a slot (it goes back to "never chosen", so the page picks a default again). */
+  clearSlot(missionId: string, slot: SlotName): Promise<void>;
 }
 
 export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
@@ -123,6 +129,31 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
       if (at >= 0) r.owner_panes[at] = row;
       else r.owner_panes.push(row);
       if (slot) r.slots[slot] = paneKey(row);
+      save();
+    },
+    slotRefs() {
+      const out: ReturnType<CanvasState["slotRefs"]> = [];
+      for (const [mission_id, r] of Object.entries(recs)) {
+        for (const slot of ["main", "second"] as const) {
+          const key = r.slots[slot];
+          if (!key) continue;
+          const [node_id = "", pane_id = ""] = key.split("\0");
+          if (pane_id) out.push({ mission_id, slot, key, node_id, pane_id });
+        }
+      }
+      return out;
+    },
+    rowRefs() {
+      const out: ReturnType<CanvasState["rowRefs"]> = [];
+      for (const [mission_id, r] of Object.entries(recs)) {
+        for (const p of r.owner_panes) out.push({ mission_id, key: paneKey(p), node_id: p.node_id, pane_id: p.pane_id, ...(p.title ? { title: p.title } : {}) });
+      }
+      return out;
+    },
+    async clearSlot(missionId, slot) {
+      const r = recs[missionId];
+      if (!r || r.slots[slot] === undefined) return;
+      delete r.slots[slot];
       save();
     },
     async removeOwnerPane(missionId, key) {

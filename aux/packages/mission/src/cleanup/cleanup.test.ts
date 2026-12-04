@@ -263,3 +263,28 @@ test("a sweep that throws is swallowed (the timer keeps going) and reported thro
   assert.deepEqual(errors, ["store busy"]);
   sw.stop();
 });
+
+test("R111b: a canvas slot or pane row is found when its pane is gone (pane_live false), never when pane_live is null, not when true", async () => {
+  const w = world();
+  w.panes.add("p-here");
+  const src = sources(w);
+  src.canvasSlots = () => [
+    { slot_id: "m1/main", pane_id: "p-gone", pane_live: false, label: "The main canvas of m1" },
+    { slot_id: "m1/second", pane_id: "p-other", pane_live: null },
+    { slot_id: "m2/main", pane_id: "p-here", pane_live: true },
+    { slot_id: "m3/main", pane_id: "p-here" },
+    { slot_id: "m4/main", pane_id: "p-gone" },
+  ];
+  src.paneRows = () => [
+    { row_id: "m1\0n\0p-gone", pane_id: "p-gone", pane_live: false },
+    { row_id: "m1\0n\0p-unknown", pane_id: "p-gone", pane_live: null },
+    { row_id: "m1\0n\0p-ok", pane_id: "p-gone", pane_live: true },
+  ];
+  const l = createLocalLeftovers({ sources: src, clearers: clearers(w), now: () => 1_000_000 });
+  const found = await l.list();
+  const slots = found.filter((i) => i.kind === "canvas_slot").map((i) => i.ref).sort();
+  assert.deepEqual(slots, ["m1/main", "m4/main"], "pane_live:false and a missing flag on a gone local pane are found; null and true are not");
+  assert.ok(found.filter((i) => i.kind === "canvas_slot").every((i) => i.dead));
+  assert.match(found.find((i) => i.ref === "m1/main")!.text, /main canvas of m1/);
+  assert.deepEqual(found.filter((i) => i.kind === "minion_pane_row").map((i) => i.ref), ["m1\0n\0p-gone"]);
+});

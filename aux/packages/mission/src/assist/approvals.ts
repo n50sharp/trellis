@@ -81,6 +81,8 @@ export interface ChatApprovals {
   decide(requestId: string, decision: "approve" | "deny", by?: string): Promise<{ request_id: string; state: ChatApprovalState }>;
   /** A waiting action on this node asks to hear the owner's decision made here (terminal OK, D14); absent when the node has none. */
   watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
+  /** R111b: the requests still waiting for the owner, with what each waits on (the clean-up finder checks that it still exists). */
+  open?(): Array<{ request_id: string; pane_id?: string; node?: string; mission_id?: string }>;
   /** Closes one open request because the run was stopped; false when it is not open. */
   cancel(requestId: string): boolean;
   /** Closes every open request because the run was stopped; answers how many. */
@@ -149,7 +151,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   const runs = deps.runApprovals === null ? undefined : (deps.runApprovals ?? nodeRunApprovals);
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 50;
-  const items = new Map<string, { at: string; a: ChatApproval }>();
+  const items = new Map<string, { at: string; a: ChatApproval; pane_id?: string }>();
   const subs = new Set<(n: ApprovalNoticeIn) => void>();
 
   const message = (id: string, e: { at: string; a: ChatApproval }): ChatApprovalMessage => ({ msg_id: `ap-${id}`, role: "agent", text: approvalText(e.a), at: e.at, approval: { ...e.a } });
@@ -179,7 +181,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       };
       // A decision the owner already gave in the chat stays (the notice that follows says the same).
       if (cur && cur.a.state === "cancelled") return; // the run was stopped: a notice that follows does not reopen it
-      items.set(n.request_id, { at: cur?.at ?? now().toISOString(), a });
+      items.set(n.request_id, { at: cur?.at ?? now().toISOString(), a, ...(n.pane_id || cur?.pane_id ? { pane_id: n.pane_id || cur?.pane_id } : {}) });
       while (items.size > max) items.delete(items.keys().next().value as string);
       for (const fn of [...subs]) {
         try {
@@ -198,6 +200,11 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       if (!runs) return own;
       const rows = runs.list().filter((r) => !items.has(r.id));
       return rows.length === 0 ? own : [...own, ...rows.map(runApprovalMessage)].sort((x, y) => x.at.localeCompare(y.at));
+    },
+    open() {
+      const own = [...items].filter(([, e]) => e.a.state === "pending").map(([request_id, e]) => ({ request_id, ...(e.pane_id ? { pane_id: e.pane_id } : {}), ...(e.a.node ? { node: e.a.node } : {}) }));
+      const runRows = (runs?.pending() ?? []).filter((r) => !items.has(r.id)).map((r) => ({ request_id: r.id, mission_id: r.mission_id }));
+      return [...own, ...runRows];
     },
     cancel(requestId) {
       const e = items.get(requestId);

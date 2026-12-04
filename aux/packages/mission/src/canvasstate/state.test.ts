@@ -62,3 +62,30 @@ test("D49: duplicate pane_id in livePanes is listed once, keeping the browser_ex
     ["p2", "mission_task"],
   ]);
 });
+
+test("R111b: slotRefs and rowRefs list what names a pane; clearSlot takes a slot back to never chosen", async () => {
+  const s = createCanvasState({});
+  await s.addOwnerPane("m1", { pane_id: "p1", node_id: "n1", title: "Shop" }, "main");
+  await s.setSlot("m1", "second", paneKey({ node_id: "n2", pane_id: "p2" }));
+  await s.setSlot("m2", "main", ""); // explicitly empty: names no pane
+  assert.deepEqual(
+    s.slotRefs().map((r) => [r.mission_id, r.slot, r.node_id, r.pane_id, r.key]).sort(),
+    [["m1", "main", "n1", "p1", "n1\0p1"], ["m1", "second", "n2", "p2", "n2\0p2"]],
+  );
+  assert.deepEqual(s.rowRefs(), [{ mission_id: "m1", key: "n1\0p1", node_id: "n1", pane_id: "p1", title: "Shop" }]);
+  await s.clearSlot("m1", "second");
+  await s.clearSlot("nope", "main"); // unknown mission: nothing happens
+  assert.deepEqual((await s.view("m1")).slots, { main: "n1\0p1" });
+  assert.equal(s.slotRefs().length, 1);
+  await s.clearSlot("m1", "main");
+  assert.deepEqual((await s.view("m1")).slots, {}, "never chosen again, not an empty string");
+  await s.removeOwnerPane("m1", "n1\0p1");
+  assert.deepEqual(s.rowRefs(), []);
+});
+
+test("R111b: the minion canvas forgets its pane on clear", () => {
+  const c = createMinionCanvas();
+  c.setMain("n\0p");
+  c.clear();
+  assert.deepEqual(c.get(), {});
+});

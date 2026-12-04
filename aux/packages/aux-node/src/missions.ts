@@ -33,7 +33,8 @@ import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
-import { setCleanupMinion, setCleanupOut } from "./cleanup_hook.ts";
+import { cleanupStore, setCleanupMinion, setCleanupOut } from "./cleanup_hook.ts";
+import { minionCanvas } from "../../mission/src/canvasstate/minion.ts";
 import { cleanupBusHandlers, createCleanupMinion, createCleanupRemote, createNodeCleanup, type NodeCleanup, type NodePane } from "../../mission/src/cleanup/index.ts";
 import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
@@ -102,6 +103,8 @@ export interface MissionsContext {
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
   /** R111: how long the overlord waits for a minion's clean-up answer (default 15 s; tests shorten it). */
   cleanupTimeoutMs?: number;
+  /** R111b: how long a chat may be marked working before it counts as stuck (default 30 minutes; tests shorten it). */
+  chatTurnLimitMs?: number;
   /** Overlord: its own Windows desktop (a getter), so the owner's Open app can start a desktop app on the main machine (R81). */
   localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** The tabs the owner attached from his own Chrome on this node (browser extension); Agent Chat lists them (card t_67ea0d28). */
@@ -300,9 +303,15 @@ function localMissionRunner(
  * overlord, the kanban cards). Dead references clear by themselves on start and every 10 minutes; a live app closes
  * only through the service, on the owner's yes.
  */
+/** How long past its time limit a session may still be listed before it counts as stuck (its own timer ends it at the limit). */
+const SESSION_GRACE_MS = 60_000;
+
 function bindCleanup(
   ctx: MissionsContext,
-  extra: Pick<Parameters<typeof createNodeCleanup>[0], "missionRunning" | "missionName" | "cards" | "clearCardPane">,
+  extra: Pick<Parameters<typeof createNodeCleanup>[0], "missionRunning" | "missionName" | "cards" | "clearCardPane"> & {
+    /** Overlord: the windows another machine has right now (undefined: the key names this machine; null: it did not answer, never judged). */
+    liveOf?: (node: string) => Promise<Set<string> | null | undefined>;
+  },
   onError: (err: unknown) => void,
 ): NodeCleanup {
   const ctl = ctx.localPanes as unknown as { list?: () => Array<Record<string, unknown>>; close(id: string, reason: string): Promise<void> } | null | undefined;
@@ -333,12 +342,83 @@ function bindCleanup(
       onError(err);
     }
   };
+  // R111b: the other kinds of leftovers. Each reader answers from the store the wire that owns it registered (cleanup_hook.ts) and
+  // judges a window on the machine it belongs to; a store this node does not have lists nothing.
+  const mission = (id: string): string => {
+    const name = extra.missionName?.(id);
+    return name ? `"${name}"` : id;
+  };
+  const judge = async <T extends { node_id: string; pane_id: string }>(rows: T[]): Promise<Array<T & { pane_live?: boolean | null }>> => {
+    const lives = new Map<string, Promise<Set<string> | null | undefined>>();
+    return Promise.all(
+      rows.map(async (r) => {
+        if (!extra.liveOf) return r;
+        if (!lives.has(r.node_id)) lives.set(r.node_id, extra.liveOf(r.node_id).catch(() => null));
+        const live = await lives.get(r.node_id)!;
+        return live === undefined ? r : { ...r, pane_live: live === null ? null : live.has(r.pane_id) };
+      }),
+    );
+  };
+  const minionSlot = (): { slot_id: string; pane_id: string; label: string } | null => {
+    const key = minionCanvas.get().main;
+    const pane_id = key ? key.split("\0").pop() : "";
+    return key && pane_id ? { slot_id: "minion-page/main", pane_id, label: "This machine's page canvas" } : null;
+  };
+  const { liveOf: _liveOf, ...nodeExtra } = extra;
+  // above the longest explore chat wait (explore max 30 min + 5), so a running explore turn is never called stuck
+  const turnLimit = ctx.chatTurnLimitMs ?? 40 * 60_000;
+  const rest: Partial<Parameters<typeof createNodeCleanup>[0]> = {
+    canvasSlots: async () => {
+      const own = minionSlot();
+      const rows = await judge((await cleanupStore("canvas")?.slots()) ?? []);
+      return [
+        ...(own ? [own] : []),
+        ...rows.map((r) => ({ slot_id: r.id, pane_id: r.pane_id, ...(r.pane_live !== undefined ? { pane_live: r.pane_live } : {}), label: `The ${r.slot === "main" ? "main" : "second"} canvas of ${mission(r.mission_id)}` })),
+      ];
+    },
+    clearCanvasSlot: async (id) => {
+      if (id === "minion-page/main") return void minionCanvas.clear();
+      await cleanupStore("canvas")?.clearSlot(id);
+    },
+    paneRows: async () => {
+      const rows = await judge((await cleanupStore("canvas")?.rows()) ?? []);
+      return rows.map((r) => ({ row_id: r.id, pane_id: r.pane_id, ...(r.pane_live !== undefined ? { pane_live: r.pane_live } : {}), label: `The window list of ${mission(r.mission_id)}${r.title ? ` (${r.title})` : ""}` }));
+    },
+    clearPaneRow: async (id) => {
+      await cleanupStore("canvas")?.clearRow(id);
+    },
+    sessions: () =>
+      (cleanupStore("sessions")?.sessions() ?? []).map((x) => ({ session_id: x.session_id, kind: x.kind, pane_id: x.pane_id, started_ms: x.ends_ms, limit_ms: SESSION_GRACE_MS })),
+    clearSession: async (id) => {
+      await cleanupStore("sessions")?.end(id);
+    },
+    approvals: async () => {
+      const open = ctx.chatApprovals?.open?.() ?? [];
+      const here = new Set(panes().map((p) => p.pane_id));
+      return Promise.all(
+        open.map(async (a) => {
+          if (a.mission_id) return { request_id: a.request_id, ended: !extra.missionRunning(a.mission_id) }; // a run approval of a finished mission
+          if (!a.pane_id) return { request_id: a.request_id, ended: false }; // waits on no window (terminal): never judged
+          if (!a.node) return { request_id: a.request_id, ended: !here.has(a.pane_id) };
+          const live = extra.liveOf ? await extra.liveOf(a.node).catch(() => null) : null;
+          return { request_id: a.request_id, ended: live === undefined ? !here.has(a.pane_id) : live === null ? false : !live.has(a.pane_id) };
+        }),
+      );
+    },
+    clearApproval: (id) => void ctx.chatApprovals?.cancel(id),
+    chats: () => {
+      const now = Date.now();
+      return (cleanupStore("chats")?.working() ?? []).map((c) => ({ chat_id: c.chat_id, working: true, running_turn: now - c.since_ms < turnLimit }));
+    },
+    clearChatWorking: (id) => void cleanupStore("chats")?.clear(id),
+  };
   return createNodeCleanup({
     machine: os.hostname() || "this machine",
     panes,
+    ...rest,
     ...(ctl ? { closePane: (id, reason) => ctl.close(id, reason) } : {}),
     record,
-    ...extra,
+    ...nodeExtra,
     onError,
   });
 }
@@ -867,6 +947,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
             return { ...base, pane_live: live ? live.has(r.pane_id) : null };
           }),
         );
+      },
+      liveOf: async (node) => {
+        if (!node || node === "overlord" || node === (await selfNode())) return undefined;
+        return remote.livePanes(node);
       },
       remotes: () => remote.remotes(),
       clearCardPane: (task_id) => {

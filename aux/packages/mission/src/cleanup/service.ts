@@ -41,10 +41,12 @@ export async function findLeftovers(src: LeftoverSources, clearers: LeftoverClea
     add("card_pane", c.card_id, true, `Finished mission ${name} still lists a window that was closed long ago.`, { mission_id: c.mission_id });
   }
   for (const s of (await src.canvasSlots?.()) ?? []) {
-    if (!live.has(s.pane_id)) add("canvas_slot", s.slot_id, true, `A canvas slot still points at a window that is gone (${s.pane_id}).`);
+    if (s.pane_live === null || (s.pane_live ?? live.has(s.pane_id))) continue;
+    add("canvas_slot", s.slot_id ?? s.pane_id, true, `${s.label ?? "A canvas slot"} still points at a window that is gone (${s.pane_id}).`);
   }
   for (const r of (await src.paneRows?.()) ?? []) {
-    if (!live.has(r.pane_id)) add("minion_pane_row", r.row_id, true, `This machine's window list still has a row for a window that is gone (${r.pane_id}).`);
+    if (r.pane_live === null || (r.pane_live ?? live.has(r.pane_id))) continue;
+    add("minion_pane_row", r.row_id ?? r.pane_id, true, `${r.label ?? "This machine's window list"} still has a row for a window that is gone (${r.pane_id}).`);
   }
   for (const s of (await src.sessions?.()) ?? []) {
     const word = s.kind === "explore" ? "exploring" : "watching";

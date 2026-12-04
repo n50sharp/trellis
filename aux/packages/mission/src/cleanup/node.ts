@@ -38,6 +38,21 @@ export interface NodeCleanupDeps {
   cards?: () => CardIn[] | Promise<CardIn[]>;
   /** Drops that window id from the card (overlord: the kanban projection forgets it and the node keeps the pair in cleared-card-panes.json). */
   clearCardPane?: (task_id: string) => void | Promise<void>;
+  /** R111b: the node's other stores. A node leaves out the ones it does not have; each reader answers what that store holds right now. */
+  canvasSlots?: NonNullable<LeftoverSources["canvasSlots"]>;
+  /** Drops the canvas slot (its `slot_id` from canvasSlots) so the page picks a default again. */
+  clearCanvasSlot?: (slot_id: string) => void | Promise<void>;
+  paneRows?: NonNullable<LeftoverSources["paneRows"]>;
+  clearPaneRow?: (row_id: string) => void | Promise<void>;
+  sessions?: NonNullable<LeftoverSources["sessions"]>;
+  /** Ends a stuck exploring / watching session without saving anything. */
+  clearSession?: (session_id: string, kind: "explore" | "watch") => void | Promise<void>;
+  approvals?: NonNullable<LeftoverSources["approvals"]>;
+  /** Closes an approval whose request ended. */
+  clearApproval?: (request_id: string) => void | Promise<void>;
+  chats?: NonNullable<LeftoverSources["chats"]>;
+  /** Takes the "working" mark off a chat that has no running turn. */
+  clearChatWorking?: (chat_id: string) => void | Promise<void>;
   /** Each clear is recorded here (the node appends it to the ledger). */
   record?: (r: CleanupRecord) => void | Promise<void>;
   /** Other machines (overlord only). */
@@ -85,6 +100,11 @@ export function createNodeCleanup(d: NodeCleanupDeps): NodeCleanup {
             ),
         }
       : {}),
+    ...(d.canvasSlots ? { canvasSlots: d.canvasSlots } : {}),
+    ...(d.paneRows ? { paneRows: d.paneRows } : {}),
+    ...(d.sessions ? { sessions: d.sessions } : {}),
+    ...(d.approvals ? { approvals: d.approvals } : {}),
+    ...(d.chats ? { chats: d.chats } : {}),
     missionApps: () =>
       d.panes().flatMap((p) => {
         const by = openedBy(p);
@@ -95,6 +115,11 @@ export function createNodeCleanup(d: NodeCleanupDeps): NodeCleanup {
   };
   const clearers: LeftoverClearers = {
     ...(d.clearCardPane ? { card_pane: (i) => d.clearCardPane!(i.ref) } : {}),
+    ...(d.clearCanvasSlot ? { canvas_slot: (i) => d.clearCanvasSlot!(i.ref) } : {}),
+    ...(d.clearPaneRow ? { minion_pane_row: (i) => d.clearPaneRow!(i.ref) } : {}),
+    ...(d.clearSession ? { explore_session: (i) => d.clearSession!(i.ref, "explore"), watch_session: (i) => d.clearSession!(i.ref, "watch") } : {}),
+    ...(d.clearApproval ? { approval: (i) => d.clearApproval!(i.ref) } : {}),
+    ...(d.clearChatWorking ? { chat_working: (i) => d.clearChatWorking!(i.ref) } : {}),
     ...(d.closePane ? { mission_app: (i) => d.closePane!(i.ref, "cleanup") } : {}),
   };
   const local = createLocalLeftovers({ sources, clearers, ...(d.record ? { record: d.record } : {}), ...(d.now ? { now: d.now } : {}) });
