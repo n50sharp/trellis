@@ -775,6 +775,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     return state.ownerPanes.find((p) => paneOptionKey(p) === key)
       ?? state.agentPanes.find((p) => paneOptionKey(p) === key)
       ?? state.panes.find((p) => paneOptionKey(p) === key)
+      ?? state.minionPanes.find((p) => paneOptionKey(p) === key)
       ?? null;
   }
 
@@ -1395,7 +1396,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
   }
   async function pollBrowserStatus() {
-    if (!doFetch || !browserUi.open) return;
+    if (!doFetch || !browserUi.open || doc.visibilityState === "hidden") return;
     try {
       renderBrowserStatus(await apiJson(doFetch, `${apiBase}/browser/status`, { headers: { Accept: "application/json" } }));
     } catch {
@@ -1609,11 +1610,16 @@ export function mountOperate(rootOrDoc, opts = {}) {
   }
 
   async function renderPanePickers({ keep = false } = {}) {
+    const livePaneIds = new Set(
+      [...state.panes, ...state.ownerPanes, ...state.agentPanes, ...state.minionPanes]
+        .map((p) => p?.pane_id)
+        .filter(Boolean),
+    );
     const boardPanes = filterPanelPanes({
       board: state.board,
       panes: state.panes,
       surface: "overlord_panel",
-    });
+    }).filter((p) => livePaneIds.has(p.pane_id));
     // the owner's own apps are not on the board: add them (once) so they show in both pickers
     const have = new Set(boardPanes.map(paneOptionKey));
     // the owner's apps and the apps any agent opened (chat helper, task agents) join the board's panes, once each
@@ -2105,9 +2111,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const [keyNode, keyPane] = key.split("\0");
     const pane = findPaneByKey(key) ?? (keyNode && keyPane ? { node_id: keyNode, pane_id: keyPane } : null);
     if (!pane) return;
+    const isExt = pane.source === "browser_ext";
     if (machine && doFetch && !state.sampleMode) {
       try {
         await postCloseApp(doFetch, apiBase, state.selectedId, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
+        if (isExt) {
+          setFeedback("Tab detached from Kheira; the tab stays open in Edge.");
+        }
       } catch (err) {
         // the machine may be offline or the pane already gone: say so, still take it off this page
         setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
@@ -2149,6 +2159,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
       apiBase,
       fetch: doFetch,
       feed: pageFeed,
+      now: nowMs,
+      ...(opts.feedSetInterval ? { setInterval: opts.feedSetInterval } : {}),
+      ...(opts.feedClearInterval ? { clearInterval: opts.feedClearInterval } : {}),
       missionId: () => (state.sampleMode ? "" : state.selectedId),
       onOpen: () => { for (const h of Object.values(openAppHandles)) h?.cancel?.(); },
       getPane: () => {

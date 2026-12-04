@@ -232,3 +232,40 @@ test("D86: 30 failed frames and nav/action items log one line (link down), and t
     await r.close();
   }
 });
+
+// ---- D88: panes.close detaches an attached add-on tab via releasePane and forwards non-ext panes to base ----
+test("D88: panes.close releases an attached browser_ext tab (sends detach_tab and drops it) and forwards non-ext ids to base.close", async () => {
+  const r = await addonRig();
+  try {
+    const sent: Array<{ type?: string; tab_id?: unknown }> = [];
+    r.ws.onmessage = (e) => {
+      sent.push(JSON.parse(String(e.data)));
+    };
+    const baseClosed: Array<{ paneId: string; reason?: string }> = [];
+    const base = {
+      list: () => [],
+      close: async (paneId: string, reason?: string) => {
+        baseClosed.push({ paneId, reason });
+      },
+    };
+    const panes = r.ext.panes(base) as {
+      list(): unknown[];
+      close(paneId: string, reason?: string): Promise<void>;
+    };
+    assert.equal(panes.list().length, 1);
+
+    await panes.close(r.paneId, "owner_close");
+    assert.equal(panes.list().length, 0, "attached tab is dropped from panes.list()");
+    assert.equal(r.ext.service.list().length, 0, "attached tab is dropped from BrowserExtService");
+    assert.equal(baseClosed.length, 0, "base.close is not called for ext id");
+    for (let i = 0; i < 50 && !sent.some((m) => m.type === "detach_tab"); i++) {
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    assert.ok(sent.some((m) => m.type === "detach_tab" && m.tab_id === 7), `expected detach_tab for tab 7, got ${JSON.stringify(sent)}`);
+
+    await panes.close("p-cdp-1", "owner_close");
+    assert.deepEqual(baseClosed, [{ paneId: "p-cdp-1", reason: "owner_close" }]);
+  } finally {
+    await r.close();
+  }
+});

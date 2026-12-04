@@ -425,8 +425,8 @@ export function mountMinionOperate(opts = {}) {
     }
   }
 
-  // R96: any pane opened on this machine (by owner, overlord or mission) is closable; attached Chrome tabs stay non-closable.
-  const closable = (key) => panes.some((p) => paneKey(p) === key && p.source !== "browser_ext");
+  // R96 / D88: any pane on this machine (opened by owner/overlord/mission, or attached browser_ext tab) is closable/detachable.
+  const closable = (key) => panes.some((p) => paneKey(p) === key);
 
   function paintCanvas() {
     if (!dom.picker) return;
@@ -547,14 +547,30 @@ export function mountMinionOperate(opts = {}) {
   async function closeSelected() {
     const id = selected.split("\0")[1];
     if (!id || !doFetch || !closable(selected)) return;
+    const pane = panes.find((p) => paneKey(p) === selected);
+    const isExt = pane?.source === "browser_ext";
     try {
-      await doFetch("/mission/api/minion/close-app", {
+      const res = await doFetch("/mission/api/minion/close-app", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ pane_id: id }),
       });
+      if (!res?.ok) {
+        let msg = `request failed (${res?.status ?? "error"})`;
+        try {
+          const body = await res?.json?.();
+          msg = body?.error?.message || body?.message || msg;
+        } catch {
+          /* ignore non-JSON error body */
+        }
+        throw new Error(msg);
+      }
+      if (isExt) {
+        feedback(dom.feedback, "Tab detached from Kheira; it stays open in Edge.", "ok");
+      }
     } catch (err) {
-      feedback(dom.feedback, `Could not close the app: ${err?.message ?? err}`, "err");
+      feedback(dom.feedback, `Could not ${isExt ? "detach the tab" : "close the app"}: ${err?.message ?? err}`, "err");
+      return;
     }
     selected = "";
     chosenNone = true;
@@ -697,7 +713,7 @@ export function mountMinionOperate(opts = {}) {
   }
 
   async function pollBrowserStatus() {
-    if (!doFetch || !browserUi.open) return;
+    if (!doFetch || !browserUi.open || doc?.visibilityState === "hidden") return;
     try {
       const res = await doFetch("/mission/api/browser/status", { headers: { Accept: "application/json" } });
       if (res?.ok) renderBrowserStatus(await res.json());
@@ -823,7 +839,7 @@ export function mountMinionOperate(opts = {}) {
 
   paintTasks();
   const ready = pageLoader.track(() => Promise.all([loadTasks(), loadFlow(), loadPanes(), loadMode()])).then(() => {});
-  const pollMs = opts.pollMs ?? 4000;
+  const pollMs = opts.pollMs ?? 8000;
   let timer = null;
   let pollInFlight = false;
   async function runPoll() {
@@ -839,9 +855,9 @@ export function mountMinionOperate(opts = {}) {
     if (doc?.visibilityState !== "hidden") void runPoll();
   };
   doc?.addEventListener?.("visibilitychange", onVisibility);
-  if (pollMs > 0 && typeof setInterval === "function") {
-    timer = setInterval(() => void runPoll(), pollMs);
-    timer.unref?.();
+  if (pollMs > 0 && everySecond) {
+    timer = everySecond(() => void runPoll(), pollMs);
+    timer?.unref?.();
   }
 
   const win = opts.window ?? (typeof window !== "undefined" ? window : null);
@@ -863,7 +879,7 @@ export function mountMinionOperate(opts = {}) {
     close() {
       win?.removeEventListener?.("message", onMessage);
       doc?.removeEventListener?.("visibilitychange", onVisibility);
-      if (timer) clearInterval(timer);
+      if (timer !== null) stopEvery?.(timer);
       if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
       if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
       openApp?.close?.();

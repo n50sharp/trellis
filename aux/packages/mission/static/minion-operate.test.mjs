@@ -457,7 +457,7 @@ test("Menu -> Connect my browser: shows ticket, loopback address, download link,
   page.close();
 });
 
-test("existing Main Canvas picker shows attached browser_ext panes from /mission/api/minion/panes and keeps them non-closable", async () => {
+test("D88: existing Main Canvas picker shows attached browser_ext panes from /mission/api/minion/panes and keeps them closable (detachable)", async () => {
   const d = makeDom();
   let closable = null;
   const f = fakeFetch({
@@ -486,7 +486,7 @@ test("existing Main Canvas picker shows attached browser_ext panes from /mission
   assert.equal(opts[1].value, "n-1\0x-42-112233");
   assert.match(opts[1].textContent, /Inbox · extension/);
   assert.equal(d.picker.value, "n-1\0x-42-112233");
-  assert.equal(closable, false);
+  assert.equal(closable, true);
   assert.equal(d.frame.getAttribute("src"), "/canvas/?pane=n-1%00x-42-112233&embed=1");
   page.close();
 });

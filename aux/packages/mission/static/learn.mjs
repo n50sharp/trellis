@@ -63,8 +63,11 @@ export function mountLearn(doc, slot, ctx = {}) {
   const startTimer = ctx.setInterval ?? (typeof setInterval === "function" ? setInterval.bind(globalThis) : null);
   const stopTimer = ctx.clearInterval ?? (typeof clearInterval === "function" ? clearInterval.bind(globalThis) : null);
   const pollMs = ctx.pollMs ?? 8000;
+  const now = ctx.now ?? (() => Date.now());
+  const idleStatusMs = ctx.idleStatusMs ?? 15_000;
   const alwaysShow = Boolean(ctx.alwaysShow);
   const isVisible = (mode = st.mode) => alwaysShow || learnVisible(mode);
+  const isHidden = () => doc?.visibilityState === "hidden";
 
   const st = {
     mode: "",
@@ -88,6 +91,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   let recTimer = null;
   let apiTimer = null;
   let unsubMode = null;
+  let lastApiStatusAt = -Infinity;
 
   const root = el(doc, "span", "learn");
   const toggle = el(doc, "button", "btn btn-small learn-toggle", "Watch/Learn");
@@ -504,6 +508,15 @@ export function mountLearn(doc, slot, ctx = {}) {
     renderOps();
   }
 
+  const isSessionActive = () => Boolean(st.rec || st.apiRec || st.busy || st.apiBusy);
+
+  async function maybeRefreshApiStatus() {
+    if (destroyed || !doFetch || !isVisible() || isHidden()) return;
+    if (isSessionActive() || now() - lastApiStatusAt >= idleStatusMs) {
+      await refreshApiStatus();
+    }
+  }
+
   async function applyModeData(data) {
     const next = typeof data?.mode === "string" ? data.mode : "";
     const changed = next !== st.mode;
@@ -515,12 +528,13 @@ export function mountLearn(doc, slot, ctx = {}) {
         loadedOnce = true;
         await refreshSkills();
       }
-      await refreshApiStatus();
+      await maybeRefreshApiStatus();
     }
     if (!destroyed) render();
   }
 
   async function refreshMode() {
+    if (isHidden()) return;
     const id = ctx.missionId?.() ?? "";
     if (!doFetch || destroyed || !id) {
       if (alwaysShow && doFetch && !destroyed) {
@@ -528,7 +542,7 @@ export function mountLearn(doc, slot, ctx = {}) {
           loadedOnce = true;
           await refreshSkills();
         }
-        await refreshApiStatus();
+        await maybeRefreshApiStatus();
         if (!destroyed) render();
         return;
       }
@@ -547,7 +561,7 @@ export function mountLearn(doc, slot, ctx = {}) {
           loadedOnce = true;
           await refreshSkills();
         }
-        await refreshApiStatus();
+        await maybeRefreshApiStatus();
       }
       // keep what is shown
       if (!destroyed) render();
@@ -593,7 +607,8 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   async function refreshApiStatus() {
-    if (!doFetch || destroyed || !isVisible()) return;
+    if (!doFetch || destroyed || !isVisible() || isHidden()) return;
+    lastApiStatusAt = now();
     const pane = paneNow();
     const hadApiRec = Boolean(st.apiRec);
     try {
@@ -821,7 +836,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   async function pollRec() {
-    if (!st.rec || !doFetch || destroyed) return;
+    if (!st.rec || !doFetch || destroyed || isHidden()) return;
     try {
       const s = isExtPane(st.rec)
         ? await api(doFetch, `${apiBase}/browser/learn/status?pane_id=${encodeURIComponent(st.rec.pane_id)}`).then((d) => (d?.rec?.recording ? d.rec.session : null))
