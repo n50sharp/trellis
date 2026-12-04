@@ -5,6 +5,7 @@ export { Recorder, elementAt, modNames, MAX_STEPS, type RecInputEvent, type Reco
 export { appDisplayName, looksLikeAddress } from "./app_name.ts";
 export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, sweepFeatures, sweepMessage, type Feature, type SweepResult, type ExploreVerdict, type ExploreView } from "./explore.ts";
 export { deriveGoal, endWords, switchLabels, switchPlan } from "./goal.ts";
+export { applySkillBlanks, plannerSkillCard, resolveSkillInputs, substituteDirect, substituteText, substituteUrl, unblankName } from "./params.ts";
 export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } from "./replay.ts";
 export { outcomeOfReplay, testAdvice, testWords, unsafeReason } from "./skilltest.ts";
 export { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, repairedSteps, repairedWords } from "./repair.ts";

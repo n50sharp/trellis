@@ -44,18 +44,32 @@ function stepLine(s: PaneStepView): string {
   return `step ${s.step} ${s.kind}: ${s.summary}${extra ? ` (${extra})` : ""}${s.error ? `\nerror ${s.error.code}: ${s.error.message}` : ""}`;
 }
 
+/** R112b: delimiter used when forwarding inputs through pane.act's name field. */
+const SKILL_INPUTS_SEP = "\u001f";
+
+function cleanInputs(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new ToolError("E_BAD_REQUEST", "inputs must be an object of text values");
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== "string") throw new ToolError("E_BAD_REQUEST", `input "${k}" must be text`);
+    out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** The run_skill tool, bound to the same host resolver as the pane tools. */
 export function runSkillTool(
   need: (ctx: ToolContext) => PaneToolHost,
   err: (e: unknown) => never,
   base: Pick<ToolSpec, "toolset" | "policy" | "parallelSafe">,
-): ToolSpec<{ pane_id: string; name: string; intent?: string }> {
+): ToolSpec<{ pane_id: string; name: string; inputs?: Record<string, unknown>; intent?: string }> {
   return {
     ...base,
     name: "run_skill",
     description:
-      "Run a skill the owner taught by showing it once (for example run_skill \"show cloud layer\") in an open pane of that app, in ONE call. Each step finds its target again by role and name, so a moved button still works. Every step follows the same rules as pane_act: Irreversible actions wait for the owner's approval, and a step that types a password or other secret stops with needs_input (do that step by hand, then continue). Give the skill's spoken name, or \"<app>: <name>\" when two apps have the same one. The result lists each step.",
-    schema: obj({ pane_id: str({ minLength: 1, maxLength: 128 }), name: str({ minLength: 1, maxLength: 160 }), intent: opt(str({ maxLength: 120 })) }),
+      "Run a skill the owner taught by showing it once (for example run_skill \"show cloud layer\", or \"Go to [place]\" with inputs {\"place\": \"Tokyo\"}) in an open pane of that app, in ONE call. Each step finds its target again by role and name, so a moved button still works. Every step follows the same rules as pane_act: Irreversible actions wait for the owner's approval, and a step that types a password or other secret stops with needs_input (do that step by hand, then continue). Give the skill's spoken name, or \"<app>: <name>\" when two apps have the same one. Missing inputs use the skill's recorded example. The result lists each step.",
+    schema: obj({ pane_id: str({ minLength: 1, maxLength: 128 }), name: str({ minLength: 1, maxLength: 160 }), inputs: opt(obj({}, { open: true })), intent: opt(str({ maxLength: 120 })) }),
     available: (ctx) => (hasLearnedSkills(ctx) ? true : "no learned skills on this machine yet"),
     timeoutMs: 180_000,
     maxResultBytes: 64_000,
@@ -63,8 +77,10 @@ export function runSkillTool(
     async run(a, ctx, signal) {
       const name = a.name.replace(/\s+/g, " ").trim();
       if (name === "") throw new ToolError("E_BAD_REQUEST", "name the skill to run, for example: show cloud layer");
+      const inputs = cleanInputs(a.inputs);
+      const wireName = inputs ? `${name}${SKILL_INPUTS_SEP}${JSON.stringify(inputs)}` : name;
       const r: PaneActView = await need(ctx)
-        .act(a.pane_id, ctx.agentId, { kind: "run_skill", name }, { ...(a.intent ? { intent: a.intent } : {}), signal })
+        .act(a.pane_id, ctx.agentId, { kind: "run_skill", name: wireName, ...(inputs ? { inputs } : {}) }, { ...(a.intent ? { intent: a.intent } : {}), signal })
         .catch(err);
       const lines = [r.summary, ...(r.steps ?? []).map(stepLine), ...(r.error && !(r.steps ?? []).some((s) => s.error?.code === r.error!.code) ? [`error ${r.error.code}: ${r.error.message}`] : [])];
       if (r.snapshot) lines.push("", r.snapshot.text);

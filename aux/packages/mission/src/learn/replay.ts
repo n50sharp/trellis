@@ -10,6 +10,7 @@
 
 import { switchLabels, switchPlan, deriveGoal, goalStepIndex, type SwitchPlan } from "./goal.ts";
 import { applyDirect, directWords } from "./direct.ts";
+import { resolveSkillInputs, substituteDirect, substituteText, substituteUrl } from "./params.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -174,6 +175,8 @@ export interface ReplayOptions {
   signal?: AbortSignal;
   /** D95: how long the end state may take to show after the address change (ms; default 5000) */
   directWaitMs?: number;
+  /** R112b: values for the skill's inputs by name; missing inputs use the recorded example and say so. */
+  inputs?: Record<string, string>;
 }
 
 const DIRECT_LOOK_MS = 200;
@@ -190,6 +193,12 @@ export async function replaySkill(
   const settle = o.settleMs ?? 250;
   // D94: the goal the skill kept (old skills: worked out now), and the end state this run saw on the page
   const goal = skill.data.goal ?? deriveGoal(skill.data.name, skill.data.steps);
+  // R112b: resolve inputs by name; missing inputs fall back to the recorded example and say so
+  const { values: inputValues, usedExamples } = resolveSkillInputs(skill.data.inputs, o.inputs);
+  const exampleNote =
+    usedExamples.length > 0
+      ? " " + usedExamples.map((u) => `Used example "${u.example}" for [${u.name}] (not given).`).join(" ")
+      : "";
   let confirmed: string | undefined;
   /** D94: a switch that was clicked but whose end state was never seen (its panel closed); looked at once more at the end */
   let pendingEnd: { plan: SwitchPlan; t: LearnTarget; want: string } | undefined;
@@ -238,7 +247,8 @@ export async function replaySkill(
 
   const steps = skill.data.steps;
   // D95: the direct way first (only an address change; never a recorded data call)
-  const way = skill.data.direct;
+  const rawWay = skill.data.direct;
+  const way = rawWay ? substituteDirect(rawWay, skill.data.inputs, inputValues) : undefined;
   const gi = way && goal.end ? goalStepIndex(steps) : -1;
   if (way && gi >= 0) {
     const gs = steps[gi] as Extract<LearnStep, { kind: "click" | "select" }>;
@@ -262,7 +272,7 @@ export async function replaySkill(
             if (seen) {
               confirmed = dplan.endLabel || `${label0(gs.target)} (${dplan.endWord})`;
               results.push({ index: -1, kind: "navigate", ok: true, via: "address", note: `${directWords(way)}; ${confirmed} shows on the page` });
-              return done("done", `Ran ${skill.title} by changing the address (${directWords(way)}), without clicking. Confirmed: ${confirmed}.`);
+              return done("done", `Ran ${skill.title} by changing the address (${directWords(way)}), without clicking. Confirmed: ${confirmed}.${exampleNote}`);
             }
             // not confirmed: put the page back as it was, then the steps run
             await port.exec(paneId, { kind: "navigate", url: v0.url }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: steps.length });
@@ -287,7 +297,13 @@ export async function replaySkill(
 
   for (let i = 0; i < steps.length; i++) {
     if (o.signal?.aborted) return done("failed", "Stopped before step " + (i + 1));
-    const step = steps[i]!;
+    const rawStep = steps[i]!;
+    const step: LearnStep =
+      rawStep.kind === "type" && !rawStep.secret && typeof rawStep.text === "string"
+        ? { ...rawStep, text: substituteText(rawStep.text, skill.data.inputs, inputValues) }
+        : rawStep.kind === "navigate"
+          ? { ...rawStep, url: substituteUrl(rawStep.url, skill.data.inputs, inputValues) }
+          : rawStep;
     if (step.kind === "type" && step.secret) {
       results.push({ index: i, kind: "type", ok: false, via: "", error: "needs a secret", note: "The recording did not keep what was typed here." });
       return done("needs_input", `Step ${i + 1} types a secret, which was never stored. Do that one by hand, then replay the rest.`);
@@ -387,5 +403,5 @@ export async function replaySkill(
     }
   }
   const unseen = pendingEnd ? ` I could not see ${pendingEnd.want} on the page at the end, so I cannot confirm it.` : "";
-  return done("done", `Ran ${skill.data.steps.length} step${skill.data.steps.length === 1 ? "" : "s"} of ${skill.title}.${confirmed ? ` Confirmed: ${confirmed}.` : ""}${unseen}`);
+  return done("done", `Ran ${skill.data.steps.length} step${skill.data.steps.length === 1 ? "" : "s"} of ${skill.title}.${confirmed ? ` Confirmed: ${confirmed}.` : ""}${unseen}${exampleNote}`);
 }

@@ -65,6 +65,16 @@ export interface SkillTest {
   at?: string;
 }
 
+/** R112b: a blank in a learned skill (e.g. place in "Go to [place]"), made from a recorded typed value or address value. */
+export interface SkillInput {
+  /** Plain name, e.g. "place", "callsign", "query". */
+  name: string;
+  /** Recorded value used as example and fallback when a run omits this input. */
+  example: string;
+  /** Where the value came from in the recording: "type" (a type step's text) or "address" (a direct-way / navigate URL value). */
+  source?: "type" | "address";
+}
+
 /** What a learned skill holds (the JSON block of its SKILL.md). */
 export interface LearnedSkillData {
   v: 1;
@@ -83,6 +93,8 @@ export interface LearnedSkillData {
   steps_version?: number;
   /** D97: the last repair, in plain words */
   repaired?: { at: string; why: string };
+  /** R112b: blanks extracted from recorded typed values or address values. */
+  inputs?: SkillInput[];
 }
 
 /** A learned skill as the owner's list shows it. */
@@ -98,6 +110,8 @@ export interface LearnedSkillInfo {
   /** D96: the test run result, and the same in plain words ("working", "not working yet: ...", "untested: ...") */
   test?: SkillTest;
   test_words?: string;
+  /** R112b: blanks of this skill, with their plain names and example values. */
+  inputs?: SkillInput[];
 }
 
 export interface PaneRef {

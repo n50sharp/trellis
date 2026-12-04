@@ -365,6 +365,8 @@ export interface LearnWiring {
   /** Stops a still-running poll and removes the node-stop hook; the sessions themselves end through api.stopAll. */
   /** D41: an agent's run_skill, as the node's skill runner runs it (a hand-over to the agent also starts following the agent's acts, D97) */
   runSkill(io: SkillRunIO): Promise<SkillRunResult>;
+  /** R112b: learned skills formatted for the planner's app card (`AppAbilities.skills`), including inputs. */
+  abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>>;
   close(): void;
 }
 
@@ -1515,8 +1517,29 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     actor.act = wrapped;
     repairHooks.set(paneId, release);
   };
+  const SKILL_INPUTS_SEP = "\u001f";
+  const decodeSkillCall = (rawName: string, rawInputs?: unknown): { name: string; inputs?: Record<string, string> } => {
+    const idx = rawName.indexOf(SKILL_INPUTS_SEP);
+    const name = idx >= 0 ? rawName.slice(0, idx).trim() : rawName;
+    let inputs: Record<string, string> | undefined;
+    const take = (obj: unknown): void => {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
+      inputs = {};
+      for (const [k, v] of Object.entries(obj)) if (typeof v === "string") inputs[k] = v;
+    };
+    if (rawInputs !== undefined) take(rawInputs);
+    else if (idx >= 0) {
+      try {
+        take(JSON.parse(rawName.slice(idx + 1)));
+      } catch {
+        // ignore malformed suffix
+      }
+    }
+    return { name, ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}) };
+  };
   const runSkill = async (io: SkillRunIO): Promise<SkillRunResult> => {
-    const res = await service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io));
+    const { name, inputs } = decodeSkillCall(io.name, (io as { inputs?: unknown }).inputs);
+    const res = await service.replay(name, io.pane_id, "agent", io.signal, actorPanePort(panes, io), inputs);
     if (service.repairing(io.pane_id)) hookRepair(io.pane_id);
     return toSkillRunResult(res);
   };
@@ -1525,6 +1548,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     service,
     api,
     runSkill,
+    abilities: (appOrigin?: string) => service.abilities(appOrigin),
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
@@ -1560,4 +1584,9 @@ let nodeWiring: LearnWiring | null = null;
 /** The learn routes of this node's wiring (the minion page mounts them next to its own routes); null when the node has none. */
 export function nodeLearnHttp(): LearnWiring["http"] | null {
   return nodeWiring?.http ?? null;
+}
+
+/** R112b: learned skills formatted for the planner's app card on this node, or [] when learn wiring is not active. */
+export async function nodeLearnAbilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
+  return (await nodeWiring?.abilities(appOrigin)) ?? [];
 }

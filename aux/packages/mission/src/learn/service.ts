@@ -4,8 +4,9 @@
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
+import { applySkillBlanks, plannerSkillCard, unblankName } from "./params.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
-import { buildSkillText, cleanName, parseSkillText, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
+import { buildSkillText, cleanName, legacyBlankPatches, parseSkillText, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import {
   LearnError,
@@ -153,13 +154,24 @@ export class LearnService {
     // D95: the direct way (an address change) of the step that reaches the goal's end state, when the recording saw it work
     const gi = goalStepIndex(steps);
     const direct = goal.end && gi >= 0 ? l.rec.direct.get(l.cutAt + gi) : undefined;
-    const data: LearnedSkillData = { v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}) };
+    // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
+    const data = applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}) });
     const sid = skillId(data.app, data.name);
     const existing = (await this.all()).find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
     if (existing) throw new LearnError("E_CONFLICT", `"${existing.info.title}" already exists: pick another name, or delete it first`);
     await this.deps.store.create(sid, buildSkillText(data));
     this.deps.audit?.("learn_saved", { skill: sid, app: data.app.origin, steps: steps.length });
-    return { skill: { id: sid, title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length }, data };
+    return {
+      skill: {
+        id: sid,
+        title: titleOf(data.app, data.name),
+        name: data.name,
+        app: data.app,
+        steps: steps.length,
+        ...(data.inputs?.length ? { inputs: data.inputs } : {}),
+      },
+      data,
+    };
   }
 
   /**
@@ -209,13 +221,28 @@ export class LearnService {
     const out: Array<{ info: LearnedSkillInfo; data: LearnedSkillData }> = [];
     for (const s of await this.deps.store.list()) {
       const p = parseSkillText(s);
-      if (p) out.push(p);
+      if (!p) continue;
+      // R112b: persist derived blanks once on load so SKILL.md on disk matches loaded data for rename/verify/repair patches
+      const patches = legacyBlankPatches(s);
+      if (patches.length > 0) {
+        try {
+          for (const pt of patches) await this.deps.store.patch(s.id, pt.from, pt.to);
+        } catch {
+          // best-effort for read-only or mock stores
+        }
+      }
+      out.push(p);
     }
     return out.sort((a, b) => a.info.title.localeCompare(b.info.title));
   }
 
   async list(): Promise<LearnedSkillInfo[]> {
     return (await this.all()).map((s) => s.info);
+  }
+
+  /** R112b: skill list formatted for the planner's app card (`AppAbilities.skills`), including each skill's inputs. */
+  async abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
+    return plannerSkillCard(await this.all(), appOrigin);
   }
 
   async get(id: string): Promise<{ info: LearnedSkillInfo; data: LearnedSkillData }> {
@@ -250,7 +277,14 @@ export class LearnService {
     const here = origin ? all.filter((s) => s.info.app.origin === originOf(origin)) : all;
     const pools = origin ? [here, all] : [all];
     for (const pool of pools) {
-      const hit = pool.filter((s) => s.info.id === query || norm(s.info.title) === q || norm(s.info.name) === q);
+      const hit = pool.filter(
+        (s) =>
+          s.info.id === query ||
+          norm(s.info.title) === q ||
+          norm(s.info.name) === q ||
+          norm(unblankName(s.info.name, s.info.inputs)) === q ||
+          norm(titleOf(s.info.app, unblankName(s.info.name, s.info.inputs))) === q,
+      );
       if (hit.length === 1) return hit[0]!;
       if (hit.length > 1) throw new LearnError("E_CONFLICT", `more than one app has "${query}": say "<app>: ${query}" (${hit.map((h) => h.info.title).join("; ")})`);
     }
@@ -260,7 +294,7 @@ export class LearnService {
   }
 
   /** `port` runs the steps instead of the service's own pane port (an agent's run_skill goes through the pane actor that holds the lease). */
-  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort): Promise<ReplayResult> {
+  async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort, inputs?: Record<string, string>): Promise<ReplayResult> {
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
     // D97: a new run of the agent on this pane ends an earlier hand-over
     if (as === "agent") this.repairs.delete(paneId);
@@ -275,6 +309,7 @@ export class LearnService {
       ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
       ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
       ...(signal ? { signal } : {}),
+      ...(inputs ? { inputs } : {}),
     });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
     // D97: the agent finishes what the run could not: its next pane actions are the candidate new steps (only for a skill with an end state to confirm)

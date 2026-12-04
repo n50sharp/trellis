@@ -42,6 +42,17 @@ async function body(req: http.IncomingMessage): Promise<Record<string, unknown>>
   throw new LearnError("E_BAD_REQUEST", "JSON body must be an object");
 }
 
+function parseInputs(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new LearnError("E_BAD_REQUEST", "inputs must be an object of text values");
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== "string") throw new LearnError("E_BAD_REQUEST", `input "${k}" must be text`);
+    out[k] = v;
+  }
+  return out;
+}
+
 /** Handles the learn routes; false when the request is not one of them. */
 export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessage, res: http.ServerResponse, api?: ApiLearnService): Promise<boolean> {
   const url = new URL(req.url || "/", "http://mission.local");
@@ -73,7 +84,7 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
       if (id && parts.length === 2 && m === "GET") return send(200, { skill: (await svc.get(id)).info }), true;
       if (id && parts[2] === "replay" && parts.length === 3 && m === "POST") {
         const b = await body(req);
-        return send(200, await svc.replay(id, String(b.pane_id ?? ""), "owner")), true;
+        return send(200, await svc.replay(id, String(b.pane_id ?? ""), "owner", undefined, undefined, parseInputs(b.inputs))), true;
       }
     } else if (parts[0] === "start" && parts.length === 1 && m === "POST") {
       const b = await body(req);
@@ -81,7 +92,7 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
     } else if (parts[0] === "run" && parts.length === 1 && m === "POST") {
       const b = await body(req);
       const as = b.as === "agent" ? "agent" : "owner";
-      return send(200, await svc.replay(String(b.name ?? ""), String(b.pane_id ?? ""), as)), true;
+      return send(200, await svc.replay(String(b.name ?? ""), String(b.pane_id ?? ""), as, undefined, undefined, parseInputs(b.inputs))), true;
     } else if (parts[0] && parts[0] !== "skills" && parts[0] !== "start" && parts[0] !== "run" && parts[0] !== "api") {
       const id = parts[0];
       if (parts.length === 1 && m === "GET") return send(200, { session: svc.status(id) }), true;

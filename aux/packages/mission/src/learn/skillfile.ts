@@ -4,6 +4,7 @@
 // Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
 
 import { directWords } from "./direct.ts";
+import { applySkillBlanks } from "./params.ts";
 import { testAdvice, testWords } from "./skilltest.ts";
 import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type SkillTest, type StoredSkill } from "./types.ts";
 
@@ -93,6 +94,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     runLine,
     "",
     ...(data.goal ? [`Goal: ${data.goal.text}`, ...(data.goal.end ? [`End state to confirm: "${data.goal.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []), "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.", ""] : []),
+    ...(data.inputs?.length ? [`Inputs: ${data.inputs.map((i) => `${i.name} (example: ${q(i.example)})`).join(", ")}`, ""] : []),
     ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
     ...(versionLine(data) ? [versionLine(data)!, ""] : []),
     ...(data.test ? [testLine(data.test), ""] : []),
@@ -207,6 +209,8 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     return null;
   }
   if (!data || data.v !== 1 || !Array.isArray(data.steps) || !data.app || typeof data.name !== "string") return null;
+  // R112b: existing skills saved before blanks existed get their blanks the first time they are loaded (no re-record)
+  if (data.inputs === undefined) data = applySkillBlanks(data);
   const info: LearnedSkillInfo = {
     id: s.id,
     title: titleOf(data.app, data.name),
@@ -214,11 +218,52 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     app: data.app,
     steps: data.steps.length,
     read_ops: extractReadOps(m[1]!),
+    ...(data.inputs?.length ? { inputs: data.inputs } : {}),
     ...(data.test ? { test: data.test } : {}),
     test_words: testWords(data.test),
     ...(s.updated_at ? { updated_at: s.updated_at } : {}),
   };
   return { info, data };
+}
+
+/** R112b: patches to persist derived blanks onto a pre-R112b skill's SKILL.md on first load, so disk matches loaded data. */
+export function legacyBlankPatches(s: StoredSkill): Array<{ from: string; to: string }> {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s.text);
+  if (!m || !/^learned:\s*true\s*$/m.test(m[1]!)) return [];
+  const f = s.text.indexOf(JSON_FENCE);
+  if (f < 0) return [];
+  const start = s.text.indexOf("\n", f) + 1;
+  const end = s.text.indexOf("\n```", start);
+  if (end < 0) return [];
+  let raw: LearnedSkillData;
+  try {
+    raw = JSON.parse(s.text.slice(start, end)) as LearnedSkillData;
+  } catch {
+    return [];
+  }
+  if (!raw || raw.v !== 1 || !Array.isArray(raw.steps) || !raw.app || typeof raw.name !== "string" || raw.inputs !== undefined) return [];
+  const blanked = applySkillBlanks(raw);
+  if (!blanked.inputs?.length) return [];
+  const patches: Array<{ from: string; to: string }> = [];
+  if (raw.name !== blanked.name) {
+    const oldTitle = titleOf(raw.app, raw.name);
+    const newTitle = titleOf(blanked.app, blanked.name);
+    patches.push(
+      { from: `spoken_name: ${q(raw.name)}`, to: `spoken_name: ${q(blanked.name)}` },
+      { from: `# ${oldTitle}\n`, to: `# ${newTitle}\n` },
+      { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
+      { from: `Run it by name ("${raw.name}")`, to: `Run it by name ("${blanked.name}")` },
+    );
+    if (raw.goal && blanked.goal && raw.goal.text !== blanked.goal.text) {
+      patches.push({ from: `Goal: ${raw.goal.text}\n`, to: `Goal: ${blanked.goal.text}\n` });
+    }
+  }
+  patches.push({ from: JSON.stringify(raw), to: JSON.stringify(blanked) });
+  if (!s.text.includes("\nInputs: ")) {
+    const inputsLine = `Inputs: ${blanked.inputs.map((i) => `${i.name} (example: ${q(i.example)})`).join(", ")}`;
+    patches.push({ from: "## Steps\n", to: `${inputsLine}\n\n## Steps\n` });
+  }
+  return patches.filter((p) => s.text.split(p.from).length === 2);
 }
 
 /** The two exact pieces to patch to rename a learned skill (the store patches one unique string at a time). */

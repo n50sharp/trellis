@@ -106,3 +106,26 @@ test("run_skill does not name tools of another toolset in its description (regis
   assert.ok(spec);
   assert.doesNotMatch(spec.description, /skill_view|skills_list|terminal|web_fetch/);
 });
+
+test("R112b: run_skill passes inputs to pane.act and rejects non-text input values", async () => {
+  const home = skillsHome(true);
+  const ws = tempDir();
+  const f = host(() => ({ ok: true, step: 1, kind: "run_skill", summary: "ok", steps: [] }));
+  const reg = new Registry();
+  for (const t of paneTools(() => f.h)) reg.register(t);
+  const ctx = { ...makeCtx(ws, { home }), toolCallId: "tc-2" };
+
+  const r = await reg.runTool("run_skill", { pane_id: "p-1", name: "Go to [place]", inputs: { place: "Tokyo" } }, ctx);
+  assert.equal(r.details.isError, false);
+  assert.deepEqual(f.calls[0]!.request, {
+    kind: "run_skill",
+    name: `Go to [place]\u001f${JSON.stringify({ place: "Tokyo" })}`,
+    inputs: { place: "Tokyo" },
+  });
+
+  const bad = await reg.runTool("run_skill", { pane_id: "p-1", name: "Go to [place]", inputs: { place: 123 } }, ctx);
+  assert.equal(bad.details.isError, true);
+  assert.match(text(bad), /E_BAD_REQUEST/);
+  rmrf(home);
+  rmrf(ws);
+});
