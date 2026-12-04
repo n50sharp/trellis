@@ -1,0 +1,205 @@
+"""Kheira v1.0.4 card script. Cheng 4 Dec: "Once you compile all the bugs run the fixes immediately" after the effibit01 detailed test
+(docs/e2e-effibit01/2026-12-04/). Items: D79 D80 D83 D84 D85 D86 D87 D88 D89 D90 R110 O9.
+Usage: python3 scripts/v104_cards.py [--create] [--only=key]
+"""
+import importlib.util, json, os, subprocess, sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CREATE = "--create" in sys.argv
+sys_argv0 = list(sys.argv)
+spec = importlib.util.spec_from_file_location("v0111", os.path.join(REPO, "scripts/v0111_cards.py"))
+sys.argv = ["x"]; m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+S = "aux/packages/mission/static"
+P = "aux/packages"
+LEARN, UX = ".trail/learnings/**", "docs/ux/v104/**"
+COMMON = m.COMMON.replace("docs/v0111-plan.md and ", "").replace("The evidence per item is in the owner's", "The owner's")
+F = "cd aux && pnpm install --frozen-lockfile && pnpm --workspace-concurrency=1 --fail-if-no-match"
+MTEST = f"{F} --filter @trellis/mission test && echo accept-ok"
+ALL = f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/browser-ext --filter @trellis/pane test && echo accept-ok"
+LTEST = f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/browser-ext test && echo accept-ok"
+ROW = "Read the owner's words and the cause found so far: grep -n -E '^[|] ({ids}) ' CHANGELOG.md."
+BRIDGE = ("A new static/*.test.mjs needs a one-line bridge src/ui/<name>.static.test.ts (the package test glob runs only "
+          "src/**/*.test.ts), like src/ui/d66.static.test.ts. Tests that already exist outside your owns and assert old behaviour: "
+          "list them in your notes instead of leaving them red.")
+
+
+EFF = ("Evidence: docs/e2e-effibit01/2026-12-04/report.md and report-run1.md (the detailed test on effibit01, Kheira v1.0.3, "
+       "with the Edge add-on paired and God's Eye View attached).")
+CARDS = [
+ dict(key="extlink", who="t3-claude", pts=5, after=[],
+  title="D80 D83 D86 (Kheira v1.0.4): opening a page never loops; add-on link errors end the step plainly, no EPIPE storm",
+  owns=[f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts",
+        f"{P}/aux-node/src/pane_route.ts", f"{P}/aux-node/src/pane_route*.test.ts", f"{P}/mission/src/browserext/service.ts",
+        f"{P}/mission/src/browserext/*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/mission test && echo accept-ok",
+  steps=["Why (the owner's test on effibit01, 4 Dec): opening ANY new page fails - the agent's pane_open and the owner's Open app both end "
+         "with 'Maximum call stack size exceeded' (HTTP 502 E_OPEN_FAILED on open-app); the aux log has RangeError at browser_ext.ts (the pane "
+         "proxy's open calls b.open(rest) and seems to wrap itself). The add-on link logs 'browser extension: frame/action/nav: read EPIPE' "
+         "about 20 times a minute and recovers; once an agent action failed with EPIPE and the chat turn never ended (D83). " + EFF + " " +
+         ROW.format(ids="D80|D83|D86") + " Find code with Trail: trail ask 'browser extension pane proxy open', trail callers attachExistingTab, "
+         "trail ask 'browser extension frame request pipe'.",
+         "Fix: (a) the open path calls the real opener once, never itself (test: wrapping twice still opens one pane; open with the add-on "
+         "paired and with it gone both return within 10 s). (b) find why the add-on pipe calls get EPIPE (a request written after the "
+         "add-on side closed or a per-request connection that is not kept): one connection per add-on with reconnect, and no request on a "
+         "closed socket; a failing add-on call returns a plain error within its timeout so the agent step and chat turn end (test with a "
+         "fake add-on that closes mid-call). (c) frame polling does not log a warning per failed frame; one line when the link goes down and "
+         "one when it is back.",
+         "Tests first. Run the unit tests in a subagent as your brief says."],
+  test="pane open through the proxy opens exactly one pane and never recurses; fake add-on closing mid-call -> plain error, turn ends; link down/up logged once each",
+  out="the add-on's picture (card shot); pages (card pageui); any change on effibit01 or ryzen."),
+ dict(key="shot", who="t3-claude", pts=3, after=[],
+  title="D84 (Kheira v1.0.4): the overlord's picture of an add-on tab never redraws the owner's tab (no flipping)",
+  owns=[f"{P}/browser-ext/src/debugger_driver.ts", f"{P}/browser-ext/src/debugger_driver*.test.ts", f"{P}/browser-ext/src/snapshot.ts",
+        f"{P}/browser-ext/src/snapshot*.test.ts", f"{P}/browser-ext/test/**", f"{P}/browser-ext/static/manifest.json", LEARN],
+  accept=f"{F} --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec, many times): 'the canvas it flipping', 'the screen keep refreshing', 'the flipping happened when ever i "
+         "show overlord'. " + ROW.format(ids="D84|D81|D82") + " Find code with Trail: trail ask 'debugger tab driver shot capture screenshot'.",
+         "Fix as the D84 row says: shot() must not touch the page - recompress the last screencast frame in the add-on (OffscreenCanvas, JPEG "
+         "at the asked quality, within the size limit) instead of Page.captureScreenshot with clip.scale; if no frame yet, wait for the next "
+         "screencast frame (max 3 s). Bump the add-on version in manifest.json.",
+         "Tests first: shot() makes no CDP call to Page.captureScreenshot; returns the last frame resized; no frame -> waits for one. Run the "
+         "unit tests in a subagent as your brief says."],
+  test="shot() never calls Page.captureScreenshot; uses the last screencast frame; size stays the tab's size",
+  out="the aux side (card extlink); any change on effibit01 or ryzen."),
+ dict(key="chat", who="t3-agy", pts=3, after=[],
+  title="D85 D79 (Kheira v1.0.4): one answer on screen per question on the minion page; add-on shows approval time-out",
+  owns=[f"{S}/assist-panel.mjs", f"{S}/assist-panel*.test.mjs", f"{P}/mission/src/minionui/**", f"{P}/browser-ext/src/sidepanel.ts",
+        f"{P}/browser-ext/src/sidepanel*.test.ts", f"{P}/mission/src/ui/d85*.static.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec, effibit01's own Kheira page): 'i sent what app is open and i got 2 similar responds instead of one'; the "
+         "test then saw the answer 3 times on screen while the chat history holds it once. " + ROW.format(ids="D85|D79") + " Find code with "
+         "Trail: trail ask 'assist panel merge messages poll', trail ask 'minion page assist post reply msg_id'.",
+         "D85: the minion page's chat POST answers with msg_id m-<time> while the history row of the same reply is c<n>-<time>; the shared "
+         "panel adds the POST reply and then the polled row again. Fix both ends: the POST returns the history row's id, and the panel never "
+         "shows two agent lines with the same text for the same question (dedupe by id, then by text+question). D79: the side panel reads "
+         "an approval's deadline (not expires_at) and shows 'This request ran out of time'.",
+         "Tests first: one send + three polls -> one agent line; side panel approval past its deadline -> ran out of time. " + BRIDGE +
+         " Run the unit tests in a subagent as your brief says."],
+  test="send once, poll 3x -> exactly one agent line; POST reply id == history id; side panel shows time-out from deadline",
+  out="polling rate and Close app (card pageui); any change on effibit01 or ryzen."),
+ dict(key="pageui", who="t3-agy", pts=3, after=["chat"],
+  title="D86 D88 (Kheira v1.0.4): pages poll lightly again; Close app for add-on tabs on minion and overlord pages",
+  owns=[f"{S}/operate.mjs", f"{S}/minion-operate.mjs", f"{S}/learn.mjs", f"{S}/live-feed.mjs", f"{S}/canvas-slots.mjs", f"{S}/*.test.mjs",
+        f"{P}/mission/src/ui/**", f"{P}/mission/src/canvasstate/**", UX, LEARN],
+  accept=MTEST,
+  steps=["Why (the owner, 4 Dec): 'close app button missing for minion kheira when using the browser extension to attach the apps' (also "
+         "for an installed Edge app). The test measured 2.5 requests/s on effibit01's page and 3.4/s on the overlord page (D51 brought it "
+         "to ~1.4/s; D75 added Watch/Learn polls every 1-2 s). " + EFF + " " + ROW.format(ids="D86|D88|D51|D75") + " Find code with Trail: "
+         "trail ask 'pane close button canvas picker', trail ask 'learn status poll interval'.",
+         "Fix: (a) a tab attached by the add-on (source browser_ext) shows Close app on the minion page and on the overlord for that minion; "
+         "it detaches the tab from Kheira (the tab stays open in Edge) and says so. (b) total polling per open page back under 1.5 "
+         "requests/s: Watch/Learn status only while a session is running or starting, otherwise every 15 s; no poll while the page is hidden.",
+         "Tests first with a fake API: add-on tab row has Close app -> detach call; idle page request count over 60 s < 90. Screenshots at "
+         "1440x900 under docs/ux/v104/. " + BRIDGE + " Run the unit tests in a subagent as your brief says."],
+  test="add-on tab shows Close app and calls detach; idle page under 1.5 req/s; hidden page makes no learn polls",
+  out="chat (card chat); the detach route on the node if missing: use the existing pane close route; any change on effibit01 or ryzen."),
+ dict(key="learnrun", who="t3-claude", pts=5, after=[],
+  title="D86 R110 D89 (Kheira v1.0.4): skills fail plainly when a button is gone; explore covers features; add-on Watch/Learn",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/browser-ext/src/sidepanel_api.ts", f"{P}/browser-ext/src/sidepanel_api*.test.ts",
+        "skills/starter/explore-an-app/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why (the owner and the test, 4 Dec): a learned skill whose button is gone clicks where the button used to be and reports done; "
+         "'The exploring skill just produce a few skills and stop. There are a lot of clickable features.' (6 skills saved while it listed "
+         "many more); 'watch/learn not working in the browser extension. Same issue as the last time.' " + EFF + " " +
+         ROW.format(ids="D86|R110|D89|D59|R106") + " Find code with Trail: trail ask 'replay step find element by label', trail ask 'explore "
+         "time limit feature list', trail ask 'side panel start watch learn'.",
+         "Fix: (a) replay finds each step's element by its recorded label/role/text first; when not found it stops with 'step N: <label> not "
+         "found' and never clicks the old coordinates. (b) explore keeps a list of the clickable features it finds and saves one skill per "
+         "feature until the list is done or the time is up (default 15 min, max 30), and its last message names what it skipped. (c) "
+         "reproduce the side panel 'Learn on this tab' -> Watch/Learn against the v1.0.3 node routes with a fake node (one approval, start, "
+         "record, stop, save) and fix what breaks; the side panel shows a plain reason when the node refuses.",
+         "Tests first for (a)-(c). Run the unit tests in a subagent as your brief says."],
+  test="replay with a missing label stops with 'step N not found', no click; explore with 12 features saves 12 skills or lists the skipped; side panel watch/learn start->stop->save against a fake node",
+  out="the minion page Close app (card pageui); any change on effibit01 or ryzen."),
+ dict(key="fleet", who="t3-claude", pts=5, after=[],
+  title="D87 (Kheira v1.0.4): a minion rejoins the overlord by itself after sleep or network loss; aux survives a core restart",
+  owns=["core/internal/tailnet/**", "core/internal/fleetd/**", "core/internal/join/**", f"{P}/aux-node/src/main.ts",
+        f"{P}/aux-node/src/node.ts", f"{P}/aux-node/src/node*.test.ts", LEARN],
+  accept="cd core && go test ./internal/tailnet/... ./internal/fleetd/... ./internal/join/... && cd ../aux && pnpm install --frozen-lockfile && pnpm --workspace-concurrency=1 --fail-if-no-match --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec): 'The overlord complain that the trellis-m-effibit01 is offline', 'Cannot test as the overlord cannot "
+         "detect effibit01'. " + ROW.format(ids="D87") + " Find code with Trail: trail ask 'tsnet up authkey ephemeral', trail ask 'fleetd "
+         "authkey consumed', trail ask 'aux heartbeat core pipe exit'.",
+         "Found: the minion's fleet node is ephemeral, the tailnet drops it while the machine is off the network; the core needs fleetd/authkey "
+         "to join again but that file is used up after the first join, so trellisd never gets READY and the boot service restarts it every 60 "
+         "s; the aux hung on the dead core pipe instead of exiting or reconnecting. Fix: (a) a joined node keeps working after being offline "
+         "(non-ephemeral node, or keep a reusable key sealed like cred.json, never printed or logged); if it truly cannot join, the core still "
+         "starts its local side and reports 'not connected to the overlord' instead of looping. (b) redial the overlord after network loss "
+         "with backoff. (c) aux: when the core pipe goes away it retries and reconnects to the restarted core, or exits so the launcher "
+         "restarts it - never hangs.",
+         "Tests first (fake tailnet: node dropped -> rejoin without the used key; core restart -> aux reconnects). Do not edit core/go.mod "
+         "or go.sum. Run the unit tests in a subagent as your brief says."],
+  test="node dropped by control -> rejoins without a used-up key; no join -> local side up + 'not connected' state; aux reconnects after core restart",
+  out="any change on effibit01 or ryzen; installers."),
+ dict(key="small", who="t3-agy", pts=2, after=[],
+  title="D90 O9 (Kheira v1.0.4): installed Edge app attaches on the first try; JEV watch records turns on a minion",
+  owns=[f"{P}/mission/src/openapp/browser_app.ts", f"{P}/mission/src/openapp/browser_app*.test.ts", f"{P}/aux-node/src/fast_route.ts",
+        f"{P}/aux-node/src/fast_route*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec): 'open an installed Edge app, open and attached, after second try only'; and JEV (the fast router, watch "
+         "mode) recorded nothing on effibit01 after several finished chat turns. " + ROW.format(ids="D90|O9") + " Find code with Trail: "
+         "trail callers openBrowserApp, trail ask 'fast route shadow record turn'.",
+         "D90: the first open waits for the app window too briefly or before the add-on reports it; wait until the add-on reports the new "
+         "window (up to 20 s) and attach it then. O9: find why minion chat turns (minion page and add-on chat) do not reach the fast-route "
+         "watch (likely only the overlord's assist path is wrapped) and record them the same way.",
+         "Tests first: window reported after 8 s -> attached on the first try; a minion chat turn -> one fast_decision recorded. Run the "
+         "unit tests in a subagent as your brief says."],
+  test="installed app window reported late still attaches on first open; minion chat turn records one shadow decision",
+  out="everything else; any change on effibit01 or ryzen."),
+]
+
+def body(c):
+    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"]]
+    steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
+    after = ("This card starts after: " + ", ".join(c["after"]) + " (merged first; build on main as it is then).\n\n" if c["after"] else "")
+    brief = ('Approved Kheira batch v1.0.3 (Cheng 3 Dec: "go"). '
+             'Find code with Trail first (trail ask / callers / skeleton). Tests first. Add a Trail learning. No deploy.')
+    return ("\n".join(head) + "\n\n" + brief + "\n\n" + c["title"] + "\n\n" + after + COMMON + "\n\nSteps, in order:\n" + steps +
+            "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + m.TAIL + "\n")
+
+
+def check():
+    by = {c["key"]: c for c in CARDS}
+    assert len(by) == len(CARDS)
+    for c in CARDS:
+        assert c["who"] in ("t3-claude", "t3-agy"), c["key"]
+        assert all(a in by for a in c["after"]), c["key"]
+        assert len(c["title"]) <= 118, (c["key"], len(c["title"]))
+        assert c["accept"].endswith("&& echo accept-ok"), c["key"]
+        assert LEARN in c["owns"], c["key"]
+        prose = body(c).split("\n", 3)[3]
+        assert not m.FIELD_TOKENS.search(prose), (c["key"], m.FIELD_TOKENS.search(prose).group(0))
+    assert {c["who"] for c in CARDS} <= {"t3-claude", "t3-agy"}
+
+
+def main():
+    rc = m.run_card_mod()
+    check()
+    ids = {}
+    only = [a.split('=',1)[1] for a in sys_argv0 if a.startswith('--only=')]
+    for c in CARDS:
+        if only and c['key'] not in only: continue
+        b = body(c); o, a = rc.parse_card_fields(b)
+        assert o == c["owns"] and a == c["accept"], (c["key"], o[:3], a[:60])
+        assert rc.resolve_repo(b, "/x") == REPO, c["key"]
+        if not CREATE:
+            print(f"{c['key']:<7} {c['who']:<9} {c['pts']}pt {len(o):>2} owns after {c['after']} | {c['title']}"); continue
+        cmd = ["hermes", "kanban", "--board", "trellis-harness", "create", c["title"][:118], "--assignee", c["who"],
+               "--workspace", "dir:" + REPO, "--body", b, "--json"]
+        if c["after"]:
+            cmd[-1:-1] = ["--initial-status", "blocked"]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]; ids[c["key"]] = tid
+        if c["after"]:
+            subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "comment", tid,
+                            "Blocked: waits for the v1.0.4 card(s) " + ", ".join(f"{k} ({ids.get(k, '?')})" for k in c["after"]) +
+                            " to merge first (they edit the same files). Unblock after their merge."], capture_output=True)
+        s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
+                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
+        print(c["key"], tid, c["who"], "blocked" if c["after"] else "ready", "sub", s)
+    if not CREATE:
+        print(f"{len(CARDS)} cards; every body parsed (owns, accept, repo) - dry run only, nothing created")
+
+
+if __name__ == "__main__":
+    main()
