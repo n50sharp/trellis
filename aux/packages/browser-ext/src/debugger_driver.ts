@@ -178,11 +178,21 @@ export interface DriverOptions {
   onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
   onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
   /** D84: re-encode a screencast frame (base64 JPEG) at `quality` (1-100) within `maxChars`; default uses OffscreenCanvas. */
-  recompress?: (jpegB64: string, quality: number, maxChars: number) => Promise<string>;
+  recompress?: (jpegB64: string, quality: number, maxChars: number, opts?: RecompressOptions) => Promise<string>;
   /** D84: how long shot() waits for the first screencast frame of a tab (ms; default 3000). */
   shotWaitMs?: number;
 }
 
+/** D103: how a picture is lowered: `step` points of quality at a time down to `floor`, then the size shrinks (default: 15 down to 5, and from 10 on). */
+export interface RecompressOptions {
+  step?: number;
+  floor?: number;
+}
+
+/** D103: the core takes 512 KiB per publish; a live frame is kept under 480 KiB (as base64 characters) before it leaves the add-on. */
+const FRAME_MAX_CHARS = Math.ceil((480 * 1024) / 3) * 4;
+const FRAME_START_QUALITY = 60; // the live screencast's own quality
+const FRAME_SHRINK: RecompressOptions = { step: 10, floor: 20 };
 const SHOT_MAX_CHARS = 100000; // the fleet refuses a picture over 100k base64 characters
 const SHOT_WAIT_MS = 3000;
 
@@ -202,7 +212,7 @@ function bytesToB64(bytes: Uint8Array): string {
  * D84: re-encode one screencast frame in the add-on (OffscreenCanvas) so the tab is never asked to draw again.
  * Keeps the frame's own size; only if the JPEG is still over the limit at the lowest quality does it shrink the picture.
  */
-export async function recompressJpeg(jpegB64: string, quality: number, maxChars: number): Promise<string> {
+export async function recompressJpeg(jpegB64: string, quality: number, maxChars: number, opts: RecompressOptions = {}): Promise<string> {
   const OC = (globalThis as { OffscreenCanvas?: new (w: number, h: number) => any }).OffscreenCanvas;
   const mk = (globalThis as { createImageBitmap?: (b: Blob) => Promise<any> }).createImageBitmap;
   if (!OC || !mk) return jpegB64;
@@ -214,14 +224,14 @@ export async function recompressJpeg(jpegB64: string, quality: number, maxChars:
     let scale = 1;
     let q = Math.min(100, Math.max(1, quality));
     let out = "";
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const canvas = new OC(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
       const ctx = canvas.getContext("2d");
       ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
       const blob: Blob = await canvas.convertToBlob({ type: "image/jpeg", quality: q / 100 });
       out = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
       if (out.length <= maxChars) return out;
-      if (q > 10) q = Math.max(5, q - 15);
+      if (q > (opts.floor ?? 10)) q = Math.max(opts.floor ?? 5, q - (opts.step ?? 15));
       else scale *= 0.8;
     }
     return out;
@@ -263,7 +273,8 @@ export class DebuggerTabDriver {
   private lastFrameAt = new Map<number, number>();
   private lastFrames = new Map<number, LastFrame>();
   private frameWaiters = new Map<number, Array<{ ok: (f: LastFrame) => void; fail: (e: unknown) => void }>>();
-  private recompress: (jpegB64: string, quality: number, maxChars: number) => Promise<string>;
+  private recompress: (jpegB64: string, quality: number, maxChars: number, opts?: RecompressOptions) => Promise<string>;
+  private shrinking = new Set<number>();
   private shotWaitMs: number;
   private netCaptures = new Map<number, ExtNetCapture>();
   private watchMeTabs = new Map<number, { scriptId?: string }>();
@@ -542,7 +553,28 @@ export class DebuggerTabDriver {
     const meta = (params.metadata ?? {}) as Record<string, unknown>;
     const w = typeof meta.deviceWidth === "number" ? meta.deviceWidth : 0;
     const h = typeof meta.deviceHeight === "number" ? meta.deviceHeight : 0;
-    this.onFrame?.({ tab_id: tabId, jpeg_b64: data, w, h });
+    let out = data;
+    if (data.length > FRAME_MAX_CHARS) {
+      // D103: a big or busy screen (a 3D globe) gives pictures up to 1.5 MB, over what the core takes; shrink it here (lower quality
+      // step by step, then smaller, same aspect) so the overlord still gets it. Never touches the tab (D84): only the frame is re-encoded.
+      if (this.shrinking.has(tabId)) {
+        await ackPromise;
+        return; // the last big frame of this tab is still being shrunk: this one is skipped like one inside the 500 ms gap
+      }
+      this.shrinking.add(tabId);
+      try {
+        out = (await this.recompress(data, FRAME_START_QUALITY, FRAME_MAX_CHARS, FRAME_SHRINK)) || data;
+      } catch {
+        out = data; // the node re-encodes as a last resort
+      } finally {
+        this.shrinking.delete(tabId);
+      }
+      if (!this.attached.has(tabId)) {
+        await ackPromise;
+        return;
+      }
+    }
+    this.onFrame?.({ tab_id: tabId, jpeg_b64: out, w, h });
     await ackPromise;
   }
 

@@ -290,6 +290,51 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     void bare(ev.pane.pane_id, { item: "nav", title: ev.pane.title, origin: originOf(ev.pane.url), url: ev.pane.url }).catch(fail("nav"));
   };
 
+  // D92: one picture to the core: held back while the last one is unanswered or the link is down (the page gets it locally)
+  const toCore = (paneId: string, fields: Parameters<SerialPublisher["publish"]>[0], jpeg: Uint8Array): void => {
+    if (framesInFlight.has(paneId)) {
+      // D92: the core has not answered the last picture yet (slow, or silent): this one goes to the page only, so the page's
+      // canvas never waits on the core, and the serial publisher does not queue pictures behind a stuck one
+      localFrame(fields, jpeg);
+      return;
+    }
+    if (linkDown) {
+      const t = Date.now();
+      if (t - lastTry < probeMs) {
+        // D92: the link to the core is down, but the page of this machine does not need the core: it still gets the picture
+        // (the publisher's tap is what feeds the page's canvas; a frame sent to the core would have passed it on the way)
+        localFrame(fields, jpeg);
+        return; // one frame in a while finds out whether the link is back
+      }
+      lastTry = t;
+    }
+    framesInFlight.add(paneId);
+    void linkPublisher
+      .publish(fields, jpeg)
+      .catch(fail("frame"))
+      .finally(() => {
+        framesInFlight.delete(paneId);
+      });
+  };
+  // D103: a picture that is still too big for the core is asked of the add-on again, small (the screencast and the tab are left alone)
+  const reshooting = new Set<string>();
+  const reshoot = async (paneId: string, fields: Parameters<SerialPublisher["publish"]>[0], big: Uint8Array): Promise<void> => {
+    for (const quality of SHOT_QUALITIES) {
+      try {
+        const r = await service.shot(paneId, quality);
+        if (r.jpeg.byteLength <= CORE_FRAME_MAX_BYTES) {
+          const prev = frames.get(paneId);
+          frames.set(paneId, { last: r.jpeg, ...(fits(r.jpeg) ? { fit: r.jpeg } : prev?.fit ? { fit: prev.fit } : {}) });
+          toCore(paneId, { ...fields, ...(r.w > 0 && r.h > 0 ? { w: r.w, h: r.h, css_w: r.w, css_h: r.h } : {}) }, r.jpeg);
+          return;
+        }
+      } catch {
+        break; // a closed tab, an add-on that cannot answer, a timeout
+      }
+    }
+    localFrame(fields, big); // nothing smaller came: the page of this machine still gets the picture
+  };
+
   const service = new BrowserExtService({
     nodeId: o.nodeId,
     store: o.pairingStore ?? createFilePairingStore(path.join(resolveAuxStateDir(o.stateDir), PAIRING_FILE)),
@@ -338,34 +383,19 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
         lease: { state: "agent", holder: "agent" },
       };
       // D98: a picture over the core's cap never goes to the core (it answers 400 early and closes the connection while the body is still
-      // being written: the "read EPIPE" and the link "down" every few minutes); the page of this machine still gets it
+      // being written: the "read EPIPE" and the link "down" every few minutes).
+      // D103: the add-on shrinks its pictures to fit, so this is only the last resort (an older add-on, a failed shrink): ask the add-on for
+      // a small one-off picture and send that, so the overlord's picture still updates. Only when it cannot is the big one kept on the page.
       if (f.jpeg.byteLength > CORE_FRAME_MAX_BYTES) {
-        localFrame(fields, f.jpeg);
-        return;
-      }
-      if (framesInFlight.has(paneId)) {
-        // D92: the core has not answered the last picture yet (slow, or silent): this one goes to the page only, so the page's
-        // canvas never waits on the core, and the serial publisher does not queue pictures behind a stuck one
-        localFrame(fields, f.jpeg);
-        return;
-      }
-      if (linkDown) {
-        const t = Date.now();
-        if (t - lastTry < probeMs) {
-          // D92: the link to the core is down, but the page of this machine does not need the core: it still gets the picture
-          // (the publisher's tap is what feeds the page's canvas; a frame sent to the core would have passed it on the way)
+        if (!reshooting.has(paneId) && service.canShot(paneId)) {
+          reshooting.add(paneId);
+          void reshoot(paneId, fields, f.jpeg).finally(() => reshooting.delete(paneId));
+        } else {
           localFrame(fields, f.jpeg);
-          return; // one frame in a while finds out whether the link is back
         }
-        lastTry = t;
+        return;
       }
-      framesInFlight.add(paneId);
-      void linkPublisher
-        .publish(fields, f.jpeg)
-        .catch(fail("frame"))
-        .finally(() => {
-          framesInFlight.delete(paneId);
-        });
+      toCore(paneId, fields, f.jpeg);
     },
     onPane,
     onAction: (paneId, item) => {
