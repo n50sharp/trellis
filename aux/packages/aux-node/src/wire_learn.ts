@@ -58,6 +58,7 @@ import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../missi
 import { toCdp } from "../../pane/src/live/input.ts";
 import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
+import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
 import { nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
@@ -352,6 +353,8 @@ export interface LearnWiringOptions {
    * with E_TIMEOUT (default 170 s, just under the tool's own 180 s). A card nobody can answer must not stay open to be approved later.
    */
   agentApprovalWaitMs?: number;
+  /** D93: where an error of the agent's app_learn call is written, with its cause (default: one JSON line on stderr, the aux log). */
+  log?: (line: string) => void;
 }
 
 const sha256 = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex");
@@ -991,7 +994,23 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { ...apiSession, ends_at: entry.endsAt, watch: watchView(entry) };
   };
 
+  // D93: an app_learn call that fails is written to the aux log with its cause (it used to reach the agent as a bare "internal error" and nothing else)
+  const logLine = o.log ?? ((line: string): void => void process.stderr.write(`${line}\n`));
   const handler = async (c: AgentLearnCall): Promise<unknown> => {
+    try {
+      return await handlerRun(c);
+    } catch (e) {
+      const err = e as { code?: unknown; message?: unknown; stack?: unknown } | null;
+      const cause = typeof err?.message === "string" ? err.message : String(e);
+      try {
+        logLine(JSON.stringify({ ts: new Date().toISOString(), level: "warn", msg: `app_learn ${c.action} failed: ${cause}`, component: "learn", action: c.action, agent: c.agent_id, ...(c.pane_id ? { pane_id: c.pane_id } : {}), ...(typeof err?.code === "string" ? { code: err.code } : {}), ...(typeof err?.stack === "string" ? { stack: err.stack.split("\n").slice(0, 6).join(" | ") } : {}) }));
+      } catch {
+        // logging never changes the answer
+      }
+      throw e;
+    }
+  };
+  const handlerRun = async (c: AgentLearnCall): Promise<unknown> => {
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
     if (c.action === "start") {
@@ -1052,7 +1071,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             own.push(r.skill);
           }
         }
-        return { stopped: true, saved: own[0] ?? 0, ends_at: w.endsAt, watch: { saved: own, steps: own.reduce((n, x) => n + x.steps, 0), running: true, explore: w.explore, ends_at: w.endsAt }, message: `Thank you. Kheira now goes through every clickable feature you found, one skill each, and then ends and saves ${w.app.name}. Do not touch the app any more; there is nothing left for you to do.` };
+        // D93: the answer has the SAME shape as an ended session (session, reason, endpoints, ...): the app_learn tool reads r.endpoints.slice and
+        // r.session, so the short answer used to make the agent's stop fail with an internal error while the session itself was fine.
+        const sess = (api.status(w.paneId).sessions[0] as unknown as Record<string, unknown> | undefined) ?? { id: w.sessionId, pane_id: w.paneId, app: w.app, state: "learning", started_at: "", ends_at: w.endsAt, seen: 0, calls: 0, writes: 0, dropped: {} };
+        return { session: sess, reason: "owner", duration_ms: 0, endpoints: [], linked: 0, capture: null, stopped: true, saved: own[0] ?? 0, ends_at: w.endsAt, watch: { saved: own, steps: own.reduce((n, x) => n + x.steps, 0), running: true, explore: w.explore, refused: w.refused, ends_at: w.endsAt }, message: `Thank you. Kheira now goes through every clickable feature you found, one skill each, and then ends and saves ${w.app.name}. Do not touch the app any more; there is nothing left for you to do.` };
       }
       return endWatch(w, { ...(hint?.skill ? { skill: hint.skill } : {}), save: hint?.save !== false, reason: "owner" });
     }
@@ -1079,6 +1101,23 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         ? ext.list().map((t): ExplorePaneRow => ({ pane_id: t.pane_id, app: t.app, ...(t.title ? { title: t.title } : {}), url: t.url, owner_opened: true, in_canvas: t.in_canvas !== "none", via_addon: true }))
         : [];
       return [...rows, ...tabs];
+    },
+    /**
+     * D93: "explore <url>": the address is opened in a NEW pane the way the owner's Open app does it (the owner stamp, Trellis's own browser),
+     * and that pane is what gets explored and named on the approval card, never the tab the owner attached.
+     */
+    async open(url, agent): Promise<ExplorePaneRow> {
+      const v = validateAppUrl(url);
+      if (!v.ok) throw new LearnError("E_BAD_REQUEST", v.message);
+      if (typeof ctl.open !== "function") throw new LearnError("E_UNAVAILABLE", "this machine cannot open an app pane right now");
+      const agentId = agent?.trim() || "overlord";
+      // opened_by matches OWNER_STAMP in wire_ui_minion.ts so the pane picker shows it as the owner's (D93 review)
+      const opened = (await ctl.open({ agentId, url: v.value.url, stamp: { source: "owner_open_app", url: v.value.url, title: v.value.host, opened_by: "minion-page-owner" }, trellisOnly: true })) as { pane?: { pane_id?: string; title?: string } } | undefined;
+      const paneId = opened?.pane?.pane_id;
+      if (!paneId) throw new LearnError("E_UNAVAILABLE", `${v.value.url} did not open`);
+      const row = ctl.list().find((p) => p.pane_id === paneId);
+      const title = (opened?.pane?.title ?? row?.title ?? "").trim();
+      return { pane_id: paneId, app: row?.app ?? v.value.origin, title: title || v.value.host, url: row?.url ?? v.value.url, owner_opened: true, in_canvas: false };
     },
     async start({ pane_id, minutes, signal, agent }): Promise<ExploreStarted> {
       const row = ctl.list().find((p) => p.pane_id === pane_id);

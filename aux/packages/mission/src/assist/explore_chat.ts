@@ -40,6 +40,26 @@ export function matchExplore(text: unknown): { minutes: number } | null {
   return { minutes };
 }
 
+// ---- D93: an address in the owner's words -----------------------------------------------------------------------------------
+
+const TLDS = "com|org|net|io|dev|app|edu|gov|co|ai|me|info|local|lan|test|example";
+const URL_FULL_RE = /\bhttps?:\/\/[^\s<>"'`)\]]+/i;
+const URL_BARE_RE = new RegExp(`(?<![\\w@./-])((?:www\\.)?(?:[a-z0-9][a-z0-9-]*\\.)+(?:${TLDS})(?::\\d{1,5})?(?:/[^\\s<>"'\`)\\]]*)?)(?![\\w-])`, "i");
+
+/**
+ * D93: the address the owner asked to explore ("explore https://example.com for 2 minutes", "explore www.example.com"), or undefined when
+ * the sentence names none. A bare name like example.org gets https://. Trailing sentence punctuation is not part of the address.
+ */
+export function extractExploreUrl(text: string): string | undefined {
+  const t = text.replace(CANVAS_HINT_RE, " ");
+  const full = URL_FULL_RE.exec(t)?.[0];
+  const bare = full ? undefined : URL_BARE_RE.exec(t)?.[1];
+  const raw = full ?? (bare ? `https://${bare}` : undefined);
+  if (!raw) return undefined;
+  const clean = raw.replace(/[.,;:!?]+$/, "");
+  return clean === "" ? undefined : clean;
+}
+
 // ---- the canvas hint: the overlord tells a minion which app the owner looks at, in one line of the message ------------------
 
 const CANVAS_HINT_RE = /\s*\[canvas-pane: ([A-Za-z0-9._:-]{1,128})\]/;
@@ -144,6 +164,11 @@ export interface ExploreSessionPort {
    * when the owner says no. `agent` is the agent that runs the chat's turns: it is the one the session guards (its own pane_open is refused).
    */
   start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string }): Promise<ExploreStarted>;
+  /**
+   * D93: opens an address in a NEW app pane, as the owner's Open app does, and gives the pane to explore. "explore <url>" explores that
+   * page, never the tab the owner attached. A port without it cannot explore an address.
+   */
+  open?(url: string, agent?: string): Promise<ExplorePaneRow>;
   /** Is it still running, and how many steps it has recorded so far. */
   status(session_id: string): { active: boolean; steps: number };
   /**
@@ -245,8 +270,21 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     const ask = hint.text;
     const want = matchExplore(ask);
     if (!want) return null;
-    const rows = await Promise.resolve(deps.session.panes()).catch(() => [] as ExplorePaneRow[]);
-    const picked = chooseExplorePane(rows, hint.pane ?? i.canvasPane, ask, i.addonPane);
+    // D93: an address in the owner's words is the app to explore: it is opened in a new pane first. Only a sentence without an address
+    // or an app name falls back to the attached tab / the canvas app.
+    const url = extractExploreUrl(ask);
+    let picked: { pane: ExplorePaneRow } | { say: string };
+    if (url) {
+      if (!deps.session.open) return `I cannot open ${url} on this machine right now, so I did not start. Open it with the Open app button, then ask me again.`;
+      try {
+        picked = { pane: await deps.session.open(url, i.agent) };
+      } catch (e) {
+        return `I could not open ${url}: ${(e as Error)?.message ?? String(e)}. I did not start exploring, and nothing was recorded.`;
+      }
+    } else {
+      const rows = await Promise.resolve(deps.session.panes()).catch(() => [] as ExplorePaneRow[]);
+      picked = chooseExplorePane(rows, hint.pane ?? i.canvasPane, ask, i.addonPane);
+    }
     if ("say" in picked) return picked.say;
     const name = nameOf(picked.pane);
     // (b) the ONE approval card, before anything else: denied or failed -> a plain line and no turn at all
