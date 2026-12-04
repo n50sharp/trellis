@@ -22,6 +22,12 @@ export interface NetSession {
   on(method: string, handler: (params: Record<string, unknown>) => void): () => void;
 }
 
+/**
+ * R115 (fix of the R114 review): every request Kheira's own app reading (seed_probe.ts seedFetchExpression) makes in the page carries this
+ * header, so the capture can tell it from the app's own traffic and never keeps it as a data call or an op candidate.
+ */
+export const SEED_PROBE_HEADER = "x-kheira-seed-read";
+
 export type DropReason = "asset" | "analytics" | "cross_site" | "not_json" | "not_data" | "failed" | "over_cap";
 
 export interface CapturedCall {
@@ -397,6 +403,8 @@ export class NetCapture {
     const method = str(req["method"]) || "GET";
     if (!id || !url) return;
     if (p["redirectResponse"]) this.pending.delete(id); // the first leg of a redirect is not the call
+    // R115: Kheira's own seed read is not the app's traffic: not kept, not counted
+    if (Object.keys(obj(req["headers"])).some((h) => h.toLowerCase() === SEED_PROBE_HEADER)) return;
     this.seen++;
     const type = str(p["type"]);
     const noise = requestNoise(type, method, url);

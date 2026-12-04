@@ -38,10 +38,33 @@ export interface LearnedApp {
   origin: string;
 }
 
+/**
+ * R115: what a run must see to say the objective is reached, read from the page's structure (never a picture) or from data a read returned.
+ *   address: the address (query or hash) has `key` (= `value` when given); key "" means the page path / route contains `value`
+ *   text:    a label or text of the page contains `text`
+ *   switch:  the named switch shows `state`
+ *   data:    a read (`op`) answered with data that has these `fields`
+ */
+export type DoneCheck =
+  | { kind: "address"; key: string; value?: string }
+  | { kind: "text"; text: string }
+  | { kind: "switch"; name: string; state: "on" | "off" }
+  | { kind: "data"; op: string; fields: string[] };
+
+/** R115: the objective of a skill saved by exploring, in plain words, and its done-check (exploring saves one skill per objective). */
+export interface ObjectiveGoal {
+  objective: string;
+  check?: DoneCheck;
+}
+
 /** D94: what the skill is for, in plain words, and the end state a run must confirm. Old skills have none (replay works one out). */
 export interface LearnGoal {
   /** The spoken name of the skill ("Turn on live flight"). */
   text: string;
+  /** R115: the objective in plain words (exploring); a skill found again for the same objective updates this one. */
+  objective?: string;
+  /** R115: the done-check of a skill that has no switch end state; a test run confirms it on the page (or in data a read returns). */
+  check?: DoneCheck;
   /** The end state of the last switch step; read from the page's role, name and on/off state. */
   end?: { name: string; label: string; state: "on" | "off" };
 }

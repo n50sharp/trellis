@@ -6,17 +6,20 @@ import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
 import { applySkillBlanks, plannerSkillCard, unblankName } from "./params.ts";
+import { sameObjective } from "./objective.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import {
   LearnError,
   type LearnedApp,
+  type LearnGoal,
   type LearnedSkillData,
   type LearnedSkillInfo,
   type LearnStep,
   type LearnPanePort,
   type LearnStorePort,
+  type ObjectiveGoal,
   type ReplayAs,
   type ReplayResult,
   type SkillTest,
@@ -159,22 +162,38 @@ export class LearnService {
   }
 
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
-  private async saveSteps(l: Live, steps: LearnStep[], nameRaw: unknown): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData }> {
+  private async saveSteps(l: Live, steps: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean }> {
     const name = cleanName(nameRaw);
     // D104 (B8): a title that arrived after the watch began names the app now, so the skill is filed under it
     if (l.autoName) {
       const now = this.deps.panes.app(l.info.pane_id);
       if (now && now.name && originOf(now.origin) === l.info.app.origin) l.info.app = { ...l.info.app, name: now.name };
     }
-    const goal = deriveGoal(name, steps);
+    const derived = deriveGoal(name, steps);
+    // R115: an exploring objective keeps its plain words and (unless the goal is a switch end state) its done-check
+    const goal: LearnGoal = objective ? { ...derived, objective: objective.objective, ...(objective.check && !derived.end ? { check: objective.check } : {}) } : derived;
     // D95: the direct way (an address change) of the step that reaches the goal's end state, when the recording saw it work
     const gi = goalStepIndex(steps);
     const direct = goal.end && gi >= 0 ? l.rec.direct.get(l.cutAt + gi) : undefined;
     // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
     const data = applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}) });
-    const sid = skillId(data.app, data.name);
-    const existing = (await this.all()).find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
-    if (existing) throw new LearnError("E_CONFLICT", `"${existing.info.title}" already exists: pick another name, or delete it first`);
+    const everything = await this.all();
+    // R115 (docs 68, item 7): the same objective in the same app is updated, never saved twice
+    if (objective) {
+      const dup = everything.find((s) => s.info.app.origin === data.app.origin && sameObjective({ objective: objective.objective, ...(goal.check ? { check: goal.check } : {}) }, { objective: s.data.goal?.objective ?? s.data.name, ...(s.data.goal?.check ? { check: s.data.goal.check } : {}) }));
+      if (dup) return this.updateObjective(dup, data, l.rec.startUrl);
+    }
+    let sid = skillId(data.app, data.name);
+    let taken = everything.find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
+    if (taken && objective) {
+      // another objective has this name: this one gets the next free number ("Use Orders 2")
+      for (let n = 2; taken && n < 50; n++) {
+        data.name = `${name} ${n}`;
+        sid = skillId(data.app, data.name);
+        taken = everything.find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
+      }
+    }
+    if (taken) throw new LearnError("E_CONFLICT", `"${taken.info.title}" already exists: pick another name, or delete it first`);
     await this.deps.store.create(sid, buildSkillText(data));
     this.deps.audit?.("learn_saved", { skill: sid, app: data.app.origin, steps: steps.length });
     return {
@@ -194,20 +213,51 @@ export class LearnService {
    * R108: save the steps recorded since the last save as a skill with this name and keep recording (an exploring agent saves one
    * skill per useful path it finds). The next skill starts on the page the app is on now.
    */
-  async cut(id: string, name: unknown): Promise<{ session: LearnSession; skill: LearnedSkillInfo }> {
+  async cut(id: string, name: unknown, objective?: ObjectiveGoal): Promise<{ session: LearnSession; skill: LearnedSkillInfo; updated?: boolean }> {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
     const all = await l.rec.finish();
     const fresh = all.slice(l.cutAt);
     if (fresh.length === 0) throw new LearnError("E_BAD_REQUEST", "nothing new was recorded since the last saved skill: do the path in the app, then save it");
-    const { skill } = await this.saveSteps(l, fresh, name);
-    l.cutAt = all.length;
+    const { skill, updated } = await this.saveSteps(l, fresh, name, objective);
+    await this.moveCut(l, all.length);
+    return { session: this.status(id), skill, ...(updated ? { updated: true } : {}) };
+  }
+
+  private async moveCut(l: Live, at: number): Promise<void> {
+    l.cutAt = at;
     try {
       l.cutUrl = (await this.deps.panes.view(l.info.pane_id)).url;
     } catch {
       l.cutUrl = undefined;
     }
-    return { session: this.status(id), skill };
+  }
+
+  /** R115: forgets the steps recorded since the last saved skill (a press that led nowhere must not become the start of the next skill). */
+  async drop(id: string): Promise<void> {
+    const l = this.session(id);
+    if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
+    await this.moveCut(l, (await l.rec.finish()).length);
+  }
+
+  /**
+   * R115: the exploring pass found an objective this app already has a skill for: its steps, goal and done-check are replaced by the new
+   * ones, the old steps are kept (references/steps-v<n>.json, D97), the version goes up and the test result is cleared (a new test run follows).
+   */
+  private async updateObjective(dup: { info: LearnedSkillInfo; data: LearnedSkillData }, fresh: LearnedSkillData, startUrl: string): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean }> {
+    const write = this.deps.store.writeFile;
+    if (!write) throw new LearnError("E_CONFLICT", `"${dup.info.title}" already has this objective, and the old steps cannot be kept, so I left it as it is`);
+    const was = dup.data;
+    const version = was.steps_version ?? 1;
+    const { direct: _d, test: _t, inputs: _i, ...rest } = was;
+    const goal: LearnGoal = { ...fresh.goal!, text: was.goal?.text ?? was.name, objective: was.goal?.objective ?? fresh.goal?.objective ?? was.name };
+    const next = applySkillBlanks({ ...rest, start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } });
+    await write.call(this.deps.store, dup.info.id, keptStepsPath(version), keptStepsText(was));
+    const stored = (await this.deps.store.list()).find((x) => x.id === dup.info.id);
+    if (!stored) throw new LearnError("E_NOT_FOUND", "the skill is gone");
+    await this.deps.store.patch(dup.info.id, stored.text, repairedText(stored.text, was, next));
+    this.deps.audit?.("learn_updated", { skill: dup.info.id, version: version + 1, steps: next.steps.length });
+    return { skill: { ...dup.info, steps: next.steps.length, ...(next.inputs?.length ? { inputs: next.inputs } : {}) }, data: next, updated: true };
   }
 
   /** Stop and save as a skill tied to the app's origin (or discard). `name` (R108) names the last skill; steps earlier cuts took are not saved twice. */

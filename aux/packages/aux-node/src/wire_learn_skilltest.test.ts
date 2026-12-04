@@ -21,16 +21,22 @@ function fakeApp(names: readonly string[]) {
   let nodes: SnapshotElementInput[] = names.map((n, i): SnapshotElementInput => ({ backendDOMNodeId: i + 1, role: "button", name: n, box: { x: 10 + i * 70, y: 10, w: 60, h: 30 } }));
   const page = { send: async (): Promise<unknown> => ({}), on: (): (() => void) => () => undefined };
   const acts: Array<Record<string, unknown>> = [];
+  let pressedName: string | undefined;
   const actor = {
     driver: {
       snapshot: async () => {
-        const minted = store.replace(scope, nodes);
+        // R115: a press has to show something new or exploring keeps no skill for it (and the test run confirms it)
+        const shown: SnapshotElementInput[] = pressedName ? [...nodes, { backendDOMNodeId: 90, role: "heading", name: `${pressedName} details`, box: { x: 10, y: 80, w: 100, h: 30 } }] : nodes;
+        const minted = store.replace(scope, shown);
         if (!minted.ok) throw new Error("no refs");
-        return renderSnapshot({ url: `${app}/map`, title: "God's Eye View", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+        return renderSnapshot({ url: `${app}/map`, title: "God's Eye View", viewport: { w: 1280, h: 720 }, nodes: shown, headings: [], text: "" }, minted.refs, scope);
       },
     },
     act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
       acts.push(req as Record<string, unknown>);
+      const rq = req as { kind?: string; text?: string; ref?: string };
+      if (rq.kind === "navigate") pressedName = undefined;
+      if (rq.kind === "click") pressedName = rq.text ?? (rq.ref ? nodes[Number(rq.ref.slice(1)) - 1]?.name : undefined);
       return { ok: true, result: "ok", summary: "done" };
     },
   };
@@ -79,7 +85,8 @@ test("D96: each saved skill is test-run once from its start address; a working o
     const runs = await t.port.verify!(st.session_id, 60_000);
     const by = (title: RegExp) => runs.find((r) => title.test(r.title))!;
     assert.equal(by(/Use Flights$/).status, "working");
-    assert.equal(by(/Use Flights$/).words, "working (every step ran; this skill has no end state to check)");
+    // R115: an exploring skill has a done-check ("Flights details" shows), and the test run confirmed it
+    assert.equal(by(/Use Flights$/).words, "working");
     assert.equal(by(/Use Vessels$/).status, "working");
     const weather = by(/Use Weather$/);
     assert.equal(weather.status, "not_working");

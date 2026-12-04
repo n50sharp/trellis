@@ -277,7 +277,7 @@ export function testsMessage(tests: readonly SkillTestRun[]): string {
 }
 
 /** The plain closing message: what was saved, by name. */
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult>, tests?: readonly SkillTestRun[]): string {
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[] }, tests?: readonly SkillTestRun[]): string {
   const lines: string[] = [];
   const said = agentSaid.trim();
   if (said) lines.push(said);
@@ -291,6 +291,8 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   } else if (sweep) {
     // R110b: the feature sweep's last words: what it did not cover, by name and why (or that it covered every feature it found)
     const left = skippedMessage(sweep.skipped, sweep.timeUp);
+    // R115: an objective the app already had a skill for is updated, not added again
+    if (sweep.updated && sweep.updated.length > 0) lines.push(`I updated ${sweep.updated.length === 1 ? "one skill I already had" : `${sweep.updated.length} skills I already had`} (same objective, so no copy): ${sweep.updated.join(", ")}.`);
     lines.push(left ? `${left} Ask me to explore again to cover them.` : "I went through every clickable feature I found; nothing skipped.");
   }
   if (tests && tests.length > 0) lines.push(testsMessage(tests));

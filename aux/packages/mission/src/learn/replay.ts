@@ -9,6 +9,7 @@
 // that parameter changed, then the end state must show on the page within 5 s; if not, the address is put back and the steps run.
 
 import { switchLabels, switchPlan, deriveGoal, goalStepIndex, type SwitchPlan } from "./goal.ts";
+import { checkWords, evaluateCheck } from "./objective.ts";
 import { applyDirect, directWords } from "./direct.ts";
 import { resolveSkillInputs, substituteDirect, substituteText, substituteUrl } from "./params.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
@@ -175,6 +176,10 @@ export interface ReplayOptions {
   signal?: AbortSignal;
   /** D95: how long the end state may take to show after the address change (ms; default 5000) */
   directWaitMs?: number;
+  /** R115: how long a done-check (not a switch) may take to show after the last step (ms; default 2000). */
+  checkWaitMs?: number;
+  /** R115: asks the app's read-only tool for the data of a data done-check. Without it a data check cannot be confirmed. */
+  readData?: (check: Extract<NonNullable<NonNullable<LearnedSkillData["goal"]>["check"]>, { kind: "data" }>) => Promise<unknown>;
   /** R112b: values for the skill's inputs by name; missing inputs use the recorded example and say so. */
   inputs?: Record<string, string>;
 }
@@ -209,7 +214,7 @@ export async function replaySkill(
     steps: results,
     message,
     goal: goal.text,
-    ...(goal.end ? { end_state: goal.end.label } : {}),
+    ...(goal.end ? { end_state: goal.end.label } : goal.check ? { end_state: checkWords(goal.check) } : {}),
     ...(confirmed ? { confirmed } : {}),
     ...extra,
   });
@@ -402,6 +407,26 @@ export async function replaySkill(
       // the pane is gone: it stays unconfirmed
     }
   }
-  const unseen = pendingEnd ? ` I could not see ${pendingEnd.want} on the page at the end, so I cannot confirm it.` : "";
+  // R115: the done-check of an objective found by exploring (an address value, a label or text, data a read returns) is looked at the same way
+  let unseenCheck = "";
+  if (goal.check && !goal.end && !confirmed && !o.signal?.aborted) {
+    const check = goal.check;
+    let ok = false;
+    try {
+      if (check.kind === "data") {
+        ok = o.readData ? evaluateCheck(check, await port.view(paneId, { refs: true }), await o.readData(check)).ok : false;
+      } else {
+        for (let waited = 0; waited <= (o.checkWaitMs ?? 2000) && !ok; waited += DIRECT_LOOK_MS) {
+          if (waited > 0) await sleep(DIRECT_LOOK_MS);
+          ok = evaluateCheck(check, await port.view(paneId, { refs: true })).ok;
+        }
+      }
+    } catch {
+      // the pane is gone: it stays unconfirmed
+    }
+    if (ok) confirmed = checkWords(check);
+    else unseenCheck = ` I could not see that ${checkWords(check)}, so I cannot confirm it.`;
+  }
+  const unseen = (pendingEnd ? ` I could not see ${pendingEnd.want} on the page at the end, so I cannot confirm it.` : "") + unseenCheck;
   return done("done", `Ran ${skill.data.steps.length} step${skill.data.steps.length === 1 ? "" : "s"} of ${skill.title}.${confirmed ? ` Confirmed: ${confirmed}.` : ""}${unseen}${exampleNote}`);
 }

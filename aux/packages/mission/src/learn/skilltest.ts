@@ -4,6 +4,7 @@
 // "untested: may change data". Everything here reads names and page structure, never a picture, and names no app.
 // Used by service.ts (verify), aux-node/src/wire_learn.ts (the explore session's test pass) and assist/explore_chat.ts (the closing message).
 
+import { checkWords } from "./objective.ts";
 import { secretField } from "./redact.ts";
 import type { LearnedSkillData, ReplayResult, SkillTest } from "./types.ts";
 
@@ -52,7 +53,9 @@ export function outcomeOfReplay(res: ReplayResult, data: LearnedSkillData, at: s
       const reason = /I could not see[^.]*\./.exec(res.message)?.[0] ?? `I ran every step but never saw "${data.goal.end.label}" on the page`;
       return { status: "not_working", reason: reason.replace(/^I could not see/, "I could not see").slice(0, 300), at };
     }
-    return { status: "working", ...(data.goal?.end ? {} : { reason: "every step ran; this skill has no end state to check" }), at };
+    // R115: an objective found by exploring is working only when its done-check showed
+    if (data.goal?.check && !data.goal.end && !res.confirmed) return { status: "not_working", reason: `I ran every step but never saw that ${checkWords(data.goal.check)}`.slice(0, 300), at };
+    return { status: "working", ...(data.goal?.end || data.goal?.check ? {} : { reason: "every step ran; this skill has no end state to check" }), at };
   }
   const why = res.status === "needs_agent" ? noHandOver(res.message) : res.message;
   return { status: "not_working", reason: why.replace(/\s+/g, " ").slice(0, 300) || "the run stopped", at };

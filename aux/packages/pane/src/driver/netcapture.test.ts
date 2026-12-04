@@ -5,7 +5,8 @@ import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 
 import { CdpClient } from "./cdp.ts";
-import { looksSecret, maskBody, maskHeaders, maskUrl, NetCapture, requestNoise, sameSite, siteOf } from "./netcapture.ts";
+import { looksSecret, maskBody, maskHeaders, maskUrl, NetCapture, requestNoise, SEED_PROBE_HEADER, sameSite, siteOf } from "./netcapture.ts";
+import { seedFetchExpression } from "./seed_probe.ts";
 
 interface Body {
   body: string;
@@ -208,5 +209,28 @@ describe("filter and masking helpers", () => {
     assert.ok(looksSecret("AKIAIOSFODNN7EXAMPLE"));
     assert.ok(looksSecret("4111 1111 1111 1111"));
     assert.ok(!looksSecret("o-1001"));
+  });
+});
+
+describe("netcapture: Kheira's own seed read (R115 fix of the R114 review)", () => {
+  test("a request the app-reading probe makes in the page is never kept as a data call, and not counted as the session's traffic", async () => {
+    const b = fakeBrowser();
+    const cap = new NetCapture(b.client, { origin: ORIGIN });
+    await cap.start();
+    // the probe's own requests: the tool-list handshake, an API description, a script (all tagged by seedFetchExpression)
+    b.request({ type: "Fetch", url: `${ORIGIN}/mcp`, method: "POST", headers: { "Content-Type": "application/json", [SEED_PROBE_HEADER]: "1" }, postData: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}', body: JSON.stringify({ result: { tools: [{ name: "list_orders" }] } }) });
+    b.request({ type: "Fetch", url: `${ORIGIN}/openapi.json`, headers: { "x-kheira-seed-read": "1" }, body: JSON.stringify({ openapi: "3.0.0", paths: {} }) });
+    // the app's own call is still kept
+    b.request({ type: "XHR", url: `${ORIGIN}/api/orders?status=open`, body: JSON.stringify({ orders: [{ id: "o-1" }] }) });
+    await settle();
+    const out = await cap.stop();
+    assert.deepEqual(out.calls.map((c) => c.path), ["/api/orders"]);
+    assert.equal(out.seen, 1, "the probe's requests are not the session's traffic");
+  });
+
+  test("the probe's fetch expression carries the tag, so the capture can tell it apart", () => {
+    const e = seedFetchExpression(`${ORIGIN}/mcp`, { method: "POST", body: '{"method":"tools/list"}', headers: { Accept: "application/json" } }, 1000, 1000);
+    assert.ok(e.toLowerCase().includes(SEED_PROBE_HEADER), "the header is set on every probe request");
+    assert.ok(e.includes("Accept"), "the caller's own headers stay");
   });
 });

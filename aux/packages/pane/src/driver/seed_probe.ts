@@ -99,7 +99,7 @@ export function seedFetchExpression(url: string, init: { method?: string; body?:
   try {
     const u = new URL(q.url, location.href);
     if (u.origin !== location.origin) return null;
-    const init = { method: q.method, headers: q.headers, credentials: "same-origin", redirect: "follow" };
+    const init = { method: q.method, headers: Object.assign({}, q.headers, { "X-Kheira-Seed-Read": "1" }), credentials: "same-origin", redirect: "follow" };
     if (q.body !== undefined) init.body = q.body;
     if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) init.signal = AbortSignal.timeout(${Math.max(1, Math.floor(timeoutMs))});
     const r = await fetch(u.href, init);

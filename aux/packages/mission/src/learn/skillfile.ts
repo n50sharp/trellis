@@ -4,6 +4,7 @@
 // Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
 
 import { directWords } from "./direct.ts";
+import { checkWords } from "./objective.ts";
 import { applySkillBlanks } from "./params.ts";
 import { testAdvice, testWords } from "./skilltest.ts";
 import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type SkillTest, type StoredSkill } from "./types.ts";
@@ -93,7 +94,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "",
     runLine,
     "",
-    ...(data.goal ? [`Goal: ${data.goal.text}`, ...(data.goal.end ? [`End state to confirm: "${data.goal.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []), "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.", ""] : []),
+    ...(data.goal ? [...goalLines(data.goal), ""] : []),
     ...(data.inputs?.length ? [`Inputs: ${data.inputs.map((i) => `${i.name} (example: ${q(i.example)})`).join(", ")}`, ""] : []),
     ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
     ...(versionLine(data) ? [versionLine(data)!, ""] : []),
@@ -110,6 +111,17 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "```",
     "",
   ].join("\n");
+}
+
+/** The goal part of the skill file: the goal, its end state or done-check, and what to do when a step cannot be matched. */
+function goalLines(g: NonNullable<LearnedSkillData["goal"]>): string[] {
+  return [
+    `Goal: ${g.text}`,
+    ...(g.end ? [`End state to confirm: "${g.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []),
+    // R115: the done-check of an objective found by exploring (not a switch): the test run and any agent check it the same way
+    ...(g.check && !g.end ? [`Done when: ${checkWords(g.check)} (read the page by role and name with pane_snapshot).`] : []),
+    "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.",
+  ];
 }
 
 /** D97: the line that says the steps were repaired by the agent (version 2 and up), and where the replaced version is kept. */
@@ -137,6 +149,8 @@ export function repairedText(text: string, from: LearnedSkillData, to: LearnedSk
   if (from.goal?.end && to.goal?.end && from.goal.end.label !== to.goal.end.label) {
     t = once(t, `End state to confirm: "${from.goal.end.label}" shows`, `End state to confirm: "${to.goal.end.label}" shows`) ?? t;
   }
+  // R115: the goal lines follow the new goal (an updated objective has a new done-check)
+  if (from.goal && to.goal && goalLines(from.goal).join("\n") !== goalLines(to.goal).join("\n")) t = once(t, goalLines(from.goal).join("\n"), goalLines(to.goal).join("\n")) ?? t;
   t = t.replace(/^Direct way: .*\n\n/m, "").replace(/^Steps version: .*\n\n/m, "").replace(/^Test run: .*\n\n/m, "");
   const lines = [versionLine(to), to.test ? testLine(to.test) : undefined].filter((x): x is string => !!x).map((x) => `${x}\n\n`).join("");
   return once(t, "## Steps\n", `${lines}## Steps\n`) ?? t;

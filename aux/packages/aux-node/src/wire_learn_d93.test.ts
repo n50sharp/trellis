@@ -31,17 +31,23 @@ function fakeShell(sites: Record<string, Site>) {
   function makePane(site: Site) {
     const scope = { paneId: site.id, leaseId: "l1", frameId: "main", documentGeneration: 1 };
     const store = new RefStore();
+    let pressedName: string | undefined;
     const nodes: SnapshotElementInput[] = site.names.map((n, i) => ({ backendDOMNodeId: i + 1, role: "button", name: n, box: { x: 10 + i * 70, y: 10, w: 60, h: 30 } }));
     const actor = {
       driver: {
         snapshot: async () => {
-          const minted = store.replace(scope, nodes);
+          // R115: a press has to show something new or exploring keeps no skill for it
+          const shown: SnapshotElementInput[] = pressedName ? [...nodes, { backendDOMNodeId: 90, role: "heading", name: `${pressedName} details`, box: { x: 10, y: 80, w: 100, h: 30 } }] : nodes;
+          const minted = store.replace(scope, shown);
           if (!minted.ok) throw new Error("no refs");
-          return renderSnapshot({ url: `${site.app}/`, title: site.title, viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+          return renderSnapshot({ url: `${site.app}/`, title: site.title, viewport: { w: 1280, h: 720 }, nodes: shown, headings: [], text: "" }, minted.refs, scope);
         },
       },
       act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
         acts.push({ pane: site.id, req: req as Record<string, unknown> });
+        const rq = req as { kind?: string; text?: string; ref?: string };
+        if (rq.kind === "navigate") pressedName = undefined;
+        if (rq.kind === "click") pressedName = rq.text ?? (rq.ref ? nodes[Number(rq.ref.slice(1)) - 1]?.name : undefined);
         return { ok: true, result: "ok", summary: "done" };
       },
     };

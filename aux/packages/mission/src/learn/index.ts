@@ -63,3 +63,6 @@ export { verifyAll, exampleArgs, outcomeOf, type VerifyOutcome, type VerifyState
 export { LearnOpsService, reviewText, bumpPatch, type LearnOpsDeps, type LearnOpsPorts, type LearnReview, type LearnReviewMessage, type ReviewOp, type StoppedSession } from "./ops_review.ts";
 export { bindLearnOps, synthSummary, type LearnOpsWireDeps, type LearnOpsWiring } from "./ops_wire.ts";
 export { collectSeed, parseToolList, parseOpenApi, scanScript, seedText, seedPromptLine, seedFileStore, pickSeed, kindOfName, type SeedList, type SeedItem, type SeedKind, type SeedSource, type SeedProbe, type SeedStore, type PageFacts, type SeedOptions } from "./seed.ts";
+
+export { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, objectiveKey, sameObjective, seedObjectiveName, vagueTitle, type ObjectiveOptions, type ObjectiveResult, type ObjectiveSurface } from "./objective.ts";
+export type { DoneCheck, ObjectiveGoal } from "./types.ts";

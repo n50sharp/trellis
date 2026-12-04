@@ -58,7 +58,8 @@ import {
 } from "../../mission/src/learn/index.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
 import { cdpSeedProbe, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
-import { EXPLORE_DEFAULT_MS, FeatureList, featureVisitor, sweepFeatures, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
+import { EXPLORE_DEFAULT_MS, FeatureList, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
+import { exploreObjectives, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
@@ -1319,7 +1320,20 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       refreshAppName(w);
       await surface.save(w.app.name).catch(() => undefined);
       await surface.look().then((v) => w.features.add(v), () => 0);
-      return sweepFeatures(w.features, { limitMs, now, visit: featureVisitor(w.features, surface) });
+      // R115: the sweep works down the seed list (R114) and then the visible features: one objective + done-check per skill. A skill of an
+      // objective the app already has is updated (service.cut with the objective), never added twice.
+      const objectives: ObjectiveSurface = {
+        look: surface.look,
+        act: surface.act,
+        save: async (name, goal) => {
+          if (!goal) return surface.save(name);
+          const r = await service.cut(w.sessionId, name, goal);
+          if (!w.kept.some((k) => k.id === r.skill.id)) w.kept.push(r.skill);
+          return { name: r.skill.name, updated: r.updated === true };
+        },
+        drop: () => service.drop(w.sessionId),
+      };
+      return exploreObjectives({ seed: seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin), features: w.features, surface: objectives, limitMs, now });
     },
     status(sessionId) {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);

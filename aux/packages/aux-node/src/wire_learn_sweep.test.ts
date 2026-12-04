@@ -38,21 +38,28 @@ function featurePane(names: readonly string[]) {
     },
   };
   let screen = "map";
+  // R115: a press has to show something (a label that was not there) or exploring keeps no skill for it: a pressed feature shows "<name> details"
+  let pressed: string | undefined;
   const page = { send: async (): Promise<unknown> => ({}), on: (): (() => void) => () => undefined };
   const acts: Array<Record<string, unknown>> = [];
   const actor = {
     driver: {
       snapshot: async () => {
         const sc = screens[screen]!;
-        const minted = store.replace(scope, sc.nodes);
+        const nodes: SnapshotElementInput[] = pressed ? [...sc.nodes, { backendDOMNodeId: 500, role: "heading", name: `${pressed} details`, box: { x: 10, y: 140, w: 120, h: 30 } }] : sc.nodes;
+        const minted = store.replace(scope, nodes);
         if (!minted.ok) throw new Error("no refs");
-        return renderSnapshot({ url: sc.url, title: "God's Eye View", viewport: { w: 1280, h: 720 }, nodes: sc.nodes, headings: [], text: "" }, minted.refs, scope);
+        return renderSnapshot({ url: sc.url, title: "God's Eye View", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
       },
     },
     act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
       acts.push(req as Record<string, unknown>);
       const r = req as Record<string, unknown>;
-      if (r["kind"] === "navigate") screen = Object.keys(screens).find((k) => screens[k]!.url === r["url"]) ?? screen;
+      if (r["kind"] === "navigate") {
+        screen = Object.keys(screens).find((k) => screens[k]!.url === r["url"]) ?? screen;
+        pressed = undefined; // a fresh load
+      }
+      if (r["kind"] === "click" && typeof r["text"] === "string") pressed = pressed === r["text"] ? undefined : r["text"];
       return { ok: true, result: "ok", summary: "done" };
     },
   };

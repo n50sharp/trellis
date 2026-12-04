@@ -752,6 +752,7 @@ function exploringPane(o: { noDownloadBlock?: boolean } = {}) {
     { backendDOMNodeId: 8, role: "link", name: "Quarterly numbers", tagName: "a", href: linkTarget("/reports/q3", url), box: box(770) },
   ];
   const refOf = (n: number): string => `e${n}`;
+  let pressedName: string | undefined;
   const emit = (m: string, p: Record<string, unknown>): void => void handlers.get(m)?.forEach((h) => h(p));
   const page = {
     send: async (m: string, p: Record<string, unknown> = {}): Promise<unknown> => {
@@ -768,13 +769,18 @@ function exploringPane(o: { noDownloadBlock?: boolean } = {}) {
   const actor = {
     driver: {
       snapshot: async () => {
-        const minted = store.replace(scope, nodes);
+        // R115: a press has to show something new or exploring keeps no skill for it: the pressed feature shows "<name> details"
+        const shown: SnapshotElementInput[] = pressedName ? [...nodes, { backendDOMNodeId: 90, role: "heading", name: `${pressedName} details`, box: box(850) }] : nodes;
+        const minted = store.replace(scope, shown);
         if (!minted.ok) throw new Error("no refs");
-        return renderSnapshot({ url, title: "Orders", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+        return renderSnapshot({ url, title: "Orders", viewport: { w: 1280, h: 720 }, nodes: shown, headings: [], text: "" }, minted.refs, scope);
       },
     },
     act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string; error?: { code: string; message: string } }> => {
       acts.push(req);
+      const rq = req as { kind?: string; ref?: string; text?: string };
+      if (rq.kind === "navigate") pressedName = undefined;
+      if (rq.kind === "click") pressedName = rq.text ?? (rq.ref ? nodes[Number(rq.ref.slice(1)) - 1]?.name : undefined);
       if ((req as { kind?: string }).kind === "navigate") url = (req as { url: string }).url.endsWith("/sso") ? "https://sso.example/login" : (req as { url: string }).url; // /sso redirects to another site
       if ((req as { ref?: string }).ref === refOf(6)) url = "https://elsewhere.example/home"; // a link with no known address that leaves the site
       if ((req as { ref?: string }).ref === refOf(8)) emit("Page.downloadWillBegin", { url: "http://shop.test:8080/reports/q3", suggestedFilename: "q3.csv" }); // answers with a file

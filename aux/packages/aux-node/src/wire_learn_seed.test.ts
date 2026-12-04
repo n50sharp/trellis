@@ -112,6 +112,11 @@ test("R114: starting an explore session reads the shipped app first: the seed na
     assert.ok(t.pane.requests.every((r) => r.url.startsWith(APP)), JSON.stringify(t.pane.requests));
     assert.ok(t.pane.requests.every((r) => r.method === "GET" || /initialize|tools\/list|notifications\/initialized/.test(r.body ?? "")));
     assert.ok(!t.pane.requests.some((r) => /tools\/call/.test(r.body ?? "")));
+    // R115 (R114 review): every request the read makes in the page carries the probe tag, so the Learn API capture (pane/src/driver/netcapture.ts)
+    // drops it and the read adds no data calls to the session
+    const fetches = t.pane.evaluated.filter((e) => /const q = \{/.test(e));
+    assert.ok(fetches.length > 0, "the read made requests in the page");
+    assert.ok(fetches.every((e) => e.toLowerCase().includes("x-kheira-seed-read")), "each of them is tagged");
     await t.port.finish(st.session_id);
     // still there after the session ended (stored, not only in memory)
     assert.match(String(await t.port.seedList!("what abilities did you find")), /List orders/);
