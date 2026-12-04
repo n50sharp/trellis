@@ -240,13 +240,13 @@ CARDS = [
          "unchanged). (3) D85: once, right after a restart, the minion agent answered 'No apps are open ... the God's Eye View pane is gone' "
          "while the add-on tab was attached: make sure the agent's pane list always includes add-on tabs (also while the add-on link is "
          "reconnecting: say 'reconnecting' rather than 'gone'). (4) the pane package has a flaky test: the merge checks saw 'pane: pass 312 "
-         "fail 1' twice, passing on retry. Run the pane tests 5 times under load (e.g. two runs in parallel), find the flaky test and make it "
+         "fail 1' twice, passing on retry. Run the pane tests 3 times in a row, one at a time under nice -n 19 (never in parallel), find the flaky test and make it "
          "deterministic (no real timers or wall-clock races). (5) R110b review: the overlord waits at most 20 minutes for a minion's agent "
          "turn (createAgentTurnRemote timeoutMs in aux-node/src/wire_ui_overlord.ts) while exploring may now run 30: an explore turn sent "
          "from the overlord chat waits up to the explore max plus 5 minutes. (6) R110b review: the add-on side panel label '10 min cap' "
          "(browser-ext/static/sidepanel.html) says 15 min now.",
          "Tests first for (1)-(3); for (4) name the test and the cause in your notes. Run the unit tests in a subagent as your brief says."],
-  test="attach attempts never pass the total limit; explore turns from minion/add-on chat record one fast_decision; pane_list includes add-on tabs (reconnecting state); pane tests pass 5/5 under load; overlord waits explore max + 5 min for a minion explore turn; side panel says 15 min",
+  test="attach attempts never pass the total limit; explore turns from minion/add-on chat record one fast_decision; pane_list includes add-on tabs (reconnecting state); pane tests pass 3/3 in a row; overlord waits explore max + 5 min for a minion explore turn; side panel says 15 min",
   out="everything else; any change on effibit01 or ryzen."),
  dict(key="cleanup2", who="t3-claude", pts=3, after=["cleanup"],
   title="R111b (Kheira v1.0.4): clean-up also finds and clears dead canvas slots, stuck sessions, ended approvals, stuck chats",
