@@ -148,7 +148,7 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
     await a1.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
     assert.match(
       prompts[0]!,
-      /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
+      new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`),
     );
 
     const a2 = createAssist({
@@ -163,7 +163,7 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
       },
     });
     const r = await a2.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
-    assert.match(r.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4:/);
+    assert.match(r.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}:`));
     assert.match(r.say, /\/get\/trellis-browser-ext\.zip/);
 
     svc.close();
