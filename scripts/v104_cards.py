@@ -269,6 +269,30 @@ CARDS = [
          "things untouched. Run the unit tests in a subagent as your brief says."],
   test="each leftover kind (canvas slot, minion pane row, stuck session, ended approval, stuck chat) is found and cleared through the real node wiring; live things untouched",
   out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="livecanvas", who="t3-claude", pts=3, after=[],
+  title="D92 (Kheira v1.0.4): the minion page canvas shows an add-on tab again after the add-on link drops and comes back",
+  owns=[f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts", f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts",
+        f"{P}/canvas/src/server/**", f"{P}/canvas/static/app.mjs", f"{P}/canvas/static/lib/**", f"{P}/aux-node/src/wire_ui_minion.ts",
+        f"{P}/aux-node/src/wire_ui_minion*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/canvas test && echo accept-ok",
+  steps=["Why (found live on effibit01 with v1.0.4, 4 Dec 21:05): God's Eye View attached through the Edge add-on (pane x-...). The "
+         "minion's own page canvas showed the picture, then went blank ('Select an active pane to watch live frames') and stayed blank, "
+         "also after a page reload. At the same moment the aux log had 'browser extension: the link to Trellis on this machine is down "
+         "(frame: read EPIPE)' then '... is back'. After that: /canvas/api/panes on the minion keeps showing last_seq rising (frames reach "
+         "the node), the overlord's /mission/api/minion-panes/frame picture is fine, but GET /canvas/<node_id>/<pane_id>/stream on the "
+         "minion returns 200 and NO bytes (with node 'n-local' it returns one live.overlay pane_closed reason unknown_pane). So the live "
+         "frame stream that the page canvas reads is not fed again after the add-on link comes back. " + ROW.format(ids="D92") +
+         " Find code with Trail: trail ask 'live subscribe browser extension frames', trail callers wireBrowserExt, trail ask 'canvas stream "
+         "route', trail skeleton aux-node/src/panes.ts (reconnectTimer, live.subscribe closed).",
+         "Fix: after the add-on link drops and comes back (and after any live.subscribe close), frames of add-on tabs flow again to "
+         "/canvas/<node>/<pane>/stream within 5 s, and a page that opens the stream later gets the latest frame at once. The overlord "
+         "picture path must stay as it is (no redraw of the owner's tab, D84). Also check the minion page canvas key (node id vs n-local) "
+         "gives the same stream.",
+         "Tests first: a test that drops the add-on link (EPIPE) mid-stream, brings it back, and asserts new frames arrive on the stream; "
+         "a test that a stream opened after the drop gets frames. Run the unit tests in a subagent as your brief says, one at a time under "
+         "nice -n 19 (never in parallel)."],
+  test="frames reach /canvas/<node>/<pane>/stream again within 5 s after the add-on link drops and returns; a late stream gets the latest frame",
+  out="page buttons; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
