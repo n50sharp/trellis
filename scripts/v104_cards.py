@@ -205,6 +205,24 @@ CARDS = [
          "tests in a subagent as your brief says."],
   test="minion page chat turn and add-on chat turn each record one fast_decision; answers unchanged",
   out="everything else; any change on effibit01 or ryzen."),
+ dict(key="explore2", who="t3-claude", pts=3, after=["learnrun"],
+  title="R110b (Kheira v1.0.4): exploring really sweeps the feature list (one skill per feature), 15/30 min on every path",
+  owns=[f"{P}/mission/src/assist/explore_chat.ts", f"{P}/mission/src/assist/explore_chat*.test.ts", f"{P}/mission/src/learn/explore.ts",
+        f"{P}/mission/src/learn/explore*.test.ts", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec: 'The exploring skill just produce a few skills and stop. There are a lot of clickable features.'; the test "
+         "saved 6 skills on God's Eye View). Review of the merged v1.0.4 card learnrun found the coverage part is not wired: the Agent Chat "
+         "path still passes 10/15 min (assist/explore_chat.ts EXPLORE_CHAT_DEFAULT_MINUTES / MAX, then wire_learn.ts exploreLimitMs(hint.minutes)), "
+         "and FeatureList / sweepFeatures in learn/explore.ts have no runtime caller. " + ROW.format(ids="R110") + " Find code with Trail: "
+         "trail callers sweepFeatures, trail callers exploreLimitMs, trail ask 'explore chat minutes'.",
+         "Fix: (a) 15 min default and 30 min max on every path (Agent Chat, minion page chat, add-on chat, Watch/Learn panel), the owner's own "
+         "'for N minutes' still wins within the max. (b) the running explore session builds the feature list from what it finds (menus, "
+         "panels, toggles, tabs) and calls the sweep so each feature gets its own saved skill, until the list is done or time is up; its last "
+         "message lists saved and skipped features.",
+         "Tests first: chat explore without minutes -> 15 min limit; 'for 40 minutes' -> 30; a fake app with 12 features -> sweep runs at "
+         "runtime and saves 12 skills (or lists the skipped). Run the unit tests in a subagent as your brief says."],
+  test="every explore path uses 15/30 min; the live explore session calls the feature sweep and saves one skill per feature or lists skipped",
+  out="everything else; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
