@@ -37,6 +37,31 @@ export interface StepResult {
   evidence: string;
   /** The owner chose Skip for this step. */
   skipped?: boolean;
+  /** R112e: a timed watch step: every check's line and the pictures, kept for the report. */
+  watch?: WatchResult;
+}
+
+/** R112e: what one check of a watch step read from the page. */
+export interface WatchReading {
+  /** False when the page could not be read (blank, still loading, the app gone). Two in a row pause the task and ask the owner. */
+  readable: boolean;
+  /** The target the page shows now: the one that was asked for while it is still there, a new one that fits the goal when it was lost; none when nothing fits. */
+  target?: string;
+  /** Plain words: what the page shows about the target (position, altitude, state...). */
+  detail: string;
+}
+
+/** R112e: what a finished watch step keeps for the report. */
+export interface WatchResult {
+  checks: number;
+  /** The one line posted in chat at every check, in order. */
+  lines: string[];
+  /** A small picture at the start, on each target change and at the end (`ref` as the port's snap gave it). */
+  pictures: Array<{ at_s: number; why: "start" | "change" | "end"; ref: string }>;
+  /** time = it ran to for_min; skipped = the owner chose Skip on the unreadable-page question. */
+  ended: "time" | "skipped";
+  /** The target being followed at the end (none when nothing fit). */
+  target?: string;
 }
 
 export interface StepSkillCall {
@@ -64,6 +89,64 @@ export interface StepPort {
   look(pane_id: string): Promise<string[]>;
   /** A smarter done-when check than the words check (default: confirmDoneWhen). */
   confirm?(step: StepSpec, page: string[]): boolean | Promise<boolean>;
+  /**
+   * R112e: one check of a watch step. Reads the page for `target` (the one being followed; none at the first check or after it was lost),
+   * keeps it while the page still shows it, and otherwise picks a new one that fits the step's goal. Absent: the machine's agent does the
+   * reading, one short turn per check.
+   */
+  watchRead?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+  /** R112e: a small picture of the page now (a stored reference), kept for the report. Absent: no pictures. */
+  snap?(pane_id: string): Promise<string | undefined>;
+}
+
+/** m:ss of a number of seconds. */
+export function clockText(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/**
+ * R112e: the ONE short line a watch posts in chat at a check: the time, the target and what changed. `prev` is the last readable check
+ * (its target and detail); the line is plain words and never starts with "Step N:" (the chat hides those as traces).
+ */
+export function checkLine(p: { n: number; at_s: number; of_s: number; reading: WatchReading; prev?: { target?: string; detail: string } }): string {
+  const head = `Check ${p.n} (${clockText(p.at_s)} of ${clockText(p.of_s)}): `;
+  const { reading, prev } = p;
+  if (!reading.readable) return clip(`${head}could not read the page (${reading.detail || "nothing shows"}); I will look again.`, 200);
+  const was = prev?.target;
+  const now = reading.target;
+  let body: string;
+  if (!now) body = was ? `lost ${was} (it is not on the page any more) and found nothing else that fits yet.` : `nothing to follow yet. ${reading.detail}`;
+  else if (now !== was) body = was ? `lost ${was}, now following ${now}: ${reading.detail}` : `following ${now}: ${reading.detail}`;
+  else if (prev && prev.detail === reading.detail) body = `${now}: no change, ${reading.detail}`;
+  else body = `${now}: ${reading.detail}${prev ? ` (was ${prev.detail})` : ""}`;
+  return clip(`${head}${body}`, 200);
+}
+
+/** R112e: the ONE plain question when a watch could not read the page at two checks in a row. */
+export function watchPausedQuestion(p: { step: number; steps: number; instruction: string; at_s: number; detail: string }): string {
+  return (
+    `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". I could not read the page at the last two checks (${clip(p.detail, 100)}). ` +
+    `Nothing else is running. Reply Retry (keep watching), Skip (end the watch and go on to the next step) or Stop (end the mission).`
+  );
+}
+
+/** R112e: the JSON a machine's agent answers a watch check with: the first {...} in its text, read into a WatchReading (unreadable when it says none). */
+export function readingOf(text: string | undefined): WatchReading {
+  const t = text ?? "";
+  for (let from = t.indexOf("{"); from >= 0; from = t.indexOf("{", from + 1)) {
+    const to = t.lastIndexOf("}");
+    if (to <= from) break;
+    try {
+      const j = JSON.parse(t.slice(from, to + 1)) as Record<string, unknown>;
+      if (j && typeof j === "object") {
+        const target = str(j["target"]);
+        const detail = str(j["detail"]) ?? "";
+        return { readable: j["readable"] !== false, ...(target ? { target } : {}), detail };
+      }
+    } catch { /* try the next brace */ }
+  }
+  return { readable: false, detail: "no answer I can read" };
 }
 
 function str(v: unknown): string | undefined {

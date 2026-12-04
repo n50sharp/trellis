@@ -24,6 +24,7 @@ import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { MissionStore, Missions } from "../../mission/src/index.ts";
 import { createMissionRunner, type AppHost, type MissionAgentPort, type MissionRunner } from "../../mission/src/runner/index.ts";
 import { FindingsConsumer, findingToolHandlers, type FindingContext, type FindingPane } from "../../mission/src/findings/index.ts";
+import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { KanbanProjection } from "../../mission/src/kanban/project.ts";
 import { createKanbanHandler, type KanbanHandler } from "../../mission/src/kanban/api.ts";
 import { Alerts, memoryNotifications, type NotificationsPort } from "../../mission/src/chat/alerts.ts";
@@ -243,6 +244,67 @@ const noHost: AppHost = {
   close: async () => {},
 };
 
+/**
+ * R112e: the step port with a `snap` added when this node can take a frame of a pane (watchPaneOf): a watch step keeps a small picture at its
+ * start, on each target change and at its end. A port that already has its own snap, or a node with no pane frames, is returned as it is.
+ */
+export function withWatchPictures(base: StepPort, pane: { frame(paneId: string): Promise<Uint8Array | null> } | undefined, store: (jpeg: Uint8Array) => Promise<string>): StepPort {
+  if (base.snap || !pane) return base;
+  return {
+    ...base,
+    snap: async (paneId) => {
+      const frame = await pane.frame(paneId);
+      return frame && frame.length > 0 ? store(frame) : undefined;
+    },
+  };
+}
+
+/**
+ * R112e rework: the pane source of a REAL node, for MissionsContext.pane (wire_services.ts sets it). Its frame comes from the node's pane
+ * controller (a web pane: a screenshot taken for the agent that owns the pane) or its Windows desktop (a window Open app started: pane id
+ * desktop:<id>); its snapshot text from the controller (a desktop window gives no page text). A failed shot gives no picture, never an
+ * error to the watch. Undefined when the node has neither panes nor a desktop.
+ */
+export function nodeFindingPane(localPanes: MissionsContext["localPanes"], localDesktop: MissionsContext["localDesktop"]): FindingPane | undefined {
+  const ctl = localPanes as unknown as {
+    get?(id: string): { ev?: { agentId?: string } } | undefined;
+    act?(id: string, agent: string, req: { kind: string }): Promise<{ ok?: boolean; screenshot?: { base64?: string } }>;
+    snapshot?(id: string, agent: string, opts?: { full?: boolean }): Promise<{ text: string }>;
+  } | null | undefined;
+  if (!ctl && !localDesktop) return undefined;
+  return {
+    snapshot: async (paneId) => {
+      const agent = ctl?.get?.(paneId)?.ev?.agentId;
+      if (isDesktopPaneId(paneId) || !agent || !ctl?.snapshot) return { text: "" };
+      return { text: (await ctl.snapshot(paneId, agent)).text };
+    },
+    frame: async (paneId) => {
+      try {
+        let b64: string | undefined;
+        if (isDesktopPaneId(paneId)) {
+          const d = localDesktop?.() as unknown as { shot?(id: string): Promise<{ jpeg?: string }> } | null | undefined;
+          b64 = (await d?.shot?.(paneId))?.jpeg;
+        } else {
+          const agent = ctl?.get?.(paneId)?.ev?.agentId;
+          if (!agent || !ctl?.act) return null;
+          const r = await ctl.act(paneId, agent, { kind: "screenshot" });
+          b64 = r.ok === false ? undefined : r.screenshot?.base64;
+        }
+        if (!b64) return null;
+        const bytes = new Uint8Array(Buffer.from(b64, "base64"));
+        return bytes.length > 0 ? bytes : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+/** The pane source a watch step takes its pictures from: ctx.pane (wire_services sets it), else what the node's own panes and desktop give. */
+export function watchPaneOf(ctx: Pick<MissionsContext, "pane" | "localPanes" | "localDesktop">): FindingPane | undefined {
+  return ctx.pane ?? nodeFindingPane(ctx.localPanes, ctx.localDesktop);
+}
+
 const noAgent: MissionAgentPort = {
   runTurn: async () => ({ stop_reason: "error", detail: "no mission agent wired on this node" }),
 };
@@ -278,7 +340,12 @@ function localMissionRunner(
     sender: sender as never,
     onError,
     // R112d: a plan's once steps run one by one (skill, direct way, agent on the page) with their done-when checked from page structure
-    steps: ctx.missionSteps ?? nodeStepPort(),
+    // R112e: ...and a timed watch step keeps a small picture (a stored frame of the pane) at its start, on each target change and at its end
+    steps: withWatchPictures(ctx.missionSteps ?? nodeStepPort(), watchPaneOf(ctx), async (jpeg) => {
+      const r = await port.call<{ sha256?: string }>("blob.put", { content_type: "image/jpeg", encoding: "base64", data: Buffer.from(jpeg).toString("base64") });
+      if (!r?.sha256) throw new Error("blob.put returned no hash");
+      return r.sha256.startsWith("sha256:") ? r.sha256 : `sha256:${r.sha256}`;
+    }),
   });
 
   // Capture the inner AgentsPort's cancelTurn when startFleet wraps it, so archiving a running mission can cancel

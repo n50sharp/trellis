@@ -27,7 +27,7 @@ import { createChanges, type ChangesService } from "../../fleet/src/changes/deci
 import { buildDiff } from "../../fleet/src/minion/change.ts";
 import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
 import { startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
-import { mountMissionHttp, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { mountMissionHttp, nodeFindingPane, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
 import type { AppHost } from "../../mission/src/runner/index.ts";
 import { prepareRulesHome } from "./rules_home.ts";
@@ -325,6 +325,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
   const runTurn = overlordRunTurn(lazy, opts.plannerAgent, (msg) => opts.onError?.(new Error(msg)));
   const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };
 
+  const nodePane = nodeFindingPane(opts.paneController as never, opts.desktop ?? nodeDesktop);
   const missions = await startMissions({
     ...base,
     runTurn,
@@ -333,6 +334,8 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missionAgent: missionAgentPort(lazy, opts.paneController?.ownerDenied ? { ownerDenied: (t) => opts.paneController!.ownerDenied!(t) } : {}),
     ...(opts.paneController ? { appHost: paneAppHost(opts.paneController), localPanes: opts.paneController } : {}),
     localDesktop: opts.desktop ?? nodeDesktop,
+    // R112e: the pane source (frames for a watch step's pictures and for findings' evidence) of this node's own panes and desktop
+    ...(nodePane ? { pane: nodePane } : {}),
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
     ...(opts.browserExt ? { browserTabs: () => opts.browserExt!.service.list() } : {}),
   });

@@ -15,6 +15,6 @@ export {
   createMissionRunner,
   type MissionRunnerOptions,
 } from "./run.ts";
-export { confirmDoneWhen, pausedQuestion, replyOf, specsOf, type OwnerReply, type StepPort, type StepResult, type StepSkillCall, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
+export { checkLine, clockText, confirmDoneWhen, pausedQuestion, readingOf, replyOf, specsOf, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillCall, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult } from "./steps.ts";
 export { PROGRESS_MAX, clip, progressLine, resultJson, type ResultSummary } from "./progress.ts";
 export type * from "./types.ts";

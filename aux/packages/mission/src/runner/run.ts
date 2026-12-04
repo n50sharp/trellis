@@ -26,7 +26,7 @@ import type { minion } from "@trellis/fleet";
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { capText, stepFromSummary } from "./cap_text.ts";
 import { clip, progressLine, resultJson } from "./progress.ts";
-import { confirmDoneWhen, pausedQuestion, replyOf, specsOf, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
+import { checkLine, clockText, confirmDoneWhen, pausedQuestion, readingOf, replyOf, specsOf, watchPausedQuestion, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay, type WatchReading, type WatchResult } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { needsRunApproval } from "../trust/modes.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
@@ -84,7 +84,14 @@ export interface MissionRunnerOptions {
   steps?: StepPort;
   /** R112d: how long a paused step waits for the owner's answer (ms; default 30 minutes). */
   pauseWaitMs?: number;
+  /** R112e: the clock a watch step runs by (tests move it by hand). Default: Date.now and a real timer. */
+  watchClock?: { now(): number; sleep(ms: number): Promise<void> };
 }
+
+/** R112e: the longest one watch check's agent reading may take (seconds), so a check never runs long past its time. */
+const WATCH_READ_WALL_S = 60;
+/** R112e rework: the last check read by the agent gets this fixed reading time and ENDS at for_min: it starts this many seconds before it, and every earlier read ends before that. */
+const WATCH_FINAL_READ_S = 45;
 
 /** R87: a mission task gets about 10 minutes per step. */
 export const MISSION_WALL_PER_STEP_S = 600;
@@ -149,6 +156,8 @@ interface Run {
   asking?: { step: number; answer(r: OwnerReply): void };
   /** R112d: what each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
   stepResults?: StepResult[];
+  /** R112e: set while a watch step runs: the owner's Stop ends the watch at once (steer), whatever the watch is waiting on. */
+  watching?: { stop(): void };
 }
 
 type Body = Record<string, unknown>;
@@ -526,6 +535,15 @@ export class MissionRunner {
       await this.#reporter(run)("I did not understand that. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).");
       return "steered";
     }
+    if (run?.watching) {
+      // R112e: a timed watch runs no agent turn between checks: the owner's Stop ends it; any other words get one plain answer
+      if (replyOf(payload.text) === "stop") {
+        run.watching.stop();
+        return "steered";
+      }
+      await this.#reporter(run)("I am watching. Say Stop to end the watch; I post a line at every check.");
+      return "steered";
+    }
     if (run?.running) {
       // Straight to the running turn: the agent ledgers kind steer on receipt and adds it before its next model call
       // (a turn waiting on a long model call would otherwise not see it until the next tool batch).
@@ -699,9 +717,17 @@ export class MissionRunner {
     let i = missionResumeStep(body) - 1;
     while (i < total) {
       const spec = specs[i]!;
-      if (spec.kind === "watch") break;
       run.stepNow = spec.n;
       await report(clip(`Step ${spec.n} of ${total}: ${spec.instruction}`));
+      if (spec.kind === "watch") {
+        // R112e: a timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
+        const w = await this.#runWatch(run, req, port, spec, total);
+        if ("out" in w) return w.out;
+        results.push(w.result);
+        delete run.capStep;
+        i++;
+        continue;
+      }
       const tried = await this.#tryStep(run, req, io, port, spec, wall_s);
       if ("out" in tried) return tried.out;
       const r = tried.result;
@@ -727,20 +753,138 @@ export class MissionRunner {
     }
     delete run.capStep;
     const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.confirmed ? `done (${r.way})` : "not confirmed"}. ${r.evidence}`);
-    if (i < total) {
-      // the rest (a timed watch and what follows it) is one agent turn, told which steps are done
-      const text = turnTextFor(run, { ...body, resume_from_step: i + 1 }, [], []);
-      let out: MissionTurnOutcome;
+    return { stop_reason: "end", text: lines.join("\n") };
+  }
+
+  /**
+   * R112e: a timed watch step. Checks on a fixed grid (the start, then every every_s seconds) up to for_min minutes after the start:
+   * at each check the page is read for the target (StepPort.watchRead, else one short agent turn), the same target is kept while the
+   * page shows it, a new one that fits the goal is taken when it is lost, and ONE short line is posted in chat (time, target, what
+   * changed). A small picture is kept at the start, at each target change and at the end. No check starts after the end time and
+   * no wait goes past it; the owner's Stop ends it at once. A page that cannot be read at two checks in a row pauses and asks (R112d).
+   */
+  async #runWatch(run: Run, req: minion.TurnRequest, port: StepPort, spec: StepSpec, total: number): Promise<{ result: StepResult } | { out: MissionTurnOutcome }> {
+    const clock = this.#o.watchClock ?? { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
+    const report = this.#reporter(run);
+    const everyMs = Math.max(1, Math.floor(spec.every_s ?? 30)) * 1000;
+    const forMs = Math.max(1, spec.for_min ?? 10) * 60_000;
+    const t0 = clock.now();
+    const deadline = t0 + forMs;
+    const sec = (): number => Math.min(forMs, Math.max(0, clock.now() - t0)) / 1000;
+    let stopped = false;
+    let wake: (() => void) | undefined;
+    const stopP = new Promise<void>((res) => (wake = res));
+    run.watching = { stop: () => { stopped = true; wake?.(); } };
+    const lines: string[] = [];
+    const pictures: WatchResult["pictures"] = [];
+    let n = 0;
+    let target: string | undefined;
+    let prev: { target?: string; detail: string } | undefined;
+    let misses = 0;
+    let lastDetail = "";
+    let k = 0;
+    let ended: WatchResult["ended"] = "time";
+    const picture = async (why: "start" | "change" | "end"): Promise<void> => {
+      if (!port.snap) return;
+      const at_s = Math.round(sec());
+      if (why === "end" && pictures.at(-1)?.at_s === at_s) return; // a change picture at this very second already shows the end
       try {
-        out = await this.#o.agent.runTurn(this.#turnOf(run, req, text, missionWallSeconds(total - i, this.#o.agentWallS)), io);
+        const ref = await port.snap(run.pane_id);
+        if (ref) pictures.push({ at_s, why, ref });
       } catch (err) {
         this.#onError(err);
-        out = { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
       }
-      if (out.stop_reason !== "end") return out;
-      return { stop_reason: "end", text: [...lines, out.text ?? ""].filter(Boolean).join("\n") };
+    };
+    const wait = async (ms: number): Promise<void> => {
+      if (ms > 0 && !stopped) await Promise.race([clock.sleep(ms), stopP]);
+    };
+    try {
+      for (;;) {
+        let at = t0 + k * everyMs;
+        if (at > deadline) break;
+        // a check by the agent takes seconds: every grid point inside the last WATCH_FINAL_READ_S becomes ONE final check that starts that
+        // long before the end time, so its read can finish and the watch still ends exactly at for_min (a node's own page reading has no such wait)
+        const reserve = !port.watchRead && forMs > WATCH_FINAL_READ_S * 1000 ? WATCH_FINAL_READ_S * 1000 : 0;
+        const final = reserve > 0 && at >= deadline - reserve;
+        if (final) at = deadline - reserve;
+        await wait(at - clock.now());
+        if (stopped || clock.now() > deadline) break;
+        n++;
+        let reading: WatchReading;
+        try {
+          reading = port.watchRead ? await port.watchRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) }) : await this.#watchViaAgent(run, req, spec, target, final ? WATCH_FINAL_READ_S : Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - reserve - clock.now()) / 1000))));
+        } catch (err) {
+          this.#onError(err);
+          reading = { readable: false, detail: err instanceof Error ? err.message : String(err) };
+        }
+        if (stopped) break;
+        if (n === 1) await picture("start");
+        const line = checkLine({ n, at_s: sec(), of_s: forMs / 1000, reading, ...(prev ? { prev } : {}) });
+        lines.push(line);
+        await report(line);
+        if (reading.readable) {
+          misses = 0;
+          if (n > 1 && reading.target !== undefined && reading.target !== target) await picture("change");
+          target = reading.target;
+          prev = { ...(reading.target ? { target: reading.target } : {}), detail: reading.detail };
+          lastDetail = reading.detail;
+        } else {
+          misses++;
+          lastDetail = reading.detail;
+          if (misses >= 2) {
+            run.capStep = { step: spec.n, steps: total };
+            const question = watchPausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, at_s: sec(), detail: lastDetail });
+            run.watching = undefined; // the owner's reply is the answer now (steer's asking branch), not a watch Stop
+            const answer = await this.#pause(run, spec.n, question);
+            run.watching = { stop: () => { stopped = true; wake?.(); } };
+            delete run.capStep;
+            misses = 0;
+            if (answer === "stop") return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+            if (answer === "timeout") return { out: { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) } };
+            if (answer === "skip") {
+              ended = "skipped";
+              await report(clip(`Skipping the rest of the watch in step ${spec.n} of ${total} as you said.`));
+              break;
+            }
+          }
+        }
+        if (final) break;
+        k++;
+      }
+      if (stopped) {
+        await report(clip(`Watch stopped as you said at ${clockText(sec())}.`));
+        return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+      }
+      if (ended === "time") {
+        await wait(deadline - clock.now()); // a grid that does not end on for_min: the watch still ends exactly at it
+        if (stopped) return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
+      }
+      await picture("end");
+    } finally {
+      run.watching = undefined;
     }
-    return { stop_reason: "end", text: lines.join("\n") };
+    const readable = lines.length > 0 && prev !== undefined;
+    const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}) };
+    const evidence = prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
+    await report(clip(`Watch done after ${n} check${n === 1 ? "" : "s"}${ended === "skipped" ? " (ended early as you said)" : ""}. ${evidence}`));
+    return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: readable, evidence: clip(evidence, 160), ...(ended === "skipped" ? { skipped: true } : {}), watch } };
+  }
+
+  /** R112e: one watch check done by the machine's agent: it looks at the page, keeps the target while it shows, else picks a new one that fits the goal. */
+  async #watchViaAgent(run: Run, req: minion.TurnRequest, spec: StepSpec, target: string | undefined, wall_s: number): Promise<WatchReading> {
+    const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
+    const where = run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
+    lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}. Use that pane (pane_snapshot); never open the same app a second time.`);
+    lines.push(`You are watching: ${spec.instruction}`);
+    lines.push(`Goal: ${spec.goal}`);
+    lines.push(target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
+    lines.push(`This is ONE quick check: look, do not wander. Answer with ONE line of JSON and nothing else: {"readable":true,"target":"<its name>","detail":"<what the page shows about it now, in a few plain words>"}. Use "readable":false when the page cannot be read, and leave "target" out when nothing fits.`);
+    lines.push(CANVAS_APP_RULE);
+    lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}.`);
+    const quiet: TurnIO = { step: async () => run.steers.splice(0) };
+    const out = await this.#o.agent.runTurn(this.#turnOf(run, req, lines.join("\n"), wall_s), quiet);
+    if (out.stop_reason !== "end") return { readable: false, detail: clip(out.detail ?? `the agent stopped (${out.stop_reason})`, 100) };
+    return readingOf(out.text);
   }
 
   /** R112d: one once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop (a crash or a gap). */
