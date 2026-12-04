@@ -1,7 +1,7 @@
 // R108 (Kheira v1.0.1) explore-an-app: the safe-actions guard and the agent-action -> recorder events conversion.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, agentEvents, exploreCheck, exploreLimitMs, type ExploreView } from "./explore.ts";
+import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, sweepFeatures, type ExploreView } from "./explore.ts";
 import { Recorder } from "./recorder.ts";
 import type { LearnPanePort, PaneView } from "./types.ts";
 
@@ -26,14 +26,80 @@ const VIEW: ExploreView = {
 const APP = "http://shop.test:8080";
 const check = (req: Record<string, unknown>, view: ExploreView = VIEW) => exploreCheck(req, { view, appOrigin: APP });
 
-test("limit: default 10 minutes, at most 15, never below 1", () => {
-  assert.equal(EXPLORE_DEFAULT_MS, 10 * 60_000);
-  assert.equal(EXPLORE_MAX_MS, 15 * 60_000);
-  assert.equal(exploreLimitMs(undefined), 10 * 60_000);
+test("limit: default 15 minutes, at most 30, never below 1 (R110)", () => {
+  assert.equal(EXPLORE_DEFAULT_MS, 15 * 60_000);
+  assert.equal(EXPLORE_MAX_MS, 30 * 60_000);
+  assert.equal(exploreLimitMs(undefined), 15 * 60_000);
   assert.equal(exploreLimitMs(5), 5 * 60_000);
-  assert.equal(exploreLimitMs(60), 15 * 60_000);
-  assert.equal(exploreLimitMs(0), 10 * 60_000);
-  assert.equal(exploreLimitMs(Number.NaN), 10 * 60_000);
+  assert.equal(exploreLimitMs(20), 20 * 60_000);
+  assert.equal(exploreLimitMs(60), 30 * 60_000);
+  assert.equal(exploreLimitMs(0), 15 * 60_000);
+  assert.equal(exploreLimitMs(Number.NaN), 15 * 60_000);
+});
+
+// ---- R110: the list of clickable features, one skill per feature, until the list is done or the time is up ----
+const layerView = (n: number): ExploreView => ({
+  url: "http://gev.test/map",
+  title: "God's Eye View",
+  viewport: { w: 1280, h: 720 },
+  refs: [
+    ...Array.from({ length: n }, (_, i) => ({ ref: `e${i + 1}`, role: i % 2 ? "switch" : "button", name: `Layer ${i + 1}`, box: box(10, 10 + i * 40) })),
+    { ref: "d1", role: "button", name: "Delete flight plan", box: box(10, 900) },
+    { ref: "d2", role: "link", name: "Docs", href: "https://other.example/docs", box: box(10, 940) },
+    { ref: "d3", role: "textbox", name: "Password", sensitive: true, box: box(10, 980) },
+    { ref: "d4", role: "button", name: "layer 1", box: box(10, 1020) }, // the same feature again
+  ],
+});
+
+test("the feature list keeps only safe, named, distinct clickable features", () => {
+  const l = new FeatureList("http://gev.test");
+  assert.equal(l.add(layerView(12)), 12);
+  assert.deepEqual(l.pending().map((f) => f.name).slice(0, 3), ["Layer 1", "Layer 2", "Layer 3"]);
+  assert.equal(l.add(layerView(12)), 0, "the same page again adds nothing");
+  assert.equal(l.add({ ...layerView(0), refs: [{ ref: "x1", role: "tab", name: "Weather", box: box(1, 1) }] }), 1, "a feature on another screen is added");
+  assert.equal(l.total, 13);
+});
+
+test("explore with 12 features saves 12 skills, one per feature", async () => {
+  const l = new FeatureList("http://gev.test");
+  l.add(layerView(12));
+  const visited: string[] = [];
+  const out = await sweepFeatures(l, { limitMs: 15 * 60_000, now: () => 0, visit: async (f) => { visited.push(f.name); return `Show ${f.name}`; } });
+  assert.equal(out.saved.length, 12);
+  assert.deepEqual(out.skipped, []);
+  assert.deepEqual(visited.length, 12);
+  assert.match(out.message, /12 skills/);
+  assert.match(out.message, /nothing skipped/i);
+});
+
+test("when the time is up the skipped features are named in the last message", async () => {
+  const l = new FeatureList("http://gev.test");
+  l.add(layerView(12));
+  let t = 0;
+  const out = await sweepFeatures(l, { limitMs: 5 * 60_000, now: () => t, visit: async (f) => { t += 60_000; return `Show ${f.name}`; } });
+  assert.equal(out.saved.length, 5);
+  assert.equal(out.skipped.length, 7);
+  assert.equal(out.timeUp, true);
+  assert.match(out.message, /time was up/i);
+  assert.match(out.message, /Layer 6/);
+  assert.match(out.message, /Layer 12/);
+});
+
+test("a feature that gave nothing worth keeping is named as skipped with a reason, and the sweep goes on", async () => {
+  const l = new FeatureList("http://gev.test");
+  l.add(layerView(3));
+  const out = await sweepFeatures(l, { limitMs: 60_000, now: () => 0, visit: async (f) => (f.name === "Layer 2" ? { skip: "it did nothing I could see" } : `Show ${f.name}`) });
+  assert.deepEqual(out.saved, ["Show Layer 1", "Show Layer 3"]);
+  assert.deepEqual(out.skipped.map((s) => [s.name, s.why]), [["Layer 2", "it did nothing I could see"]]);
+  assert.match(out.message, /Layer 2/);
+});
+
+test("a visit that throws is skipped with its reason, not fatal", async () => {
+  const l = new FeatureList("http://gev.test");
+  l.add(layerView(2));
+  const out = await sweepFeatures(l, { limitMs: 60_000, now: () => 0, visit: async (f) => { if (f.name === "Layer 1") throw new Error("pane is gone"); return "ok"; } });
+  assert.equal(out.saved.length, 1);
+  assert.match(out.skipped[0]!.why, /pane is gone/);
 });
 
 test("guard allows a menu click, a link inside the app, a search, scrolling and moving around inside the site", () => {

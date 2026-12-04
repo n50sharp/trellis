@@ -59,15 +59,30 @@ test("replay clicks the same targets on a page whose layout changed (found by ro
   assert.deepEqual(moved.execAs, ["owner", "owner"]);
 });
 
-test("replay falls back to the recorded spot (scaled to the viewport) only when the name is gone", async () => {
+test("replay with a missing label stops with 'Step N: <label> not found' and never clicks the old spot (D86)", async () => {
   const { svc } = await recordCloudLayer();
   const page = new FixturePane(LAYOUT_A.map((e) => (e.name === "Layers" ? { ...e, name: "Menu" } : e)));
-  page.viewport = { w: 2560, h: 1440 }; // twice as large: the point (50,35) scales to (100,70); no element there, so the click lands on nothing
+  page.viewport = { w: 2560, h: 1440 };
   const svc2 = new LearnService({ panes: page, store: (svc as unknown as { deps: { store: MemStore } }).deps.store, ...settle });
   const r = await svc2.replay("show cloud layer", "p1");
+  assert.equal(r.status, "failed");
+  assert.match(r.message, /^Step 1: Layers not found/);
+  assert.equal(r.steps.length, 1);
+  assert.equal(r.steps[0]!.ok, false);
+  assert.equal(r.steps[0]!.via, "none");
+  assert.deepEqual(page.actions, [], "no click on the old coordinates");
+});
+
+test("replay still uses the recorded spot for a step that never had a name", async () => {
+  const store = new MemStore();
+  const pane = new FixturePane(LAYOUT_A.map((e) => (e.name === "Layers" ? { ...e, name: "" } : e)));
+  const svc = new LearnService({ panes: pane, store, ...settle, newId: () => "lr-2" });
+  const s = await svc.start({ name: "blind click", pane_id: "p1" });
+  await ownerDoes(svc, pane, s.id, [click(50, 35)]);
+  await svc.stop(s.id);
+  const page = new FixturePane(LAYOUT_A.map((e) => (e.name === "Layers" ? { ...e, name: "" } : e)));
+  const r = await new LearnService({ panes: page, store, ...settle }).replay("blind click", "p1");
   assert.equal(r.steps[0]!.via, "coords");
-  assert.deepEqual(page.actions[0], { kind: "click", x: 100, y: 70 });
-  assert.match(r.steps[0]!.note ?? "", /Layers/);
 });
 
 test("replay stops at a step that fails and says which", async () => {

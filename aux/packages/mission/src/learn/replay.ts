@@ -1,5 +1,6 @@
 // Replays a learned skill (R72): every target is found again by role and name first, then by name alone, then by its
-// text, and only then by where it was (scaled to the viewport). Typed secrets are not in the skill, so a replay that
+// text. D86: a target that had a name and is gone from the page stops the replay with "Step N: <label> not found" and
+// clicks nothing; where it was (scaled to the viewport) is used only for a target that never had a name. Typed secrets are not in the skill, so a replay that
 // reaches one stops and says so (needs_input) instead of guessing.
 
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
@@ -40,6 +41,8 @@ export function findTarget(t: LearnTarget, view: PaneView): Found {
     const part = pick(view.refs.filter((r) => norm(r.name).includes(want) || (norm(r.name) !== "" && want.includes(norm(r.name)))));
     if (part) return { via: "text", ref: part };
   }
+  // D86: a named button that is gone is NOT clicked at its old spot (that clicked something else and reported done)
+  if (want !== "") return { via: "none" };
   const p = scaled(t, view);
   return { via: "coords", x: p.x, y: p.y };
 }
@@ -134,13 +137,26 @@ export async function replaySkill(
         return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
       }
       found = findTarget(t, view);
-      // a click whose element is nowhere on the page and had a name: coordinates are a guess; take it, but say so
+      // the page may still be drawing: look twice more before saying the element is gone
+      for (let tries = 0; found.via === "none" && tries < 2; tries++) {
+        await sleep(Math.max(settle, 50));
+        try {
+          found = findTarget(t, await port.view(paneId));
+        } catch (e) {
+          return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
+        }
+      }
+      if (found.via === "none") {
+        const label = t.name.trim();
+        results.push({ index: i, kind: step.kind, ok: false, via: "none", error: `${label} not found` });
+        return done("failed", `Step ${i + 1}: ${label} not found on the page, so I stopped here and clicked nothing. The app may have changed; learn this skill again.`);
+      }
     }
     const action = actionFor(step, found);
     if (!action) return fail(i, step, "", "step not understood");
     const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: skill.data.steps.length });
     if (!r.ok) return fail(i, step, found?.via ?? "", r.error);
-    results.push({ index: i, kind: step.kind, ok: true, via: found?.via ?? "", ...(found?.via === "coords" && t?.name ? { note: `"${t.name}" was not found, used where it was` } : {}) });
+    results.push({ index: i, kind: step.kind, ok: true, via: found?.via ?? "", ...(found?.via === "coords" && t ? { note: "this step had no name, so it used where it was" } : {}) });
     if (i < skill.data.steps.length - 1) await sleep(settle);
   }
   return done("done", `Ran ${skill.data.steps.length} step${skill.data.steps.length === 1 ? "" : "s"} of ${skill.title}.`);

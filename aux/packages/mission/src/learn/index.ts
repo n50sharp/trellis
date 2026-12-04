@@ -3,7 +3,7 @@ export * from "./types.ts";
 export { secretField, secretText } from "./redact.ts";
 export { Recorder, elementAt, modNames, MAX_STEPS, type RecInputEvent, type RecorderState } from "./recorder.ts";
 export { appDisplayName, looksLikeAddress } from "./app_name.ts";
-export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, type ExploreVerdict, type ExploreView } from "./explore.ts";
+export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, sweepFeatures, sweepMessage, type Feature, type SweepResult, type ExploreVerdict, type ExploreView } from "./explore.ts";
 export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } from "./replay.ts";
 export { buildSkillText, parseSkillText, renamePatches, skillId, slug, stepWords, titleOf, cleanName, LEARNED_PREFIX } from "./skillfile.ts";
 export { LearnService, type LearnServiceDeps, type LearnSession } from "./service.ts";

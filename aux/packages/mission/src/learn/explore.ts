@@ -12,12 +12,12 @@ import { secretField, secretText } from "./redact.ts";
 import { elementAt, type RecInputEvent } from "./recorder.ts";
 import type { PaneView } from "./types.ts";
 
-/** The longest an exploring session runs when the agent does not say: 10 minutes. */
-export const EXPLORE_DEFAULT_MS = 10 * 60_000;
-/** The most it may run, whatever the agent asks for: 15 minutes. */
-export const EXPLORE_MAX_MS = 15 * 60_000;
+/** The longest an exploring session runs when the agent does not say: 15 minutes (R110: 10 was too short to cover an app's features). */
+export const EXPLORE_DEFAULT_MS = 15 * 60_000;
+/** The most it may run, whatever the agent asks for: 30 minutes. */
+export const EXPLORE_MAX_MS = 30 * 60_000;
 
-/** The time limit in ms for a requested number of minutes: default 10, at most 15. */
+/** The time limit in ms for a requested number of minutes: default 15, at most 30. */
 export function exploreLimitMs(minutes: unknown): number {
   if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 1) return EXPLORE_DEFAULT_MS;
   return Math.min(EXPLORE_MAX_MS, Math.round(minutes * 60_000));
@@ -240,4 +240,129 @@ export function agentEvents(req: unknown, view: ExploreView): RecInputEvent[] {
     default:
       return []; // navigate: the recorder sees the new address on the next event's url; wait, screenshot: nothing to replay
   }
+}
+
+// ---- R110: the list of clickable features --------------------------------------------------------------------------------------
+// The owner's test (4 Dec): "The exploring skill just produce a few skills and stop. There are a lot of clickable features."
+// Exploring keeps a list of the clickable features it finds on every screen it sees (FeatureList.add), and works down it,
+// saving one skill per feature (sweepFeatures), until the list is done or the time is up. Its last message names what it skipped.
+// STATE TODAY: FeatureList / sweepFeatures / sweepMessage are tested helpers with no runtime caller yet. In a real session the
+// "list, one skill per feature, name what you skipped" rule is carried by skills/starter/explore-an-app/SKILL.md (steps 5-8) and
+// the agent follows it. Making Kheira enforce it needs aux-node/src/wire_learn.ts (build a FeatureList from each snapshot, print
+// sweepMessage on stop) and mission/src/assist/explore_chat.ts (its 10/15 minute clamp, exploreClosing); both are outside this card.
+
+/** The roles of the things that change what the app shows when pressed. */
+const FEATURE_ROLES = new Set(["button", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "switch", "checkbox", "radio", "option", "treeitem", "link", "combobox"]);
+const MAX_FEATURES = 200;
+
+export interface Feature {
+  /** The words on it, as the owner sees them. */
+  name: string;
+  role: string;
+  /** The ref it had on the screen it was first seen on (refs change; the name is what a visit looks for again). */
+  ref: string;
+  /** The page address it was first seen on. */
+  url: string;
+}
+
+export class FeatureList {
+  private readonly items: Feature[] = [];
+  private readonly seen = new Set<string>();
+  private readonly done = new Set<string>();
+  private readonly appOrigin: string;
+  constructor(appOrigin: string) {
+    this.appOrigin = appOrigin;
+  }
+
+  /** Adds the safe, named, new clickable features of this screen; returns how many were new. */
+  add(view: ExploreView): number {
+    let added = 0;
+    for (const r of view.refs) {
+      if (this.items.length >= MAX_FEATURES) break;
+      const name = r.name.replace(/\s+/g, " ").trim();
+      if (name === "" || name.length > 80 || !FEATURE_ROLES.has(r.role) || r.sensitive) continue;
+      const key = `${r.role === "link" ? "link" : "ctl"}:${name.toLowerCase()}`;
+      if (this.seen.has(key)) continue;
+      // only what exploring may press is a feature: no save / delete / download, no link that leaves the site
+      if (!exploreCheck({ kind: "click", ref: r.ref }, { view, appOrigin: this.appOrigin }).ok) continue;
+      this.seen.add(key);
+      this.items.push({ name, role: r.role, ref: r.ref, url: view.url });
+      added++;
+    }
+    return added;
+  }
+
+  get total(): number {
+    return this.items.length;
+  }
+  /** The features not yet visited, in the order they were found. */
+  pending(): Feature[] {
+    return this.items.filter((f) => !this.done.has(f.name.toLowerCase() + "|" + f.role));
+  }
+  markDone(f: Feature): void {
+    this.done.add(f.name.toLowerCase() + "|" + f.role);
+  }
+}
+
+export interface SweepSkip {
+  name: string;
+  why: string;
+}
+
+export interface SweepResult {
+  saved: string[];
+  skipped: SweepSkip[];
+  timeUp: boolean;
+  /** The plain last message for the owner: how many skills were saved, and what was skipped and why. */
+  message: string;
+}
+
+export interface SweepOptions {
+  /** How long the whole sweep may run (ms). */
+  limitMs: number;
+  now: () => number;
+  /**
+   * Opens one feature, looks at what it does and saves a skill. Returns the saved skill's name, or `{ skip: why }` when there was
+   * nothing worth keeping. May add the features of the new screen to the list (`list.add`) before it returns.
+   */
+  visit: (f: Feature) => Promise<string | { skip: string }>;
+}
+
+/** Works down the list, one skill per feature, until it is empty or the time is up. Never throws: a failed feature is skipped with its reason. */
+export async function sweepFeatures(list: FeatureList, o: SweepOptions): Promise<SweepResult> {
+  const t0 = o.now();
+  const saved: string[] = [];
+  const skipped: SweepSkip[] = [];
+  let timeUp = false;
+  for (;;) {
+    const next = list.pending()[0];
+    if (!next) break;
+    if (o.now() - t0 >= o.limitMs) {
+      timeUp = true;
+      break;
+    }
+    list.markDone(next);
+    try {
+      const r = await o.visit(next);
+      if (typeof r === "string") saved.push(r);
+      else skipped.push({ name: next.name, why: r.skip });
+    } catch (e) {
+      skipped.push({ name: next.name, why: (e as Error)?.message ?? String(e) });
+    }
+  }
+  const left = list.pending();
+  for (const f of left) skipped.push({ name: f.name, why: "the time was up" });
+  return { saved, skipped, timeUp, message: sweepMessage(saved, skipped, timeUp) };
+}
+
+/** The plain last message of an exploring run: what was saved, and exactly what was skipped. */
+export function sweepMessage(saved: readonly string[], skipped: readonly SweepSkip[], timeUp: boolean): string {
+  const head = saved.length === 0 ? "I saved no skills." : `I saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.join(", ")}.`;
+  if (skipped.length === 0) return `${head} I went through every clickable feature I found; nothing skipped.`;
+  const byTime = skipped.filter((s) => s.why === "the time was up").map((s) => s.name);
+  const other = skipped.filter((s) => s.why !== "the time was up");
+  const parts: string[] = [];
+  if (byTime.length > 0) parts.push(`${timeUp ? "The time was up" : "I stopped"} before ${byTime.length} feature${byTime.length === 1 ? "" : "s"}: ${byTime.join(", ")}.`);
+  if (other.length > 0) parts.push(`I skipped ${other.map((s) => `${s.name} (${s.why})`).join(", ")}.`);
+  return `${head} ${parts.join(" ")} Ask me to explore again to cover them.`;
 }

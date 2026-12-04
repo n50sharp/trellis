@@ -427,29 +427,68 @@ export function formatLearnTimer(startedAtIso: string, endsAtIso?: string, capMs
   return `${fmtMmSs(Math.min(elapsed, cap))} / ${fmtMmSs(cap)}`;
 }
 
+/** D89: the reason the owner reads when the node did not do what Watch/Learn asked: plain words, never a code or a status number. */
+export function plainLearnFailure(status: number, code: string, message: string): string {
+  const m = message.trim();
+  if (status === 401 || code === "E_UNAUTHENTICATED") return "The add-on is not signed in to this node any more. Open the add-on's connection and pair it again, then try Watch/Learn.";
+  if (code === "E_NOT_FOUND" && /not attached/i.test(m)) return "This tab is not attached to Kheira. Attach it first (the Tabs list above), then try Watch/Learn again.";
+  if (m !== "" && !/^Request failed/i.test(m) && !/^(not found|internal error|bad gateway)$/i.test(m)) return m; // the node's own words are already plain
+  if (status === 404) return "This node does not have Watch/Learn (it may be an older version). Update the node, then try again.";
+  if (status >= 500) return "The node answered with an error instead of starting. Try again in a moment; if it keeps happening, check that the node is running.";
+  return "The node did not accept that. Try again in a moment.";
+}
+
+const NODE_UNREACHABLE = "I could not reach the node. Check that it is running and that this browser can reach it, then try again.";
+
 async function learnJson<T>(
   url: string,
   init: RequestInit,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<T> {
-  const res = await fetchImpl(url, init);
+  let res: Response;
+  try {
+    res = await fetchImpl(url, init);
+  } catch {
+    throw new ExtError("E_UNAVAILABLE", NODE_UNREACHABLE);
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: { code?: string; message?: string } };
   if (!res.ok) {
-    throw new ExtError(data.error?.code ?? "E_INTERNAL", data.error?.message ?? `Request failed (${res.status})`);
+    const code = data.error?.code ?? "E_INTERNAL";
+    throw new ExtError(code, plainLearnFailure(res.status, code, data.error?.message ?? ""));
   }
   return data;
 }
 
+/** Tabs whose Watch/Learn start is waiting on the node right now (the request returns only after the owner decides the approval). */
+const startsWaiting = new Map<number, number>();
+const STATUS_WAIT_MS = 5000;
+const STATUS_WAIT_STEP_MS = 150;
+
+/**
+ * The node's Watch/Learn status for a tab. D89: the panel looks once, 150 ms after the click, and keeps polling only when that look
+ * showed an approval or a session. On a slow node (a tailnet) the start request has not arrived yet at 150 ms, the look is empty,
+ * the panel never looks again and the approval card never shows. So while a Watch/Learn start is waiting for this tab, an empty
+ * look waits (up to 5 s) for the approval card to appear before it answers.
+ */
 export async function fetchLearnStatus(
   opts: { nodeOrigin: string; sessionToken?: string; tabId: number },
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<ExtLearnStatus> {
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
-  return learnJson<ExtLearnStatus>(
-    `${origin}/mission/api/browser/learn/status?tab_id=${encodeURIComponent(String(opts.tabId))}`,
-    { method: "GET", headers: authHeaders(opts.sessionToken) },
-    fetchImpl,
-  );
+  const look = (): Promise<ExtLearnStatus> =>
+    learnJson<ExtLearnStatus>(
+      `${origin}/mission/api/browser/learn/status?tab_id=${encodeURIComponent(String(opts.tabId))}`,
+      { method: "GET", headers: authHeaders(opts.sessionToken) },
+      fetchImpl,
+    );
+  let st = await look();
+  const until = Date.now() + STATUS_WAIT_MS;
+  while ((startsWaiting.get(opts.tabId) ?? 0) > 0 && st.approvals.length === 0 && !st.rec.recording && !st.api.learning && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, STATUS_WAIT_STEP_MS));
+    if ((startsWaiting.get(opts.tabId) ?? 0) === 0) break;
+    st = await look();
+  }
+  return st;
 }
 
 export async function startLearnApi(
@@ -597,6 +636,7 @@ export async function startWatchLearn(
     throw new ExtError("E_BAD_REQUEST", "Enter a skill name first.");
   }
   const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  startsWaiting.set(opts.tabId, (startsWaiting.get(opts.tabId) ?? 0) + 1);
   try {
     const res = (await learnJson(
       `${origin}/mission/api/browser/learn/watch/start`,
@@ -650,6 +690,10 @@ export async function startWatchLearn(
       message: "",
       error: errMessage(err),
     };
+  } finally {
+    const left = (startsWaiting.get(opts.tabId) ?? 1) - 1;
+    if (left > 0) startsWaiting.set(opts.tabId, left);
+    else startsWaiting.delete(opts.tabId);
   }
 }
 
@@ -676,8 +720,9 @@ export async function stopWatchLearn(
   const errs: string[] = [];
 
   if (recResult?.status === "fulfilled") {
-    const sk = recResult.value.skill as { title?: string } | undefined;
+    const sk = recResult.value.skill as { title?: string } | null | undefined;
     if (sk?.title) msgs.push(`Saved "${sk.title}".`);
+    else msgs.push(typeof recResult.value.message === "string" && recResult.value.message ? recResult.value.message : "No steps were recorded, so no skill was saved.");
   } else if (recResult?.status === "rejected") {
     errs.push(errMessage(recResult.reason));
   }
