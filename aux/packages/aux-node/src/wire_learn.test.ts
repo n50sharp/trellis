@@ -239,7 +239,7 @@ test("Learn API: refused outside Apprentice (no card, no capture); in Apprentice
   t.setMode("advisor");
   const starting = t.w.api.start({ pane_id: "p1" });
   const what = await decide(t.approvals, "approve");
-  assert.equal(what, "Record this app's data calls on World map, effibit01, for up to 10 minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.");
+  assert.equal(what, "Record this app's data calls on World map, effibit01, for up to 15 minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.");
   const s = await starting;
   assert.equal(s.state, "learning");
   assert.ok(t.pane.sent.includes("Network.enable"));
@@ -376,7 +376,7 @@ test("Learn API: the raw capture goes to the blob store (ref in the ledger), the
   const t = apiSetup({ blob });
   const go = t.w.api.start({ pane_id: "p1" });
   const what = await decide(t.approvals, "approve");
-  assert.match(what, /on World map, effibit01, for up to 10 minutes/);
+  assert.match(what, /on World map, effibit01, for up to 15 minutes/);
   await go;
   t.pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", headers: { Authorization: "Bearer s3cret-token" }, body: JSON.stringify({ layers: [] }) });
   await settle();
@@ -501,7 +501,7 @@ test("startServices binds the Learn API: capture in the core blob store, ledger 
   try {
     const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
     const what = await decide(runApprovals, "approve");
-    assert.match(what, /on World map, effibit01, for up to 10 minutes/);
+    assert.match(what, /on World map, effibit01, for up to 15 minutes/);
     assert.equal(((await go) as { state: string }).state, "learning");
     pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", body: "{\"layers\":[]}" });
     await settle();
@@ -664,7 +664,7 @@ test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and
     };
     assert.equal(st1.approvals.length, 1, "status shows exactly one pending approval");
     const ap1 = pending1[0]!;
-    assert.match(ap1.what, /Watch your steps and record this app's data calls on Inbox, ryzen, for up to 10 minutes/);
+    assert.match(ap1.what, /Watch your steps and record this app's data calls on Inbox, ryzen, for up to 15 minutes/);
     assert.ok(ap1.task_id.startsWith("learn-rec:x-11:"), `expected task_id to start with learn-rec:x-11:, got ${ap1.task_id}`);
     assert.equal(runApprovalKind(ap1.task_id), "learn_api");
     assert.ok(runApprovalMessage(ap1).text.includes("It waits until you answer"));
@@ -1125,7 +1125,12 @@ test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFO
   const out = sent.find((s) => s.payload?.request_id === "d2")!;
   assert.match(out.payload.agent_turn_result.text, /Learned skills/);
   assert.match(out.payload.agent_turn_result.text, /Shop: Shop/);
-  assert.deepEqual((await t.w.service.list()).map((x) => x.title), ["Shop: Shop"]);
+  // R110b: after the agent's turns Kheira sweeps the features it saw (one skill each): the Reports menu, the quarterly link, the link that stays on the site
+  const titles = (await t.w.service.list()).map((x) => x.title).sort();
+  assert.ok(titles.includes("Shop: Shop"), titles.join(" | "));
+  assert.ok(titles.includes("Shop: Use Reports") && titles.includes("Shop: Use Quarterly numbers"), titles.join(" | "));
+  assert.ok(!titles.some((x) => /Delete/.test(x)), "the Delete button is never swept");
+  assert.match(out.payload.agent_turn_result.text, /Shop: Use Reports/);
   await un();
   t.w.close();
 });

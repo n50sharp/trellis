@@ -6,12 +6,12 @@ import { canvasHint, chooseExplorePane, createExploreChat, matchExplore, splitCa
 const MC: ExplorePaneRow = { pane_id: "p1", app: "https://mc.test", title: "Mission Control", owner_opened: true, in_canvas: true };
 const OTHER: ExplorePaneRow = { pane_id: "p2", app: "https://other.test", title: "Other app", owner_opened: true, in_canvas: false };
 
-test("matcher: explore / look around / learn this app, minutes default 10, at most 15", () => {
+test("matcher: explore / look around / learn this app, minutes default 15, at most 30 (R110)", () => {
   assert.deepEqual(matchExplore("explore this app for 10 minutes"), { minutes: 10 });
   assert.deepEqual(matchExplore("Explore the app that is open in the canvas (Mission Control) for 10 minutes and save what you find as skills."), { minutes: 10 });
-  assert.deepEqual(matchExplore("please look around this app"), { minutes: 10 });
+  assert.deepEqual(matchExplore("please look around this app"), { minutes: 15 });
   assert.deepEqual(matchExplore("learn this app for 3 min"), { minutes: 3 });
-  assert.deepEqual(matchExplore("explore it for 45 minutes"), { minutes: 15 });
+  assert.deepEqual(matchExplore("explore it for 45 minutes"), { minutes: 30 });
   assert.equal(matchExplore("what does explore mean in this app?"), null);
   assert.equal(matchExplore("open Mission Control and click Missions"), null);
   assert.equal(matchExplore(""), null);

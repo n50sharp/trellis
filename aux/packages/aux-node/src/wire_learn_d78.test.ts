@@ -114,6 +114,10 @@ test("D77: ONE approval: the agent's own start while Kheira's is pending joins i
     await t.pane.actor.act({ kind: "click", ref: "e2" });
     const out = (await agentLearn({ action: "stop", agent_id: "missioner", pane_id: "p1", app_name: hint({ skill: "Search" }) })) as { watch: { saved: Array<{ title: string }> } };
     assert.deepEqual(out.watch.saved.map((s) => s.title), ["Shop: Search"]);
+    // R110b: the agent's stop keeps its own skill but leaves the session to Kheira (the sweep), which is told the agent is done
+    assert.equal(t.port.status(st.session_id).active, false);
+    const end = await t.port.finish(st.session_id);
+    assert.deepEqual(end.saved.map((x) => x.title), ["Shop: Open the reports", "Shop: Search"]);
     assert.equal(t.port.status(st.session_id).active, false);
   } finally {
     t.w.close();

@@ -23,7 +23,6 @@ import { SkillStore, SKILL_FILE } from "@trellis/skills";
 import {
   ApiLearnService,
   API_CAPTURE_KEEP_MS,
-  API_LEARN_CAP_MS,
   APPRENTICE_MODE,
   LearnError,
   LearnService,
@@ -50,6 +49,7 @@ import {
   type ReplayAs,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
+import { EXPLORE_DEFAULT_MS, FeatureList, featureVisitor, sweepFeatures, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted } from "../../mission/src/assist/explore_chat.ts";
 import { NetCapture, type NetSession } from "../../pane/src/driver/netcapture.ts";
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
@@ -575,7 +575,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
     steps: (paneId) => service.stepTimeline(paneId),
   };
-  const api = new ApiLearnService({ ports, now, ...(o.capMs !== undefined ? { capMs: o.capMs } : {}) });
+  const api = new ApiLearnService({ ports, now, capMs: o.capMs ?? EXPLORE_DEFAULT_MS });
   // The agent's tool (app_learn): the same service, but an agent only reaches its own panes and sessions.
   const mine = (agent: string): Set<string> =>
     new Set([...ctl.list(agent).map((p) => p.pane_id), ...(ext ? ext.listFor(ext.missionOfAgent(agent)).map((p) => p.pane_id) : []), ...[...watches.values()].filter((w) => w.agents.has(agent)).map((w) => w.paneId)]);
@@ -600,6 +600,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     app: { name: string; origin: string };
     /** skills the agent saved with app_learn save while it ran (the last one comes with the end) */
     kept: LearnedSkillInfo[];
+    /** R110b: the clickable features of every screen the session saw (the agent's own looks and the sweep's); the sweep works down it */
+    features: FeatureList;
+    /** R110b: the agent said stop (as its prompt tells it): Kheira keeps the session open for the feature sweep and ends it itself */
+    wrapUp: boolean;
   }
   const watches = new Map<string, AgentWatch>();
   const finished = new Map<string, Record<string, unknown>>();
@@ -642,6 +646,23 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const had = Object.prototype.hasOwnProperty.call(actor, "act");
     const prev = actor.act;
     const orig = ((request, opts) => prev.call(actor, request, opts)) as typeof actor.act;
+    // R110b: every look at the page while exploring (the agent's own pane_snapshot, the one before an act, the page a navigate landed on) feeds the feature list
+    const driver = actor.driver as { snapshot: (...a: unknown[]) => Promise<unknown> };
+    const hadSnap = Object.prototype.hasOwnProperty.call(driver, "snapshot");
+    const prevSnap = driver.snapshot;
+    const wrappedSnap = async function (this: unknown, ...a: unknown[]): Promise<unknown> {
+      const v = await prevSnap.apply(driver, a);
+      const live = w();
+      if (live?.explore && v && typeof v === "object") {
+        try {
+          live.features.add(v as ExploreView);
+        } catch {
+          // a page the list cannot read is not a feature
+        }
+      }
+      return v;
+    };
+    driver.snapshot = wrappedSnap;
     const wrapped: typeof actor.act = async (request, opts) => {
       const live = w();
       if (!live) return orig(request, opts);
@@ -651,6 +672,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       } catch {
         view = undefined;
       }
+      if (live.explore && view) live.features.add(view);
       if (live.explore) {
         // safe actions only: with no way to look at the page the agent cannot be checked, so it waits
         const verdict = view ? exploreCheck(request, { view, appOrigin: p.app }) : ({ ok: false, reason: "I cannot look at the page right now, so I do not act" } as const);
@@ -686,6 +708,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     };
     actor.act = wrapped;
     return () => {
+      if (driver.snapshot === wrappedSnap) {
+        if (hadSnap) driver.snapshot = prevSnap;
+        else delete (driver as { snapshot?: unknown }).snapshot;
+      }
       if (actor.act !== wrapped) return;
       if (had) actor.act = prev;
       else delete (actor as { act?: unknown }).act; // the pane's own (prototype) act again
@@ -748,6 +774,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const remember = (text: string, url?: string): void => {
       const t = tab();
       last = exploreViewFromText(text, { url: url || t?.url || "", title: t?.title ?? "" });
+      const live = w();
+      if (live?.explore) live.features.add(last); // R110b: what the agent only read, and the page an act or navigate landed on, join the list too
     };
     return wrapExtAct(
       paneId,
@@ -765,6 +793,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
             view = undefined;
           }
         }
+        if (live.explore && view) live.features.add(view);
         if (live.explore) {
           const verdict = view ? exploreCheck(request, { view, appOrigin: live.app.origin }) : ({ ok: false, reason: "I cannot look at the page right now, so I do not act" } as const);
           if (!verdict.ok) {
@@ -853,7 +882,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const pageTitle = await panes.view(paneId).then((v) => v.title, () => undefined);
     const app = { name: appDisplayName({ given: appNameIn, title: found.name, pageTitle, url: found.origin }), origin: originOfUrl(found.origin) || found.origin };
     const skillName = hint.skill?.trim() || (so.kheira ? app.name : hint.explore ? "Look around" : "Watched steps");
-    const limit = o.capMs ?? (hint.explore || hint.minutes !== undefined ? exploreLimitMs(hint.minutes) : API_LEARN_CAP_MS);
+    // R110b: 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
+    const limit = o.capMs ?? exploreLimitMs(hint.minutes);
     const minutes = Math.max(1, Math.round(limit / 60_000));
     const machine = (o.machine ?? (() => "this machine"))();
     const task = `learn-rec:${paneId}:${++watchSeq}`;
@@ -947,7 +977,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         })();
       }, limit);
       timer.unref?.();
-      entry = { paneId, agent, sessionId: session.id, explore: hint.explore === true, kheira: so.kheira === true, agents: new Set([agent, ...(so.agents ?? [])]), endsAt, timer, restore, refused: 0, blocked: 0, app, kept: [] };
+      entry = { paneId, agent, sessionId: session.id, explore: hint.explore === true, kheira: so.kheira === true, agents: new Set([agent, ...(so.agents ?? [])]), endsAt, timer, restore, refused: 0, blocked: 0, app, kept: [], features: new FeatureList(app.origin), wrapUp: false };
       watches.set(paneId, entry);
     } catch (e) {
       await api.stop(paneId, "owner").catch(() => undefined);
@@ -1007,6 +1037,22 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         w.kept.push(r.skill);
         return { saved: r.skill, steps: r.session.steps, ends_at: w.endsAt, watch: { saved: [r.skill], steps: r.session.steps, running: true, explore: w.explore, ends_at: w.endsAt }, message: `Saved "${r.skill.title}" (${r.skill.steps} step${r.skill.steps === 1 ? "" : "s"}); still exploring until ${w.endsAt}.` };
       }
+      if (w.kheira && w.explore) {
+        // R110b: the agent says it has mapped the app. Kheira's chat is still to go through the clickable features it saw (one skill each) on
+        // this same session, so it is NOT ended here: it is marked done for the agent and Kheira ends it after the sweep.
+        w.wrapUp = true;
+        // the steps since its last save are kept under the name it gave (else under the app's name by the sweep)
+        const own: LearnedSkillInfo[] = [];
+        const name = hint?.skill?.trim();
+        if (name && hint?.save !== false) {
+          const r = await service.cut(w.sessionId, await uniqueName(w.app.origin, name)).catch(() => undefined);
+          if (r) {
+            w.kept.push(r.skill);
+            own.push(r.skill);
+          }
+        }
+        return { stopped: true, saved: own[0] ?? 0, ends_at: w.endsAt, watch: { saved: own, steps: own.reduce((n, x) => n + x.steps, 0), running: true, explore: w.explore, ends_at: w.endsAt }, message: `Thank you. Kheira now goes through every clickable feature you found, one skill each, and then ends and saves ${w.app.name}. Do not touch the app any more; there is nothing left for you to do.` };
+      }
       return endWatch(w, { ...(hint?.skill ? { skill: hint.skill } : {}), save: hint?.save !== false, reason: "owner" });
     }
     if (hint?.keep) throw new LearnError("E_NOT_FOUND", "not watching any app right now: start first");
@@ -1043,11 +1089,48 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       const w = [...watches.values()].find((x) => x.sessionId === r.watch.id);
       return { session_id: r.watch.id, pane_id, app: w?.app.name ?? appDisplayName({ title: row?.title ?? tab?.title, url: row?.app ?? tab?.url }), ends_at: r.watch.ends_at, minutes };
     },
+    /**
+     * R110b: the feature sweep of a running explore session. The agent's own steps are saved first (under the app's name), then each
+     * clickable feature of the list gets its own skill: it is pressed through the same guarded and recorded act the agent uses, the
+     * new screen's features join the list, and the steps are cut as one skill. Until the list is done or `limitMs` is used up.
+     */
+    async sweep(sessionId, limitMs): Promise<SweepResult> {
+      const w = [...watches.values()].find((x) => x.sessionId === sessionId && x.explore);
+      if (!w) return { saved: [], skipped: [], timeUp: false, notRun: "the exploring had already ended, so there was no session left to press them in", message: "" };
+      const isExt = ext?.isExtId(w.paneId) === true;
+      const surface: SweepSurface = {
+        look: async () => {
+          if (isExt) {
+            const snap = await ext!.snapshot(w.paneId);
+            return exploreViewFromText(snap.text, { url: snap.url });
+          }
+          const pane = ctl.get(w.paneId);
+          if (!pane) throw new Error("the app is closed");
+          return (await pane.actor.driver.snapshot()) as ExploreView;
+        },
+        act: async (req) => {
+          const pane = isExt ? undefined : ctl.get(w.paneId);
+          if (!isExt && !pane) return { ok: false, summary: "the app is closed" };
+          const r = (isExt ? await ext!.act(w.paneId, w.agent, req, { intent: "explore every feature" }) : await pane!.actor.act(req, { intent: "explore every feature" })) as { ok?: boolean; summary?: string; error?: { message?: string } };
+          return { ok: r?.ok === true, ...(r?.summary || r?.error?.message ? { summary: String(r.summary ?? r.error?.message) } : {}) };
+        },
+        save: async (name) => {
+          const skill = await uniqueName(w.app.origin, name);
+          const r = await service.cut(w.sessionId, skill);
+          w.kept.push(r.skill);
+          return skill;
+        },
+      };
+      // what the agent did itself so far is its own skill (named after the app); the first feature must not carry it
+      await surface.save(w.app.name).catch(() => undefined);
+      await surface.look().then((v) => w.features.add(v), () => 0);
+      return sweepFeatures(w.features, { limitMs, now, visit: featureVisitor(w.features, surface) });
+    },
     status(sessionId) {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);
       if (!w) return { active: false, steps: ended.get(sessionId)?.steps ?? 0 };
       try {
-        return { active: true, steps: service.status(sessionId).steps };
+        return { active: !w.wrapUp, steps: service.status(sessionId).steps };
       } catch {
         return { active: false, steps: 0 };
       }
@@ -1087,7 +1170,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     void api.stopAll("node_stop").catch(() => {});
   });
 
-  // R79: Watch me + Learn API from the browser extension side panel, with Apprentice approval and 10-min cap.
+  // R79: Watch me + Learn API from the browser extension side panel, with Apprentice approval and the 15-min cap (R110b).
   const extRec = new Map<string, { sessionId: string; endsAt: string; timer: ReturnType<typeof setTimeout> }>();
   let recApprovalSeq = 0;
   const stopExtRec = async (paneId: string, save = true): Promise<Record<string, unknown>> => {
@@ -1101,7 +1184,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   };
 
   if (ext) {
-    const capMs = o.capMs ?? API_LEARN_CAP_MS;
+    const capMs = o.capMs ?? EXPLORE_DEFAULT_MS;
     const machineName = (o.machine ?? (() => "this machine"))();
     type PendingWatchApproval = { promise: Promise<"approve" | "deny">; apiJoined: boolean };
     const watchApprovals = new Map<string, PendingWatchApproval>();

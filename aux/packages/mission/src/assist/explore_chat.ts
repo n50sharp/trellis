@@ -11,10 +11,11 @@
 
 import { exploreMark } from "../../../agent-runtime/src/types.ts";
 import { looksLikeAddress } from "../learn/app_name.ts";
+import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
 
-/** The minutes asked for; default 10, at most 15 (the same limits as mission/src/learn/explore.ts exploreLimitMs). */
-export const EXPLORE_CHAT_DEFAULT_MINUTES = 10;
-export const EXPLORE_CHAT_MAX_MINUTES = 15;
+/** The minutes asked for; default 15, at most 30 (R110b: the same limits as every explore path, learn/explore.ts exploreLimitMs). */
+export const EXPLORE_CHAT_DEFAULT_MINUTES = EXPLORE_DEFAULT_MS / 60_000;
+export const EXPLORE_CHAT_MAX_MINUTES = EXPLORE_MAX_MS / 60_000;
 
 const ASKS = [
   /\bexplor(e|ing)\b/i, // "explore this app", "use exploring skill to explore the god eye view", "use the explore-an-app skill"
@@ -27,7 +28,7 @@ const QUESTION_START = /^\s*(what|why|how|does|do|is|are|can you tell|could you 
 const NOT_NOW = /^\s*(stop|cancel|end|quit|abort|don'?t|do not|never|no longer|please stop|please don'?t)\b|\b(stop|cancel|quit) (the )?(exploring|explore)\b|\bnot (to )?explor/i;
 const MINUTES = /(\d+(?:\.\d+)?)\s*(?:-\s*)?min(?:ute)?s?\b/i;
 
-/** Does this chat message ask to explore an app? The minutes come back clamped to 1..15 (10 when none are given). */
+/** Does this chat message ask to explore an app? The minutes come back clamped to 1..30 (15 when none are given). */
 export function matchExplore(text: unknown): { minutes: number } | null {
   if (typeof text !== "string") return null;
   const t = text.replace(CANVAS_HINT_RE, " ").trim();
@@ -145,6 +146,11 @@ export interface ExploreSessionPort {
   start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string }): Promise<ExploreStarted>;
   /** Is it still running, and how many steps it has recorded so far. */
   status(session_id: string): { active: boolean; steps: number };
+  /**
+   * R110b: goes through the clickable features the session saw (menus, panels, toggles, tabs), one saved skill per feature, until the
+   * list is done or `limitMs` is used up. Kheira calls it when the agent has mapped what it can. Never throws for one feature.
+   */
+  sweep?(session_id: string, limitMs: number): Promise<SweepResult>;
   /** Ends it when it still runs (saving what was recorded as a skill named after the app) and says what it saved. */
   finish(session_id: string): Promise<ExploreEnded>;
 }
@@ -190,7 +196,7 @@ const BUILT_IN_SKILL =
  */
 export function explorePrompt(i: ExplorePromptInput, skill = BUILT_IN_SKILL): string {
   const mark = exploreMark(i.session_id, i.until);
-  const head = `Kheira has already started a safe exploring session (${i.session_id}) on pane ${i.pane_id}, the app ${i.app}. The owner asked for it and approved it once. Every action you take on that pane is checked: only looking around is allowed. Do NOT call app_learn start. Save each useful path with app_learn save (a plain skill_name); your own skill tool is switched off for this session, because what you find is kept as Learned skills. Call app_learn stop when you have mapped the app; if you do not, Kheira stops it when the time is up (${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left).`;
+  const head = `Kheira has already started a safe exploring session (${i.session_id}) on pane ${i.pane_id}, the app ${i.app}. The owner asked for it and approved it once. Every action you take on that pane is checked: only looking around is allowed. Do NOT call app_learn start. Save each useful path with app_learn save (a plain skill_name); your own skill tool is switched off for this session, because what you find is kept as Learned skills. Call app_learn stop when you have mapped the app; if you do not, Kheira stops it when the time is up (${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left). When you stop, Kheira goes through every clickable feature you came across (menus, panels, toggles, tabs) and saves one skill for each, so spend your time finding the features, not saving each one.`;
   if (i.kind === "again") {
     return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find, call app_learn stop.`;
   }
@@ -206,7 +212,7 @@ const plainTimer = (fn: () => void, ms: number): (() => void) => {
 const skillLine = (s: ExploreSkillInfo): string => `"${s.title}" (${s.steps} step${s.steps === 1 ? "" : "s"})`;
 
 /** The plain closing message: what was saved, by name. */
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string): string {
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult>): string {
   const lines: string[] = [];
   const said = agentSaid.trim();
   if (said) lines.push(said);
@@ -214,6 +220,13 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
     lines.push(`Exploring ${app} is finished. I saved ${end.saved.length === 1 ? "one skill" : `${end.saved.length} skills`} to Learned skills: ${end.saved.map(skillLine).join(", ")}. You can keep or delete each one in Watch/Learn's Learned skills list.`);
   } else {
     lines.push(`Exploring ${app} is finished, but no steps were recorded, so nothing was saved to Learned skills.`);
+  }
+  if (sweep?.notRun) {
+    lines.push(`I did not go through the clickable features: ${sweep.notRun}. Ask me to explore again to cover them.`);
+  } else if (sweep) {
+    // R110b: the feature sweep's last words: what it did not cover, by name and why (or that it covered every feature it found)
+    const left = skippedMessage(sweep.skipped, sweep.timeUp);
+    lines.push(left ? `${left} Ask me to explore again to cover them.` : "I went through every clickable feature I found; nothing skipped.");
   }
   if (failed) lines.push(`The agent stopped with a problem (${failed.slice(0, 200)}), so I ended the exploring there.`);
   if (end.refused > 0) lines.push(`I refused ${end.refused} action${end.refused === 1 ? "" : "s"} that were not safe while exploring.`);
@@ -247,16 +260,19 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     }
     // (c) only now the agent runs
     const until = Date.parse(s.ends_at);
-    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until, minutes: s.minutes, ask };
+    // R110b: the agent maps the app in the first half of the time (more when it stops sooner); the rest goes to the feature sweep, which
+    // saves one skill per clickable feature it saw. A port without a sweep gives the agent all of the time, as before.
+    const agentUntil = deps.session.sweep ? Math.min(until, now() + Math.floor((until - now()) / 2)) : until;
+    const base = { session_id: s.session_id, pane_id: s.pane_id, app: s.app, until: agentUntil, minutes: s.minutes, ask };
     const skill = (await Promise.resolve(deps.skillText?.()).catch(() => undefined)) || undefined;
-    const left = (): number => Math.max(1, Math.ceil((until - now()) / 60_000));
+    const left = (): number => Math.max(1, Math.ceil((agentUntil - now()) / 60_000));
     let stopped = false;
     let stopTimer: (() => void) | undefined;
     const hardStop = new Promise<"limit">((resolve) => {
       stopTimer = timer(() => {
         stopped = true;
         resolve("limit");
-      }, until - now());
+      }, agentUntil - now());
     });
     let said = "";
     let kind: ExplorePromptInput["kind"] = "first";
@@ -278,7 +294,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
         }
         said = got.text?.trim() ? got.text : said;
         const st = deps.session.status(s.session_id);
-        if (!st.active || stopped || now() >= until) break;
+        if (!st.active || stopped || now() >= agentUntil) break;
         if (turns > (deps.maxTurns ?? 60)) break;
         // the turn ended by itself (not by a cap) with nothing new recorded: after a few of those the agent has nothing more to find
         still = (got.stop_reason === undefined || got.stop_reason === "end") && st.steps === lastSteps ? still + 1 : 0;
@@ -291,8 +307,19 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
     } finally {
       stopTimer?.();
     }
+    // R110b: the agent has mapped what it can (or its half of the time is up): Kheira sweeps the features it saw, one skill each, in the time left
+    let sweep: SweepResult | undefined;
+    let sweepFailed: string | undefined;
+    if (deps.session.sweep && !failed) {
+      try {
+        sweep = await deps.session.sweep(s.session_id, Math.max(0, until - now()));
+      } catch (e) {
+        sweepFailed = (e as Error)?.message ?? String(e);
+      }
+    }
     // Kheira ends it when the agent did not, and saves what was recorded as a Learned skill named after the app
     const end = await deps.session.finish(s.session_id);
-    return exploreClosing(s.app, end, said, failed);
+    const closing = exploreClosing(s.app, end, said, failed, sweep);
+    return sweepFailed ? `${closing}\n\nI could not go through the list of clickable features (${sweepFailed.slice(0, 200)}), so some features may not have their own skill.` : closing;
   };
 }

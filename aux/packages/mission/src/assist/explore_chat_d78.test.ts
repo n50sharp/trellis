@@ -9,7 +9,7 @@ const MC: ExplorePaneRow = { pane_id: "p1", app: "http://box", title: "Mission C
 const ROWS = [ADDON, MC];
 
 test("D78 matcher: the owner's sentences start exploring; stop / do not / questions do not", () => {
-  assert.deepEqual(matchExplore("use exploring skill to explore the god eye view"), { minutes: 10 });
+  assert.deepEqual(matchExplore("use exploring skill to explore the god eye view"), { minutes: 15 });
   assert.deepEqual(matchExplore("Use the exploring skill to explore God's Eye View for 5 minutes"), { minutes: 5 });
   assert.ok(matchExplore("please use the explore-an-app skill on this app"));
   assert.ok(matchExplore("look around this app"));

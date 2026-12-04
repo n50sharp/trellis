@@ -246,10 +246,9 @@ export function agentEvents(req: unknown, view: ExploreView): RecInputEvent[] {
 // The owner's test (4 Dec): "The exploring skill just produce a few skills and stop. There are a lot of clickable features."
 // Exploring keeps a list of the clickable features it finds on every screen it sees (FeatureList.add), and works down it,
 // saving one skill per feature (sweepFeatures), until the list is done or the time is up. Its last message names what it skipped.
-// STATE TODAY: FeatureList / sweepFeatures / sweepMessage are tested helpers with no runtime caller yet. In a real session the
-// "list, one skill per feature, name what you skipped" rule is carried by skills/starter/explore-an-app/SKILL.md (steps 5-8) and
-// the agent follows it. Making Kheira enforce it needs aux-node/src/wire_learn.ts (build a FeatureList from each snapshot, print
-// sweepMessage on stop) and mission/src/assist/explore_chat.ts (its 10/15 minute clamp, exploreClosing); both are outside this card.
+// R110b: it runs for real now. The explore session (aux-node/src/wire_learn.ts) feeds every screen the agent sees to a FeatureList, and
+// when the agent has mapped what it can, Kheira calls sweepFeatures with featureVisitor (the owner's time left) so each feature gets its own
+// saved skill; the chat's last message (assist/explore_chat.ts exploreClosing) lists what was saved and skipped.
 
 /** The roles of the things that change what the app shows when pressed. */
 const FEATURE_ROLES = new Set(["button", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "switch", "checkbox", "radio", "option", "treeitem", "link", "combobox"]);
@@ -313,6 +312,8 @@ export interface SweepResult {
   saved: string[];
   skipped: SweepSkip[];
   timeUp: boolean;
+  /** Set (in plain words) when the sweep could not run at all, for example the session had already ended: then nothing was gone through. */
+  notRun?: string;
   /** The plain last message for the owner: how many skills were saved, and what was skipped and why. */
   message: string;
 }
@@ -355,14 +356,67 @@ export async function sweepFeatures(list: FeatureList, o: SweepOptions): Promise
   return { saved, skipped, timeUp, message: sweepMessage(saved, skipped, timeUp) };
 }
 
-/** The plain last message of an exploring run: what was saved, and exactly what was skipped. */
-export function sweepMessage(saved: readonly string[], skipped: readonly SweepSkip[], timeUp: boolean): string {
-  const head = saved.length === 0 ? "I saved no skills." : `I saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.join(", ")}.`;
-  if (skipped.length === 0) return `${head} I went through every clickable feature I found; nothing skipped.`;
+/** The plain part of the last message about what was NOT covered ("" when nothing was skipped). */
+export function skippedMessage(skipped: readonly SweepSkip[], timeUp: boolean): string {
   const byTime = skipped.filter((s) => s.why === "the time was up").map((s) => s.name);
   const other = skipped.filter((s) => s.why !== "the time was up");
   const parts: string[] = [];
   if (byTime.length > 0) parts.push(`${timeUp ? "The time was up" : "I stopped"} before ${byTime.length} feature${byTime.length === 1 ? "" : "s"}: ${byTime.join(", ")}.`);
   if (other.length > 0) parts.push(`I skipped ${other.map((s) => `${s.name} (${s.why})`).join(", ")}.`);
-  return `${head} ${parts.join(" ")} Ask me to explore again to cover them.`;
+  return parts.join(" ");
+}
+
+/** The plain last message of an exploring run: what was saved, and exactly what was skipped. */
+export function sweepMessage(saved: readonly string[], skipped: readonly SweepSkip[], timeUp: boolean): string {
+  const head = saved.length === 0 ? "I saved no skills." : `I saved ${saved.length === 1 ? "one skill" : `${saved.length} skills`}: ${saved.join(", ")}.`;
+  if (skipped.length === 0) return `${head} I went through every clickable feature I found; nothing skipped.`;
+  return `${head} ${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
+}
+
+// ---- R110b: visiting one feature -------------------------------------------------------------------------------------------------
+
+/** What a sweep needs of the running app: look at the page, act on it (guarded and recorded by the session), save the steps since the last skill. */
+export interface SweepSurface {
+  look(): Promise<ExploreView>;
+  act(req: Record<string, unknown>): Promise<{ ok: boolean; summary?: string }>;
+  /** Saves the steps recorded since the last skill under this name; resolves with the saved skill's name, throws when there was nothing new. */
+  save(name: string): Promise<string>;
+}
+
+/** The plain name of the skill a feature gets. */
+export function featureSkillName(f: Feature): string {
+  if (f.role === "switch" || f.role === "checkbox") return `Turn ${f.name} on and off`;
+  if (f.role === "tab") return `Open the ${f.name} tab`;
+  return `Use ${f.name}`;
+}
+
+const key = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+const findOn = (view: ExploreView, f: Feature): boolean => view.refs.some((r) => key(r.name) === key(f.name) && (r.role === "link") === (f.role === "link"));
+
+/**
+ * The `visit` of a sweep over a running app. For one feature: find it on the page as it is now (else open the page it was first seen
+ * on and look again), press it by its words, look at what the page shows now and add the new features to the list, press a switch or
+ * checkbox a second time to put it back (so its skill covers on and off), then save the steps as one skill. Nothing found, a refused or
+ * failed press, or nothing worth keeping gives `{ skip: <plain reason> }`.
+ */
+export function featureVisitor(list: FeatureList, s: SweepSurface): (f: Feature) => Promise<string | { skip: string }> {
+  return async (f) => {
+    let view = await s.look();
+    if (!findOn(view, f)) {
+      await s.act({ kind: "navigate", url: f.url }).catch(() => undefined);
+      view = await s.look();
+    }
+    if (!findOn(view, f)) return { skip: "I could not find it again on the page" };
+    const pressed = await s.act({ kind: "click", text: f.name });
+    if (!pressed.ok) return { skip: pressed.summary?.trim() || "it could not be pressed" };
+    const after = await s.look().catch(() => undefined);
+    if (after) list.add(after);
+    if (f.role === "switch" || f.role === "checkbox") await s.act({ kind: "click", text: f.name }).catch(() => undefined);
+    try {
+      return await s.save(featureSkillName(f));
+    } catch (e) {
+      const why = (e as Error)?.message?.trim() ?? "";
+      return { skip: /nothing (new )?(was )?recorded/i.test(why) || why === "" ? "pressing it changed nothing I could record" : why };
+    }
+  };
 }
