@@ -618,6 +618,29 @@ CARDS = [
          "Unit tests in a subagent, one at a time under nice -n 19."],
   test="a 1.2 MB add-on frame is published under 480 KiB and reaches the overlord; small frames unchanged",
   out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="addonfix", who="t3-claude", pts=3, after=["frameshrink"],
+  title="D104 (Kheira v1.0.4): add-on skills filed under the page's title; 'open a page' opens a new real Edge tab",
+  owns=[f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts",
+        f"{P}/mission/src/browserext/**", f"{P}/mission/src/openapp/**", f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts",
+        f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/aux-node/src/pane_route.ts", f"{P}/aux-node/src/pane_route*.test.ts", f"{P}/tools/src/pane*.ts", LEARN],
+  accept=f"{F} --filter @trellis/browser-ext --filter @trellis/aux-node --filter @trellis/mission --filter @trellis/tools test && echo accept-ok",
+  steps=["Why (automatic add-on test on effibit01, v1.0.4, 5 Dec 01:33-01:39, separate test Edge): (B8) a tab attached while its title was "
+         "still the address ('127.0.0.1:47811/late-title') got its skills filed under the app '127.0.0.1:47811' and titled "
+         "'127.0.0.1:47811: ...' although the page title became 'Kheira Late Title Notes'; exploring the same app filed 5 skills under "
+         "'http://127.0.0.1:47811' (B5). (B9) the owner asked the agent to open https://example.org while the add-on was paired: no new "
+         "pane, no new tab in Edge, yet the agent answered 'Done - example.org is now open in your real Edge via the add-on-attached tab' "
+         "(a false success; it may have navigated the owner's attached tab instead). " + ROW.format(ids="D104") + " Find code with Trail: "
+         "trail ask 'app name from tab title', trail ask 'open page real browser add-on new tab D65', trail callers openBrowserApp.",
+         "Fix (B8/B5): the app name of an add-on tab follows the page's real title when it arrives (title updates after attach), else the "
+         "site's name, never a bare address or URL; skills and exploring use that name; already-saved skills are refiled by the D102 "
+         "check-up rule. Fix (B9): 'open <url>' while paired opens a NEW tab in the owner's Edge through the add-on (never navigates an "
+         "attached tab away), attaches it, and the answer says done only when the new tab is listed; if the add-on cannot open tabs, say so "
+         "plainly. Never claim a page is open without a pane or tab to show.",
+         "Tests first through the real browser_ext wiring: late title -> app name updates and skills file under it; open url while paired -> "
+         "one new attached tab, the attached owner tab keeps its address; add-on cannot open -> plain refusal, no 'Done'. Unit tests in a "
+         "subagent, one at a time under nice -n 19."],
+  test="late page titles rename the add-on app and its skills; 'open <url>' while paired opens and attaches a new Edge tab, never claims a page it did not open",
+  out="page buttons; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
