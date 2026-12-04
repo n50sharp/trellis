@@ -12,7 +12,8 @@ import { skippedMessage, sweepMessage, type ExploreView, type Feature, type Feat
 import { featureSkillName } from "./explore.ts";
 import { switchLabels } from "./goal.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
-import type { DoneCheck, ObjectiveGoal } from "./types.ts";
+import { toolWords } from "./tool_way.ts";
+import type { DoneCheck, ObjectiveGoal, ToolWay } from "./types.ts";
 
 export type { DoneCheck, ObjectiveGoal };
 
@@ -262,6 +263,12 @@ export interface ObjectiveSurface extends Omit<SweepSurface, "save"> {
   save(name: string, goal?: ObjectiveGoal): Promise<string | { name: string; updated: boolean }>;
   /** Forgets the steps recorded since the last skill (a press that led nowhere must not leak into the next skill). */
   drop?(): Promise<void>;
+  /**
+   * R116: tries the app's own tool the seed item names. A READ tool is called once (read-only, same site, no sign-in); a CHANGE tool is never called,
+   * it only comes back as a way to save (a run asks the owner first). `why` says in plain words why there is no way. Undefined: this session has no
+   * way to reach the app's tools.
+   */
+  tool?(item: SeedItem): Promise<{ way?: ToolWay; data?: unknown; why?: string } | undefined>;
   /** A read-only call of the tool or API the seed item names; undefined when this session cannot make one. Never called for an item that changes data. */
   read?(item: SeedItem): Promise<{ data?: unknown } | undefined>;
 }
@@ -277,6 +284,8 @@ export interface ObjectiveOptions {
 export interface ObjectiveResult extends SweepResult {
   /** Objectives whose saved skill was updated instead of a new one added. */
   updated: string[];
+  /** R116: the objectives saved with the app's own tool as their first way (new or updated), each with how it runs, in plain words. */
+  viaTool: Array<{ name: string; words: string }>;
 }
 
 const key1 = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -288,6 +297,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
   const t0 = o.now();
   const saved: string[] = [];
   const updated: string[] = [];
+  const viaTool: Array<{ name: string; words: string }> = [];
   const skipped: SweepSkip[] = [];
   let timeUp = false;
   const over = (): boolean => {
@@ -352,7 +362,34 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
       skipped.push({ name, why: vague });
       continue;
     }
+    let toolNote = "";
     try {
+      // R116: the app's own tool is the first way (tool > address > clicks). A read is tried once; a change is saved untested and asks at a run.
+      if (item.tool && s.tool) {
+        const t = await s.tool(item).catch(() => undefined);
+        if (t?.way) {
+          const fields = t.data !== undefined ? dataFields(t.data) : [];
+          if (item.kind === "read" && fields.length === 0) {
+            // the tool answered nothing: the screen may still reach it
+            toolNote = "I called its tool read-only and nothing came back, and ";
+          } else {
+          const way: ToolWay = fields.length > 0 ? { ...t.way, fields } : t.way;
+          await s.drop?.().catch(() => undefined);
+          const bad = await save(name, { objective: name, ...(item.kind === "read" ? { check: { kind: "data", op: name, fields } as DoneCheck } : {}), tool: way });
+          if (bad) skipped.push({ name, why: bad.skip });
+          else viaTool.push({ name, words: toolWords(way) });
+          continue;
+          }
+        }
+        // no way through the tool: a change is never pressed around the owner's approval; a read may still be reached on the screen
+        if (item.kind === "change") {
+          // the control that names it is marked done too, so the later pass over the visible features never presses it
+          const ctl = pending().map((f) => ({ f, n: overlap(item, f) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n)[0]?.f;
+          if (ctl) o.features.markDone(ctl);
+          skipped.push({ name, why: t?.why ? `it would change something and ${t.why}` : "it would change something, so it needs your approval" });
+          continue;
+        }
+      }
       // the direct way first: a read-only tool of the app (never for an ability that changes data)
       if (item.kind === "read" && has(item, "tool", "api") && s.read) {
         const r = await s.read(item).catch(() => undefined);
@@ -373,7 +410,7 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
         .filter((x) => x.n > 0)
         .sort((x, y) => y.n - x.n)[0]?.f;
       if (!match) {
-        skipped.push({ name, why: item.kind === "change" ? "it would change something, so it needs your approval, and I found no safe control on the screen for it" : "I found no control on the screen that reaches it, and no way to ask the app for it directly" });
+        skipped.push({ name, why: item.kind === "change" ? "it would change something, so it needs your approval, and I found no safe control on the screen for it" : `${toolNote}I found no control on the screen that reaches it${toolNote ? "" : ", and no way to ask the app for it directly"}` });
         continue;
       }
       o.features.markDone(match);
@@ -407,7 +444,8 @@ export async function exploreObjectives(o: ObjectiveOptions): Promise<ObjectiveR
 
   const head = objectiveMessage(saved, updated);
   const tail = skipped.length === 0 ? "I went through every objective I found; nothing skipped." : `${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
-  return { saved, updated, skipped, timeUp, message: `${head} ${tail}` };
+  const toolLine = viaTool.length === 0 ? "" : ` ${viaTool.length === 1 ? "One skill uses" : `${viaTool.length} skills use`} the app's own tools, not clicks: ${viaTool.map((v) => `${v.name} (${v.words.replace(/^uses the app's own tools? /, "")})`).join("; ")}.`;
+  return { saved, updated, viaTool, skipped, timeUp, message: `${head}${toolLine} ${tail}` };
 }
 
 function objectiveMessage(saved: readonly string[], updated: readonly string[]): string {

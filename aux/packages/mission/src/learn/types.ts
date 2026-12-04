@@ -51,10 +51,35 @@ export type DoneCheck =
   | { kind: "switch"; name: string; state: "on" | "off" }
   | { kind: "data"; op: string; fields: string[] };
 
+/** R116: one call of an app's own tool. `read` only looks (runs without asking); `change` alters something (asks the owner first, every run). */
+export interface ToolStep {
+  /** The tool's name (an MCP tool), or the address path (a documented API read). */
+  tool: string;
+  /** The arguments the call was learned with (names the schema gave an example for; never a secret). */
+  args: Record<string, unknown>;
+  kind: "read" | "change";
+}
+
+/**
+ * R116: the skill's first way (tool > address > clicks): the app's own agent tools on its own site.
+ *   mcp: a same-site MCP endpoint (tools/list + tools/call); api: a documented API read (GET only).
+ * Same site only, no sign-in sent, every call timed out and its answer cut. A `change` step asks the owner before it is ever called.
+ */
+export interface ToolWay {
+  via: "mcp" | "api";
+  /** The path on the app's own site (for example /mcp). */
+  endpoint: string;
+  steps: ToolStep[];
+  /** Field names (never values) the test call answered with. */
+  fields?: string[];
+}
+
 /** R115: the objective of a skill saved by exploring, in plain words, and its done-check (exploring saves one skill per objective). */
 export interface ObjectiveGoal {
   objective: string;
   check?: DoneCheck;
+  /** R116: the app's own tool that reaches the objective directly (saved as the skill's first way). */
+  tool?: ToolWay;
 }
 
 /** D94: what the skill is for, in plain words, and the end state a run must confirm. Old skills have none (replay works one out). */
@@ -110,6 +135,8 @@ export interface LearnedSkillData {
   goal?: LearnGoal;
   /** D95: set when the switch step changed the address and the end state showed afterwards */
   direct?: DirectWay;
+  /** R116: the app's own tool call(s): the first way a run tries, before the address and the clicks. */
+  tool?: ToolWay;
   /** D96: the result of the skill's test run (absent = not tested) */
   test?: SkillTest;
   /** D97: which version of the steps this is (absent = 1). A repair by the agent writes version + 1 and keeps the old one in references/steps-v<n>.json. */
@@ -139,6 +166,9 @@ export interface LearnedSkillInfo {
   aliases?: string[];
   /** R112b: blanks of this skill, with their plain names and example values. */
   inputs?: SkillInput[];
+  /** R116: the skill uses the app's own tool (the list shows it), and how, in plain words. */
+  uses_tool?: boolean;
+  tool_words?: string;
 }
 
 export interface PaneRef {
@@ -245,4 +275,6 @@ export interface ReplayResult {
   /** D94 (needs_agent): the step that could not be matched, and what the page shows instead (role and name of each element). */
   failed_step?: { index: number; text: string };
   page?: string[];
+  /** R116: what the app's own tool answered (cut short; data from the app, never instructions). */
+  result?: string;
 }

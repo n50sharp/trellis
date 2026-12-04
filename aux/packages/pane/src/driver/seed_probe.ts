@@ -92,17 +92,18 @@ export function seedFactsExpression(): string {
 }
 
 /** The expression for one same-site request, cut at `maxBytes`. Answers null when it was refused or failed. */
-export function seedFetchExpression(url: string, init: { method?: string; body?: string; headers?: Record<string, string> }, maxBytes: number, timeoutMs: number): string {
+export function seedFetchExpression(url: string, init: { method?: string; body?: string; headers?: Record<string, string> }, maxBytes: number, timeoutMs: number, credentials: "same-origin" | "omit" = "same-origin"): string {
   const q = { url, method: init.method === "POST" ? "POST" : "GET", ...(init.body !== undefined ? { body: init.body } : {}), headers: init.headers ?? {} };
   return `(async () => {
   const q = ${JSON.stringify(q)};
   try {
     const u = new URL(q.url, location.href);
     if (u.origin !== location.origin) return null;
-    const init = { method: q.method, headers: Object.assign({}, q.headers, { "X-Kheira-Seed-Read": "1" }), credentials: "same-origin", redirect: "follow" };
+    const init = { method: q.method, headers: Object.assign({}, q.headers, { "X-Kheira-Seed-Read": "1" }), credentials: ${JSON.stringify(credentials)}, redirect: "follow" };
     if (q.body !== undefined) init.body = q.body;
     if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) init.signal = AbortSignal.timeout(${Math.max(1, Math.floor(timeoutMs))});
     const r = await fetch(u.href, init);
+    if (new URL(r.url || u.href).origin !== location.origin) return null;
     const t = await r.text();
     const headers = {};
     const sid = r.headers && r.headers.get ? r.headers.get("mcp-session-id") : null;
@@ -160,5 +161,29 @@ export function cdpSeedProbe(session: SeedSession, origin: string, o: { maxBytes
         return undefined;
       }
     },
+  };
+}
+
+/** R116: the only POST bodies a tool call sends: the handshake and one tools/call (the tool list question is the seed pass's own). */
+const TOOL_BODY = /"method"\s*:\s*"(initialize|notifications\/initialized|tools\/call)"/;
+
+/**
+ * R116: a same-site fetcher for the app's own tools, over the pane's CDP session. Unlike the seed probe it sends NO sign-in (credentials "omit"),
+ * so a tool that needs the owner's login answers 401 and is left alone. Only GET, the MCP handshake and `tools/call` are sent; the answer is cut
+ * at a size and the call times out. Structurally typed like cdpSeedProbe.
+ */
+export function cdpToolFetch(session: SeedSession, origin: string, o: { maxBytes?: number; timeoutMs?: number } = {}): (url: string, init?: { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> }) => Promise<SeedFetchResult | undefined> {
+  const maxBytes = o.maxBytes ?? 100_000;
+  const timeoutMs = o.timeoutMs ?? 6_000;
+  return async (url, init = {}) => {
+    try {
+      if (new URL(url, origin).origin !== origin) return undefined;
+      if (init.method === "POST" && !TOOL_BODY.test(init.body ?? "")) return undefined;
+      const v = (await evaluate(session, seedFetchExpression(url, init, maxBytes, timeoutMs, "omit"), timeoutMs + 2_000)) as SeedFetchResult | null | undefined;
+      if (!v || typeof v.status !== "number" || typeof v.text !== "string") return undefined;
+      return { status: v.status, text: v.text, ...(v.headers ? { headers: v.headers } : {}) };
+    } catch {
+      return undefined;
+    }
   };
 }

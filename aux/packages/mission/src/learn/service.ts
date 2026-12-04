@@ -6,6 +6,7 @@ import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
 import { applySkillBlanks, plannerSkillCard, unblankName } from "./params.ts";
+import type { ToolApproval, ToolClient } from "./tool_way.ts";
 import { sameObjective } from "./objective.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
@@ -34,6 +35,14 @@ export interface LearnSession {
   state: "recording" | "saved" | "discarded";
   steps: number;
   secrets: number;
+}
+
+/** R116: how a run reaches the app's own tools, and asks the owner before a change. */
+export interface LearnToolsPort {
+  /** The client for the app's own site as seen from this pane (no sign-in sent), or undefined when none can be made. */
+  client(origin: string, paneId: string): ToolClient | undefined;
+  /** Asks the owner before a change step (true = approved). Without it a change is never called. */
+  approve?(ask: ToolApproval & { skill: string; title: string; app: string }): Promise<boolean>;
 }
 
 export interface LearnServiceDeps {
@@ -84,9 +93,23 @@ export class LearnService {
   private readonly repairs = new Map<string, RepairTurn>();
   private readonly deps: LearnServiceDeps;
   private seq = 0;
+  private tools: LearnToolsPort | undefined;
 
   constructor(deps: LearnServiceDeps) {
     this.deps = deps;
+  }
+
+  /** R116: the node gives the service its way to reach an app's own tools once the panes and the approvals exist. */
+  setTools(t: LearnToolsPort | undefined): void {
+    this.tools = t;
+  }
+
+  /** The tools option of one run: the client for this pane's app, and the owner's approval for a change step (the test run never gets one). */
+  private toolsFor(origin: string, paneId: string, skill: { id: string; title: string; app: string }, asker: boolean): { client: ToolClient; approve?: (ask: ToolApproval) => Promise<boolean> } | undefined {
+    const client = this.tools?.client(origin, paneId);
+    if (!client) return undefined;
+    const approve = asker ? this.tools?.approve : undefined;
+    return { client, ...(approve ? { approve: (ask: ToolApproval) => approve.call(this.tools, { ...ask, skill: skill.id, title: skill.title, app: skill.app }) } : {}) };
   }
 
   private now(): Date {
@@ -176,7 +199,7 @@ export class LearnService {
     const gi = goalStepIndex(steps);
     const direct = goal.end && gi >= 0 ? l.rec.direct.get(l.cutAt + gi) : undefined;
     // R112b: extract inputs (blanks) from typed values and address values; update the skill title with [blank]
-    const data = applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}) });
+    const data = applySkillBlanks({ v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) });
     const everything = await this.all();
     // R115 (docs 68, item 7): the same objective in the same app is updated, never saved twice
     if (objective) {
@@ -217,10 +240,11 @@ export class LearnService {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
     const all = await l.rec.finish();
-    const fresh = all.slice(l.cutAt);
-    if (fresh.length === 0) throw new LearnError("E_BAD_REQUEST", "nothing new was recorded since the last saved skill: do the path in the app, then save it");
+    // R116: a skill whose first way is the app's own tool needs no recorded step
+    const fresh = objective?.tool ? [] : all.slice(l.cutAt);
+    if (fresh.length === 0 && !objective?.tool) throw new LearnError("E_BAD_REQUEST", "nothing new was recorded since the last saved skill: do the path in the app, then save it");
     const { skill, updated } = await this.saveSteps(l, fresh, name, objective);
-    await this.moveCut(l, all.length);
+    await this.moveCut(l, objective?.tool ? l.cutAt : all.length);
     return { session: this.status(id), skill, ...(updated ? { updated: true } : {}) };
   }
 
@@ -249,9 +273,9 @@ export class LearnService {
     if (!write) throw new LearnError("E_CONFLICT", `"${dup.info.title}" already has this objective, and the old steps cannot be kept, so I left it as it is`);
     const was = dup.data;
     const version = was.steps_version ?? 1;
-    const { direct: _d, test: _t, inputs: _i, ...rest } = was;
+    const { direct: _d, test: _t, inputs: _i, tool: _tw, ...rest } = was;
     const goal: LearnGoal = { ...fresh.goal!, text: was.goal?.text ?? was.name, objective: was.goal?.objective ?? fresh.goal?.objective ?? was.name };
-    const next = applySkillBlanks({ ...rest, start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } });
+    const next = applySkillBlanks({ ...rest, ...(fresh.tool ? { tool: fresh.tool } : {}), start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } });
     await write.call(this.deps.store, dup.info.id, keptStepsPath(version), keptStepsText(was));
     const stored = (await this.deps.store.list()).find((x) => x.id === dup.info.id);
     if (!stored) throw new LearnError("E_NOT_FOUND", "the skill is gone");
@@ -437,6 +461,7 @@ export class LearnService {
       ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
       ...(signal ? { signal } : {}),
       ...(inputs ? { inputs } : {}),
+      ...(s.data.tool ? (() => { const t = this.toolsFor(originOf(app.origin), paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, true); return t ? { tools: t } : {}; })() : {}),
     });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
     // D97: the agent finishes what the run could not: its next pane actions are the candidate new steps (only for a skill with an end state to confirm)
@@ -575,6 +600,7 @@ export class LearnService {
             ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
             ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
             ...(signal ? { signal } : {}),
+            ...(s.data.tool ? (() => { const t = this.toolsFor(s.info.app.origin, paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, false); return t ? { tools: t } : {}; })() : {}),
           });
           result = outcomeOfReplay(res, s.data, at);
           // D102: the agent finishes what the check-up run could not (D97 rules: only a skill with an end state to confirm; nothing that saves, sends or deletes)

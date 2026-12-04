@@ -57,7 +57,8 @@ import {
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedPromptLine, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
-import { cdpSeedProbe, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
+import { cdpSeedProbe, cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
+import { toolClient, tryTool, type ToolClient, type ToolFetch } from "../../mission/src/learn/tool_way.ts";
 import { EXPLORE_DEFAULT_MS, FeatureList, type SweepResult, type SweepSurface } from "../../mission/src/learn/explore.ts";
 import { exploreObjectives, type ObjectiveSurface } from "../../mission/src/learn/objective.ts";
 import type { ExploreEnded, ExplorePaneRow, ExploreSessionPort, ExploreStarted, SkillTestRun } from "../../mission/src/assist/explore_chat.ts";
@@ -569,6 +570,31 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
 
   const approvals = o.approvals ?? nodeRunApprovals;
   const now = o.now ?? Date.now;
+  // R116: the app's own tools. The fetcher sends NO sign-in: a node fetch has no cookies (and does not follow a redirect to another site), the
+  // pane's own fetch is told credentials "omit". A change step asks the owner on this machine's run approvals, like the one learning approval.
+  const nodeToolFetch = (): ToolFetch => async (url, init) => {
+    const r = await fetch(url, { method: init?.method ?? "GET", ...(init?.body !== undefined ? { body: init.body } : {}), ...(init?.headers ? { headers: init.headers } : {}), credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(6_000) });
+    const text = (await r.text()).slice(0, 100_000);
+    const sid = r.headers.get("mcp-session-id");
+    return { status: r.status, text, ...(sid ? { headers: { "mcp-session-id": sid } } : {}) };
+  };
+  const toolClientFor = (origin: string, paneId: string): ToolClient | undefined => {
+    if (ext?.isExtId(paneId)) return toolClient(origin, nodeToolFetch());
+    const pane = ctl.get(paneId);
+    return pane ? toolClient(origin, cdpToolFetch(pane.page as SeedSession, origin)) : undefined;
+  };
+  let toolAsk = 0;
+  service.setTools({
+    client: toolClientFor,
+    async approve(ask) {
+      const task = `learn-tool:${ask.skill}:${++toolAsk}`;
+      const what = `Run the skill "${ask.title}" in ${ask.app}: ${ask.words}. This changes something in the app, so it needs your approval every time.`;
+      const { decision } = approvals.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-tool", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
+      const d = await Promise.race([decision, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.())]);
+      if (d === "timeout") approvals.cancelTask(task);
+      return d === "approve";
+    },
+  });
   const dir = path.join(stateDir, "learn-api");
   const polls = new Set<ReturnType<typeof setInterval>>();
   void purgeCaptures(dir, now());
@@ -1332,6 +1358,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           return { name: r.skill.name, updated: r.updated === true };
         },
         drop: () => service.drop(w.sessionId),
+      };
+      // R116: the app's own tool of a seed item: a read is called once (read-only, same site, no sign-in); a change is never called here
+      objectives.tool = async (item) => {
+        const client = toolClientFor(w.app.origin, w.paneId);
+        return client ? tryTool(client, item) : undefined;
       };
       return exploreObjectives({ seed: seedsNow.get(w.app.origin) ?? seedStore.load(w.app.origin), features: w.features, surface: objectives, limitMs, now });
     },

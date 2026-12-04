@@ -22,12 +22,25 @@ export interface SeedEvidence {
   text: string;
 }
 
+/** R116: how to reach a seed item through the app's own tool channel (an MCP tool, or a documented API read). Names and example values only. */
+export interface SeedTool {
+  via: "mcp" | "api";
+  /** The path on the app's own site (the MCP endpoint, or the API path itself). */
+  endpoint: string;
+  /** The tool's name (an api read: its path). */
+  name: string;
+  /** Its inputs: the name, whether it is required, and an example the app's own description gave (default, example, one fixed choice). */
+  params: Array<{ name: string; required: boolean; example?: string | number | boolean }>;
+}
+
 export interface SeedItem {
   /** The ability in plain words. */
   name: string;
   /** read = looks at things; change = alters data or settings (needs the owner's approval before it is ever done). */
   kind: SeedKind;
   evidence: SeedEvidence[];
+  /** R116: the app's own tool that does it, when the app has one on its own site. */
+  tool?: SeedTool;
 }
 
 export interface SeedList {
@@ -133,6 +146,25 @@ export interface ToolEntry {
   description: string;
   readOnly?: boolean;
   destructive?: boolean;
+  /** R116: the inputs the tool lists (names, required, an example from its own description). */
+  params?: SeedTool["params"];
+}
+
+/** The inputs of a tool from its JSON schema: names, required, and an example only when the schema itself gives one. Names that look private are dropped with their value. */
+function schemaParams(schema: unknown): SeedTool["params"] {
+  const rec = asRecord(schema);
+  const props = asRecord(rec?.["properties"]);
+  if (!props) return [];
+  const req = new Set(Array.isArray(rec?.["required"]) ? (rec!["required"] as unknown[]).filter((x): x is string => typeof x === "string") : []);
+  const out: SeedTool["params"] = [];
+  for (const [name, def] of Object.entries(props).slice(0, 30)) {
+    if (!/^[A-Za-z_][\w.-]{0,59}$/.test(name)) continue;
+    const d = asRecord(def);
+    const scalar = (v: unknown): string | number | boolean | undefined => (typeof v === "string" && v.length <= 80) || typeof v === "number" || typeof v === "boolean" ? v : undefined;
+    const ex = isPrivate(name) ? undefined : (scalar(d?.["default"]) ?? scalar(d?.["const"]) ?? scalar(Array.isArray(d?.["enum"]) && (d!["enum"] as unknown[]).length === 1 ? (d!["enum"] as unknown[])[0] : undefined) ?? scalar(Array.isArray(d?.["examples"]) ? (d!["examples"] as unknown[])[0] : undefined) ?? scalar(d?.["example"]));
+    out.push({ name, required: req.has(name), ...(ex !== undefined ? { example: ex } : {}) });
+  }
+  return out;
 }
 
 function asRecord(v: unknown): Record<string, unknown> | undefined {
@@ -175,6 +207,7 @@ export function parseToolList(text: string): ToolEntry[] {
       description: typeof r["description"] === "string" ? clip(r["description"] as string, 160) : "",
       ...(ann?.["readOnlyHint"] === true ? { readOnly: true } : {}),
       ...(ann?.["destructiveHint"] === true ? { destructive: true } : {}),
+      params: schemaParams(r["inputSchema"] ?? r["input_schema"]),
     });
   }
   return out;
@@ -184,6 +217,8 @@ export interface ApiEntry {
   method: string;
   path: string;
   summary: string;
+  /** R116: the query inputs the document lists (names, required). */
+  params?: SeedTool["params"];
 }
 
 /** An OpenAPI / Swagger document: one entry per path and method. */
@@ -199,7 +234,12 @@ export function parseOpenApi(text: string): ApiEntry[] {
       const op = asRecord(o[m]);
       if (!op) continue;
       const summary = typeof op["summary"] === "string" ? (op["summary"] as string) : typeof op["operationId"] === "string" ? humanize(op["operationId"] as string) : "";
-      out.push({ method: m.toUpperCase(), path: p, summary: clip(summary, 100) });
+      const plist = (Array.isArray(op["parameters"]) ? (op["parameters"] as unknown[]) : []).flatMap((x) => {
+        const q = asRecord(x);
+        const nm = typeof q?.["name"] === "string" ? (q["name"] as string) : "";
+        return nm !== "" && /^[A-Za-z_][\w.-]{0,59}$/.test(nm) ? [{ name: nm, required: q?.["required"] === true || q?.["in"] === "path" }] : [];
+      });
+      out.push({ method: m.toUpperCase(), path: p, summary: clip(summary, 100), params: plist });
     }
   }
   return out;
@@ -267,19 +307,20 @@ class Collector {
   get capped(): boolean {
     return this.dropped > 0;
   }
-  add(name: string, kind: SeedKind, ev: SeedEvidence, strong = false): void {
+  add(name: string, kind: SeedKind, ev: SeedEvidence, strong = false, tool?: SeedTool): void {
     const k = name.toLowerCase();
     const have = this.map.get(k);
     if (have) {
       if (!have.evidence.some((e) => e.source === ev.source && e.text === ev.text) && have.evidence.length < 4) have.evidence.push(ev);
       if (strong) have.kind = kind;
+      if (tool && !have.tool) have.tool = tool;
       return;
     }
     if (this.map.size >= this.maxItems) {
       this.dropped++;
       return;
     }
-    this.map.set(k, { name, kind, evidence: [ev] });
+    this.map.set(k, { name, kind, evidence: [ev], ...(tool ? { tool } : {}) });
   }
   items(): SeedItem[] {
     return [...this.map.values()];
@@ -426,7 +467,7 @@ export async function collectSeed(probe: SeedProbe, opts: SeedOptions = {}): Pro
     const tools = parseToolList(list.text);
     if (tools.length === 0) continue;
     toolLists++;
-    for (const t of tools) col.add(humanize(t.name), kindOfName(t.name, { ...(t.readOnly ? { readOnly: true } : {}), ...(t.destructive ? { destructive: true } : {}) }), { source: "tool", text: t.description ? `${t.name} (${t.description})` : t.name }, true);
+    for (const t of tools) col.add(humanize(t.name), kindOfName(t.name, { ...(t.readOnly ? { readOnly: true } : {}), ...(t.destructive ? { destructive: true } : {}) }), { source: "tool", text: t.description ? `${t.name} (${t.description})` : t.name }, true, { via: "mcp", endpoint: p, name: t.name, params: t.params ?? [] });
   }
   const apiPaths = uniq(["/openapi.json", "/swagger.json", "/api/openapi.json", "/v3/api-docs", "/api-docs", ...probeRoutes.filter((p) => /openapi|swagger|api-docs/i.test(p))], 8);
   for (const p of apiPaths) {
@@ -439,7 +480,9 @@ export async function collectSeed(probe: SeedProbe, opts: SeedOptions = {}): Pro
     toolLists++;
     for (const e of entries) {
       const name = e.summary !== "" ? e.summary : `${e.method} ${e.path}`;
-      col.add(name, e.method === "GET" ? "read" : "change", { source: "api", text: `${e.method} ${e.path}` }, true);
+      // R116: only a GET with no path variable and no required input can be called on its own; every other entry is a candidate to look at only
+      const callable = e.method === "GET" && !e.path.includes("{") && !(e.params ?? []).some((x) => x.required);
+      col.add(name, e.method === "GET" ? "read" : "change", { source: "api", text: `${e.method} ${e.path}` }, true, callable ? { via: "api", endpoint: e.path, name: e.path, params: e.params ?? [] } : undefined);
     }
   }
 

@@ -277,7 +277,7 @@ export function testsMessage(tests: readonly SkillTestRun[]): string {
 }
 
 /** The plain closing message: what was saved, by name. */
-export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[] }, tests?: readonly SkillTestRun[]): string {
+export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", failed?: string, sweep?: Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; viaTool?: ReadonlyArray<{ name: string; words: string }> }, tests?: readonly SkillTestRun[]): string {
   const lines: string[] = [];
   const said = agentSaid.trim();
   if (said) lines.push(said);
@@ -293,6 +293,11 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
     const left = skippedMessage(sweep.skipped, sweep.timeUp);
     // R115: an objective the app already had a skill for is updated, not added again
     if (sweep.updated && sweep.updated.length > 0) lines.push(`I updated ${sweep.updated.length === 1 ? "one skill I already had" : `${sweep.updated.length} skills I already had`} (same objective, so no copy): ${sweep.updated.join(", ")}.`);
+    // R116: which skills reach the app through its own tools (not clicks), and that a change always asks first
+    if (sweep.viaTool && sweep.viaTool.length > 0) {
+      const asks = sweep.viaTool.filter((v) => /changes something|asks the owner/.test(v.words)).length;
+      lines.push(`${sweep.viaTool.length === 1 ? "One skill uses" : `${sweep.viaTool.length} skills use`} the app's own tools instead of clicks: ${sweep.viaTool.map((v) => v.name).join(", ")}. Skills that only look run without asking${asks > 0 ? `; ${asks === 1 ? "one that changes" : `${asks} that change`} something will ask you first, every time` : ""}.`);
+    }
     lines.push(left ? `${left} Ask me to explore again to cover them.` : "I went through every clickable feature I found; nothing skipped.");
   }
   if (tests && tests.length > 0) lines.push(testsMessage(tests));

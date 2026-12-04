@@ -7,6 +7,7 @@ import { directWords } from "./direct.ts";
 import { checkWords } from "./objective.ts";
 import { applySkillBlanks } from "./params.ts";
 import { testAdvice, testWords } from "./skilltest.ts";
+import { toolStepWords, toolWords } from "./tool_way.ts";
 import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type SkillTest, type StoredSkill } from "./types.ts";
 
 export const LEARNED_PREFIX = "learned-";
@@ -74,7 +75,7 @@ export function stepWords(s: LearnStep): string {
 export function buildSkillText(data: LearnedSkillData, opts: { version?: string } = {}): string {
   const title = titleOf(data.app, data.name);
   const description = `Learned by watching the owner: ${title}. Steps are replayed on ${data.app.origin}; targets are found by role and name first.`;
-  const words = data.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n");
+  const words = data.steps.length === 0 && data.tool ? data.tool.steps.map((s, i) => `${i + 1}. ${toolStepWords(s)}`).join("\n") : data.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n");
   const runLine = `Run it by name ("${data.name}") with the learn API (POST /mission/api/learn/run), or do the steps below with pane_act: pane_snapshot first, click each target by its name (text), type, press and scroll as listed.`;
   return [
     "---",
@@ -96,6 +97,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "",
     ...(data.goal ? [...goalLines(data.goal), ""] : []),
     ...(data.inputs?.length ? [`Inputs: ${data.inputs.map((i) => `${i.name} (example: ${q(i.example)})`).join(", ")}`, ""] : []),
+    ...(data.tool ? [toolLine(data.tool), ""] : []),
     ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
     ...(versionLine(data) ? [versionLine(data)!, ""] : []),
     ...(data.test ? [testLine(data.test), ""] : []),
@@ -124,6 +126,11 @@ function goalLines(g: NonNullable<LearnedSkillData["goal"]>): string[] {
   ];
 }
 
+/** R116: the line that says the skill uses the app's own tool first, and which steps look and which change. */
+export function toolLine(way: NonNullable<LearnedSkillData["tool"]>): string {
+  return `Tool way: ${toolWords(way)}. A run does this first (same site only, no sign-in sent); a step that changes something asks the owner before it is called.${way.steps.length > 0 ? ` Steps: ${way.steps.map((s) => `${s.tool} [${s.kind}]`).join(", ")}.` : ""}`;
+}
+
 /** D97: the line that says the steps were repaired by the agent (version 2 and up), and where the replaced version is kept. */
 function versionLine(d: LearnedSkillData): string | undefined {
   const v = d.steps_version;
@@ -131,7 +138,7 @@ function versionLine(d: LearnedSkillData): string | undefined {
   return `Steps version: ${v}.${d.repaired ? ` Updated ${d.repaired.at.slice(0, 10)} by the agent: ${d.repaired.why}.` : ""} The steps before are kept in references/steps-v${v - 1}.json.`;
 }
 
-const stepList = (d: LearnedSkillData): string => d.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n") || "(no steps)";
+const stepList = (d: LearnedSkillData): string => (d.steps.length === 0 && d.tool ? d.tool.steps.map((s, i) => `${i + 1}. ${toolStepWords(s)}`).join("\n") : d.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n")) || "(no steps)";
 
 /**
  * D97: the skill file after a repair: the machine steps and the step list replaced, the end state line and the version and test run
@@ -151,8 +158,8 @@ export function repairedText(text: string, from: LearnedSkillData, to: LearnedSk
   }
   // R115: the goal lines follow the new goal (an updated objective has a new done-check)
   if (from.goal && to.goal && goalLines(from.goal).join("\n") !== goalLines(to.goal).join("\n")) t = once(t, goalLines(from.goal).join("\n"), goalLines(to.goal).join("\n")) ?? t;
-  t = t.replace(/^Direct way: .*\n\n/m, "").replace(/^Steps version: .*\n\n/m, "").replace(/^Test run: .*\n\n/m, "");
-  const lines = [versionLine(to), to.test ? testLine(to.test) : undefined].filter((x): x is string => !!x).map((x) => `${x}\n\n`).join("");
+  t = t.replace(/^Tool way: .*\n\n/m, "").replace(/^Direct way: .*\n\n/m, "").replace(/^Steps version: .*\n\n/m, "").replace(/^Test run: .*\n\n/m, "");
+  const lines = [to.tool ? toolLine(to.tool) : undefined, versionLine(to), to.test ? testLine(to.test) : undefined].filter((x): x is string => !!x).map((x) => `${x}\n\n`).join("");
   return once(t, "## Steps\n", `${lines}## Steps\n`) ?? t;
 }
 
@@ -263,6 +270,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     ...(data.inputs?.length ? { inputs: data.inputs } : {}),
     ...(data.test ? { test: data.test } : {}),
     ...(data.aliases?.length ? { aliases: data.aliases } : {}),
+    ...(data.tool ? { uses_tool: true, tool_words: toolWords(data.tool) } : {}),
     test_words: testWords(data.test),
     ...(s.updated_at ? { updated_at: s.updated_at } : {}),
   };

@@ -13,6 +13,9 @@ const RISKY_WORDS = /\b(save|saves|saved|send|sends|submit|buy|pay|purchase|dele
 
 /** The reason this skill must not be test-run, or null when it is safe to run. */
 export function unsafeReason(data: LearnedSkillData): string | null {
+  // R116: a tool that changes something is never called by a test run (it asks the owner at a real run)
+  const change = data.tool?.steps.find((s) => s.kind !== "read");
+  if (change) return `uses the app's tool "${change.tool}" that may change data`;
   const names: string[] = [data.name, data.goal?.text ?? ""];
   for (const s of data.steps) {
     if (s.kind === "type") {
