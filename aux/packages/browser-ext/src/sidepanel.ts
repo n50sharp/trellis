@@ -266,9 +266,18 @@ async function refreshLearnStatus(): Promise<void> {
   }
 }
 
+/** D79: the node sends an approval's timeout as `deadline`, while sidepanel_api's `approvalNote` reads `expires_at`. */
+export function withApprovalDeadlines(messages: AssistChatMessage[]): AssistChatMessage[] {
+  return messages.map((m) => {
+    const a = m.approval as (AssistChatMessage["approval"] & { deadline?: string }) | undefined;
+    if (!a || a.expires_at || !a.deadline) return m;
+    return { ...m, approval: { ...a, expires_at: a.deadline } };
+  });
+}
+
 function renderChat(): void {
   chatLog.textContent = "";
-  const items = buildChatItems(chatMessages, { thinking: waiting || remoteWorking, deciding });
+  const items = buildChatItems(withApprovalDeadlines(chatMessages), { thinking: waiting || remoteWorking, deciding });
   if (items.length === 0) {
     const welcome = el("div", "assist-msg assist-msg-agent");
     welcome.append(el("p", "assist-msg-text", "Attach a tab and ask me to read or act on it."));
@@ -322,7 +331,8 @@ async function decideApprovalInChat(requestId: string, decision: "approve" | "de
 function applyPoll(view: { messages: AssistChatMessage[]; working: boolean }): void {
   const r = mergeAssistPoll(chatMessages, view, waiting);
   chatMessages = r.messages;
-  if (r.changed || r.working !== remoteWorking) {
+  const hasPending = chatMessages.some((m) => m.approval?.state === "pending");
+  if (r.changed || r.working !== remoteWorking || hasPending) {
     remoteWorking = r.working;
     renderChat();
   }

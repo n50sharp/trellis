@@ -499,7 +499,17 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         } finally {
           asking--;
         }
-        return json(res, 200, { msg_id: `m-${Date.now()}`, say, patch: null }), true;
+        // D85: return the history row's msg_id so the panel's poll matches the POST reply instead of adding it twice.
+        const hist = deps.chat.history();
+        let msgId = `m-${Date.now()}`;
+        for (let i = hist.length - 1; i >= 0; i--) {
+          const row = hist[i]!;
+          if (row.role === "agent" && row.text === say && !row.approval) {
+            msgId = row.msg_id;
+            break;
+          }
+        }
+        return json(res, 200, { msg_id: msgId, say, patch: null }), true;
       }
       if (p === "/ops/setup/provider" && m === "GET") {
         const reqProvider = new URL(req.url ?? "/", "http://x").searchParams.get("provider")?.trim() ?? "";

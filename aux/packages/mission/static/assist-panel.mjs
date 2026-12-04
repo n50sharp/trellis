@@ -808,6 +808,34 @@ export function mountAssist(el, opts = {}) {
     }
   }
 
+  /**
+   * D85: returns the existing agent message for the same question turn if one already has `text`.
+   * `question` is the preceding owner message (by msg_id or text) or null if before any owner message.
+   */
+  function findAgentReplyForQuestion(list, text, question) {
+    if (typeof text !== "string") return null;
+    let start = 0;
+    if (question) {
+      let qIdx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const x = list[i];
+        if (x?.role !== "owner") continue;
+        if ((question.msg_id && x.msg_id === question.msg_id) || x.text === question.text) {
+          qIdx = i;
+          break;
+        }
+      }
+      if (qIdx < 0) return null;
+      start = qIdx + 1;
+    }
+    for (let i = start; i < list.length; i++) {
+      const x = list[i];
+      if (x?.role === "owner") break;
+      if (x?.role === "agent" && !x.approval && x.text === text) return x;
+    }
+    return null;
+  }
+
   /** Takes the approval messages of the server history into the log (new ones added, known ones updated). */
   async function applyAssistPoll(data) {
     if (closed) return;
@@ -825,12 +853,22 @@ export function mountAssist(el, opts = {}) {
       if (data && "tool" in data) emitToolStatus(data.tool);
       // R44: lines another screen (or the agent) added show here without a reload; ours keep their place
       const rest = Array.isArray(data?.messages) ? data.messages.filter((m) => m?.msg_id && !m.approval) : [];
+      let lastOwner = null;
       for (const m of rest) {
+        if (m.role === "owner") lastOwner = m;
         if (messages.some((x) => x.msg_id === m.msg_id)) continue;
         const mine = m.role === "owner" ? messages.find((x) => String(x.msg_id).startsWith("local-") && x.text === m.text) : null;
         if (mine) {
           mine.msg_id = m.msg_id;
+          if (m.at) mine.at = m.at;
           continue;
+        }
+        if (m.role === "agent") {
+          const dup = findAgentReplyForQuestion(messages, m.text, lastOwner);
+          if (dup) {
+            dup.msg_id = m.msg_id;
+            continue;
+          }
         }
         messages.push(m);
         changed = true;
@@ -1480,7 +1518,8 @@ export function mountAssist(el, opts = {}) {
     waiting = true;
     emitAgentBusy(true);
     errorLine.textContent = "";
-    messages.push({ msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), at: new Date().toISOString() });
+    const ownerMsg = { msg_id: `local-${Date.now()}`, role: "owner", text, ...(spoken ? { spoken: true } : {}), at: new Date().toISOString() };
+    messages.push(ownerMsg);
     setStatus("wait");
     draw();
     schedulePoll();
@@ -1545,7 +1584,7 @@ export function mountAssist(el, opts = {}) {
       const replyId = data?.msg_id ?? `agent-${Date.now()}`;
       const replyText = data?.say ?? "";
       // a poll may have brought this reply in already (another screen's poll or ours)
-      if (!messages.some((m) => m.msg_id === replyId)) {
+      if (!messages.some((m) => m.msg_id === replyId) && !findAgentReplyForQuestion(messages, replyText, ownerMsg)) {
         messages.push({
           msg_id: replyId,
           role: "agent",
