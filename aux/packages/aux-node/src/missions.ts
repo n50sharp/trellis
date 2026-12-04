@@ -15,6 +15,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
+import os from "node:os";
 import path from "node:path";
 
 import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
@@ -32,6 +33,8 @@ import { GoalJudge, JUDGE_EVENT_KINDS, handleJudgeHttp, judgeMission } from "../
 import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import { REASON_OFFLINE, degraded } from "../../mission/src/degraded.ts";
 import { createOps } from "../../mission/src/ops/index.ts";
+import { setCleanupMinion, setCleanupOut } from "./cleanup_hook.ts";
+import { cleanupBusHandlers, createCleanupMinion, createCleanupRemote, createNodeCleanup, type NodeCleanup, type NodePane } from "../../mission/src/cleanup/index.ts";
 import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { endedMissionOf, wireTrustOverlord } from "./wire_trust_overlord.ts";
@@ -42,7 +45,7 @@ import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { planningFleetStatus } from "./plan_self.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { wireVoiceOverlord } from "./wire_voice.ts";
-import { planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
+import { onlineMinions, planEdit, missionStart, planMission, takeWork as takeWorkTask } from "../../mission/src/plan/index.ts";
 import type { WorkRequest } from "../../mission/src/assist/index.ts";
 import { postMissionChatLine } from "../../mission/src/assist/index.ts";
 import { APPROVAL_REFUSAL, blockOf, continueBlocked, continueText, stopReason, type BlockedTask, type MissionBlock } from "../../mission/src/plan/resume.ts";
@@ -97,6 +100,8 @@ export interface MissionsContext {
   appHost?: AppHost;
   /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here (card t_b0b0a212). */
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
+  /** R111: how long the overlord waits for a minion's clean-up answer (default 15 s; tests shorten it). */
+  cleanupTimeoutMs?: number;
   /** Overlord: its own Windows desktop (a getter), so the owner's Open app can start a desktop app on the main machine (R81). */
   localDesktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** The tabs the owner attached from his own Chrome on this node (browser extension); Agent Chat lists them (card t_67ea0d28). */
@@ -132,6 +137,10 @@ export interface MissionsHandle {
   judge?: GoalJudge;
   /** Overlord: serves the kanban, chat and judge routes; false when the path is not one of them. */
   http?(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean>;
+  /** R111: agent bus handlers `cleanup.list` / `cleanup.clean` (the agent tool `cleanup`); the node merges them into its bus handlers. */
+  busHandlers?: Record<string, (agent: string, params: unknown) => Promise<unknown>>;
+  /** R111: this node's leftovers finder, service and sweeper. */
+  cleanup?: NodeCleanup;
   /** Overlord: the real service behind the /mission/ web router (list, create, plan, plan edit, start). */
   web?: MissionWebService;
   /** Overlord: reads new ledger events into every projection. */
@@ -286,6 +295,54 @@ function localMissionRunner(
   return { runner, hook, handlers, cancelTask, stop: () => (unhook(), unEnded(), unMode()) };
 }
 
+/**
+ * R111: this node's leftovers finder, clean-up service and 10-minute sweeper over its real pane list (and, on the
+ * overlord, the kanban cards). Dead references clear by themselves on start and every 10 minutes; a live app closes
+ * only through the service, on the owner's yes.
+ */
+function bindCleanup(
+  ctx: MissionsContext,
+  extra: Pick<Parameters<typeof createNodeCleanup>[0], "missionRunning" | "missionName" | "cards" | "clearCardPane">,
+  onError: (err: unknown) => void,
+): NodeCleanup {
+  const ctl = ctx.localPanes as unknown as { list?: () => Array<Record<string, unknown>>; close(id: string, reason: string): Promise<void> } | null | undefined;
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+  const panes = (): NodePane[] => {
+    const out = new Map<string, NodePane>();
+    for (const p of ctl?.list?.() ?? []) {
+      const pane_id = str(p["pane_id"]);
+      if (!pane_id) continue;
+      const row: NodePane = { pane_id };
+      for (const k of ["source", "opened_by", "mission_id", "mission_name", "app", "title"] as const) {
+        const v = str(p[k]);
+        if (v) row[k] = v;
+      }
+      out.set(pane_id, row);
+    }
+    for (const t of ctx.browserTabs?.() ?? []) if (!out.has(t.pane_id)) out.set(t.pane_id, { pane_id: t.pane_id, source: "browser_ext", app: t.app, title: t.title });
+    return [...out.values()];
+  };
+  // Every clear is recorded with who and when in <state>/cleanup-log.jsonl (the ledger only takes the kinds in schema/v1/events.json).
+  const logFile = ctx.stateDir ? path.join(ctx.stateDir, "cleanup-log.jsonl") : null;
+  const record = (r: unknown): void => {
+    if (!logFile) return;
+    try {
+      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.appendFileSync(logFile, `${JSON.stringify(r)}\n`);
+    } catch (err) {
+      onError(err);
+    }
+  };
+  return createNodeCleanup({
+    machine: os.hostname() || "this machine",
+    panes,
+    ...(ctl ? { closePane: (id, reason) => ctl.close(id, reason) } : {}),
+    record,
+    ...extra,
+    onError,
+  });
+}
+
 function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
   const local = localMissionRunner(ctx, port, config, onError, ledgerFirstSender(port, onError));
   const { runner, hook, handlers } = local;
@@ -293,14 +350,32 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
     runner.steer(d.envelope.payload as never).catch(onError);
   });
   setLocalSteer((p) => runner.steer(p as never)); // the minion page's Talk to picker steers its own tasks through this
+  // R111: a minion cannot tell whether a mission ended, so the overlord says which missions are not finished with every clean-up
+  // request (mission/src/cleanup/remote.ts). Until it has, no mission's app is called finished; the apps the owner opened and the
+  // tabs he attached are listed and closed only when named. The overlord asks over terminal.run (command cleanup_op).
+  let unfinished: Set<string> | null = null;
+  const cleanup = bindCleanup(ctx, { missionRunning: (id) => (unfinished === null ? true : id ? unfinished.has(id) : unfinished.size > 0) }, onError);
+  const cleanupMinion = createCleanupMinion({
+    local: cleanup.local,
+    panes: () => cleanup.livePaneIds(),
+    setUnfinished: (ids) => { unfinished = ids ? new Set(ids) : null; },
+    send: (kind, payload) => port.call("fleet.send", { kind, payload }),
+    onError,
+  });
+  // wire_ui_minion.ts owns the terminal.run subscription and hands the clean-up questions over (cleanup_hook.ts).
+  const unCleanupRun = setCleanupMinion({ handle: (payload) => cleanupMinion.handle(payload) });
   return {
     role,
     handlers,
+    busHandlers: cleanupBusHandlers(cleanup.service),
+    cleanup,
     runner,
     hook,
     poll: async () => {},
     degradedTick: async () => {},
     async close() {
+      cleanup.stop();
+      unCleanupRun();
       setLocalSteer(null);
       local.stop();
       unsteer();
@@ -349,6 +424,14 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     missionStore.stmt("UPDATE mission_task_states SET final = 1 WHERE task_id = ? AND state = 'blocked'").run(task_id);
   };
   const projection = new KanbanProjection();
+  // R111: card window ids Kheira's clean-up dropped stay dropped after a restart (the ledger replay would bring them back).
+  const clearedFile = ctx.stateDir ? path.join(ctx.stateDir, "cleared-card-panes.json") : null;
+  if (clearedFile) {
+    try {
+      const v = JSON.parse(fs.readFileSync(clearedFile, "utf8")) as unknown;
+      if (Array.isArray(v)) projection.restoreClearedPanes(v.filter((x): x is string => typeof x === "string"));
+    } catch { /* first run */ }
+  }
   const kanban = createKanbanHandler({ projection });
   // Alert rows (E29 notifications, decision 8): kept in memory for reads, written as a `notification` ledger
   // event on the overlord (replayed into memory on restart), and an open row holds its task's card in Needs you.
@@ -737,6 +820,67 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     },
   };
 
+  // R111: the leftovers finder, the clean-up service behind GET /mission/api/leftovers and POST .../clean, the agent bus
+  // handlers, and the sweeper (on start and every 10 minutes): a done mission card whose window is gone clears by itself.
+  // A mission is finished only when it is done, failed, archived or gone: planned, running, blocked and judging ones still use their windows.
+  const unfinishedMissions = (): string[] => missions.list({}).missions.filter((m) => m.state !== "done" && m.state !== "failed").map((m) => m.mission_id);
+  const selfNode = async (): Promise<string> => {
+    const st = (await port.call("fleet.status", {}).catch(() => null)) as { node_id?: unknown } | null;
+    if (typeof st?.node_id === "string" && st.node_id) return st.node_id;
+    const hello = (await port.hello().catch(() => undefined)) as { node_id?: unknown } | undefined;
+    return typeof hello?.node_id === "string" ? hello.node_id : "";
+  };
+  // The other machines answer for themselves over the fleet channel the pane actions already use (mission/src/cleanup/remote.ts).
+  const remote = createCleanupRemote({
+    send: (node, payload) => port.call("fleet.send", { kind: "terminal.run", to: node, payload }),
+    unfinished: unfinishedMissions,
+    ...(ctx.cleanupTimeoutMs ? { timeoutMs: ctx.cleanupTimeoutMs } : {}),
+    machines: async () => {
+      const me = await selfNode();
+      const online = onlineMinions(await port.call("fleet.status", {})).filter((m) => m.node_id !== me);
+      const label = (m: { node_id: string; name?: string }, dup: boolean): string => `${(m.name || m.node_id).replace(/:/g, "-")}${dup ? ` (${m.node_id})` : ""}`;
+      return online.map((m) => ({ node: m.node_id, label: label(m, online.filter((o) => (o.name || o.node_id) === (m.name || m.node_id)).length > 1) }));
+    },
+  });
+  // wire_ui_overlord.ts owns the terminal.out subscription and hands the minions' clean-up answers over (cleanup_hook.ts).
+  const unsubCleanupOut = setCleanupOut((payload, from) => remote.onOut(payload, from));
+  const cleanup = bindCleanup(
+    ctx,
+    {
+      missionRunning: (id) => (id ? unfinishedMissions().includes(id) : unfinishedMissions().length > 0),
+      missionName: (id) => (missions.list({ includeArchived: true }).missions.find((m) => m.mission_id === id) as { name?: string } | undefined)?.name,
+      // A card's window is judged on the machine it belongs to: this machine's own list for a card of the main machine, the
+      // minion's own list for a minion's card (a minion that does not answer, or a card with no machine, is never judged).
+      cards: async () => {
+        const refs = projection.paneRefs();
+        const open = new Set(unfinishedMissions());
+        const me = refs.some((r) => !open.has(r.mission_id)) ? await selfNode() : "";
+        const lives = new Map<string, Promise<Set<string> | null>>();
+        return Promise.all(
+          refs.map(async (r) => {
+            const base = { task_id: r.task_id, mission_id: r.mission_id, pane_id: r.pane_id };
+            if (open.has(r.mission_id)) return base; // still in use: never judged (the finder ignores a card of an unfinished mission)
+            if (!r.minion) return { ...base, pane_live: null };
+            if (me && r.minion === me) return base;
+            if (!lives.has(r.minion)) lives.set(r.minion, remote.livePanes(r.minion));
+            const live = await lives.get(r.minion)!;
+            return { ...base, pane_live: live ? live.has(r.pane_id) : null };
+          }),
+        );
+      },
+      remotes: () => remote.remotes(),
+      clearCardPane: (task_id) => {
+        if (!projection.clearPaneRef(task_id)) return;
+        if (!clearedFile) return;
+        fs.mkdirSync(path.dirname(clearedFile), { recursive: true });
+        fs.writeFileSync(`${clearedFile}.tmp`, JSON.stringify(projection.clearedPaneRefs()));
+        fs.renameSync(`${clearedFile}.tmp`, clearedFile);
+      },
+    },
+    onError,
+  );
+  web.cleanup = cleanup.service;
+
   const runJudge = (mission_id: string) => {
     const runTurn = ctx.runTurn;
     if (!runTurn) return;
@@ -884,9 +1028,17 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (m.state === "judging") await judge.finishByItself(m.mission_id).catch(onError);
     }
   };
+  // R111: the sweep on start runs before the first read of the ledger, when no card is known yet; run it once more right after.
+  let cleanedAfterFirstRead = false;
+  const sweepLeftoversOnce = async () => {
+    if (cleanedAfterFirstRead) return;
+    cleanedAfterFirstRead = true;
+    await cleanup.local.sweep().catch(onError);
+  };
   const poll = (): Promise<void> => {
     polling ??= pollOnce()
       .then(sweepStuckJudging)
+      .then(sweepLeftoversOnce)
       .catch(onError)
       .finally(() => {
         polling = null;
@@ -956,6 +1108,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     chat,
     judge,
     web,
+    busHandlers: cleanupBusHandlers(cleanup.service),
+    cleanup,
     async http(req, res) {
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
@@ -968,6 +1122,9 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     poll,
     degradedTick,
     async close() {
+      cleanup.stop();
+      unsubCleanupOut();
+      remote.dispose();
       local?.stop();
       clearInterval(timer);
       unsub();

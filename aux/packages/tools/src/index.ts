@@ -7,6 +7,7 @@ import { fileTools } from "./files.ts";
 import { terminalTools } from "./terminal.ts";
 import { webTools } from "./web.ts";
 import { planningTools } from "./planning.ts";
+import { cleanupTools } from "./cleanup.ts";
 
 export const PACKAGE = "@trellis/tools";
 
@@ -36,8 +37,11 @@ export function builtinTools(): ToolSpec[] {
 export function createDefaultRegistry(): Registry {
   const r = new Registry();
   for (const t of builtinTools()) r.register(t);
+  // R111: `cleanup` is in the 'cleanup' toolset only (agents opt in), not a built-in; without a core service it answers E_UNAVAILABLE.
+  for (const t of cleanupTools) r.register(t);
   return r;
 }
 export { createExecuteCodeTool, executeCode, codeExecTools, CODE_EXEC_TOOLSET, CODE_EXEC_DEFAULT_MS, CODE_EXEC_MAX_MS, CODE_EXEC_MAX_TOOL_CALLS, type CodeExecDeps, type CodeExecToolResult, type CodeLanguage, type ExecuteCodeArgs } from "./code_exec.ts";
 export { createDelegateTaskTool, delegateTask, delegateTools, DELEGATE_TOOLSET, DELEGATE_MAX_CHILDREN, DELEGATE_MAX_DEPTH, DELEGATE_TIMEOUT_MS, type DelegateChildResult, type DelegateDeps, type DelegateSubTask, type DelegateTaskArgs } from "./delegate.ts";
 export { trellisRestart, restartTools, hasRestartCore, type RestartToolCore, type TrellisRestartArgs } from "./restart.ts";
+export { cleanupTool, cleanupTools, CLEANUP_TOOLSET, type CleanupToolCore, type CleanupArgs, type LeftoverView, type LeftoversReportView, type CleanReportView } from "./cleanup.ts";

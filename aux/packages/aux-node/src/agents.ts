@@ -107,7 +107,15 @@ export interface AgentManagerOptions {
 }
 
 /** Agent bus methods served by node services through AgentManagerOptions.busExtensions. */
-export const BUS_EXTENSION_METHODS = ["change.propose", "exec_approval.notice", "exec_approval.watch", "exec_approval.unwatch"] as const;
+export const BUS_EXTENSION_METHODS = [
+  "change.propose",
+  "exec_approval.notice",
+  "exec_approval.watch",
+  "exec_approval.unwatch",
+  // R111: the agent tool `cleanup` (agent-runtime loop.ts busCall) reaches the node's clean-up through these two
+  "cleanup.list",
+  "cleanup.clean",
+] as const;
 
 function callCore<R>(
   core: CoreClient,

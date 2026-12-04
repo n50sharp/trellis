@@ -59,6 +59,7 @@ import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "./version.ts";
 import { nodeContextMeter, type ContextMeterPort } from "./context_meter.ts";
 import { sendStaticFile } from "./static_send.ts";
+import type { LeftoversService } from "../cleanup/types.ts";
 
 const FLOW_PAGES: Record<string, string> = {
   welcome: "/mission/static/welcome.html",
@@ -545,6 +546,37 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           return true;
         }
         sendJson(res, 200, { used: usage.used, budget: usage.budget, window: usage.window, model: usage.model });
+        return true;
+      }
+
+      // R111 (Kheira v1.0.4): leftovers for the agent tool `cleanup` (no page button). GET lists them grouped by machine;
+      // POST /clean clears the given ids (dead references freely; a live app only with `approved`; an app the owner opened
+      // or a tab he attached only when its id is also in `named`). Bound late on the service as `cleanup`, like `selection`.
+      if (pathname === "/mission/api/leftovers" || pathname === "/mission/api/leftovers/clean") {
+        const cleanup = ((options.getService ? options.getService() : currentService) as { cleanup?: LeftoversService } | undefined)?.cleanup;
+        if (!cleanup) {
+          sendError(res, 503, "E_UNAVAILABLE", "clean-up is not available on this node");
+          return true;
+        }
+        if (pathname === "/mission/api/leftovers") {
+          if (method !== "GET") {
+            sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+            return true;
+          }
+          sendJson(res, 200, await cleanup.list());
+          return true;
+        }
+        if (method !== "POST") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        const body = await readJsonBody(req);
+        const ids = asStringList(body.ids, "ids");
+        if (!ids || ids.length === 0) {
+          throw new MissionWebError("E_BAD_REQUEST", "ids must list at least one leftover to clear");
+        }
+        const named = asStringList(body.named, "named");
+        sendJson(res, 200, await cleanup.clean({ ids, by: actor, approved: body.approved === true, ...(named ? { named } : {}) }));
         return true;
       }
 

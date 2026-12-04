@@ -4,6 +4,7 @@
 
 import type { MissionState } from "../index.ts";
 import type { MissionBlock } from "../plan/resume.ts";
+import type { LeftoversService } from "../cleanup/types.ts";
 
 export type { MissionBlock } from "../plan/resume.ts";
 
@@ -198,6 +199,8 @@ export interface MissionWebService {
   deleteMission?(missionId: string, actor?: string): Promise<DeleteMissionResult> | DeleteMissionResult;
   /** R71: "Delete all archived" (POST /mission/api/missions/delete-archived). */
   deleteArchivedMissions?(actor?: string): Promise<DeleteArchivedResult> | DeleteArchivedResult;
+  /** R111: leftovers for the agent tool `cleanup` (GET /mission/api/leftovers, POST /mission/api/leftovers/clean); bound late by the node. */
+  cleanup?: LeftoversService;
 }
 
 export class MissionWebError extends Error {

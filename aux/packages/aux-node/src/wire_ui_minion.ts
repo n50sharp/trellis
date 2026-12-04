@@ -30,6 +30,8 @@ import { cleanReply } from "../../agent-runtime/src/reply_clean.ts";
 import { applyNamePrefix, readAgentName } from "../../agent-runtime/src/default_rules.ts";
 import { createAgentTurnMinion } from "./minion_chat.ts";
 import { createPaneOpMinion, type PaneOpPanes } from "./pane_route.ts";
+import { cleanupMinionHook } from "./cleanup_hook.ts";
+import { isCleanupOp } from "../../mission/src/cleanup/remote.ts";
 import { nodeBrowserExt } from "./browser_ext.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
@@ -261,6 +263,11 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     }
     if (paneOp.handles(d.envelope.payload)) {
       paneOp.handle(d.envelope.payload).catch(deps.onError);
+      return;
+    }
+    // R111: the overlord's clean-up question rides terminal.run too; missions.ts answers it (cleanup_hook.ts), here it is never run as a command
+    if (isCleanupOp(d.envelope.payload)) {
+      cleanupMinionHook()?.handle(d.envelope.payload).catch(deps.onError);
       return;
     }
     // the owner's "Open app..." rides terminal.run too (no new fleet kind): it is never a command

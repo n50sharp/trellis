@@ -48,7 +48,7 @@ import {
   type ViewItem,
 } from "@trellis/context";
 import { createAgentFiles, runCuratorIfDue, skillIndex, slashSkill, type Notes, type SkillStore } from "@trellis/skills";
-import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
+import { createDefaultRegistry, createModelVisionBackend, isClarifyResult, ToolError, visionTools, missionTools, MISSION_TOOLSET, type MissionTurnContext, type CleanupToolCore, type GuardNotice, type PaneToolHost, type Registry, type ToolContext, type ToolCore } from "@trellis/tools";
 import { askOwnerToRun, OWNER_ASK_WAIT_MS } from "@trellis/tools";
 import { createExecuteCodeTool } from "../../tools/src/code_exec.ts";
 import { createDelegateTaskTool } from "../../tools/src/delegate.ts";
@@ -880,6 +880,9 @@ export class AgentRuntime {
         policyDecide: (req) => this.core.policyDecide(req) as ReturnType<NonNullable<ToolCore["policyDecide"]>>,
         // D14: a terminal command the core answers `ask` waits for the owner's Approve / Deny in the chat.
         approveExec: (r) => this.askOwnerToRun(sessionId, r),
+        // R111: the `cleanup` tool lists and clears leftovers through the node's bus handlers (cleanup.list / cleanup.clean); a node without them answers E_UNAVAILABLE.
+        cleanupList: () => busCall(this.bus, "cleanup.list", {}, 30_000),
+        cleanupClean: (r) => busCall(this.bus, "cleanup.clean", { ids: r.ids, ...(r.approved ? { approved: true } : {}), ...(r.named ? { named: r.named } : {}) }, 120_000),
         // core blob.put (agent permission G): finding evidence and cut tool results.
         blobPut: (data, o) =>
           paneCoreFrom(this.core).call("blob.put", {
@@ -891,7 +894,7 @@ export class AgentRuntime {
           (await this.core.ledgerAppend(
             events.map((e) => ({ ...e, agent_id: this.agentId, session_id: e.session_id ?? null, turn_id: e.turn_id ?? null, sensitivity: "internal" })) as never,
           )) as Array<{ event_id?: string }>,
-      },
+      } as ToolCore & CleanupToolCore,
       onGuardNotice(notice) {
         if (toolCtxState.onGuardNotice) {
           toolCtxState.onGuardNotice(notice);

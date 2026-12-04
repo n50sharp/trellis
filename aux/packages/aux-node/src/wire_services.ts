@@ -440,7 +440,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missions,
     learnOps,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}) },
-    busHandlers: { ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}) },
+    busHandlers: { ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}) },
     async close() {
       unbindTabs();
       await learn?.api.stopAll("node_stop").catch(() => 0);

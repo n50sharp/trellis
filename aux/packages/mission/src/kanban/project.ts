@@ -164,6 +164,32 @@ export class KanbanProjection {
     return t?.mission_id ?? null;
   }
 
+  /** R111: `<task_id> <pane_id>` pairs Kheira's clean-up dropped (a window that is gone). The node keeps them in a file and reloads them here before replaying the ledger. */
+  private readonly clearedPanes = new Set<string>();
+
+  /** R111: every card that still carries a window id, with the machine (node id) the window belongs to; the leftovers finder checks each against that machine's windows. */
+  paneRefs(): Array<{ task_id: string; mission_id: string; pane_id: string; minion: string | null }> {
+    return [...this.tasks.values()].flatMap((t) => (t.pane_id && !this.clearedPanes.has(`${t.task_id} ${t.pane_id}`) ? [{ task_id: t.task_id, mission_id: t.mission_id, pane_id: t.pane_id, minion: this.minionOf(t) }] : []));
+  }
+
+  /** R111: drop the card's window id for good (Kheira's clean-up). Returns false when the card has none. */
+  clearPaneRef(task_id: string): boolean {
+    const t = this.tasks.get(task_id);
+    if (!t?.pane_id || this.clearedPanes.has(`${t.task_id} ${t.pane_id}`)) return false;
+    this.clearedPanes.add(`${t.task_id} ${t.pane_id}`);
+    this.emit(t.mission_id);
+    return true;
+  }
+
+  /** R111: restore the pairs a previous run cleared (call before replaying the ledger). */
+  restoreClearedPanes(pairs: Iterable<string>): void {
+    for (const k of pairs) this.clearedPanes.add(k);
+  }
+
+  clearedPaneRefs(): string[] {
+    return [...this.clearedPanes];
+  }
+
   /** Fold one ledger event. Returns the mission id whose board changed, or null. Never throws on bad payloads. */
   apply(ev: KanbanEvent): string | null {
     const p = ev.payload;
@@ -327,7 +353,7 @@ export class KanbanProjection {
     };
     if (t.block_reason !== undefined && t.state === "blocked") card.block_reason = t.block_reason;
     if (t.block_detail !== undefined && t.state === "blocked") card.block_detail = t.block_detail;
-    if (t.pane_id) card.pane_id = t.pane_id;
+    if (t.pane_id && !this.clearedPanes.has(`${t.task_id} ${t.pane_id}`)) card.pane_id = t.pane_id;
     if (msg_id !== undefined && column === "needs_you") card.msg_id = msg_id;
     return { column, card };
   }

@@ -27,6 +27,7 @@ import type { RunTurnFn } from "../../mission/src/plan/index.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
+import { cleanupOutHook } from "./cleanup_hook.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
@@ -573,6 +574,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       return;
     }
     if (agentTurn.onOut(d.envelope.payload, d.from)) return;
+    if ((po as { cleanup_result?: unknown } | null)?.cleanup_result !== undefined) { // R111: missions.ts takes the minion's clean-up answers (cleanup_hook.ts)
+      cleanupOutHook()?.(d.envelope.payload, d.from || d.envelope.sender);
+      return;
+    }
     if (po?.pane_op_result !== undefined) {
       const w = typeof po.request_id === "string" ? paneOpPending.get(po.request_id) : undefined;
       if (w && (!d.from || d.from === w.node)) { paneOpPending.delete(po.request_id as string); w.resolve(po.pane_op_result); }

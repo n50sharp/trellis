@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
  * vision_analyze (R24 C1), "mcp" holds the tools of the servers in <config>/mcp.toml (none when the file is absent).
  */
 export const DEFAULT_AGENT_TOOLSETS: readonly string[] = Object.freeze([
-  "memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal", "vision", "mcp", "code_exec", "delegate", "restart",
+  "memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal", "vision", "mcp", "code_exec", "delegate", "restart", "cleanup",
 ]);
 
 /** `toolsets = [...]` line text for a new profile. */
