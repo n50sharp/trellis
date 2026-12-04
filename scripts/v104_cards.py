@@ -150,6 +150,30 @@ CARDS = [
          "unit tests in a subagent as your brief says."],
   test="installed app window reported late still attaches on first open; minion chat turn records one shadow decision",
   out="everything else; any change on effibit01 or ryzen."),
+ dict(key="cleanup", who="t3-claude", pts=5, after=["pageui"],
+  title="R111 (Kheira v1.0.4): Kheira clears its own leftovers; Clean up on the pages; agents clean up when asked",
+  owns=[f"{P}/mission/src/cleanup/**", f"{P}/mission/src/web/routes.ts", f"{P}/mission/src/web/types.ts", f"{P}/mission/src/web/*.test.ts",
+        f"{P}/tools/src/cleanup.ts", f"{P}/tools/src/cleanup*.test.ts", f"{P}/tools/src/index.ts", f"{S}/operate.mjs", f"{S}/minion-operate.mjs",
+        f"{S}/cleanup*.mjs", f"{S}/*.test.mjs", f"{P}/mission/src/ui/**", f"{P}/mission/src/canvasstate/**", "skills/starter/clean-up/**", UX, LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/tools test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec, after a dead 'm-01M8VC... steps' entry from the finished mission testrun 13 stayed in the canvas picker and "
+         "could not be selected or closed): 'Need a permanent solution that cleanup all the residue. Allow the agent of the kheira the ability "
+         "to clean up when asked'. " + ROW.format(ids="R111|R68|D91|D49") + " Find code with Trail: trail ask 'cleanup missions archive', "
+         "trail ask 'stale mission pane', trail ask 'register agent tool', trail callers isStaleMissionPane.",
+         "Build: (a) a leftovers finder (mission/src/cleanup) on each machine: references to panes that no longer exist (mission cards, canvas "
+         "slots, minion pane rows), exploring/watch sessions with no live pane or past their limit, pending approvals whose request ended, a "
+         "chat marked working with no running turn; and live apps opened by missions that are finished. (b) dead references are cleared "
+         "automatically when found (on load and every 10 min, cheap), recorded once each; live apps are never closed automatically (R68). "
+         "(c) routes: GET leftovers (overlord: all machines, grouped by machine), POST clean (the ids the owner ticks), recorded with who and "
+         "when. (d) a 'Clean up' item in the Operation page Menu and on the minion page: list grouped (dead entries ticked by default, live "
+         "mission apps unticked), Clean up button, result line. (e) an agent tool 'cleanup' (list, then clean the given ids): it needs the "
+         "owner's yes through the normal approval unless only dead references; owner-opened apps and attached tabs are cleaned only when "
+         "named; a starter skill 'clean-up' tells agents to use it when the owner asks to clean up.",
+         "Tests first: done mission card with a gone pane -> found and cleared automatically, picker no longer lists it; live mission app -> "
+         "listed unticked, closed only when ticked; agent tool asks approval for live apps, not for dead refs; owner tab never closed unless "
+         "named. Screenshots at 1440x900 under docs/ux/v104/. " + BRIDGE + " Run the unit tests in a subagent as your brief says."],
+  test="dead pane refs cleared automatically; Clean up lists and clears ticked items; agent cleanup tool: approval for live apps, never closes owner tabs unless named",
+  out="the pages' polling and Close app (card pageui); any change on effibit01 or ryzen."),
 ]
 
 def body(c):
