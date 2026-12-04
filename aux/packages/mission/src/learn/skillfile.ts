@@ -3,6 +3,7 @@
 // words (for an agent that reads the skill) and as JSON (for a replay). Typed secrets are never in the file.
 // Matches the driver skill shape in @trellis/skills driver.ts (E16-S07, E16-S20).
 
+import { directWords } from "./direct.ts";
 import { LearnError, type LearnedApp, type LearnedSkillData, type LearnedSkillInfo, type LearnStep, type StoredSkill } from "./types.ts";
 
 export const LEARNED_PREFIX = "learned-";
@@ -91,6 +92,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     runLine,
     "",
     ...(data.goal ? [`Goal: ${data.goal.text}`, ...(data.goal.end ? [`End state to confirm: "${data.goal.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []), "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.", ""] : []),
+    ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
     "## Steps",
     "",
     words || "(no steps)",

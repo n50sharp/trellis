@@ -36,17 +36,23 @@ export function switchPlan(t: LearnTarget): SwitchPlan | null {
 }
 
 
+/** D95: the index of the LAST switch step (the step whose end state is the goal), or -1. */
+export function goalStepIndex(steps: LearnStep[]): number {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i]!;
+    if ((s.kind === "click" || s.kind === "select") && switchPlan(s.target)) return i;
+  }
+  return -1;
+}
+
 /** The goal of a skill: its spoken name, and the end state of the LAST switch step when there is one. */
 export function deriveGoal(name: string, steps: LearnStep[]): LearnGoal {
   const text = name.replace(/\s+/g, " ").trim();
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const s = steps[i]!;
-    if (s.kind !== "click" && s.kind !== "select") continue;
-    const plan = switchPlan(s.target);
-    if (!plan) continue;
-    return { text, end: { name: s.target.name.trim(), label: plan.endLabel || `${s.target.name.trim()} (${plan.endWord})`, state: plan.endWord } };
-  }
-  return { text };
+  const i = goalStepIndex(steps);
+  if (i < 0) return { text };
+  const s = steps[i] as Extract<LearnStep, { kind: "click" | "select" }>;
+  const plan = switchPlan(s.target)!;
+  return { text, end: { name: s.target.name.trim(), label: plan.endLabel || `${s.target.name.trim()} (${plan.endWord})`, state: plan.endWord } };
 }
 
 /** The end state in words, for a message. */

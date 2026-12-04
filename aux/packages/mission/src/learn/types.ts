@@ -46,6 +46,16 @@ export interface LearnGoal {
   end?: { name: string; label: string; state: "on" | "off" };
 }
 
+/** D95: the app's direct way: the one address parameter (query or hash) a run sets first; the clicks are the fallback. */
+export interface DirectWay {
+  in: "query" | "hash";
+  key: string;
+  /** the raw value after "=" ("" = a bare key); null = the parameter is removed */
+  value: string | null;
+  /** hash only: how the hash starts ("#" or "#/route?"), used when the page has no hash yet */
+  prefix?: string;
+}
+
 /** What a learned skill holds (the JSON block of its SKILL.md). */
 export interface LearnedSkillData {
   v: 1;
@@ -56,6 +66,8 @@ export interface LearnedSkillData {
   steps: LearnStep[];
   /** D94 */
   goal?: LearnGoal;
+  /** D95: set when the switch step changed the address and the end state showed afterwards */
+  direct?: DirectWay;
 }
 
 /** A learned skill as the owner's list shows it. */

@@ -4,7 +4,10 @@
 // Kept steps: click (role, name, point), type (text; never for a secret field), key, scroll, select, navigate.
 
 import { secretField, secretText } from "./redact.ts";
-import type { Box, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
+import { directChange } from "./direct.ts";
+import { switchPlan, type SwitchPlan } from "./goal.ts";
+import { showsEnd } from "./replay.ts";
+import type { Box, DirectWay, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
 
 export interface RecTargetHint {
   role?: string;
@@ -78,6 +81,10 @@ export class Recorder {
   /** What the previous step could have done to the address: a click or an Enter leads to a new page by itself. */
   private mayNavigate = false;
   dropped = 0;
+  /** D95: the direct way (one address parameter) of a switch step whose end state showed afterwards, by step index. */
+  readonly direct = new Map<number, DirectWay>();
+  /** D95: a switch step just recorded: the address before it, looked at again when the next input arrives (the pane has not yet received that one). */
+  private pending: { index: number; before: string; plan: SwitchPlan; target: LearnTarget } | undefined;
 
   private readonly port: LearnPanePort;
   private readonly paneId: string;
@@ -118,6 +125,7 @@ export class Recorder {
   /** Ends the recording: the last typed text and scroll become steps. */
   async finish(): Promise<LearnStep[]> {
     await this.chain;
+    await this.checkPending(true);
     this.flushText();
     this.flushWheel();
     return this.steps.slice();
@@ -132,7 +140,33 @@ export class Recorder {
     this.times.push(this.now());
   }
 
+  /**
+   * D95: did the switch step change the address in one spot while the page then showed the end state? Then that address change is
+   * the skill's direct way. Looks at the page structure only (the end state by role, name and on/off state, never pixels).
+   */
+  private async checkPending(final = false): Promise<void> {
+    const p = this.pending;
+    if (!p) return;
+    this.pending = undefined;
+    for (let n = 0; n < (final ? 3 : 1); n++) {
+      if (n > 0) await new Promise((r) => setTimeout(r, 150));
+      let v: PaneView;
+      try {
+        v = await this.port.view(this.paneId);
+      } catch {
+        return;
+      }
+      if (!showsEnd(p.plan, p.target, v)) continue;
+      const way = directChange(p.before, v.url);
+      if (way) {
+        this.direct.set(p.index, way);
+        return;
+      }
+    }
+  }
+
   private async one(ev: RecInputEvent): Promise<void> {
+    if (ev.type !== "move" && ev.type !== "up" && ev.type !== "key_up") await this.checkPending();
     switch (ev.type) {
       case "down":
       case "tap":
@@ -196,11 +230,23 @@ export class Recorder {
       ...(typeof hit?.pressed === "boolean" ? { on: hit.pressed } : typeof hit?.checked === "boolean" ? { on: hit.checked } : {}),
     };
     const secret = hit ? secretField(hit) : false;
+    // D95: a switch: remember the address it was clicked on, to see after the click whether the address moved
+    let before: string | undefined;
+    const plan = !secret && target.name ? switchPlan(target) : null;
+    if (plan) {
+      try {
+        before = (await this.port.view(this.paneId)).url;
+      } catch {
+        before = undefined;
+      }
+    }
     this.lastClick = { target, secret, at: this.now() };
     this.mayNavigate = true;
     const button = ev.button && ev.button !== "left" ? ev.button : undefined;
+    const had = this.steps.length;
     if (CHOICE_ROLES.has(target.role) && target.name) this.push({ kind: "select", target });
     else this.push({ kind: "click", target, ...(button ? { button } : {}), ...(clicks > 1 ? { clicks } : {}) });
+    if (plan && before && this.steps.length > had) this.pending = { index: had, before, plan, target };
   }
 
   private select(ev: Extract<RecInputEvent, { type: "select" }>): void {

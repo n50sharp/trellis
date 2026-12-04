@@ -5,8 +5,11 @@
 // D94: a replay looks at the screen before each click. An opener (a click that only revealed the next target) is skipped
 // when that target is already there, and its closer too; a switch (name "X: OFF" -> "X: ON", or an on/off state) that already
 // shows its end state is done without a click, and after a click the end state must show. A failure says what the screen showed.
+// D95: a skill with a direct way (one address parameter its switch changed) applies it first: same pane, current address with only
+// that parameter changed, then the end state must show on the page within 5 s; if not, the address is put back and the steps run.
 
-import { switchLabels, switchPlan, deriveGoal, type SwitchPlan } from "./goal.ts";
+import { switchLabels, switchPlan, deriveGoal, goalStepIndex, type SwitchPlan } from "./goal.ts";
+import { applyDirect, directWords } from "./direct.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -169,7 +172,11 @@ export interface ReplayOptions {
   settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
   signal?: AbortSignal;
+  /** D95: how long the end state may take to show after the address change (ms; default 5000) */
+  directWaitMs?: number;
 }
+
+const DIRECT_LOOK_MS = 200;
 
 /** Runs the steps of a learned skill in a pane. Stops at the first step that fails. */
 export async function replaySkill(
@@ -230,6 +237,43 @@ export async function replaySkill(
   }
 
   const steps = skill.data.steps;
+  // D95: the direct way first (only an address change; never a recorded data call)
+  const way = skill.data.direct;
+  const gi = way && goal.end ? goalStepIndex(steps) : -1;
+  if (way && gi >= 0) {
+    const gs = steps[gi] as Extract<LearnStep, { kind: "click" | "select" }>;
+    const dplan = switchPlan(gs.target);
+    if (dplan && !o.signal?.aborted) {
+      try {
+        const v0 = await port.view(paneId);
+        const next = showsEnd(dplan, gs.target, v0) ? null : applyDirect(v0.url, way);
+        if (next && next !== v0.url) {
+          const ex = await port.exec(paneId, { kind: "navigate", url: next }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: steps.length });
+          if (ex.ok) {
+            let seen = false;
+            for (let waited = 0; waited <= (o.directWaitMs ?? 5000) && !seen; waited += DIRECT_LOOK_MS) {
+              if (waited > 0) await sleep(DIRECT_LOOK_MS);
+              try {
+                seen = showsEnd(dplan, gs.target, await port.view(paneId));
+              } catch {
+                break;
+              }
+            }
+            if (seen) {
+              confirmed = dplan.endLabel || `${label0(gs.target)} (${dplan.endWord})`;
+              results.push({ index: -1, kind: "navigate", ok: true, via: "address", note: `${directWords(way)}; ${confirmed} shows on the page` });
+              return done("done", `Ran ${skill.title} by changing the address (${directWords(way)}), without clicking. Confirmed: ${confirmed}.`);
+            }
+            // not confirmed: put the page back as it was, then the steps run
+            await port.exec(paneId, { kind: "navigate", url: v0.url }, o.as, { skill: skill.id, title: skill.title, step: -1, steps: steps.length });
+            await sleep(settle);
+          }
+        }
+      } catch {
+        // the pane could not be looked at: the steps will say so
+      }
+    }
+  }
   /** D94: openers skipped because their next target was already on screen -> the index of the closer to skip too */
   const skipClose = new Set<number>();
   const look = async (i: number, step: LearnStep): Promise<PaneView | ReplayResult> => {
