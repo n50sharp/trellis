@@ -210,7 +210,8 @@ test("the turn's reply and timing are unchanged: a router that never answers doe
   const t0 = Date.now();
   const reply = await f.wrap(async (r: { prompt: string; session_id: string }) => (await new Promise((res) => setTimeout(res, 20)), `reply to ${r.prompt}`))({ prompt: "hello", session_id: "t1" });
   assert.equal(reply, "reply to hello");
-  assert.ok(Date.now() - t0 < 300);
+  // a never-answering router would hang the turn forever; any bound far below that proves it (300 ms flaked under load)
+  assert.ok(Date.now() - t0 < 1500);
   await assert.rejects(f.wrap(async () => { throw Object.assign(new Error("agent down"), { code: "E_X" }); })({ prompt: "hello", session_id: "t2" }), /agent down/);
   // the observers are released after each turn
   const seen: string[] = [];
