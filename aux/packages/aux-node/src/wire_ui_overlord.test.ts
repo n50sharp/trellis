@@ -6,6 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
 
 import type { FleetDelivery } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
@@ -942,7 +943,7 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
   const runTurn = async (a: { prompt: string }) => {
     prompts.push(a.prompt);
     if (turnIdx++ === 0) {
-      return { text: '{"say":"Your Edge add-on is 1.0.3, Kheira is 1.0.4: open Edge\'s extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)","patch":null}' };
+      return { text: JSON.stringify({ say: `Your Edge add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`, patch: null }) };
     }
     return { text: JSON.stringify({ say: "Clicking Save.", patch: null, pane_act: { node: "ov.example.test", pane_id: "x-7-s1", kind: "click", ref: "e1" } }) };
   };
@@ -965,13 +966,13 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     const r1 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "why is my Edge add-on not working?" }) });
     assert.equal(r1.status, 200, await r1.clone().text());
     const b1 = (await r1.json()) as { say: string };
-    assert.match(prompts[0]!, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
-    assert.match(b1.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
+    assert.match(prompts[0]!, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
+    assert.match(b1.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
 
     const r2 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Save in my tab", mission_id: "m1" }) });
     assert.equal(r2.status, 200, await r2.clone().text());
     const b2 = (await r2.json()) as { say: string };
-    assert.match(b2.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
+    assert.match(b2.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
     assert.match(b2.say, /\/get\/trellis-browser-ext\.zip/);
   } finally {
     ws.close();

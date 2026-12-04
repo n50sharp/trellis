@@ -6,6 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import type { MissionsCorePort } from "./missions.ts";
 import { startServices } from "./wire_services.ts";
@@ -907,7 +908,7 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
       return (await res.json()) as { say: string };
     };
 
-    const expectedLine = "Your Edge add-on is 1.0.3, Kheira is 1.0.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)";
+    const expectedLine = `Your Edge add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`;
     await postAssist("why is my Edge add-on not working?");
     assert.ok(prompts[0]?.includes(expectedLine), `expected prompt to include update line, got: ${prompts[0]}`);
 
