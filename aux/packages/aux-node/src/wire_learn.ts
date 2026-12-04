@@ -29,6 +29,7 @@ import {
   NEEDS_APPRENTICE_MESSAGE,
   agentEvents,
   appDisplayName,
+  checkupSkills,
   exploreCheck,
   exploreLimitMs,
   exploreViewFromText,
@@ -66,7 +67,7 @@ import { setSkillRunner, type SkillRunIO, type SkillRunResult } from "../../pane
 import type { InputEvent } from "../../pane/src/index.ts";
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { normRef } from "../../mission/src/browserext/service.ts";
-import { nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
+import { extActWrapFor, nodeBrowserExt, wrapExtAct } from "./browser_ext.ts";
 import { sharedSkillsDir, starterSkillsSource } from "./skills_home.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
 import type { StepPort } from "../../mission/src/runner/steps.ts";
@@ -446,6 +447,9 @@ export interface LearnHint {
   keep?: boolean;
   save?: boolean;
   app?: string;
+  /** D102: the agent's skill check-up (app = which app, merge:false = do not merge duplicates) */
+  checkup?: boolean;
+  merge?: boolean;
 }
 
 export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint; app_name?: string } {
@@ -464,6 +468,8 @@ export function decodeLearnHint(appName: string | undefined): { hint?: LearnHint
     ...(typeof r["skill"] === "string" && r["skill"].trim() ? { skill: r["skill"] } : {}),
     ...(r["keep"] === true ? { keep: true } : {}),
     ...(r["save"] === false ? { save: false } : {}),
+    ...(r["checkup"] === true ? { checkup: true } : {}),
+    ...(r["merge"] === false ? { merge: false } : {}),
   };
   return { hint, ...(typeof r["app"] === "string" && r["app"].trim() ? { app_name: r["app"] } : {}) };
 }
@@ -1100,7 +1106,26 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       throw e;
     }
   };
+  // D102: the agent's skill check-up (app_learn checkup): refile, test-run the safe old skills, merge duplicates, one plain summary.
+  // It runs through the agent's own panes (the service's pane port, as the agent), so a pane that is being recorded is left alone.
+  const CHECKUP_TOTAL_MS = 150_000; // just under the tool's own 180 s: skills it did not reach are listed, and the owner asks again
+  const runCheckup = async (c: AgentLearnCall, app: string | undefined, merge: boolean): Promise<unknown> => {
+    if ([...watches.values()].some((w) => w.agents.has(c.agent_id))) throw new LearnError("E_CONFLICT", "you are exploring or watching an app right now: stop that first (app_learn stop), then ask for the skill check-up");
+    const open = [...mine(c.agent_id)].filter((id) => !service.recordingOn(id) && !extRec.has(id) && ![...watches.values()].some((w) => w.paneId === id));
+    const rows = open.flatMap((id) => {
+      const a = panes.app(id);
+      return a ? [{ pane_id: id, origin: a.origin, name: a.name }] : [];
+    });
+    const r = await checkupSkills(service, { panes: rows, ...(app ? { app } : {}), ...(merge ? {} : { merge: false }), limitMs: TEST_RUN_MS, totalMs: CHECKUP_TOTAL_MS, ...(c.signal ? { signal: c.signal } : {}) });
+    // D97: a test run that stopped on a changed page is handed to the agent: its acts on that pane (or add-on tab) are followed from now on
+    for (const h of r.handOver) if (service.repairing(h.pane_id)) hookRepair(h.pane_id);
+    return { checkup: true, ...r };
+  };
   const handlerRun = async (c: AgentLearnCall): Promise<unknown> => {
+    if (c.action === "start" && typeof c.app_name === "string" && c.app_name.startsWith(LEARN_HINT_PREFIX)) {
+      const d = decodeLearnHint(c.app_name);
+      if (d.hint?.checkup) return runCheckup(c, d.app_name, d.hint.merge !== false);
+    }
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
     if (c.action === "start") {
@@ -1499,8 +1524,58 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // follows the hand-over: every act that worked goes to service.repairAct, and when the goal is confirmed the skill is repaired and the
   // owner's one plain line is added to that act's summary. The pane's own act is put back when the hand-over is over.
   const repairHooks = new Map<string, () => void>();
+  // D97 (review fix): a skill on an add-on tab (the owner's own browser, x-* panes) is followed the same way through the add-on act path
+  // (wrapExtAct): the agent's acts on that tab are recorded and judged by service.repairAct under the same rules. A wrap that is already
+  // on the tab (an exploring session) stays: it records and guards the tab itself.
+  const hookExtRepair = (paneId: string): void => {
+    if (!ext || extActWrapFor(paneId)) return;
+    const tab = () => ext.list().find((t) => t.pane_id === paneId);
+    let last: ExploreView | undefined; // the page as the agent last saw it (its refs belong to it)
+    const remember = (text: string, url?: string): void => {
+      last = exploreViewFromText(text, { url: url || tab()?.url || "", title: tab()?.title ?? "" });
+    };
+    let dispose: () => void = () => undefined;
+    const release = (): void => {
+      repairHooks.delete(paneId);
+      service.stopRepair(paneId);
+      dispose();
+    };
+    dispose = wrapExtAct(
+      paneId,
+      async ({ request: raw, run }) => {
+        if (!service.repairing(paneId)) {
+          release();
+          return run();
+        }
+        const request = normRequestRefs(raw);
+        let view = last;
+        if (!view) {
+          try {
+            const snap = await ext.snapshot(paneId);
+            remember(snap.text, snap.url);
+            view = last;
+          } catch {
+            view = undefined;
+          }
+        }
+        last = undefined; // the page changes with the act: look again before the next one unless the answer brings the new page
+        const out = (await run(request)) as { ok?: boolean; summary?: string; snapshot?: { text?: string } };
+        if (typeof out?.snapshot?.text === "string") remember(out.snapshot.text);
+        if (!out?.ok || !view) return out;
+        const events = agentEvents(request, view);
+        if (events.length === 0) return out;
+        const said = await service.repairAct(paneId, events);
+        if (!said) return out;
+        release();
+        return { ...out, summary: `${out.summary ?? ""} ${said}`.trim() };
+      },
+      (text, url) => remember(text, url),
+    );
+    repairHooks.set(paneId, release);
+  };
   const hookRepair = (paneId: string): void => {
     if (repairHooks.has(paneId)) return;
+    if (ext?.isExtId(paneId)) return hookExtRepair(paneId);
     const p = ctl.get(paneId);
     if (!p) return;
     const actor = p.actor;

@@ -98,6 +98,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
     ...(versionLine(data) ? [versionLine(data)!, ""] : []),
     ...(data.test ? [testLine(data.test), ""] : []),
+    ...(data.aliases?.length ? [aliasLine(data.aliases), ""] : []),
     "## Steps",
     "",
     words || "(no steps)",
@@ -139,6 +140,33 @@ export function repairedText(text: string, from: LearnedSkillData, to: LearnedSk
   t = t.replace(/^Direct way: .*\n\n/m, "").replace(/^Steps version: .*\n\n/m, "").replace(/^Test run: .*\n\n/m, "");
   const lines = [versionLine(to), to.test ? testLine(to.test) : undefined].filter((x): x is string => !!x).map((x) => `${x}\n\n`).join("");
   return once(t, "## Steps\n", `${lines}## Steps\n`) ?? t;
+}
+
+/** D102: the line that says what else the skill is called (the names of the duplicates merged into it). */
+function aliasLine(a: string[]): string {
+  return `Also called: ${a.join("; ")}.`;
+}
+
+/** D102: the exact pieces to patch to give a skill its other names (JSON block and the "Also called" line). */
+export function aliasPatches(data: LearnedSkillData, aliases: string[]): Array<{ from: string; to: string }> {
+  const next: LearnedSkillData = { ...data, aliases };
+  return [
+    { from: JSON.stringify(data), to: JSON.stringify(next) },
+    data.aliases?.length ? { from: `${aliasLine(data.aliases)}\n`, to: `${aliasLine(aliases)}\n` } : { from: "## Steps\n", to: `${aliasLine(aliases)}\n\n## Steps\n` },
+  ];
+}
+
+/** D102: the exact pieces to patch to file a skill under another app name (the title, the app name line, the description and the JSON). */
+export function refilePatches(data: LearnedSkillData, appName: string): Array<{ from: string; to: string }> {
+  const next: LearnedSkillData = { ...data, app: { ...data.app, name: appName } };
+  const oldTitle = titleOf(data.app, data.name);
+  const newTitle = titleOf(next.app, data.name);
+  return [
+    { from: `app_name: ${q(data.app.name)}`, to: `app_name: ${q(appName)}` },
+    { from: `# ${oldTitle}\n`, to: `# ${newTitle}\n` },
+    { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
+    { from: JSON.stringify(data), to: JSON.stringify(next) },
+  ];
 }
 
 /** D96: the line of the skill file that says how its test run went and what an agent may do with it. */
@@ -220,6 +248,7 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
     read_ops: extractReadOps(m[1]!),
     ...(data.inputs?.length ? { inputs: data.inputs } : {}),
     ...(data.test ? { test: data.test } : {}),
+    ...(data.aliases?.length ? { aliases: data.aliases } : {}),
     test_words: testWords(data.test),
     ...(s.updated_at ? { updated_at: s.updated_at } : {}),
   };

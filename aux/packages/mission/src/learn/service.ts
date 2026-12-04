@@ -7,7 +7,7 @@ import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
 import { applySkillBlanks, plannerSkillCard, unblankName } from "./params.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
-import { buildSkillText, cleanName, legacyBlankPatches, parseSkillText, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
+import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import {
   LearnError,
@@ -55,7 +55,7 @@ interface Live {
   autoName: boolean;
 }
 
-function originOf(u: string): string {
+export function originOf(u: string): string {
   try {
     return new URL(u).origin;
   } catch {
@@ -135,6 +135,12 @@ export class LearnService {
     const l = this.live.get(id);
     if (!l) throw new LearnError("E_NOT_FOUND", "no such recording");
     return l;
+  }
+
+  /** D102: is a Watch/Learn recording running on this pane (the owner's, or an agent's)? The check-up leaves such a pane alone. */
+  recordingOn(paneId: string): boolean {
+    for (const l of this.live.values()) if (l.info.pane_id === paneId && l.info.state === "recording") return true;
+    return false;
   }
 
   status(id: string): LearnSession {
@@ -250,6 +256,11 @@ export class LearnService {
     return (await this.all()).map((s) => s.info);
   }
 
+  /** D102: every learned skill with its data (the check-up reads what each skill holds). */
+  async listWithData(): Promise<Array<{ info: LearnedSkillInfo; data: LearnedSkillData }>> {
+    return this.all();
+  }
+
   /** R112b: skill list formatted for the planner's app card (`AppAbilities.skills`), including each skill's inputs. */
   async abilities(appOrigin?: string): Promise<Array<{ name: string; inputs: string[]; goal: string }>> {
     return plannerSkillCard(await this.all(), appOrigin);
@@ -296,6 +307,36 @@ export class LearnService {
     return { ...s.info, name: next, title: titleOf(s.data.app, next) };
   }
 
+  /**
+   * D102: files a skill under another app name (the check-up does this for a skill saved under a bare address). Only the name the owner
+   * sees changes: the skill's id, steps and test result stay. Refuses a name that is another bare address.
+   */
+  async refile(id: string, appNameRaw: unknown): Promise<LearnedSkillInfo> {
+    const s = await this.get(id);
+    const name = cleanName(appNameRaw).slice(0, 60);
+    if (name === s.data.app.name) return s.info;
+    for (const p of refilePatches(s.data, name)) await this.deps.store.patch(id, p.from, p.to);
+    this.deps.audit?.("learn_refiled", { skill: id, from: s.data.app.name, to: name });
+    return { ...s.info, app: { ...s.data.app, name }, title: titleOf({ ...s.data.app, name }, s.data.name) };
+  }
+
+  /**
+   * D102: folds a duplicate into the skill that stays: the stayer also answers to the duplicate's name (and the names it had), and the
+   * duplicate leaves the active list. It is archived, not deleted: the archive keeps it (the owner can bring it back).
+   */
+  async merge(keepId: string, dropId: string): Promise<{ kept: LearnedSkillInfo; alias: string }> {
+    if (keepId === dropId) throw new LearnError("E_BAD_REQUEST", "a skill cannot be merged into itself");
+    const keep = await this.get(keepId);
+    const drop = await this.get(dropId);
+    const have = new Set([norm(keep.data.name), ...(keep.data.aliases ?? []).map(norm)]);
+    const names = [drop.data.name, ...(drop.data.aliases ?? [])].filter((n) => !have.has(norm(n)));
+    const aliases = [...(keep.data.aliases ?? []), ...names];
+    if (names.length > 0) for (const p of aliasPatches(keep.data, aliases)) await this.deps.store.patch(keepId, p.from, p.to);
+    await this.deps.store.archive(dropId);
+    this.deps.audit?.("learn_merged", { kept: keepId, dropped: dropId, aliases: names });
+    return { kept: { ...keep.info, ...(aliases.length ? { aliases } : {}) }, alias: drop.data.name };
+  }
+
   async remove(id: string): Promise<void> {
     await this.get(id);
     await this.deps.store.archive(id);
@@ -319,6 +360,8 @@ export class LearnService {
           norm(unblankName(s.info.name, s.info.inputs)) === q ||
           norm(titleOf(s.info.app, unblankName(s.info.name, s.info.inputs))) === q,
       );
+      // D102: a name merged into this skill by the check-up still finds it
+      if (hit.length === 0) hit.push(...pool.filter((s) => (s.data.aliases ?? []).some((a) => norm(a) === q)));
       if (hit.length === 1) return hit[0]!;
       if (hit.length > 1) throw new LearnError("E_CONFLICT", `more than one app has "${query}": say "<app>: ${query}" (${hit.map((h) => h.info.title).join("; ")})`);
     }
@@ -450,8 +493,10 @@ export class LearnService {
    * change data". Otherwise the skill is replayed once and marked "working" only when its goal was met (its end state was seen on the
    * page), else "not working yet" with the plain reason. The result is written into the skill's file. Never throws for a failed run.
    * `port` runs the steps instead of the service's own pane port; `limitMs` stops the run between steps when the time is used up.
+   * `handOver` (the check-up, D102): a run that stops on a step the page no longer has hands the goal to the agent like a skill run does,
+   * so the agent's own finish of the goal on that pane repairs the skill through `repairAct` (D97). Only the last such run on a pane stays armed.
    */
-  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal } = {}): Promise<SkillTest> {
+  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean } = {}): Promise<SkillTest> {
     const s = await this.get(id);
     const at = this.now().toISOString();
     const unsafe = unsafeReason(s.data);
@@ -464,6 +509,8 @@ export class LearnService {
         result = { status: "untested", reason: "the app was not open in that pane, so I could not test it", at };
       } else {
         const port = o.port ?? this.deps.panes;
+        // D102: a check-up run that cannot finish may hand the goal to the agent (D97): a new run on this pane ends an earlier hand-over
+        if (o.handOver) this.repairs.delete(paneId);
         const timer = o.limitMs !== undefined ? AbortSignal.timeout(Math.max(1, o.limitMs)) : undefined;
         const signal = o.signal && timer ? AbortSignal.any([o.signal, timer]) : (o.signal ?? timer);
         try {
@@ -480,6 +527,8 @@ export class LearnService {
             ...(signal ? { signal } : {}),
           });
           result = outcomeOfReplay(res, s.data, at);
+          // D102: the agent finishes what the check-up run could not (D97 rules: only a skill with an end state to confirm; nothing that saves, sends or deletes)
+          if (o.handOver && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
         } catch (e) {
           result = { status: "not_working", reason: `the test run stopped: ${(e as Error).message}`.slice(0, 300), at };
         }

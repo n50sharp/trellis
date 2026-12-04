@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { buildSkillText, deriveGoal, type LearnStep } from "../../mission/src/learn/index.ts";
-import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
+import { agentLearn, createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 
 const NAME = "turn on live flight";
@@ -130,6 +130,48 @@ test("D97: an agent that saved something on the way never repairs the skill from
     assert.equal(a.summary, "clicked All flights: OFF");
     assert.equal(t.pane.st.flights, true, "the goal was reached");
     assert.equal(fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"), before);
+  } finally {
+    t.w.close();
+  }
+});
+
+// D102 review fix: a skill whose check-up test run stops on a page that changed is handed to the agent like a run_skill is (D97).
+const checkup = () => agentLearn({ action: "start", agent_id: "coder", pane_id: "*", app_name: `wl1:${JSON.stringify({ checkup: true })}` }) as Promise<{ summary: string; notWorking: Array<{ title: string }>; handOver: Array<{ title: string; pane_id: string }> }>;
+
+test("D102: a check-up test run that cannot finish hands the goal to the agent, and its confirmed finish repairs the skill", async () => {
+  const t = setup();
+  try {
+    const r = await checkup();
+    assert.deepEqual(r.notWorking.map((x) => x.title), ["Flights app: turn on live flight"]);
+    assert.deepEqual(r.handOver.map((x) => x.pane_id), ["p1"]);
+    assert.match(r.summary, /I can mend "Flights app: turn on live flight" now/);
+    assert.match(fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"), /Test run: not working/);
+    assert.notEqual(t.pane.actor.act, t.pane.original, "the pane's act follows the agent while the hand-over lasts");
+    const a = await t.pane.actor.act({ kind: "click", text: "All flights: OFF" });
+    assert.match(a.summary, /I updated the skill Flights app: turn on live flight: the page had changed\.$/);
+    assert.equal(t.pane.actor.act, t.pane.original, "the pane's own act is put back");
+    const file = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
+    assert.match(file, /Steps version: 2/);
+    assert.match(file, /Test run: working/);
+    assert.equal(fs.existsSync(path.join(t.dir, "references", "steps-v1.json")), true, "the old steps are kept");
+  } finally {
+    t.w.close();
+  }
+});
+
+test("D102: a check-up repair follows the same rules: nothing is repaired when the agent saved something on the way", async () => {
+  const t = setup();
+  try {
+    const before = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
+    await checkup();
+    assert.notEqual(t.pane.actor.act, t.pane.original, "the hand-over is on");
+    await t.pane.actor.act({ kind: "click", text: "Save settings" });
+    const b = await t.pane.actor.act({ kind: "click", text: "All flights: OFF" });
+    assert.doesNotMatch(b.summary, /I updated/);
+    const file = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
+    assert.match(file, /Test run: not working/);
+    assert.doesNotMatch(file, /Steps version: 2/);
+    assert.notEqual(file, before, "only the test result was written");
   } finally {
     t.w.close();
   }

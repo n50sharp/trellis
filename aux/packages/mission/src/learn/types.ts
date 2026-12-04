@@ -93,6 +93,8 @@ export interface LearnedSkillData {
   steps_version?: number;
   /** D97: the last repair, in plain words */
   repaired?: { at: string; why: string };
+  /** D102: other names this skill answers to (the names of the duplicates the check-up merged into it) */
+  aliases?: string[];
   /** R112b: blanks extracted from recorded typed values or address values. */
   inputs?: SkillInput[];
 }
@@ -110,6 +112,8 @@ export interface LearnedSkillInfo {
   /** D96: the test run result, and the same in plain words ("working", "not working yet: ...", "untested: ...") */
   test?: SkillTest;
   test_words?: string;
+  /** D102: other names the skill answers to */
+  aliases?: string[];
   /** R112b: blanks of this skill, with their plain names and example values. */
   inputs?: SkillInput[];
 }

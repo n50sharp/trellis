@@ -9,7 +9,8 @@ export { applySkillBlanks, plannerSkillCard, resolveSkillInputs, substituteDirec
 export { findTarget, replaySkill, type Found, type ReplayOptions, type Via } from "./replay.ts";
 export { outcomeOfReplay, testAdvice, testWords, unsafeReason } from "./skilltest.ts";
 export { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, repairedSteps, repairedWords } from "./repair.ts";
-export { buildSkillText, parseSkillText, renamePatches, repairedText, skillId, slug, stepWords, titleOf, cleanName, LEARNED_PREFIX } from "./skillfile.ts";
+export { buildSkillText, parseSkillText, aliasPatches, refilePatches, renamePatches, repairedText, skillId, slug, stepWords, titleOf, cleanName, LEARNED_PREFIX } from "./skillfile.ts";
+export { checkupSkills, nameKey, stepsSimilar, type CheckupOptions, type CheckupPane, type CheckupResult } from "./checkup.ts";
 export { LearnService, type LearnServiceDeps, type LearnSession } from "./service.ts";
 export { handleLearnHttp } from "./http.ts";
 export {
