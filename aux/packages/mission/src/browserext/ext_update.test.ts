@@ -121,7 +121,8 @@ test("D100: when an add-on action fails on a connected add-on with another versi
     };
     const actRes = await svc.act(paneId, "overlord", { kind: "click", ref: "e1" });
     assert.equal(actRes.ok, false);
-    assert.match(actRes.error!.message, /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
+    // names the running Kheira version (CURRENT_EXT_VERSION), so the test survives every release bump
+    assert.ok(actRes.error!.message.includes(`Your Edge add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`), actRes.error!.message);
   } finally {
     svc.close();
   }

@@ -125,7 +125,8 @@ test("D100: when a browser add-on action fails in chat while version differs, th
 });
 
 test("D100: createAssist without deps.browserStatus reads the active BrowserExtService registered in mission/browserext", async () => {
-  assert.equal(CURRENT_EXT_VERSION, "1.0.4");
+  // the add-on version moves with every release; the test only needs a real x.y.z (it used to pin "1.0.4")
+  assert.match(CURRENT_EXT_VERSION, /^\d+\.\d+\.\d+$/);
   const svc = new BrowserExtService({ nodeId: "effibit01" });
   try {
     const { ticket } = svc.issueTicket();
