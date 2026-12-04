@@ -641,6 +641,25 @@ CARDS = [
          "subagent, one at a time under nice -n 19."],
   test="late page titles rename the add-on app and its skills; 'open <url>' while paired opens and attaches a new Edge tab, never claims a page it did not open",
   out="page buttons; any change on effibit01 or ryzen."),
+ dict(key="minskills", who="t3-claude", pts=3, after=["r112run"],
+  title="R112g (Kheira v1.0.4): the planner sees each minion's working skills, not only the overlord's own",
+  owns=[f"{P}/aux-node/src/wire_ui_minion.ts", f"{P}/aux-node/src/wire_ui_minion*.test.ts", f"{P}/aux-node/src/wire_ui_overlord.ts",
+        f"{P}/aux-node/src/wire_ui_overlord*.test.ts", f"{P}/aux-node/src/missions.ts", f"{P}/aux-node/src/missions*.test.ts",
+        f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/mission/src/plan/**", f"{P}/mission/src/learn/**", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/mission test && echo accept-ok",
+  steps=["Why: R112d (merged) feeds the planner the main machine's working skills only; its learning says asking another machine for its "
+         "skills needs a fleet command in wire_ui_minion.ts / wire_ui_overlord.ts, so ctx.minionSkills is never set. For the owner's "
+         "objective ('track aircraft leaving Changi with God's Eye View on effibit01') the planner then cannot see effibit01's skills (Go to "
+         "[place], Turn on live flight). " + ROW.format(ids="R112") + " Read the R112b and R112d learnings first. Find code with Trail: "
+         "trail ask 'minionSkills appAbilities planner', trail ask 'terminal.run overlord asks minion', trail callers nodeLearnAbilities.",
+         "Add a read-only fleet ask: the overlord asks each target minion for its learned skills summary (app, title, inputs, goal, status "
+         "working/not working yet/untested, direct way present) through the existing overlord->minion command path used for other "
+         "minion reads, with a short timeout and cache per planning run; set ctx.minionSkills so appAbilities includes them; an offline "
+         "minion is listed as 'skills unknown (offline)'. Never send skill files or secrets, only the summary.",
+         "Tests first through the real wiring (fake fleet): planning for a minion app gets that minion's working skills with inputs; offline "
+         "minion -> plain note, plan still made. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="a plan for an app on a minion includes that minion's working skills with inputs; an offline minion is noted plainly",
+  out="page buttons; any change on effibit01 or ryzen; sending skill files or secrets over the fleet."),
 ]
 
 def body(c):
