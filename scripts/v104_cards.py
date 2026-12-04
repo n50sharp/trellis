@@ -508,6 +508,28 @@ CARDS = [
          "Tests first; run the unit tests in a subagent, one at a time under nice -n 19 (never in parallel)."],
   test='an ended mission gets one plain report in chat and on its card with steps, ways, targets with times and pictures',
   out="any change on effibit01 or ryzen; anything app specific; page buttons where chat can do it."),
+ dict(key="skillcheck", who="t3-claude", pts=3, after=["skillrepair"],
+  title="D102 (Kheira v1.0.4): a skill check-up the agent runs when asked: old skills tested, duplicates merged, refiled",
+  owns=[f"{P}/mission/src/learn/**", f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn*.test.ts", f"{P}/tools/src/learn*.ts",
+        f"{P}/tools/src/app_learn*.ts", f"{P}/tools/src/skill*.ts", f"{P}/mission/src/assist/**", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools test && echo accept-ok",
+  steps=["Why (Cheng 4 Dec: 'What happened to the old skills?'): effibit01 has 24 learned skills from before D94-D97: none was ever "
+         "test-run, several are duplicates ('Search and fly to a place' / 'Search for a place and fly to it', two 'Draw shapes and pins', "
+         "two visual-preset skills, two 'Search what is in view'), and 3 are filed under '127.0.0.1:42003' instead of the app name. D94/D95/"
+         "R112b upgrade old skills when loaded (goal, blanks) but D96 test-runs only newly saved skills. Kheira design rule: the agent does "
+         "maintenance when the owner asks, no page button. " + ROW.format(ids="D102") + " Read the D94-D97 learnings first. Find code "
+         "with Trail: trail ask 'learned skills list app_name', trail callers testRunSkill (D96), trail ask 'skill status working'.",
+         "Give the agent a skill check-up tool (and a starter skill text so 'check my skills' / 'tidy my skills' uses it): for one app or "
+         "all, (1) refile skills whose app name is a bare address under the app's name when that address belongs to a known app; "
+         "(2) find duplicates (same app, same goal or near-same steps) and merge them into one, keeping the working one and the other's "
+         "name as an alias; (3) test-run every safe old skill once with the D96 rules (never run ones that save, send, delete, buy, upload or "
+         "type passwords) and mark working / not working yet with the reason, repairing through D97 when the agent finishes the goal; "
+         "(4) answer with one plain summary (kept, merged, refiled, working, not working yet with why, not tested because unsafe). It needs "
+         "the app open in a pane; if not, it says which app to open. Nothing is deleted without the owner's yes in chat.",
+         "Tests first with fake skills: a bare-address skill is refiled; two duplicates merge with an alias; safe skills get a test run and a "
+         "status; unsafe ones are not run; the summary lists them. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="'check my skills' refiles bare-address skills, merges duplicates with an alias, test-runs safe old skills and marks them, and answers one plain summary",
+  out="page buttons; deleting skills without the owner's yes; any change on effibit01 or ryzen; anything app specific."),
 ]
 
 def body(c):
