@@ -223,6 +223,27 @@ CARDS = [
          "runtime and saves 12 skills (or lists the skipped). Run the unit tests in a subagent as your brief says."],
   test="every explore path uses 15/30 min; the live explore session calls the feature sweep and saves one skill per feature or lists skipped",
   out="everything else; any change on effibit01 or ryzen."),
+ dict(key="followups", who="t3-claude", pts=3, after=["small", "jevmin", "cleanup"],
+  title="v1.0.4 follow-ups: app attach keeps its 20 s limit; explore turns watched by JEV; agent sees add-on tabs; flaky pane test",
+  owns=[f"{P}/mission/src/openapp/browser_app.ts", f"{P}/mission/src/openapp/browser_app*.test.ts", f"{P}/aux-node/src/wire_ui_minion.ts",
+        f"{P}/aux-node/src/wire_ui_minion*.test.ts", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts", f"{P}/tools/src/pane.ts",
+        f"{P}/tools/src/pane*.test.ts", f"{P}/pane/src/**/*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/mission --filter @trellis/aux-node --filter @trellis/tools --filter @trellis/pane test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec: 'Fix all new discovery and dont push anything to the next batch'): these are the non-blocking findings and "
+         "side discoveries of the v1.0.4 reviews and merges, fixed now. " + ROW.format(ids="D90|O9|D85") + " Find code with Trail: trail "
+         "callers openBrowserApp, trail ask 'explore ask turn minion chat', trail ask 'agent pane_list add-on tab'.",
+         "(1) D90 review: openBrowserApp's 20 s / totalMs deadline is only checked between attempts, so an attach that starts just before it "
+         "can overrun by the add-on's 6 s look or the 15 s load wait: give each attempt only the time that is left. (2) O9 review: in "
+         "aux-node/src/wire_ui_minion.ts exploreAsk's turn callback still calls turns().turn directly, so 'explore ...' messages in the minion "
+         "page chat and the add-on chat stay outside the JEV watch: route it through the same fast-route wrapper (watch only, answer "
+         "unchanged). (3) D85: once, right after a restart, the minion agent answered 'No apps are open ... the God's Eye View pane is gone' "
+         "while the add-on tab was attached: make sure the agent's pane list always includes add-on tabs (also while the add-on link is "
+         "reconnecting: say 'reconnecting' rather than 'gone'). (4) the pane package has a flaky test: the merge checks saw 'pane: pass 312 "
+         "fail 1' twice, passing on retry. Run the pane tests 5 times under load (e.g. two runs in parallel), find the flaky test and make it "
+         "deterministic (no real timers or wall-clock races).",
+         "Tests first for (1)-(3); for (4) name the test and the cause in your notes. Run the unit tests in a subagent as your brief says."],
+  test="attach attempts never pass the total limit; explore turns from minion/add-on chat record one fast_decision; pane_list includes add-on tabs (reconnecting state); pane tests pass 5/5 under load",
+  out="everything else; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
