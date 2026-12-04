@@ -602,6 +602,22 @@ CARDS = [
          "Tests first with small fake apps; unit tests in a subagent, one at a time under nice -n 19 (never in parallel)."],
   test='exploring a fake app ends with a coverage report listing covered / failed with reason / not reached for each seed item',
   out="any change on effibit01 or ryzen; anything app specific; page buttons where chat can do it; writes to an app without owner approval."),
+ dict(key="frameshrink", who="t3-claude", pts=2, after=["extlink2"],
+  title="D103 (Kheira v1.0.4): big add-on screen pictures are shrunk to fit, so the overlord still gets them",
+  owns=[f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", f"{P}/aux-node/src/browser_ext.ts", f"{P}/aux-node/src/browser_ext*.test.ts",
+        f"{P}/mission/src/browserext/**", LEARN],
+  accept=f"{F} --filter @trellis/browser-ext --filter @trellis/aux-node --filter @trellis/mission test && echo accept-ok",
+  steps=["Why: D98 (merged) found the add-on sends screen pictures up to 1.5 MB while the core takes at most 512 KiB per publish; its fix "
+         "keeps a picture over 480 KiB on the minion's own page only (CORE_FRAME_MAX_BYTES in aux-node/src/browser_ext.ts), so on a big or "
+         "busy screen (a 3D globe) the overlord's picture of the tab stops updating. " + ROW.format(ids="D103") + " Read the D98 learning "
+         "first. Find code with Trail: trail ask 'screencast jpeg quality frame', trail skeleton browser-ext/src/debugger_driver.ts.",
+         "Fix at the source: the add-on keeps each frame under the core limit - start from the current quality, lower JPEG quality step by "
+         "step and then scale the picture down (keeping the aspect) until it fits 480 KiB; the node re-encodes as a last resort if a frame "
+         "still arrives too big; a frame is never just kept local. Keep the D84 rule (no redraw of the owner's tab).",
+         "Tests first: a 1.2 MB frame reaches the publish path under 480 KiB and the overlord picture updates; small frames are unchanged. "
+         "Unit tests in a subagent, one at a time under nice -n 19."],
+  test="a 1.2 MB add-on frame is published under 480 KiB and reaches the overlord; small frames unchanged",
+  out="page buttons; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
