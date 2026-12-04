@@ -92,8 +92,8 @@ CARDS = [
          "(c) D91 (the owner, 4 Dec, picture of the overlord Operation page, mission testrun 13 [done]): the Main Canvas picker lists "
          "'m-01M8VC4BHN8R3EZQ8Y1HB6306J steps ...' that he cannot select or close. It comes from the finished mission's kanban card, which "
          "still carries pane_id p-01M8VCE0H4H3NA8PAM37Y0RD3D (closed long ago; canvas-state has no such pane). Fix: board panes that are not "
-         "live (not in the machine's pane list / canvas-state) are not listed in the pickers, or are listed greyed as 'closed' with a Remove "
-         "that hides them; never a dead entry that does nothing.",
+         "live (not in the machine's pane list / canvas-state) are not listed in the pickers; never a dead entry that does nothing. No new "
+         "buttons or dialogs beyond Close app (owner's design rule 4 Dec: the Kheira agent does the work, see card cleanup).",
          "Tests first with a fake API: add-on tab row has Close app -> detach call; idle page request count over 60 s < 90. Screenshots at "
          "1440x900 under docs/ux/v104/. " + BRIDGE + " Run the unit tests in a subagent as your brief says."],
   test="add-on tab shows Close app and calls detach; idle page under 1.5 req/s; hidden page makes no learn polls; a done mission card whose pane is gone adds no picker entry",
