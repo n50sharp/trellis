@@ -174,6 +174,8 @@ export interface DriverOptions {
   now?: () => number;
   onFrame?: (frame: ScreencastFrame) => void;
   onTabAttached?: (tab: AttachedTabInfo) => void;
+  /** D104: an attached tab's page title or address changed (the title often arrives after the tab was attached). */
+  onTabUpdated?: (tab: AttachedTabInfo) => void;
   onTabDetached?: (tabId: number, reason?: string) => void;
   onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
   onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
@@ -266,6 +268,7 @@ export class DebuggerTabDriver {
   private now: () => number;
   private onFrame?: (frame: ScreencastFrame) => void;
   private onTabAttached?: (tab: AttachedTabInfo) => void;
+  private onTabUpdated?: (tab: AttachedTabInfo) => void;
   private onTabDetached?: (tabId: number, reason?: string) => void;
   private onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
   private onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
@@ -287,6 +290,7 @@ export class DebuggerTabDriver {
     this.shotWaitMs = opts.shotWaitMs ?? SHOT_WAIT_MS;
     this.onFrame = opts.onFrame;
     this.onTabAttached = opts.onTabAttached;
+    this.onTabUpdated = opts.onTabUpdated;
     this.onTabDetached = opts.onTabDetached;
     this.onLearnApiCall = opts.onLearnApiCall;
     this.onLearnRecEvent = opts.onLearnRecEvent;
@@ -326,11 +330,18 @@ export class DebuggerTabDriver {
     this.chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
       const cur = this.attached.get(tabId);
       if (!cur) return;
-      if (typeof changeInfo.title === "string") cur.title = changeInfo.title;
+      let changed = false;
+      if (typeof changeInfo.title === "string") {
+        cur.title = changeInfo.title;
+        changed = true;
+      }
       if (typeof changeInfo.url === "string") {
         cur.url = changeInfo.url;
         this.refStore.nextGeneration(tabId);
+        changed = true;
       }
+      // D104: tell the node, or it keeps naming the app after the address the tab had when it was attached
+      if (changed) this.onTabUpdated?.({ ...cur });
     });
   }
 

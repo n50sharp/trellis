@@ -973,7 +973,9 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
       const canvasRaw = paneStr(p, "canvas", method, false);
       const slot = canvasRaw ? slotOf(canvasRaw) : null;
       if (canvasRaw && !slot) throw new PaneRpcError("E_BAD_REQUEST", 'pane.open: canvas must be "main" or "canvas2"');
-      const r = await ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}), ...(slot ? { stamp: { in_canvas: slot } } : {}) });
+      // D104 review: pane_open's real_browser (false = Kheira's own pane while the add-on is paired) reaches the opener
+      const realBrowser = typeof p.real_browser === "boolean" ? p.real_browser : undefined;
+      const r = await ctl.open({ agentId, url, ...(sessionId ? { sessionId } : {}), ...(viewport ? { viewport } : {}), ...(slot ? { stamp: { in_canvas: slot } } : {}), ...(realBrowser !== undefined ? { real_browser: realBrowser } : {}) } as never);
       if (slot) emitPaneCanvas({ agent_id: agentId, pane_id: r.pane.pane_id, slot, opened: true, app: r.pane.app, url: r.pane.url, ...(r.pane.title ? { title: r.pane.title } : {}) });
       return r;
     }

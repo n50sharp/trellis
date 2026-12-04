@@ -53,7 +53,7 @@ export interface PaneActView extends PaneStepView {
 
 /** What the tools need from A10 (implemented by @trellis/pane PaneController). Errors carry `code`. */
 export interface PaneToolHost {
-  open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }): Promise<{ pane: PaneView; snapshot?: string }>;
+  open(p: { agentId: string; sessionId?: string; url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas; real_browser?: boolean }): Promise<{ pane: PaneView; snapshot?: string }>;
   snapshot(paneId: string, agentId: string, opts?: { full?: boolean }): Promise<{ text: string; url: string; note?: string }>;
   act(paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }): Promise<PaneActView>;
   yieldLease(paneId: string, agentId: string, reason?: string): Promise<PaneLeaseView>;
@@ -140,16 +140,16 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
   };
   const base = { toolset: "pane", available, policy: () => null, parallelSafe: false } as const;
 
-  const paneOpen: ToolSpec<{ url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas }> = {
+  const paneOpen: ToolSpec<{ url: string; viewport?: { w: number; h: number }; canvas?: AgentCanvas; real_browser?: boolean }> = {
     ...base,
     name: "pane_open",
-    description: "Open a web app in a new browser pane you control (one isolated profile per app). Returns the pane id and a first snapshot of the page. canvas (main or canvas2) shows it straight in the owner's Main canvas or Canvas 2 on the Operation page; leave it out to keep the pane off the canvas.",
-    schema: obj({ url: str({ minLength: 1, maxLength: 2048 }), viewport: opt(obj({ w: int({ minimum: 320, maximum: 3840 }), h: int({ minimum: 240, maximum: 2160 }) })), canvas: opt(oneOf(["main", "canvas2"])) }),
+    description: "Open a web page in a NEW pane or tab you control, and use this (never pane_act navigate) whenever the owner asks to open a page. When the owner's Edge add-on is paired, the page opens as a new tab in the owner's real Edge and is attached; if the add-on cannot open it you get an error and nothing was opened, so tell the owner so and never say it is open. Without the add-on it opens in a separate isolated browser pane (one profile per app). real_browser false asks for that separate pane even when the add-on is paired. Returns the pane id and a first snapshot of the page. canvas (main or canvas2) shows it straight in the owner's Main canvas or Canvas 2 on the Operation page; leave it out to keep the pane off the canvas.",
+    schema: obj({ url: str({ minLength: 1, maxLength: 2048 }), viewport: opt(obj({ w: int({ minimum: 320, maximum: 3840 }), h: int({ minimum: 240, maximum: 2160 }) })), canvas: opt(oneOf(["main", "canvas2"])), real_browser: opt(bool()) }),
     timeoutMs: 60_000,
     maxResultBytes: 64_000,
     replay: "unsafe",
     async run(a, ctx) {
-      const r = await need(ctx).open({ agentId: ctx.agentId, sessionId: ctx.sessionId, url: a.url, ...(a.viewport ? { viewport: a.viewport } : {}), ...(a.canvas ? { canvas: a.canvas } : {}) }).catch(err);
+      const r = await need(ctx).open({ agentId: ctx.agentId, sessionId: ctx.sessionId, url: a.url, ...(a.viewport ? { viewport: a.viewport } : {}), ...(a.canvas ? { canvas: a.canvas } : {}), ...(a.real_browser !== undefined ? { real_browser: a.real_browser } : {}) }).catch(err);
       return { text: `pane ${r.pane.pane_id} open on ${r.pane.app}${a.canvas ? ` in ${a.canvas === "main" ? "Main canvas" : "Canvas 2"}` : ""}, ${leaseLine(r.pane.lease)}${r.snapshot ? `\n\n${r.snapshot}` : ""}`, details: { pane: r.pane } };
     },
   };
@@ -173,7 +173,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined):
     ...base,
     name: "pane_act",
     description:
-      "Do one action in a pane: click, type, key, scroll, navigate, select, wait or screenshot, by ref (preferred), for a click by the element's visible text (text: \"Layers\", exact first, then contains; an ambiguous text lists the candidates), or by x/y in CSS px; or kind read, which reads from a learned op that matches text (the words of what you want to read; or name it with op and args) in one call with no clicks, like app_op, and says so when no op fits; or kind batch with up to 20 steps in actions. intent (at most 120 chars) names the step for the owner. Irreversible actions (delete, pay, send, accept terms, unknown form submit) wait for the owner's approval (the request stays open until the owner answers or stops the run, and an approval given late still lets the action run; if your call ends first, look at the page with pane_snapshot before you try again); typing into password, payment or one-time-code fields is refused. While a human holds the pane this returns E_FORBIDDEN. While you are exploring an app (app_learn explore), only looking around is allowed: a step that would save, send, delete, buy, type a password, leave the app's site or download is refused with a plain reason (E_EXPLORE_REFUSED); do not try to get around it.",
+      "Do one action in a pane: click, type, key, scroll, navigate, select, wait or screenshot, by ref (preferred), for a click by the element's visible text (text: \"Layers\", exact first, then contains; an ambiguous text lists the candidates), or by x/y in CSS px; navigate moves the page this pane already shows (an owner's attached tab included), so it is never the way to open another page: use pane_open for that; or kind read, which reads from a learned op that matches text (the words of what you want to read; or name it with op and args) in one call with no clicks, like app_op, and says so when no op fits; or kind batch with up to 20 steps in actions. intent (at most 120 chars) names the step for the owner. Irreversible actions (delete, pay, send, accept terms, unknown form submit) wait for the owner's approval (the request stays open until the owner answers or stops the run, and an approval given late still lets the action run; if your call ends first, look at the page with pane_snapshot before you try again); typing into password, payment or one-time-code fields is refused. While a human holds the pane this returns E_FORBIDDEN. While you are exploring an app (app_learn explore), only looking around is allowed: a step that would save, send, delete, buy, type a password, leave the app's site or download is refused with a plain reason (E_EXPLORE_REFUSED); do not try to get around it.",
     schema: obj({
       pane_id: str({ minLength: 1, maxLength: 128 }),
       kind: oneOf([...KINDS, "batch", "read"]),

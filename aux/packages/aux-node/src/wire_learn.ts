@@ -497,6 +497,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const ctl: LearnPaneController = o.controller ?? { list: () => [], get: () => undefined };
   const stateDir = o.stateDir;
   const basePanes = learnPanePort(ctl, { ...(o.login ? { login: o.login } : {}) });
+  // D104: the page's real title of an add-on tab, kept from the last look (the tab list may still hold the address it had when attached)
+  const extPageTitles = new Map<string, string>();
   const panes: LearnPanePort = ext
     ? {
         ...basePanes,
@@ -520,7 +522,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           if (needTitle) {
             const m = /^Page:[ \t]*(.*)$/m.exec(text);
             const page = m?.[1]?.trim();
-            if (page && page !== "(untitled)") title = page;
+            if (page && page !== "(untitled)") {
+              title = page;
+              if (!looksLikeAddress(page)) extPageTitles.set(paneId, page);
+            }
           }
           const vp = /Viewport: (\d+)x(\d+) CSS px/.exec(text);
           const url = typeof snap?.url === "string" && snap.url ? snap.url : tab.url;
@@ -530,7 +535,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
           const local = basePanes.app(paneId);
           if (local) return local;
           const tab = ext.list().find((t) => t.pane_id === paneId);
-          return tab ? { name: appDisplayName({ title: tab.title, url: tab.url }), origin: tab.url } : null;
+          // D104 (B8/B5): the page's real title when it is known (it may arrive after the tab was attached), else the site's name in words, never an address
+          return tab ? { name: appDisplayName({ title: tab.title, pageTitle: extPageTitles.get(paneId), url: tab.url, friendly: true }), origin: tab.url } : null;
         },
         async exec(paneId, action, as, note) {
           if (!ext.isExtId(paneId)) return basePanes.exec(paneId, action, as, note);
@@ -650,6 +656,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     agent: string;
     sessionId: string;
     explore: boolean;
+    /** D104: the owner gave the app's name, so it stays; otherwise the name follows the page's title (a late title renames the app) */
+    nameFixed: boolean;
     /** D77/D78: Kheira started it for an Agent Chat (the agent never starts one itself) */
     kheira: boolean;
     /** every agent this session guards: the pane's own agent and the chat's agent (their pane_open is refused while it runs) */
@@ -933,6 +941,12 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     return { ...(sess ?? { id: w.sessionId, pane_id: w.paneId, app: w.app, state: "learning", started_at: "", seen: 0, calls: 0, writes: 0 }), pane_id: w.paneId, app: w.app, ends_at: w.endsAt, watch: watchView(w), already_running: true };
   };
 
+  /** D104 (B8): a title that arrived after the watch began names the app now (never when the owner gave the name). */
+  const refreshAppName = (w: AgentWatch): void => {
+    if (w.nameFixed) return;
+    const now = panes.app(w.paneId);
+    if (now?.name && originOfUrl(now.origin) === w.app.origin) w.app = { ...w.app, name: now.name };
+  };
   const startWatchOnce = async (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined, so: StartOpts): Promise<unknown> => {
     const isExt = ext?.isExtId(paneId) === true;
     // D73: exploring works in every mode (the owner asked for it and approves it, and the guard allows only looking around); Watch/Learn and Learn API keep Apprentice only
@@ -956,7 +970,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     if (!found) throw new LearnError("E_NOT_FOUND", `no open pane ${paneId}`);
     // D74/D78: the app's real name: the name given at Open app, else the page title (never just its address), else the host
     const pageTitle = await panes.view(paneId).then((v) => v.title, () => undefined);
-    const app = { name: appDisplayName({ given: appNameIn, title: found.name, pageTitle, url: found.origin }), origin: originOfUrl(found.origin) || found.origin };
+    const app = { name: appDisplayName({ given: appNameIn, ...(ext?.isExtId(paneId) ? { title: pageTitle, pageTitle: found.name } : { title: found.name, pageTitle }), url: found.origin, friendly: ext?.isExtId(paneId) === true }), origin: originOfUrl(found.origin) || found.origin };
     const skillName = hint.skill?.trim() || (so.kheira ? app.name : hint.explore ? "Look around" : "Watched steps");
     // R110b: 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
     const limit = o.capMs ?? exploreLimitMs(hint.minutes);
@@ -1014,7 +1028,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         throw new LearnError("E_UNAVAILABLE", "this app's browser would not let me block file downloads, so I will not explore it on my own");
       }
     }
-    const session = await service.start({ name: skillName, pane_id: paneId, app_name: app.name }).catch(async (e) => {
+    // D104: only a name the owner gave is fixed; otherwise the app is named after the page's title as it is when each skill is saved
+    const session = await service.start({ name: skillName, pane_id: paneId, ...(appNameIn && !looksLikeAddress(appNameIn) ? { app_name: appNameIn } : {}) }).catch(async (e) => {
       await dl?.restore();
       throw e;
     });
@@ -1022,7 +1037,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     let apiSession;
     preapprovedApi.add(paneId);
     try {
-      apiSession = await api.start({ pane_id: paneId, app_name: app.name, ...(anyMode ? { anyMode: true } : {}) });
+      apiSession = await api.start({ pane_id: paneId, ...(appNameIn && !looksLikeAddress(appNameIn) ? { app_name: appNameIn } : {}), ...(anyMode ? { anyMode: true } : {}) });
     } catch (e) {
       await service.stop(session.id, false).catch(() => undefined);
       ownSessions.delete(session.id);
@@ -1053,7 +1068,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         })();
       }, limit);
       timer.unref?.();
-      entry = { paneId, agent, sessionId: session.id, explore: hint.explore === true, kheira: so.kheira === true, agents: new Set([agent, ...(so.agents ?? [])]), endsAt, timer, restore, refused: 0, blocked: 0, app, kept: [], features: new FeatureList(app.origin), wrapUp: false };
+      entry = { paneId, agent, sessionId: session.id, explore: hint.explore === true, nameFixed: !!appNameIn && !looksLikeAddress(appNameIn), kheira: so.kheira === true, agents: new Set([agent, ...(so.agents ?? [])]), endsAt, timer, restore, refused: 0, blocked: 0, app, kept: [], features: new FeatureList(app.origin), wrapUp: false };
       watches.set(paneId, entry);
     } catch (e) {
       await api.stop(paneId, "owner").catch(() => undefined);
@@ -1234,6 +1249,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         },
       };
       // what the agent did itself so far is its own skill (named after the app); the first feature must not carry it
+      refreshAppName(w);
       await surface.save(w.app.name).catch(() => undefined);
       await surface.look().then((v) => w.features.add(v), () => 0);
       return sweepFeatures(w.features, { limitMs, now, visit: featureVisitor(w.features, surface) });
@@ -1249,7 +1265,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
     async finish(sessionId) {
       const w = [...watches.values()].find((x) => x.sessionId === sessionId);
-      if (w) await endWatch(w, { skill: w.app.name, save: true, reason: "kheira" });
+      if (w) {
+        refreshAppName(w);
+        await endWatch(w, { skill: w.app.name, save: true, reason: "kheira" });
+      }
       return ended.get(sessionId) ?? { saved: [], steps: 0, refused: 0 };
     },
     /**
@@ -1398,7 +1417,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (extRec.has(paneId)) throw new LearnError("E_CONFLICT", "already watching you on this tab; stop that one first");
         const found = panes.app(paneId);
         if (!found) throw new LearnError("E_NOT_FOUND", "that tab is not attached");
-        const appLabel = (appName?.trim() || found.name || found.origin).slice(0, 60);
+        const appLabel = ((appName && !looksLikeAddress(appName) ? appName.trim() : "") || found.name || found.origin).slice(0, 60);
         const minutes = Math.max(1, Math.round(capMs / 60_000));
         const task = `learn-rec:${paneId}:${++recApprovalSeq}`;
         const { decision } = approvals.request({

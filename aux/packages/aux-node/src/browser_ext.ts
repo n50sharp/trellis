@@ -13,6 +13,7 @@ import {
   type ExtPaneEvent,
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
+import { OPEN_TAB_ADDRESS_NOT_CONNECTED } from "../../mission/src/browserext/service.ts";
 import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
 import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
@@ -59,6 +60,36 @@ export interface BrowserLauncherDesktop {
 }
 
 const NO_DESKTOP_BROWSER = "No desktop browser on this machine";
+
+/** D104: the fields of the agent's own pane_open; anything more (a stamp, mission, desktop command) is another caller's open. */
+const PLAIN_OPEN_FIELDS = new Set(["agentId", "agent_id", "sessionId", "url", "viewport", "canvas", "real_browser", "stamp"]);
+
+/** D104: the canvas slot an agent's pane_open asked for: the tool's `canvas`, or the `stamp.in_canvas` the pane.open RPC turns it into (main | second). */
+function askedCanvas(p: { canvas?: unknown; stamp?: unknown }): "main" | "canvas2" | undefined {
+  if (p.canvas === "main" || p.canvas === "canvas2") return p.canvas;
+  const slot = p.stamp && typeof p.stamp === "object" ? (p.stamp as { in_canvas?: unknown }).in_canvas : undefined;
+  return slot === "main" ? "main" : slot === "second" || slot === "canvas2" ? "canvas2" : undefined;
+}
+
+/** D104: a stamp that only says which canvas slot to show the page in is still the agent's own plain open; any other stamp field is another caller's. */
+function plainStamp(stamp: unknown): boolean {
+  if (stamp === undefined) return true;
+  return !!stamp && typeof stamp === "object" && !Array.isArray(stamp) && Object.keys(stamp).every((k) => k === "in_canvas");
+}
+
+/** D104 (B9): the plain refusal when the add-on could not open the page in the owner's Edge. Never starts with "Done". */
+function notOpenedText(url: string, err: unknown): string {
+  // D67: Edge was started on the address but the add-on did not connect: the page IS open, Kheira just cannot use the tab. Say that, not "nothing was opened".
+  if (err instanceof Error && err.message === OPEN_TAB_ADDRESS_NOT_CONNECTED) return OPEN_TAB_ADDRESS_NOT_CONNECTED;
+  let site = url;
+  try {
+    site = new URL(url).host;
+  } catch {
+    /* keep the address as given */
+  }
+  const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "");
+  return `The Kheira browser add-on could not open ${site} in your Edge${why ? ` (${why})` : ""}. Nothing was opened, so there is no page to show.`;
+}
 const REAL_BROWSERS = ["Microsoft Edge", "Google Chrome"] as const;
 
 /** D67: where each real browser's program file lives on Windows (checked in this order), for starting it on an address. */
@@ -507,18 +538,30 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           }
           const url = typeof p.url === "string" ? p.url.trim() : "";
           let note = "";
-          if (p.real_browser === true && /^https?:\/\//i.test(url)) {
+          const web = /^https?:\/\//i.test(url);
+          // D104 (B9): while the add-on is paired, an agent's plain "open this page" opens a NEW tab in the owner's Edge (it used to open a
+          // hidden Trellis pane the owner could not see, or the agent navigated an attached tab away). real_browser false asks for Kheira's own
+          // browser; an open that carries more than the plain fields (a stamp, a mission, a desktop command) is not the agent's page open.
+          const plain = Object.keys(p).every((k) => PLAIN_OPEN_FIELDS.has(k)) && plainStamp((p as { stamp?: unknown }).stamp);
+          const canvas = askedCanvas(p as { canvas?: unknown; stamp?: unknown });
+          const implicitReal = web && plain && p.real_browser === undefined && service.isPaired();
+          if ((p.real_browser === true && web) || implicitReal) {
             const machine = os.hostname();
             if (service.isPaired()) {
               try {
                 // D80: an agent waits for the add-on only a short while, then the Trellis pane opens with a plain note
                 const v = await openRealTab(url, { waitMs: Math.min(o.openTabWaitMs ?? 45_000, o.agentOpenWaitMs ?? 8_000) });
-                if (p.canvas === "main") service.setCanvas({ main: v.pane_id });
-                else if (p.canvas === "canvas2") service.setCanvas({ second: v.pane_id });
+                // D104: only a tab that is really listed is an open page
+                if (!service.list().some((x) => x.pane_id === v.pane_id)) throw new Error("the tab closed again straight away");
+                if (canvas === "main") service.setCanvas({ main: v.pane_id });
+                else if (canvas === "canvas2") service.setCanvas({ second: v.pane_id });
                 const snap = await service.snapshot(v.pane_id).then((r) => fenceUntrustedPageText(r.text), () => undefined);
-                return { pane: { ...v, in_canvas: p.canvas === "main" ? "main" : p.canvas === "canvas2" ? "second" : v.in_canvas }, ...(snap ? { snapshot: snap } : {}) };
+                return { pane: { ...v, in_canvas: canvas === "main" ? "main" : canvas === "canvas2" ? "second" : v.in_canvas }, ...(snap ? { snapshot: snap } : {}) };
               } catch (err) {
-                if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST" || !b.open) throw err;
+                if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST" || (!b.open && !implicitReal)) throw err;
+                // D104: the owner did not ask for Kheira's own browser, so a page that could not open in their Edge is not opened somewhere else
+                // and called done: the answer says plainly that nothing was opened.
+                if (implicitReal) throw Object.assign(new Error(notOpenedText(url, err)), { code: "E_UNAVAILABLE" });
                 note = noAnswerNote(machine);
               }
             } else if (b.open) note = notSetUpNote(machine);

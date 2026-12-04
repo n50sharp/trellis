@@ -12,6 +12,7 @@
 // Writes (POST / PUT / PATCH / DELETE that is not a GraphQL query) are captured and flagged; R75 never saves them as ops.
 
 import { createHash } from "node:crypto";
+import { looksLikeAddress } from "./app_name.ts";
 import { LearnError, type LearnedApp } from "./types.ts";
 
 /** The mode id the ledger keeps for Apprentice (modes.ts: "advisor" is read "Apprentice"). */
@@ -152,6 +153,8 @@ export interface ApiLearnResult {
 }
 
 interface Live {
+  /** D104: no name was given, so the app's name follows the page's title as it is when the capture ends */
+  autoName?: boolean;
   info: ApiLearnSession;
   handle: ApiCaptureHandle;
   cancelTimer: () => void;
@@ -225,7 +228,8 @@ export class ApiLearnService {
     const found = ports.app(paneId);
     if (!found) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
     if (this.liveForPane(paneId) || this.starting.has(paneId)) throw new LearnError("E_CONFLICT", "already learning this app's API; stop that one first");
-    const custom = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    const given = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    const custom = looksLikeAddress(given) ? "" : given; // D104: an address is not a name
     let origin = found.origin;
     try {
       origin = new URL(found.origin).origin;
@@ -256,7 +260,7 @@ export class ApiLearnService {
         throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${(e as Error).message}`);
       });
       const info: ApiLearnSession = { id, pane_id: paneId, app, state: "learning", started_at: new Date(startedMs).toISOString(), ends_at: new Date(startedMs + capMs).toISOString(), seen: 0, calls: 0, writes: 0, dropped: {} };
-      const live: Live = { info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [], lastSteps: [], holds: [] };
+      const live: Live = { autoName: custom === "", info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [], lastSteps: [], holds: [] };
       rec.live = live;
       this.live.set(id, live);
       live.cancelTimer = (this.deps.timer ?? defaultTimer)(() => void this.endLive(live, "cap").catch(() => {}), capMs);
@@ -379,6 +383,17 @@ export class ApiLearnService {
       await this.audit("learn_api_stopped", { session_id: l.info.id, pane_id: l.info.pane_id, reason, error: (e as Error).message });
     }
     this.live.delete(l.info.id);
+    if (l.autoName) {
+      // D104 (B8): a title that arrived after the capture began names the app now
+      const now = this.deps.ports.app(l.info.pane_id);
+      let nowOrigin = "";
+      try {
+        nowOrigin = now ? new URL(now.origin).origin : "";
+      } catch {
+        nowOrigin = now?.origin ?? "";
+      }
+      if (now?.name && nowOrigin === l.info.app.origin) l.info.app = { ...l.info.app, name: now.name };
+    }
     await this.flush(l);
     const calls = l.holds.length ? sum.calls.filter((c) => !heldAt(l, c.t)) : sum.calls;
     const writes = calls.filter((c) => c.write).length;

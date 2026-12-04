@@ -1,6 +1,7 @@
 // Learn service (R72): the "Watch me" sessions and the owner's learned skills (list, rename, delete, replay, run by name).
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
 
+import { looksLikeAddress } from "./app_name.ts";
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
@@ -50,6 +51,8 @@ interface Live {
   /** R108: how many recorded steps earlier skills (cut) already took, and the page the next one starts on. */
   cutAt: number;
   cutUrl: string | undefined;
+  /** D104: no name was given, so the app's name follows the page's title as it is when a skill is saved (a late title renames it) */
+  autoName: boolean;
 }
 
 function originOf(u: string): string {
@@ -96,7 +99,9 @@ export class LearnService {
     for (const l of this.live.values()) {
       if (l.info.state === "recording" && l.info.pane_id === paneId) throw new LearnError("E_CONFLICT", `already watching you in this app (${l.info.name}); stop that one first`);
     }
-    const custom = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    const given = typeof p.app_name === "string" ? p.app_name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+    // D104: a "name" that is only an address is not a name: the page's own title (or the site's name) is used instead
+    const custom = looksLikeAddress(given) ? "" : given;
     const learned: LearnedApp = { name: custom || app.name || originOf(app.origin), origin: originOf(app.origin) };
     const id = this.deps.newId?.() ?? `lr-${this.now().getTime().toString(36)}-${(++this.seq).toString(36)}`;
     const rec = new Recorder(this.deps.panes, paneId);
@@ -106,7 +111,7 @@ export class LearnService {
       throw new LearnError("E_NOT_FOUND", `cannot look at the app: ${(e as Error).message}`);
     }
     const info: LearnSession = { id, pane_id: paneId, name, app: learned, started_at: this.now().toISOString(), state: "recording", steps: 0, secrets: 0 };
-    this.live.set(id, { info, rec, cutAt: 0, cutUrl: undefined });
+    this.live.set(id, { info, rec, cutAt: 0, cutUrl: undefined, autoName: custom === "" });
     return { ...info };
   }
 
@@ -150,6 +155,11 @@ export class LearnService {
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
   private async saveSteps(l: Live, steps: LearnStep[], nameRaw: unknown): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData }> {
     const name = cleanName(nameRaw);
+    // D104 (B8): a title that arrived after the watch began names the app now, so the skill is filed under it
+    if (l.autoName) {
+      const now = this.deps.panes.app(l.info.pane_id);
+      if (now && now.name && originOf(now.origin) === l.info.app.origin) l.info.app = { ...l.info.app, name: now.name };
+    }
     const goal = deriveGoal(name, steps);
     // D95: the direct way (an address change) of the step that reaches the goal's end state, when the recording saw it work
     const gi = goalStepIndex(steps);

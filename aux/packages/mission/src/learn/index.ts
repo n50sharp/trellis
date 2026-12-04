@@ -2,7 +2,7 @@
 export * from "./types.ts";
 export { secretField, secretText } from "./redact.ts";
 export { Recorder, elementAt, modNames, MAX_STEPS, type RecInputEvent, type RecorderState } from "./recorder.ts";
-export { appDisplayName, looksLikeAddress } from "./app_name.ts";
+export { appDisplayName, looksLikeAddress, siteName } from "./app_name.ts";
 export { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, sweepFeatures, sweepMessage, type Feature, type SweepResult, type ExploreVerdict, type ExploreView } from "./explore.ts";
 export { deriveGoal, endWords, switchLabels, switchPlan } from "./goal.ts";
 export { applySkillBlanks, plannerSkillCard, resolveSkillInputs, substituteDirect, substituteText, substituteUrl, unblankName } from "./params.ts";

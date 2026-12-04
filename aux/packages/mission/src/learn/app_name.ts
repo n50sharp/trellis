@@ -30,14 +30,48 @@ function hostOf(url: string | undefined): string {
 }
 
 /**
+ * D104 (B8/B5): the site's name in words for a page whose title is only its address: "example.org" -> "Example",
+ * "www.bbc.co.uk" -> "Bbc", "ngom-virtualbox.taile6e66b.ts.net" -> "Ngom Virtualbox", "127.0.0.1:47811" -> "Local app on port 47811".
+ * Never an address or a URL.
+ */
+export function siteName(url: string | undefined): string {
+  let host = "";
+  let port = "";
+  try {
+    const u = new URL(url ?? "");
+    host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    port = u.port;
+  } catch {
+    return "";
+  }
+  if (!host) return "";
+  if (host === "localhost" || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) return port ? `Local app on port ${port}` : "Local app";
+  const labels = host.replace(/^www\./, "").split(".");
+  let main: string | undefined;
+  if (labels.length === 1) main = labels[0];
+  else if (host.endsWith(".ts.net")) main = labels[0];
+  else {
+    const second = labels[labels.length - 2] ?? "";
+    const cc = (labels[labels.length - 1] ?? "").length === 2 && ["co", "com", "org", "net", "gov", "ac", "edu"].includes(second);
+    main = labels[labels.length - (cc ? 3 : 2)] ?? labels[0];
+  }
+  const words = (main ?? "").split("-").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+  return words.join(" ").slice(0, 60);
+}
+
+/**
  * The name to show and file a skill under. `given` is the name the owner gave at Open app, `title` the pane's or page's title, `url`
  * the app's address (the host is the last resort). Never an address-like title while a real one exists; at most 60 characters.
  */
-export function appDisplayName(o: { given?: string | undefined; title?: string | undefined; pageTitle?: string | undefined; url?: string | undefined }): string {
+export function appDisplayName(o: { given?: string | undefined; title?: string | undefined; pageTitle?: string | undefined; url?: string | undefined; /** D104: an add-on tab: the site's name in words, never an address */ friendly?: boolean | undefined }): string {
   const clean = (s: string | undefined): string => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "");
   const given = clean(o.given);
-  if (given) return given.slice(0, 60);
+  if (given && !(o.friendly && looksLikeAddress(given))) return given.slice(0, 60);
   for (const t of [clean(o.title), clean(o.pageTitle)]) if (t && !looksLikeAddress(t)) return t.slice(0, 60);
+  if (o.friendly) {
+    const site = siteName(o.url);
+    if (site) return site;
+  }
   const host = hostOf(o.url);
   if (host) return host.slice(0, 60);
   return (clean(o.title) || clean(o.pageTitle) || clean(o.url) || "this app").slice(0, 60);

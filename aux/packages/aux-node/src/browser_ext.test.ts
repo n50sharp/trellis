@@ -258,7 +258,7 @@ test("R103: agent pane_open with real_browser true and a paired add-on that does
   }
 });
 
-test("R103: agent pane_open with a paired, connected add-on defaults to base.open; real_browser true opens the real browser tab", async () => {
+test("R103 (D104: paired default is now the real tab): agent pane_open with a paired, connected add-on opens the real browser tab; real_browser false opens Kheira's own browser", async () => {
   const r = agentRig();
   const server = http.createServer((req, res) => { void r.ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
   server.on("upgrade", (req, socket, head) => { if (!r.ext.http.upgrade(req, socket, head)) socket.destroy(); });
@@ -282,9 +282,9 @@ test("R103: agent pane_open with a paired, connected add-on defaults to base.ope
   try {
     for (let i = 0; i < 100 && !r.ext.service.isPaired(); i++) await new Promise((x) => setTimeout(x, 10));
     await new Promise((x) => setTimeout(x, 100)); // the hello with open_tab arrives
-    const defOut = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main" });
+    const defOut = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main", real_browser: false });
     assert.deepEqual(asked, []);
-    assert.equal(r.opened.length, 1, "default goes to base.open even when paired");
+    assert.equal(r.opened.length, 1, "real_browser false goes to base.open even when paired");
     assert.equal(defOut.pane.pane_id, "p-1");
     const out = await r.panes.open({ agentId: "ag", url: "https://example.com/", canvas: "main", real_browser: true });
     assert.deepEqual(asked, ["https://example.com/"]);

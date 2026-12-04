@@ -281,3 +281,17 @@ test("R108: pane_act's description says an exploring session only allows looking
   assert.match(spec.description, /app_learn explore/);
   assert.match(spec.description, /E_EXPLORE_REFUSED/);
 });
+
+// D104 (B9): pane_open opens the page as a new tab of the owner's real browser when the add-on is paired (the node decides), and the agent can still ask
+// for Kheira's own browser with real_browser false; the tool's own words say the page opens as a NEW tab and pane_act navigate moves the current one.
+test("D104: pane_open hands real_browser on only when the agent sets it, and says it opens a new tab; pane_act navigate says it moves the current page", async () => {
+  const t = setup();
+  await t.call("pane_open", { url: "https://example.org/" });
+  assert.equal("real_browser" in (t.f.calls[0]!.args[0] as object), false, "no real_browser key when none is asked");
+  await t.call("pane_open", { url: "https://example.org/", real_browser: false });
+  assert.equal((t.f.calls[1]!.args[0] as { real_browser?: boolean }).real_browser, false);
+  const specs = paneTools(() => undefined);
+  assert.match(specs.find((x) => x.name === "pane_open")!.description, /new tab/i);
+  assert.match(specs.find((x) => x.name === "pane_act")!.description, /navigate moves the page this pane already shows/i);
+  t.done();
+});

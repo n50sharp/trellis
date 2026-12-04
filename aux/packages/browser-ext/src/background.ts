@@ -60,6 +60,11 @@ const driver = new DebuggerTabDriver({
     session?.send({ type: "tab_attached", tab });
     broadcastState();
   },
+  // D104: the node reads a tab_attached for a tab it already knows as "this tab's title or address changed"
+  onTabUpdated: (tab) => {
+    session?.send({ type: "tab_attached", tab });
+    broadcastState();
+  },
   onTabDetached: (tabId) => {
     session?.send({ type: "tab_detached", tab_id: tabId });
     broadcastState();
