@@ -189,6 +189,22 @@ CARDS = [
          "subagent as your brief says."],
   test="epoch-ms and ISO deadlines both show the time-out; an unchanged poll does not re-render or move the scroll",
   out="everything else; any change on effibit01 or ryzen."),
+ dict(key="jevmin", who="t3-claude", pts=2, after=[],
+  title="O9 (Kheira v1.0.4): JEV watch records the minion page chat and the add-on chat turns",
+  owns=[f"{P}/aux-node/src/wire_ui_minion.ts", f"{P}/aux-node/src/wire_ui_minion*.test.ts", f"{P}/aux-node/src/fast_route.ts",
+        f"{P}/aux-node/src/fast_route*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/aux-node test && echo accept-ok",
+  steps=["Why (the owner, 4 Dec: 'is the jev working?' on effibit01): JEV (the fast router, watch mode) recorded nothing on effibit01 after "
+         "several finished chat turns. " + ROW.format(ids="O9") + " Cause found by the v1.0.4 card small (t_8fa7d31b): wireUiMinion in "
+         "aux-node/src/wire_ui_minion.ts already wraps the fleet agent_turn with createFastRoute, but wireMinionPages and createMinionChat in "
+         "the same file (minion page chat and the add-on side panel chat, POST /mission/api/assist) call w.turns().turn(...) directly, "
+         "without the fast route. Find code with Trail: trail callers createFastRoute, trail ask 'minion chat turn'.",
+         "Fix: route those turns through the same createFastRoute wrapper (watch mode records one fast_decision per finished turn; it never "
+         "changes the answer), sharing one wrapper per node.",
+         "Tests first: a minion page chat turn and an add-on chat turn each record one shadow decision; the answer is unchanged. Run the unit "
+         "tests in a subagent as your brief says."],
+  test="minion page chat turn and add-on chat turn each record one fast_decision; answers unchanged",
+  out="everything else; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
