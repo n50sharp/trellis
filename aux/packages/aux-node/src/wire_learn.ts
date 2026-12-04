@@ -46,6 +46,7 @@ import {
   type LearnPanePort,
   type LearnStorePort,
   type PaneView,
+  type ReplayResult,
   type ReplayAs,
   type StoredSkill,
 } from "../../mission/src/learn/index.ts";
@@ -128,10 +129,15 @@ async function execAsOwner(page: { send(m: string, p?: Record<string, unknown>):
   }
 }
 
-type RawSnapshot = { url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
+type RawSnapshot = { url: string; title: string; viewport: { w: number; h: number }; refs: Array<{ ref: string; role: string; name: string; sensitive?: boolean; /** D94: aria-checked / aria-pressed, when the page shows one */ checked?: boolean | "mixed"; pressed?: boolean; box?: { x: number; y: number; w: number; h: number }; point?: { x: number; y: number } }> };
 
 function toView(s: RawSnapshot): PaneView {
-  return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}) })) };
+  return { url: s.url, title: s.title, viewport: s.viewport, refs: s.refs.map((r) => ({ ref: r.ref, role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.point ? { point: r.point } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) })) };
+}
+
+/** D94: the agent's run_skill knows done / failed / needs_input; a replay that needs the agent is a failed run whose message holds the hand-over (goal, failed step, what the page shows). */
+export function toSkillRunResult(res: ReplayResult): SkillRunResult {
+  return { status: res.status === "needs_agent" ? "failed" : res.status, title: res.title, message: res.message, steps: res.steps };
 }
 
 /** What one agent step answered, as the learn service reads it. */
@@ -1386,7 +1392,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
   };
   // D41: an agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
-  setSkillRunner((io): Promise<SkillRunResult> => service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io)));
+  setSkillRunner(async (io): Promise<SkillRunResult> => toSkillRunResult(await service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io))));
   nodeWiring = wiring;
   return wiring;
 }

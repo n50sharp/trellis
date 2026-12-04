@@ -65,7 +65,7 @@ test("replay with a missing label stops with 'Step N: <label> not found' and nev
   page.viewport = { w: 2560, h: 1440 };
   const svc2 = new LearnService({ panes: page, store: (svc as unknown as { deps: { store: MemStore } }).deps.store, ...settle });
   const r = await svc2.replay("show cloud layer", "p1");
-  assert.equal(r.status, "failed");
+  assert.equal(r.status, "needs_agent"); // D94: the agent finishes the goal; nothing was clicked
   assert.match(r.message, /^Step 1: Layers not found/);
   assert.equal(r.steps.length, 1);
   assert.equal(r.steps[0]!.ok, false);

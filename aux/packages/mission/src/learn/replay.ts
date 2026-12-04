@@ -2,10 +2,15 @@
 // text. D86: a target that had a name and is gone from the page stops the replay with "Step N: <label> not found" and
 // clicks nothing; where it was (scaled to the viewport) is used only for a target that never had a name. Typed secrets are not in the skill, so a replay that
 // reaches one stops and says so (needs_input) instead of guessing.
+// D94: a replay looks at the screen before each click. An opener (a click that only revealed the next target) is skipped
+// when that target is already there, and its closer too; a switch (name "X: OFF" -> "X: ON", or an on/off state) that already
+// shows its end state is done without a click, and after a click the end state must show. A failure says what the screen showed.
 
+import { switchLabels, switchPlan, deriveGoal, type SwitchPlan } from "./goal.ts";
 import type { ExecAction, LearnPanePort, LearnStep, LearnTarget, LearnedSkillData, PaneRef, PaneView, ReplayAs, ReplayResult, ReplayStepResult } from "./types.ts";
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
+export { switchLabels, switchPlan, type SwitchPlan };
 
 function dist(r: PaneRef, p: { x: number; y: number }): number {
   const c = r.point ?? (r.box ? { x: r.box.x + r.box.w / 2, y: r.box.y + r.box.h / 2 } : undefined);
@@ -45,6 +50,80 @@ export function findTarget(t: LearnTarget, view: PaneView): Found {
   if (want !== "") return { via: "none" };
   const p = scaled(t, view);
   return { via: "coords", x: p.x, y: p.y };
+}
+
+
+function refState(r: PaneRef | undefined): boolean | undefined {
+  if (!r) return undefined;
+  if (typeof r.pressed === "boolean") return r.pressed;
+  if (typeof r.checked === "boolean") return r.checked;
+  return undefined;
+}
+
+/** D94: does the screen already show the end state of the switch? */
+export function showsEnd(plan: SwitchPlan, t: LearnTarget, view: PaneView): boolean {
+  if (plan.endLabel !== "") {
+    const want = norm(plan.endLabel);
+    if (view.refs.some((r) => norm(r.name) === want)) return true;
+  }
+  if (t.on !== undefined) {
+    const f = findTarget(t, view);
+    if (f.ref && f.via !== "text" && refState(f.ref) === !t.on) return true;
+  }
+  return false;
+}
+
+/** D94: what the page shows now, as role and name of its named elements (the page structure, never a picture). */
+export function pageList(view: PaneView, max = 15): string[] {
+  const seen: string[] = [];
+  for (const x of view.refs) {
+    const n = x.name.replace(/\s+/g, " ").trim();
+    if (!n) continue;
+    const item = `${x.role || "element"} "${n}"`;
+    if (!seen.includes(item)) seen.push(item);
+    if (seen.length >= max) break;
+  }
+  return seen;
+}
+
+const label0 = (t: LearnTarget): string => t.name.trim();
+const isClick = (s: LearnStep | undefined): s is Extract<LearnStep, { kind: "click" | "select" }> => !!s && (s.kind === "click" || s.kind === "select");
+
+/** D94: the later step that closes the opener at i again (same name and role), or -1 when the recording has none. */
+function openerCloser(steps: LearnStep[], i: number): number {
+  const a = steps[i];
+  const b = steps[i + 1];
+  if (a?.kind !== "click" || !isClick(b) || norm(a.target.name) === "" || norm(a.target.name) === norm(b.target.name)) return -1;
+  if (switchPlan(a.target)) return -1;
+  for (let j = i + 2; j < steps.length; j++) {
+    const c = steps[j]!;
+    if (c.kind === "click" && norm(c.target.name) === norm(a.target.name) && c.target.role === a.target.role) return j;
+  }
+  return -1;
+}
+
+/**
+ * D94: is step i an opener whose next target is already on screen, so the click is skipped? With a closing click later in
+ * the recording any next target counts. Without one (a skill recorded without the closing click) only a switch counts as the
+ * next target: skipping any plain click on a guess would drop real clicks like "Save".
+ */
+function openerSkip(steps: LearnStep[], i: number, view: PaneView): { closer: number } | undefined {
+  const a = steps[i];
+  const b = steps[i + 1];
+  if (a?.kind !== "click" || !isClick(b) || norm(a.target.name) === "" || norm(a.target.name) === norm(b.target.name)) return undefined;
+  if (switchPlan(a.target)) return undefined;
+  if (!nextVisible(b, view)) return undefined;
+  const closer = openerCloser(steps, i);
+  if (closer > 0) return { closer };
+  return switchPlan(b.target) ? { closer: -1 } : undefined;
+}
+
+function nextVisible(step: LearnStep, view: PaneView): boolean {
+  if (!isClick(step)) return false;
+  const plan = switchPlan(step.target);
+  if (plan && showsEnd(plan, step.target, view)) return true;
+  const f = findTarget(step.target, view);
+  return f.via === "role+name" || f.via === "name";
 }
 
 function actionFor(step: LearnStep, found: Found | undefined): ExecAction | null {
@@ -102,7 +181,37 @@ export async function replaySkill(
   const results: ReplayStepResult[] = [];
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const settle = o.settleMs ?? 250;
-  const done = (status: ReplayResult["status"], message: string): ReplayResult => ({ skill: skill.id, title: skill.title, status, steps: results, message });
+  // D94: the goal the skill kept (old skills: worked out now), and the end state this run saw on the page
+  const goal = skill.data.goal ?? deriveGoal(skill.data.name, skill.data.steps);
+  let confirmed: string | undefined;
+  /** D94: a switch that was clicked but whose end state was never seen (its panel closed); looked at once more at the end */
+  let pendingEnd: { plan: SwitchPlan; t: LearnTarget; want: string } | undefined;
+  const done = (status: ReplayResult["status"], message: string, extra: Partial<ReplayResult> = {}): ReplayResult => ({
+    skill: skill.id,
+    title: skill.title,
+    status,
+    steps: results,
+    message,
+    goal: goal.text,
+    ...(goal.end ? { end_state: goal.end.label } : {}),
+    ...(confirmed ? { confirmed } : {}),
+    ...extra,
+  });
+  /** D94: a step cannot be matched: do not just fail, hand the goal to the agent with what the page shows instead. */
+  const handOver = (i: number, step: LearnStep, label: string, said: string, view: PaneView | undefined, via: string, error: string): ReplayResult => {
+    const page = view ? pageList(view) : [];
+    results.push({ index: i, kind: step.kind, ok: false, via, error });
+    const shows = page.length ? `The page shows: ${page.join(", ")}.` : "The page shows nothing with a name.";
+    const end = goal.end ? ` End state to confirm: "${goal.end.label}" shows on the page.` : "";
+    return done(
+      "needs_agent",
+      // the hand-over tail talks to the agent; the owner's own Replay shows plain words only (D94 review)
+      o.as === "owner"
+        ? `Step ${i + 1}: ${said} ${shows} The skill wanted: ${goal.text}. Ask the agent in chat to finish it, or teach the skill again.`
+        : `Step ${i + 1}: ${said} ${shows} Goal: ${goal.text}.${end} Finish the goal yourself: look with pane_snapshot, act with pane_act, then tell the owner whether the end state is confirmed.`,
+      { failed_step: { index: i, text: label }, page },
+    );
+  };
   const fail = (i: number, step: LearnStep, via: string, error: string, status: ReplayResult["status"] = "failed"): ReplayResult => {
     results.push({ index: i, kind: step.kind, ok: false, via, error });
     return done(status, `Step ${i + 1} (${step.kind}) did not run: ${error}`);
@@ -120,44 +229,119 @@ export async function replaySkill(
     return done("failed", `The app is not open in this pane: ${(e as Error).message}`);
   }
 
-  for (let i = 0; i < skill.data.steps.length; i++) {
+  const steps = skill.data.steps;
+  /** D94: openers skipped because their next target was already on screen -> the index of the closer to skip too */
+  const skipClose = new Set<number>();
+  const look = async (i: number, step: LearnStep): Promise<PaneView | ReplayResult> => {
+    try {
+      return await port.view(paneId);
+    } catch (e) {
+      return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
+    }
+  };
+  const isResult = (x: PaneView | ReplayResult): x is ReplayResult => "steps" in x;
+
+  for (let i = 0; i < steps.length; i++) {
     if (o.signal?.aborted) return done("failed", "Stopped before step " + (i + 1));
-    const step = skill.data.steps[i]!;
+    const step = steps[i]!;
     if (step.kind === "type" && step.secret) {
       results.push({ index: i, kind: "type", ok: false, via: "", error: "needs a secret", note: "The recording did not keep what was typed here." });
       return done("needs_input", `Step ${i + 1} types a secret, which was never stored. Do that one by hand, then replay the rest.`);
     }
     let found: Found | undefined;
     const t = step.kind === "click" || step.kind === "select" ? step.target : step.kind === "type" ? step.target : undefined;
+    let plan: SwitchPlan | null = null;
+    let lastView: PaneView | undefined;
     if (t) {
-      let view: PaneView;
-      try {
-        view = await port.view(paneId);
-      } catch (e) {
-        return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
+      let view = await look(i, step);
+      if (isResult(view)) return view;
+      lastView = view;
+      if (skipClose.has(i)) {
+        skipClose.delete(i);
+        results.push({ index: i, kind: step.kind, ok: true, via: "", note: "left as it was: it was already open when I started" });
+        continue;
+      }
+      const op = openerSkip(steps, i, view);
+      if (op !== undefined) {
+        if (op.closer > 0) skipClose.add(op.closer);
+        results.push({ index: i, kind: step.kind, ok: true, via: "", note: `${t.name.trim()}: already open, so I did not click it` });
+        continue;
+      }
+      plan = step.kind === "click" || step.kind === "select" ? switchPlan(t) : null;
+      if (plan && showsEnd(plan, t, view)) {
+        confirmed = plan.endLabel || `${t.name.trim()} (${plan.endWord})`;
+        results.push({ index: i, kind: step.kind, ok: true, via: "", note: `already ${plan.endWord}: ${plan.endLabel || t.name.trim()}` });
+        continue;
       }
       found = findTarget(t, view);
       // the page may still be drawing: look twice more before saying the element is gone
       for (let tries = 0; found.via === "none" && tries < 2; tries++) {
         await sleep(Math.max(settle, 50));
-        try {
-          found = findTarget(t, await port.view(paneId));
-        } catch (e) {
-          return fail(i, step, "", `The pane is gone: ${(e as Error).message}`);
-        }
+        const v = await look(i, step);
+        if (isResult(v)) return v;
+        view = v;
+        lastView = v;
+        if (plan && showsEnd(plan, t, v)) break;
+        found = findTarget(t, v);
+      }
+      if (plan && showsEnd(plan, t, view)) {
+        confirmed = plan.endLabel || `${t.name.trim()} (${plan.endWord})`;
+        results.push({ index: i, kind: step.kind, ok: true, via: "", note: `already ${plan.endWord}: ${plan.endLabel || t.name.trim()}` });
+        continue;
       }
       if (found.via === "none") {
         const label = t.name.trim();
-        results.push({ index: i, kind: step.kind, ok: false, via: "none", error: `${label} not found` });
-        return done("failed", `Step ${i + 1}: ${label} not found on the page, so I stopped here and clicked nothing. The app may have changed; learn this skill again.`);
+        return handOver(i, step, label, `${label} not found on the page, so I stopped here and clicked nothing.`, view, "none", `${label} not found`);
       }
     }
     const action = actionFor(step, found);
     if (!action) return fail(i, step, "", "step not understood");
-    const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: skill.data.steps.length });
+    const r = await port.exec(paneId, action, o.as, { skill: skill.id, title: skill.title, step: i, steps: steps.length });
     if (!r.ok) return fail(i, step, found?.via ?? "", r.error);
+    if (plan && t) {
+      // D94: after the click the end state must show
+      let ok = false;
+      let moved = false;
+      let seen: PaneView | undefined;
+      for (let tries = 0; tries < 3 && !ok; tries++) {
+        if (tries > 0) await sleep(Math.max(settle, 50));
+        const v = await look(i, step);
+        if (isResult(v)) return v;
+        seen = v;
+        if (showsEnd(plan, t, v)) ok = true;
+        else if (plan.endLabel !== "" && !v.refs.some((x) => norm(x.name) === norm(plan!.startLabel))) moved = true; // the start label is gone: the page moved on (panel closed?), end state not seen
+        else if (plan.endLabel === "" && refState(findTarget(t, v).ref) === undefined) moved = true; // no state to read
+        if (moved) break;
+      }
+      if (!ok && moved) {
+        // the click went through and the switch left the screen: not a failure, but the end state was never seen, so do not say it was confirmed
+        const want = plan.endLabel || `${label0(t)} (${plan.endWord})`;
+        pendingEnd = { plan, t, want };
+        results.push({ index: i, kind: step.kind, ok: true, via: found?.via ?? "", note: `clicked ${label0(t)}; the page changed and I could not see ${want} afterwards` });
+        if (i < steps.length - 1) await sleep(settle);
+        continue;
+      }
+      if (!ok) {
+        const label = t.name.trim();
+        const want = plan.endLabel || `${label} (${plan.endWord})`;
+        return handOver(i, step, label, `I clicked ${label}, but the page still shows it as it was, not ${want}.`, seen ?? lastView, found?.via ?? "", `still not ${plan.endWord}`);
+      }
+      confirmed = plan.endLabel || `${label0(t)} (${plan.endWord})`;
+      pendingEnd = undefined;
+    }
     results.push({ index: i, kind: step.kind, ok: true, via: found?.via ?? "", ...(found?.via === "coords" && t ? { note: "this step had no name, so it used where it was" } : {}) });
-    if (i < skill.data.steps.length - 1) await sleep(settle);
+    if (i < steps.length - 1) await sleep(settle);
   }
-  return done("done", `Ran ${skill.data.steps.length} step${skill.data.steps.length === 1 ? "" : "s"} of ${skill.title}.`);
+  if (pendingEnd) {
+    try {
+      if (showsEnd(pendingEnd.plan, pendingEnd.t, await port.view(paneId))) {
+        confirmed = pendingEnd.plan.endLabel || `${label0(pendingEnd.t)} (${pendingEnd.plan.endWord})`;
+        pendingEnd = undefined;
+      }
+    } catch {
+      // the pane is gone: it stays unconfirmed
+    }
+  }
+  const unseen = pendingEnd ? ` I could not see ${pendingEnd.want} on the page at the end, so I cannot confirm it.` : "";
+  return done("done", `Ran ${skill.data.steps.length} step${skill.data.steps.length === 1 ? "" : "s"} of ${skill.title}.${confirmed ? ` Confirmed: ${confirmed}.` : ""}${unseen}`);
 }

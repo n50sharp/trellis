@@ -90,6 +90,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "",
     runLine,
     "",
+    ...(data.goal ? [`Goal: ${data.goal.text}`, ...(data.goal.end ? [`End state to confirm: "${data.goal.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []), "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.", ""] : []),
     "## Steps",
     "",
     words || "(no steps)",
@@ -171,7 +172,8 @@ export function parseSkillText(s: StoredSkill): { info: LearnedSkillInfo; data: 
 
 /** The two exact pieces to patch to rename a learned skill (the store patches one unique string at a time). */
 export function renamePatches(data: LearnedSkillData, nextName: string): Array<{ from: string; to: string }> {
-  const next: LearnedSkillData = { ...data, name: nextName };
+  // D94: the goal's words follow the spoken name
+  const next: LearnedSkillData = { ...data, name: nextName, ...(data.goal ? { goal: { ...data.goal, text: nextName } } : {}) };
   const oldTitle = titleOf(data.app, data.name);
   const newTitle = titleOf(data.app, nextName);
   return [
@@ -180,6 +182,7 @@ export function renamePatches(data: LearnedSkillData, nextName: string): Array<{
     { from: JSON.stringify(data), to: JSON.stringify(next) },
     { from: `Learned by watching the owner: ${esc(oldTitle)}.`, to: `Learned by watching the owner: ${esc(newTitle)}.` },
     { from: `Run it by name ("${data.name}")`, to: `Run it by name ("${nextName}")` },
+    ...(data.goal ? [{ from: `Goal: ${data.goal.text}\n`, to: `Goal: ${nextName}\n` }] : []),
   ];
 }
 

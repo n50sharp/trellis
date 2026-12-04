@@ -3,6 +3,7 @@
 
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
+import { deriveGoal } from "./goal.ts";
 import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, stepWords, titleOf } from "./skillfile.ts";
 import {
   LearnError,
@@ -133,7 +134,7 @@ export class LearnService {
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
   private async saveSteps(l: Live, steps: LearnStep[], nameRaw: unknown): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData }> {
     const name = cleanName(nameRaw);
-    const data: LearnedSkillData = { v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps };
+    const data: LearnedSkillData = { v: 1, app: l.info.app, name, start_url: l.cutUrl ?? l.rec.startUrl, steps, goal: deriveGoal(name, steps) };
     const sid = skillId(data.app, data.name);
     const existing = (await this.all()).find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
     if (existing) throw new LearnError("E_CONFLICT", `"${existing.info.title}" already exists: pick another name, or delete it first`);

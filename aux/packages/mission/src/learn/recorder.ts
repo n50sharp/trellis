@@ -11,6 +11,9 @@ export interface RecTargetHint {
   name?: string;
   sensitive?: boolean;
   box?: Box;
+  /** D94: the on/off state the page shows for a switch (aria-checked / aria-pressed) */
+  checked?: boolean | "mixed";
+  pressed?: boolean;
 }
 
 /** The pane's input event shape (pane/src/index.ts InputEvent), structurally, plus optional page-listener hints (R79). */
@@ -164,7 +167,7 @@ export class Recorder {
       prev.clicks = clicks;
       return;
     }
-    let hit: { role?: string; name?: string; sensitive?: boolean } | undefined;
+    let hit: { role?: string; name?: string; sensitive?: boolean; checked?: boolean | "mixed"; pressed?: boolean } | undefined;
     let vw = 0;
     let vh = 0;
     if (ev.target) {
@@ -190,6 +193,7 @@ export class Recorder {
       point: { x: Math.round(ev.x), y: Math.round(ev.y) },
       vw,
       vh,
+      ...(typeof hit?.pressed === "boolean" ? { on: hit.pressed } : typeof hit?.checked === "boolean" ? { on: hit.checked } : {}),
     };
     const secret = hit ? secretField(hit) : false;
     this.lastClick = { target, secret, at: this.now() };

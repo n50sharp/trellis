@@ -19,6 +19,8 @@ export interface LearnTarget {
   point: { x: number; y: number };
   vw: number;
   vh: number;
+  /** D94: for a switch (the page showed an on/off state): true = it was ON just before the owner clicked it. Old skills do not have it. */
+  on?: boolean;
 }
 
 export type LearnStep =
@@ -36,6 +38,14 @@ export interface LearnedApp {
   origin: string;
 }
 
+/** D94: what the skill is for, in plain words, and the end state a run must confirm. Old skills have none (replay works one out). */
+export interface LearnGoal {
+  /** The spoken name of the skill ("Turn on live flight"). */
+  text: string;
+  /** The end state of the last switch step; read from the page's role, name and on/off state. */
+  end?: { name: string; label: string; state: "on" | "off" };
+}
+
 /** What a learned skill holds (the JSON block of its SKILL.md). */
 export interface LearnedSkillData {
   v: 1;
@@ -44,6 +54,8 @@ export interface LearnedSkillData {
   name: string;
   start_url: string;
   steps: LearnStep[];
+  /** D94 */
+  goal?: LearnGoal;
 }
 
 /** A learned skill as the owner's list shows it. */
@@ -65,6 +77,9 @@ export interface PaneRef {
   sensitive?: boolean;
   box?: Box;
   point?: { x: number; y: number };
+  /** D94: the on/off state the page shows for a switch or toggle button (aria-checked / aria-pressed), when it shows one. */
+  checked?: boolean | "mixed";
+  pressed?: boolean;
 }
 
 /** What a snapshot of the pane tells (the pane driver's SnapshotResult, narrowed). */
@@ -144,7 +159,16 @@ export interface ReplayStepResult {
 export interface ReplayResult {
   skill: string;
   title: string;
-  status: "done" | "failed" | "needs_input";
+  /** D94: needs_agent = a step could not be matched; the agent finishes the goal (goal, failed_step and page say where). */
+  status: "done" | "failed" | "needs_input" | "needs_agent";
   steps: ReplayStepResult[];
   message: string;
+  /** D94: the goal in words, and the end state to confirm (when the skill has one). */
+  goal?: string;
+  end_state?: string;
+  /** D94: the end state this run saw on the page (the result of the run, not the click list). */
+  confirmed?: string;
+  /** D94 (needs_agent): the step that could not be matched, and what the page shows instead (role and name of each element). */
+  failed_step?: { index: number; text: string };
+  page?: string[];
 }
