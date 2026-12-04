@@ -427,6 +427,27 @@ CARDS = [
          "One screenshot of the line on the minion page under docs/ux/v104/."],
   test="a connected add-on with another version is named plainly with how to update on the page and in chat; same version shows nothing",
   out="any change on effibit01 or ryzen; automatic install into the owner's browser."),
+ dict(key="newchat", who="t3-claude", pts=2, after=["extupdate"],
+  title="D101 (Kheira v1.0.4): New chat really starts empty on the minion page and in the add-on; old messages never come back",
+  owns=[f"{P}/aux-node/src/wire_ui_minion.ts", f"{P}/aux-node/src/wire_ui_minion*.test.ts", f"{P}/aux-node/src/minion_pages.ts",
+        f"{P}/aux-node/src/minion_pages*.test.ts", f"{P}/mission/src/minionui/**", f"{P}/mission/src/browserext/**",
+        f"{P}/mission/src/assist/approvals.ts", f"{P}/mission/src/assist/approvals*.test.ts", f"{P}/mission/static/assist-panel.mjs",
+        f"{P}/mission/static/assist-panel*.test.mjs", f"{P}/browser-ext/src/**", f"{P}/browser-ext/test/**", LEARN],
+  accept=f"{F} --filter @trellis/aux-node --filter @trellis/mission --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why (Cheng 4 Dec, effibit01 v1.0.4): 'every time i click on new chat, it clear, refresh and back with the old chat display "
+         "again for the browser extension and the minion chat'. Leads to check: the minion page New chat calls POST /mission/api/assist/new "
+         "-> createMinionChat.reset() clears its log, but history() also merges deps.approvals.messages() and GET /mission/api/assist adds "
+         "nodeRunApprovals, which are not cleared or filtered by session; the add-on side panel sends session_id on GET /mission/api/assist "
+         "(fetchAssistView) but the minion chat history ignores it, and the side panel New chat may never call /assist/new; the page and the "
+         "add-on share one log, so one window's poll brings back the other's messages. " + ROW.format(ids="D101") + " Find code with "
+         "Trail: trail ask 'New chat assist new reset session', trail callers createMinionChat, trail skeleton browser-ext/src/sidepanel.ts.",
+         "Fix: New chat (page or add-on) starts a new session on the node; GET /mission/api/assist returns only that session's messages "
+         "(plus approvals still pending, which stay visible); the other window's next poll shows the new empty chat too (one chat per "
+         "machine page), or keeps its own session if it has one; nothing from before New chat comes back after any number of polls.",
+         "Tests first through the real routes: messages, New chat, 3 polls -> empty (only the start line); same from the add-on path; an "
+         "old answered approval does not come back; a pending one stays. Unit tests in a subagent, one at a time under nice -n 19."],
+  test="after New chat on the minion page or in the add-on, polls return only the new session's messages; old ones never come back",
+  out="page buttons; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
