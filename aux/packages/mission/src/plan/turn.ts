@@ -13,6 +13,12 @@ import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { appFor, missionPlan, originOf, type MinionInfo, type PlanContext, type PlanToolDeps } from "./parse.ts";
 
+/**
+ * R112a: how a step is likely done: a working skill with its blanks filled from typed values, the app's direct way
+ * ("direct"), or the agent working on the page ("agent"). A hint only: the runner may fall back down the same list.
+ */
+export type WayHint = "direct" | "agent" | { skill: string; inputs: Record<string, string> };
+
 export interface PlanStep {
   step_no: number;
   instruction: string;
@@ -20,6 +26,18 @@ export interface PlanStep {
   app_origin: string;
   app_id?: string;
   criterion_refs: number[];
+  /** R112a: the step's goal in plain words (defaults to the instruction). */
+  goal?: string;
+  /** R112a: what the page must show when the step is done, read from page structure (defaults to the instruction). */
+  done_when?: string;
+  /** R112a: "once" does the step and checks done_when; "watch" repeats a check every every_s seconds for for_min minutes. */
+  kind?: "once" | "watch";
+  /** R112a, watch only: seconds between checks (default 30). */
+  every_s?: number;
+  /** R112a, watch only: how many minutes the watch runs. */
+  for_min?: number;
+  /** R112a: a working skill (with its inputs) if one fits, else "direct" or "agent". */
+  way_hint?: WayHint;
 }
 
 export interface TurnRequest {
@@ -60,6 +78,29 @@ export type PlanOutcome =
   /** The plan failed; the mission is still draft. `reason` is the technical cause, `said` the plain line the owner got. */
   | { state: "draft"; reason: string; said: string };
 
+/** The answer shape; the first four fields are the old plan, the rest is R112a (all optional on read). */
+const PLAN_SHAPE =
+  '{"steps":[{"instruction":"...","goal":"<plain words>","done_when":"<what the page must show>","kind":"once|watch","every_s":30,"for_min":10,' +
+  '"way_hint":"direct|agent|{\\"skill\\":\\"<working skill>\\",\\"inputs\\":{\\"<blank>\\":\\"<value>\\"}}",' +
+  '"assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}';
+
+/** R112a: each app's working skills (name, inputs, goal) and feature list on its machine, or a line saying none are known. */
+function abilityLines(ctx: PlanContext): string[] {
+  const list = ctx.app_abilities ?? [];
+  if (list.length === 0) return ["Apps' abilities: (no skills or features known for the apps; plan from the objective and the page)"];
+  const out = ["Apps' abilities, per app on its machine (use a working skill when one fits; never invent a skill name):"];
+  for (const a of list) {
+    out.push(`  app ${a.app}${a.node_id ? ` on machine ${a.node_id}` : ""}:`);
+    out.push(
+      ...(a.skills.length
+        ? a.skills.map((k) => `    working skill "${k.name}" inputs=[${k.inputs.join(", ")}] goal: ${k.goal}`)
+        : ["    (no working skills yet)"]),
+    );
+    out.push(`    features: ${a.features.length ? a.features.join("; ") : "(not listed)"}`);
+  }
+  return out;
+}
+
 export function planningPrompt(ctx: PlanContext): string {
   const m = ctx.mission;
   const lines = [
@@ -85,9 +126,16 @@ export function planningPrompt(ctx: PlanContext): string {
             `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]`,
         )
       : ["  (none online; assign by capability:<c>)"]),
+    ...abilityLines(ctx),
+    "",
+    "Work backwards from the result the objective wants: say what must be true on the page before the last step can happen, then what must be true before that, and so on back to the start. Write the steps in time order.",
+    "Put the objective's place, target, duration and wanted result into the steps themselves (for example: go to the place, find the target, follow it for the duration, report the result).",
+    "Every step has: goal (what it achieves, plain words) and done_when (what the page must show when the step is done, something you can read from the page's structure such as a name, a switch saying ON, a selected item or a text, never how it looks).",
+    'kind is "once" for a step that is done and then checked, or "watch" for a step that repeats a check: a watch has every_s (seconds between checks, 30 unless the owner said otherwise) and for_min (how many minutes it runs, from the objective).',
+    'way_hint says how the step is likely done: a working skill listed above with its inputs filled from the objective ({"skill":"<name>","inputs":{"<blank>":"<value>"}}), else "direct" (the app\'s own way, from its features) or "agent" (the agent works it out on the page). Never name an app that is not listed under Allowed apps, and never name a skill that is not listed above.',
     "",
     "Answer with JSON only, no prose:",
-    '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
+    PLAN_SHAPE,
     "At least one step. A step no minion can do yet is still planned, assigned by the capability it needs.",
     "If the objective or sub-objectives name an online machine (by name), assign those steps to that machine (minion:<id>).",
     'If the owner wrote a clean-up step (for example "clean up" or "close the apps"), plan it as the LAST step with "cleanup":true. It closes the apps this mission opened on every machine. Never add a clean-up step the owner did not write.',
@@ -101,7 +149,7 @@ export function repairPrompt(error: string, previous: string): string {
   return [
     `Your plan was refused: ${error}`,
     "Answer again with the corrected plan as ONE JSON object only: no prose before or after it, no code fence, no tool calls. Same format:",
-    '{"steps":[{"instruction":"...","assignee":"minion:<id>|capability:<c>","app_origin":"<allowed app>","criterion_refs":[1]}]}',
+    PLAN_SHAPE,
     "",
     "Your previous answer was:",
     previous.slice(0, 4000),
@@ -151,6 +199,55 @@ function extractJson(text: string): unknown {
   throw new Error("no JSON object in the answer");
 }
 
+const WATCH_EVERY_S = 30;
+
+/** A non-empty text field, undefined when absent, null when present but not text. */
+function textField(v: unknown): string | undefined | null {
+  if (v === undefined || v === null) return undefined;
+  return typeof v === "string" && v.trim() !== "" ? v : null;
+}
+
+/**
+ * R112a: the goal, done_when, kind, every_s, for_min and way_hint of one step. An old step without them reads as kind "once"
+ * with goal and done_when taken from the instruction. Returns the fields, or the refusal text for the repair turn.
+ */
+function parseStepExtras(s: Record<string, unknown>, n: number, ctx: PlanContext, app_origin: string): Partial<PlanStep> | string {
+  const goal = textField(s.goal);
+  if (goal === null) return `step ${n}: goal must be text`;
+  const done = textField(s.done_when);
+  if (done === null) return `step ${n}: done_when must be text`;
+  const instruction = s.instruction as string;
+  const out: Partial<PlanStep> = { goal: goal ?? instruction, done_when: done ?? instruction };
+  if (s.kind !== undefined && s.kind !== "once" && s.kind !== "watch") return `step ${n}: kind must be once or watch`;
+  out.kind = s.kind === "watch" ? "watch" : "once";
+  if (out.kind === "watch") {
+    const every = s.every_s ?? WATCH_EVERY_S;
+    if (typeof every !== "number" || !Number.isInteger(every) || every <= 0) return `step ${n}: every_s must be a positive whole number`;
+    if (s.for_min === undefined || s.for_min === null) return `step ${n}: a watch step needs for_min (how many minutes to watch)`;
+    if (typeof s.for_min !== "number" || !Number.isFinite(s.for_min) || s.for_min <= 0) return `step ${n}: for_min must be a positive number`;
+    out.every_s = every;
+    out.for_min = s.for_min;
+  }
+  const hint = s.way_hint;
+  if (hint !== undefined && hint !== null) {
+    if (hint === "direct" || hint === "agent") out.way_hint = hint;
+    else if (hint && typeof hint === "object" && typeof (hint as { skill?: unknown }).skill === "string" && (hint as { skill: string }).skill.trim() !== "") {
+      const h = hint as { skill: string; inputs?: unknown };
+      const inputs = h.inputs ?? {};
+      if (typeof inputs !== "object" || Array.isArray(inputs) || !Object.values(inputs as object).every((x) => typeof x === "string")) {
+        return `step ${n}: way_hint inputs must be text values`;
+      }
+      // Check the skill name against the app's listed working skills, when any are listed for it (nothing to check against otherwise).
+      const known = (ctx.app_abilities ?? []).filter((a) => a.app === app_origin || appFor([app_origin], a.app) !== undefined);
+      if (known.length > 0 && !known.some((a) => a.skills.some((k) => k.name === h.skill))) {
+        return `step ${n}: way_hint skill "${h.skill}" is not a working skill of this app`;
+      }
+      out.way_hint = { skill: h.skill, inputs: { ...(inputs as Record<string, string>) } };
+    } else return `step ${n}: way_hint must be direct, agent or a skill with its inputs`;
+  }
+  return out;
+}
+
 /** Validates an agent reply against the planning context; steps are numbered 1..n in order. */
 export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; steps: PlanStep[] } | { ok: false; error: string } {
   let v: unknown;
@@ -183,6 +280,9 @@ export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; step
     const refs = Array.isArray(s.criterion_refs) ? s.criterion_refs : [];
     if (!refs.every((r) => Number.isInteger(r))) return { ok: false, error: `step ${n}: criterion_refs must be integers` };
     const step: PlanStep = { step_no: n, instruction: s.instruction, assignee: s.assignee, app_origin: s.app_origin, criterion_refs: refs as number[] };
+    const extra = parseStepExtras(s, n, ctx, s.app_origin);
+    if (typeof extra === "string") return { ok: false, error: extra };
+    Object.assign(step, extra);
     if (typeof app === "object") step.app_id = app.app_id;
     steps.push(step);
   }

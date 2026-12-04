@@ -58,6 +58,19 @@ export interface MinionInfo {
   pane_apps: string[];
 }
 
+/**
+ * R112a: what one app can do on one machine, so the planner learns app abilities from the app's own working skills
+ * and feature list (never from a name in the planner). `inputs` are the skill's blanks, e.g. ["place"] for "Go to [place]".
+ */
+export interface AppAbilities {
+  /** The app's origin or app id, as a step's app_origin names it. */
+  app: string;
+  /** The machine these skills work on (absent: any machine the app is on). */
+  node_id?: string;
+  skills: Array<{ name: string; inputs: string[]; goal: string }>;
+  features: string[];
+}
+
 /** The mission.plan tool result. */
 export interface PlanContext {
   mission: {
@@ -77,6 +90,8 @@ export interface PlanContext {
   /** The app_origin values a step may use: web origins and desktop app ids. */
   allowed_apps: string[];
   minions: MinionInfo[];
+  /** R112a: per app (on the target machine), its working skills and feature list. Empty when none is known. */
+  app_abilities?: AppAbilities[];
 }
 
 /** Tool descriptor for the overlord agent (E04 tool surface). */
@@ -176,6 +191,8 @@ export function onlineMinions(status: unknown): MinionInfo[] {
 export interface PlanToolDeps {
   missions: MissionsPort;
   fleetStatus: FleetStatusFn;
+  /** R112a: the working skills and feature list of the mission's apps on the online machines (optional; planning works without). */
+  appAbilities?: (p: { apps: AppRecord[]; minions: MinionInfo[] }) => Promise<AppAbilities[]> | AppAbilities[];
 }
 
 /** mission.plan {mission_id}: the planning context for one mission. */
@@ -184,6 +201,12 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
   if (typeof id !== "string" || id === "") throw new Error("mission_id is required");
   const { mission: m } = deps.missions.get({ mission_id: id });
   const minions = onlineMinions(await deps.fleetStatus());
+  let app_abilities: AppAbilities[] = [];
+  try {
+    app_abilities = (await deps.appAbilities?.({ apps: m.apps ?? [], minions })) ?? [];
+  } catch {
+    /* a skills store that is down must not stop planning: the planner then plans without skill names */
+  }
   return {
     mission: {
       mission_id: m.mission_id,
@@ -201,6 +224,7 @@ export async function missionPlan(deps: PlanToolDeps, params: { mission_id: stri
     },
     allowed_apps: allowedApps(m.apps ?? []),
     minions,
+    app_abilities,
   };
 }
 
