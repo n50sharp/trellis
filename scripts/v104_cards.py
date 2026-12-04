@@ -224,7 +224,7 @@ CARDS = [
   test="every explore path uses 15/30 min; the live explore session calls the feature sweep and saves one skill per feature or lists skipped",
   out="everything else; any change on effibit01 or ryzen."),
  dict(key="followups", who="t3-claude", pts=3, after=["small", "jevmin", "cleanup"],
-  title="v1.0.4 follow-ups: app attach keeps its 20 s limit; explore turns watched by JEV; agent sees add-on tabs; flaky pane test",
+  title="v1.0.4 follow-ups: attach keeps its 20 s limit; explore turns under JEV; agent sees add-on tabs; flaky pane test",
   owns=[f"{P}/mission/src/openapp/browser_app.ts", f"{P}/mission/src/openapp/browser_app*.test.ts", f"{P}/aux-node/src/wire_ui_minion.ts",
         f"{P}/aux-node/src/wire_ui_minion*.test.ts", f"{P}/aux-node/src/panes.ts", f"{P}/aux-node/src/panes*.test.ts", f"{P}/tools/src/pane.ts",
         f"{P}/tools/src/pane*.test.ts", f"{P}/pane/src/**/*.test.ts", LEARN],
