@@ -177,6 +177,57 @@ export interface DriverOptions {
   onTabDetached?: (tabId: number, reason?: string) => void;
   onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
   onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
+  /** D84: re-encode a screencast frame (base64 JPEG) at `quality` (1-100) within `maxChars`; default uses OffscreenCanvas. */
+  recompress?: (jpegB64: string, quality: number, maxChars: number) => Promise<string>;
+  /** D84: how long shot() waits for the first screencast frame of a tab (ms; default 3000). */
+  shotWaitMs?: number;
+}
+
+const SHOT_MAX_CHARS = 100000; // the fleet refuses a picture over 100k base64 characters
+const SHOT_WAIT_MS = 3000;
+
+interface LastFrame {
+  data: string;
+  w: number;
+  h: number;
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * D84: re-encode one screencast frame in the add-on (OffscreenCanvas) so the tab is never asked to draw again.
+ * Keeps the frame's own size; only if the JPEG is still over the limit at the lowest quality does it shrink the picture.
+ */
+export async function recompressJpeg(jpegB64: string, quality: number, maxChars: number): Promise<string> {
+  const OC = (globalThis as { OffscreenCanvas?: new (w: number, h: number) => any }).OffscreenCanvas;
+  const mk = (globalThis as { createImageBitmap?: (b: Blob) => Promise<any> }).createImageBitmap;
+  if (!OC || !mk) return jpegB64;
+  const bin = atob(jpegB64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const bmp = await mk(new Blob([bytes], { type: "image/jpeg" }));
+  try {
+    let scale = 1;
+    let q = Math.min(100, Math.max(1, quality));
+    let out = "";
+    for (let i = 0; i < 12; i++) {
+      const canvas = new OC(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const blob: Blob = await canvas.convertToBlob({ type: "image/jpeg", quality: q / 100 });
+      out = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
+      if (out.length <= maxChars) return out;
+      if (q > 10) q = Math.max(5, q - 15);
+      else scale *= 0.8;
+    }
+    return out;
+  } finally {
+    bmp.close?.();
+  }
 }
 
 interface AXNode {
@@ -210,6 +261,10 @@ export class DebuggerTabDriver {
   private onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
   private attached = new Map<number, AttachedTabInfo>();
   private lastFrameAt = new Map<number, number>();
+  private lastFrames = new Map<number, LastFrame>();
+  private frameWaiters = new Map<number, Array<{ ok: (f: LastFrame) => void; fail: (e: unknown) => void }>>();
+  private recompress: (jpegB64: string, quality: number, maxChars: number) => Promise<string>;
+  private shotWaitMs: number;
   private netCaptures = new Map<number, ExtNetCapture>();
   private watchMeTabs = new Map<number, { scriptId?: string }>();
   private refStore = new RefStore();
@@ -217,6 +272,8 @@ export class DebuggerTabDriver {
   constructor(opts: DriverOptions) {
     this.chrome = opts.chrome;
     this.now = opts.now ?? (() => Date.now());
+    this.recompress = opts.recompress ?? recompressJpeg;
+    this.shotWaitMs = opts.shotWaitMs ?? SHOT_WAIT_MS;
     this.onFrame = opts.onFrame;
     this.onTabAttached = opts.onTabAttached;
     this.onTabDetached = opts.onTabDetached;
@@ -332,6 +389,10 @@ export class DebuggerTabDriver {
     this.watchMeTabs.delete(tabId);
     this.attached.delete(tabId);
     this.lastFrameAt.delete(tabId);
+    this.lastFrames.delete(tabId);
+    const waiters = this.frameWaiters.get(tabId);
+    this.frameWaiters.delete(tabId);
+    for (const w of waiters ?? []) w.fail(new ExtError("detached", `Tab ${tabId} is not attached`));
     this.refStore.clearTab(tabId);
     this.onTabDetached?.(tabId, reason);
   }
@@ -406,33 +467,41 @@ export class DebuggerTabDriver {
   }
 
   /**
-   * D36: one picture of the tab at `quality` for the overlord (the live screencast above stays at its own quality).
-   * Capped to the screencast size (1280x800 CSS px) so a big window does not make a picture the fleet must refuse.
+   * D36/D84: one picture of the tab at `quality` for the overlord (the live screencast stays at its own quality).
+   * It never touches the page: Page.captureScreenshot with clip.scale made Chrome redraw the real tab at a scaled size
+   * (the canvases flipped between 1252x846 and 1184x800). Instead the last screencast frame is re-encoded here, at the
+   * tab's own size and within 100k characters. With no frame yet it waits for the next one (max 3 s).
    */
   async shot(tabId: number, quality: number): Promise<{ jpeg_b64: string; w: number; h: number }> {
     if (!this.attached.has(tabId)) throw new ExtError("detached", `Tab ${tabId} is not attached`);
     const q = Math.min(100, Math.max(1, Math.round(Number(quality) || 12)));
-    const params: Record<string, unknown> = { format: "jpeg", quality: q };
-    let w = 0;
-    let h = 0;
+    const frame = this.lastFrames.get(tabId) ?? (await this.waitForFrame(tabId));
+    let out: string;
     try {
-      const m = await this.send(tabId, "Page.getLayoutMetrics");
-      const vp = (m.cssVisualViewport ?? m.visualViewport ?? {}) as Record<string, unknown>;
-      const cw = Number(vp.clientWidth);
-      const ch = Number(vp.clientHeight);
-      if (cw > 0 && ch > 0) {
-        const scale = Math.min(1, 1280 / cw, 800 / ch);
-        params.clip = { x: Number(vp.pageX) || 0, y: Number(vp.pageY) || 0, width: cw, height: ch, scale };
-        w = Math.round(cw * scale);
-        h = Math.round(ch * scale);
-      }
-    } catch (err) {
-      if (err instanceof ExtError && err.code === "detached") throw err;
+      out = await this.recompress(frame.data, q, SHOT_MAX_CHARS);
+    } catch {
+      out = frame.data;
     }
-    const r = await this.send(tabId, "Page.captureScreenshot", params);
-    const data = typeof r.data === "string" ? r.data : "";
-    if (!data) throw new ExtError("E_INTERNAL", "the tab gave no picture");
-    return { jpeg_b64: data, w, h };
+    if (!out) out = frame.data;
+    if (out.length > SHOT_MAX_CHARS) throw new ExtError("E_INTERNAL", "the picture of the tab is too big to send");
+    return { jpeg_b64: out, w: frame.w, h: frame.h };
+  }
+
+  private waitForFrame(tabId: number): Promise<LastFrame> {
+    return new Promise<LastFrame>((resolve, reject) => {
+      const list = this.frameWaiters.get(tabId) ?? [];
+      this.frameWaiters.set(tabId, list);
+      const timer = setTimeout(() => {
+        const i = list.indexOf(waiter);
+        if (i >= 0) list.splice(i, 1);
+        reject(new ExtError("E_INTERNAL", "the tab has no picture yet"));
+      }, this.shotWaitMs);
+      const waiter = {
+        ok: (f: LastFrame) => { clearTimeout(timer); resolve(f); },
+        fail: (e: unknown) => { clearTimeout(timer); reject(e); },
+      };
+      list.push(waiter);
+    });
   }
 
   private async handleScreencastFrame(tabId: number, params: Record<string, unknown>): Promise<void> {
@@ -450,6 +519,16 @@ export class DebuggerTabDriver {
     if (!data) {
       await ackPromise;
       return;
+    }
+
+    const fw = typeof (params.metadata as Record<string, unknown> | undefined)?.deviceWidth === "number" ? Number((params.metadata as Record<string, unknown>).deviceWidth) : 0;
+    const fh = typeof (params.metadata as Record<string, unknown> | undefined)?.deviceHeight === "number" ? Number((params.metadata as Record<string, unknown>).deviceHeight) : 0;
+    const latest: LastFrame = { data, w: fw, h: fh };
+    this.lastFrames.set(tabId, latest); // D84: kept even when the live feed drops it, so shot() has the newest picture
+    const waiting = this.frameWaiters.get(tabId);
+    if (waiting?.length) {
+      this.frameWaiters.delete(tabId);
+      for (const w of waiting) w.ok(latest);
     }
 
     const ts = this.now();

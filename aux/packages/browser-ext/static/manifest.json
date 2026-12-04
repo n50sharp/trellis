@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kheira Browser Extension Beta",
   "short_name": "Kheira beta",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Attach tabs in your browser so your Kheira beta agent can inspect and act on them with you.",
   "minimum_chrome_version": "116",
   "icons": {
