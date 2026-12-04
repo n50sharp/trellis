@@ -174,6 +174,21 @@ CARDS = [
          "named. Screenshots at 1440x900 under docs/ux/v104/. " + BRIDGE + " Run the unit tests in a subagent as your brief says."],
   test="dead pane refs cleared automatically; Clean up lists and clears ticked items; agent cleanup tool: approval for live apps, never closes owner tabs unless named",
   out="the pages' polling and Close app (card pageui); any change on effibit01 or ryzen."),
+ dict(key="sidefix", who="t3-agy", pts=1, after=["chat"],
+  title="D79b (Kheira v1.0.4): add-on approval time-out reads the epoch-ms deadline; side panel keeps the owner's scroll",
+  owns=[f"{P}/browser-ext/src/sidepanel.ts", f"{P}/browser-ext/src/sidepanel*.test.ts", LEARN],
+  accept=f"{F} --filter @trellis/browser-ext test && echo accept-ok",
+  steps=["Why: two review findings on the merged v1.0.4 chat card (D85 D79). " + ROW.format(ids="D79") + " Find code with Trail: trail ask "
+         "'side panel approval deadline', trail ask 'side panel render chat scroll'.",
+         "(1) withApprovalDeadlines copies approval.deadline into expires_at as if it were an ISO string, but a node approval's deadline is "
+         "epoch milliseconds (mission/src/assist/approvals.ts, pane/src/controller/act.ts): accept both (number = epoch ms, string = ISO), so "
+         "'This request ran out of time' really shows. (2) while an approval is pending, applyPoll re-renders the chat every 1.5 s and "
+         "renderChat scrolls to the bottom each time: re-render only when something changed, and scroll to the bottom only when the owner "
+         "was already at the bottom or a new message arrived.",
+         "Tests first: epoch-ms deadline in the past -> ran out of time; unchanged poll -> no re-render, scroll kept. Run the unit tests in a "
+         "subagent as your brief says."],
+  test="epoch-ms and ISO deadlines both show the time-out; an unchanged poll does not re-render or move the scroll",
+  out="everything else; any change on effibit01 or ryzen."),
 ]
 
 def body(c):
