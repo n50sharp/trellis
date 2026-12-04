@@ -101,6 +101,11 @@ interface RpcResponse<T> {
   error?: { code?: number; message?: string; data?: { code?: string; message?: string } };
 }
 
+/** D98: the core takes at most 512 KiB of body per live.publish (core/internal/live MaxBodyBytes). */
+const PUBLISH_MAX_BYTES = 512 * 1024;
+/** D98: waits before the 2nd and 3rd try of a publish whose connection the core dropped. */
+const PUBLISH_RETRY_WAITS_MS = [30, 120];
+
 export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
   private readonly endpoint: string;
   private readonly onError?: (err: unknown) => void;
@@ -261,15 +266,23 @@ export class SocketCoreApi implements CoreApi, LiveCore, LiveSubscriber {
   /**
    * D86: every publish is its own short connection to the core. When the core closes one before it has taken the request (EPIPE /
    * ECONNRESET: the "read EPIPE" the add-on's frames, nav items and action items logged about 20 times a minute), the same message is
-   * sent once more on a fresh connection, so one dropped connection costs nothing; a second failure is the caller's to count.
+   * sent again on a fresh connection, so one dropped connection costs nothing; a failure after the last try is the caller's to count.
+   * D98: up to three tries in all, a short wait between them (a Windows named pipe that is busy for a moment answers EBUSY or drops the
+   * first connection of a quick pair), and a body over the core's 512 KiB cap is refused here: the core answers that early and closes
+   * the connection while the body is still being written, which the caller saw as a dead link ("read EPIPE") every few minutes.
    */
   async publish(header: LivePublishHeader, body: Uint8Array): Promise<LivePublishResult> {
-    try {
-      return await this.publishOnce(header, body);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | null)?.code;
-      if (this.closed || (code !== "EPIPE" && code !== "ECONNRESET")) throw err;
-      return this.publishOnce(header, body);
+    if (body.byteLength > PUBLISH_MAX_BYTES) {
+      throw new PaneControlError("E_BAD_REQUEST", `live.publish failed (400): body of ${body.byteLength} bytes is over the core's 512 KiB limit`);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.publishOnce(header, body);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (this.closed || attempt >= PUBLISH_RETRY_WAITS_MS.length || (code !== "EPIPE" && code !== "ECONNRESET" && code !== "EBUSY")) throw err;
+        await new Promise<void>((r) => setTimeout(r, PUBLISH_RETRY_WAITS_MS[attempt]));
+      }
     }
   }
 

@@ -55,12 +55,12 @@ test("D86: a publish whose first connection the core drops is sent again once an
   }
 });
 
-test("D86: two dropped connections in a row fail the publish (once more, not forever)", async () => {
+test("D86/D98: five dropped connections in a row fail the publish after three tries (not forever)", async () => {
   const c = await core(5);
   const api = new SocketCoreApi(c.sock);
   try {
     await assert.rejects(api.publish(header, Buffer.from("{}")));
-    assert.equal(c.seen(), 2);
+    assert.equal(c.seen(), 3);
   } finally {
     await c.close();
   }

@@ -121,7 +121,9 @@ test("D92: the core drops the link (EPIPE) and comes back: frames of the add-on 
     r.ctl.down = false;
     const mark = s.frames();
     assert.ok(await r.until(() => s.frames() >= mark + 3, 5000), "new frames after the link is back");
-    assert.ok(r.lines.some((l) => /is down/.test(l)) && r.lines.some((l) => /is back/.test(l)), r.lines.join(" | "));
+    // D98: "down" needs 3 failures in a row, and "back" is said at the next probe (every linkProbeMs, 2 s), so it may come after the frames
+    assert.ok(await r.until(() => r.lines.some((l) => /is back/.test(l)), 5000), r.lines.join(" | "));
+    assert.ok(r.lines.some((l) => /is down/.test(l)), r.lines.join(" | "));
   } finally {
     clearInterval(pump);
     await r.close();

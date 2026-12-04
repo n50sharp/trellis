@@ -206,7 +206,14 @@ export interface BrowserExtWiringOptions {
   ledgerTimeoutMs?: number;
   /** D86: while the link to the core is down, a screencast frame is sent only this often as a probe (default 2 s). */
   linkProbeMs?: number;
+  /** D98 test seam: the clock the add-on service uses (default Date.now); the service lets a tab's picture through every 500 ms of it. */
+  now?: () => number;
 }
+
+/** D98: the core takes 512 KiB of body at most (the service lets 1.5 MB through); a picture over this stays with the page of this machine. */
+const CORE_FRAME_MAX_BYTES = 480 * 1024;
+/** D98: this many publishes in a row that fail on the connection itself are a drop of the link; one lost picture is not. */
+const LINK_DOWN_AFTER = 3;
 
 function originOf(url: string): string {
   try {
@@ -225,12 +232,20 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   let linkDown = false;
   let lastTry = 0;
   const probeMs = o.linkProbeMs ?? 2000;
+  let failedInARow = 0;
   const linkFailed = (what: string, err: unknown): void => {
-    if (linkDown) return;
+    // D98: the core ANSWERED with a 4xx (a picture or item it did not take): the link works, so this is not a failure of the link
+    if (/live\.publish failed \(4\d\d\)/.test(err instanceof Error ? err.message : String(err))) {
+      linkWorked();
+      return;
+    }
+    // D98: the next picture follows within a second; one lost on a connection the core closed is no drop of the link
+    if (++failedInARow < LINK_DOWN_AFTER || linkDown) return;
     linkDown = true;
     o.onError?.(new Error(`browser extension: the link to Trellis on this machine is down (${what}: ${err instanceof Error ? err.message : String(err)}); the canvas stops updating until it recovers`));
   };
   const linkWorked = (): void => {
+    failedInARow = 0;
     if (!linkDown) return;
     linkDown = false;
     o.onError?.(new Error("browser extension: the link to Trellis on this machine is back; the canvas updates again"));
@@ -279,6 +294,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     nodeId: o.nodeId,
     store: o.pairingStore ?? createFilePairingStore(path.join(resolveAuxStateDir(o.stateDir), PAIRING_FILE)),
     ...(o.requestTimeoutMs ? { requestTimeoutMs: o.requestTimeoutMs } : {}),
+    ...(o.now ? { now: o.now } : {}),
     // one pane_action per act, like the pane controller writes (ledger.append, kind pane_action)
     // D83: the record never holds the act: a core that does not answer in ledgerTimeoutMs ends the wait (the act's own answer stands)
     audit: async (agentId, payload) => {
@@ -321,6 +337,12 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
         masked: 0,
         lease: { state: "agent", holder: "agent" },
       };
+      // D98: a picture over the core's cap never goes to the core (it answers 400 early and closes the connection while the body is still
+      // being written: the "read EPIPE" and the link "down" every few minutes); the page of this machine still gets it
+      if (f.jpeg.byteLength > CORE_FRAME_MAX_BYTES) {
+        localFrame(fields, f.jpeg);
+        return;
+      }
       if (framesInFlight.has(paneId)) {
         // D92: the core has not answered the last picture yet (slow, or silent): this one goes to the page only, so the page's
         // canvas never waits on the core, and the serial publisher does not queue pictures behind a stuck one

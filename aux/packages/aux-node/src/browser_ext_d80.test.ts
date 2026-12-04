@@ -210,20 +210,29 @@ test("D86: 30 failed frames and nav/action items log one line (link down), and t
       return {};
     },
   };
-  const r = await addonRig({ publisher: publisher as never, linkProbeMs: 50, onError: (e: unknown) => { const m = e instanceof Error ? e.message : String(e); if (m.startsWith("browser extension:")) lines.push(m); } });
+  // D98: the service lets one picture of a tab through per 500 ms of its clock, and the link is down after 3 failures in a row
+  let skew = 0;
+  const r = await addonRig({ publisher: publisher as never, linkProbeMs: 50, now: () => Date.now() + skew, onError: (e: unknown) => { const m = e instanceof Error ? e.message : String(e); if (m.startsWith("browser extension:")) lines.push(m); } });
   try {
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
-    for (let i = 0; i < 30; i++) r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
-    for (let i = 0; i < 100 && calls < 30; i++) await new Promise((x) => setTimeout(x, 10));
+    for (let i = 0; i < 30; i++) {
+      skew += 600;
+      r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    for (let i = 0; i < 100 && calls < 3; i++) await new Promise((x) => setTimeout(x, 10));
     await new Promise((x) => setTimeout(x, 100));
     const downLines = lines.filter((l) => /link/i.test(l));
     assert.equal(downLines.length, 1, lines.join(" | "));
-    assert.ok(!lines.some((l) => /frame: read EPIPE/.test(l)), "no line per frame");
+    assert.ok(!lines.some((l) => /frame: read EPIPE/.test(l) && !/link to Trellis/.test(l)), "no line per frame (the one link line may name the part that failed)");
     assert.ok(!/EPIPE/.test(downLines[0]!) || /link/i.test(downLines[0]!));
     down = false;
+    await new Promise((x) => setTimeout(x, 60)); // past the probe wait
+    skew += 600;
     r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
     for (let i = 0; i < 100 && !lines.some((l) => /back/i.test(l)); i++) await new Promise((x) => setTimeout(x, 10));
     assert.equal(lines.filter((l) => /back/i.test(l)).length, 1, lines.join(" | "));
+    skew += 600;
     r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
     await new Promise((x) => setTimeout(x, 100));
     assert.equal(lines.filter((l) => /back/i.test(l)).length, 1, "back is said once");
