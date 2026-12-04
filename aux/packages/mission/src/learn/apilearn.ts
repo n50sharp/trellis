@@ -161,7 +161,14 @@ interface Live {
   batch: ApiCall[];
   /** The last non-empty Watch-me timeline seen (the recording may already be over when the session stops). */
   lastSteps: ApiStepRef[];
+  /** D97 (D96 review): times the capture is held (the skill's test run replays the app: its own calls are not the owner's) */
+  holds: Array<{ from: number; to?: number }>;
   ending?: Promise<ApiLearnResult>;
+}
+
+/** D97: was the capture held when this call was made? */
+function heldAt(l: { holds: Array<{ from: number; to?: number }> }, t: number): boolean {
+  return l.holds.some((h) => t >= h.from && (h.to === undefined || t < h.to));
 }
 
 const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
@@ -249,7 +256,7 @@ export class ApiLearnService {
         throw new LearnError("E_NOT_FOUND", `cannot look at the app's network: ${(e as Error).message}`);
       });
       const info: ApiLearnSession = { id, pane_id: paneId, app, state: "learning", started_at: new Date(startedMs).toISOString(), ends_at: new Date(startedMs + capMs).toISOString(), seen: 0, calls: 0, writes: 0, dropped: {} };
-      const live: Live = { info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [], lastSteps: [] };
+      const live: Live = { info, handle, cancelTimer: () => {}, startedMs, links, flushed: 0, batch: [], lastSteps: [], holds: [] };
       rec.live = live;
       this.live.set(id, live);
       live.cancelTimer = (this.deps.timer ?? defaultTimer)(() => void this.endLive(live, "cap").catch(() => {}), capMs);
@@ -285,6 +292,7 @@ export class ApiLearnService {
 
   private onCall(l: Live | undefined, c: ApiCall): void {
     if (!l) return;
+    if (l.holds.length && heldAt(l, c.t)) return; // D97: the test run's own calls
     // link to the Watch-me step the owner took just before this call (the last step recorded at or before it)
     try {
       const steps = this.deps.ports.steps?.(l.info.pane_id) ?? [];
@@ -328,6 +336,21 @@ export class ApiLearnService {
     return { learning: pick.length > 0, sessions: pick.map((l) => this.view(l)) };
   }
 
+  /**
+   * D97 (D96 review): holds the data-call capture of a pane while the skill's test run replays the app: calls the app makes during the
+   * hold are not kept (not in the capture, not linked to a step). Call the returned function to let the capture go on. No capture on
+   * that pane: nothing to hold, and the returned function does nothing.
+   */
+  hold(idOrPane: string): () => void {
+    const l = this.live.get(idOrPane) ?? this.liveForPane(idOrPane);
+    if (!l || l.info.state !== "learning") return () => {};
+    const w: { from: number; to?: number } = { from: this.now() };
+    l.holds.push(w);
+    return () => {
+      if (w.to === undefined) w.to = this.now();
+    };
+  }
+
   /** Stop: ends the capture, stores the raw masked capture, records learn_api_stopped. */
   async stop(idOrPane?: unknown, reason: ApiStopReason = "owner"): Promise<ApiLearnResult> {
     return this.endLive(this.resolve(idOrPane), reason);
@@ -357,7 +380,7 @@ export class ApiLearnService {
     }
     this.live.delete(l.info.id);
     await this.flush(l);
-    const calls = sum.calls;
+    const calls = l.holds.length ? sum.calls.filter((c) => !heldAt(l, c.t)) : sum.calls;
     const writes = calls.filter((c) => c.write).length;
     const dur = Math.max(0, sum.stopped_at - l.startedMs);
     l.info.seen = sum.seen;

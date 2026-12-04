@@ -304,6 +304,10 @@ export function learnStorePort(o: LearnStoreOptions): LearnStorePort {
     async archive(id) {
       await store.manage({ action: "archive", name: id });
     },
+    // D97: the steps a repair replaced are kept in the skill's own folder (references/)
+    async writeFile(id, relPath, content) {
+      await store.manage({ action: "write_file", name: id, file_path: relPath, content });
+    },
   };
 }
 
@@ -359,6 +363,8 @@ export interface LearnWiring {
   /** Mounted on the mission routes (mountMissionHttp ext handler). */
   http: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> };
   /** Stops a still-running poll and removes the node-stop hook; the sessions themselves end through api.stopAll. */
+  /** D41: an agent's run_skill, as the node's skill runner runs it (a hand-over to the agent also starts following the agent's acts, D97) */
+  runSkill(io: SkillRunIO): Promise<SkillRunResult>;
   close(): void;
 }
 
@@ -1306,6 +1312,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     // the node's Stop: nothing is saved, the agent's pane acts normally again (R108)
     for (const w of [...watches.values()]) void endWatch(w, { save: false, reason: "node_stop" }).catch(() => {});
     void api.stopAll("node_stop").catch(() => {});
+    for (const release of [...repairHooks.values()]) release(); // D97: no skill is repaired after the node's Stop
   });
 
   // R79: Watch me + Learn API from the browser extension side panel, with Apprentice approval and the 15-min cap (R110b).
@@ -1320,7 +1327,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     const res = await service.stop(live.sessionId, save);
     // D96: the saved skill gets its one test run on the same tab
     if (res.skill) {
-      const t = await service.verify(res.skill.id, paneId, { limitMs: TEST_RUN_MS }).catch(() => undefined);
+      // D97 (D96 review): the data-call capture of this tab does not keep the test run's own calls
+      const release = api.hold(paneId);
+      const t = await service.verify(res.skill.id, paneId, { limitMs: TEST_RUN_MS }).catch(() => undefined).finally(release);
       if (t) return { ...res, skill: { ...res.skill, test: t, test_words: testWords(t) } } as unknown as Record<string, unknown>;
     }
     return res as unknown as Record<string, unknown>;
@@ -1462,9 +1471,60 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     },
   });
 
+  // D97: after a run_skill that handed the goal over to the agent (needs_agent), the pane's own act is wrapped for as long as the service
+  // follows the hand-over: every act that worked goes to service.repairAct, and when the goal is confirmed the skill is repaired and the
+  // owner's one plain line is added to that act's summary. The pane's own act is put back when the hand-over is over.
+  const repairHooks = new Map<string, () => void>();
+  const hookRepair = (paneId: string): void => {
+    if (repairHooks.has(paneId)) return;
+    const p = ctl.get(paneId);
+    if (!p) return;
+    const actor = p.actor;
+    const had = Object.prototype.hasOwnProperty.call(actor, "act");
+    const prev = actor.act;
+    const orig = ((request, opts) => prev.call(actor, request, opts)) as typeof actor.act;
+    let off = false;
+    const release = (): void => {
+      off = true;
+      repairHooks.delete(paneId);
+      service.stopRepair(paneId);
+      if (actor.act !== wrapped) return; // another wrapper sits on top: this one only passes through now
+      if (had) actor.act = prev;
+      else delete (actor as { act?: unknown }).act;
+    };
+    const wrapped: typeof actor.act = async (request, opts) => {
+      if (off || !service.repairing(paneId)) {
+        release();
+        return orig(request, opts);
+      }
+      let view: ExploreView | undefined;
+      try {
+        view = (await actor.driver.snapshot()) as ExploreView;
+      } catch {
+        view = undefined;
+      }
+      const out = await orig(request, opts);
+      if (!out.ok || !view) return out;
+      const events = agentEvents(request, view);
+      if (events.length === 0) return out;
+      const said = await service.repairAct(paneId, events);
+      if (!said) return out;
+      release();
+      return { ...out, summary: `${out.summary} ${said}` };
+    };
+    actor.act = wrapped;
+    repairHooks.set(paneId, release);
+  };
+  const runSkill = async (io: SkillRunIO): Promise<SkillRunResult> => {
+    const res = await service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io));
+    if (service.repairing(io.pane_id)) hookRepair(io.pane_id);
+    return toSkillRunResult(res);
+  };
+
   const wiring: LearnWiring = {
     service,
     api,
+    runSkill,
     http: { handle: (req, res) => handleLearnHttp(service, req, res, api) },
     close() {
       if (agentLearnHandler === handler) agentLearnHandler = null;
@@ -1483,13 +1543,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         w.restore();
       }
       watches.clear();
+      for (const release of [...repairHooks.values()]) release();
       unStop?.();
       for (const p of polls) clearInterval(p);
       polls.clear();
     },
   };
   // D41: an agent's run_skill (pane.act kind run_skill) is run here, through the pane actor that holds the lease
-  setSkillRunner(async (io): Promise<SkillRunResult> => toSkillRunResult(await service.replay(io.name, io.pane_id, "agent", io.signal, actorPanePort(panes, io))));
+  setSkillRunner(runSkill);
   nodeWiring = wiring;
   return wiring;
 }

@@ -91,7 +91,9 @@ export async function handleLearnHttp(svc: LearnService, req: http.IncomingMessa
         const res = await svc.stop(id, b.save !== false);
         // D96: the saved skill gets its one test run in the same pane (answered with the result; "test": false skips it)
         if (res.skill && b.test !== false) {
-          const t = await svc.verify(res.skill.id, res.session.pane_id, { limitMs: TEST_LIMIT_MS }).catch(() => undefined);
+          // D97 (D96 review): the data-call capture of this pane does not keep the test run's own calls
+          const release = api?.hold(res.session.pane_id);
+          const t = await svc.verify(res.skill.id, res.session.pane_id, { limitMs: TEST_LIMIT_MS }).catch(() => undefined).finally(() => release?.());
           if (t) return send(200, { ...res, skill: { ...res.skill, test: t, test_words: svc.testWords(t) } }), true;
         }
         return send(200, res), true;

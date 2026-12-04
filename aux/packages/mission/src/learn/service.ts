@@ -4,7 +4,8 @@
 import { Recorder, type RecInputEvent } from "./recorder.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
-import { buildSkillText, cleanName, parseSkillText, renamePatches, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
+import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
+import { buildSkillText, cleanName, parseSkillText, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
 import {
   LearnError,
@@ -60,8 +61,20 @@ function originOf(u: string): string {
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 
+/** D97: a skill run that handed over to the agent, on one pane: what the agent does next is recorded as the candidate new steps. */
+interface RepairTurn {
+  skill: string;
+  title: string;
+  /** the step the run could not match (the steps before it ran) */
+  failedAt: number;
+  rec: Recorder;
+  since: number;
+  acts: number;
+}
+
 export class LearnService {
   private readonly live = new Map<string, Live>();
+  private readonly repairs = new Map<string, RepairTurn>();
   private readonly deps: LearnServiceDeps;
   private seq = 0;
 
@@ -249,6 +262,8 @@ export class LearnService {
   /** `port` runs the steps instead of the service's own pane port (an agent's run_skill goes through the pane actor that holds the lease). */
   async replay(query: string, paneId: string, as: ReplayAs = "owner", signal?: AbortSignal, port?: LearnPanePort): Promise<ReplayResult> {
     if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
+    // D97: a new run of the agent on this pane ends an earlier hand-over
+    if (as === "agent") this.repairs.delete(paneId);
     const app = this.deps.panes.app(paneId);
     if (!app) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
     const s = await this.find(query, paneId);
@@ -262,6 +277,8 @@ export class LearnService {
       ...(signal ? { signal } : {}),
     });
     this.deps.audit?.("learn_replayed", { skill: s.info.id, as, status: res.status });
+    // D97: the agent finishes what the run could not: its next pane actions are the candidate new steps (only for a skill with an end state to confirm)
+    if (as === "agent" && res.status === "needs_agent" && res.failed_step && goalStepIndex(s.data.steps) >= 0) await this.armRepair(paneId, s.info, res.failed_step.index);
     // D96: a skill whose test run did not work (or never ran) says so, so the agent tells the owner and does not trust it blindly
     const t = s.data.test;
     if (t && t.status !== "working" && as === "agent") {
@@ -269,6 +286,93 @@ export class LearnService {
       return { ...res, message: `${res.message} ${note}` };
     }
     return res;
+  }
+
+  private async armRepair(paneId: string, info: LearnedSkillInfo, failedAt: number): Promise<void> {
+    try {
+      const rec = new Recorder(this.deps.panes, paneId, () => this.now().getTime(), async () => {});
+      await rec.begin();
+      this.repairs.set(paneId, { skill: info.id, title: info.title, failedAt, rec, since: this.now().getTime(), acts: 0 });
+    } catch {
+      // the pane cannot be looked at: no repair
+    }
+  }
+
+  /** D97: the skill whose hand-over the agent is finishing on this pane, or undefined (none, or the repair window is over). */
+  repairing(paneId: string): { skill: string; title: string } | undefined {
+    const t = this.repairs.get(paneId);
+    if (!t) return undefined;
+    if (this.now().getTime() - t.since > REPAIR_WINDOW_MS) {
+      this.repairs.delete(paneId);
+      return undefined;
+    }
+    return { skill: t.skill, title: t.title };
+  }
+
+  /** D97: the hand-over on this pane is over (the pane closed, or the node stopped). Nothing is changed. */
+  stopRepair(paneId: string): void {
+    this.repairs.delete(paneId);
+  }
+
+  /**
+   * D97: the agent did something on a pane (its pane action, as the recorder's input events) after a run handed the goal over to it.
+   * The action is recorded; when the page now shows the goal's end state (page structure, never a picture), the steps of this turn
+   * become the skill's new steps: version + 1, the old steps kept in the skill's folder, "not working yet" becomes "working". Returns
+   * the one plain line for the owner when it did, else undefined. Nothing is changed for a goal that is not confirmed, for actions that
+   * could save, send, delete or type a password, or when the old version cannot be kept. Never throws.
+   */
+  async repairAct(paneId: string, events: RecInputEvent[]): Promise<string | undefined> {
+    const t = this.repairs.get(paneId);
+    if (!t || !this.repairing(paneId)) return undefined;
+    if (++t.acts > REPAIR_MAX_ACTS) {
+      this.repairs.delete(paneId);
+      return undefined;
+    }
+    try {
+      await t.rec.feed(events);
+      if (t.rec.steps.length === 0) return undefined;
+      const view = await this.deps.panes.view(paneId, { refs: true });
+      const cur = await this.get(t.skill);
+      if (!confirmsGoal(cur.data, t.rec.steps, view)) return undefined;
+      this.repairs.delete(paneId); // one repair per hand-over
+      const agentSteps = await t.rec.finish();
+      const unsafe = unsafeReason({ ...cur.data, name: "", goal: undefined, steps: agentSteps });
+      if (unsafe) {
+        this.deps.audit?.("learn_repair_refused", { skill: t.skill, why: unsafe });
+        return undefined;
+      }
+      return await this.saveRepair(cur, t, agentSteps);
+    } catch (e) {
+      this.deps.audit?.("learn_repair_failed", { skill: t.skill, error: (e as Error).message.slice(0, 200) });
+      return undefined;
+    }
+  }
+
+  private async saveRepair(cur: { info: LearnedSkillInfo; data: LearnedSkillData }, t: RepairTurn, agentSteps: LearnStep[]): Promise<string | undefined> {
+    const write = this.deps.store.writeFile;
+    if (!write) return undefined; // the old version cannot be kept: leave the skill as it is
+    const was = cur.data;
+    const version = was.steps_version ?? 1;
+    const at = this.now().toISOString();
+    const steps = repairedSteps(was.steps, t.failedAt, agentSteps);
+    const goal = deriveGoal(was.name, steps);
+    const { direct: _dropped, ...rest } = was;
+    const next: LearnedSkillData = {
+      ...rest,
+      steps,
+      goal: goal.end ? goal : (was.goal ?? goal),
+      steps_version: version + 1,
+      repaired: { at, why: "the page had changed" },
+      test: { status: "working", reason: "the agent finished the goal and its end state showed; the steps were updated", at },
+    };
+    // the old version is kept first: no repair that cannot be undone (the store may touch SKILL.md's version when it writes the file, so the text is read after)
+    await write.call(this.deps.store, cur.info.id, keptStepsPath(version), keptStepsText(was));
+    const stored = (await this.deps.store.list()).find((x) => x.id === cur.info.id);
+    if (!stored) return undefined;
+    const text = repairedText(stored.text, was, next);
+    await this.deps.store.patch(cur.info.id, stored.text, text);
+    this.deps.audit?.("learn_repaired", { skill: cur.info.id, version: version + 1, steps: steps.length });
+    return repairedWords(cur.info.title);
   }
 
   /**

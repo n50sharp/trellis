@@ -179,8 +179,9 @@ export function exploreCheck(req: unknown, ctx: { view: ExploreView; appOrigin: 
 
 const mid = (b: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: Math.round(b.x + b.w / 2), y: Math.round(b.y + b.h / 2) });
 
-function hint(r: Ref | undefined): { role?: string; name?: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number } } | undefined {
-  return r ? { role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}) } : undefined;
+function hint(r: Ref | undefined): { role?: string; name?: string; sensitive?: boolean; box?: { x: number; y: number; w: number; h: number }; checked?: boolean; pressed?: boolean } | undefined {
+  // D97: the on/off state the page showed before the action (a switch with no ON/OFF in its name is still a switch)
+  return r ? { role: r.role, name: r.name, ...(r.sensitive ? { sensitive: true } : {}), ...(r.box ? { box: r.box } : {}), ...(r.checked === true || r.checked === false ? { checked: r.checked } : {}), ...(typeof r.pressed === "boolean" ? { pressed: r.pressed } : {}) } : undefined;
 }
 
 function pointOf(r: Ref | undefined, view: ExploreView, a: Record<string, unknown>): { x: number; y: number } {

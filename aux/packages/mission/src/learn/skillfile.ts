@@ -94,6 +94,7 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "",
     ...(data.goal ? [`Goal: ${data.goal.text}`, ...(data.goal.end ? [`End state to confirm: "${data.goal.end.label}" shows on the page (read the page by role and name with pane_snapshot).`] : []), "If a step cannot be matched, the run stops with needs_agent: finish the goal yourself with pane_snapshot and pane_act, then say whether the end state is confirmed.", ""] : []),
     ...(data.direct ? [`Direct way: ${directWords(data.direct)}. A run does this first (it changes only that part of the current address), checks the end state on the page, and uses the steps below only if the end state does not show within 5 seconds.`, ""] : []),
+    ...(versionLine(data) ? [versionLine(data)!, ""] : []),
     ...(data.test ? [testLine(data.test), ""] : []),
     "## Steps",
     "",
@@ -106,6 +107,36 @@ export function buildSkillText(data: LearnedSkillData, opts: { version?: string 
     "```",
     "",
   ].join("\n");
+}
+
+/** D97: the line that says the steps were repaired by the agent (version 2 and up), and where the replaced version is kept. */
+function versionLine(d: LearnedSkillData): string | undefined {
+  const v = d.steps_version;
+  if (!v || v < 2) return undefined;
+  return `Steps version: ${v}.${d.repaired ? ` Updated ${d.repaired.at.slice(0, 10)} by the agent: ${d.repaired.why}.` : ""} The steps before are kept in references/steps-v${v - 1}.json.`;
+}
+
+const stepList = (d: LearnedSkillData): string => d.steps.map((s, i) => `${i + 1}. ${stepWords(s)}`).join("\n") || "(no steps)";
+
+/**
+ * D97: the skill file after a repair: the machine steps and the step list replaced, the end state line and the version and test run
+ * lines brought up to date, the old direct way (an address change that no longer reached the goal) taken out. Throws when the file does
+ * not hold the machine steps of `from` (it changed meanwhile), so the caller leaves the skill as it is.
+ */
+export function repairedText(text: string, from: LearnedSkillData, to: LearnedSkillData): string {
+  const once = (t: string, a: string, b: string): string | undefined => {
+    const i = t.indexOf(a);
+    return i < 0 || t.indexOf(a, i + 1) >= 0 ? undefined : t.slice(0, i) + b + t.slice(i + a.length);
+  };
+  let t = once(text, JSON.stringify(from), JSON.stringify(to));
+  if (t === undefined) throw new Error("the skill file changed while the agent worked");
+  t = once(t, `## Steps\n\n${stepList(from)}\n\n## Machine steps`, `## Steps\n\n${stepList(to)}\n\n## Machine steps`) ?? t;
+  if (from.goal?.end && to.goal?.end && from.goal.end.label !== to.goal.end.label) {
+    t = once(t, `End state to confirm: "${from.goal.end.label}" shows`, `End state to confirm: "${to.goal.end.label}" shows`) ?? t;
+  }
+  t = t.replace(/^Direct way: .*\n\n/m, "").replace(/^Steps version: .*\n\n/m, "").replace(/^Test run: .*\n\n/m, "");
+  const lines = [versionLine(to), to.test ? testLine(to.test) : undefined].filter((x): x is string => !!x).map((x) => `${x}\n\n`).join("");
+  return once(t, "## Steps\n", `${lines}## Steps\n`) ?? t;
 }
 
 /** D96: the line of the skill file that says how its test run went and what an agent may do with it. */

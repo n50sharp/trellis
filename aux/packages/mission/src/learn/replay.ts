@@ -215,7 +215,7 @@ export async function replaySkill(
       // the hand-over tail talks to the agent; the owner's own Replay shows plain words only (D94 review)
       o.as === "owner"
         ? `Step ${i + 1}: ${said} ${shows} The skill wanted: ${goal.text}. Ask the agent in chat to finish it, or teach the skill again.`
-        : `Step ${i + 1}: ${said} ${shows} Goal: ${goal.text}.${end} Finish the goal yourself: look with pane_snapshot, act with pane_act, then tell the owner whether the end state is confirmed.`,
+        : `Step ${i + 1}: ${said} ${shows} Goal: ${goal.text}.${end} Finish the goal yourself: look with pane_snapshot, act with pane_act, then tell the owner whether the end state is confirmed. When the end state shows, I keep the steps you take as this skill's new steps (the old ones are kept too), so do only what the goal needs.`,
       { failed_step: { index: i, text: label }, page },
     );
   };

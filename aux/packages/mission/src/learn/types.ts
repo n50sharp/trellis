@@ -79,6 +79,10 @@ export interface LearnedSkillData {
   direct?: DirectWay;
   /** D96: the result of the skill's test run (absent = not tested) */
   test?: SkillTest;
+  /** D97: which version of the steps this is (absent = 1). A repair by the agent writes version + 1 and keeps the old one in references/steps-v<n>.json. */
+  steps_version?: number;
+  /** D97: the last repair, in plain words */
+  repaired?: { at: string; why: string };
 }
 
 /** A learned skill as the owner's list shows it. */
@@ -162,6 +166,8 @@ export interface LearnStorePort {
   patch(id: string, oldText: string, newText: string): Promise<void>;
   /** Removes the skill from the active list (kept in the archive). */
   archive(id: string): Promise<void>;
+  /** D97: writes a supporting file in the skill's folder (references/steps-v1.json keeps the steps a repair replaced). Without it no repair is made. */
+  writeFile?(id: string, relPath: string, content: string): Promise<void>;
 }
 
 export class LearnError extends Error {

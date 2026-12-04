@@ -43,6 +43,7 @@ function rig(opts: { mode?: string | undefined; approve?: (r: ApiLearnApproval) 
     onCall: (_c: ApiCall) => {},
     onClosed: () => {},
     steps: opts.steps ?? ([] as ApiStepRef[]),
+    now: 1500,
   };
   const handle: ApiCaptureHandle = {
     async stop() {
@@ -78,7 +79,7 @@ function rig(opts: { mode?: string | undefined; approve?: (r: ApiLearnApproval) 
   };
   const svc = new ApiLearnService({
     ports,
-    now: () => 1500,
+    now: () => st.now,
     newId: () => "la-1",
     timer: (fn) => {
       st.timerFn = fn;
@@ -285,4 +286,24 @@ test("R75-3: a stop hands the calls and the Watch-me steps (even after that reco
   await d.svc.start({ pane_id: "p1" });
   await d.svc.stop();
   assert.equal(none, 0, "no calls: nothing to look at");
+});
+
+test("D97: calls made while the capture is held (a skill's test run) are not kept; the capture goes on after", async () => {
+  const { svc, st } = rig({ steps: [{ index: 0, kind: "click", at: 1000 }] });
+  await svc.start({ pane_id: "p1" });
+  st.now = 1100;
+  st.onCall(call(1, 1100, "/api/orders"));
+  st.now = 1200;
+  const release = svc.hold("p1");
+  st.onCall(call(2, 1250, "/api/test-run-only"));
+  st.now = 1300;
+  release();
+  release();
+  st.onCall(call(3, 1400, "/api/after"));
+  st.now = 1500;
+  const r = await svc.stop("p1");
+  assert.equal(r.session.calls, 2);
+  const doc = st.saved[0]!.doc;
+  assert.deepEqual(doc.calls.map((c) => c.path), ["/api/orders", "/api/after"]);
+  assert.equal(svc.hold("p1").length, 0); // no capture left: nothing to hold
 });
