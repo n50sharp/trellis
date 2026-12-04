@@ -32,7 +32,9 @@ export function missionFromSearch(search) {
  */
 export function mountContextMeter(el, opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+  const doc = opts.doc ?? el?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const getMission = typeof opts.mission === "function" ? opts.mission : () => opts.mission ?? "";
+  const isHidden = () => doc?.visibilityState === "hidden";
   async function refresh() {
     const mission = getMission();
     if (!doFetch) {
@@ -54,13 +56,21 @@ export function mountContextMeter(el, opts = {}) {
       return null;
     }
   }
-  const every = opts.intervalMs ?? 5000;
-  const timer = every > 0 ? (opts.setInterval ?? setInterval)(refresh, every) : null;
-  void refresh();
+  const every = opts.intervalMs ?? 15000;
+  const tick = () => {
+    if (!isHidden()) void refresh();
+  };
+  const onVisibility = () => {
+    if (!isHidden()) void refresh();
+  };
+  doc?.addEventListener?.("visibilitychange", onVisibility);
+  const timer = every > 0 ? (opts.setInterval ?? setInterval)(tick, every) : null;
+  if (!isHidden()) void refresh();
   return {
     refresh,
     stop() {
       if (timer !== null) (opts.clearInterval ?? clearInterval)(timer);
+      doc?.removeEventListener?.("visibilitychange", onVisibility);
     },
   };
 }

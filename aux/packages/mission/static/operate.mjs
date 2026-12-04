@@ -677,7 +677,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function loadMinionPanes(force = false) {
     if (state.sampleMode || !doFetch || !state.selectedId || doc.visibilityState === "hidden") return false;
     const t = nowMs();
-    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 8000)) return false;
+    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 12000)) return false;
     minionLoadedAt = t;
     try {
       const machines = (await apiJson(doFetch, `${apiBase}/machines`, { headers: { Accept: "application/json" } }))?.machines;
@@ -692,8 +692,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
   function startCanvasPoll() {
     stopCanvasPoll();
     if (state.sampleMode || !doFetch) return;
-    const canvasMs = opts.canvasPollMs ?? 4000;
-    const minionMs = opts.minionListMs ?? 8000;
+    const canvasMs = opts.canvasPollMs ?? 8000;
+    const minionMs = opts.minionListMs ?? 12000;
     if (canvasMs > 0) {
       unsubCanvas = pageFeed.subscribe({
         key: "operate:canvas-state",
@@ -1215,7 +1215,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
       /* the next tick tries again */
     }
   }
-  const statePollMs = opts.statePollMs ?? 4000;
+  const statePollMs = opts.statePollMs ?? 8000;
   const unsubMission = statePollMs > 0 && doFetch
     ? pageFeed.subscribe({
         key: "operate:mission-state",
@@ -1875,6 +1875,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
           getCanvas: canvasPanes,
           idlePollMs: 8000,
           feed: pageFeed,
+          now: nowMs,
           fetch: makeAssistFetch(slotFetch),
           onOpenGoalCheck: () => {
             goalHandle?.open?.();

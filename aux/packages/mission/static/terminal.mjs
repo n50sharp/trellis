@@ -901,15 +901,20 @@ export function mountTerminal(container, opts = {}) {
     }
   }
 
+  const callsPollMs = typeof opts.callsPollMs === "number" ? opts.callsPollMs : 15_000;
   const expiryTimer = setTimer(() => {
-    if (closed) return;
+    if (closed || doc?.visibilityState === "hidden") return;
     applyStoppedUI();
     void loadCalls(); // the live feed also polls: the stream only says "something changed"
     if (rows.some((r) => r.state === "awaiting_approval")) {
       renderLog();
     }
-  }, 5000);
+  }, callsPollMs);
   expiryTimer?.unref?.();
+  const onVisibility = () => {
+    if (!closed && doc?.visibilityState !== "hidden") void loadCalls();
+  };
+  doc?.addEventListener?.("visibilitychange", onVisibility);
 
   applyStoppedUI();
   renderMachineOptions();
@@ -926,6 +931,7 @@ export function mountTerminal(container, opts = {}) {
       closed = true;
       stream?.close?.();
       clearTimer(expiryTimer);
+      doc?.removeEventListener?.("visibilitychange", onVisibility);
     },
   };
 }

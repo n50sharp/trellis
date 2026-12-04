@@ -149,6 +149,9 @@ export function mountAssist(el, opts = {}) {
   const appliedMsgs = new WeakSet();
   const pollMs = typeof opts.pollMs === "number" ? opts.pollMs : 1500;
   const idlePollMs = typeof opts.idlePollMs === "number" && opts.idlePollMs > 0 ? opts.idlePollMs : 0;
+  const nowMs = opts.now ?? (() => Date.now());
+  const agentsPollMs = typeof opts.agentsPollMs === "number" ? opts.agentsPollMs : (opts.feed ? 15_000 : 0);
+  let lastAgentsAt = -Infinity;
   let unsubPoll = null;
   let pollTimer = null;
   let pollInFlight = false;
@@ -900,7 +903,7 @@ export function mountAssist(el, opts = {}) {
     } catch {
       // the next poll tries again
     }
-    void loadAgents(true);
+    if (nowMs() - lastAgentsAt >= agentsPollMs) void loadAgents(true);
   }
 
   async function pollApprovals() {
@@ -1191,10 +1194,14 @@ export function mountAssist(el, opts = {}) {
     errorLine.textContent = "";
     input.placeholder = agent?.assist ? `Message ${targetLabel(agent)}…` : agent ? `Tell ${friendly(agent.name)} what to do…` : "Ask how to fill this in…";
     drawTalk();
-    if (agent) void pollApprovals();
+    if (agent) {
+      lastAgentsAt = -Infinity;
+      void pollApprovals();
+    }
   }
 
   async function loadAgents(quiet) {
+    lastAgentsAt = nowMs();
     await loadTargets();
     if (!doFetch || (!missionId && screen !== "operate")) return drawTalk();
     const forMission = missionId;
@@ -1223,7 +1230,7 @@ export function mountAssist(el, opts = {}) {
     if (!talkTo || talkTo.assist || !doFetch) return false;
     if (!missionId) {
       // minion page: no thread of replies here, keep the agent's state fresh
-      await loadAgents(true);
+      if (nowMs() - lastAgentsAt >= agentsPollMs) await loadAgents(true);
       return false;
     }
     try {
